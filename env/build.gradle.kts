@@ -1,0 +1,41 @@
+import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
+
+plugins {
+    id("kern-module")
+}
+
+description = "Environment variables for Kotlin Multiplatform: read one by name or all of them, on every target, " +
+    "through an interface a test can replace."
+
+kotlin {
+    kernAllTargets()
+
+    compilerOptions {
+        // SystemVariables is an expect object, which Kotlin still marks as Beta.
+        freeCompilerArgs.add("-Xexpect-actual-classes")
+    }
+}
+
+// ASCII: Gradle hands a test process its variables in its own locale, which may not be UTF-8.
+val probe = "kern env probe"
+// A value holding "=", which a name holding "=" must not reach.
+val withEquals = "B=c"
+tasks.withType<Test>().configureEach {
+    environment("KERN_ENV_PROBE", probe)
+    environment("KERN_ENV_EQ", withEquals)
+}
+tasks.withType<KotlinNativeTest>().configureEach {
+    environment("KERN_ENV_PROBE", probe)
+    environment("KERN_ENV_EQ", withEquals)
+}
+// An Apple simulator's simctl spawn hands the test only variables named with this prefix, and drops the prefix.
+tasks.withType<KotlinNativeSimulatorTest>().configureEach {
+    environment("SIMCTL_CHILD_KERN_ENV_PROBE", probe)
+    environment("SIMCTL_CHILD_KERN_ENV_EQ", withEquals)
+}
+tasks.withType<KotlinJsTest>().configureEach {
+    environment("KERN_ENV_PROBE", probe)
+    environment("KERN_ENV_EQ", withEquals)
+}

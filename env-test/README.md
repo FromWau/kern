@@ -1,0 +1,37 @@
+# env-test
+
+`FakeVariables` is a test [`Variables`](../env/README.md) that holds exactly the variables you give it, so a test of
+code that reads the environment never depends on the machine it runs on.
+
+```kotlin
+import com.fromwau.kern.env.Variables
+import com.fromwau.kern.env.test.FakeVariables
+
+fun locale(variables: Variables): String? = variables["LC_ALL"] ?: variables["LANG"]
+
+@Test
+fun `the locale comes from LANG when LC_ALL is not set`() {
+    assertEquals("de_AT.UTF-8", locale(FakeVariables(mapOf("LANG" to "de_AT.UTF-8"))))
+}
+```
+
+**Targets:** the same as [`kern:env`](../env/README.md).
+
+## Add to your build
+
+```kotlin
+dependencies {
+    testImplementation("com.fromwau.kern:env-test:$kernVersion")
+}
+```
+
+- KMP consumers put it in `commonTest`.
+- `kern:env` comes along as `api`.
+- `FakeVariables` is in the package `com.fromwau.kern.env.test`.
+- `FakeVariables()` with no map is an environment where nothing is set.
+- It answers for every name in the map as given, an empty name and names holding `=` or NUL too, which `SystemVariables`
+  never sets.
+
+## License
+
+[Apache-2.0](../LICENSE).

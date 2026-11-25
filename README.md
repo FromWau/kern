@@ -30,6 +30,8 @@ Pick a module from the table. The last column says what it brings along.
 | [`exec`](exec/README.md) | `SystemStarter.start`: run a program with the argument list you give, read its stdout and stderr as it writes them, `stop` it by a signal or `detach` from it; nothing stops behind your back | `result`, kotlinx-io |
 | [`exec-coroutines`](exec-coroutines/README.md) | a child's events as a `Flow` and a suspending `awaitExit` | `exec`, coroutines |
 | [`exec-test`](exec-test/README.md) | `FakeStarter`: scripts what each command does, runs no process, and records the commands and children | `exec`; at runtime atomicfu |
+| [`env`](env/README.md) | environment variables: `variables[name]` or `all()`, read through a `Variables` a test can replace | nothing |
+| [`env-test`](env-test/README.md) | `FakeVariables`: a test `Variables` that holds exactly the variables you give it | `env` |
 | [`fuzzy`](fuzzy/README.md) | `didYouMean`: the name someone most likely meant by a word that is not one, and `editDistance` | nothing |
 
 `fs-test`'s `scratchDir()` makes a fresh folder under `TMPDIR` when that is an absolute path. Otherwise it uses the
@@ -59,7 +61,7 @@ Every kern function that returns a value marks it as one to use. With Kotlin's r
 - `logger`, `logger-sentry` and `logger-test` add js and wasmJs.
 - `terminal`, `terminal-test` and `terminal-coroutines` add linuxArm64, the four androidNative targets, js, wasmJs
   and wasmWasi.
-- `result` and `result-test` add those and tvOS and watchOS too.
+- `result`, `result-test`, `env` and `env-test` add those and tvOS and watchOS too.
 - `process` and `process-test` have `terminal`'s targets without macOS and iOS. Those are not built yet.
 - `exec`, `exec-coroutines` and `exec-test` build for the JVM, linuxX64 and linuxArm64 only. Android, macOS and mingw
   are planned.
