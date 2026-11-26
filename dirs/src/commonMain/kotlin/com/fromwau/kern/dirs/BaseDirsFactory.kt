@@ -76,3 +76,6 @@ internal fun linuxBaseDir(
 
 /** Where scratch files go on Linux and macOS: `$TMPDIR`, else `/tmp`. */
 internal fun tempRoot(env: (String) -> String?): Path = Path(env("TMPDIR") ?: "/tmp")
+
+/** This account's own home as the platform knows it apart from `HOME`, when it is an absolute path; null where none. */
+internal expect fun platformAccountHome(): String?

@@ -49,11 +49,22 @@ internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, Sh
     return installSignals(onSignal = ::onStopSignal, hook = ::endStopped).map { SignalStop }
 }
 
+// sun.misc.Signal lives in jdk.unsupported, which a jlink image may leave out; asked by name, so nothing loads it.
+private val signalsAvailable: Boolean by lazy {
+    try {
+        Class.forName("sun.misc.Signal")
+        true
+    } catch (_: ClassNotFoundException) {
+        false
+    }
+}
+
 /** Handles every request with [onSignal], leaving ignored ones ignored, and runs [hook] as a shutdown hook. */
 private fun installSignals(
     onSignal: (ShutdownRequest) -> Unit,
     hook: () -> Unit,
 ): EmptyResult<ShutdownError> {
+    if (!signalsAvailable) return Err(ShutdownError.MissingModule("jdk.unsupported"))
     // First, so that installing while the JVM shuts down throws before any handler is replaced.
     val hookThread = Thread(hook, "kern shutdown wait")
     lastShutdownHook = hookThread

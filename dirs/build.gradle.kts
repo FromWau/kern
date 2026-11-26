@@ -42,6 +42,7 @@ kotlin {
 
         commonTest.dependencies {
             implementation(project(":result-test"))
+            implementation(project(":test-support"))
         }
     }
 }

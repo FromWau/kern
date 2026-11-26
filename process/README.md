@@ -114,6 +114,8 @@ once.
 
 **JVM:**
 
+- A jlink or jpackage image needs the `jdk.unsupported` module, where the JDK's signal API lives. Without it,
+  installing answers `ShutdownError.MissingModule("jdk.unsupported")` and changes nothing.
 - Your shutdown hooks finish first. Then the process ends with the stop's code.
 - A hook marked daemon may be cut off, unless kern itself starts the exit.
 - In a program started by the `java` launcher, once `main` has returned, a request ends the process even while
@@ -356,6 +358,7 @@ when (val installed = onShutdownRequest { server.stop() }) {
     is Result.Error -> when (val error = installed.error) {
         ShutdownError.AlreadyInstalled -> println("another part of the program already handles shutdown requests")
         ShutdownError.Unsupported -> println("this platform sends no shutdown requests")
+        is ShutdownError.MissingModule -> println("add ${error.module} to the JVM image")
         is ShutdownError.Reserved -> println("the JVM keeps ${error.requests} for itself")
         ShutdownError.OutOfResources -> println("out of resources")
         is ShutdownError.System -> println("the system refused: ${error.code}")

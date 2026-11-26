@@ -26,12 +26,12 @@ import platform.posix.sysconf
  *   listed in [BaseDirs.ignored].
  */
 public actual class BaseDirsFactory(private val strict: Boolean = false) {
-    public actual fun create(): Result<BaseDirs, DirsError> = linuxBaseDir(SystemVariables::get, ::accountHome, strict)
+    public actual fun create(): Result<BaseDirs, DirsError> = linuxBaseDir(SystemVariables::get, ::platformAccountHome, strict)
 }
 
 /** This user's home from the account database, when it names an absolute path. */
 @OptIn(ExperimentalForeignApi::class)
-private fun accountHome(): String? {
+internal actual fun platformAccountHome(): String? {
     var bufferSize = sysconf(_SC_GETPW_R_SIZE_MAX).takeIf { it > 0 } ?: 1024L
     while (bufferSize <= LARGEST_ACCOUNT_BUFFER) {
         memScoped {

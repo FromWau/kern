@@ -29,6 +29,12 @@ public sealed interface ShutdownError : ResultError {
     /** No shutdown requests reach a program on this platform: a browser, WASI, or an Android app. */
     public data object Unsupported : ShutdownError
 
+    /**
+     * This JVM lacks [module], which shutdown requests are read through, as a jlink or jpackage image built without
+     * `jdk.unsupported` does. Add it to the image to handle them.
+     */
+    public data class MissingModule(val module: String) : ShutdownError
+
     /** The JVM keeps [requests] for itself, as it does for all three when started with `-Xrs`. */
     public data class Reserved(val requests: Set<ShutdownRequest>) : ShutdownError
 

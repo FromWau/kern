@@ -28,7 +28,7 @@ public actual class BaseDirsFactory(
         baseDirFor(
             os = hostOs,
             env = SystemVariables::get,
-            userHome = System.getProperty("user.home"),
+            userHome = platformAccountHome(),
             layout = layout,
             strict = strict,
         )

@@ -227,7 +227,9 @@ class StartupTest {
 - `BaseDirs.fromXdg(env, accountHome, strict)` resolves the roots the Linux factory gives. It reads the variables
   you pass instead of this process's, on every target.
 - `strict = true` refuses what a strict factory refuses.
-- `accountHome` stands in for the account's home. It is taken when `HOME` is unset, blank or relative.
+- `accountHome` stands in for the account's home. It is taken when `HOME` is unset, blank or relative. Pass
+  `BaseDirs.accountHome()`, the account's own home that `current()` falls back to, to resolve a variable map as
+  `current()` resolves the real environment; pass a path or null to decide it yourself, as a test does.
 - macOS under `DirLayout.Xdg` takes the same home and XDG roots. It keeps the system's temp folder and has no
   `runtime`.
 

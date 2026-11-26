@@ -56,10 +56,10 @@ class OutputTest {
     fun `ten MiB written before anyone reads all come in order`() {
         val size = 10 * MEBIBYTE
         val child = SystemStarter.start(sh("head -c $size /dev/zero | tr '\\0' a")).assertSuccess()
-        assertTrue(ChildEvent.Exited(0) in sh("sleep 1").events())
-        // Field 3 of /proc/PID/stat is the state: Z once it exited, its entry held until its events are read.
-        val state = sh("cut -d' ' -f3 /proc/$1/stat", child.pid.toString()).events().text(ChildStream.Stdout).trim()
-        assertEquals("Z", state, "the child had not exited before next()")
+        // Field 3 of /proc/PID/stat is the state: Z once it exited, its entry held until its events are read. Waited
+        // for rather than slept on, since a busy machine may take longer than any fixed pause to write ten MiB.
+        val state = { sh("cut -d' ' -f3 /proc/$1/stat", child.pid.toString()).events().text(ChildStream.Stdout).trim() }
+        assertTrue(eventually(30.seconds) { state() == "Z" }, "the child had not exited before next(): ${state()}")
 
         val events = child.drain()
         val text = events.text(ChildStream.Stdout)

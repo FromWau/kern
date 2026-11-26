@@ -115,6 +115,18 @@ public data class BaseDirs(
 
     public companion object {
         /**
+         * This account's own home, which [current] takes when `HOME` is unset, blank or relative: the account
+         * database's on Linux native, Foundation's `NSHomeDirectory()` on macOS native and `user.home` on the JVM. Null
+         * where the platform has no such home, as on Windows native, Android and iOS, or when it is not an absolute
+         * path. Pass it to [fromXdg] to resolve a variable map as [current] resolves the real environment.
+         *
+         * ```kotlin
+         * val base = BaseDirs.fromXdg(variables, accountHome = BaseDirs.accountHome())
+         * ```
+         */
+        public fun accountHome(): Path? = platformAccountHome()?.let(::Path)
+
+        /**
          * Every root in a folder of its own below [root], such as a test's scratch folder: `home`, `config`, `data`,
          * `state`, `cache`, `tmp` and `run`, the last as [BaseDirs.runtimeHome]. Nothing is created, and
          * [BaseDirs.ignored], [BaseDirs.dataDirs] and [BaseDirs.configDirs] are empty.
