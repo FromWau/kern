@@ -2,6 +2,8 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.io.files.Path
+import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /** Starts this command and returns every event its child reports, failing the test when it does not start. */
 fun Command.events(): List<ChildEvent> = SystemStarter.start(this).assertSuccess().drain()
@@ -47,3 +49,25 @@ fun rawVariableCheck(environment: Environment): String = Command(
 /** The environments that pass this process's variables on. */
 val inheritingEnvironments: List<Environment> =
     listOf(Environment.Inherit, Environment.InheritWith(set = mapOf("KERN_OTHER" to "1")))
+
+/** Whether [condition] holds within [timeout], checked every 50 ms. */
+fun eventually(timeout: Duration, condition: () -> Boolean): Boolean {
+    val started = TimeSource.Monotonic.markNow()
+    while (!condition()) {
+        if (started.elapsedNow() > timeout) return false
+        val _ = sh("sleep 0.05").events()
+    }
+    return true
+}
+
+/** The pids of the running `sleep`s in process group [group], one per line; empty when there are none. */
+fun sleepsIn(group: Int): String =
+    Command(listOf("pgrep", "-g", group.toString(), "-f", SLEEP)).events().text(ChildStream.Stdout)
+
+/** Ends the `sleep`s in process group [group]. */
+fun killSleepsIn(group: Int) {
+    val _ = Command(listOf("pkill", "-g", group.toString(), "-f", SLEEP)).events()
+}
+
+// By command line, which a zombie no longer has: a dead sleep not yet reaped keeps its name.
+private const val SLEEP = "^sleep "

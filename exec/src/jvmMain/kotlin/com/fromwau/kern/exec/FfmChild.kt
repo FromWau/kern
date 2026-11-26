@@ -43,6 +43,8 @@ private const val POSIX_SPAWN_SETSIGDEF = 0x04
 private const val POSIX_SPAWN_SETSIGMASK = 0x08
 private const val POSIX_SPAWN_SETSID = 0x80
 private const val SIGPIPE = 13
+private const val SIGCHLD = 17
+private const val SIGXFSZ = 25
 private const val P_PID = 1
 private const val P_PIDFD = 3
 private const val WEXITED = 4
@@ -191,6 +193,12 @@ internal enum class FfmStep {
 /** Called at each [FfmStep] of the children started while it is set: a test throws from it as a bug in kern would. */
 internal val testProbe = AtomicReference<((FfmStep) -> Unit)?>(null)
 
+/**
+ * Writes the stdin of each child started while it is set, in place of the system, on the thread that would. A test
+ * fails the write with it: it returns null when done, or the failure's message.
+ */
+internal val testStdinWrite = AtomicReference<((ByteArray) -> String?)?>(null)
+
 /** Starts [command] as [program], the path [lookUp] gave, with [environment] as `NAME=value` entries. */
 internal fun startFfmChild(
     command: Command,
@@ -205,7 +213,8 @@ internal fun startFfmChild(
         events = FfmEvents(fds.wake, testProbe.get())
         if (stdin is Stdin.Bytes) {
             val writer = fds.stdinWriter
-            daemon("stdin", events) { writeStdin(writer, stdin.bytes, events) }
+            val write = testStdinWrite.get()
+            daemon("stdin", events) { writeStdin(writer, stdin.bytes, events, write) }
                 ?.let { return fds.failed(ExecError.StartFailed(command.argv, it)) }
             fds.stdinWriter = -1
         }
@@ -505,9 +514,10 @@ private fun spawn(
     }
 
 /**
- * Sets the child's three standard descriptors, closes every other one this process did not mark close-on-exec, moves
- * it to [workingDirectory], puts it in a process group of its own, or a session of its own with [newSession], gives it
- * an empty signal mask and SIGPIPE's default action. Returns 0 or the error of the step that failed.
+ * Sets the child's three standard descriptors, closes every other one this process did not mark close-on-exec, moves it
+ * to [workingDirectory], puts it in a process group of its own, or a session of its own with [newSession], gives it an
+ * empty signal mask and the default action for SIGPIPE, SIGXFSZ and SIGCHLD. Returns 0 or the error of the step that
+ * failed.
  */
 private fun configure(
     arena: Arena,
@@ -531,17 +541,19 @@ private fun configure(
         if (failure != 0) return failure
     }
     val noSignals = arena.allocate(SIGSET_BYTES, 8)
-    val pipeOnly = arena.allocate(SIGSET_BYTES, 8)
+    val defaulted = arena.allocate(SIGSET_BYTES, 8)
     val _ = Libc.sigemptyset.invokeWithArguments(noSignals)
-    val _ = Libc.sigemptyset.invokeWithArguments(pipeOnly)
-    val _ = Libc.sigaddset.invokeWithArguments(pipeOnly, SIGPIPE)
+    val _ = Libc.sigemptyset.invokeWithArguments(defaulted)
+    val _ = Libc.sigaddset.invokeWithArguments(defaulted, SIGPIPE)
+    val _ = Libc.sigaddset.invokeWithArguments(defaulted, SIGXFSZ)
+    val _ = Libc.sigaddset.invokeWithArguments(defaulted, SIGCHLD)
     // A new session's leader leads its process group too, and may not call setpgid, which SETPGROUP would.
     val group = if (newSession) POSIX_SPAWN_SETSID else POSIX_SPAWN_SETPGROUP
     val flags = (group or POSIX_SPAWN_SETSIGDEF or POSIX_SPAWN_SETSIGMASK).toShort()
     for (step in listOf(
         { Libc.setFlags.invokeWithArguments(attributes, flags) },
         { Libc.setPgroup.invokeWithArguments(attributes, 0) },
-        { Libc.setSigDefault.invokeWithArguments(attributes, pipeOnly) },
+        { Libc.setSigDefault.invokeWithArguments(attributes, defaulted) },
         { Libc.setSigMask.invokeWithArguments(attributes, noSignals) },
     )) {
         val failure = step() as Int
@@ -564,12 +576,13 @@ private fun cStrings(arena: Arena, strings: List<ByteArray>): MemorySegment {
 
 /**
  * Runs on a thread of its own, so a child that writes before it reads cannot block `start`. A child that closed its
- * input gives EPIPE, which ends the write and is no error; the JVM keeps SIGPIPE from ending this process.
+ * input gives EPIPE, which ends the write and is no error; the JVM keeps SIGPIPE from ending this process. [write]
+ * stands in for the system when set.
  */
-private fun writeStdin(fd: Int, bytes: ByteArray, events: FfmEvents) {
+private fun writeStdin(fd: Int, bytes: ByteArray, events: FfmEvents, write: ((ByteArray) -> String?)?) {
     val failure = try {
         events.reached(FfmStep.WriteStdin)
-        Arena.ofConfined().use { arena -> writeAll(arena, fd, bytes) }
+        if (write != null) write(bytes) else Arena.ofConfined().use { arena -> writeAll(arena, fd, bytes) }
     } catch (bug: Throwable) {
         // Recorded before the close below, which may let the child end.
         events.crashed(bug)
@@ -577,7 +590,7 @@ private fun writeStdin(fd: Int, bytes: ByteArray, events: FfmEvents) {
     } finally {
         closeFd(fd)
     }
-    if (failure != null) events.post(ChildEvent.Failed(ExecError.StdinFailed(failure)))
+    if (failure != null) events.stdinFailed(ExecError.StdinFailed(failure))
 }
 
 /** Writes all of [bytes] to [fd]. Returns null when done or the child closed its end, else the error's message. */
@@ -662,6 +675,7 @@ private class Reader(
                     awaitReady()
                 }
             }
+            events.takeStdinFailure()?.let { fail(it) }
             events.awaitLetGo()
             release()
         } catch (bug: Throwable) {
@@ -714,6 +728,10 @@ private class Reader(
         }
         if (ready(fds.lastIndex)) {
             val _ = Libc.read.invokeWithArguments(state, wake, wakeValue, 8L)
+            events.takeStdinFailure()?.let {
+                readPending()
+                fail(it)
+            }
         }
         // The exit first: awaitExit reads what the pipes hold at that moment anyway, all of it before Exited.
         if (watchesPidfd && ready(open.size)) {
@@ -737,20 +755,13 @@ private class Reader(
         val failure = waitFor(keep = true)
         exited = true
         held = failure == 0
+        readPending()
         if (!held) {
-            events.post(ChildEvent.Failed(ExecError.WaitFailed(pid, reason(failure))))
+            fail(ExecError.WaitFailed(pid, reason(failure)))
             return
         }
         val exitedNormally = siginfo.get(JAVA_INT, SIGINFO_CODE) == CLD_EXITED
         val status = siginfo.get(JAVA_INT, SIGINFO_STATUS)
-        for (pipe in pipes) {
-            var unread = if (pipe.isOpen) pending(pipe.fd) else 0
-            while (unread > 0) {
-                val read = readOnce(pipe, unread)
-                if (read == 0) break
-                unread -= read
-            }
-        }
         val code = exitCodeOf(status.takeIf { exitedNormally }, status.takeUnless { exitedNormally })
         events.post(ChildEvent.Exited(code))
     }
@@ -794,11 +805,31 @@ private class Reader(
             val errno = Libc.errno(state)
             if (errno == EINTR) continue
             if (errno != EAGAIN) {
-                events.post(ChildEvent.Failed(ExecError.ReadFailed(pipe.stream, reason(errno))))
+                fail(ExecError.ReadFailed(pipe.stream, reason(errno)))
                 closePipe(pipe)
             }
             return 0
         }
+    }
+
+    /** Reads what each open pipe holds at this moment, and no more. */
+    private fun readPending() {
+        for (pipe in pipes) {
+            var unread = if (pipe.isOpen) pending(pipe.fd) else 0
+            while (unread > 0) {
+                val read = readOnce(pipe, unread)
+                if (read == 0) break
+                unread -= read
+            }
+        }
+    }
+
+    /** Posts [error] after what the decoders still hold: nothing is posted after a [ChildEvent.Failed]. */
+    private fun fail(error: ExecError) {
+        for (pipe in pipes) {
+            if (pipe.isOpen) post(pipe.decoder.end(), pipe.stream)
+        }
+        events.post(ChildEvent.Failed(error))
     }
 
     private fun closePipe(pipe: OutputPipe) {
@@ -810,9 +841,10 @@ private class Reader(
         if (text.isNotEmpty()) events.post(ChildEvent.Output(text, stream))
     }
 
-    /** A failed poll leaves nothing to read by: report it, let go of the pipes, and still reap the child. */
+    /** After a failed poll: report it after what the pipes hold, let go of them, and still reap the child. */
     private fun giveUp(reason: String) {
-        events.post(ChildEvent.Failed(ExecError.WaitFailed(pid, reason)))
+        readPending()
+        fail(ExecError.WaitFailed(pid, reason))
         pipes.filter { it.isOpen }.forEach { closePipe(it) }
         if (!exited) awaitExit()
         outputClosed = true
@@ -859,6 +891,7 @@ private class FfmEvents(private val wake: Int, private val probe: ((FfmStep) -> 
     private var finished = false
     private var exhausted = false
     private var crash: Throwable? = null
+    private var stdinFailure: ExecError? = null
 
     fun started(pid: Int) = locked { start = Ok(pid) }
 
@@ -906,6 +939,16 @@ private class FfmEvents(private val wake: Int, private val probe: ((FfmStep) -> 
 
     /** The reader is done: nothing more comes. */
     fun end() = locked { endLocked() }
+
+    /** Hands [error], from the thread writing stdin, to the reader: woken, it posts what the pipes hold, then it. */
+    fun stdinFailed(error: ExecError) = locked {
+        if (ended) return@locked
+        stdinFailure = error
+        wakeReader()
+    }
+
+    /** The error [stdinFailed] handed over, once. */
+    fun takeStdinFailure(): ExecError? = locked { stdinFailure.also { stdinFailure = null } }
 
     fun next(): ChildEvent? = locked {
         while (queue.isEmpty() && !finished && !ended && !failed && !detached && crash == null) {
@@ -961,7 +1004,7 @@ private class FfmEvents(private val wake: Int, private val probe: ((FfmStep) -> 
         if (!ended) wakeReader()
     }
 
-    /** Makes the reader's poll return; it is woken only to drop what is queued, so a failed wake loses nothing. */
+    /** Makes the reader's poll return; a failed wake only delays it, since the reader looks again once it is done. */
     private fun wakeReader() {
         reached(FfmStep.Wake)
         Arena.ofConfined().use { arena ->

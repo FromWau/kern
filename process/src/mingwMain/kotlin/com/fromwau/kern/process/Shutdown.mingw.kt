@@ -14,6 +14,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.staticCFunction
 import platform.posix._exit
 import platform.posix.atexit
+import platform.windows.CTRL_BREAK_EVENT
 import platform.windows.CTRL_CLOSE_EVENT
 import platform.windows.CTRL_C_EVENT
 import platform.windows.DWORD
@@ -31,7 +32,10 @@ private val stopRequest = AtomicReference<ShutdownRequest?>(null)
 private val stopExitCode = AtomicReference<Int?>(null)
 private val exitHookAdded = AtomicBoolean(false)
 
-/** Console control events: Ctrl-C is [ShutdownRequest.Interrupt] and closing the console [ShutdownRequest.Hangup]. */
+/**
+ * Console control events: Ctrl-C and Ctrl-Break are [ShutdownRequest.Interrupt], closing the console
+ * [ShutdownRequest.Hangup].
+ */
 internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int): EmptyResult<ShutdownError> {
     handler.store(onRequest)
     if (SetConsoleCtrlHandler(staticCFunction(::onControlEvent), TRUE) == FALSE) {
@@ -40,8 +44,8 @@ internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int):
     return Ok(Unit)
 }
 
-private fun requestFor(event: DWORD): ShutdownRequest? = when (event.toInt()) {
-    CTRL_C_EVENT -> ShutdownRequest.Interrupt
+internal fun requestFor(event: DWORD): ShutdownRequest? = when (event.toInt()) {
+    CTRL_C_EVENT, CTRL_BREAK_EVENT -> ShutdownRequest.Interrupt
     CTRL_CLOSE_EVENT -> ShutdownRequest.Hangup
     else -> null
 }

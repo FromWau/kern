@@ -127,7 +127,7 @@ val build = Command(listOf("make"), stdout = Output.File(Path("build.log")), std
 - `Output` is a slice as the system handed it over, not a line. It is decoded as UTF-8: a character split between two
   slices is held until it is whole. Bytes that are not UTF-8 become `�` (U+FFFD), one for each maximal subpart as the
   Unicode standard recommends, so the same bytes give the same text on every platform however they are split.
-- Everything the child wrote before it ended comes before `Exited`.
+- Everything the child wrote before it ended comes before `Exited`, and before a `Failed` from waiting for it.
 - `Exited` and `OutputClosed` come once each, in the order they happened. A background job the child left running
   keeps the output open past the exit, and what it writes comes between the two.
 - `next()` blocks until there is an event. It returns null once `Exited` and `OutputClosed` both came, after
@@ -243,6 +243,13 @@ cases alone. `stop` returns `Result<Unit, ExecError>`, and a `Failed` event carr
 - **On the JVM with glibc before 2.34, the child inherits stray descriptors.** Everywhere else the child gets only its
   stdin, stdout and stderr. There, a file or socket this process opened without close-on-exec stays open in the child,
   so closing it here does not end it until the child exits too.
+- **A signal sent to this process's group while a child starts.** Natively, one this process handles or ignores is
+  dropped in the child. On the JVM, glibc's `posix_spawn` sets a handled one, and SIGPIPE, SIGXFSZ and SIGCHLD, to
+  their default first, so such a signal in that moment, a Ctrl-C for one, can end the child before its program runs.
+- **A program that ignores SIGCHLD gets `WaitFailed` instead of exit codes.** The system then reaps each child
+  itself, so there is no exit code left to read. `stop` still signals the child's group and reaches a job the child
+  left running in it; once that group is empty, its id may be another process's. The children still start with
+  SIGCHLD, SIGPIPE and SIGXFSZ at their default.
 - **A child leaves a zombie entry until you read it to the end or detach it.** The exited child's pid is held by an
   entry in the process table until `next()` has returned null after the last event, or you `detach`, so that `stop`
   reaches its whole group and never a process that got the same number. A child you start and then neither read to

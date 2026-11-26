@@ -1,3 +1,8 @@
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
+import org.jetbrains.kotlin.konan.target.Family
+
 plugins {
     id("kern-module")
 }
@@ -12,6 +17,24 @@ kotlin {
 
     kernTerminalTargets()
     kernThreadedTest()
+
+    // The Linux tests read what a closed pipe does to a process of its own: this binary, built from the test sources.
+    targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family == Family.LINUX }
+        .configureEach {
+            val target = this
+            binaries.executable("pipeChild", listOf(NativeBuildType.DEBUG)) {
+                compilation = compilations.getByName("test")
+                entryPoint = "com.fromwau.kern.terminal.pipeChildMain"
+            }
+            tasks.withType<KotlinNativeTest>()
+                .matching { it.name == "${target.name}Test" }
+                .configureEach {
+                    val child = target.binaries.getExecutable("pipeChild", NativeBuildType.DEBUG)
+                    inputs.files(child.linkTaskProvider)
+                    environment("KERN_TERMINAL_PIPE_CHILD", child.outputFile.absolutePath)
+                }
+        }
 
     sourceSets {
         commonMain.dependencies {
@@ -32,5 +55,13 @@ kotlin {
         }
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
+
+        // Every native target but Windows reports a closed pipe as EPIPE; Windows has its own rule.
+        val posixMain = create("posixMain") {
+            dependsOn(nativeMain.get())
+        }
+        linuxMain.get().dependsOn(posixMain)
+        androidNativeMain.get().dependsOn(posixMain)
+        appleMain.get().dependsOn(posixMain)
     }
 }

@@ -99,11 +99,11 @@ public interface Terminal {
      * Whether every write so far reached its destination, or why one did not: standard output's failure before
      * standard error's. A stream writes nothing after its first failure. Ask after writing instead of reporting a
      * false success. A [WriteError.BrokenPipe] is the reader's choice and is usually reported through
-     * [BROKEN_PIPE_EXIT] alone; a [WriteError.Refused] lost output the user expected. Linux, macOS and WASI tell
-     * the two apart, and the JVM answers [WriteError.Unknown] for both. Node reports a failure only after the write
-     * returns, so there ask [afterWrites] or [awaitWriteResult] instead. The default success is right for any
-     * terminal whose writes cannot fail quietly; a terminal that can fail overrides this one, and the per-stream
-     * [writeResult] reads it.
+     * [BROKEN_PIPE_EXIT] alone; a [WriteError.Refused] lost output the user expected. Linux, macOS, Windows native
+     * and WASI tell the two apart, and the JVM answers [WriteError.Unknown] for both. Node reports a failure only
+     * after the write returns, so there ask [afterWrites] or [awaitWriteResult] instead. The default success is right
+     * for any terminal whose writes cannot fail quietly; a terminal that can fail overrides this one, and the
+     * per-stream [writeResult] reads it.
      */
     public fun writeResult(): EmptyResult<WriteError> = Ok(Unit)
 

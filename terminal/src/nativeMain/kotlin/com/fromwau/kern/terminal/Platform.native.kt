@@ -13,7 +13,6 @@ import kotlinx.cinterop.usePinned
 import platform.posix.EAGAIN
 import platform.posix.EINTR
 import platform.posix.EISDIR
-import platform.posix.EPIPE
 import platform.posix.EWOULDBLOCK
 import platform.posix.FILE
 import platform.posix.fflush
@@ -107,9 +106,18 @@ internal class StdioSink(
         if (written != bytes.size || fflush(file) != 0) failure = errorOf(posix_errno())
     }
 
-    private fun errorOf(errno: Int): WriteError =
-        if (errno == EPIPE) WriteError.BrokenPipe(stream) else WriteError.Refused(stream, strerror(errno)?.toKString())
+    private fun errorOf(errno: Int): WriteError = if (isClosedPipe(errno)) {
+        WriteError.BrokenPipe(stream)
+    } else {
+        WriteError.Refused(stream, strerror(errno)?.toKString())
+    }
 }
+
+/**
+ * Whether the write that just failed with [errno] went to a pipe whose reader is gone. Ask it before any other C
+ * runtime call: on Windows it reads `_doserrno`, which the next one may overwrite.
+ */
+internal expect fun isClosedPipe(errno: Int): Boolean
 
 @kotlin.native.concurrent.ThreadLocal
 private val queue = AfterWritesQueue()

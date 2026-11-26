@@ -109,6 +109,17 @@ static void kern_exec_cloexec_from(int first, long fd_limit) {
     close(folder);
 }
 
+// Sets signal to its default, ignoring it first: a pending one is then dropped instead of acted on by the default.
+static int kern_exec_drop_then_default(int signal) {
+    struct sigaction action;
+    action.sa_handler = SIG_IGN;
+    action.sa_flags = 0;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(signal, &action, 0) != 0) return -1;
+    action.sa_handler = SIG_DFL;
+    return sigaction(signal, &action, 0);
+}
+
 // Runs between fork and exec, so only async-signal-safe calls. Reports the failing step and errno on report_fd.
 static void kern_exec_child(const char *path, char *const argv[], char *const envp[], const char *cwd,
                             int stdin_fd, int stdout_fd, int stderr_fd, int report_fd, long fd_limit,
@@ -144,11 +155,25 @@ static void kern_exec_child(const char *path, char *const argv[], char *const en
     }
     // Every descriptor opened without close-on-exec would reach the program; CLOSE_RANGE_CLOEXEC needs Linux 5.11.
     if (syscall(SYS_close_range, 3, ~0U, CLOSE_RANGE_CLOEXEC) != 0) kern_exec_cloexec_from(3, fd_limit);
-    struct sigaction default_action;
-    default_action.sa_handler = SIG_DFL;
-    default_action.sa_flags = 0;
-    sigemptyset(&default_action.sa_mask);
-    if (sigaction(SIGPIPE, &default_action, 0) != 0) goto failed;
+    // Signals stay blocked from the fork until the mask below: a handler of this process would run its code here. A
+    // handled one that arrived meanwhile is dropped, since this process handled it and the child has left its group.
+    // Only one sent to the child's pid between the helper's ignore and its default still acts. An ignore stays.
+    for (int signal = 1; signal < NSIG; signal++) {
+        struct sigaction current;
+        if (sigaction(signal, 0, &current) != 0) continue;
+        // The default and the ignore are the same values with or without SA_SIGINFO.
+        if (current.sa_handler == SIG_DFL || current.sa_handler == SIG_IGN) continue;
+        if (kern_exec_drop_then_default(signal) != 0) goto failed;
+    }
+    // These even when ignored: an inherited ignore would hide a failed write and have the system reap the program's
+    // children. One left at its default acts in the child as it would have here.
+    const int defaulted[] = { SIGPIPE, SIGXFSZ, SIGCHLD };
+    for (int i = 0; i < 3; i++) {
+        struct sigaction current;
+        if (sigaction(defaulted[i], 0, &current) != 0) goto failed;
+        if (current.sa_handler == SIG_DFL) continue;
+        if (kern_exec_drop_then_default(defaulted[i]) != 0) goto failed;
+    }
     sigset_t none;
     sigemptyset(&none);
     if (sigprocmask(SIG_SETMASK, &none, 0) != 0) goto failed;
@@ -173,15 +198,21 @@ static int kern_exec_spawn(const char *path, char *const argv[], char *const env
         *error_out = errno;
         return -KERN_EXEC_STEP_START;
     }
+    // Blocked across the fork: the child unblocks them once it has reset this process's handlers.
+    sigset_t all, previous;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &previous);
     pid_t pid = fork();
+    if (pid == 0) {
+        kern_exec_child(path, argv, envp, cwd, stdin_fd, stdout_fd, stderr_fd, report[1], fd_limit, new_session);
+    }
+    int fork_errno = errno;
+    pthread_sigmask(SIG_SETMASK, &previous, 0);
     if (pid < 0) {
-        *error_out = errno;
+        *error_out = fork_errno;
         close(report[0]);
         close(report[1]);
         return -KERN_EXEC_STEP_START;
-    }
-    if (pid == 0) {
-        kern_exec_child(path, argv, envp, cwd, stdin_fd, stdout_fd, stderr_fd, report[1], fd_limit, new_session);
     }
     close(report[1]);
 

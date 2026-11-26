@@ -329,14 +329,16 @@ that overrides only `writeResult()` reports at most the stream that one names.
 
 ### What each platform reports
 
-| failure | Linux and macOS | WASI | JVM and Android | Node |
-|---|---|---|---|---|
-| the reader closed the pipe | `SIGPIPE` ends the process | `BrokenPipe` | `Unknown` | `BrokenPipe` |
-| a full disk | `Refused` | `Refused` | `Unknown` | `Unknown` |
-| a closed handle (`>&-`, `2>&-`) | `Refused` | `Refused` | `Unknown` | success |
+| failure | Linux and macOS | Windows native | WASI | JVM and Android | Node |
+|---|---|---|---|---|---|
+| the reader closed the pipe | `SIGPIPE` ends the process | `BrokenPipe` | `BrokenPipe` | `Unknown` | `BrokenPipe` |
+| a full disk | `Refused` | untested | `Refused` | `Unknown` | `Unknown` |
+| a closed handle (`>&-`, `2>&-`) | `Refused` | untested | `Refused` | `Unknown` | success |
 
-- **Linux and macOS.** A closed pipe ends the process with `SIGPIPE` first, or is `BrokenPipe` if you ignore that
-  signal. `Refused` carries the system's message.
+- **Linux and macOS.** A closed pipe ends the process with `SIGPIPE` first. It is `BrokenPipe` on Linux and
+  androidNative after kern:process's `handleWriteSignals()`, and on macOS once you ignore the signal. `Refused` carries
+  the system's message.
+- **Windows native.** A closed pipe is `BrokenPipe`, tested under wine. `Refused` carries the C runtime's message.
 - **WASI.** `Refused` carries the WASI error number.
 - **JVM and Android.** `Unknown` carries the JDK's message.
 - **Node.** Failures arrive from `afterWrites`. `Unknown` carries Node's message. A closed handle is a success,
@@ -358,7 +360,7 @@ for you to inspect or log. Elsewhere `cause` is null.
   64 KiB can be cut short. Other systems are untested.
 - **A browser console write** cannot fail.
 - **What is untested.** Under WASI only a write the host refuses outright is tested. The closed pipe and full disk
-  answers are untested. On Windows the answer follows the C runtime's error code, which is untested.
+  answers are untested. On Windows native the full disk and closed handle answers are untested.
 
 ### Writing a long output
 
@@ -397,10 +399,15 @@ Code that suspends can write a `Flow` the same way, with `outEach` from
 ### Writing your last message after a closed pipe
 
 On Linux and macOS a write to a closed pipe ends the process with `SIGPIPE` before `writeResult()` can answer. That
-is usually what you want: `yourtool | head -1` stops quietly. kern does not change it.
+is usually what you want: `yourtool | head -1` stops quietly. kern:terminal does not change it.
 
-Ignore the signal yourself when you still need to act after the pipe closes, for example to write a last message to
-stderr or choose your own exit code:
+When you still need to act after the pipe closes, for example to remove a temporary file or write a last message to
+stderr, call [`kern:process`](../process/README.md#writes-to-a-closed-pipe)'s `handleWriteSignals()` first thing in
+`main`. Writes to the closed pipe then fail as `BrokenPipe`, and its `endByBrokenPipe()` ends the process by `SIGPIPE`
+once you are done, as GNU tools end.
+
+kern:process does not build for macOS and iOS yet. There, ignore the signal yourself; programs your program starts
+then inherit the ignore, so a `yes` started from it prints an error in `yes | head -1` instead of stopping quietly:
 
 ```kotlin
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -414,9 +421,7 @@ fun ignoreBrokenPipes() {
 }
 ```
 
-- Call it first thing in `main`.
-- Windows has no `SIGPIPE`, so with a mingw target this goes in `linuxMain`, `appleMain` or `androidNativeMain`
-  rather than `nativeMain`.
+- Call it first thing in `main`, in `appleMain`.
 - Writes to the closed pipe then fail as `BrokenPipe`.
 
 ## Reading standard input

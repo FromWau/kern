@@ -1,0 +1,46 @@
+package = com.fromwau.kern.exec.forkprobe
+---
+#include <pthread.h>
+#include <signal.h>
+#include <unistd.h>
+
+// Test-only: a handler that reports when it runs in any process but the one that installed it, and a thread that
+// keeps sending a signal to this process group while children start.
+static pid_t kern_probe_installer;
+static int kern_probe_fd = -1;
+static volatile int kern_probe_spamming = 0;
+static pthread_t kern_probe_spammer;
+
+static void kern_probe_on_signal(int signal) {
+    (void) signal;
+    if (getpid() != kern_probe_installer) {
+        char ran = 'X';
+        write(kern_probe_fd, &ran, 1);
+    }
+}
+
+// Installs the handler for signal; a child that runs it writes one byte to fd.
+static int kern_probe_install(int signal, int fd) {
+    kern_probe_installer = getpid();
+    kern_probe_fd = fd;
+    struct sigaction action;
+    action.sa_handler = kern_probe_on_signal;
+    action.sa_flags = SA_RESTART;
+    sigemptyset(&action.sa_mask);
+    return sigaction(signal, &action, 0);
+}
+
+static void *kern_probe_spam(void *signal) {
+    while (kern_probe_spamming) kill(0, (int) (long) signal);
+    return 0;
+}
+
+static int kern_probe_start_spam(int signal) {
+    kern_probe_spamming = 1;
+    return pthread_create(&kern_probe_spammer, 0, kern_probe_spam, (void *) (long) signal);
+}
+
+static void kern_probe_stop_spam(void) {
+    kern_probe_spamming = 0;
+    pthread_join(kern_probe_spammer, 0);
+}

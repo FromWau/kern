@@ -19,6 +19,8 @@ kotlin {
     // fork and exec, and Kotlin is not one.
     targets.withType<KotlinNativeTarget>().configureEach {
         compilations.getByName("main").cinterops.create("spawn")
+        // ForkSignalTest's signal handler, which has to be C as well.
+        compilations.getByName("test").cinterops.create("forkProbe")
     }
 
     sourceSets {

@@ -61,8 +61,8 @@ static void *kern_process_read_requests(void *read_end) {
 // After a stop's request, any exit ends the process with the stop's code.
 static void kern_process_at_exit(void) {
     int signal = kern_process_requested;
-    // A signal during a failed install's rollback leaves no handler to wait for.
-    if (signal == 0 || !kern_process_installed) return;
+    // A signal during a failed install's rollback leaves no handler to wait for; SIGPIPE marks endByBrokenPipe's claim.
+    if (signal == 0 || signal == SIGPIPE || !kern_process_installed) return;
     if (kern_process_stopping) _exit(kern_process_stop_exit_code >= 0 ? kern_process_stop_exit_code : 128 + signal);
     if (pthread_equal(pthread_self(), kern_process_reader)) return;
     pthread_mutex_lock(&kern_process_lock);
@@ -85,9 +85,10 @@ static int kern_process_handler_returned(int exit_code) {
     return exit_waiting;
 }
 
-// The first request's signal number, or 0 before one.
+// The first request's signal number, or 0 before one. SIGPIPE is endByBrokenPipe's claim, not a request.
 static int kern_process_request_signal(void) {
-    return kern_process_requested;
+    int signal = kern_process_requested;
+    return signal == SIGPIPE ? 0 : signal;
 }
 
 // Handles SIGINT, SIGTERM and SIGHUP with kern_process_on_signal, leaving any that is ignored ignored. Returns 0, or
@@ -178,4 +179,82 @@ static int kern_process_install_stop(int exit_code) {
     }
     kern_process_installed = 1;
     return 0;
+}
+
+static const int kern_process_write_signals[] = { SIGPIPE, SIGXFSZ };
+#define KERN_PROCESS_WRITE_SIGNAL_COUNT 2
+
+// Does nothing, so the write the signal came from fails with EPIPE or EFBIG. Unlike SIG_IGN, exec resets a handler to
+// the default, so the programs this process starts still die by the signal as usual.
+static void kern_process_ignore_write_signal(int signal) {
+    (void) signal;
+}
+
+// Gives SIGPIPE and SIGXFSZ the no-op handler where they are at their default or ignored, leaving a handler the program
+// set. An ignore is replaced too: it is usually inherited (Python's os.system), and would reach every program
+// this one starts. Returns 0, or the errno of the step that failed, in which case every handler it replaced is
+// restored.
+static int kern_process_handle_write_signals(void) {
+    struct sigaction action;
+    action.sa_handler = kern_process_ignore_write_signal;
+    action.sa_flags = SA_RESTART;
+    sigemptyset(&action.sa_mask);
+
+    struct sigaction previous[KERN_PROCESS_WRITE_SIGNAL_COUNT];
+    int replaced[KERN_PROCESS_WRITE_SIGNAL_COUNT] = { 0 };
+    for (int i = 0; i < KERN_PROCESS_WRITE_SIGNAL_COUNT; i++) {
+        int signal = kern_process_write_signals[i];
+        if (sigaction(signal, 0, &previous[i]) == 0) {
+            // The default and the ignore are the same values with or without SA_SIGINFO.
+            int own_handler = previous[i].sa_handler != SIG_DFL && previous[i].sa_handler != SIG_IGN;
+#if defined(__ANDROID__)
+            // Android 5 and 6 install debuggerd's crash reporter as a three-argument handler before main; it re-raises.
+            if (previous[i].sa_flags & SA_SIGINFO) own_handler = 0;
+#endif
+            if (own_handler) continue;
+            if (sigaction(signal, &action, 0) == 0) {
+                replaced[i] = 1;
+                continue;
+            }
+        }
+        int failure = errno;
+        for (int j = 0; j < i; j++) {
+            if (replaced[j]) sigaction(kern_process_write_signals[j], &previous[j], 0);
+        }
+        return failure;
+    }
+    return 0;
+}
+
+// Ends the process by SIGPIPE, at its default and unblocked, before raise returns. It claims the first request's
+// slot. After an earlier request it exits instead: a death by signal runs no atexit hook, and kern_process_at_exit
+// must wait for the handler or apply the stop's code. Called by the handler itself, it raises: the handler decides.
+// A request after it ends the process as a second one does. Returns only the errno of a failed step, with SIGPIPE's
+// action restored.
+static int kern_process_raise_broken_pipe(void) {
+    int earlier = __sync_val_compare_and_swap(&kern_process_requested, 0, SIGPIPE);
+    int first = earlier == 0;
+    int in_handler = kern_process_installed && !kern_process_stopping
+        && pthread_equal(pthread_self(), kern_process_reader);
+    // A SIGPIPE claim is another thread ending the same way, not a request: raise alongside it.
+    if (!first && earlier != SIGPIPE && kern_process_installed && !in_handler) exit(128 + SIGPIPE);
+    struct sigaction default_action, previous;
+    default_action.sa_handler = SIG_DFL;
+    default_action.sa_flags = 0;
+    sigemptyset(&default_action.sa_mask);
+    int failure = 0;
+    int saved = sigaction(SIGPIPE, &default_action, &previous) == 0;
+    if (!saved) failure = errno;
+    sigset_t pipe_only;
+    sigemptyset(&pipe_only);
+    sigaddset(&pipe_only, SIGPIPE);
+    if (failure == 0) failure = pthread_sigmask(SIG_UNBLOCK, &pipe_only, 0);
+    if (failure == 0) {
+        raise(SIGPIPE);
+        // Unreachable unless the system breaks raise's promise; the exit a shell shows for SIGPIPE is the next best.
+        _exit(128 + SIGPIPE);
+    }
+    if (saved) sigaction(SIGPIPE, &previous, 0);
+    if (first) kern_process_requested = 0;
+    return failure;
 }

@@ -14,10 +14,10 @@ import platform.posix.open
 import kotlin.native.concurrent.ObsoleteWorkersApi
 import kotlin.native.concurrent.TransferMode
 import kotlin.native.concurrent.Worker
-import kotlin.native.concurrent.waitForMultipleFutures
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ObsoleteWorkersApi::class, ExperimentalForeignApi::class)
 class ChildEventsTest {
@@ -102,7 +102,7 @@ class ChildEventsTest {
         val worker = Worker.start()
         try {
             val future = worker.execute(TransferMode.SAFE, { this }) { listOf(it.next(), it.next()) }
-            val returned = waitForMultipleFutures(listOf(future), 2000).isNotEmpty()
+            val returned = future.computedWithin(2.seconds)
             if (!returned) end()
             val result = future.result
             assertTrue(returned, "next() blocked: $result")

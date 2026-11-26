@@ -1,8 +1,14 @@
 package com.fromwau.kern.process
 
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.result.isSuccess
 import com.fromwau.kern.result.onError
+import com.fromwau.kern.terminal.BROKEN_PIPE_EXIT
+import com.fromwau.kern.terminal.Terminal
+import com.fromwau.kern.terminal.WriteError
+import com.fromwau.kern.terminal.defaultTerminal
 
 // The README's samples, compiled here so they keep compiling without warnings. Nothing calls them.
 
@@ -63,5 +69,26 @@ private fun stoppingAWorkerLoop() {
         while (stop?.requested != true) processNextJob()
     } finally {
         deleteTempFiles()
+    }
+}
+
+// kotlin.system.exitProcess exists on the JVM and natively only, and these samples compile for every target.
+private fun exitProcess(code: Int): Nothing = error("exit $code")
+
+private fun printReport(terminal: Terminal) = terminal.out("report\n")
+
+private fun removeTemporaryFiles() = Unit
+
+private fun writesToAClosedPipe() {
+    val terminal = defaultTerminal()
+    handleWriteSignals().onError { terminal.err("a closed pipe still ends this program: $it\n") }
+    printReport(terminal)
+    terminal.afterWrites { written ->
+        removeTemporaryFiles()
+        if (written.errorOrNull() is WriteError.BrokenPipe) {
+            endByBrokenPipe()
+            exitProcess(BROKEN_PIPE_EXIT)
+        }
+        exitProcess(if (written.isSuccess()) 0 else 1)
     }
 }

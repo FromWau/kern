@@ -21,8 +21,11 @@ import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.addressOf
 import platform.posix.SIGHUP
 import platform.posix.SIGINT
+import platform.posix.SIGPIPE
 import platform.posix.SIGTERM
 import platform.posix.SIG_BLOCK
+import platform.posix.SIG_DFL
+import platform.posix.signal
 import platform.posix.atexit
 import platform.posix.pause
 import platform.posix.sleep
@@ -83,6 +86,16 @@ fun shutdownChildMain(args: Array<String>) {
             error("main failed")
         }
         "exit3" -> install { exitProcess(3) }
+        // Set first, so the test does not depend on how its runner started this process; kern must leave it as it is.
+        "handle, write to a closed pipe" -> {
+            signal(SIGPIPE, SIG_DFL)
+            install { request -> say("handled $request") }
+            say("ready")
+            say("writing")
+            val _ = writeToAClosedPipe()
+            say("the write returned")
+            return
+        }
         "handle exit 0" -> install(exitCode = 0) { request -> say("handled $request") }
         "block exit 0" -> install(exitCode = 0) { request ->
             say("handling $request")
@@ -231,8 +244,8 @@ private fun threadKind(request: ShutdownRequest): String = memScoped {
     "$thread thread, signal $blocked"
 }
 
-// Unbuffered, so the parent sees each line as soon as it is said.
-private fun say(line: String) {
+/** Writes [line] to stdout unbuffered, so the parent sees it at once, failing when it cannot. */
+internal fun say(line: String) {
     val bytes = "$line\n".encodeToByteArray()
     bytes.usePinned { pinned ->
         check(write(1, pinned.addressOf(0), bytes.size.convert()) == bytes.size.toLong()) { "cannot write \"$line\"" }

@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.process
 
+import com.fromwau.kern.terminal.shellQuoted
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -18,6 +19,8 @@ import platform.posix.SIGABRT
 import platform.posix.SIGHUP
 import platform.posix.SIGINT
 import platform.posix.SIGKILL
+import platform.posix.SIGPIPE
+import platform.posix.SIGQUIT
 import platform.posix.SIGTERM
 import platform.posix.fclose
 import platform.posix.fileno
@@ -153,7 +156,7 @@ class ShutdownLinuxTest {
 
     @Test
     fun aHangupIgnoredAtStartStaysIgnoredWhileATerminateIsHandled() {
-        val child = NativeChild.start("handle", hangupIgnored = true)
+        val child = NativeChild.start("handle", ignoredAtStart = "HUP")
         child.signal(SIGHUP)
         child.signal(SIGTERM)
 
@@ -165,6 +168,80 @@ class ShutdownLinuxTest {
             exit.toString(),
         )
     }
+
+    @Test
+    fun anInterruptIgnoredAtStartStaysIgnoredWhileATerminateIsHandled() {
+        val child = NativeChild.start("handle", ignoredAtStart = "INT")
+        child.signal(SIGINT)
+        child.signal(SIGTERM)
+
+        val exit = child.finish()
+        assertEquals(143, exit.code, exit.toString())
+        assertEquals(listOf("handled Terminate"), handled(exit), exit.toString())
+    }
+
+    @Test
+    fun aTerminateIgnoredAtStartStaysIgnoredWhileAnInterruptIsHandled() {
+        val child = NativeChild.start("handle", ignoredAtStart = "TERM")
+        child.signal(SIGTERM)
+        child.signal(SIGINT)
+
+        val exit = child.finish()
+        assertEquals(130, exit.code, exit.toString())
+        assertEquals(listOf("handled Interrupt"), handled(exit), exit.toString())
+    }
+
+    @Test
+    fun sigquitIsNoRequestAndEndsTheProcessBySignal3WithoutTheHandler() {
+        val child = NativeChild.start("handle")
+        child.signal(SIGQUIT)
+
+        val exit = child.finish()
+        assertEquals(-SIGQUIT, exit.code, exit.toString())
+        assertEquals(emptyList(), handled(exit), exit.toString())
+    }
+
+    @Test
+    fun sigpipeIsNoRequestAndAWriteToAClosedPipeEndsTheProcessBySignal13WithoutTheHandler() {
+        val exit = NativeChild.start("handle, write to a closed pipe").finish()
+
+        assertEquals(-SIGPIPE, exit.code, exit.toString())
+        assertEquals(listOf("writing"), exit.lines.drop(1), exit.toString())
+    }
+
+    @Test
+    fun aStopRecordsAnInterrupt() {
+        val child = NativeChild.start("stop")
+        child.signal(SIGINT)
+
+        val exit = child.finish()
+        assertEquals(130, exit.code, exit.toString())
+        assertEquals(listOf("job finished after Interrupt"), exit.lines.drop(1), exit.toString())
+    }
+
+    @Test
+    fun aStopRecordsAHangup() {
+        val child = NativeChild.start("stop")
+        child.signal(SIGHUP)
+
+        val exit = child.finish()
+        assertEquals(129, exit.code, exit.toString())
+        assertEquals(listOf("job finished after Hangup"), exit.lines.drop(1), exit.toString())
+    }
+
+    @Test
+    fun aStopLeavesAnInterruptIgnoredAtStartIgnored() {
+        val child = NativeChild.start("stop", ignoredAtStart = "INT")
+        child.signal(SIGINT)
+        child.signal(SIGTERM)
+
+        val exit = child.finish()
+        assertEquals(143, exit.code, exit.toString())
+        assertEquals(listOf("job finished after Terminate"), exit.lines.drop(1), exit.toString())
+    }
+
+    private fun handled(exit: NativeChild.Exit): List<String> =
+        exit.lines.filter { it.startsWith("handled") }.map { it.substringBefore(" on ") }
 
     @Test
     fun mainReturningWhileTheHandlerRunsStillExits143OnceTheHandlerIsDone() {
@@ -356,10 +433,7 @@ private class NativeChild(
 
     fun finish(): Exit {
         while (!ended) readMore()
-        val status = pclose(shell)
-        val signalled = status and 0x7f
-        val code = if (signalled == 0) (status shr 8) and 0xff else -signalled
-        val exit = Exit(code, seen.toList(), readStderr())
+        val exit = Exit(exitCodeOf(pclose(shell)), seen.toList(), readStderr())
         unlink(stderrPath)
         return exit
     }
@@ -401,15 +475,16 @@ private class NativeChild(
 
         fun start(
             mode: String,
-            hangupIgnored: Boolean = false,
+            ignoredAtStart: String? = null,
             awaitReady: Boolean = true,
         ): NativeChild {
             val program = getenv("KERN_PROCESS_CHILD")?.toKString() ?: fail("KERN_PROCESS_CHILD is not set")
             val stderrPath = "/tmp/kern-process-child-${getpid()}-${counter++}.err"
             // The shell prints its pid and then becomes the child, keeping it. An ignored signal stays ignored
-            // across exec, which is all nohup does to SIGHUP.
-            val ignoreHangup = if (hangupIgnored) "trap '' HUP; " else ""
-            val script = "exec 2>'$stderrPath'; ${ignoreHangup}echo \$\$; exec '$program' '$mode'"
+            // across exec, which is all nohup does to SIGHUP. No core file for a death by SIGQUIT.
+            val ignore = if (ignoredAtStart != null) "trap '' $ignoredAtStart; " else ""
+            val script = "exec 2>${stderrPath.shellQuoted()}; ulimit -c 0; ${ignore}echo \$\$; exec " +
+                "${program.shellQuoted()} ${mode.shellQuoted()}"
             val shell = popen(script, "r") ?: fail("popen failed")
             return NativeChild(shell, stderrPath).also { if (awaitReady) it.awaitLine("ready") }
         }
@@ -429,4 +504,10 @@ private fun readFile(path: String): String {
     }
     fclose(file)
     return text.toString()
+}
+
+/** A `pclose` status as an exit code, or as minus the signal that ended the child. */
+internal fun exitCodeOf(status: Int): Int {
+    val signal = status and 0x7f
+    return if (signal != 0) -signal else (status shr 8) and 0xff
 }

@@ -52,7 +52,8 @@ public interface Child {
      * the group's id may be another process's by then. A child that already ended is not an error.
      *
      * This works after [ChildEvent.Failed] and after [detach] as before them, so a child you gave up waiting for can
-     * still be ended.
+     * still be ended. In a program that ignores SIGCHLD the system reaps the child itself, so its group's id is held
+     * only while something the child left runs in it; once the group is empty, the id may be another process's.
      */
     public fun stop(signal: Signal = Signal.Terminate): EmptyResult<ExecError>
 

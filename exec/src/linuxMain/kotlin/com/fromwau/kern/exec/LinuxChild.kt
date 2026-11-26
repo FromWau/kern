@@ -98,7 +98,8 @@ internal fun startLinuxChild(
 
     if (stdin is Stdin.Bytes) {
         val writer = fds.stdinWriter
-        val started = startThread { writeStdin(writer, stdin.bytes, events) }
+        val write = testStdinWrite
+        val started = startThread { writeStdin(writer, stdin.bytes, events, write) }
         if (started != 0) return fds.failed(ExecError.StartFailed(command.argv, reason(started)))
         fds.stdinWriter = -1
     }
@@ -278,14 +279,29 @@ private fun MemScope.cStrings(strings: List<ByteArray>): CPointer<CPointerVar<By
     return array
 }
 
-/** Runs on a thread of its own, so a child that writes before it reads cannot block `start`. */
-private fun writeStdin(fd: Int, bytes: ByteArray, events: ChildEvents) {
+/**
+ * Writes the stdin of each child started while it is set, in place of the system, on the thread that would. A test
+ * fails the write with it: it returns null when done, or the failure's message.
+ */
+internal var testStdinWrite: ((ByteArray) -> String?)? = null
+
+/**
+ * Runs on a thread of its own, so a child that writes before it reads cannot block `start`. Closes [fd]; [write]
+ * stands in for the system when set.
+ */
+private fun writeStdin(fd: Int, bytes: ByteArray, events: ChildEvents, write: ((ByteArray) -> String?)?) {
+    val failure = if (write != null) write(bytes).also { close(fd) } else writeAll(fd, bytes)
+    if (failure != null) events.stdinFailed(ExecError.StdinFailed(failure))
+}
+
+/** Writes all of [bytes] to [fd], then closes it. Returns null when done or the child closed its end, else why not. */
+private fun writeAll(fd: Int, bytes: ByteArray): String? {
     val failure = if (bytes.isEmpty()) {
         kern_exec_write_all(fd, null, 0u)
     } else {
         bytes.usePinned { kern_exec_write_all(fd, it.addressOf(0), bytes.size.convert()) }
     }
-    if (failure != 0) events.post(ChildEvent.Failed(ExecError.StdinFailed(reason(failure))))
+    return if (failure == 0) null else reason(failure)
 }
 
 /** One of the child's output pipes, read non-blocking; its fd is -1 once it reached end of file. */
@@ -328,6 +344,7 @@ private class Reader(
                 awaitReady()
             }
         }
+        events.takeStdinFailure()?.let { fail(it) }
         events.awaitLetGo()
         release()
         events.end()
@@ -348,7 +365,13 @@ private class Reader(
             if (errno != EINTR) giveUp(reason(errno))
             return
         }
-        if (watched[fds.lastIndex].revents.toInt() != 0) kern_exec_take_wake(wake)
+        if (watched[fds.lastIndex].revents.toInt() != 0) {
+            kern_exec_take_wake(wake)
+            events.takeStdinFailure()?.let {
+                readPending()
+                fail(it)
+            }
+        }
         // The exit first: awaitExit reads what the pipes hold at that moment anyway, all of it before Exited.
         if (watchesPidfd && watched[open.size].revents.toInt() != 0) {
             awaitExit()
@@ -370,19 +393,12 @@ private class Reader(
         val signal = alloc<IntVar>()
         val failure = kern_exec_wait(pidfd, pid, 1, exitStatus.ptr, signal.ptr)
         exited = true
+        readPending()
         if (failure != 0) {
-            events.post(ChildEvent.Failed(ExecError.WaitFailed(pid, reason(failure))))
+            fail(ExecError.WaitFailed(pid, reason(failure)))
             return
         }
         held = true
-        for (pipe in pipes) {
-            var unread = if (pipe.isOpen) kern_exec_pending(pipe.fd) else 0
-            while (unread > 0) {
-                val count = readOnce(pipe, unread)
-                if (count == 0) break
-                unread -= count
-            }
-        }
         val code = exitCodeOf(exitStatus.value.takeIf { it >= 0 }, signal.value.takeIf { it >= 0 })
         events.post(ChildEvent.Exited(code))
     }
@@ -400,12 +416,32 @@ private class Reader(
                 count == 0 -> closePipe(pipe)
                 errno == EINTR -> continue
                 errno != EAGAIN -> {
-                    events.post(ChildEvent.Failed(ExecError.ReadFailed(pipe.stream, reason(errno))))
+                    fail(ExecError.ReadFailed(pipe.stream, reason(errno)))
                     closePipe(pipe)
                 }
             }
             return 0
         }
+    }
+
+    /** Reads what each open pipe holds at this moment, and no more. */
+    private fun readPending() {
+        for (pipe in pipes) {
+            var unread = if (pipe.isOpen) kern_exec_pending(pipe.fd) else 0
+            while (unread > 0) {
+                val count = readOnce(pipe, unread)
+                if (count == 0) break
+                unread -= count
+            }
+        }
+    }
+
+    /** Posts [error] after what the decoders still hold: nothing is posted after a [ChildEvent.Failed]. */
+    private fun fail(error: ExecError) {
+        for (pipe in pipes) {
+            if (pipe.isOpen) post(pipe.decoder.end(), pipe.stream)
+        }
+        events.post(ChildEvent.Failed(error))
     }
 
     private fun closePipe(pipe: OutputPipe) {
@@ -418,9 +454,10 @@ private class Reader(
         if (text.isNotEmpty()) events.post(ChildEvent.Output(text, stream))
     }
 
-    /** A failed poll leaves nothing to read by: report it, let go of the pipes, and still reap the child. */
+    /** After a failed poll: report it after what the pipes hold, let go of them, and still reap the child. */
     private fun giveUp(reason: String) {
-        events.post(ChildEvent.Failed(ExecError.WaitFailed(pid, reason)))
+        readPending()
+        fail(ExecError.WaitFailed(pid, reason))
         pipes.filter { it.isOpen }.forEach { closePipe(it) }
         if (!exited) awaitExit()
         outputClosed = true
@@ -464,6 +501,7 @@ internal class ChildEvents(private val wake: Int) {
     private var released = false
     private var finished = false
     private var exhausted = false
+    private var stdinFailure: ExecError? = null
 
     fun started(pid: Int) = locked { start = Ok(pid) }
 
@@ -491,6 +529,16 @@ internal class ChildEvents(private val wake: Int) {
 
     /** The reader is done: nothing more comes. */
     fun end() = locked { endLocked() }
+
+    /** Hands [error], from the thread writing stdin, to the reader: woken, it posts what the pipes hold, then it. */
+    fun stdinFailed(error: ExecError) = locked {
+        if (ended) return@locked
+        stdinFailure = error
+        kern_exec_wake(wake)
+    }
+
+    /** The error [stdinFailed] handed over, once. */
+    fun takeStdinFailure(): ExecError? = locked { stdinFailure.also { stdinFailure = null } }
 
     fun next(): ChildEvent? = locked {
         while (queue.isEmpty() && !finished && !ended && !failed && !detached) pthread_cond_wait(changed.ptr, lock.ptr)

@@ -10,7 +10,6 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 class ControlTest {
     @Test
@@ -23,9 +22,9 @@ class ControlTest {
     @Test
     fun `stop ends every process of a pipeline`() {
         withChild(sh("sleep 30 | sleep 31; wait")) { child ->
-            assertTrue(eventually(2.seconds) { sleepers().isNotEmpty() }, "the pipeline did not start")
+            assertTrue(eventually(2.seconds) { sleepsIn(child.pid).isNotEmpty() }, "the pipeline did not start")
             assertEquals(Ok(Unit), child.stop())
-            assertTrue(eventually(2.seconds) { sleepers().isEmpty() }, "still running: ${sleepers()}")
+            assertTrue(eventually(2.seconds) { sleepsIn(child.pid).isEmpty() }, "still running: ${sleepsIn(child.pid)}")
         }
     }
 
@@ -50,9 +49,9 @@ class ControlTest {
     @Test
     fun `stop ends every process of a pipeline started in a new session`() {
         withChild(sh("sleep 30 | sleep 31; wait").copy(newSession = true)) { child ->
-            assertTrue(eventually(2.seconds) { sleepers().isNotEmpty() }, "the pipeline did not start")
+            assertTrue(eventually(2.seconds) { sleepsIn(child.pid).isNotEmpty() }, "the pipeline did not start")
             assertEquals(Ok(Unit), child.stop())
-            assertTrue(eventually(2.seconds) { sleepers().isEmpty() }, "still running: ${sleepers()}")
+            assertTrue(eventually(2.seconds) { sleepsIn(child.pid).isEmpty() }, "still running: ${sleepsIn(child.pid)}")
         }
     }
 
@@ -100,14 +99,14 @@ class ControlTest {
         val child = SystemStarter.start(sh("sleep 32 >/dev/null 2>&1 & exit 0")).assertSuccess()
         val taken = listOf(child.next(), child.next()).toSet()
         assertEquals(setOf(ChildEvent.Exited(0), ChildEvent.OutputClosed), taken)
-        assertTrue(eventually(2.seconds) { redirectedJob().isNotEmpty() }, "the job did not start")
+        assertTrue(eventually(2.seconds) { sleepsIn(child.pid).isNotEmpty() }, "the job did not start")
 
         try {
             assertEquals(Ok(Unit), child.stop())
-            assertTrue(eventually(2.seconds) { redirectedJob().isEmpty() }, "still running: ${redirectedJob()}")
+            assertTrue(eventually(2.seconds) { sleepsIn(child.pid).isEmpty() }, "still running: ${sleepsIn(child.pid)}")
             assertEquals(null, child.next())
         } finally {
-            val _ = Command(listOf("pkill", "-f", "^sleep 32$")).events()
+            killSleepsIn(child.pid)
         }
     }
 
@@ -197,22 +196,5 @@ class ControlTest {
         val events = inBackground { drain() }(timeout)
         assertTrue(events != null, "the events did not end within $timeout")
         return events
-    }
-
-    /** The pids of the pipeline's two sleeps that are still running. */
-    private fun redirectedJob(): String = Command(listOf("pgrep", "-f", "^sleep 32$")).events().text(ChildStream.Stdout)
-
-    // Anchored: a shell whose own arguments quote these command lines would match them otherwise.
-    private fun sleepers(): String =
-        Command(listOf("pgrep", "-f", "^sleep 3[01]$")).events().text(ChildStream.Stdout)
-
-    /** Whether [condition] holds within [timeout], checked every 50 ms. */
-    private fun eventually(timeout: Duration, condition: () -> Boolean): Boolean {
-        val started = TimeSource.Monotonic.markNow()
-        while (!condition()) {
-            if (started.elapsedNow() > timeout) return false
-            val _ = sh("sleep 0.05").events()
-        }
-        return true
     }
 }

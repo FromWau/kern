@@ -25,21 +25,35 @@ kotlin {
         .matching { it.konanTarget.family != Family.MINGW }
         .configureEach { compilations.getByName("main").cinterops.create("signals") }
 
-    // The Linux tests signal a child process: this binary, built from the test sources.
+    // The Linux and mingw tests send shutdown requests to a child process: this binary, built from the test sources.
     targets.withType<KotlinNativeTarget>()
-        .matching { it.konanTarget.family == Family.LINUX }
+        .matching { it.konanTarget.family == Family.LINUX || it.konanTarget.family == Family.MINGW }
         .configureEach {
             val target = this
             binaries.executable("shutdownChild", listOf(NativeBuildType.DEBUG)) {
                 compilation = compilations.getByName("test")
                 entryPoint = "com.fromwau.kern.process.shutdownChildMain"
             }
+            // The write-signal child is Linux only: SIGPIPE and SIGXFSZ, which it raises, do not exist on Windows.
+            val linux = target.konanTarget.family == Family.LINUX
+            if (linux) {
+                binaries.executable("writeSignalsChild", listOf(NativeBuildType.DEBUG)) {
+                    compilation = compilations.getByName("test")
+                    entryPoint = "com.fromwau.kern.process.writeSignalsChildMain"
+                }
+            }
             tasks.withType<KotlinNativeTest>()
                 .matching { it.name == "${target.name}Test" }
                 .configureEach {
                     val child = target.binaries.getExecutable("shutdownChild", NativeBuildType.DEBUG)
                     inputs.files(child.linkTaskProvider)
-                    environment("KERN_PROCESS_CHILD", child.outputFile.absolutePath)
+                    if (linux) {
+                        // The mingw test finds the child next to itself instead.
+                        environment("KERN_PROCESS_CHILD", child.outputFile.absolutePath)
+                        val writeChild = target.binaries.getExecutable("writeSignalsChild", NativeBuildType.DEBUG)
+                        inputs.files(writeChild.linkTaskProvider)
+                        environment("KERN_PROCESS_WRITE_CHILD", writeChild.outputFile.absolutePath)
+                    }
                 }
         }
 
@@ -51,6 +65,8 @@ kotlin {
 
         commonTest.dependencies {
             implementation(project(":result-test"))
+            // The README's closed-pipe sample writes through kern:terminal; the Linux tests quote with its shellQuoted.
+            implementation(project(":terminal"))
         }
 
         // Linux and androidNative share the sigaction handler; mingw has console control events instead.

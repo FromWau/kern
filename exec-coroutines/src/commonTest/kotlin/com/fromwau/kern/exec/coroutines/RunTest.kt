@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -25,6 +26,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+
+private val tag = Random.nextInt(100_000, 1_000_000)
 
 class RunTest {
     @Test
@@ -46,41 +49,41 @@ class RunTest {
     @Test
     fun `run returns at the exit and stops a background job the command left`() = runBlocking {
         val started = TimeSource.Monotonic.markNow()
-        val finished = SystemStarter.run(sh("echo now; (sleep 37.1; echo late) & exit 0"))
+        val finished = SystemStarter.run(sh("echo now; (${job("37.1")}; echo late) & exit 0"))
         val took = started.elapsedNow()
 
         assertEquals(Ok(Finished(stdout = "now\n", stderr = "", exitCode = 0)), finished)
         assertTrue(took < 3.seconds, "took $took")
-        assertTrue(gone("sleep 37.1", within = 2.seconds), "the background job still runs")
+        assertTrue(gone(job("37.1"), within = 2.seconds), "the background job still runs")
     }
 
     @Test
     fun `a job that ignores SIGTERM is killed after the grace`() = runBlocking {
         val started = TimeSource.Monotonic.markNow()
-        val finished = SystemStarter.run(sh("trap '' TERM; sleep 37.2 & echo up; exit 0"))
+        val finished = SystemStarter.run(sh("trap '' TERM; ${job("37.2")} & echo up; exit 0"))
         val took = started.elapsedNow()
 
         assertEquals(Ok(Finished(stdout = "up\n", stderr = "", exitCode = 0)), finished)
         assertTrue(took >= 2.seconds && took < 4.seconds, "took $took")
-        assertTrue(gone("sleep 37.2", within = 1.seconds), "the job that ignores SIGTERM still runs")
+        assertTrue(gone(job("37.2"), within = 1.seconds), "the job that ignores SIGTERM still runs")
     }
 
     @Test
     fun `past its timeout a command is stopped and answers what both streams got`() = runBlocking {
-        val finished = SystemStarter.run(sh("echo partial; echo warn >&2; sleep 37.3"), timeout = 1.seconds)
+        val finished = SystemStarter.run(sh("echo partial; echo warn >&2; ${job("37.3")}"), timeout = 1.seconds)
 
         assertEquals(Err(ExecError.TimedOut(1.seconds, stdout = "partial\n", stderr = "warn\n")), finished)
-        assertTrue(gone("sleep 37.3", within = 2.seconds), "the command still runs")
+        assertTrue(gone(job("37.3"), within = 2.seconds), "the command still runs")
     }
 
     @Test
     fun `cancelling run stops the command`() = runBlocking {
-        val running = launch(Dispatchers.Default) { val _ = SystemStarter.run(sh("sleep 37.4")) }
-        assertTrue(appears("sleep 37.4", within = 2.seconds), "the command did not start")
+        val running = launch(Dispatchers.Default) { val _ = SystemStarter.run(sh(job("37.4"))) }
+        assertTrue(appears(job("37.4"), within = 2.seconds), "the command did not start")
 
         withTimeout(2.seconds) { running.cancelAndJoin() }
 
-        assertTrue(gone("sleep 37.4", within = 4.seconds), "the command still runs")
+        assertTrue(gone(job("37.4"), within = 4.seconds), "the command still runs")
     }
 
     @Test
@@ -112,7 +115,7 @@ class RunTest {
     @Test
     fun `a background job that redirected its output is stopped too`() = runBlocking {
         val survived = (1..5).count { round ->
-            val line = "sleep 37.7$round"
+            val line = job("37.7$round")
             val _ = SystemStarter.run(sh("$line >/dev/null 2>&1 & exit 0"))
             delay(300.milliseconds)
             running(line).also { val _ = SystemStarter.run(Command(listOf("pkill", "-f", anchored(line)))) }
@@ -124,13 +127,19 @@ class RunTest {
     fun `a job in a session of its own that holds the output lets the call go after the grace`() = runBlocking {
         val started = TimeSource.Monotonic.markNow()
         // The pause lets the job reach its own session before the command exits and its group is stopped.
-        val finished = SystemStarter.run(sh("setsid sleep 37.8 & sleep 0.2; echo up; exit 0"))
+        val finished = SystemStarter.run(sh("setsid ${job("37.8")} & sleep 0.2; echo up; exit 0"))
         val took = started.elapsedNow()
-        val _ = SystemStarter.run(Command(listOf("pkill", "-f", anchored("sleep 37.8"))))
+        val _ = SystemStarter.run(Command(listOf("pkill", "-f", anchored(job("37.8")))))
 
         assertEquals(Ok(Finished(stdout = "up\n", stderr = "", exitCode = 0)), finished)
         assertTrue(took < 3.seconds, "took $took")
     }
+
+    /**
+     * `sleep` for [seconds] plus a fraction unique to this run, so a test run on another target at the same time
+     * never finds or ends this one's.
+     */
+    private fun job(seconds: String): String = "sleep $seconds 0.$tag"
 
     /** Whether no process runs exactly [commandLine] within [within]. */
     private suspend fun gone(commandLine: String, within: Duration): Boolean =

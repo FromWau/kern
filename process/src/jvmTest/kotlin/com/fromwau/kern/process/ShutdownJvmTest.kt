@@ -2,6 +2,7 @@ package com.fromwau.kern.process
 
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -95,7 +96,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `a hangup ignored at start stays ignored while a terminate is handled`() {
-        val child = Child.start("handle", hangupIgnored = true)
+        val child = Child.start("handle", ignoredAtStart = "HUP")
         child.signal("HUP")
         child.signal("TERM")
 
@@ -107,6 +108,85 @@ class ShutdownJvmTest {
             exit.toString(),
         )
     }
+
+    @Test
+    fun `an interrupt ignored at start stays ignored while a terminate is handled`() {
+        val child = Child.start("handle", ignoredAtStart = "INT")
+        child.signal("INT")
+        child.signal("TERM")
+
+        val exit = child.finish()
+        assertEquals(143, exit.code, exit.toString())
+        assertEquals(listOf("handled Terminate"), handled(exit), exit.toString())
+    }
+
+    @Test
+    fun `a terminate ignored at start stays ignored while an interrupt is handled`() {
+        val child = Child.start("handle", ignoredAtStart = "TERM")
+        child.signal("TERM")
+        child.signal("INT")
+
+        val exit = child.finish()
+        assertEquals(130, exit.code, exit.toString())
+        assertEquals(listOf("handled Interrupt"), handled(exit), exit.toString())
+    }
+
+    @Test
+    fun `SIGQUIT is no request and the JVM prints its thread dump and keeps running`() {
+        val child = Child.start("handle")
+        child.signal("QUIT")
+        child.awaitLine("a thread dump") { it.startsWith("Full thread dump") }
+        child.signal("TERM")
+
+        val exit = child.finish()
+        assertEquals(143, exit.code, exit.toString())
+        assertEquals(listOf("handled Terminate"), handled(exit), exit.toString())
+    }
+
+    @Test
+    fun `SIGPIPE is no request and the JVM catches it and keeps running`() {
+        val child = Child.start("handle")
+        child.signal("PIPE")
+        child.signal("TERM")
+
+        val exit = child.finish()
+        assertEquals(143, exit.code, exit.toString())
+        assertEquals(listOf("handled Terminate"), handled(exit), exit.toString())
+    }
+
+    @Test
+    fun `a stop records an interrupt`() {
+        val child = Child.start("stop")
+        child.signal("INT")
+
+        val exit = child.finish()
+        assertEquals(130, exit.code, exit.toString())
+        assertEquals(listOf("job finished after Interrupt"), exit.lines.drop(1), exit.toString())
+    }
+
+    @Test
+    fun `a stop records a hangup`() {
+        val child = Child.start("stop")
+        child.signal("HUP")
+
+        val exit = child.finish()
+        assertEquals(129, exit.code, exit.toString())
+        assertEquals(listOf("job finished after Hangup"), exit.lines.drop(1), exit.toString())
+    }
+
+    @Test
+    fun `a stop leaves an interrupt ignored at start ignored`() {
+        val child = Child.start("stop", ignoredAtStart = "INT")
+        child.signal("INT")
+        child.signal("TERM")
+
+        val exit = child.finish()
+        assertEquals(143, exit.code, exit.toString())
+        assertEquals(listOf("job finished after Terminate"), exit.lines.drop(1), exit.toString())
+    }
+
+    private fun handled(exit: Child.Exit): List<String> =
+        exit.lines.filter { it.startsWith("handled") }.map { it.substringBefore(" on ") }
 
     @Test
     fun `main returning while the handler runs still exits 143 once the handler is done`() {
@@ -383,13 +463,31 @@ class ShutdownJvmTest {
 private class Child(private val process: Process, private val stderrFile: File) {
     private val stdout = process.inputStream.bufferedReader()
     private val seen = mutableListOf<String>()
+    private val killed = AtomicBoolean(false)
 
-    fun awaitLine(expected: String) {
+    init {
+        // A deadline for every read: killing the child ends its output, so a blocked read returns.
+        Thread {
+            if (!process.waitFor(60, TimeUnit.SECONDS)) {
+                killed.set(true)
+                process.destroyForcibly()
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    fun awaitLine(expected: String) = awaitLine(expected) { it == expected }
+
+    fun awaitLine(
+        description: String,
+        matches: (String) -> Boolean,
+    ) {
         while (true) {
-            val line = stdout.readLine()
-                ?: fail("the child ended before printing \"$expected\": $seen\n${stderrFile.readText()}")
+            val line = stdout.readLine() ?: run {
+                val ended = if (killed.get()) "was killed after 60 s" else "ended"
+                fail("the child $ended before printing \"$description\": $seen\n${stderrFile.readText()}")
+            }
             seen += line
-            if (line == expected) return
+            if (matches(line)) return
         }
     }
 
@@ -399,11 +497,14 @@ private class Child(private val process: Process, private val stderrFile: File) 
     }
 
     fun finish(): Exit {
-        if (!process.waitFor(30, TimeUnit.SECONDS)) {
+        // Read first: a child whose output outgrows the pipe, such as a thread dump, cannot exit before it is read.
+        // The watchdog ends a child that never exits, which ends this read.
+        val rest = stdout.readLines()
+        if (killed.get() || !process.waitFor(30, TimeUnit.SECONDS)) {
             process.destroyForcibly().waitFor()
-            fail("the child did not exit: $seen\n${stderrFile.readText()}")
+            fail("the child did not exit: ${seen + rest}\n${stderrFile.readText()}")
         }
-        val exit = Exit(process.exitValue(), seen + stdout.readLines(), stderrFile.readText())
+        val exit = Exit(process.exitValue(), seen + rest, stderrFile.readText())
         stderrFile.delete()
         return exit
     }
@@ -414,14 +515,18 @@ private class Child(private val process: Process, private val stderrFile: File) 
         fun start(
             mode: String,
             jvmOptions: List<String> = emptyList(),
-            hangupIgnored: Boolean = false,
+            ignoredAtStart: String? = null,
             awaitReady: Boolean = true,
         ): Child {
             val java = File(File(System.getProperty("java.home"), "bin"), "java").absolutePath
             val command = listOf(java) + jvmOptions +
                 listOf("-cp", System.getProperty("java.class.path"), ShutdownChild::class.java.name, mode)
             // An ignored signal stays ignored across exec, which is all nohup does to SIGHUP.
-            val launch = if (hangupIgnored) listOf("sh", "-c", "trap '' HUP; exec \"$@\"", "sh") + command else command
+            val launch = if (ignoredAtStart != null) {
+                listOf("sh", "-c", "trap '' $ignoredAtStart; exec \"$@\"", "sh") + command
+            } else {
+                command
+            }
             val stderrFile = File.createTempFile("kern-process-child", ".err").apply { deleteOnExit() }
             val process = ProcessBuilder(launch).redirectError(stderrFile).start()
             return Child(process, stderrFile).also { if (awaitReady) it.awaitLine("ready") }

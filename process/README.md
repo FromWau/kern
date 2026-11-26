@@ -225,12 +225,82 @@ not reset it.
 **Signals that are not requests:**
 
 - `SIGKILL` and `SIGSTOP` cannot be caught on any platform, so `kill -9` ends the process without running anything.
-- `SIGPIPE` and `SIGQUIT` are not shutdown requests either.
-- Natively, a write to a closed pipe ends the process with 141 and runs no handler.
-- To act on the closed pipe instead, ignore `SIGPIPE` with `signal(SIGPIPE, SIG_IGN)` at startup. The write then fails
-  with an error.
-- The JVM ignores `SIGPIPE` itself, and `System.out` swallows the write error. Check `System.out.checkError()`. See
-  [kern:terminal's README](../terminal/README.md#writing-your-last-message-after-a-closed-pipe) for a snippet.
+- `SIGQUIT` (Ctrl-\\) is not a shutdown request. Natively it ends the process, with a core dump where the core size
+  limit allows one; the JVM prints a thread dump and keeps running.
+- Natively, a write to a closed pipe ends the process by `SIGPIPE` (a shell shows 141) and runs no handler. To act on
+  it instead, see [Writes to a closed pipe](#writes-to-a-closed-pipe).
+
+## Writes to a closed pipe
+
+On Linux a write to a pipe or socket whose reader is gone ends the process by `SIGPIPE` before the write can fail,
+and a write past the file size limit (`ulimit -f`) ends it by `SIGXFSZ`. `yourtool | head -1` then stops quietly,
+which is usually right, but nothing runs after it: no `finally`, no temporary file removed, no last message.
+
+`handleWriteSignals()` makes such a write fail instead, with `EPIPE` or `EFBIG`, which kern:terminal reports as
+`WriteError.BrokenPipe` and `WriteError.Refused`. Once your cleanup is done, `endByBrokenPipe()` ends the process by
+`SIGPIPE` after all, so the program that started yours sees what it sees from GNU tools:
+
+```kotlin
+import com.fromwau.kern.process.endByBrokenPipe
+import com.fromwau.kern.process.handleWriteSignals
+import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.result.isSuccess
+import com.fromwau.kern.result.onError
+import com.fromwau.kern.terminal.BROKEN_PIPE_EXIT
+import com.fromwau.kern.terminal.WriteError
+import com.fromwau.kern.terminal.defaultTerminal
+import kotlin.system.exitProcess
+
+fun main() {
+    val terminal = defaultTerminal()
+    handleWriteSignals().onError { terminal.err("a closed pipe still ends this program: $it\n") }
+    printReport(terminal)
+    terminal.afterWrites { written ->
+        removeTemporaryFiles()
+        if (written.errorOrNull() is WriteError.BrokenPipe) {
+            endByBrokenPipe()
+            exitProcess(BROKEN_PIPE_EXIT)
+        }
+        exitProcess(if (written.isSuccess()) 0 else 1)
+    }
+}
+```
+
+- Call `handleWriteSignals()` first thing in `main`. It changes the whole process, every thread and library in it.
+- It gives each signal a handler that does nothing. A handler your program set stays, except a three-argument
+  (`SA_SIGINFO`) one on Android native: Android 5 and 6 install their crash reporter there before `main`, which reports
+  a crash and ends the process anyway.
+- It replaces an ignore too, which your program usually inherited: Python's `os.system` starts programs with both
+  signals ignored. Your program's own writes fail either way.
+- Programs your program starts still get both signals at their default, so `yes` started from yours still stops quietly
+  in `yes | head -1`. A handler is reset when a program starts; an ignore (`SIG_IGN`) would not be, which is why this is
+  not `signal(SIGPIPE, SIG_IGN)`. kern:exec also resets both in the children it starts.
+- **Kotlin/Native's `println` drops write errors.** Under this call a loop that only prints never learns its reader is
+  gone, where `SIGPIPE` used to end it. Output past `ulimit -f` is lost while the program exits 0, where `SIGXFSZ` used
+  to end it loudly. Write through kern:terminal, which reports both.
+- On the JVM, `println` and `System.out` drop write errors as well. Check `System.out.checkError()`, or write through
+  kern:terminal.
+- A `kill -PIPE` from outside no longer ends the process either, so `timeout -s PIPE` stops working on it. It does
+  interrupt a thread waiting in `poll`, `epoll_wait` or a sleep, which then returns early with `EINTR`.
+- `endByBrokenPipe()` does not return on Linux and androidNative unless the system refuses, which answers
+  `System(code)`. Once a shutdown request has arrived it exits instead, as any exit does then: after an
+  `onShutdownRequest` handler and with its code, or with the stop's. Called from that handler itself, it still raises
+  `SIGPIPE`. Elsewhere it answers `Unsupported`, and the `exitProcess` after it ends the process with 141, the code a
+  shell shows for `SIGPIPE`.
+- The sample's `BrokenPipe` branch runs where kern:terminal can tell a closed pipe: Linux, androidNative and Windows
+  native. The JVM reports it as `Unknown`, so the sample exits 1 there. Node and WASI report `BrokenPipe` too, but have
+  no `exitProcess`: end the process there as your platform does.
+
+| platform | `handleWriteSignals()` | `endByBrokenPipe()` |
+|---|---|---|
+| Linux, androidNative | installs the handler: `Ok` | dies by `SIGPIPE` |
+| JVM | nothing to do, the JVM catches both signals itself: `Ok` | `Unsupported` |
+| Android app | nothing to do, the runtime blocks `SIGPIPE`: `Ok` | `Unsupported` |
+| Node (js, wasmJs) | nothing to do, Node ignores `SIGPIPE`: `Ok` | `Unsupported` |
+| Windows native, WASI, browser | nothing to do, no such signals: `Ok` | `Unsupported` |
+
+macOS and iOS are not built yet (see Targets). There `signal(SIGPIPE, SIG_IGN)` is the way, with the cost named
+above: programs started from yours inherit the ignore.
 
 ## In a library
 
@@ -295,6 +365,13 @@ when (val installed = onShutdownRequest { server.stop() }) {
 
 Import kern's `Result`. Without it, `Result` is Kotlin's own and the `when` does not compile.
 
+`handleWriteSignals()` and `endByBrokenPipe()` return a `Result<Unit, WriteSignalError>`:
+
+| `WriteSignalError` | when |
+|---|---|
+| `Unsupported` | `endByBrokenPipe()` only: no process here can end by `SIGPIPE` |
+| `System(code)` | the system refused, with its `errno`; `handleWriteSignals()` then changed nothing |
+
 ## Platforms
 
 | platform | requests | how |
@@ -302,13 +379,14 @@ Import kern's `Result`. Without it, `Result` is Kotlin's own and the `when` does
 | Linux, androidNative | `SIGINT`, `SIGTERM`, `SIGHUP` | a C signal handler wakes a thread of the module's own |
 | JVM on Linux and macOS | `SIGINT`, `SIGTERM`, `SIGHUP` | `sun.misc.Signal` |
 | JVM on Windows | `SIGINT`, `SIGTERM` | the JVM there has no `SIGHUP` |
-| Windows native (mingwX64) | Ctrl-C as `Interrupt`, closing the console as `Hangup` | `SetConsoleCtrlHandler` |
+| Windows native (mingwX64) | Ctrl-C and Ctrl-Break as `Interrupt`, closing the console as `Hangup` | `SetConsoleCtrlHandler` |
 | Node (js, wasmJs) | `SIGINT`, `SIGTERM`, `SIGHUP` | `process.on` |
 | browser, WASI, Android app | none | `Unsupported` |
 
 - On Linux and androidNative, the module's own thread runs your handler.
 - On the JVM on Linux and macOS, your handler runs on a thread of its own.
-- Windows native leaves Ctrl-Break alone.
+- On Windows native, a launcher that started your program in a process group of its own can stop it only by
+  Ctrl-Break, since Ctrl-C cannot be sent to one group, so Ctrl-Break runs your handler too.
 
 **Closing a Windows console** gives your handler about 5 seconds. With a stop, it gives `main` the same. Windows
 ends the process then, however far it got.

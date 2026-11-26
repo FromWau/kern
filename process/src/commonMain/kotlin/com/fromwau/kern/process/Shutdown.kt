@@ -11,7 +11,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** A request from outside for the process to stop, and the exit code the process ends with after handling it. */
 public enum class ShutdownRequest(public val exitCode: Int) {
-    /** Ctrl-C: SIGINT, or a console's Ctrl-C on Windows. */
+    /** Ctrl-C: SIGINT, or a console's Ctrl-C or Ctrl-Break on Windows. */
     Interrupt(130),
 
     /** SIGTERM, as sent by `kill`, a service manager or a container runtime. */
