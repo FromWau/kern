@@ -91,7 +91,10 @@ public class RecordingTerminal(
         lock.withLock { failures[error.stream] = error }
     }
 
-    /** Fails every later read of standard input with [error]. A later call replaces it. */
+    /**
+     * Fails every later read of the input with [error], as a failing standard input does: lines an earlier
+     * [readInLines] already read ahead still come first. A later call replaces it.
+     */
     public fun failWith(error: ReadError) {
         lock.withLock { readFailure = error }
     }

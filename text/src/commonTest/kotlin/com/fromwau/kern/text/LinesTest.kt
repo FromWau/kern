@@ -32,9 +32,9 @@ class LinesTest {
     @Test
     fun `a line past the limit is TooLong whether its end has come or not and nothing is taken`() {
         val lines = Lines()
-        lines.add("abcd".bytes(), 4)
+        check(lines.add("abcd".bytes(), 4))
         assertEquals(NextLine.TooLong(3, 4), lines.next(maxLineBytes = 3))
-        lines.add("\nx\n".bytes(), 3)
+        check(lines.add("\nx\n".bytes(), 3))
         assertEquals(NextLine.TooLong(3, 4), lines.next(maxLineBytes = 3))
         assertEquals(NextLine.Line("abcd"), lines.next(maxLineBytes = 4))
     }
@@ -42,23 +42,23 @@ class LinesTest {
     @Test
     fun `a CR waiting for its LF does not count toward the limit`() {
         val lines = Lines()
-        lines.add("abc\r".bytes(), 4)
+        check(lines.add("abc\r".bytes(), 4))
         assertEquals(NextLine.Incomplete, lines.next(maxLineBytes = 3))
-        lines.add("\n".bytes(), 1)
+        check(lines.add("\n".bytes(), 1))
         assertEquals(NextLine.Line("abc"), lines.next(maxLineBytes = 3))
     }
 
     @Test
     fun `a negative limit leaves no line short enough`() {
         val lines = Lines()
-        lines.add("\n".bytes(), 1)
+        check(lines.add("\n".bytes(), 1))
         assertEquals(NextLine.TooLong(-1, 0), lines.next(maxLineBytes = -1))
     }
 
     @Test
     fun `the last line without LF comes at the finish and nothing after`() {
         val lines = Lines()
-        lines.add("one\ntwo".bytes(), 7)
+        check(lines.add("one\ntwo".bytes(), 7))
         assertEquals(NextLine.Line("one"), lines.next())
         assertEquals(NextLine.Incomplete, lines.next())
         assertEquals(NextLine.Line("two"), lines.finish())
@@ -68,7 +68,7 @@ class LinesTest {
     @Test
     fun `take hands out the held bytes as they arrived after the lines already taken`() {
         val lines = Lines()
-        lines.add("one\r\ntwo\r\nthr".bytes(), 13)
+        check(lines.add("one\r\ntwo\r\nthr".bytes(), 13))
         assertEquals(NextLine.Line("one"), lines.next())
         val buffer = ByteArray(4)
         assertEquals("two\r", buffer.decodeToString(0, lines.take(buffer)))
@@ -81,11 +81,21 @@ class LinesTest {
         val lines = Lines()
         val piece = "x".repeat(1000).bytes()
         repeat(100) {
-            lines.add(piece, piece.size)
+            check(lines.add(piece, piece.size))
             assertEquals(NextLine.Incomplete, lines.next())
         }
-        lines.add("\n".bytes(), 1)
+        check(lines.add("\n".bytes(), 1))
         assertEquals(NextLine.Line("x".repeat(100_000)), lines.next())
+    }
+
+    @Test
+    fun `bytes past the most one array holds are refused and those held stay`() {
+        val lines = Lines(mostBytes = 8)
+
+        assertEquals(true, lines.add("abcdef".bytes(), 6))
+        assertEquals(false, lines.add("ghi".bytes(), 3))
+        assertEquals(6, lines.heldBytes)
+        assertEquals(NextLine.Line("abcdef"), lines.finish())
     }
 
     private fun String.bytes() = encodeToByteArray()
@@ -95,7 +105,7 @@ class LinesTest {
         val lines = Lines()
         val found = mutableListOf<String>()
         for (piece in pieces) {
-            lines.add(piece, piece.size)
+            check(lines.add(piece, piece.size))
             while (true) found += (lines.next() as? NextLine.Line ?: break).text
         }
         (lines.finish() as? NextLine.Line)?.let { found += it.text }

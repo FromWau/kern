@@ -46,11 +46,13 @@ dependencies {
   list, which Apple describes as the environment the process was launched with, and reads each value live: it may lack a
   variable set since, which `variables[name]` sees. This is not tested: kern has no Apple machine to run on.
 - Values are text, read as UTF-8. A value whose bytes are not UTF-8 reads with `�` (U+FFFD) in place of each bad
-  sequence, except on Android, where it reads as Android's JNI decodes it. kern's tests do not run the Android
-  implementation. A JVM on Linux reads names and values from the bytes the process was started with, so its locale does
-  not matter (a variable a host process set or changed before starting the JVM keeps the JDK's reading), and leaves out
-  a name that is not UTF-8 as Linux native does; a JVM on another system decodes as `System.getenv` does, with its
-  locale. A child that [`kern:exec`](../exec/README.md) starts with `Environment.Inherit` still gets the original bytes.
+  sequence, except on Android, where it reads as Android's JNI decodes it. kern's tests run the Android implementation
+  only on the host JVM, where `android.system.Os` is a stub and it reads `System.getenv` instead: the `Os` path is not
+  tested, since kern has no device to run on. A JVM on Linux reads names and values from the bytes the process was
+  started with, so its locale does not matter (a variable a host process set or changed before starting the JVM keeps
+  the JDK's reading), and leaves out a name that is not UTF-8 as Linux native does; a JVM on another system decodes as
+  `System.getenv` does, with its locale. A child that [`kern:exec`](../exec/README.md) starts with `Environment.Inherit`
+  still gets the original bytes.
 - Names match exactly as stored on every platform, Windows included, although Windows itself ignores case:
   `variables["PATH"]` is null when Windows stores the name as `Path`. mingw reads the variables as Unicode, so a name or
   value outside the ANSI code page reads correctly. Node on Windows reads each value through `process.env`, which

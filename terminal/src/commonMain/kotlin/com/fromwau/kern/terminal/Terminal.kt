@@ -76,7 +76,8 @@ public interface Terminal {
     /**
      * Every byte of standard input up to its end, exactly as it was written: no newline or encoding translation, so a
      * CRLF, a byte order mark or bytes that are no valid UTF-8 come through as they are. It blocks until the writer
-     * closes its end, or, at a terminal, until the user ends the input, as Ctrl-D does on Linux and macOS.
+     * closes its end, or, at a terminal, until the user ends the input, as Ctrl-D does on Linux and macOS and a line
+     * starting with Ctrl-Z does on Windows native, where what is typed at the console comes as UTF-8.
      * Read it once: the first call uses it up, so a second finds nothing more in a pipe or a file, and at a terminal
      * waits for the user to type again.
      *
@@ -96,8 +97,8 @@ public interface Terminal {
     public fun readIn(maxBytes: Long? = null): Result<ByteArray, ReadError> = Ok(ByteArray(0))
 
     /**
-     * Standard input line by line, read as you take the lines: stop whenever you like, and nothing after the line you
-     * stopped at is read, so a program can take the first line of an input that never ends, as `head -n 1` does.
+     * Standard input line by line, read as you take the lines: stop whenever you like, and the read stops too, so a
+     * program can take the first line of an input that never ends, as `head -n 1` does.
      *
      * ```kotlin
      * val first = terminal.readInLines().firstOrNull() ?: return 0
@@ -108,12 +109,14 @@ public interface Terminal {
      *   without a `\n` after it.
      * - Lines are decoded as UTF-8. Bytes that are not valid UTF-8 become `�` (U+FFFD), and the line still comes.
      * - A read that fails is the last item, as [ReadError] like [readIn]'s.
-     * - What a read took past the line you stopped at is kept, so a later [readInLines] or [readIn] goes on from there.
-     *   A program you start afterwards does not see it.
+     * - Each read takes what the system hands over, up to 64 KiB, so it may take more than the line. What it took past
+     *   the line you stopped at is kept, and a later [readInLines] or [readIn], of any terminal [defaultTerminal]
+     *   gives, goes on from there. A program you start afterwards does not see it.
      * - Each line read blocks until it has arrived, as [readIn] does.
+     * - A [Terminal] of your own that overrides [readIn] has no lines unless it overrides this too.
      *
      * @param maxLineBytes the most bytes in one line, not counting its ending. A longer line is
-     *   [ReadError.TooLarge], the last item. Null allows any length.
+     *   [ReadError.TooLarge], the last item. Null allows any line one array can hold, up to about 2 GiB.
      * @return the lines, each one or why it could not be read.
      */
     public fun readInLines(maxLineBytes: Int? = null): Sequence<Result<String, ReadError>> = emptySequence()

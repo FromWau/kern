@@ -1,9 +1,11 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import kotlinx.atomicfu.atomic
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
@@ -21,7 +23,7 @@ internal class PlatformIo(
     val ansiCapable: Boolean,
     /** Whether the standard error handle can render ANSI escapes right now. */
     val errAnsiCapable: Boolean = ansiCapable,
-    val env: (String) -> String?,
+    val env: (String) -> String? = SystemVariables::get,
     /** Why a write to the stream failed, or null while every write to it landed. */
     val failureOf: (Stream) -> WriteError? = { null },
     /** Calls back once every write so far has landed or failed, for a platform that reports failures later. */
@@ -42,10 +44,22 @@ internal expect fun platformIo(): PlatformIo
  * UTF-8 output, both of which must happen before anything is written, so ask for it early rather than per line. The
  * JVM on Windows does neither.
  */
-public fun defaultTerminal(): Terminal = platformIo().toTerminal()
+public fun defaultTerminal(): Terminal = platformIo().let { io -> io.toTerminal(processInput(io)) }
+
+// One for the process: what a terminal's readInLines read ahead must reach the reads of every terminal made later.
+private val sharedInput = atomic<StandardInput?>(null)
+
+/** The process's standard input, made from the first [io] that asks for it. */
+private fun processInput(io: PlatformIo): StandardInput {
+    sharedInput.value?.let { return it }
+    val made = StandardInput(io.readInChunk)
+    // Another thread may have made one first; that one is the process's then.
+    sharedInput.compareAndSet(null, made)
+    return sharedInput.value ?: made
+}
 
 /** Applies the shared width and colour policy to a platform's answers. */
-internal fun PlatformIo.toTerminal(): Terminal = object : Terminal {
+internal fun PlatformIo.toTerminal(input: StandardInput = StandardInput(readInChunk)): Terminal = object : Terminal {
     override fun out(text: String) = writeOut(text)
 
     override fun err(text: String) = writeErr(text)
@@ -61,8 +75,6 @@ internal fun PlatformIo.toTerminal(): Terminal = object : Terminal {
     override val errIsTerminal: Boolean = errIsTty
 
     override val inIsTerminal: Boolean = inIsTty
-
-    private val input = StandardInput(readInChunk)
 
     override fun readIn(maxBytes: Long?): Result<ByteArray, ReadError> = input.readAll(maxBytes)
 

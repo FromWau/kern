@@ -1,10 +1,15 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.posix._O_BINARY
 import platform.posix._setmode
@@ -15,9 +20,13 @@ import platform.windows.DWORDVar
 import platform.windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING
 import platform.windows.GetConsoleMode
 import platform.windows.GetConsoleScreenBufferInfo
+import platform.windows.GetLastError
 import platform.windows.GetStdHandle
+import platform.windows.HANDLE
 import platform.windows.INVALID_HANDLE_VALUE
+import platform.windows.ReadConsoleW
 import platform.windows.STD_ERROR_HANDLE
+import platform.windows.STD_INPUT_HANDLE
 import platform.windows.STD_OUTPUT_HANDLE
 import platform.windows.SetConsoleMode
 import platform.windows.SetConsoleOutputCP
@@ -28,12 +37,38 @@ internal actual fun platformIo(): PlatformIo = nativePlatformIo(
     width = configureConsoleAndDetectWidth(),
     ansiCapable = enableVirtualTerminal(STD_OUTPUT_HANDLE),
     errAnsiCapable = enableVirtualTerminal(STD_ERROR_HANDLE),
-    readInChunk = { buffer ->
+    readInChunk = consoleInput()?.let { console -> console::read } ?: { buffer ->
         // Windows opens standard input in text mode, which turns CRLF into LF; binary mode passes the bytes as written.
         _setmode(STDIN, _O_BINARY)
         readChunk(STDIN, buffer)
     },
 )
+
+/**
+ * What is typed at the console, when standard input is one: the console hands it out in its input code page, which
+ * is not UTF-8, and its UTF-8 input page loses every character past ASCII, so only its UTF-16 read gives the text.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun consoleInput(): WideInput? = memScoped {
+    val handle = GetStdHandle(STD_INPUT_HANDLE)
+    if (handle == null || handle == INVALID_HANDLE_VALUE) return@memScoped null
+    if (GetConsoleMode(handle, alloc<DWORDVar>().ptr) == 0) return@memScoped null
+    WideInput { chars -> readConsole(handle, chars) }
+}
+
+/** Reads what is typed into [chars]: how many, or why the console refused. */
+@OptIn(ExperimentalForeignApi::class)
+private fun readConsole(handle: HANDLE, chars: CharArray): Result<Int, ReadError> = memScoped {
+    val read = alloc<DWORDVar>()
+    val done = chars.usePinned { pinned ->
+        ReadConsoleW(handle, pinned.addressOf(0), chars.size.convert(), read.ptr, null)
+    }
+    if (done == 0) {
+        Err(ReadError.Refused("ReadConsoleW failed with Windows error ${GetLastError()}"))
+    } else {
+        Ok(read.value.toInt())
+    }
+}
 
 // The UTF-8 opt-in rides along because it needs the attached-console handle this loop already finds;
 // without it non-ASCII text is reinterpreted under the box's legacy code page and mojibaked on screen.

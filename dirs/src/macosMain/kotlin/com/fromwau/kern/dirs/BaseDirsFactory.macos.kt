@@ -1,5 +1,6 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -26,7 +27,7 @@ public actual class BaseDirsFactory(
     public actual fun create(): Result<BaseDirs, DirsError> = when (layout) {
         DirLayout.Native -> nativeBaseDirs()
         DirLayout.Xdg -> {
-            val variable = CheckedVariables(::env)
+            val variable = CheckedVariables(SystemVariables::get)
             // Foundation's temp folder rather than $TMPDIR, and no runtime root: no folder here has its guarantees.
             resolveXdg(variable, ::NSHomeDirectory, { Path(NSTemporaryDirectory()) }, isPrivateFolder = null)
                 .withIgnored(variable, strict)

@@ -1,5 +1,6 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -23,7 +24,7 @@ public actual class BaseDirsFactory(
     public actual fun create(): Result<BaseDirs, DirsError> =
         baseDirFor(
             osName = System.getProperty("os.name").orEmpty(),
-            env = System::getenv,
+            env = SystemVariables::get,
             userHome = System.getProperty("user.home"),
             layout = layout,
             strict = strict,

@@ -6,9 +6,9 @@ Writing to a console is the easy part. The hard part is knowing whether the othe
 the user has said about colour, and what Windows needs before it renders an escape sequence. This module answers
 that once, the same way, on every target.
 
-Standard input is read whole, as bytes: see [Reading standard input](#reading-standard-input). Exiting the process
-and looking up environment variables are outside this module. A program that needs those keeps its own `expect`
-declarations for them. `outIsTerminal` and `errIsTerminal` say whether each output stream is a terminal. They come
+Standard input is read whole as bytes, or line by line: see [Reading standard input](#reading-standard-input).
+Exiting the process is outside this module. Environment variables are read with [`kern:env`](../env/README.md), as
+this module reads them. `outIsTerminal` and `errIsTerminal` say whether each output stream is a terminal. They come
 from the same probe that decides its colour.
 
 **Targets:** JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64, macosArm64, iosArm64,
@@ -149,13 +149,15 @@ The rules, highest precedence first:
 | otherwise | on when that stream is a real tty |
 
 - Any other value of `FORCE_COLOR` or `CLICOLOR_FORCE` forces, `yes` included.
+- The names match exactly, Windows included, as [`kern:env`](../env/README.md) reads them: `no_color` is not
+  `NO_COLOR`.
 - Forcing is the one rule that ignores what the handle can render. That is what makes `FORCE_COLOR=1` work for CI
   logs that are captured rather than displayed.
 - `ansi` answers for standard output and `errAnsi` for standard error, each from its own stream. That is what
   `ls --color=auto` and git do: a piped stdout loses colour while a stderr still on the terminal keeps it.
 
 **Resolving the environment yourself?** The default terminal uses these two functions. You can call them with your
-own lookup, such as `{ System.getenv(it) }` or `myEnv::get`:
+own lookup, such as `SystemVariables::get` from [`kern:env`](../env/README.md) or `myEnv::get`:
 
 ```kotlin
 fun ansiEnabled(isTty: Boolean, env: (String) -> String?, supported: Boolean = true): Boolean
@@ -453,7 +455,8 @@ fun describe(error: ReadError): String = when (error) {
 - The bytes are exactly what was written. A CRLF stays a CRLF, also on Windows, a byte order mark stays, and bytes
   that are no valid UTF-8 come through. Decoding is yours: `decodeToString()` turns invalid UTF-8 into U+FFFD.
 - It blocks until the writer closes its end. At a terminal that is when the user ends the input, as Ctrl-D does on
-  Linux and macOS, so check `inIsTerminal` first when nobody is meant to type.
+  Linux and macOS and a line starting with Ctrl-Z does on Windows native, so check `inIsTerminal` first when nobody is
+  meant to type.
 - Read it once. The first call uses it up: a second finds nothing more in a pipe or a file, and at a terminal it
   waits for the user to type again. After `readInLines()`, it reads on from where the lines stopped.
 - Past `maxBytes` the read stops with `ReadError.TooLarge`, one byte past the limit, which `atLeastBytes` holds. The
@@ -463,8 +466,8 @@ fun describe(error: ReadError): String = when (error) {
 
 ### Line by line
 
-`readInLines()` hands out standard input a line at a time, reading only as far as the lines you take. A program can
-take the first line of an input that never ends and stop, as `head -n 1` does, so `yes | app` prints one `y`:
+`readInLines()` hands out standard input a line at a time, reading as you take the lines. A program can take the
+first line of an input that never ends and stop, as `head -n 1` does, so `yes | app` prints one `y`:
 
 ```kotlin
 fun firstLine(terminal: Terminal): Int {
@@ -484,9 +487,10 @@ fun firstLine(terminal: Terminal): Int {
   on every platform, and the line still comes.
 - A failed read is the last item, the same `ReadError` as `readIn()` gives.
 - `maxLineBytes` limits one line, not counting its ending. A longer line is `ReadError.TooLarge`, the last item. Leave
-  it out to allow any length.
-- What a read took past the last line you took is kept: a later `readInLines()` or `readIn()` goes on from there. A
-  program you start afterwards does not see it, as with `head` or any other program that reads ahead.
+  it out to allow any line one array can hold, up to about 2 GiB.
+- Each read takes what the system hands over, up to 64 KiB, so it may take more than the line. What it took past the
+  last line you took is kept: a later `readInLines()` or `readIn()`, of any terminal `defaultTerminal()` gives, goes on
+  from there. A program you start afterwards does not see it, as with `head` or any other program that reads ahead.
 
 ### What each platform reads
 
@@ -497,7 +501,9 @@ fun firstLine(terminal: Terminal): Int {
   `EISDIR`, as Linux does, and any other failure is `Refused` with the system's message. While a non-blocking
   descriptor has nothing yet, it waits 10 ms and asks again, as Node does. `inIsTerminal` is `isatty(0)`.
 - **Windows native** reads descriptor 0 the same way, switched to binary mode first so CRLF is not turned into LF.
-  `inIsTerminal` is `isatty(0)`.
+  At a console it reads what is typed as Unicode instead and hands it out as UTF-8, since the console's own byte
+  encoding is not UTF-8 and its UTF-8 setting loses every character past ASCII. A line that starts with Ctrl-Z ends
+  the input there. `inIsTerminal` is `isatty(0)`.
 - **WASI** reads descriptor 0, a directory is `IsADirectory`, and any other failure is `Refused` with its errno.
   `inIsTerminal` is true for a character device that cannot seek, as for the output streams.
 - **Node** reads descriptor 0 synchronously, a directory is `IsADirectory`, and any other failure is `Unknown` with

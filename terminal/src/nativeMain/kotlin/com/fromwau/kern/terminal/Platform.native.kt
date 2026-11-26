@@ -18,7 +18,6 @@ import platform.posix.FILE
 import platform.posix.fflush
 import platform.posix.fileno
 import platform.posix.fwrite
-import platform.posix.getenv
 import platform.posix.isatty
 import platform.posix.posix_errno
 import platform.posix.read
@@ -50,7 +49,6 @@ internal fun nativePlatformIo(
         width = width,
         ansiCapable = ansiCapable,
         errAnsiCapable = errAnsiCapable,
-        env = { getenv(it)?.toKString() },
         failureOf = { if (it == Stream.Out) out.failure else err.failure },
         inIsTty = isatty(STDIN) != 0,
         readInChunk = readInChunk,

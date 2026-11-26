@@ -1,5 +1,8 @@
 package com.fromwau.kern.text
 
+// The longest array every platform allocates: the JVM refuses a few bytes short of Int.MAX_VALUE.
+private const val MOST_BYTES = Int.MAX_VALUE - 8
+
 private const val LF = '\n'.code.toByte()
 private const val CR = '\r'.code.toByte()
 
@@ -24,9 +27,11 @@ public sealed interface NextLine {
 /**
  * Splits bytes into lines as they arrive: a line ends at `\n` or `\r\n`, both left out, and a lone `\r` stays in the
  * line. A `\n` never occurs inside a UTF-8 character, so each line decodes on its own.
+ *
+ * @property mostBytes the most bytes it holds, near the most one array can hold; a test lowers it.
  */
 @InternalKernApi
-public class Lines {
+public class Lines(public val mostBytes: Int = MOST_BYTES) {
     private var held = ByteArray(0)
     private var start = 0
     private var end = 0
@@ -37,12 +42,20 @@ public class Lines {
     /** Whether any byte is held that no line or [take] has handed out yet. */
     public val isEmpty: Boolean get() = start == end
 
-    /** Holds the first [count] bytes of [bytes] after those already held. */
-    public fun add(bytes: ByteArray, count: Int) {
-        if (count <= 0) return
+    /** How many bytes are held. */
+    public val heldBytes: Int get() = end - start
+
+    /**
+     * Holds the first [count] bytes of [bytes] after those already held. Returns false, holding nothing more, when
+     * that would be more than one array can hold: a longer line can never be handed out.
+     */
+    public fun add(bytes: ByteArray, count: Int): Boolean {
+        if (count <= 0) return true
+        val kept = end - start
+        if (count > mostBytes - kept) return false
         if (end + count > held.size) {
-            val kept = end - start
-            val grown = if (kept + count > held.size) held.copyOf(maxOf(held.size * 2, kept + count)) else held
+            val doubled = minOf(held.size.toLong() * 2, mostBytes.toLong()).toInt()
+            val grown = if (kept + count > held.size) held.copyOf(maxOf(doubled, kept + count)) else held
             held.copyInto(grown, 0, start, end)
             held = grown
             searched -= start
@@ -51,6 +64,7 @@ public class Lines {
         }
         bytes.copyInto(held, end, 0, count)
         end += count
+        return true
     }
 
     /** The next whole line, or why there is none yet. With [maxLineBytes], a longer line is [NextLine.TooLong]. */

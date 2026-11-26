@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.result.map
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.addressOf
@@ -28,6 +29,12 @@ fun pipeChildMain(args: Array<String>) {
     if (args.single() == "first line") {
         val terminal = defaultTerminal()
         terminal.out("${terminal.readInLines().firstOrNull()}\n")
+        return
+    }
+    if (args.single() == "first line then the rest") {
+        val first = defaultTerminal().readInLines().firstOrNull()
+        val rest = defaultTerminal().readIn().map { it.decodeToString() }
+        defaultTerminal().out("$first $rest\n")
         return
     }
     // Set either way, so the test does not depend on how its runner started this process.

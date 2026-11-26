@@ -32,7 +32,6 @@ internal fun jvmPlatformIo(
         // No ioctl without JNI, so the COLUMNS env var handled by resolveColumns is the only width source.
         width = null,
         ansiCapable = true,
-        env = { System.getenv(it) },
         failureOf = { if (it == Stream.Out) out.failure else err.failure },
         inIsTty = isTty,
         readInChunk = { buffer -> readChunk(inSource, buffer) },

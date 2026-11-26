@@ -1,3 +1,4 @@
+import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
@@ -11,6 +12,11 @@ description = "Environment variables for Kotlin Multiplatform: read one by name 
 
 kotlin {
     kernAllTargets()
+
+    // The tests run on the host JVM against android.jar too, where Os is a stub, so its System.getenv fallback runs.
+    (this as ExtensionAware).extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
+        withHostTest {}
+    }
 
     compilerOptions {
         // SystemVariables is an expect object, which Kotlin still marks as Beta.

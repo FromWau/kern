@@ -1,5 +1,6 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.result.Result
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointerVar
@@ -25,7 +26,7 @@ import platform.posix.sysconf
  *   listed in [BaseDirs.ignored].
  */
 public actual class BaseDirsFactory(private val strict: Boolean = false) {
-    public actual fun create(): Result<BaseDirs, DirsError> = linuxBaseDir(::env, ::accountHome, strict)
+    public actual fun create(): Result<BaseDirs, DirsError> = linuxBaseDir(SystemVariables::get, ::accountHome, strict)
 }
 
 /** This user's home from the account database, when it names an absolute path. */

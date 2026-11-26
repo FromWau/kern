@@ -44,8 +44,10 @@ kotlin {
         commonMain.dependencies {
             // api: Terminal.writeResult returns a Result.
             api(project(":result"))
-            // Standard input decoded and split into lines as every kern module does it.
-            implementation(project(":text"))
+            // api: StandardInput is marked with text's InternalKernApi, so using it warns only with text in view.
+            api(project(":text"))
+            // NO_COLOR, COLUMNS and the rest read as every kern module reads the environment.
+            implementation(project(":env"))
             implementation(libs.kotlinx.atomicfu)
         }
 

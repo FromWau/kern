@@ -52,7 +52,9 @@ public class StandardInput(private val readChunk: (buffer: ByteArray) -> Result<
                     NextLine.Incomplete, null -> null
                 }
             }
-            held.add(buffer, count)
+            if (!held.add(buffer, count)) {
+                return Err(ReadError.TooLarge(held.mostBytes.toLong(), held.heldBytes.toLong() + count))
+            }
         }
     }
 

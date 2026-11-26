@@ -25,7 +25,6 @@ private fun nodePlatformIo(): PlatformIo {
         errIsTty = nodeIsTty(stdout = false),
         width = nodeColumns().takeIf { it > 0 },
         ansiCapable = true,
-        env = ::nodeEnv,
         failureOf = { if (it == Stream.Out) out.failure else err.failure },
         afterPendingWrites = { landed -> afterNodeWrites(stdout = true) { afterNodeWrites(stdout = false, landed) } },
         inIsTty = nodeIsATty(STDIN),
@@ -40,7 +39,6 @@ private fun browserPlatformIo(): PlatformIo = PlatformIo(
     isTty = false,
     width = null,
     ansiCapable = false,
-    env = { null },
     readInChunk = { Err(ReadError.Unavailable) },
 )
 
@@ -122,8 +120,6 @@ private fun isNode(): Boolean =
 private fun nodeIsTty(stdout: Boolean): Boolean = js("(stdout ? process.stdout : process.stderr).isTTY === true")
 
 private fun nodeColumns(): Int = js("process.stdout.columns || process.stderr.columns || 0")
-
-private fun nodeEnv(name: String): String? = js("process.env[name] === undefined ? null : process.env[name]")
 
 /** Writes [text] to standard output or error, returning what the write threw, or null when it did not. */
 private fun nodeWrite(stdout: Boolean, text: String): String? = js(

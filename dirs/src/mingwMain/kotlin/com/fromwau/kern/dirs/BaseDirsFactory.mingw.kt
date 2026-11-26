@@ -1,5 +1,6 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.result.Result
 
 /**
@@ -9,7 +10,7 @@ import com.fromwau.kern.result.Result
  */
 public actual class BaseDirsFactory(private val strict: Boolean = false) {
     public actual fun create(): Result<BaseDirs, DirsError> {
-        val variable = CheckedVariables(::env)
+        val variable = CheckedVariables(SystemVariables::get)
         val home = variable("USERPROFILE") ?: variable("HOME")
         return windowsBaseDir(variable, userHome = home).withIgnored(variable, strict)
     }

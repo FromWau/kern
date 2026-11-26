@@ -160,8 +160,8 @@ fun `the piped name is greeted`() {
   as `atLeastBytes`, and the bytes it read are gone, as from a pipe.
 - `inputPieces` hands the input out one piece per read, so a test can put the end of a line, or the bytes of one
   character, across two reads: `RecordingTerminal(inputPieces = listOf(first, second))`.
-- `failWith(ReadError)` fails every later read of standard input with that error, as `failWith(WriteError)` fails a
-  stream:
+- `failWith(ReadError)` fails every later read of the input with that error, as `failWith(WriteError)` fails a stream.
+  As from a real standard input, lines an earlier `readInLines()` already read ahead still come first:
 
 ```kotlin
 @Test

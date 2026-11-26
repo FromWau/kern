@@ -39,6 +39,13 @@ class BrokenPipeLinuxTest {
         assertEquals(PipeChildExit(code = 0, stderr = "Success(value=y)\n"), exit)
     }
 
+    @Test
+    fun `what one terminal read past its line reaches the next terminal's read`() {
+        val exit = runPipeChild("first line then the rest", input = "printf 'a\\nb\\nc\\n'")
+
+        assertEquals(PipeChildExit(code = 0, stderr = "Success(value=a) Success(value=b\nc\n)\n"), exit)
+    }
+
     private data class PipeChildExit(val code: Int, val stderr: String)
 
     /**

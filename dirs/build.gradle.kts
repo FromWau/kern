@@ -31,6 +31,8 @@ kotlin {
         commonMain.dependencies {
             api(project(":result"))
             api(libs.kotlinx.io.core)
+            // The environment read as every kern module reads it.
+            implementation(project(":env"))
         }
 
         commonTest.dependencies {
