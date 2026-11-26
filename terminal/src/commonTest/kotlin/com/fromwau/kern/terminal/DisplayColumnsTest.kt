@@ -46,8 +46,9 @@ class DisplayColumnsTest {
         assertEquals(0, "\uD834\uDD67".displayColumns())
     }
 
+    // Built from its code: Kotlin/JS writes a lone surrogate followed by more text into its output as `?`.
     @Test
     fun `a lone surrogate takes one`() {
-        assertEquals(2, "\uD83Dx".displayColumns())
+        assertEquals(2, "${Char(0xD83D)}x".displayColumns())
     }
 }

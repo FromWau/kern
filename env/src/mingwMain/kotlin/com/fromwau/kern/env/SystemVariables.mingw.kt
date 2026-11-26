@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.env
 
+import com.fromwau.kern.text.wellFormed
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.get
 import kotlinx.cinterop.plus
@@ -33,10 +34,6 @@ public actual object SystemVariables : Variables {
         return variables.named().mapValues { it.value.wellFormed() }
     }
 }
-
-// Windows keeps whatever UTF-16 units it was given; UTF-8 round-tripping puts U+FFFD for an unpaired surrogate, as
-// every other target reads a bad sequence.
-private fun String.wellFormed(): String = encodeToByteArray().decodeToString()
 
 /** Hands [action] each `NAME=value` entry of Win32's wide block in order, while it answers true. */
 private fun forEachEntry(action: (String) -> Boolean) {

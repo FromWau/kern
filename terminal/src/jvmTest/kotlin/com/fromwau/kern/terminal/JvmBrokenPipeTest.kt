@@ -30,7 +30,33 @@ object JvmPipeChild {
     }
 }
 
+/** The program [JvmBrokenPipeTest] starts with endless input: prints the first line of its standard input. */
+object JvmFirstLineChild {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val terminal = defaultTerminal()
+        terminal.out("${terminal.readInLines().firstOrNull()}\n")
+    }
+}
+
 class JvmBrokenPipeTest {
+    @Test
+    fun `the first line of an input that never ends comes and the program ends as head -n 1 does`() {
+        val java = File(File(System.getProperty("java.home"), "bin"), "java").absolutePath
+        val child = listOf(java, "-cp", System.getProperty("java.class.path"), JvmFirstLineChild::class.java.name)
+            .joinToString(" ") { it.shellQuoted() }
+        val process = ProcessBuilder("sh", "-c", "yes | timeout -s KILL 60 $child").start()
+        try {
+            val output = process.inputStream.bufferedReader().readText()
+            if (!process.waitFor(90, TimeUnit.SECONDS)) fail("the child did not exit")
+
+            assertEquals(0, process.exitValue(), process.errorStream.bufferedReader().readText())
+            assertEquals("Success(value=y)\n", output)
+        } finally {
+            process.destroyForcibly()
+        }
+    }
+
     @Test
     fun `a write to a closed pipe is Unknown with the JDK's message and the process lives on`() {
         val java = File(File(System.getProperty("java.home"), "bin"), "java").absolutePath

@@ -1,5 +1,6 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.text.decodeUtf8
 import java.io.IOException
 import java.nio.charset.Charset
 import java.nio.file.Files
@@ -92,7 +93,7 @@ private fun ByteArray.valueReadsAs(text: String, charsets: List<Charset>): Boole
 /** This entry's name as UTF-8, or null when its bytes are not UTF-8. */
 private fun ByteArray.utf8Name(): String? {
     val bytes = copyOfRange(0, indexOf('='.code.toByte()))
-    val name = bytes.decodeToString()
+    val name = bytes.decodeUtf8()
     return name.takeIf { it.encodeToByteArray().contentEquals(bytes) }
 }
 

@@ -1,4 +1,4 @@
-package com.fromwau.kern.exec
+package com.fromwau.kern.text
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

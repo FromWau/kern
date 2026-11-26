@@ -8,6 +8,9 @@ description = "A test Terminal for kern:terminal: RecordingTerminal keeps what e
 kotlin {
     // The same targets as terminal, so the tests of anything that writes to a terminal can use this one.
     kernTerminalTargets()
+    compilerOptions {
+        optIn.add("com.fromwau.kern.text.InternalKernApi")
+    }
     js {
         // The terminal's own tests, which use this module, are bundled as kern-terminal-test, the name this module's
         // JS file would get.
@@ -20,6 +23,8 @@ kotlin {
             api(project(":terminal"))
 
             implementation(libs.kotlinx.atomicfu)
+            // RecordingTerminal reads its input through terminal's StandardInput, marked with text's InternalKernApi.
+            implementation(project(":text"))
         }
 
         commonTest.dependencies {

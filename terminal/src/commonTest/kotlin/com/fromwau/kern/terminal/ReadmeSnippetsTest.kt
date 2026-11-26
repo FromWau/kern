@@ -87,6 +87,16 @@ fun readConfig(terminal: Terminal): String? {
     return bytes.decodeToString()
 }
 
+fun firstLine(terminal: Terminal): Int {
+    val first = terminal.readInLines().firstOrNull() ?: return 0
+    val line = first.getOrElse { error ->
+        terminal.err("error: cannot read standard input: ${describe(error)}\n")
+        return 1
+    }
+    terminal.out("$line\n")
+    return 0
+}
+
 fun describe(error: ReadError): String = when (error) {
     ReadError.IsADirectory -> "it is a directory"
     is ReadError.TooLarge -> "it holds more than ${error.limitBytes} bytes"
@@ -307,5 +317,30 @@ class ReadmeSnippetsTest {
 
         assertNull(readConfig(terminal))
         assertEquals("error: cannot read standard input: it holds more than 1048576 bytes\n", terminal.err)
+    }
+
+    @Test
+    fun `the first line of the input is printed and the rest is left`() {
+        val terminal = RecordingTerminal(input = "y\r\ny\ny\n".encodeToByteArray())
+
+        assertEquals(0, firstLine(terminal))
+        assertEquals("y\n", terminal.out)
+        assertContentEquals("y\ny\n".encodeToByteArray(), terminal.readIn().assertSuccess())
+    }
+
+    @Test
+    fun `an empty input prints no line`() {
+        val terminal = RecordingTerminal()
+
+        assertEquals(0, firstLine(terminal))
+        assertEquals("", terminal.out)
+    }
+
+    @Test
+    fun `a failed read of the first line says why`() {
+        val (_, broken) = readingTerminals()
+
+        assertEquals(1, firstLine(broken))
+        assertEquals("error: cannot read standard input: it is a directory\n", broken.err)
     }
 }

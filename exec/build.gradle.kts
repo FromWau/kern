@@ -23,12 +23,18 @@ kotlin {
         compilations.getByName("test").cinterops.create("forkProbe")
     }
 
+    compilerOptions {
+        optIn.add("com.fromwau.kern.text.InternalKernApi")
+    }
+
     sourceSets {
         commonMain.dependencies {
             // api: start returns a Result.
             api(project(":result"))
             // api: a Command's working directory is a Path.
             api(libs.kotlinx.io.core)
+            // The child's output decoded as every kern module decodes text.
+            implementation(project(":text"))
         }
 
         commonTest.dependencies {

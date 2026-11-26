@@ -21,9 +21,15 @@ import platform.posix.write
 
 /**
  * The program [BrokenPipeLinuxTest] starts: sets SIGPIPE as `args[0]` says, puts a pipe whose reader is gone on
- * standard output, writes a line through [defaultTerminal] and reports its write result on standard error.
+ * standard output, writes a line through [defaultTerminal] and reports its write result on standard error. With
+ * `first line` it prints the first line of its standard input instead, and what was wrong with it.
  */
 fun pipeChildMain(args: Array<String>) {
+    if (args.single() == "first line") {
+        val terminal = defaultTerminal()
+        terminal.out("${terminal.readInLines().firstOrNull()}\n")
+        return
+    }
     // Set either way, so the test does not depend on how its runner started this process.
     signal(SIGPIPE, if (args.single() == "SIGPIPE default") SIG_DFL else SIG_IGN)
     memScoped {

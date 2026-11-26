@@ -62,7 +62,11 @@ internal fun PlatformIo.toTerminal(): Terminal = object : Terminal {
 
     override val inIsTerminal: Boolean = inIsTty
 
-    override fun readIn(maxBytes: Long?): Result<ByteArray, ReadError> = readAll(maxBytes, readInChunk)
+    private val input = StandardInput(readInChunk)
+
+    override fun readIn(maxBytes: Long?): Result<ByteArray, ReadError> = input.readAll(maxBytes)
+
+    override fun readInLines(maxLineBytes: Int?): Sequence<Result<String, ReadError>> = input.lines(maxLineBytes)
 
     override fun writeResult(): EmptyResult<WriteError> =
         (failureOf(Stream.Out) ?: failureOf(Stream.Err))?.let { Err(it) } ?: Ok(Unit)
@@ -106,7 +110,7 @@ internal fun readAll(
     }
 }
 
-private const val READ_CHUNK_BYTES = 64 * 1024
+internal const val READ_CHUNK_BYTES = 64 * 1024
 
 /**
  * Whether ANSI colour should be emitted, in one place so every caller agrees. Precedence: `NO_COLOR` >

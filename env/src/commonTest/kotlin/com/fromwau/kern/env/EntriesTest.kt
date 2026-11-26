@@ -21,6 +21,15 @@ class EntriesTest {
     }
 
     @Test
+    fun `an encoded surrogate in a value reads as one U+FFFD per byte as every kern module reads it`() {
+        val variables = LinkedHashMap<String, String>()
+        val surrogate = byteArrayOf(0xED.toByte(), 0xA0.toByte(), 0x80.toByte())
+        variables.putEntry("A=".encodeToByteArray() + surrogate + "b".encodeToByteArray())
+
+        assertEquals(mapOf("A" to "\uFFFD\uFFFD\uFFFDb"), variables)
+    }
+
+    @Test
     fun `a name with an unpaired surrogate cannot name a variable`() {
         assertEquals(
             listOf(false, false, true),

@@ -23,6 +23,7 @@ dependencies {
 - KMP consumers put it in `commonMain`.
 - Everything is in the package `com.fromwau.kern.exec`.
 - kern's `result` and kotlinx-io come along as `api`. `Result` and `Path` appear in its signatures.
+- kern's `text` comes along at runtime: it decodes the child's output.
 - Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
 
 ## Running a command

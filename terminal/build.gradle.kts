@@ -18,6 +18,10 @@ kotlin {
     kernTerminalTargets()
     kernThreadedTest()
 
+    compilerOptions {
+        optIn.add("com.fromwau.kern.text.InternalKernApi")
+    }
+
     // The Linux tests read what a closed pipe does to a process of its own: this binary, built from the test sources.
     targets.withType<KotlinNativeTarget>()
         .matching { it.konanTarget.family == Family.LINUX }
@@ -40,6 +44,9 @@ kotlin {
         commonMain.dependencies {
             // api: Terminal.writeResult returns a Result.
             api(project(":result"))
+            // Standard input decoded and split into lines as every kern module does it.
+            implementation(project(":text"))
+            implementation(libs.kotlinx.atomicfu)
         }
 
         commonTest.dependencies {

@@ -66,6 +66,7 @@ gradle.lifecycle.beforeProject {
 include(":result")
 include(":result-test")
 include(":result-coroutines")
+include(":text")
 include(":terminal")
 include(":terminal-test")
 include(":terminal-coroutines")

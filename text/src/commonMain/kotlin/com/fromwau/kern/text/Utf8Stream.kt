@@ -1,6 +1,6 @@
-package com.fromwau.kern.exec
+package com.fromwau.kern.text
 
-private const val REPLACEMENT = '�'
+internal const val REPLACEMENT = '�'
 private const val MAX_UNFINISHED = 3
 private val CONTINUATION = 0x80..0xBF
 
@@ -16,13 +16,14 @@ private val AFTER_F4 = 0x80..0x8F
  * Each maximal subpart of an ill-formed sequence becomes one U+FFFD, as the Unicode standard and WHATWG recommend, so
  * the text is the same on every platform however the bytes are split.
  */
-internal class Utf8Stream {
+@InternalKernApi
+public class Utf8Stream {
     private var codePoint = 0
     private var missing = 0
     private var nextAllowed = CONTINUATION
 
     /** Decodes the first [count] bytes of [bytes]. */
-    fun feed(bytes: ByteArray, count: Int): String {
+    public fun feed(bytes: ByteArray, count: Int): String {
         val end = count.coerceIn(0, bytes.size)
         var start = 0
         var held: StringBuilder? = null
@@ -44,7 +45,7 @@ internal class Utf8Stream {
     }
 
     /** Flushes what is held: an unfinished character is U+FFFD. */
-    fun end(): String {
+    public fun end(): String {
         if (missing == 0) return ""
         missing = 0
         return REPLACEMENT.toString()

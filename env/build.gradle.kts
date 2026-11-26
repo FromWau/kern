@@ -15,6 +15,14 @@ kotlin {
     compilerOptions {
         // SystemVariables is an expect object, which Kotlin still marks as Beta.
         freeCompilerArgs.add("-Xexpect-actual-classes")
+        optIn.add("com.fromwau.kern.text.InternalKernApi")
+    }
+
+    sourceSets {
+        commonMain.dependencies {
+            // Values decoded as every kern module decodes text.
+            implementation(project(":text"))
+        }
     }
 }
 

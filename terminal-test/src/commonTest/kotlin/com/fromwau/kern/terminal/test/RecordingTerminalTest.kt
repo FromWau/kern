@@ -218,11 +218,36 @@ class RecordingTerminalTest {
     }
 
     @Test
-    fun `standard input past maxBytes is TooLarge and stays unread`() {
+    fun `standard input past maxBytes is TooLarge and the bytes read so far are gone as from a real one`() {
         val terminal = RecordingTerminal(input = "123456".encodeToByteArray())
 
         assertEquals(ReadError.TooLarge(4, 5), terminal.readIn(maxBytes = 4).assertError<ReadError.TooLarge>())
-        assertContentEquals("123456".encodeToByteArray(), terminal.readIn(maxBytes = 6).assertSuccess())
+        assertContentEquals("6".encodeToByteArray(), terminal.readIn().assertSuccess())
+    }
+
+    @Test
+    fun `standard input comes in the pieces given and lines join them`() {
+        val pieces = listOf("caf\u00C3", "\u00A9\r\nne", "xt\n").map { it.latin1() }
+        val terminal = RecordingTerminal(inputPieces = pieces)
+
+        assertEquals(listOf(Ok("caf\u00E9"), Ok("next")), terminal.readInLines().toList())
+    }
+
+    @Test
+    fun `a read after the lines taken goes on where they stopped`() {
+        val terminal = RecordingTerminal(input = "one\ntwo\nthree\n".encodeToByteArray())
+
+        assertEquals(Ok("one"), terminal.readInLines().first())
+        assertContentEquals("two\nthree\n".encodeToByteArray(), terminal.readIn().assertSuccess())
+    }
+
+    @Test
+    fun `a failed read ends the lines with the error it was told`() {
+        val terminal = RecordingTerminal(input = "one\n".encodeToByteArray())
+
+        terminal.failWith(ReadError.Refused("gone"))
+
+        assertEquals(listOf(Err(ReadError.Refused("gone"))), terminal.readInLines().toList())
     }
 
     @Test
@@ -240,4 +265,7 @@ class RecordingTerminalTest {
         assertTrue(RecordingTerminal(inIsTerminal = true).inIsTerminal)
         assertFalse(RecordingTerminal().inIsTerminal)
     }
+
+    /** Each char as the one byte of its code: a test's way to write bytes that are no UTF-8 on their own. */
+    private fun String.latin1(): ByteArray = ByteArray(length) { this[it].code.toByte() }
 }

@@ -155,9 +155,13 @@ fun `the piped name is greeted`() {
 ```
 
 - `greet` here is the code under test: it reads standard input and greets the name it holds.
-- `readIn(maxBytes)` on an input longer than `maxBytes` is `ReadError.TooLarge` with one byte past the limit as
-  `atLeastBytes`, as a real read answers, and leaves the input unread.
-- `failWith(ReadError)` fails every later `readIn()` with that error, as `failWith(WriteError)` fails a stream:
+- The input is read through the same code as a real standard input, so `readIn()` and `readInLines()` answer as in a
+  real run. `readIn(maxBytes)` on an input longer than `maxBytes` is `ReadError.TooLarge` with one byte past the limit
+  as `atLeastBytes`, and the bytes it read are gone, as from a pipe.
+- `inputPieces` hands the input out one piece per read, so a test can put the end of a line, or the bytes of one
+  character, across two reads: `RecordingTerminal(inputPieces = listOf(first, second))`.
+- `failWith(ReadError)` fails every later read of standard input with that error, as `failWith(WriteError)` fails a
+  stream:
 
 ```kotlin
 @Test

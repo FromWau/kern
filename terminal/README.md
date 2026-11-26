@@ -455,11 +455,38 @@ fun describe(error: ReadError): String = when (error) {
 - It blocks until the writer closes its end. At a terminal that is when the user ends the input, as Ctrl-D does on
   Linux and macOS, so check `inIsTerminal` first when nobody is meant to type.
 - Read it once. The first call uses it up: a second finds nothing more in a pipe or a file, and at a terminal it
-  waits for the user to type again.
+  waits for the user to type again. After `readInLines()`, it reads on from where the lines stopped.
 - Past `maxBytes` the read stops with `ReadError.TooLarge`, one byte past the limit, which `atLeastBytes` holds. The
   rest is never read. Leave `maxBytes` out to read it all, but give it when standard input may never end, as
   `< /dev/zero` does: a pipe, a file, a socket or a device are all read alike.
 - `getOrElse` is `com.fromwau.kern.result.getOrElse`, from `kern:result`, which comes along with this module.
+
+### Line by line
+
+`readInLines()` hands out standard input a line at a time, reading only as far as the lines you take. A program can
+take the first line of an input that never ends and stop, as `head -n 1` does, so `yes | app` prints one `y`:
+
+```kotlin
+fun firstLine(terminal: Terminal): Int {
+    val first = terminal.readInLines().firstOrNull() ?: return 0
+    val line = first.getOrElse { error ->
+        terminal.err("error: cannot read standard input: ${describe(error)}\n")
+        return 1
+    }
+    terminal.out("$line\n")
+    return 0
+}
+```
+
+- A line ends at `\n` or `\r\n`, which it leaves out, so a file written on Windows reads like one written on Linux. A
+  lone `\r` stays in the line, and the last line comes even without a `\n` after it.
+- Lines are decoded as UTF-8. Bytes that are no valid UTF-8 become `�` (U+FFFD), one for each bad sequence, the same
+  on every platform, and the line still comes.
+- A failed read is the last item, the same `ReadError` as `readIn()` gives.
+- `maxLineBytes` limits one line, not counting its ending. A longer line is `ReadError.TooLarge`, the last item. Leave
+  it out to allow any length.
+- What a read took past the last line you took is kept: a later `readInLines()` or `readIn()` goes on from there. A
+  program you start afterwards does not see it, as with `head` or any other program that reads ahead.
 
 ### What each platform reads
 
@@ -476,7 +503,8 @@ fun describe(error: ReadError): String = when (error) {
 - **Node** reads descriptor 0 synchronously, a directory is `IsADirectory`, and any other failure is `Unknown` with
   Node's message. While a non-blocking descriptor has nothing yet, it waits 10 ms and asks again. `inIsTerminal` is
   `tty.isatty(0)`.
-- **A browser** has no standard input: `readIn()` is `ReadError.Unavailable` and `inIsTerminal` is false.
+- **A browser** has no standard input: `readIn()` is `ReadError.Unavailable`, so is `readInLines()`'s one item, and
+  `inIsTerminal` is false.
 
 ## Testing
 
@@ -519,7 +547,7 @@ One that overrides only `out` and `err` has these defaults:
 - `columns` is `0`.
 - `ansi`, `errAnsi`, `outIsTerminal`, `errIsTerminal` and `inIsTerminal` are false.
 - Every write succeeds.
-- `readIn()` reads no bytes, as from `/dev/null`.
+- `readIn()` reads no bytes, as from `/dev/null`, and `readInLines()` has no lines.
 
 So there is no wrapping and there are no escape codes. To report failures, override `writeResult()`.
 `writeResult(stream)`, `afterWrites` and `awaitWriteResult()` read it, so overriding only `writeResult(stream)`

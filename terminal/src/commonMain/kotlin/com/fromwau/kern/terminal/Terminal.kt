@@ -96,6 +96,29 @@ public interface Terminal {
     public fun readIn(maxBytes: Long? = null): Result<ByteArray, ReadError> = Ok(ByteArray(0))
 
     /**
+     * Standard input line by line, read as you take the lines: stop whenever you like, and nothing after the line you
+     * stopped at is read, so a program can take the first line of an input that never ends, as `head -n 1` does.
+     *
+     * ```kotlin
+     * val first = terminal.readInLines().firstOrNull() ?: return 0
+     * terminal.out(first.getOrElse { return fail(it) } + "\n")
+     * ```
+     *
+     * - A line ends at `\n` or `\r\n`, which it leaves out. A lone `\r` stays in the line. The last line comes even
+     *   without a `\n` after it.
+     * - Lines are decoded as UTF-8. Bytes that are not valid UTF-8 become `�` (U+FFFD), and the line still comes.
+     * - A read that fails is the last item, as [ReadError] like [readIn]'s.
+     * - What a read took past the line you stopped at is kept, so a later [readInLines] or [readIn] goes on from there.
+     *   A program you start afterwards does not see it.
+     * - Each line read blocks until it has arrived, as [readIn] does.
+     *
+     * @param maxLineBytes the most bytes in one line, not counting its ending. A longer line is
+     *   [ReadError.TooLarge], the last item. Null allows any length.
+     * @return the lines, each one or why it could not be read.
+     */
+    public fun readInLines(maxLineBytes: Int? = null): Sequence<Result<String, ReadError>> = emptySequence()
+
+    /**
      * Whether every write so far reached its destination, or why one did not: standard output's failure before
      * standard error's. A stream writes nothing after its first failure. Ask after writing instead of reporting a
      * false success. A [WriteError.BrokenPipe] is the reader's choice and is usually reported through
@@ -195,8 +218,9 @@ public sealed interface ReadError : ResultError {
     public data object IsADirectory : ReadError
 
     /**
-     * Standard input holds at least [atLeastBytes] bytes, more than the caller's limit of [limitBytes]. It is a lower
-     * bound, one byte past the limit: the read stops there instead of reading the rest.
+     * Standard input, or for [Terminal.readInLines] one line of it, holds at least [atLeastBytes] bytes, more than the
+     * caller's limit of [limitBytes]. It is a lower bound: the read stops once it is past the limit instead of reading
+     * the rest, at one byte past it for [Terminal.readIn].
      */
     public data class TooLarge(
         val limitBytes: Long,

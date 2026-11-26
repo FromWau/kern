@@ -94,6 +94,13 @@ class PlatformIoTest {
     }
 
     @Test
+    fun `standard input's lines are read from the platform's reads`() {
+        val terminal = io(readInChunk = { Err(ReadError.Unavailable) }).toTerminal()
+
+        assertEquals(listOf(Err(ReadError.Unavailable)), terminal.readInLines().toList())
+    }
+
+    @Test
     fun `the detected width is used but COLUMNS still wins`() {
         assertEquals(120, io(width = 120).toTerminal().columns)
         assertEquals(40, io(width = 120, env = mapOf("COLUMNS" to "40")).toTerminal().columns)
