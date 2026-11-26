@@ -29,21 +29,21 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            // Which OS this is, the JVM's user and Node, answered once for every kern module.
+            implementation(project(":host"))
             // api: start returns a Result.
             api(project(":result"))
             // api: a Command's working directory is a Path.
             api(libs.kotlinx.io.core)
             // The child's output decoded as every kern module decodes text.
             implementation(project(":text"))
+            // The environment's entries and names by kern's one rule for them.
+            implementation(project(":env"))
         }
 
         commonTest.dependencies {
+            implementation(project(":test-support"))
             implementation(project(":result-test"))
         }
     }
-}
-
-tasks.withType<Test>().configureEach {
-    // Granted as an app would, which keeps the JDK's warning on the first native call out of the output.
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }

@@ -1,26 +1,19 @@
 package com.fromwau.kern.fs
 
-import com.sun.security.auth.module.UnixSystem
-import kotlinx.io.files.Path
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.host.hostOs
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.UserDefinedFileAttributeView
-
-// A runtime without the jdk.security.auth module, or without UnixSystem's native half, cannot name the uid.
-internal val currentUid: Int? by lazy {
-    try {
-        UnixSystem().uid.toInt()
-    } catch (_: LinkageError) {
-        null
-    }
-}
+import kotlinx.io.files.Path
 
 internal actual fun fileIdentity(path: Path): FileIdentity? {
     // Without the unix view (Windows) java.nio reads no link count and no uid, so both are unknown.
     if (!hasUnixView) return null
-    val uid = currentUid ?: return null
+    val uid = effectiveUserId ?: return null
     return try {
         val file = Paths.get(path.toString())
         FileIdentity(
@@ -34,7 +27,7 @@ internal actual fun fileIdentity(path: Path): FileIdentity? {
 }
 
 // Linux only: macOS lists its own attributes on many files. java.nio has no view of a POSIX ACL at all.
-private val looksAtAttributes: Boolean = System.getProperty("os.name") == "Linux"
+private val looksAtAttributes: Boolean = hostOs == HostOs.Linux
 
 private fun userAttributes(file: java.nio.file.Path): UserDefinedFileAttributeView? =
     if (looksAtAttributes) Files.getFileAttributeView(file, UserDefinedFileAttributeView::class.java) else null

@@ -9,9 +9,8 @@ import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.assertSuccess
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.SystemFileSystem
+import com.fromwau.kern.test.support.javaCommand
+import com.fromwau.kern.test.support.runToEnd
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -19,6 +18,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.io.files.SystemFileSystem
 
 class FolderWakerJvmTest {
     @Test
@@ -173,19 +175,11 @@ class FolderWakerJvmTest {
         if (!inotifyByFfm || Runtime.version().feature() < 24) return
         val dir = scratchDir()
         try {
-            val java = ProcessHandle.current().info().command().get()
-            val process = ProcessBuilder(
-                java,
-                "--illegal-native-access=deny",
-                "-cp",
-                System.getProperty("java.class.path"),
-                OpenFolderWaker::class.java.name,
-                dir.toString(),
-            ).redirectErrorStream(true).start()
-            val output = process.inputStream.bufferedReader().readText()
+            val denied = listOf("--illegal-native-access=deny")
+            val run = runToEnd(javaCommand(OpenFolderWaker::class, dir.toString(), jvmArgs = denied))
 
-            assertEquals(0, process.waitFor(), output)
-            assertEquals("WatchServiceWaker", output.lines().last { it.isNotBlank() }, output)
+            assertEquals(0, run.code, run.output)
+            assertEquals("WatchServiceWaker", run.output.lines().last { it.isNotBlank() }, run.output)
         } finally {
             SystemFileSystem.delete(dir)
         }

@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.process
 
+import com.fromwau.kern.host.isNode
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -78,9 +79,6 @@ private val ShutdownRequest.signalName: String
         ShutdownRequest.Terminate -> "SIGTERM"
         ShutdownRequest.Hangup -> "SIGHUP"
     }
-
-private fun isNode(): Boolean =
-    js("typeof process !== 'undefined' && process.versions != null && typeof process.versions.node === 'string'")
 
 private fun onProcessSignal(name: String, listener: () -> Unit): Unit = js("{ process.on(name, listener); }")
 

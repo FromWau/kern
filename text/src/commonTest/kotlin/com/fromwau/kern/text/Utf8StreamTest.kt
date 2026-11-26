@@ -124,4 +124,11 @@ class Utf8StreamTest {
     }
 
     private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
+
+    @Test
+    fun `a U+FFFD written as its own bytes stays one beside a byte that is no UTF-8`() {
+        val bytes = byteArrayOf(0x61, 0xEF.toByte(), 0xBF.toByte(), 0xBD.toByte(), 0xFF.toByte(), 0x62)
+
+        assertEquals("a\uFFFD\uFFFDb", Utf8Stream().feed(bytes, bytes.size))
+    }
 }

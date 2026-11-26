@@ -11,6 +11,10 @@ description = "Shutdown requests for Kotlin Multiplatform: one handler on an ord
     "polls, for Ctrl-C, SIGTERM and SIGHUP, then the shell's 128+N exit code."
 
 kotlin {
+    compilerOptions {
+        optIn.add("com.fromwau.kern.text.InternalKernApi")
+    }
+
     // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf
     // under it. Re-applying it before the custom set below keeps both.
     applyDefaultHierarchyTemplate()
@@ -59,11 +63,14 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            // Which OS this is, the JVM's user and Node, answered once for every kern module.
+            implementation(project(":host"))
             // api: onShutdownRequest returns a Result.
             api(project(":result"))
         }
 
         commonTest.dependencies {
+            implementation(project(":test-support"))
             implementation(project(":result-test"))
             // The README's closed-pipe sample writes through kern:terminal; the Linux tests quote with its shellQuoted.
             implementation(project(":terminal"))

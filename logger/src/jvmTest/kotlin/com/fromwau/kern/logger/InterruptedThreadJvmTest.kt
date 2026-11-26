@@ -1,13 +1,14 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
-import kotlinx.coroutines.test.runTest
+import com.fromwau.kern.test.support.eventually
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
 
 class InterruptedThreadJvmTest {
     private val logger = testLogger()

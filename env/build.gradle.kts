@@ -26,8 +26,14 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            // Which OS this is, the JVM's user and Node, answered once for every kern module.
+            implementation(project(":host"))
             // Values decoded as every kern module decodes text.
             implementation(project(":text"))
+        }
+
+        commonTest.dependencies {
+            implementation(project(":test-support"))
         }
     }
 }

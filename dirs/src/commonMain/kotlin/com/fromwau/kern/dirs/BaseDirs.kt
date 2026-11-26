@@ -4,8 +4,10 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
-import kotlinx.io.files.Path
+import com.fromwau.kern.text.hasUnpairedSurrogate
+import com.fromwau.kern.text.utf8Size
 import kotlin.uuid.Uuid
+import kotlinx.io.files.Path
 
 /**
  * The platform's roots for each kind of app file, before any app name is applied. Get the current
@@ -60,7 +62,8 @@ public data class BaseDirs(
      * folder. Call this once per run and pass the result around, since every call draws a new [runId] by default.
      *
      * @param name the app's folder name under each root, which has to be one folder name: a blank name, `.`,
-     *   `..`, a name holding `/`, `\` or a NUL, or one longer than 255 bytes in UTF-8 is [DirsError.InvalidAppName].
+     *   `..`, a name holding `/`, `\`, a NUL or half of a surrogate pair, or one longer than 255 bytes in UTF-8 is
+     *   [DirsError.InvalidAppName].
      * @param runId the last segment of [AppDirs.temp], so every run gets a scratch folder of its own. Pass a fixed
      *   id to reuse one.
      * @return the app's directories. They are only computed: nothing is created.
@@ -217,7 +220,8 @@ private fun String.isOneFolderName(): Boolean =
         '/' !in this &&
         '\\' !in this &&
         '\u0000' !in this &&
-        encodeToByteArray().size <= LONGEST_NAME_BYTES
+        !hasUnpairedSurrogate() &&
+        utf8Size() <= LONGEST_NAME_BYTES
 
 /** The longest name a folder may take, in UTF-8 bytes, as kern:fs's `LONGEST_NAME_BYTES` allows. */
 private const val LONGEST_NAME_BYTES = 255

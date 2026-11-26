@@ -1,5 +1,6 @@
 package com.fromwau.kern.process
 
+import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -518,9 +519,7 @@ private class Child(private val process: Process, private val stderrFile: File) 
             ignoredAtStart: String? = null,
             awaitReady: Boolean = true,
         ): Child {
-            val java = File(File(System.getProperty("java.home"), "bin"), "java").absolutePath
-            val command = listOf(java) + jvmOptions +
-                listOf("-cp", System.getProperty("java.class.path"), ShutdownChild::class.java.name, mode)
+            val command = javaCommand(ShutdownChild::class, mode, jvmArgs = jvmOptions)
             // An ignored signal stays ignored across exec, which is all nohup does to SIGHUP.
             val launch = if (ignoredAtStart != null) {
                 listOf("sh", "-c", "trap '' $ignoredAtStart; exec \"$@\"", "sh") + command

@@ -22,14 +22,15 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.getOrNull
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
-import kotlinx.io.files.Path
+import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
+import kotlinx.io.files.Path
 
 /** How long a [FileSink] trusts that its path still names the file it has open. */
 internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
@@ -163,7 +164,7 @@ public class FileSink(
         val failure = when (val opened = openFile(path)) {
             is Result.Success -> {
                 val handle = opened.value
-                val appended = handle.append(handle.pendingText().encodeToByteArray())
+                val appended = handle.append(handle.pendingText().encodeUtf8())
                 handle.close()
                 appended.errorOrNull()
             }
@@ -188,7 +189,7 @@ public class FileSink(
             append(handle.pendingText())
             lines.forEach { append(it.text) }
         }
-        val failure = handle.append(text.encodeToByteArray()).errorOrNull()
+        val failure = handle.append(text.encodeUtf8()).errorOrNull()
         if (failure != null) {
             // The handle goes too, so the next attempt reopens and a deleted directory recovers once recreated.
             lastAppendFailed = true

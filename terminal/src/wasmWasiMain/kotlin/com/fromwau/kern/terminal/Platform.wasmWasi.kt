@@ -5,6 +5,7 @@ package com.fromwau.kern.terminal
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.encodeUtf8
 import kotlin.wasm.ExperimentalWasmInterop
 import kotlin.wasm.WasmImport
 import kotlin.wasm.unsafe.MemoryAllocator
@@ -60,7 +61,7 @@ internal class WasiStream(private val fd: Int, private val stream: Stream) {
 
     fun write(text: String) {
         if (failure != null) return
-        val errno = writeAll(fd, text.encodeToByteArray())
+        val errno = writeAll(fd, text.encodeUtf8())
         failure = when (errno) {
             SUCCESS -> null
             ERRNO_PIPE -> WriteError.BrokenPipe(stream)

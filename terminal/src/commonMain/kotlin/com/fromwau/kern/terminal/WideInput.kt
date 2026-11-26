@@ -2,7 +2,7 @@ package com.fromwau.kern.terminal
 
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.wellFormed
+import com.fromwau.kern.text.encodeUtf8
 
 private const val CTRL_Z = '\u001A'
 private const val WIDE_CHUNK = 4096
@@ -30,7 +30,7 @@ internal class WideInput(private val readChars: (CharArray) -> Result<Int, ReadE
             var text = (highSurrogate?.toString() ?: "") + chars.concatToString(0, count)
             highSurrogate = text.last().takeIf { it.isHighSurrogate() }
             if (highSurrogate != null) text = text.dropLast(1)
-            pending = text.wellFormed().encodeToByteArray()
+            pending = text.encodeUtf8()
             taken = 0
         }
         val count = minOf(buffer.size, pending.size - taken)

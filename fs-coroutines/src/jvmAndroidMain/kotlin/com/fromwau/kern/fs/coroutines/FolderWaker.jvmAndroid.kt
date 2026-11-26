@@ -1,7 +1,8 @@
 package com.fromwau.kern.fs.coroutines
 
-import kotlinx.coroutines.runInterruptible
-import kotlinx.io.files.Path
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.currentLinuxFfmProblem
+import com.fromwau.kern.host.hostOs
 import java.io.File
 import java.nio.file.FileSystems
 import java.nio.file.NoSuchFileException
@@ -16,6 +17,8 @@ import java.nio.file.WatchService
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.runInterruptible
+import kotlinx.io.files.Path
 
 // How long a wait goes at most before it wakes for a lookup.
 private val SLICE = 250.milliseconds
@@ -27,7 +30,7 @@ private val SLICE = 250.milliseconds
  */
 internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch {
     inotify?.open(folders)?.let { return it }
-    if (System.getProperty("os.name").orEmpty().startsWith("Mac")) return FolderWatch.Refused
+    if (hostOs == HostOs.MacOs) return FolderWatch.Refused
     val service = try {
         FileSystems.getDefault().newWatchService()
     } catch (_: Exception) {
@@ -62,7 +65,7 @@ internal fun interface InotifyOpener {
 // is 0.9, so it never looks.
 private val inotify: InotifyOpener? by lazy {
     val feature = System.getProperty("java.specification.version")?.toIntOrNull() ?: 0
-    if (System.getProperty("os.name") != "Linux" || feature < 22) return@lazy null
+    if (currentLinuxFfmProblem != null || feature < 22) return@lazy null
     try {
         Class.forName("com.fromwau.kern.fs.coroutines.FfmInotifyOpener").getDeclaredConstructor().newInstance()
             as InotifyOpener

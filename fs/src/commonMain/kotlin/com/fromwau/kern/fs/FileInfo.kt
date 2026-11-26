@@ -64,11 +64,12 @@ public data class FileInfo(
  * send("AUTH EXTERNAL ${hex(uid.toString())}")
  * ```
  *
- * Linux and Apple ask `geteuid`, and Android `Os.geteuid`. The JVM asks the JDK's `UnixSystem` once per process,
- * which reads `getuid`: the real uid, the same as the effective one unless the JVM was started setuid.
+ * Linux and Apple ask `geteuid`, and Android `Os.geteuid`. The JVM reads the owner of Linux's `/proc/self`, the
+ * effective uid too; elsewhere, as on macOS, the JDK's `UnixSystem`, the real uid, the same unless the JVM was
+ * started setuid.
  *
  * @return the uid, 0 for root, as the unsigned 32-bit number the system keeps. Null on Windows, native or JVM, where
- *   a user is a SID rather than a number, and on a JVM without the `jdk.security.auth` module.
+ *   a user is a SID rather than a number, and on a JVM off Linux without the `jdk.security.auth` module.
  */
 public expect fun currentUserId(): Long?
 

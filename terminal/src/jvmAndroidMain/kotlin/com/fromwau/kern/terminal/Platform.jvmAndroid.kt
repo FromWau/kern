@@ -3,6 +3,7 @@ package com.fromwau.kern.terminal
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.encodeUtf8
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -70,7 +71,7 @@ internal class StreamSink(
     fun write(text: String) {
         if (failure != null) return
         try {
-            sink.write(text.encodeToByteArray())
+            sink.write(text.encodeUtf8())
             sink.flush()
         } catch (e: IOException) {
             e.rethrowIfInterrupt()

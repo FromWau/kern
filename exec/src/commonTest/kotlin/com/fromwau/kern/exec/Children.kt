@@ -37,12 +37,24 @@ fun Path.removeAll() {
     check(ChildEvent.Exited(0) in events) { "removing $this: $events" }
 }
 
+/** Whether these tests run as root, who may enter and read any folder whatever its mode says. */
+val runsAsRoot: Boolean by lazy { sh("id -u").events().text(ChildStream.Stdout).trim() == "0" }
+
 /** The value a test gives `KERN_RAW` before [rawVariableCheck]: `a`, the byte 0xFF, `b`, which is not UTF-8. */
 val rawVariableBytes: ByteArray = byteArrayOf('a'.code.toByte(), 0xFF.toByte(), 'b'.code.toByte())
 
 /** Prints `same` when the child started with [environment] sees `KERN_RAW` as [rawVariableBytes], else `changed`. */
 fun rawVariableCheck(environment: Environment): String = Command(
     listOf("/bin/sh", "-c", "if [ \"\$KERN_RAW\" = \"\$(printf 'a\\377b')\" ]; then echo same; else echo changed; fi"),
+    environment = environment,
+).events().text(ChildStream.Stdout).trim()
+
+/**
+ * Prints how many of `KERN_<0xFF>=1` and `KERN_<0xFE>=2`, two names that are not UTF-8, the child started with
+ * [environment] sees byte for byte. grep reads its own environment: a shell would drop such names before it ran.
+ */
+fun rawNamesCheck(environment: Environment): String = Command(
+    listOf("/usr/bin/env", "LC_ALL=C", "grep", "-zcaP", "^KERN_\\xff=1$|^KERN_\\xfe=2$", "/proc/self/environ"),
     environment = environment,
 ).events().text(ChildStream.Stdout).trim()
 

@@ -7,7 +7,11 @@ import org.jetbrains.kotlin.gradle.targets.js.EnvSpec
 
 plugins {
     id("org.jetbrains.kotlin.multiplatform")
-    id("kern-publish")
+}
+
+// A module only kern's own tests use, such as test-support, sets `kern.publish=false` in its own gradle.properties.
+if (findProperty("kern.publish")?.toString()?.toBooleanStrict() ?: true) {
+    pluginManager.apply("kern-publish")
 }
 
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")

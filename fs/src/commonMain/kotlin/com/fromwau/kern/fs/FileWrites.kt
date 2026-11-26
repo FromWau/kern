@@ -3,11 +3,15 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
-import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.fold
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
+import com.fromwau.kern.text.encodeUtf8
+import com.fromwau.kern.text.utf8Size
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
 import kotlinx.io.Sink
@@ -15,8 +19,6 @@ import kotlinx.io.Source
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
-import kotlin.time.Instant
-import kotlin.uuid.Uuid
 
 /**
  * Replaces this file's content with [text] as UTF-8, creating the file and any missing parent folders, by rename
@@ -86,7 +88,7 @@ public fun Path.writeText(
     modifiedAt: Instant? = null,
     unchangedSince: FileStamp? = null,
 ): Result<Written, FileError.WriteFileError> =
-    writeBytes(text.encodeToByteArray(), mode, ownerOnly, executable, modifiedAt, unchangedSince)
+    writeBytes(text.encodeUtf8(), mode, ownerOnly, executable, modifiedAt, unchangedSince)
 
 /** [writeText] for raw bytes, with the same answer. */
 public fun Path.writeBytes(
@@ -902,7 +904,7 @@ internal fun Path.tooLongToStage(
     name: LongName,
 ): Err<FileError.NameTooLong>? {
     if (!this.name.isTooLongToStage()) return null
-    return Err(FileError.NameTooLong(this, name, staged.name.encodeToByteArray().size))
+    return Err(FileError.NameTooLong(this, name, staged.name.utf8Size()))
 }
 
 /**
@@ -913,7 +915,7 @@ internal fun Path.tooLongBeside(
     sibling: Path,
     name: LongName,
 ): Err<FileError.NameTooLong>? {
-    val bytes = sibling.name.encodeToByteArray().size
+    val bytes = sibling.name.utf8Size()
     return if (bytes <= LONGEST_NAME_BYTES) null else Err(FileError.NameTooLong(this, name, bytes))
 }
 
@@ -930,7 +932,7 @@ internal fun Path.besideWith(
 private fun Path.tempBeside(): Path {
     val id = newWriteId()
     val named = besideWith(TEMP_SUFFIX, id)
-    if (named.name.encodeToByteArray().size <= LONGEST_NAME_BYTES) return named
+    if (named.name.utf8Size() <= LONGEST_NAME_BYTES) return named
     return unnamedTempBeside(id)
 }
 

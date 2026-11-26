@@ -91,11 +91,14 @@ These hold for every call in the module.
 - Every path a call takes is checked before the system sees it, a `target` included:
   - An empty path names nothing. Every call answers `NotFound`, and `exists()` answers `false`.
   - A NUL character is `InvalidName(path, NameProblem.Nul)`, since the system would read only up to it.
+  - Half of a surrogate pair on its own, as a string cut through an emoji has, is
+    `InvalidName(path, NameProblem.UnpairedSurrogate)`. The JVM would write it as `?` and native as `�`, two different
+    files. A whole emoji is fine.
   - A name over `LONGEST_NAME_BYTES`, 255 bytes in UTF-8, is `NameTooLong(path, LongName.Path, bytes)`. That goes
     for the last name and for a folder's. `bytes` is the longest name's length.
-  - `exists()` answers `false` for a NUL or a name that is too long.
-- The target `createSymlink` writes into a link gets only the NUL and length checks, since a link may hold an empty
-  target.
+  - `exists()` answers `false` for a NUL, half of a surrogate pair or a name that is too long.
+- The target `createSymlink` writes into a link gets only the NUL, unpaired surrogate and length checks, since a link
+  may hold an empty target.
 - Path names are computed from the string alone and never touch the filesystem. The two exceptions are `realPath()`
   and `canonicalPath()`.
 
@@ -123,6 +126,7 @@ the first problem that applies, in this order:
 
 - `Nul`, `Blank`, `Dot`, `DotDot`.
 - `Separator` for a `/` or a `\`, on every platform.
+- `UnpairedSurrogate` for half of a surrogate pair on its own.
 - `TooLong` past 255 bytes.
 - With `staged = true`, `TooLongToStage` for a name too long to stage, which comes before `LeftoverName`.
 - Last, `LeftoverName` for a name shaped like a copy a write leaves, such as `.notes.md.<id>.tmp`.
@@ -452,7 +456,7 @@ check and the rename. java.nio has no rename that refuses one. A folder with ent
   unverified) refuse it.
 - The exception is Linux before 3.15, or a file system without those flags.
 
-**Names Windows reserves are not refused.** Only a NUL and a name over 255 bytes are refused. Neither `nameProblem()`
+**Names Windows reserves are not refused.** Only a NUL, half of a surrogate pair and a name over 255 bytes are refused. Neither `nameProblem()`
 nor `relativePathProblem()` checks more, so these go to Windows as written: `CON`, `NUL`, `COM1`, a name ending in a
 dot or space, or one holding `<`, `>`, `:`, `"`, `|`, `?` or `*`. Windows then refuses it, trims it or reads a device.
 

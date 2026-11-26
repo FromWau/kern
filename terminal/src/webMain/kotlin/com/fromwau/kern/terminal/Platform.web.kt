@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.isNode
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -113,9 +114,6 @@ private fun nodeReadErrorMessage(): String? = js(
 private fun nodeIsATty(fd: Int): Boolean = js(
     "(typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('tty') : require('tty')).isatty(fd)",
 )
-
-private fun isNode(): Boolean =
-    js("typeof process !== 'undefined' && process.versions != null && typeof process.versions.node === 'string'")
 
 private fun nodeIsTty(stdout: Boolean): Boolean = js("(stdout ? process.stdout : process.stderr).isTTY === true")
 

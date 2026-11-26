@@ -1,8 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.div
-import kotlinx.coroutines.withContext
-import kotlinx.io.files.Path
+import com.fromwau.kern.text.encodeUtf8
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -14,21 +13,10 @@ import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.foreign.ValueLayout.JAVA_SHORT
 import java.lang.invoke.MethodHandle
 import java.lang.invoke.VarHandle
+import kotlinx.coroutines.withContext
+import kotlinx.io.files.Path
 
 // <sys/inotify.h>, <poll.h> and <errno.h>, the same on x86_64 and aarch64.
-private const val IN_MODIFY = 0x2
-private const val IN_ATTRIB = 0x4
-private const val IN_CLOSE_WRITE = 0x8
-private const val IN_MOVED_FROM = 0x40
-private const val IN_MOVED_TO = 0x80
-private const val IN_CREATE = 0x100
-private const val IN_DELETE = 0x200
-private const val IN_DELETE_SELF = 0x400
-private const val IN_MOVE_SELF = 0x800
-private const val IN_UNMOUNT = 0x2000
-private const val IN_Q_OVERFLOW = 0x4000
-private const val IN_IGNORED = 0x8000
-private const val IN_MASK_ADD = 0x20000000
 private const val IN_NONBLOCK = 0x800
 private const val IN_CLOEXEC = 0x80000
 private const val POLLIN: Short = 1
@@ -37,15 +25,6 @@ private const val EINTR = 4
 private const val ENOENT = 2
 private const val ENOTDIR = 20
 private const val ENOSPC = 28
-
-private const val WATCHED = IN_CREATE or IN_DELETE or IN_MODIFY or IN_ATTRIB or IN_MOVED_FROM or IN_MOVED_TO or
-    IN_CLOSE_WRITE or IN_DELETE_SELF or IN_MOVE_SELF
-private const val FOLDER_GONE = IN_DELETE_SELF or IN_MOVE_SELF or IN_IGNORED or IN_UNMOUNT
-
-// On the file itself, so a write through a hard link in a folder not watched is seen, and so are the entries of a
-// watched path that is a folder; IN_MASK_ADD keeps a folder's mask when the file is that folder.
-private const val FILE_EVENTS = IN_MODIFY or IN_ATTRIB or IN_CLOSE_WRITE or IN_CREATE or IN_DELETE or IN_MOVED_FROM or
-    IN_MOVED_TO or IN_MASK_ADD
 
 private const val BUFFER_BYTES = 64L * 1024
 private const val EVENT_HEADER = 16L
@@ -94,7 +73,8 @@ private fun openInotify(folders: Map<Path, Set<String>>): FolderWatch {
     val state = arena.allocate(Libc.stateLayout)
     val namesByWatch = mutableMapOf<Int, Set<String>>()
     for ((folder, names) in folders) {
-        val watch = Libc.inotifyAddWatch.invokeWithArguments(state, fd, arena.allocateFrom(folder.toString()), WATCHED)
+        val path = cString(arena, folder.toString())
+        val watch = Libc.inotifyAddWatch.invokeWithArguments(state, fd, path, FOLDER_WATCH_MASK)
             as Int
         if (watch < 0) {
             val errno = Libc.errno.get(state, 0L) as Int
@@ -123,7 +103,7 @@ private class FfmInotifyWaker(
     private val fileWatches = mutableMapOf<Path, Int>()
 
     // Allocated once: the arena frees nothing before the watch closes.
-    private val fileNames = files.associateWith { arena.allocateFrom(it.toString()) }
+    private val fileNames = files.associateWith { cString(arena, it.toString()) }
 
     // A file there but not watched because the watch limit is reached would lose writes through its other names.
     private var refused = false
@@ -131,7 +111,7 @@ private class FfmInotifyWaker(
     /** Watches whatever file is at each of [files] now, following a link, and drops a watch on one replaced since. */
     fun watchFiles() {
         for ((file, name) in fileNames) {
-            val watch = Libc.inotifyAddWatch.invokeWithArguments(state, fd, name, FILE_EVENTS) as Int
+            val watch = Libc.inotifyAddWatch.invokeWithArguments(state, fd, name, FILE_WATCH_MASK) as Int
             if (watch < 0 && Libc.errno.get(state, 0L) as Int == ENOSPC) refused = true
             val old = if (watch >= 0) fileWatches.put(file, watch) else fileWatches.remove(file)
             if (old != null && old != watch && old !in fileWatches.values && old !in namesByWatch) {
@@ -171,33 +151,27 @@ private class FfmInotifyWaker(
             val watch = buffer.get(JAVA_INT, offset)
             val mask = buffer.get(JAVA_INT, offset + 4)
             val nameBytes = buffer.get(JAVA_INT, offset + 12)
-            when {
-                mask and IN_Q_OVERFLOW != 0 -> wakes += Wake.Overflow
-                // The file's own watch ends when its last name goes, which its folder tells by name.
-                watch !in namesByWatch -> if (mask and IN_IGNORED == 0) wakes += Wake.Changed
-                mask and FOLDER_GONE != 0 -> wakes += Wake.FolderGone
-                // An event with no name is about a folder itself, such as its permissions, which a lookup of the
-                // file goes through.
-                nameBytes == 0 -> wakes += Wake.Look
-                buffer.getString(offset + EVENT_HEADER) in namesByWatch[watch].orEmpty() -> {
-                    wakes += Wake.Changed
-                    named = true
-                }
+            val onFolderWatch = watch in namesByWatch
+            val wake = wakeFor(mask, onFolderWatch, hasName = nameBytes != 0) {
+                buffer.getString(offset + EVENT_HEADER) in namesByWatch[watch].orEmpty()
             }
+            if (wake != null) wakes += wake
+            if (wake == Wake.Changed && onFolderWatch) named = true
             offset += EVENT_HEADER + nameBytes
         }
         if (named) watchFiles()
-        return when {
-            Wake.FolderGone in wakes -> Wake.FolderGone
-            Wake.Overflow in wakes -> Wake.Overflow
-            Wake.Changed in wakes -> Wake.Changed
-            Wake.Look in wakes -> Wake.Look
-            else -> null
-        }
+        return strongest(wakes)
     }
 
     override fun close() {
         val _ = Libc.close.invokeWithArguments(fd)
         arena.close()
     }
+}
+
+/** [text] as a NUL-terminated UTF-8 C string in [arena], each unpaired surrogate as U+FFFD, as native passes it. */
+private fun cString(arena: Arena, text: String): MemorySegment {
+    val bytes = text.encodeUtf8()
+    // Zeroed, so the byte after the copy ends the string.
+    return arena.allocate(bytes.size + 1L).copyFrom(MemorySegment.ofArray(bytes))
 }

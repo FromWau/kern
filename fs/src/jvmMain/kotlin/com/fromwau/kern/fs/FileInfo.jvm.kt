@@ -1,10 +1,11 @@
 package com.fromwau.kern.fs
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.host.effectiveUserId
 import java.io.IOException
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path as NioPath
 import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
@@ -12,10 +13,10 @@ import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.UserPrincipal
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Instant
-import java.nio.file.Path as NioPath
+import kotlinx.io.files.Path
 
 // java.nio answers `unix:uid` as the uid_t's bits in a signed Int.
-public actual fun currentUserId(): Long? = currentUid?.toUInt()?.toLong()
+public actual fun currentUserId(): Long? = effectiveUserId?.toUInt()?.toLong()
 
 internal actual fun fileInfoAt(path: Path): FileInfo = fileInfoWith(path, AttributeViews.here)
 
@@ -191,7 +192,7 @@ internal class CurrentUser(
     }
 
     companion object {
-        val here = CurrentUser(currentUid, lookUp = ::lookUpCurrentUser)
+        val here = CurrentUser(effectiveUserId, lookUp = ::lookUpCurrentUser)
     }
 }
 

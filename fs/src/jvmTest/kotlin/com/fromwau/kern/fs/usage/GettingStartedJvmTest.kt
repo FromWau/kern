@@ -1,12 +1,13 @@
 package com.fromwau.kern.fs.usage
 
+import com.fromwau.kern.test.support.javaCommand
+import com.fromwau.kern.test.support.runToEnd
 import java.io.File
 import java.nio.file.Files
-import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class GettingStartedJvmTest {
     private val scratch = Files.createTempDirectory("getting-started").toFile()
@@ -16,35 +17,20 @@ class GettingStartedJvmTest {
         scratch.deleteRecursively()
     }
 
-    private val java = File(File(System.getProperty("java.home"), "bin"), "java").absolutePath
-
     @Test
     fun `getting started writes the default settings into the config folder current names`() {
-        val process = ProcessBuilder(
-            java,
-            "-cp",
-            System.getProperty("java.class.path"),
-            GettingStarted::class.java.name,
-        ).redirectErrorStream(true)
-        process.environment().apply {
-            put("HOME", File(scratch, "home").path)
-            put("XDG_CONFIG_HOME", File(scratch, "config").path)
-            put("XDG_DATA_HOME", File(scratch, "data").path)
-            put("XDG_STATE_HOME", File(scratch, "state").path)
-            put("XDG_CACHE_HOME", File(scratch, "cache").path)
-            put("TMPDIR", File(scratch, "tmp").path)
-            remove("XDG_RUNTIME_DIR")
-        }
-        val log = File(scratch, "output.txt")
-        val run = process.redirectOutput(log).start()
-        val finished = run.waitFor(RUN_LIMIT_SECONDS, TimeUnit.SECONDS)
-        if (!finished) run.destroyForcibly()
-        val output = log.readText()
+        val folders = mapOf(
+            "HOME" to File(scratch, "home").path,
+            "XDG_CONFIG_HOME" to File(scratch, "config").path,
+            "XDG_DATA_HOME" to File(scratch, "data").path,
+            "XDG_STATE_HOME" to File(scratch, "state").path,
+            "XDG_CACHE_HOME" to File(scratch, "cache").path,
+            "TMPDIR" to File(scratch, "tmp").path,
+            "XDG_RUNTIME_DIR" to null,
+        )
+        val run = runToEnd(javaCommand(GettingStarted::class), 120.seconds, folders)
 
-        assertTrue(finished, "still running after $RUN_LIMIT_SECONDS s: $output")
-        assertEquals(0, run.exitValue(), output)
+        assertEquals(0, run.code, run.output)
         assertEquals("theme = \"light\"", File(scratch, "config/myapp/settings.toml").readText())
     }
 }
-
-private const val RUN_LIMIT_SECONDS = 120L

@@ -7,6 +7,10 @@ description = "Path helpers for Kotlin Multiplatform that report failures as typ
     "claim a run's temp folder."
 
 kotlin {
+    compilerOptions {
+        optIn.add("com.fromwau.kern.text.InternalKernApi")
+    }
+
     // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf
     // under it. Re-applying it before the custom sets below keeps both.
     applyDefaultHierarchyTemplate()
@@ -28,6 +32,10 @@ kotlin {
         appleMain.get().dependsOn(posixMain)
 
         commonMain.dependencies {
+            // Which OS this is, the JVM's user and Node, answered once for every kern module.
+            implementation(project(":host"))
+            // Text written, read and its names counted as UTF-8, as every kern module does it.
+            implementation(project(":text"))
             // api: AppDirs and Path appear in the public signatures, and FileError is a ResultError.
             api(project(":dirs"))
             api(project(":result"))
@@ -35,6 +43,7 @@ kotlin {
         }
 
         commonTest.dependencies {
+            implementation(project(":test-support"))
             implementation(project(":fs-test"))
             implementation(project(":result-test"))
             implementation(libs.kotlinx.coroutines.test)

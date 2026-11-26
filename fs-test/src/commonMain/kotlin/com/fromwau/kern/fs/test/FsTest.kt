@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs.test
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.InternalKernApi
 import com.fromwau.kern.fs.IoCause
@@ -14,9 +15,9 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
-import kotlinx.io.files.Path
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import kotlinx.io.files.Path
 
 /**
  * A new, empty folder of its own for a test, `kern-scratch-<uuid>` directly under the temp folder: `$TMPDIR` when it
@@ -37,7 +38,7 @@ import kotlin.uuid.Uuid
  * Throws [IllegalStateException] when the folder cannot be made, since a test cannot go on without it.
  */
 public fun scratchDir(): Path {
-    val root = tempRoot(::environmentVariable).canonicalPath()
+    val root = tempRoot(SystemVariables::get).canonicalPath()
     check(root is Result.Success) { "no temp folder for a scratch folder: $root" }
     val dir = Path(root.value, "kern-scratch-${Uuid.random()}")
     val created = dir.createDirectories().flatMap { dir.chmod(SCRATCH_MODE) }
@@ -50,9 +51,6 @@ private const val SCRATCH_MODE = 0b111_101_101
 /** `TMPDIR` as [env] gives it when that is an absolute path, else the platform's own temp folder. */
 internal fun tempRoot(env: (String) -> String?): Path =
     env("TMPDIR")?.let(::Path)?.takeIf { it.isAbsolute } ?: platformTempRoot()
-
-/** The environment variable [name], or null when it is unset. */
-internal expect fun environmentVariable(name: String): String?
 
 /** The platform's own temp folder, as an absolute path. */
 internal expect fun platformTempRoot(): Path

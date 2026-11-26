@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.text.hasUnpairedSurrogate
+import com.fromwau.kern.text.utf8Size
 import kotlinx.io.files.Path
 
 /**
@@ -38,7 +40,8 @@ public val Path.nameWithoutExtension: String
 /**
  * What keeps this string from being one name in a folder, such as a file name a user typed, or null when it can be
  * one. `/` and `\` are both [NameProblem.Separator] on every platform, so a name that passes is one name on Windows
- * too. A name longer than 255 bytes in UTF-8 is [NameProblem.TooLong], once every other check has passed. Last, a name
+ * too. Half of a surrogate pair on its own is [NameProblem.UnpairedSurrogate]. A name longer than 255 bytes in UTF-8
+ * is [NameProblem.TooLong], once every other check has passed. Last, a name
  * shaped like a copy a write leaves beside its file, such as `.notes.md.<id>.tmp`, is [NameProblem.LeftoverName]. Only
  * the string is inspected: nothing is looked up.
  *
@@ -55,7 +58,7 @@ public fun String.nameProblem(staged: Boolean = false): NameProblem? = plainName
     ?: NameProblem.LeftoverName.takeIf { isLeftoverName() }
 
 /** Whether this name leaves no room for the link or claim a stage makes beside it, as [MAX_STAGED_NAME_BYTES] says. */
-internal fun String.isTooLongToStage(): Boolean = encodeToByteArray().size > MAX_STAGED_NAME_BYTES
+internal fun String.isTooLongToStage(): Boolean = utf8Size() > MAX_STAGED_NAME_BYTES
 
 /** [nameProblem] without [NameProblem.LeftoverName], for a name that is looked at or removed rather than made. */
 internal fun String.plainNameProblem(): NameProblem? = when {
@@ -64,7 +67,8 @@ internal fun String.plainNameProblem(): NameProblem? = when {
     this == "." -> NameProblem.Dot
     this == ".." -> NameProblem.DotDot
     '/' in this || '\\' in this -> NameProblem.Separator
-    encodeToByteArray().size > LONGEST_NAME_BYTES -> NameProblem.TooLong
+    hasUnpairedSurrogate() -> NameProblem.UnpairedSurrogate
+    utf8Size() > LONGEST_NAME_BYTES -> NameProblem.TooLong
     else -> null
 }
 
@@ -128,7 +132,7 @@ public sealed interface RelativePathProblem {
 internal fun String.cutToPrint(): String {
     if (length <= PRINTED_CHARS) return this
     val kept = take(PRINTED_CHARS).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
-    return "$kept... (${encodeToByteArray().size} bytes)"
+    return "$kept... (${utf8Size()} bytes)"
 }
 
 /** This path as an error prints it: each of its names [cutToPrint], between `/`s, or `/`s and `\`s on Windows. */

@@ -1,15 +1,18 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.env.SystemVariables
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.PosixFileAttributes
 import java.nio.file.attribute.PosixFilePermission
+import kotlinx.io.files.Path
 
 /**
  * @param layout which convention macOS uses; Linux and Windows have one each and ignore it.
@@ -23,7 +26,7 @@ public actual class BaseDirsFactory(
 ) {
     public actual fun create(): Result<BaseDirs, DirsError> =
         baseDirFor(
-            osName = System.getProperty("os.name").orEmpty(),
+            os = hostOs,
             env = SystemVariables::get,
             userHome = System.getProperty("user.home"),
             layout = layout,
@@ -32,13 +35,13 @@ public actual class BaseDirsFactory(
 }
 
 /**
- * Picks the rules for [osName]. [env] reads the raw environment; a blank value counts as unset unless [strict] makes
+ * Picks the rules for [os]. [env] reads the raw environment; a blank value counts as unset unless [strict] makes
  * it [DirsError.Blank], and so does a relative one unless [strict] makes it [DirsError.NotAbsolute]. A [userHome] that
  * is not an absolute path counts as unset as well: the JDK reports `?` when it cannot find the account.
  * [isPrivateFolder] decides whether `XDG_RUNTIME_DIR` is taken.
  */
 internal fun baseDirFor(
-    osName: String,
+    os: HostOs,
     env: (String) -> String?,
     userHome: String?,
     layout: DirLayout = DirLayout.Native,
@@ -47,15 +50,13 @@ internal fun baseDirFor(
 ): Result<BaseDirs, DirsError> {
     val pathVariable = CheckedVariables(env)
     val home = userHome?.asRoot()
-    val os = osName.lowercase()
-    val dirs = when {
-        // Checked before "win", which "darwin" contains.
-        "mac" in os || "darwin" in os -> when (layout) {
+    val dirs = when (os) {
+        HostOs.MacOs -> when (layout) {
             DirLayout.Native -> appleBaseDir(pathVariable, home)
             // As on Linux but with no runtime root, which no folder on macOS has the guarantees of.
             DirLayout.Xdg -> resolveXdg(pathVariable, { home }, { tempRoot(pathVariable) }, isPrivateFolder = null)
         }
-        "win" in os -> windowsBaseDir(pathVariable, home)
+        HostOs.Windows -> windowsBaseDir(pathVariable, home)
         else -> return linuxBaseDir(env, { home }, strict, isPrivateFolder)
     }
     return dirs.withIgnored(pathVariable, strict)
@@ -88,15 +89,14 @@ private val SYSTEM_SUPPORT = Path("/Library/Application Support")
 
 /**
  * Whether [path] is a folder this process's user owns that its group and others may not enter, read through any link.
- * The owner's user id is compared with that of `/proc/self`, which is this process's effective user. A folder that
- * cannot be read, a path the JDK refuses, and a system without the unix attribute view or `/proc/self` count as not
- * private.
+ * The owner's user id is compared with this process's effective one. A folder that cannot be read, a path the JDK
+ * refuses, and a system without the unix attribute view or an effective user id to compare with count as not private.
  */
 internal actual fun isPrivateFolder(path: Path): Boolean = try {
     val folder = Paths.get(path.toString())
     val attributes = Files.readAttributes(folder, PosixFileAttributes::class.java)
     attributes.isDirectory &&
-        Files.getAttribute(folder, "unix:uid") == Files.getAttribute(Paths.get("/proc/self"), "unix:uid") &&
+        effectiveUserId?.let { Files.getAttribute(folder, "unix:uid") == it } == true &&
         attributes.permissions().all { it in OWNER_PERMISSIONS }
 } catch (_: IOException) {
     false

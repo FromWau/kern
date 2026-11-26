@@ -16,18 +16,11 @@ import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.logger.reportFailuresTo
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 import kotlinx.io.readString
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
@@ -93,20 +86,6 @@ internal fun testFileSink(
 ): FileSink = FileSink(path, onFailure = onFailure, capacity = capacity).also {
     it.timeSource = timeSource
     it.openFile = openFile
-}
-
-/** Polls [condition] in real time, which runTest's virtual clock would otherwise skip past. */
-internal suspend fun eventually(timeout: Duration = 5.seconds, condition: () -> Boolean) {
-    withContext(Dispatchers.Default) {
-        withTimeout(timeout) {
-            while (!condition()) delay(5.milliseconds)
-        }
-    }
-}
-
-/** Waits [duration] of real time. */
-internal suspend fun realDelay(duration: Duration) {
-    withContext(Dispatchers.Default) { delay(duration) }
 }
 
 /** An exception whose every description throws, as a broken `toString()` override does. */

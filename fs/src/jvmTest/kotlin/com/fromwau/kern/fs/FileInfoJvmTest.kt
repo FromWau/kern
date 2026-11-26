@@ -1,11 +1,13 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path as NioPath
 import java.nio.file.Paths
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
@@ -19,7 +21,6 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.io.files.Path
-import java.nio.file.Path as NioPath
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
 class FileInfoJvmTest {
@@ -297,7 +298,7 @@ class FileInfoJvmTest {
         path: Path,
         vararg options: LinkOption,
     ): FileInfo {
-        assumeTrue(currentUid != null, "this runtime cannot name its uid")
+        assumeTrue(effectiveUserId != null, "this runtime cannot name its uid")
         val unix = Files.readAttributes(Paths.get(path.toString()), "unix:*", *options)
         val mode = unix.getValue("mode") as Int
         return FileInfo(
@@ -306,7 +307,7 @@ class FileInfoJvmTest {
             modifiedAt = (unix.getValue("lastModifiedTime") as FileTime).toKotlinInstant(),
             changedAt = (unix.getValue("ctime") as FileTime).toKotlinInstant(),
             permissions = Permissions(mode and 0b111_111_111_111),
-            ownedByMe = unix.getValue("uid") == currentUid,
+            ownedByMe = unix.getValue("uid") == effectiveUserId,
             links = unix.getValue("nlink") as Int,
         )
     }

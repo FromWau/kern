@@ -3,6 +3,11 @@
 package com.fromwau.kern.process
 
 import com.fromwau.kern.terminal.shellQuoted
+import com.fromwau.kern.test.support.exitCodeOf
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -35,10 +40,6 @@ import platform.posix.pollfd
 import platform.posix.popen
 import platform.posix.read
 import platform.posix.unlink
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.test.fail
 
 class ShutdownLinuxTest {
     @Test
@@ -504,10 +505,4 @@ private fun readFile(path: String): String {
     }
     fclose(file)
     return text.toString()
-}
-
-/** A `pclose` status as an exit code, or as minus the signal that ended the child. */
-internal fun exitCodeOf(status: Int): Int {
-    val signal = status and 0x7f
-    return if (signal != 0) -signal else (status shr 8) and 0xff
 }

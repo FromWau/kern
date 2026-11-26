@@ -27,4 +27,23 @@ class RawEnvironmentTest {
             check(unsetenv("KERN_RAW") == 0)
         }
     }
+
+    @Test
+    fun `inherited names that are not UTF-8 reach the child byte for byte and both stay`() {
+        val names = listOf(0xFF, 0xFE).map { "KERN_".encodeToByteArray() + it.toByte() }
+        names.forEachIndexed { index, name -> putRaw(name + "=${index + 1}".encodeToByteArray()) }
+        try {
+            assertEquals(listOf("2", "2"), inheritingEnvironments.map(::rawNamesCheck))
+        } finally {
+            names.forEach { putRaw(it) }
+        }
+    }
+
+    /** putenv with [entry] as it is; an entry without `=` removes the name. putenv keeps the memory, never freed. */
+    private fun putRaw(entry: ByteArray) {
+        val memory = nativeHeap.allocArray<ByteVar>(entry.size + 1)
+        entry.forEachIndexed { index, byte -> memory[index] = byte }
+        memory[entry.size] = 0
+        check(putenv(memory) == 0)
+    }
 }

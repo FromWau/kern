@@ -3,6 +3,8 @@ package com.fromwau.kern.terminal
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.encodeUtf8
+import kotlin.concurrent.Volatile
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
@@ -25,7 +27,6 @@ import platform.posix.stderr
 import platform.posix.stdout
 import platform.posix.strerror
 import platform.posix.usleep
-import kotlin.concurrent.Volatile
 
 /**
  * Stdio shared by every native target; width and each stream's ANSI capability are the only per-family answers. A
@@ -90,7 +91,7 @@ internal class StdioSink(
 
     fun write(text: String) {
         if (failure != null) return
-        val bytes = text.encodeToByteArray()
+        val bytes = text.encodeUtf8()
         // Written by length rather than as a C string, which would end the text at its first NUL.
         val written = if (bytes.isEmpty()) {
             0

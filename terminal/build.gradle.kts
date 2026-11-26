@@ -42,6 +42,8 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            // Which OS this is, the JVM's user and Node, answered once for every kern module.
+            implementation(project(":host"))
             // api: Terminal.writeResult returns a Result.
             api(project(":result"))
             // api: StandardInput is marked with text's InternalKernApi, so using it warns only with text in view.
@@ -52,6 +54,7 @@ kotlin {
         }
 
         commonTest.dependencies {
+            implementation(project(":test-support"))
             implementation(project(":terminal-test"))
             implementation(project(":result-test"))
             implementation(libs.kotlinx.coroutines.test)

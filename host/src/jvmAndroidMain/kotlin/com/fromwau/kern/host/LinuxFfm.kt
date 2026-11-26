@@ -1,0 +1,28 @@
+package com.fromwau.kern.host
+
+import com.fromwau.kern.text.InternalKernApi
+
+/** What keeps a JVM from calling Linux's libc through the foreign function API with kern's constants and layouts. */
+@InternalKernApi
+public enum class LinuxFfmProblem {
+    /** It does not run on Linux. */
+    NotLinux,
+
+    /** It runs on a CPU other than x86_64 or aarch64, whose constants and struct layouts kern does not hold. */
+    UnsupportedCpu,
+}
+
+/** Why a JVM on [os] with the CPU [osArch], as `os.arch` names it, cannot call Linux's libc as kern does, or null. */
+@InternalKernApi
+public fun linuxFfmProblem(
+    os: HostOs,
+    osArch: String?,
+): LinuxFfmProblem? = when {
+    os != HostOs.Linux -> LinuxFfmProblem.NotLinux
+    osArch != "amd64" && osArch != "aarch64" -> LinuxFfmProblem.UnsupportedCpu
+    else -> null
+}
+
+/** [linuxFfmProblem] for this process: never null on Android, whose runtime has no foreign function API. */
+@InternalKernApi
+public val currentLinuxFfmProblem: LinuxFfmProblem? by lazy { linuxFfmProblem(hostOs, System.getProperty("os.arch")) }

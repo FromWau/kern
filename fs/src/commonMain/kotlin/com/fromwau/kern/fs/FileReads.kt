@@ -7,6 +7,9 @@ import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
+import com.fromwau.kern.text.decodeUtf8
+import com.fromwau.kern.text.hasUnpairedSurrogate
+import com.fromwau.kern.text.utf8Size
 import kotlin.time.Instant
 import kotlinx.io.Buffer
 import kotlinx.io.RawSource
@@ -36,7 +39,7 @@ public fun Path.readText(
     trusted: Boolean = false,
     streams: Boolean = false,
     accept: ((FileInfo) -> Boolean)? = null,
-): Result<String, FileError.ReadFileError> = readBytes(maxBytes, trusted, streams, accept).map { it.decodeToString() }
+): Result<String, FileError.ReadFileError> = readBytes(maxBytes, trusted, streams, accept).map { it.decodeUtf8() }
 
 /**
  * The whole file as bytes. A directory, FIFO, device or socket is [FileError.NotRegularFile] and is never
@@ -337,12 +340,15 @@ internal fun Path.refusedPath(): Err<FileError.LookupError>? = pathError()?.let(
 
 /**
  * [FileError.InvalidName] for a path holding a NUL, which a native call reads as the end of the path and so would
- * reach another file, or [FileError.NameTooLong] for one with a name longer than [LONGEST_NAME_BYTES]; null otherwise.
- * A symlink's target, which may be empty, is checked by this alone.
+ * reach another file, or half of a surrogate pair, which the JVM and native write as different names, or
+ * [FileError.NameTooLong] for one with a name longer than [LONGEST_NAME_BYTES]; null otherwise. A symlink's target,
+ * which may be empty, is checked by this alone.
  */
 internal fun Path.refusedName(): Err<FileError.LookupError>? {
-    if (NUL in toString()) return Err(FileError.InvalidName(this, NameProblem.Nul))
-    val longest = generateSequence(this) { it.parent }.maxOf { it.name.encodeToByteArray().size }
+    val text = toString()
+    if (NUL in text) return Err(FileError.InvalidName(this, NameProblem.Nul))
+    if (text.hasUnpairedSurrogate()) return Err(FileError.InvalidName(this, NameProblem.UnpairedSurrogate))
+    val longest = generateSequence(this) { it.parent }.maxOf { it.name.utf8Size() }
     return if (longest <= LONGEST_NAME_BYTES) null else Err(FileError.NameTooLong(this, LongName.Path, longest))
 }
 

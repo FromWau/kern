@@ -13,6 +13,10 @@ description = "Coroutine helpers for kern:fs: a file lock that waits for another
 val ffmJdk = 22
 
 kotlin {
+    compilerOptions {
+        optIn.add("com.fromwau.kern.text.InternalKernApi")
+    }
+
     jvm {
         val main = compilations.getByName("main")
         val java22 = compilations.create("java22") {
@@ -60,12 +64,17 @@ kotlin {
         androidMain.get().dependsOn(jvmAndroidMain)
 
         commonMain.dependencies {
+            // The JVM watcher's paths encoded as every kern module encodes text.
+            implementation(project(":text"))
+            // Which OS this is, the JVM's user and Node, answered once for every kern module.
+            implementation(project(":host"))
             api(project(":fs"))
             // api: changes() returns a Flow.
             api(libs.kotlinx.coroutines.core)
         }
 
         commonTest.dependencies {
+            implementation(project(":test-support"))
             implementation(project(":fs-test"))
             implementation(project(":result-test"))
             implementation(libs.kotlinx.coroutines.test)

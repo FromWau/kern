@@ -22,8 +22,6 @@ import java.nio.file.Paths
 import java.nio.file.attribute.DosFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 
-internal actual fun environmentVariable(name: String): String? = System.getenv(name)
-
 internal actual fun platformTempRoot(): Path =
     Path(checkNotNull(System.getProperty("java.io.tmpdir")) { "java.io.tmpdir is not set" })
 

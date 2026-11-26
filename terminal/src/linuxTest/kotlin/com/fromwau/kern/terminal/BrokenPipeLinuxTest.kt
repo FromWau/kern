@@ -2,20 +2,15 @@
 
 package com.fromwau.kern.terminal
 
-import kotlinx.cinterop.ByteVar
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.allocArray
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.readBytes
-import kotlinx.cinterop.toKString
-import platform.posix.SIGPIPE
-import platform.posix.fread
-import platform.posix.getenv
-import platform.posix.pclose
-import platform.posix.popen
+import com.fromwau.kern.test.support.runShell
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.fail
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.toKString
+import platform.posix.SIGPIPE
+import platform.posix.getenv
 
 class BrokenPipeLinuxTest {
     @Test
@@ -56,21 +51,8 @@ class BrokenPipeLinuxTest {
         val program = getenv("KERN_TERMINAL_PIPE_CHILD")?.toKString() ?: fail("KERN_TERMINAL_PIPE_CHILD is not set")
         // exec keeps the child's own death by signal visible to pclose; the shell would report it as an exit code.
         val command = "${program.shellQuoted()} ${mode.shellQuoted()}"
-        val child = "timeout --preserve-status -s KILL 30 $command"
-        val script = if (input == null) "exec 2>&1; exec $child" else "exec 2>&1; $input | $child"
-        val shell = popen(script, "r") ?: fail("popen failed")
-        val stderr = StringBuilder()
-        memScoped {
-            val buffer = allocArray<ByteVar>(4096)
-            while (true) {
-                val count = fread(buffer, 1u, 4096u, shell).toInt()
-                if (count <= 0) break
-                stderr.append(buffer.readBytes(count).decodeToString())
-            }
-        }
-        val status = pclose(shell)
-        val signalled = status and 0x7f
-        val code = if (signalled == 0) (status shr 8) and 0xff else -signalled
-        return PipeChildExit(code, stderr.toString())
+        val script = if (input == null) "exec 2>&1; exec $command" else "exec 2>&1; $input | $command"
+        val exit = runShell(script, limit = 30.seconds)
+        return PipeChildExit(exit.code, exit.output)
     }
 }

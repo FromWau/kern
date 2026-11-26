@@ -1,5 +1,8 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.env.NameProblem
+import com.fromwau.kern.env.nameProblemOf
+
 private const val NUL = '\u0000'
 
 /**
@@ -16,11 +19,12 @@ internal fun Command.unstartableReason(): String? {
         is Environment.Exactly -> environment.variables
     }
     for ((name, value) in variables) {
-        when {
-            name.isEmpty() -> return "an environment variable name is empty"
-            '=' in name -> return "environment variable name \"$name\" holds '='"
-            NUL in name -> return "an environment variable name holds a NUL character"
-            NUL in value -> return "environment variable $name holds a NUL character"
+        when (nameProblemOf(name)) {
+            NameProblem.Empty -> return "an environment variable name is empty"
+            NameProblem.HoldsEquals -> return "environment variable name \"$name\" holds '='"
+            NameProblem.HoldsNul -> return "an environment variable name holds a NUL character"
+            NameProblem.UnpairedSurrogate -> return "an environment variable name holds an unpaired surrogate"
+            null -> if (NUL in value) return "environment variable $name holds a NUL character"
         }
     }
     if (workingDirectory?.toString()?.contains(NUL) == true) return "the working directory holds a NUL character"

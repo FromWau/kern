@@ -3,23 +3,17 @@
 package com.fromwau.kern.process
 
 import com.fromwau.kern.terminal.shellQuoted
-import kotlinx.cinterop.ByteVar
+import com.fromwau.kern.test.support.runShell
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.fail
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.allocArray
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.toKString
 import platform.posix.EFBIG
 import platform.posix.EPIPE
 import platform.posix.SIGPIPE
 import platform.posix.SIGXFSZ
-import platform.posix.fread
 import platform.posix.getenv
-import platform.posix.pclose
-import platform.posix.popen
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.fail
 
 class WriteSignalsLinuxTest {
     @Test
@@ -132,20 +126,7 @@ class WriteSignalsLinuxTest {
 
     private fun run(mode: String): Run {
         val program = getenv("KERN_PROCESS_WRITE_CHILD")?.toKString() ?: fail("KERN_PROCESS_WRITE_CHILD is not set")
-        val script = "exec timeout --preserve-status -s KILL 60 ${program.shellQuoted()} ${mode.shellQuoted()}"
-        val shell = popen(script, "r") ?: fail("popen failed")
-        val output = StringBuilder()
-        memScoped {
-            val buffer = allocArray<ByteVar>(4096)
-            while (true) {
-                val count = fread(buffer, 1u, 4096u, shell).toInt()
-                if (count <= 0) break
-                output.append(buffer.readBytes(count).decodeToString())
-            }
-        }
-        val status = pclose(shell)
-        val lines = output.lines().filter { it.isNotEmpty() }
-        // timeout passes on its child's death by a signal by dying of the same signal.
-        return Run(lines.drop(1), exitCodeOf(status))
+        val exit = runShell("exec ${program.shellQuoted()} ${mode.shellQuoted()}")
+        return Run(exit.output.lines().filter { it.isNotEmpty() }.drop(1), exit.code)
     }
 }

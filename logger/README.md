@@ -35,8 +35,8 @@ in one package, `com.fromwau.kern.logger`.
 Your compile classpath gets [`kern:result`](../result/README.md) and `kotlinx-coroutines-core`, because `Result` and
 `StateFlow` are part of the API. On native, JS and Wasm, `kern:result` brings `kotlinx-serialization-core` onto it too.
 
-[`kern:terminal`](../terminal/README.md), `atomicfu`, `kotlinx-datetime` and `kotlinx-serialization-json` come along at
-runtime only. Add `kern:terminal` yourself to match the `WriteError` a console sink fails with.
+[`kern:terminal`](../terminal/README.md), [`kern:text`](../text/README.md), `atomicfu`, `kotlinx-datetime` and
+`kotlinx-serialization-json` come along at runtime only. Add `kern:terminal` yourself to match the `WriteError` a console sink fails with.
 
 Two sinks live in modules of their own. The log file sink, `FileSink`, is in [`logger-file`](../logger-file/README.md).
 `SentrySink`, which sends entries to Sentry, is in [`logger-sentry`](../logger-sentry/README.md).

@@ -8,6 +8,8 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.test.support.javaCommand
+import com.fromwau.kern.test.support.javaExecutable
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -297,7 +299,7 @@ class FileLocksJvmTest {
     fun `singleInstance behind another process whose pid file names a process gone names no holder`() {
         val app = BaseDirs.under(dir).forApp("app").assertSuccess()
         createDirectoriesRaw(app.state)
-        val ended = ProcessBuilder(java, "-version").redirectErrorStream(true).start()
+        val ended = ProcessBuilder(javaExecutable, "-version").redirectErrorStream(true).start()
         val _ = ended.inputStream.readBytes()
         ended.waitFor()
         (app.state / "mirror.pid").writeRaw("${ended.pid()}\n")
@@ -332,16 +334,13 @@ class FileLocksJvmTest {
         }
     }
 
-    private val java = File(File(System.getProperty("java.home"), "bin"), "java").absolutePath
-
     private fun spawnHolder(lockFile: Path, marker: File): Process = ProcessBuilder(
-        java,
-        "-cp",
-        System.getProperty("java.class.path"),
-        ForeignLockHolder::class.java.name,
-        lockFile.toString(),
-        marker.absolutePath,
-        HOLD.inWholeMilliseconds.toString(),
+        javaCommand(
+            ForeignLockHolder::class,
+            lockFile.toString(),
+            marker.absolutePath,
+            HOLD.inWholeMilliseconds.toString(),
+        ),
     ).redirectErrorStream(true).start()
 
     /** Only once the marker lands is the lock genuinely held; starting sooner would test nothing. */

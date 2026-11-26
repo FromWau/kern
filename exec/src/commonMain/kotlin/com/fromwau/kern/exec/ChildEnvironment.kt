@@ -1,27 +1,41 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.env.EnvironmentEntry
+import com.fromwau.kern.env.firstOfEachName
+import com.fromwau.kern.env.splitEntry
+import com.fromwau.kern.text.encodeUtf8
+
 /**
- * The child's variables by name: [inherited], this process's own as the bytes it holds, changed as [environment] says.
- * Inherited values stay bytes, since one that is not UTF-8 would not survive a round trip through a String.
+ * The child's entries: [inherited], this process's own `NAME=value` entries as the bytes it holds, changed as
+ * [environment] says. Inherited names and values stay bytes, since one that is not UTF-8 would not survive a round
+ * trip through a String; for a name set twice the first counts, as `getenv` reads it.
  */
 internal fun childEnvironment(
     environment: Environment,
-    inherited: () -> Map<String, ByteArray>,
-): Map<String, ByteArray> = when (environment) {
-    Environment.Inherit -> inherited()
-    is Environment.InheritWith -> inherited() + environment.set.encoded() - environment.unset
-    is Environment.Exactly -> environment.variables.encoded()
+    inherited: () -> List<ByteArray>,
+): List<EnvironmentEntry> = when (environment) {
+    Environment.Inherit -> inheritedEntries(inherited())
+    is Environment.InheritWith -> {
+        val changed = (environment.set.keys + environment.unset).map { it.encodeUtf8() }
+        // A name in both set and unset is removed, as InheritWith promises.
+        inheritedEntries(inherited()).filter { entry -> changed.none { it.contentEquals(entry.name) } } +
+            environment.set.filterKeys { it !in environment.unset }.asEntries()
+    }
+    is Environment.Exactly -> environment.variables.asEntries()
 }
 
-/** [variables] as the `NAME=value` entries a process starts with. */
-internal fun environmentEntries(variables: Map<String, ByteArray>): List<ByteArray> =
-    variables.map { (name, value) -> "$name=".encodeToByteArray() + value }
-
-/** The `NAME=value` [entry] split at its first `=`, or null when it has no name. */
-internal fun splitEntry(entry: ByteArray): Pair<String, ByteArray>? {
-    val separator = entry.indexOf('='.code.toByte())
-    if (separator <= 0) return null
-    return entry.copyOfRange(0, separator).decodeToString() to entry.copyOfRange(separator + 1, entry.size)
+/** The value of the variable [name] among these entries, or null when none has that name. */
+internal fun List<EnvironmentEntry>.valueOf(name: String): ByteArray? {
+    val key = name.encodeUtf8()
+    return firstOrNull { it.name.contentEquals(key) }?.value
 }
 
-private fun Map<String, String>.encoded(): Map<String, ByteArray> = mapValues { it.value.encodeToByteArray() }
+/** [entries] as the `NAME=value` byte strings a process starts with. */
+internal fun environmentEntries(entries: List<EnvironmentEntry>): List<ByteArray> =
+    entries.map { it.name + '='.code.toByte() + it.value }
+
+private fun inheritedEntries(entries: List<ByteArray>): List<EnvironmentEntry> =
+    entries.mapNotNull(::splitEntry).firstOfEachName()
+
+private fun Map<String, String>.asEntries(): List<EnvironmentEntry> =
+    map { (name, value) -> EnvironmentEntry(name.encodeUtf8(), value.encodeUtf8()) }

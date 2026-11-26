@@ -1,7 +1,61 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.text.wellFormed
+
+/** Why a name cannot name a variable, as [nameProblemOf] tells it. */
+@InternalKernApi
+public enum class NameProblem {
+    Empty,
+
+    /** `=` ends a name in an entry. */
+    HoldsEquals,
+
+    /** NUL ends the C string an entry is. */
+    HoldsNul,
+
+    /** UTF-8 would turn it into U+FFFD, and so into another name. */
+    UnpairedSurrogate,
+}
+
+/** Why [name] cannot name a variable, or null when it can: kern's one rule for a variable's name. */
+@InternalKernApi
+public fun nameProblemOf(name: String): NameProblem? = when {
+    name.isEmpty() -> NameProblem.Empty
+    '=' in name -> NameProblem.HoldsEquals
+    '\u0000' in name -> NameProblem.HoldsNul
+    name.wellFormed() != name -> NameProblem.UnpairedSurrogate
+    else -> null
+}
+
+/** A `NAME=value` entry as the bytes a process holds it. */
+@InternalKernApi
+public class EnvironmentEntry(
+    public val name: ByteArray,
+    public val value: ByteArray,
+)
+
+/**
+ * [entry] split at its first `=`, name and value as bytes, or null when it has no name, as Windows' hidden per-drive
+ * entries such as `=C:` have none.
+ */
+@InternalKernApi
+public fun splitEntry(entry: ByteArray): EnvironmentEntry? {
+    val separator = entry.indexOf('='.code.toByte())
+    if (separator <= 0) return null
+    return EnvironmentEntry(entry.copyOfRange(0, separator), entry.copyOfRange(separator + 1, entry.size))
+}
+
+/** These entries with only the first of a name set twice, as `getenv` reads it; names compare as bytes. */
+@InternalKernApi
+public fun List<EnvironmentEntry>.firstOfEachName(): List<EnvironmentEntry> {
+    val seen = HashSet<String>()
+    return filter { seen.add(it.name.asKey()) }
+}
+
+// One char per byte, so two names are equal as keys exactly when their bytes are.
+private fun ByteArray.asKey(): String = CharArray(size) { (this[it].toInt() and 0xFF).toChar() }.concatToString()
 
 /**
  * Adds the `NAME=value` [entry], split at its first `=`, unless its name is empty or already here: for a name set
@@ -20,20 +74,14 @@ internal fun MutableMap<String, String>.putEntry(entry: String) {
  * UTF-8 is skipped: no `String` could name it to `getenv`, so `get` could never read it.
  */
 internal fun MutableMap<String, String>.putEntry(entry: ByteArray) {
-    val separator = entry.indexOf('='.code.toByte())
-    if (separator <= 0) return
-    val nameBytes = entry.copyOfRange(0, separator)
-    val name = nameBytes.decodeUtf8()
-    if (!name.encodeToByteArray().contentEquals(nameBytes)) return
-    if (name !in this) this[name] = entry.decodeUtf8(separator + 1, entry.size)
+    val split = splitEntry(entry) ?: return
+    val name = split.name.decodeUtf8()
+    if (!name.encodeToByteArray().contentEquals(split.name)) return
+    if (name !in this) this[name] = split.value.decodeUtf8()
 }
 
-/**
- * Whether [name] can name a variable: not empty, holding neither `=`, which ends a name, nor NUL, and with no unpaired
- * surrogate, which UTF-8 would turn into U+FFFD and so into another name.
- */
-internal fun isVariableName(name: String): Boolean =
-    name.isNotEmpty() && '=' !in name && '\u0000' !in name && name.wellFormed() == name
+/** Whether [name] can name a variable, by [nameProblemOf]'s rule. */
+internal fun isVariableName(name: String): Boolean = nameProblemOf(name) == null
 
 /** These variables without the names [isVariableName] refuses, such as Windows' hidden `=C:`, never set by `get`. */
 internal fun Map<String, String>.named(): Map<String, String> = filterKeys(::isVariableName)

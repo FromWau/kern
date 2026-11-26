@@ -29,11 +29,14 @@ class EntriesTest {
         assertEquals(mapOf("A" to "\uFFFD\uFFFD\uFFFDb"), variables)
     }
 
+    // Built from codes: Kotlin/JS may write a lone surrogate in a string literal into its output as `?`.
     @Test
     fun `a name with an unpaired surrogate cannot name a variable`() {
+        val high = Char(0xD800)
+        val low = Char(0xDC00)
         assertEquals(
             listOf(false, false, true),
-            listOf(isVariableName("A\uD800"), isVariableName("\uDC00B"), isVariableName("A\uD83D\uDE00")),
+            listOf(isVariableName("A$high"), isVariableName("${low}B"), isVariableName("A$high$low")),
         )
     }
 }

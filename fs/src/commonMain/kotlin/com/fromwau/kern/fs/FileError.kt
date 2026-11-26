@@ -465,6 +465,12 @@ public enum class NameProblem {
     Separator,
 
     /**
+     * Half of a surrogate pair standing alone, as a string cut through an emoji has. UTF-8 has no bytes for it, so the
+     * JVM would name the file with `?` and native with U+FFFD, two different files. A whole emoji is fine.
+     */
+    UnpairedSurrogate,
+
+    /**
      * Longer than 255 bytes in UTF-8. Every fs call refuses a path holding such a name as [FileError.NameTooLong];
      * [singleInstance] refuses a name whose lock file's name `.<name>.lock` would be as [FileError.InvalidName].
      */

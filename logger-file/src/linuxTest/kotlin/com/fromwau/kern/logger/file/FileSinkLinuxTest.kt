@@ -10,24 +10,15 @@ import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertError
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.alloc
-import kotlinx.cinterop.convert
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
-import kotlinx.cinterop.staticCFunction
-import kotlinx.coroutines.test.runTest
-import kotlinx.io.files.Path
-import platform.linux.RLIMIT_FSIZE
-import platform.linux.getrlimit
-import platform.linux.rlimit
-import platform.linux.setrlimit
-import platform.posix.SIGXFSZ
-import platform.posix.signal
+import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.withFileSizeLimit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.files.Path
 
 class FileSinkLinuxTest {
     private val logger = testLogger()
@@ -76,28 +67,5 @@ class FileSinkLinuxTest {
         val _ = sink.close()
 
         assertEquals(Err(SinkError.Dropped(FileError.NotRegularFile(device, FileType.CharacterDevice))), written)
-    }
-}
-
-/** Runs [block] with every write past [bytes] into one file failing with EFBIG, as a full disk fails it. */
-private inline fun <T> withFileSizeLimit(
-    bytes: Long,
-    block: () -> T,
-): T {
-    // Without a handler, crossing the limit ends the process with SIGXFSZ instead of failing the write.
-    val previousHandler = signal(SIGXFSZ, staticCFunction<Int, Unit> { })
-    return memScoped {
-        val previous = alloc<rlimit>()
-        check(getrlimit(RLIMIT_FSIZE, previous.ptr) == 0)
-        val limited = alloc<rlimit>()
-        limited.rlim_cur = bytes.convert()
-        limited.rlim_max = previous.rlim_max
-        check(setrlimit(RLIMIT_FSIZE, limited.ptr) == 0)
-        try {
-            block()
-        } finally {
-            setrlimit(RLIMIT_FSIZE, previous.ptr)
-            signal(SIGXFSZ, previousHandler)
-        }
     }
 }

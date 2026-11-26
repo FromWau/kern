@@ -1,6 +1,7 @@
 package com.fromwau.kern.text
 
 internal const val REPLACEMENT = '�'
+private val ENCODED_REPLACEMENT = byteArrayOf(0xEF.toByte(), 0xBF.toByte(), 0xBD.toByte())
 private const val MAX_UNFINISHED = 3
 private val CONTINUATION = 0x80..0xBF
 
@@ -32,16 +33,34 @@ public class Utf8Stream {
             while (start < end && missing > 0) decode(bytes[start++].toInt() and 0xFF, held)
         }
         // The platform decoders agree on well-formed input and are far faster than a loop per byte; only their
-        // replacement of ill-formed input differs, so input that shows any U+FFFD is decoded here instead.
+        // replacement of ill-formed input differs, so input that shows a U+FFFD its bytes do not spell out is decoded
+        // here instead.
         val cut = end - unfinishedTail(bytes, start, end)
         val decoded = bytes.decodeToString(start, cut)
-        if (decoded.indexOf(REPLACEMENT) < 0) {
+        if (decoded.count { it == REPLACEMENT } == bytes.encodedReplacements(start, cut)) {
             for (index in cut until end) decode(bytes[index].toInt() and 0xFF, null)
             return held?.append(decoded)?.toString() ?: decoded
         }
         val text = held ?: StringBuilder(end - start)
         for (index in start until end) decode(bytes[index].toInt() and 0xFF, text)
         return text.toString()
+    }
+
+    /** How many times U+FFFD's own bytes, `EF BF BD`, occur between [start] and [end]. */
+    private fun ByteArray.encodedReplacements(start: Int, end: Int): Int {
+        var found = 0
+        var index = start
+        while (index + 2 < end) {
+            if (this[index] == ENCODED_REPLACEMENT[0] && this[index + 1] == ENCODED_REPLACEMENT[1] &&
+                this[index + 2] == ENCODED_REPLACEMENT[2]
+            ) {
+                found++
+                index += 3
+            } else {
+                index++
+            }
+        }
+        return found
     }
 
     /** Flushes what is held: an unfinished character is U+FFFD. */

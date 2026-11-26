@@ -15,14 +15,10 @@ kotlin {
         }
 
         commonTest.dependencies {
+            implementation(project(":test-support"))
             implementation(project(":result-test"))
             implementation(libs.kotlinx.coroutines.test)
             implementation(project(":exec-test"))
         }
     }
-}
-
-tasks.withType<Test>().configureEach {
-    // Granted as an app would, which keeps the JDK's warning on the first native call out of the output.
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }

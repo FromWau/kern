@@ -7,6 +7,10 @@ description = "A Kotlin Multiplatform logger that never throws: every destinatio
     "and worker, so a log call never waits for the disk, and every failure is a typed error."
 
 kotlin {
+    compilerOptions {
+        optIn.add("com.fromwau.kern.text.InternalKernApi")
+    }
+
     // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf
     // under it. Re-applying it before the custom sets below keeps both.
     applyDefaultHierarchyTemplate()
@@ -44,6 +48,8 @@ kotlin {
         listOf(jvmMain, linuxMain, mingwMain, macosMain).forEach { it.get().dependsOn(desktopMain) }
 
         commonMain.dependencies {
+            // Unpaired surrogates replaced as every kern module replaces them.
+            implementation(project(":text"))
             // api: Result, EmptyResult and ResultError appear in every public signature; StateFlow in sinks and
             // health.
             api(project(":result"))
@@ -57,6 +63,7 @@ kotlin {
         }
 
         commonTest.dependencies {
+            implementation(project(":test-support"))
             implementation(project(":logger-test"))
             implementation(project(":result-test"))
             implementation(project(":terminal-test"))

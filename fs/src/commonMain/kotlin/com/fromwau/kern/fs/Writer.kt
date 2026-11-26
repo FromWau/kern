@@ -8,12 +8,14 @@ import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
-import kotlinx.io.RawSource
-import kotlinx.io.Sink
-import kotlinx.io.files.Path
+import com.fromwau.kern.text.decodeUtf8
+import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlin.time.TimeSource
+import kotlinx.io.RawSource
+import kotlinx.io.Sink
+import kotlinx.io.files.Path
 
 /**
  * A [Writer] on this folder, which every file, folder, link and lock of yours below it goes through. The folder and
@@ -213,7 +215,7 @@ public class Writer internal constructor(
         replaceLink: Boolean = false,
         modifiedAt: Instant? = null,
     ): Result<Written, FileError> =
-        writeBytes(name, text.encodeToByteArray(), inPlace, executable, replaceLink, modifiedAt)
+        writeBytes(name, text.encodeUtf8(), inPlace, executable, replaceLink, modifiedAt)
 
     /** [writeText] for raw bytes, with the same rules and answers. */
     public fun writeBytes(
@@ -265,7 +267,7 @@ public class Writer internal constructor(
         maxBytes: Long?,
         trusted: Boolean,
         streams: Boolean,
-    ): Result<String, FileError> = readBytes(name, maxBytes, trusted, streams).map { it.decodeToString() }
+    ): Result<String, FileError> = readBytes(name, maxBytes, trusted, streams).map { it.decodeUtf8() }
 
     override fun readBytes(
         name: String,

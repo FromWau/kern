@@ -137,7 +137,7 @@ class BaseDirsTest {
 
     @Test
     fun `a name that is not one folder name is InvalidAppName`() {
-        for (name in listOf(".", "..", "my/app", "my\\app", "/abs")) {
+        for (name in listOf(".", "..", "my/app", "my\\app", "/abs", "my${Char(0xD800)}app")) {
             assertEquals(Err(DirsError.InvalidAppName(name)), base.forApp(name))
         }
         assertEquals(Path(base.configHome, ".myapp"), base.forApp(".myapp").assertSuccess().config)

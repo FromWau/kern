@@ -26,4 +26,27 @@ class Utf8Test {
             listOf("a${high}b", "$low", "${low}x", "$high$low", "plain").map { it.wellFormed() },
         )
     }
+
+    @Test
+    fun `a lone surrogate encodes as the bytes of U+FFFD on every platform`() {
+        val high = Char(0xD800)
+
+        assertEquals(listOf(0x61, 0xEF, 0xBF, 0xBD), "a$high".encodeUtf8().map { it.toInt() and 0xFF })
+    }
+
+    @Test
+    fun `the UTF-8 size counts what encodeUtf8 writes`() {
+        val high = Char(0xD800)
+        val texts = listOf("", "abc", "\u00E9", "\u65E5", "\uD83D\uDE00", "a$high", "${high}b$high")
+
+        assertEquals(texts.map { it.encodeUtf8().size }, texts.map { it.utf8Size() })
+        assertEquals(listOf(0, 3, 2, 3, 4, 4, 7), texts.map { it.utf8Size() })
+    }
+
+    @Test
+    fun `a lone surrogate can be replaced by any text`() {
+        val low = Char(0xDC00)
+
+        assertEquals("a<dc00>b\uD83D\uDE00", "a${low}b\uD83D\uDE00".wellFormed { "<${it.code.toString(16)}>" })
+    }
 }

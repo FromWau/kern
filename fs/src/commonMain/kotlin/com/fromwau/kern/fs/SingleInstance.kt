@@ -10,6 +10,9 @@ import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
+import com.fromwau.kern.text.encodeUtf8
+import com.fromwau.kern.text.utf8Size
+import com.fromwau.kern.text.wellFormed
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.io.files.Path
@@ -116,8 +119,10 @@ public fun Path.instanceName(): Result<String, FileError> = canonicalPath().map(
 
 /** The instance name of a key that resolved to [resolved], as [singleInstance] with a key path names it. */
 internal fun instanceNameOf(resolved: Path): String {
-    val hash = fnv1a64(resolved.toString().encodeToByteArray()).toString(radix = 16).padStart(HASH_DIGITS, '0')
+    val hash = fnv1a64(resolved.toString().encodeUtf8()).toString(radix = 16).padStart(HASH_DIGITS, '0')
+    // Well formed first: the JVM would name the lock file with `?` where native writes U+FFFD.
     val lastName = resolved.name
+        .wellFormed()
         .replace('/', '_')
         .replace('\\', '_')
         .takeUtf8Bytes(LONGEST_KEY_NAME_BYTES)
@@ -140,7 +145,7 @@ private fun String.takeUtf8Bytes(limit: Int): String {
     var end = 0
     while (end < length) {
         val step = if (this[end].isHighSurrogate() && end + 1 < length) 2 else 1
-        val size = substring(end, end + step).encodeToByteArray().size
+        val size = substring(end, end + step).utf8Size()
         if (bytes + size > limit) break
         bytes += size
         end += step
@@ -156,7 +161,7 @@ private const val HASH_DIGITS = 16
 
 /** What is left of a lock file's 255 bytes for the last name, once the hash is added and the lock file named. */
 private val LONGEST_KEY_NAME_BYTES =
-    LONGEST_NAME_BYTES - lockFileName(keyedName("", "0".repeat(HASH_DIGITS))).encodeToByteArray().size
+    LONGEST_NAME_BYTES - lockFileName(keyedName("", "0".repeat(HASH_DIGITS))).utf8Size()
 
 /** The name of the lock file [singleInstance] takes for the instance [name], beside its [pidFileOf]. */
 private fun lockFileName(name: String): String = ".$name.lock"

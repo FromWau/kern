@@ -7,9 +7,10 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
-import kotlinx.io.files.Path
+import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.TimeSource
+import kotlinx.io.files.Path
 
 /**
  * Opens this file for appending, creating it and any missing parent folders, and keeps it open until you close
@@ -149,7 +150,7 @@ public interface AppendFile : AutoCloseable {
  *
  * @return what [AppendFile.append] answers.
  */
-public fun AppendFile.appendLine(text: String): EmptyResult<FileError> = append("$text\n".encodeToByteArray())
+public fun AppendFile.appendLine(text: String): EmptyResult<FileError> = append("$text\n".encodeUtf8())
 
 /** What became of the file an [AppendFile] has open, as seen from its [AppendFile.path]. */
 public enum class AppendState {

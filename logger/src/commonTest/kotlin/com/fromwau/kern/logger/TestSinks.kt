@@ -7,13 +7,8 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 
 /**
  * Records every entry it is handed. [failWith] decides per attempt whether the write fails instead; [onWrite] runs
@@ -157,15 +152,6 @@ internal val allLevels = SinkConfig(LogLevel.VERBOSE)
 
 internal val refused: SinkError = SinkError.Dropped(Thrown(IllegalStateException("refused")))
 
-/** Polls [condition] in real time, which runTest's virtual clock would otherwise skip past. */
-internal suspend fun eventually(timeout: Duration = 5.seconds, condition: () -> Boolean) {
-    withContext(Dispatchers.Default) {
-        withTimeout(timeout) {
-            while (!condition()) delay(5.milliseconds)
-        }
-    }
-}
-
 /**
  * Waits until what was logged is written, and with it each failure report that logging caused: a sink failing on its
  * worker queues the report for the others after a flush already took what it waits for, so a second flush waits for it.
@@ -173,9 +159,4 @@ internal suspend fun eventually(timeout: Duration = 5.seconds, condition: () -> 
 internal suspend fun Logger.awaitFlushedWithReports() {
     val _ = awaitFlushed()
     val _ = awaitFlushed()
-}
-
-/** Waits [duration] of real time. */
-internal suspend fun realDelay(duration: Duration) {
-    withContext(Dispatchers.Default) { delay(duration) }
 }

@@ -3,6 +3,8 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.text.wellFormed
+import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.UtcOffset
 import kotlinx.datetime.format
@@ -15,7 +17,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlin.time.Instant
 
 private const val LEVEL_COLUMN = 7
 private const val TAG_COLUMN = 35
@@ -48,11 +49,11 @@ internal fun LogEntry.render(
 }
 
 internal fun LogEntry.toTextLine(localClock: LocalClock, timestamp: Timestamp = Timestamp.On): String =
-    textLine(localClock, timestamp).mapLoneSurrogates { REPLACEMENT }
+    textLine(localClock, timestamp).wellFormed()
 
 // A JSON escape keeps a lone surrogate exactly, and a JSON reader gets the original string back.
 internal fun LogEntry.toJsonLine(): String =
-    jsonLine().mapLoneSurrogates { "\\u${it.code.toString(16).padStart(4, '0')}" }
+    jsonLine().wellFormed { "\\u${it.code.toString(16).padStart(4, '0')}" }
 
 private fun LogEntry.textLine(localClock: LocalClock, stamp: Timestamp): String = buildString {
     if (stamp == Timestamp.On) {
@@ -156,32 +157,3 @@ private fun timestampFormat(fractionDigits: Int) = DateTimeComponents.Format {
 
 private val TEXT_TIMESTAMP = timestampFormat(fractionDigits = 3)
 private val JSON_TIMESTAMP = timestampFormat(fractionDigits = 9)
-
-private val REPLACEMENT = Char(0xFFFD).toString()
-
-/**
- * Rewrites every half of a surrogate pair that stands alone, as a string cut through an emoji has. UTF-8 has no
- * bytes for one, and the JVM would write `?` where native writes U+FFFD.
- */
-private inline fun String.mapLoneSurrogates(replacement: (Char) -> String): String {
-    if (none { it.isSurrogate() }) return this
-
-    val source = this
-    return buildString {
-        var index = 0
-        while (index < source.length) {
-            val char = source[index]
-            val next = source.getOrNull(index + 1)
-            when {
-                char.isHighSurrogate() && next != null && next.isLowSurrogate() -> {
-                    append(char)
-                    append(next)
-                    index++
-                }
-                char.isSurrogate() -> append(replacement(char))
-                else -> append(char)
-            }
-            index++
-        }
-    }
-}

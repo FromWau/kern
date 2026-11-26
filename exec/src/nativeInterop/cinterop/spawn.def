@@ -257,7 +257,8 @@ static int kern_exec_wait(int pidfd, int pid, int keep, int *exit_status, int *s
 }
 
 // Writes all of bytes to fd and closes it. A reader that went away ends the write without a SIGPIPE reaching this
-// process: SIGPIPE is blocked on this thread and one it raised is taken back. Returns 0 or the errno of a failure.
+// process: SIGPIPE is blocked on this thread and one it raised is taken back. Returns 0, the errno of a failure, or
+// -1 for a write that took none of the bytes left, which asked again would take none forever.
 static int kern_exec_write_all(int fd, const void *data, size_t size) {
     const char *bytes = data;
     sigset_t pipe_only, previous;
@@ -268,8 +269,11 @@ static int kern_exec_write_all(int fd, const void *data, size_t size) {
     size_t written = 0;
     while (written < size) {
         ssize_t count = write(fd, bytes + written, size - written);
-        if (count >= 0) written += (size_t) count;
-        else if (errno != EINTR) {
+        if (count > 0) written += (size_t) count;
+        else if (count == 0) {
+            failure = -1;
+            break;
+        } else if (errno != EINTR) {
             failure = errno;
             break;
         }

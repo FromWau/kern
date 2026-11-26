@@ -6,14 +6,14 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.terminal.Stream
 import com.fromwau.kern.terminal.WriteError
-import kotlinx.atomicfu.atomic
-import kotlinx.coroutines.test.runTest
+import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -21,6 +21,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.test.runTest
 
 class SinkFailureTest {
     private val reports = mutableListOf<String>()

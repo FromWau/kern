@@ -20,6 +20,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.Utf8Stream
+import com.fromwau.kern.text.encodeUtf8
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.ref.createCleaner
 import kotlinx.cinterop.ByteVar
@@ -45,12 +46,6 @@ import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import platform.posix.EACCES
-import platform.posix.EAGAIN
-import platform.posix.EINTR
-import platform.posix.ENOENT
-import platform.posix.ENOTDIR
-import platform.posix.ESRCH
 import platform.posix.F_DUPFD_CLOEXEC
 import platform.posix.O_APPEND
 import platform.posix.O_CLOEXEC
@@ -243,7 +238,7 @@ private fun spawn(
     val error = alloc<IntVar>()
     val result = kern_exec_spawn(
         program,
-        cStrings(command.argv.map { it.encodeToByteArray() }),
+        cStrings(command.argv.map { it.encodeUtf8() }),
         cStrings(environment),
         command.workingDirectory?.toString(),
         fds.stdinChild,
@@ -253,18 +248,12 @@ private fun spawn(
         error.ptr,
     )
     if (result > 0) return Ok(result)
-    val step = -result
-    val failure = error.value
-    val workingDirectory = command.workingDirectory
-    Err(
-        when {
-            step == KERN_EXEC_STEP_CHDIR && (failure == ENOENT || failure == ENOTDIR) && workingDirectory != null ->
-                ExecError.WorkingDirectoryMissing(workingDirectory)
-            step == KERN_EXEC_STEP_EXEC && failure == ENOENT -> programMissing(command, name, program)
-            step == KERN_EXEC_STEP_EXEC && failure == EACCES -> ExecError.NotExecutable(name)
-            else -> ExecError.StartFailed(command.argv, reason(failure))
-        },
-    )
+    val step = when (-result) {
+        KERN_EXEC_STEP_CHDIR -> StartStep.WorkingDirectory
+        KERN_EXEC_STEP_EXEC -> StartStep.Program
+        else -> null
+    }
+    Err(command.startFailure(step, error.value, name, program, ::reason))
 }
 
 /** A null-terminated C array of [strings], each NUL-terminated, freed with this scope. */
@@ -302,8 +291,15 @@ private fun writeAll(fd: Int, bytes: ByteArray): String? {
     } else {
         bytes.usePinned { kern_exec_write_all(fd, it.addressOf(0), bytes.size.convert()) }
     }
-    return if (failure == 0) null else reason(failure)
+    return when (failure) {
+        0 -> null
+        WRITE_TOOK_NONE -> WROTE_NONE
+        else -> reason(failure)
+    }
 }
+
+/** What `kern_exec_write_all` answers for a write that took none of the bytes left, which no errno is. */
+private const val WRITE_TOOK_NONE = -1
 
 /** One of the child's output pipes, read non-blocking; its fd is -1 once it reached end of file. */
 private class OutputPipe(var fd: Int, val stream: ChildStream) {
@@ -363,7 +359,7 @@ private class Reader(
         }
 
         if (poll(watched, fds.size.convert(), -1) < 0) {
-            if (errno != EINTR) giveUp(reason(errno))
+            if (errno != Errno.EINTR.number) giveUp(reason(errno))
             return
         }
         if (watched[fds.lastIndex].revents.toInt() != 0) {
@@ -415,10 +411,13 @@ private class Reader(
                     return count
                 }
                 count == 0 -> closePipe(pipe)
-                errno == EINTR -> continue
-                errno != EAGAIN -> {
-                    fail(ExecError.ReadFailed(pipe.stream, reason(errno)))
-                    closePipe(pipe)
+                else -> when (readFailureOf(errno)) {
+                    ReadFailure.Interrupted -> continue
+                    ReadFailure.NothingYet -> {}
+                    ReadFailure.Failed -> {
+                        fail(ExecError.ReadFailed(pipe.stream, reason(errno)))
+                        closePipe(pipe)
+                    }
                 }
             }
             return 0
@@ -566,11 +565,7 @@ internal class ChildEvents(private val wake: Int) {
      * lead another process's group.
      */
     fun stop(pid: Int, signal: Signal): EmptyResult<ExecError> = locked {
-        when {
-            released -> Ok(Unit)
-            kill(-pid, signal.number) == 0 || errno == ESRCH -> Ok(Unit)
-            else -> Err(ExecError.StopFailed(pid, reason(errno)))
-        }
+        if (released) Ok(Unit) else stopResult(pid, if (kill(-pid, signal.number) == 0) 0 else errno, ::reason)
     }
 
     /** The child is about to be reaped: [stop] sends nothing from then on. */

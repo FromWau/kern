@@ -23,7 +23,8 @@ dependencies {
 - KMP consumers put it in `commonMain`.
 - Everything is in the package `com.fromwau.kern.exec`.
 - kern's `result` and kotlinx-io come along as `api`. `Result` and `Path` appear in its signatures.
-- kern's `text` comes along at runtime: it decodes the child's output.
+- kern's `text`, `env` and `host` come along at runtime: they decode the child's output, encode its arguments and
+  environment, split the environment it inherits, and tell whether this JVM can start children.
 - Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
 
 ## Running a command
@@ -87,6 +88,8 @@ val counted = Command(
 | `InheritWith(set, unset)` | this process's variables with `set` added or replaced, then `unset` removed |
 | `Exactly(variables)` | only `variables`; without a `PATH` in them, a bare program name is not found |
 
+- Inherited variables reach the child as the bytes this process holds, names and values alike, even where they are not
+  UTF-8. For a name set twice, the first counts, as `getenv` reads it.
 - `workingDirectory` null (the default) is this process's own.
 - `Stdin.Empty` (the default) gives the child the end of its input at once. `Stdin.Bytes` gives it exactly those bytes,
   then the end. A child that exits without reading them all is not an error.
@@ -209,7 +212,7 @@ cases alone. `stop` returns `Result<Unit, ExecError>`, and a `Failed` event carr
 | `StartError` | when |
 |---|---|
 | `EmptyCommand` | the argv is empty |
-| `InvalidCommand(argv, problem)` | the command holds what no process can be given: a NUL character, an environment name that is empty or holds `=`, or `Output.ToStdout` as stdout |
+| `InvalidCommand(argv, problem)` | the command holds what no process can be given: a NUL character, an environment name that is empty or holds `=` or an unpaired surrogate, or `Output.ToStdout` as stdout |
 | `ProgramNotFound(program)` | there is no such program, or a bare name is not in the child's `PATH` |
 | `NotExecutable(program)` | the program exists but may not be run |
 | `InterpreterMissing(program)` | the program exists and may be run, but the interpreter its `#!` line names, or the dynamic loader it needs, is missing |

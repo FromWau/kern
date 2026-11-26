@@ -44,6 +44,8 @@ kotlin {
             // api: every helper takes a Path and fails with fs's FileError, which a test asserts on with result-test.
             api(project(":fs"))
             api(project(":result-test"))
+            // TMPDIR read as every kern module reads the environment.
+            implementation(project(":env"))
         }
     }
 }

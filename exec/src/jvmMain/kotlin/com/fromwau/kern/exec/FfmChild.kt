@@ -6,6 +6,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.Utf8Stream
+import com.fromwau.kern.text.encodeUtf8
 import java.io.File
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -20,6 +21,8 @@ import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.foreign.ValueLayout.JAVA_SHORT
 import java.lang.invoke.MethodHandle
 import java.lang.invoke.VarHandle
+import java.nio.file.Files
+import java.nio.file.Paths
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -53,14 +56,6 @@ private const val WNOWAIT = 0x01000000
 private const val CLD_EXITED = 1
 private const val SYS_PIDFD_OPEN = 434L
 private const val POLLIN: Short = 1
-private const val ENOENT = 2
-private const val ENOTDIR = 20
-private const val ESRCH = 3
-private const val EINTR = 4
-private const val EINVAL = 22
-private const val EAGAIN = 11
-private const val EACCES = 13
-private const val EPIPE = 32
 
 // glibc's sizes are 80 for the file actions, 336 for the attributes, 128 for a sigset_t and a siginfo_t; the room
 // beyond costs nothing.
@@ -162,19 +157,18 @@ internal fun loadLibc() {
     val _ = Libc.close
 }
 
-/** This process's variables as the bytes libc holds them, read from `environ`; for a name set twice the first. */
-internal fun inheritedEnvironment(): Map<String, ByteArray> {
-    val variables = LinkedHashMap<String, ByteArray>()
+/** This process's `NAME=value` entries as the bytes libc holds them, read from `environ` in its order. */
+internal fun inheritedEnvironment(): List<ByteArray> {
     val entries = Libc.environ.get(ADDRESS, 0).reinterpret(Long.MAX_VALUE)
+    val found = mutableListOf<ByteArray>()
     var index = 0L
     while (true) {
         val entry = entries.getAtIndex(ADDRESS, index++)
-        if (entry == MemorySegment.NULL) return variables
+        if (entry == MemorySegment.NULL) return found
         val text = entry.reinterpret(Long.MAX_VALUE)
         var length = 0L
         while (text.get(JAVA_BYTE, length) != 0.toByte()) length++
-        val (name, value) = splitEntry(text.asSlice(0, length).toArray(JAVA_BYTE)) ?: continue
-        if (name !in variables) variables[name] = value
+        found += text.asSlice(0, length).toArray(JAVA_BYTE)
     }
 }
 
@@ -321,7 +315,7 @@ private class StartFds {
             Output.ToStdout -> duplicate(state, stdoutChild)
             is Output.File -> {
                 val flags = O_WRONLY or O_CREAT or O_NOCTTY or O_CLOEXEC or if (output.append) O_APPEND else O_TRUNC
-                val path = arena.allocateFrom(command.fileOf(output))
+                val path = cString(arena, command.fileOf(output))
                 val opened = Libc.open.invokeWithArguments(state, path, flags, NEW_FILE_MODE) as Int
                 if (opened < 0) {
                     return Err(ExecError.OutputFileFailed(output.path, stream, reason(Libc.errno(state))))
@@ -446,7 +440,7 @@ private fun reapWhenEnded(pid: Int, events: FfmEvents, probed: Boolean = true) =
         while (true) {
             if (Libc.waitid.invokeWithArguments(state, P_PID, pid, siginfo, options) as Int == 0) return 0
             val errno = Libc.errno(state)
-            if (errno != EINTR) return errno
+            if (errno != Errno.EINTR.number) return errno
         }
     }
     val ended = waitFor(WEXITED or WNOWAIT)
@@ -487,10 +481,10 @@ private fun spawn(
                 val pid = arena.allocate(JAVA_INT)
                 failure = Libc.posixSpawn.invokeWithArguments(
                     pid,
-                    arena.allocateFrom(program),
+                    cString(arena, program),
                     actions,
                     attributes,
-                    cStrings(arena, command.argv.map { it.encodeToByteArray() }),
+                    cStrings(arena, command.argv.map { it.encodeUtf8() }),
                     cStrings(arena, environment),
                 ) as Int
                 if (failure == 0) return Ok(pid.get(JAVA_INT, 0))
@@ -501,17 +495,7 @@ private fun spawn(
             val _ = Libc.fileActionsDestroy.invokeWithArguments(actions)
         }
         val name = command.argv.firstOrNull().orEmpty()
-        Err(
-            when {
-                // The folder was checked before the start, so only one removed since makes the chdir fail.
-                (failure == ENOENT || failure == ENOTDIR) && workingDirectory != null &&
-                    !File(workingDirectory.toString()).isDirectory ->
-                    ExecError.WorkingDirectoryMissing(workingDirectory)
-                failure == ENOENT -> programMissing(command, name, program)
-                failure == EACCES -> ExecError.NotExecutable(name)
-                else -> ExecError.StartFailed(command.argv, reason(failure))
-            },
-        )
+        Err(command.startFailure(failedStep(workingDirectory?.toString(), failure), failure, name, program, ::reason))
     }
 
 /**
@@ -538,7 +522,7 @@ private fun configure(
         if (failure != 0) return failure
     }
     if (workingDirectory != null && addChdir != null) {
-        val failure = addChdir.invokeWithArguments(actions, arena.allocateFrom(workingDirectory)) as Int
+        val failure = addChdir.invokeWithArguments(actions, cString(arena, workingDirectory)) as Int
         if (failure != 0) return failure
     }
     val noSignals = arena.allocate(SIGSET_BYTES, 8)
@@ -561,6 +545,48 @@ private fun configure(
         if (failure != 0) return failure
     }
     return 0
+}
+
+/** What a working directory is, as far as this process can see. */
+internal enum class FolderState {
+    Folder,
+
+    /** Nothing is there, or not a folder: the native start's chdir fails with ENOENT or ENOTDIR. */
+    Missing,
+
+    /** A folder on the way cannot be searched, so this process cannot tell: the native chdir fails with EACCES. */
+    Unreachable,
+}
+
+/** [path]'s [FolderState]: the JDK answers neither "exists" nor "does not exist" for a path it may not look up. */
+internal fun folderState(path: String): FolderState {
+    val folder = Paths.get(path)
+    return when {
+        Files.isDirectory(folder) -> FolderState.Folder
+        Files.exists(folder) || Files.notExists(folder) -> FolderState.Missing
+        else -> FolderState.Unreachable
+    }
+}
+
+/**
+ * The step a `posix_spawn` that failed with [errno] failed at, which it does not tell: the working directory when it is
+ * gone or cannot be entered, as the native start's own chdir would report, else running the program.
+ */
+private fun failedStep(workingDirectory: String?, errno: Int): StartStep {
+    val folder = workingDirectory ?: return StartStep.Program
+    val state = folderState(folder)
+    val known = Errno.fromOrNull(errno)
+    val missing = (known == Errno.ENOENT || known == Errno.ENOTDIR) && state == FolderState.Missing
+    val shut = known == Errno.EACCES &&
+        (state == FolderState.Unreachable || state == FolderState.Folder && !Files.isExecutable(Paths.get(folder)))
+    return if (missing || shut) StartStep.WorkingDirectory else StartStep.Program
+}
+
+/** [text] as a NUL-terminated UTF-8 C string in [arena], each unpaired surrogate as U+FFFD, as native passes it. */
+private fun cString(arena: Arena, text: String): MemorySegment {
+    val bytes = text.encodeUtf8()
+    // Zeroed, so the byte after the copy ends the string.
+    return arena.allocate(bytes.size + 1L).copyFrom(MemorySegment.ofArray(bytes))
 }
 
 /** A null-terminated C array of [strings], freed with [arena]. */
@@ -606,13 +632,15 @@ private fun writeAll(arena: Arena, fd: Int, bytes: ByteArray): String? {
         while (offset < size) {
             val unwritten = buffer.asSlice(offset.toLong())
             val count = Libc.write.invokeWithArguments(state, fd, unwritten, (size - offset).toLong()) as Long
-            if (count >= 0) {
+            if (count > 0) {
                 offset += count.toInt()
                 continue
             }
-            when (val errno = Libc.errno(state)) {
-                EINTR -> continue
-                EPIPE -> return null
+            if (count == 0L) return WROTE_NONE
+            val errno = Libc.errno(state)
+            when (Errno.fromOrNull(errno)) {
+                Errno.EINTR -> continue
+                Errno.EPIPE -> return null
                 else -> return reason(errno)
             }
         }
@@ -724,7 +752,7 @@ private class Reader(
 
         if ((Libc.poll.invokeWithArguments(state, watched, fds.size.toLong(), -1) as Int) < 0) {
             val errno = Libc.errno(state)
-            if (errno != EINTR) giveUp(reason(errno))
+            if (errno != Errno.EINTR.number) giveUp(reason(errno))
             return
         }
         if (ready(fds.lastIndex)) {
@@ -778,8 +806,8 @@ private class Reader(
             val errno = Libc.errno(state)
             when {
                 // Linux 5.3 opens pidfds but can wait on one only from 5.4 on.
-                byPidfd && errno == EINVAL -> byPidfd = false
-                errno != EINTR -> return errno
+                byPidfd && errno == Errno.EINVAL.number -> byPidfd = false
+                errno != Errno.EINTR.number -> return errno
             }
         }
     }
@@ -804,10 +832,13 @@ private class Reader(
                 return 0
             }
             val errno = Libc.errno(state)
-            if (errno == EINTR) continue
-            if (errno != EAGAIN) {
-                fail(ExecError.ReadFailed(pipe.stream, reason(errno)))
-                closePipe(pipe)
+            when (readFailureOf(errno)) {
+                ReadFailure.Interrupted -> continue
+                ReadFailure.NothingYet -> {}
+                ReadFailure.Failed -> {
+                    fail(ExecError.ReadFailed(pipe.stream, reason(errno)))
+                    closePipe(pipe)
+                }
             }
             return 0
         }
@@ -988,7 +1019,7 @@ private class FfmEvents(private val wake: Int, private val probe: ((FfmStep) -> 
             } else {
                 Libc.errno(state)
             }
-            if (errno == 0 || errno == ESRCH) Ok(Unit) else Err(ExecError.StopFailed(pid, reason(errno)))
+            stopResult(pid, errno, ::reason)
         }
     }
 

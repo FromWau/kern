@@ -1,5 +1,9 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.LinuxFfmProblem
+import com.fromwau.kern.host.linuxFfmProblem
+
 /** Why this JVM cannot start children, or null when it can; worked out on the first start. */
 internal val unableToStart: String? by lazy {
     unsupportedSystem(System.getProperty("os.name"), System.getProperty("os.arch")) ?: nativeAccessRefusal()
@@ -9,12 +13,13 @@ internal val unableToStart: String? by lazy {
  * Why a JVM on [osName] and [osArch] cannot start children, or null when it can: the constants and struct layouts
  * [startFfmChild] uses are those of x86_64 and aarch64 Linux.
  */
-internal fun unsupportedSystem(osName: String?, osArch: String?): String? = when {
-    osName != "Linux" -> "starting a child on the JVM needs Linux, and this JVM runs on $osName"
-    osArch != "amd64" && osArch != "aarch64" ->
-        "starting a child on the JVM needs an x86_64 or aarch64 CPU, and this JVM runs on $osArch"
-    else -> null
-}
+internal fun unsupportedSystem(osName: String?, osArch: String?): String? =
+    when (linuxFfmProblem(HostOs.of(osName), osArch)) {
+        LinuxFfmProblem.NotLinux -> "starting a child on the JVM needs Linux, and this JVM runs on $osName"
+        LinuxFfmProblem.UnsupportedCpu ->
+            "starting a child on the JVM needs an x86_64 or aarch64 CPU, and this JVM runs on $osArch"
+        null -> null
+    }
 
 /** [NATIVE_ACCESS_DENIED] when [load], which loads the libc calls, is refused native access, else null. */
 internal fun nativeAccessRefusal(load: () -> Unit = ::loadLibc): String? = try {

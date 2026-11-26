@@ -10,14 +10,7 @@ import com.fromwau.kern.exec.test.FakeRun
 import com.fromwau.kern.exec.test.FakeStarter
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeout
+import com.fromwau.kern.test.support.becomesTrue
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,6 +19,14 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 
 private val tag = Random.nextInt(100_000, 1_000_000)
 
@@ -107,7 +108,7 @@ class RunTest {
 
         assertEquals(Err(ExecError.StdinFailed("broken")), finished.await())
         assertTrue(
-            waitFor(4.seconds) { starter.children.single().stops == listOf(Signal.Terminate, Signal.Kill) },
+            becomesTrue(4.seconds) { starter.children.single().stops == listOf(Signal.Terminate, Signal.Kill) },
             "stops: ${starter.children.single().stops}",
         )
     }
@@ -143,19 +144,10 @@ class RunTest {
 
     /** Whether no process runs exactly [commandLine] within [within]. */
     private suspend fun gone(commandLine: String, within: Duration): Boolean =
-        waitFor(within) { !running(commandLine) }
+        becomesTrue(within) { !running(commandLine) }
 
     private suspend fun appears(commandLine: String, within: Duration): Boolean =
-        waitFor(within) { running(commandLine) }
-
-    private suspend fun waitFor(within: Duration, condition: () -> Boolean): Boolean {
-        val started = TimeSource.Monotonic.markNow()
-        while (!condition()) {
-            if (started.elapsedNow() > within) return false
-            delay(50.milliseconds)
-        }
-        return true
-    }
+        becomesTrue(within) { running(commandLine) }
 
     // Anchored: a shell whose own arguments quote the command line would match it otherwise.
     private fun anchored(commandLine: String): String = "^" + commandLine.replace(".", "\\.") + "$"

@@ -1,6 +1,7 @@
 package com.fromwau.kern.terminal
 
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
@@ -42,9 +43,7 @@ object JvmFirstLineChild {
 class JvmBrokenPipeTest {
     @Test
     fun `the first line of an input that never ends comes and the program ends as head -n 1 does`() {
-        val java = File(File(System.getProperty("java.home"), "bin"), "java").absolutePath
-        val child = listOf(java, "-cp", System.getProperty("java.class.path"), JvmFirstLineChild::class.java.name)
-            .joinToString(" ") { it.shellQuoted() }
+        val child = javaCommand(JvmFirstLineChild::class).joinToString(" ") { it.shellQuoted() }
         val process = ProcessBuilder("sh", "-c", "yes | timeout -s KILL 60 $child").start()
         try {
             val output = process.inputStream.bufferedReader().readText()
@@ -59,8 +58,7 @@ class JvmBrokenPipeTest {
 
     @Test
     fun `a write to a closed pipe is Unknown with the JDK's message and the process lives on`() {
-        val java = File(File(System.getProperty("java.home"), "bin"), "java").absolutePath
-        val command = listOf(java, "-cp", System.getProperty("java.class.path"), JvmPipeChild::class.java.name)
+        val command = javaCommand(JvmPipeChild::class)
         val stderrFile = File.createTempFile("kern-terminal-child", ".err").apply { deleteOnExit() }
         val builder = ProcessBuilder(command).redirectError(stderrFile)
         // The JDK's message is strerror's, in the child's locale.

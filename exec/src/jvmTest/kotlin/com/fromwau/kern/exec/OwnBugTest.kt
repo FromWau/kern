@@ -2,6 +2,7 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.io.RandomAccessFile
 import java.lang.foreign.Arena
@@ -13,12 +14,12 @@ import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
-import org.junit.jupiter.api.Assumptions.assumeFalse
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
+import org.junit.jupiter.api.Assumptions.assumeFalse
 
 /**
  * How a bug in kern's own code on the JVM is reported: to the uncaught handler of the thread it happened on, and
@@ -282,17 +283,9 @@ class OwnBugTest {
 
     @Test
     fun `a thread the system cannot start is a failed start`() {
-        val events = Command(
-            listOf(
-                ProcessHandle.current().info().command().get(),
-                "--enable-native-access=ALL-UNNAMED",
-                // The JVM's own warning about the thread it could not start would go to stdout.
-                "-Xlog:os+thread=off",
-                "-cp",
-                System.getProperty("java.class.path"),
-                StartWithoutThreads::class.java.name,
-            ),
-        ).events()
+        // The JVM's own warning about the thread it could not start would go to stdout.
+        val jvmArgs = listOf("--enable-native-access=ALL-UNNAMED", "-Xlog:os+thread=off")
+        val events = Command(javaCommand(StartWithoutThreads::class, jvmArgs = jvmArgs)).events()
         val printed = events.text(ChildStream.Stdout)
 
         assumeFalse(printed == "${StartWithoutThreads.UNLIMITED}\n", "this user starts threads past the limit, as root")

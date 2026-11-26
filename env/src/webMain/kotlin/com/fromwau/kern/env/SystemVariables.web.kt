@@ -1,5 +1,7 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.host.isNode
+
 public actual object SystemVariables : Variables {
     // Node looks a name up as getenv does, up to its "=", and on Windows in any case: there only the exact name counts.
     actual override fun get(name: String): String? = when {
@@ -18,9 +20,6 @@ public actual object SystemVariables : Variables {
         return variables.named()
     }
 }
-
-private fun isNode(): Boolean =
-    js("typeof process !== 'undefined' && process.versions != null && typeof process.versions.node === 'string'")
 
 // A name process.env does not hold falls through to Object.prototype: "toString" is a function, not a variable. A host
 // that refuses the environment, as Deno does without --allow-env, throws, which here reads as not set.

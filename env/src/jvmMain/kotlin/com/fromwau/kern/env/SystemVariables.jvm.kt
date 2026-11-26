@@ -1,5 +1,7 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.text.decodeUtf8
 import java.io.IOException
 import java.nio.charset.Charset
@@ -16,8 +18,7 @@ public actual object SystemVariables : Variables {
 /** The environment the JVM started with, read-only. */
 private val startup: Map<String, String> by lazy {
     val fromJdk = jdkVariables().named()
-    val osName = property("os.name").orEmpty()
-    val environ = if (osName == "Linux") environOf("/proc/self/environ") else null
+    val environ = if (hostOs == HostOs.Linux) environOf("/proc/self/environ") else null
     when {
         environ != null -> Collections.unmodifiableMap(redecoded(fromJdk, environ, jdkCharsets()))
         else -> Collections.unmodifiableMap(fromJdk)

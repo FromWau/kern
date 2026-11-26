@@ -9,10 +9,7 @@ import com.fromwau.kern.exec.Signal
 import com.fromwau.kern.exec.Starter
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
+import com.fromwau.kern.test.support.becomesTrue
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
@@ -23,10 +20,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A child whose reads throw [bug], as a bug in a [Child] would; it records what is done to it. */
 private open class ThrowingChild(private val bug: Throwable) : Child {
@@ -85,7 +83,7 @@ class ThrowingChildTest {
 
         assertSame(bug, original(assertFails { Starter { Ok(child) }.run(sh("anything")) }))
         assertTrue(
-            waitFor(4.seconds) { child.stops.load() == listOf(Signal.Terminate, Signal.Kill) },
+            becomesTrue(4.seconds) { child.stops.load() == listOf(Signal.Terminate, Signal.Kill) },
             "stops: ${child.stops.load()}",
         )
     }
@@ -158,13 +156,4 @@ class ThrowingChildTest {
 
     /** [thrown], or the throw it copies: with assertions on, coroutines rethrow a copy that holds the original. */
     private fun original(thrown: Throwable): Throwable = if (thrown !== bug && thrown.cause === bug) bug else thrown
-
-    private suspend fun waitFor(within: Duration, condition: () -> Boolean): Boolean {
-        val deadline = TimeSource.Monotonic.markNow() + within
-        while (!condition()) {
-            if (deadline.hasPassedNow()) return false
-            delay(50.milliseconds)
-        }
-        return true
-    }
 }

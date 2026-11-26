@@ -4,9 +4,8 @@ import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.ResultError
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
-import kotlinx.coroutines.test.runTest
+import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -14,6 +13,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertSame
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.test.runTest
 
 /** A throw from a sink, or from a value it renders, is written with its stack trace to the other sinks and stderr. */
 class LoudFailureTest {

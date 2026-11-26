@@ -5,6 +5,11 @@ package com.fromwau.kern.exec
 import com.fromwau.kern.exec.forkprobe.kern_probe_install
 import com.fromwau.kern.exec.forkprobe.kern_probe_start_spam
 import com.fromwau.kern.exec.forkprobe.kern_probe_stop_spam
+import com.fromwau.kern.test.support.runShell
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
@@ -18,18 +23,11 @@ import platform.posix.SIGPIPE
 import platform.posix.SIGUSR1
 import platform.posix.SIG_IGN
 import platform.posix.fcntl
-import platform.posix.fread
 import platform.posix.getenv
-import platform.posix.pclose
 import platform.posix.pipe
-import platform.posix.popen
 import platform.posix.read
 import platform.posix.readlink
 import platform.posix.signal
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.test.fail
 
 class ForkSignalTest {
     @Test
@@ -42,21 +40,12 @@ class ForkSignalTest {
             check(length > 0)
             buffer.readBytes(length).decodeToString()
         }
-        val script = "$INNER=1 exec timeout 120 setsid -w ${self.shellQuoted()} --ktest_filter='*ForkSignalTest*' 2>&1"
-        val shell = popen(script, "r") ?: fail("popen failed")
-        val output = StringBuilder()
-        memScoped {
-            val buffer = allocArray<ByteVar>(4096)
-            while (true) {
-                val count = fread(buffer, 1u, 4096u, shell).toInt()
-                if (count <= 0) break
-                output.append(buffer.readBytes(count).decodeToString())
-            }
-        }
-        assertEquals(0, pclose(shell), output.toString())
-        assertTrue(output.lines().any { it == "handler runs in children: 0" }, output.toString())
-        assertTrue(output.lines().any { it == "children that did not exit 0: 0" }, output.toString())
-        assertTrue(output.lines().any { it == "children an ignored SIGPIPE ended: 0" }, output.toString())
+        val exit = runShell("$INNER=1 exec setsid -w ${self.shellQuoted()} --ktest_filter='*ForkSignalTest*' 2>&1", 120.seconds)
+        val output = exit.output
+        assertEquals(0, exit.code, output)
+        assertTrue(output.lines().any { it == "handler runs in children: 0" }, output)
+        assertTrue(output.lines().any { it == "children that did not exit 0: 0" }, output)
+        assertTrue(output.lines().any { it == "children an ignored SIGPIPE ended: 0" }, output)
     }
 
     private fun stress() {

@@ -6,6 +6,7 @@ description = "Where an app's config, data, state, cache and temp belong on ever
 
 kotlin {
     compilerOptions {
+        optIn.add("com.fromwau.kern.text.InternalKernApi")
         freeCompilerArgs.add("-Xexpect-actual-classes")
     }
 
@@ -29,6 +30,10 @@ kotlin {
         appleMain.get().dependsOn(posixMain)
 
         commonMain.dependencies {
+            // Which OS this is, the JVM's user and Node, answered once for every kern module.
+            implementation(project(":host"))
+            // A folder name's UTF-8 bytes counted as every kern module counts them.
+            implementation(project(":text"))
             api(project(":result"))
             api(libs.kotlinx.io.core)
             // The environment read as every kern module reads it.
