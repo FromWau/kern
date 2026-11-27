@@ -406,6 +406,8 @@ when each one comes.
 - `Escapes(path, boundary, resolved)` is for a `target` that steps out, or an absolute one not below the root.
   `resolved` is the target joined to the link's folder.
 - `InvalidName(path, LinksToItself)` is for a target naming the link itself.
+- `InvalidName(target, DriveRelative)` is, on Windows, for a target such as `C:notes.txt`, which Windows would store as
+  absolute.
 - `NotRegularFile` is for a folder at the name, and `AlreadyExists` for a file.
 - `NameTooLong` is for a name over `MAX_STAGED_NAME_BYTES`.
 
@@ -431,10 +433,14 @@ when each one comes.
 - A shared writer reads with `trusted = true` as a private one reads, but takes what others may read. On every call
   it checks the file, the root and each folder on the way. For a child writer it checks each folder up to its
   boundary.
-- Windows keeps no such permissions, so there a private writer is a shared one.
+- Windows keeps no such permissions, so there a private writer is a shared one. By default, Windows' own rules on a
+  user's profile, which holds `%APPDATA%` and `%LOCALAPPDATA%`, let in only that user, `SYSTEM` and the Administrators,
+  so files kern's base directories hold are private there all the same.
 - Linux and iOS open each folder on the way one at a time without following a link, so a folder swapped for a link
   while a call runs is never entered.
 - The JVM, Android, macOS and Windows reach each folder by its path and check it just before use, so a folder swapped
   for a link in that moment is followed.
 - On Windows a root replaced by another folder may go unnoticed. The JVM there cannot tell one folder from another,
   and Windows native is unverified.
+- On Windows a name Win32 trims or reads as a device goes as written, so `...` or `a/.. ` names the root itself and
+  `logs/CON` writes to the console device, not to a file in `logs`. This was seen under wine, not on Windows.

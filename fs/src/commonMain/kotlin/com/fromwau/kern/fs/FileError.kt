@@ -491,6 +491,13 @@ public enum class NameProblem {
 
     /** The target [Writer.switchSymlink] was given names the link itself, so following it would only go round. */
     LinksToItself,
+
+    /**
+     * A symlink target such as `C:notes.txt`, relative to a drive's current folder, which Windows stores as the
+     * absolute path that folder gives when the link is made rather than as given. Refused on Windows only; elsewhere
+     * it is one plain name.
+     */
+    DriveRelative,
 }
 
 /** Why [FileError.Refused] refused what is at its path. */

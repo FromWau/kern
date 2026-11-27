@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
@@ -8,17 +9,17 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.sizeOf
 import kotlinx.io.files.Path
 import platform.posix.memset
-import platform.windows.CloseHandle
 import platform.windows.ERROR_LOCK_VIOLATION
 import platform.windows.GENERIC_READ
 import platform.windows.GENERIC_WRITE
-import platform.windows.GetLastError
 import platform.windows.LOCKFILE_EXCLUSIVE_LOCK
 import platform.windows.LOCKFILE_FAIL_IMMEDIATELY
-import platform.windows.LockFileEx
 import platform.windows.OPEN_ALWAYS
 import platform.windows.OVERLAPPED
 import platform.windows.Sleep
+import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
+import com.fromwau.kern.fs.win32.kern_fs_LockFileEx as LockFileEx
+import com.fromwau.kern.fs.win32.kern_fs_UnlockFileEx as UnlockFileEx
 
 // The whole possible range, so the lock covers a file of any length.
 private const val WHOLE_FILE: UInt = 0xFFFFFFFFu
@@ -39,18 +40,16 @@ internal actual fun tryOsLock(
 ): OsLock {
     // Shared for delete too, since the lock file is deleted while it is still held.
     val handle = openHandle(lockFile, GENERIC_READ.convert<UInt>() or GENERIC_WRITE.convert<UInt>(), OPEN_ALWAYS)
-        ?: return OsLock.NotOpened(windowsFailure(GetLastError(), lockFile))
+        ?: return OsLock.NotOpened(windowsFailure(lastWindowsError(), lockFile))
 
-    val code = memScoped {
-        val request = alloc<OVERLAPPED>()
-        // LockFileEx reads the whole structure, and only a zeroed one asks to lock from offset zero.
-        memset(request.ptr, 0, sizeOf<OVERLAPPED>().convert())
-        val flags = LOCKFILE_EXCLUSIVE_LOCK.convert<UInt>() or LOCKFILE_FAIL_IMMEDIATELY.convert<UInt>()
-        if (LockFileEx(handle, flags, 0u, WHOLE_FILE, WHOLE_FILE, request.ptr) != 0) 0u else GetLastError()
-    }
+    val flags = LOCKFILE_EXCLUSIVE_LOCK.convert<UInt>() or LOCKFILE_FAIL_IMMEDIATELY.convert<UInt>()
+    val code = fromOffsetZero { LockFileEx(handle, flags, 0u, WHOLE_FILE, WHOLE_FILE, it) }
     if (code == 0u) {
-        return OsLock.Held(key = handle.fileKey()) {
-            if (CloseHandle(handle) == 0) throw windowsFailure(GetLastError(), lockFile)
+        return OsLock.Held(key = handle.fileKey(), deleted = { handle.deleted() == true }) {
+            // Windows lets go of a lock left at close only when it gets to it, so a next holder could still be refused.
+            val unlocked = fromOffsetZero { UnlockFileEx(handle, 0u, WHOLE_FILE, WHOLE_FILE, it) }
+            if (CloseHandle(handle) == 0) throw windowsFailure(lastWindowsError(), lockFile)
+            if (unlocked != 0u) throw windowsFailure(unlocked, lockFile)
         }
     }
     CloseHandle(handle)
@@ -59,6 +58,15 @@ internal actual fun tryOsLock(
     } else {
         OsLock.Failed(windowsFailure(code, lockFile))
     }
+}
+
+/** Runs [call] with a range starting at offset zero, answering 0 when it succeeds, else the error it left. */
+@OptIn(ExperimentalForeignApi::class)
+private fun fromOffsetZero(call: (CPointer<OVERLAPPED>) -> Int): UInt = memScoped {
+    val range = alloc<OVERLAPPED>()
+    // The lock calls read the whole structure, and only a zeroed one names offset zero.
+    memset(range.ptr, 0, sizeOf<OVERLAPPED>().convert())
+    if (call(range.ptr) != 0) 0u else lastWindowsError()
 }
 
 @OptIn(ExperimentalForeignApi::class)

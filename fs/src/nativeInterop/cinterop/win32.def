@@ -1,0 +1,211 @@
+package = com.fromwau.kern.fs.win32
+compilerOpts = -DUNICODE -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00
+---
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+
+// Each wrapper reads GetLastError in the same native call as the Win32 call it wraps, as .NET's marshaller does for
+// SetLastError: once back in Kotlin, the runtime may itself set the thread's last error before the next line runs.
+static __thread DWORD kern_fs_last_error = 0;
+
+// The error the last wrapped call on this thread left, 0 when it succeeded and set none.
+static inline DWORD kern_fs_lastError(void) {
+    return kern_fs_last_error;
+}
+
+#define KERN_FS_CAPTURED(type, call) \
+    SetLastError(0); \
+    type result = call; \
+    kern_fs_last_error = GetLastError(); \
+    return result;
+
+static inline HANDLE kern_fs_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
+        DWORD disposition, DWORD flags, HANDLE templateFile) {
+    KERN_FS_CAPTURED(HANDLE, CreateFileW(name, access, share, security, disposition, flags, templateFile))
+}
+
+static inline BOOL kern_fs_CreateDirectoryW(LPCWSTR name, LPSECURITY_ATTRIBUTES security) {
+    KERN_FS_CAPTURED(BOOL, CreateDirectoryW(name, security))
+}
+
+static inline BOOL kern_fs_DeleteFileW(LPCWSTR name) {
+    KERN_FS_CAPTURED(BOOL, DeleteFileW(name))
+}
+
+static inline BOOL kern_fs_RemoveDirectoryW(LPCWSTR name) {
+    KERN_FS_CAPTURED(BOOL, RemoveDirectoryW(name))
+}
+
+static inline BOOL kern_fs_MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD flags) {
+    KERN_FS_CAPTURED(BOOL, MoveFileExW(from, to, flags))
+}
+
+static inline BOOL kern_fs_CreateHardLinkW(LPCWSTR link, LPCWSTR target, LPSECURITY_ATTRIBUTES security) {
+    KERN_FS_CAPTURED(BOOL, CreateHardLinkW(link, target, security))
+}
+
+static inline BOOLEAN kern_fs_CreateSymbolicLinkW(LPCWSTR link, LPCWSTR target, DWORD flags) {
+    KERN_FS_CAPTURED(BOOLEAN, CreateSymbolicLinkW(link, target, flags))
+}
+
+static inline DWORD kern_fs_GetFileAttributesW(LPCWSTR name) {
+    KERN_FS_CAPTURED(DWORD, GetFileAttributesW(name))
+}
+
+static inline BOOL kern_fs_GetFileAttributesExW(LPCWSTR name, GET_FILEEX_INFO_LEVELS level, LPVOID info) {
+    KERN_FS_CAPTURED(BOOL, GetFileAttributesExW(name, level, info))
+}
+
+static inline BOOL kern_fs_SetFileAttributesW(LPCWSTR name, DWORD attributes) {
+    KERN_FS_CAPTURED(BOOL, SetFileAttributesW(name, attributes))
+}
+
+static inline HANDLE kern_fs_FindFirstFileW(LPCWSTR pattern, LPWIN32_FIND_DATAW found) {
+    KERN_FS_CAPTURED(HANDLE, FindFirstFileW(pattern, found))
+}
+
+static inline BOOL kern_fs_FindNextFileW(HANDLE search, LPWIN32_FIND_DATAW found) {
+    KERN_FS_CAPTURED(BOOL, FindNextFileW(search, found))
+}
+
+static inline BOOL kern_fs_ReadFile(HANDLE file, LPVOID buffer, DWORD size, LPDWORD read, LPOVERLAPPED overlapped) {
+    KERN_FS_CAPTURED(BOOL, ReadFile(file, buffer, size, read, overlapped))
+}
+
+static inline BOOL kern_fs_WriteFile(HANDLE file, LPCVOID buffer, DWORD size, LPDWORD written,
+        LPOVERLAPPED overlapped) {
+    KERN_FS_CAPTURED(BOOL, WriteFile(file, buffer, size, written, overlapped))
+}
+
+static inline BOOL kern_fs_SetEndOfFile(HANDLE file) {
+    KERN_FS_CAPTURED(BOOL, SetEndOfFile(file))
+}
+
+static inline BOOL kern_fs_SetFilePointerEx(HANDLE file, LARGE_INTEGER distance, PLARGE_INTEGER position,
+        DWORD method) {
+    KERN_FS_CAPTURED(BOOL, SetFilePointerEx(file, distance, position, method))
+}
+
+static inline BOOL kern_fs_SetFileTime(HANDLE file, const FILETIME *created, const FILETIME *accessed,
+        const FILETIME *written) {
+    KERN_FS_CAPTURED(BOOL, SetFileTime(file, created, accessed, written))
+}
+
+static inline BOOL kern_fs_FlushFileBuffers(HANDLE file) {
+    KERN_FS_CAPTURED(BOOL, FlushFileBuffers(file))
+}
+
+static inline BOOL kern_fs_LockFileEx(HANDLE file, DWORD flags, DWORD reserved, DWORD low, DWORD high,
+        LPOVERLAPPED overlapped) {
+    KERN_FS_CAPTURED(BOOL, LockFileEx(file, flags, reserved, low, high, overlapped))
+}
+
+static inline BOOL kern_fs_UnlockFileEx(HANDLE file, DWORD reserved, DWORD low, DWORD high, LPOVERLAPPED overlapped) {
+    KERN_FS_CAPTURED(BOOL, UnlockFileEx(file, reserved, low, high, overlapped))
+}
+
+static inline BOOL kern_fs_CloseHandle(HANDLE handle) {
+    KERN_FS_CAPTURED(BOOL, CloseHandle(handle))
+}
+
+static inline BOOL kern_fs_DeviceIoControl(HANDLE device, DWORD code, LPVOID in, DWORD inSize, LPVOID out,
+        DWORD outSize, LPDWORD returned, LPOVERLAPPED overlapped) {
+    KERN_FS_CAPTURED(BOOL, DeviceIoControl(device, code, in, inSize, out, outSize, returned, overlapped))
+}
+
+static inline DWORD kern_fs_GetFinalPathNameByHandleW(HANDLE file, LPWSTR buffer, DWORD size, DWORD flags) {
+    KERN_FS_CAPTURED(DWORD, GetFinalPathNameByHandleW(file, buffer, size, flags))
+}
+
+static inline BOOL kern_fs_GetFileInformationByHandle(HANDLE file, LPBY_HANDLE_FILE_INFORMATION info) {
+    KERN_FS_CAPTURED(BOOL, GetFileInformationByHandle(file, info))
+}
+
+static inline BOOL kern_fs_GetFileInformationByHandleEx(HANDLE file, FILE_INFO_BY_HANDLE_CLASS type, LPVOID info,
+        DWORD size) {
+    KERN_FS_CAPTURED(BOOL, GetFileInformationByHandleEx(file, type, info, size))
+}
+
+// These headers declare FileDispositionInfoEx and FileRenameInfoEx only for a _WIN32_WINNT of 0x0A000002, which no
+// Windows has, and lack the flags and the Flags field those classes take (WDK ntddk.h and ntifs.h).
+#define KERN_FS_FILE_DISPOSITION_INFO_EX ((FILE_INFO_BY_HANDLE_CLASS) 21)
+#define KERN_FS_FILE_RENAME_INFO_EX ((FILE_INFO_BY_HANDLE_CLASS) 22)
+#define KERN_FS_DISPOSITION_DELETE 0x1
+#define KERN_FS_DISPOSITION_POSIX_SEMANTICS 0x2
+#define KERN_FS_DISPOSITION_IGNORE_READONLY_ATTRIBUTE 0x10
+
+// Deletes the file [file] was opened on as unlink does: the name goes at once, open handles keep the file, and a
+// read-only file goes too. NTFS does it; FAT and some network shares refuse it.
+static inline BOOL kern_fs_DeletePosix(HANDLE file) {
+    DWORD flags = KERN_FS_DISPOSITION_DELETE | KERN_FS_DISPOSITION_POSIX_SEMANTICS |
+        KERN_FS_DISPOSITION_IGNORE_READONLY_ATTRIBUTE;
+    KERN_FS_CAPTURED(BOOL, SetFileInformationByHandle(file, KERN_FS_FILE_DISPOSITION_INFO_EX, &flags, sizeof flags))
+}
+
+#define KERN_FS_RENAME_REPLACE_IF_EXISTS 0x1
+#define KERN_FS_RENAME_POSIX_SEMANTICS 0x2
+
+// FILE_RENAME_INFO as FileRenameInfoEx reads it: Flags shares its place with ReplaceIfExists.
+typedef struct {
+    DWORD Flags;
+    HANDLE RootDirectory;
+    DWORD FileNameLength;
+    WCHAR FileName[1];
+} kern_fs_rename_info;
+
+// Renames the file [file] was opened on to [target] as rename does: what is there is replaced, also a file other
+// handles hold open with delete shared, which keep the old file. NTFS does it; ReFS and some volumes refuse it.
+static inline BOOL kern_fs_RenamePosix(HANDLE file, LPCWSTR target) {
+    size_t length = wcslen(target) * sizeof(WCHAR);
+    size_t size = offsetof(kern_fs_rename_info, FileName) + length + sizeof(WCHAR);
+    kern_fs_rename_info *info = calloc(1, size);
+    if (info == NULL) {
+        kern_fs_last_error = ERROR_NOT_ENOUGH_MEMORY;
+        return FALSE;
+    }
+    info->Flags = KERN_FS_RENAME_REPLACE_IF_EXISTS | KERN_FS_RENAME_POSIX_SEMANTICS;
+    info->FileNameLength = (DWORD) length;
+    memcpy(info->FileName, target, length + sizeof(WCHAR));
+    SetLastError(0);
+    BOOL renamed = SetFileInformationByHandle(file, KERN_FS_FILE_RENAME_INFO_EX, info, (DWORD) size);
+    kern_fs_last_error = GetLastError();
+    free(info);
+    return renamed;
+}
+
+// FILE_ID_INFO as three numbers, since Kotlin's own Windows bindings declare that struct without its fields.
+typedef struct {
+    ULONGLONG volume;
+    ULONGLONG idLow;
+    ULONGLONG idHigh;
+} kern_fs_file_id;
+
+// The file's volume and its 128-bit id there; the 64-bit index GetFileInformationByHandle gives is not unique on ReFS.
+static inline BOOL kern_fs_GetFileId(HANDLE file, kern_fs_file_id *id) {
+    FILE_ID_INFO info;
+    SetLastError(0);
+    BOOL got = GetFileInformationByHandleEx(file, FileIdInfo, &info, sizeof info);
+    kern_fs_last_error = GetLastError();
+    if (got) {
+        id->volume = info.VolumeSerialNumber;
+        memcpy(&id->idLow, info.FileId.Identifier, sizeof id->idLow);
+        memcpy(&id->idHigh, info.FileId.Identifier + sizeof id->idLow, sizeof id->idHigh);
+    }
+    return got;
+}
+
+static inline HANDLE kern_fs_OpenProcess(DWORD access, BOOL inherit, DWORD pid) {
+    KERN_FS_CAPTURED(HANDLE, OpenProcess(access, inherit, pid))
+}
+
+static inline BOOL kern_fs_GetTokenInformation(HANDLE token, TOKEN_INFORMATION_CLASS type, LPVOID info, DWORD size,
+        PDWORD needed) {
+    KERN_FS_CAPTURED(BOOL, GetTokenInformation(token, type, info, size, needed))
+}
+
+static inline BOOL kern_fs_GetKernelObjectSecurity(HANDLE handle, SECURITY_INFORMATION requested,
+        PSECURITY_DESCRIPTOR descriptor, DWORD size, LPDWORD needed) {
+    KERN_FS_CAPTURED(BOOL, GetKernelObjectSecurity(handle, requested, descriptor, size, needed))
+}

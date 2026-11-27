@@ -18,7 +18,6 @@ import kotlinx.io.Sink
 import kotlinx.io.Source
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /**
  * Replaces this file's content with [text] as UTF-8, creating the file and any missing parent folders, by rename
@@ -560,7 +559,7 @@ public fun Path.delete(): EmptyResult<FileError> {
 }
 
 private fun Path.deleteEntry(): EmptyResult<FileError> = try {
-    SystemFileSystem.delete(this, mustExist = true)
+    fileCalls.delete(this, mustExist = true)
     Ok(Unit)
 } catch (e: Exception) {
     metadata().fold(
@@ -630,7 +629,7 @@ public fun Path.moveTo(target: Path): EmptyResult<FileError> {
     // kotlinx-io looks the source up first, following links, so it cannot move a link whose target is missing.
     if (sourceIsLink) return moveLink(moved, destination)?.let { Err(writeFailed(destination, it)) } ?: Ok(Unit)
     return try {
-        SystemFileSystem.atomicMove(moved, destination)
+        fileCalls.move(moved, destination)
         Ok(Unit)
     } catch (e: Exception) {
         moved.metadata().fold(
@@ -881,7 +880,7 @@ internal sealed interface PutBackFailure {
  */
 @OptIn(InternalKernApi::class)
 internal fun Path.writeTarget(): Path = try {
-    if (SystemFileSystem.exists(this)) SystemFileSystem.resolve(this) else linkChainEnd() ?: this
+    if (followedExists(this)) realPath(this) else linkChainEnd() ?: this
 } catch (_: Exception) {
     this
 }

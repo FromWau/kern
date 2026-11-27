@@ -1,7 +1,6 @@
 package com.fromwau.kern.fs
 
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /**
  * The folder a write's file sits in, where [WritePlan] makes its temp and backups beside it, each named within it.
@@ -143,11 +142,11 @@ internal class PathFolder(
         to: String,
     ) = renameOver(pathOf(from), pathOf(to))
 
-    override fun delete(name: String) = SystemFileSystem.delete(pathOf(name), mustExist = false)
+    override fun delete(name: String) = fileCalls.delete(pathOf(name), mustExist = false)
 
     override fun isGone(name: String): Boolean = pathOf(name).isGone()
 
-    override fun list(): List<String> = SystemFileSystem.list(folder ?: Path(".")).map { it.name }
+    override fun list(): List<String> = fileCalls.list(folder ?: Path(".")).map { it.name }
 
     override fun sync(): Exception? = syncDirectory(folder ?: Path("."))
 }

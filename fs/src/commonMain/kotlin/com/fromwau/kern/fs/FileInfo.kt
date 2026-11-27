@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.io.files.Path
 
@@ -28,17 +29,18 @@ public fun Path.info(): Result<FileInfo, FileError.LookupError> {
 }
 
 /**
- * What [info] read at a path. Fields a platform cannot read are null: on Windows, native or JVM, [changedAt],
- * [permissions] and [ownedByMe] all are, and on the JVM there [links] too. On the JVM, a file system with posix
- * permissions but no unix attributes has no [changedAt] or [links], and its [permissions] lack the setuid, setgid and
- * sticky bits. A Windows native device or pipe whose details Windows does not give has [size] 0, [modifiedAt]
- * 1601-01-01, Windows' zero time, and [links] null.
+ * What [info] read at a path. Fields a platform cannot read are null: on Windows, native or JVM, [permissions] and
+ * [ownedByMe] are, on the JVM there [changedAt] and [links] too, and on Windows' FAT [changedAt]. On the JVM, a file
+ * system with posix permissions but no unix attributes has no [changedAt] or [links], and its [permissions] lack the
+ * setuid, setgid and sticky bits. A Windows native device or pipe whose details Windows does not give has [size] 0,
+ * [modifiedAt] 1601-01-01, Windows' zero time, and [links] null.
  *
  * @property type what is there, as [fileType] says.
  * @property size how many bytes a regular file holds; for anything else, what the platform reports.
  * @property modifiedAt when the content was last written, as [modifiedAt] says.
  * @property changedAt when the file's content or attributes last changed, such as its permissions or owner: the
- *   `ctime` of Linux and Apple. No call sets it, so a copy given an old [modifiedAt] still shows when it was made.
+ *   `ctime` of Linux and Apple, NTFS's change time on Windows native. kern never sets it, so a copy given an old
+ *   [modifiedAt] still shows when it was made.
  * @property permissions the permission bits, as [permissions] gives them.
  * @property ownedByMe whether the user this process runs as owns the file, the one [currentUserId] names.
  * @property links how many hard links the file has, its names in all folders: `1` for a file with no other name. Null
@@ -85,9 +87,13 @@ internal expect fun ownFileInfoAt(path: Path): FileInfo
  */
 internal expect fun ownFileTypeAt(path: Path): FileType?
 
+/** The coarsest step a file system keeps modification times in: FAT's two seconds. */
+internal val COARSEST_TIME_STEP = 2.seconds
+
 /**
- * Sets the modification time of [path], following symlinks, to [time], throwing why it could not. Linux and Apple keep
- * it to the microsecond and set the access time to it too; elsewhere it is kept as finely as the platform keeps it.
+ * Sets the modification time of [path], following symlinks, to [time], throwing why it could not, also when the file
+ * system kept another time. Linux and Apple keep it to the microsecond and set the access time to it too; elsewhere it
+ * is kept as finely as the platform keeps it.
  */
 @InternalKernApi
 public expect fun setLastModified(

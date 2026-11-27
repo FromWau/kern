@@ -16,11 +16,10 @@ import kotlinx.io.RawSource
 import kotlinx.io.buffered
 import kotlinx.io.files.FileMetadata
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
 
 /** Whether anything is at this path, following symlinks. Also `false` when the path cannot be looked up. */
-public fun Path.exists(): Boolean = refusedPath() == null && SystemFileSystem.exists(this)
+public fun Path.exists(): Boolean = refusedPath() == null && followedExists(this)
 
 /**
  * The whole file as UTF-8 text, read the way [readBytes] reads it; bytes that are not valid UTF-8 read as
@@ -232,7 +231,7 @@ internal fun Path.readFrom(
  * @param followLinks true answers what a symlink at this path finally leads to, so never [FileType.Symlink]. False
  *   answers [FileType.Symlink] for any link, one whose target is missing or that goes round included, and what is
  *   there for anything else; links among the folders above are followed either way. Windows native, unverified, names
- *   every reparse point a link, a junction included.
+ *   a junction a link too, and a cloud placeholder or deduplicated file the file or folder it holds.
  * @return the type; [FileError.NotFound] when nothing is there, or [FileError.Inaccessible] when it may not be looked
  *   up, a loop of links included when they are followed.
  */
@@ -277,7 +276,7 @@ public fun Path.list(): Result<List<Path>, FileError> = metadata().flatMap { met
         Err(FileError.NotADirectory(this, typeOf(metadata)))
     } else {
         try {
-            val entries = SystemFileSystem.list(this).sortedBy { it.name }
+            val entries = fileCalls.list(this).sortedBy { it.name }
             val denial = if (entries.isEmpty()) listDenial(this) else null
             if (denial == null) Ok(entries) else Err(inaccessible(this, denial.failure))
         } catch (e: Exception) {
@@ -291,7 +290,7 @@ public fun Path.list(): Result<List<Path>, FileError> = metadata().flatMap { met
  * the first look at the path.
  */
 internal fun Path.metadata(
-    lookUp: (Path) -> FileMetadata? = ::systemMetadataOrNull,
+    lookUp: (Path) -> FileMetadata? = ::followedMetadataOrNull,
 ): Result<FileMetadata, FileError.LookupError> {
     refusedPath()?.let { return it }
     val found = lookUp(this)
@@ -304,14 +303,6 @@ internal fun Path.metadata(
         PathProbe.Absent -> Err(FileError.NotFound(this))
         is PathProbe.Denied -> Err(inaccessible(this, probe.failure))
     }
-}
-
-// kotlinx-io answers null both for a missing path and for one it may not look at, and on Linux and Windows throws
-// for every errno but ENOENT. Neither says which, so anything but a straight answer goes to the probe.
-private fun systemMetadataOrNull(path: Path): FileMetadata? = try {
-    SystemFileSystem.metadataOrNull(path)
-} catch (_: Exception) {
-    null
 }
 
 /**

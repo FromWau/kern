@@ -232,12 +232,12 @@ class FileReadsTest {
 
     @Test
     fun `realPath of a file spelled with a dot segment is the one absolute name it has`() {
-        val file = (dir / "a.txt").writeRaw("a")
+        val _ = (dir / "a.txt").writeRaw("a")
 
         val real = (dir / "." / "a.txt").realPath().assertSuccess()
 
         assertTrue(real.isAbsolute)
-        assertEquals(SystemFileSystem.resolve(file), real)
+        assertEquals(Path(dir.realPath().assertSuccess(), "a.txt"), real)
     }
 
     @Test

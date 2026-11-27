@@ -565,7 +565,7 @@ public class Writer internal constructor(
         target: Path,
         moveIntoPlace: (folder: Level, staged: String, onto: String) -> Unit,
     ): EmptyResult<FileError> {
-        target.refusedName()?.let { return it }
+        target.refusedLinkTarget()?.let { return it }
         return named(name, makes = true) { session ->
             val path = root / name
             val planned = session.plannedEntry(name).getOrElse { return@named Err(it) }

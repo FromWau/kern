@@ -104,6 +104,17 @@ class PathNamesTest {
         assertEquals(Path("b"), Path("a/b").relativeTo(Path("a")))
     }
 
+    // kern hands out paths with `/`, while a caller or kotlinx-io's resolve may spell the same path with `\`.
+    @Test
+    fun `on Windows a backslash compares as a slash and elsewhere it is part of a name`() {
+        val backslashed = Path("C:\\Users\\me\\a")
+        val base = Path("C:/Users/me")
+
+        val compared = listOf(backslashed.relativeTo(base), backslashed.isAtOrBelow(base))
+
+        assertEquals(if (windowsHost) listOf(Path("a"), true) else listOf(null, false), compared)
+    }
+
     @Test
     fun `relativeTo of the base itself is the empty path`() {
         assertEquals(Path(""), Path("/a/b").relativeTo(Path("/a/b")))

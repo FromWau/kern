@@ -3,8 +3,10 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.map
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -63,6 +65,23 @@ class FileWritesTest {
         file.writeBytes(byteArrayOf(1), modifiedAt = time).assertSuccess()
 
         assertEquals(time, file.info().assertSuccess().modifiedAt)
+    }
+
+    @Test
+    fun `a modifiedAt is kept as asked or the write fails`() {
+        val times = listOf(Instant.parse("1601-01-01T00:00:00Z"), Instant.parse("1600-12-31T23:59:59Z"))
+
+        for ((index, time) in times.withIndex()) {
+            val file = dir / "old-$index.txt"
+            val kept = file.writeText("dated", modifiedAt = time).map { file.info().assertSuccess().modifiedAt }
+
+            when (kept) {
+                is Result.Success -> {
+                    assertTrue((kept.value - time).absoluteValue < COARSEST_TIME_STEP, "$time kept as $kept")
+                }
+                is Result.Error -> kept.assertError<FileError.WriteFailed>()
+            }
+        }
     }
 
     @Test
@@ -328,6 +347,18 @@ class FileWritesTest {
     }
 
     @Test
+    fun `a rename write replaces a file a reader still holds open and that reader keeps the old content`() {
+        val file = (dir / "a.txt").writeRaw("old")
+
+        openFileSource(file).use { held ->
+            assertEquals(WriteWay.Renamed, file.writeText("new", WriteMode.Replace).assertSuccess().way)
+            assertEquals("old", held.buffered().readString())
+        }
+
+        assertEquals("new", file.readRaw())
+    }
+
+    @Test
     fun `moveTo moves a file and leaves nothing at the old path`() {
         val from = (dir / "a.txt").writeRaw("a")
         val to = dir / "b.txt"
@@ -450,6 +481,30 @@ class FileWritesTest {
     }
 
     @Test
+    fun `delete removes a read-only file`() {
+        val file = (dir / "a.txt").writeRaw("a")
+        setFilePermissions(file, 0b100_100_100)
+
+        assertEquals(Ok(Unit), file.delete())
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun `a file deleted while it is open is gone from its path at once`() {
+        val file = (dir / "a.txt").writeRaw("old")
+        val open = file.openAppend().assertSuccess()
+
+        val deleted = file.delete()
+        val goneWhileOpen = !file.exists()
+        file.writeRaw("new")
+        open.close()
+
+        assertEquals(Ok(Unit), deleted)
+        assertTrue(goneWhileOpen)
+        assertEquals("new", file.readRaw())
+    }
+
+    @Test
     fun `delete removes an empty directory`() {
         val empty = dir / "empty"
         createDirectoriesRaw(empty)
@@ -488,6 +543,17 @@ class FileWritesTest {
         assertEquals(Ok(Unit), outer.deleteRecursively())
         assertFalse(outer.exists())
         assertTrue(dir.exists())
+    }
+
+    @Test
+    fun `deleteRecursively removes a read-only file in the tree`() {
+        val outer = dir / "outer"
+        createDirectoriesRaw(outer)
+        val file = (outer / "a.txt").writeRaw("a")
+        setFilePermissions(file, 0b100_100_100)
+
+        assertEquals(Ok(Unit), outer.deleteRecursively())
+        assertFalse(outer.exists())
     }
 
     @Test

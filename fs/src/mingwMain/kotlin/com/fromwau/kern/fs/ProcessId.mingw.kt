@@ -7,16 +7,15 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
-import platform.windows.CloseHandle
 import platform.windows.DWORDVar
 import platform.windows.ERROR_ACCESS_DENIED
 import platform.windows.FALSE
 import platform.windows.GetCurrentProcessId
 import platform.windows.GetExitCodeProcess
-import platform.windows.GetLastError
-import platform.windows.OpenProcess
 import platform.windows.PROCESS_QUERY_LIMITED_INFORMATION
 import platform.windows.STILL_ACTIVE
+import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
+import com.fromwau.kern.fs.win32.kern_fs_OpenProcess as OpenProcess
 
 public actual fun currentProcessId(): Long = GetCurrentProcessId().toLong()
 
@@ -25,7 +24,7 @@ public actual fun currentProcessId(): Long = GetCurrentProcessId().toLong()
 internal actual fun isProcessRunning(pid: Long): Boolean {
     if (pid > UInt.MAX_VALUE.toLong()) return false
     val process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION.toUInt(), FALSE, pid.toUInt())
-        ?: return GetLastError() == ERROR_ACCESS_DENIED.toUInt()
+        ?: return lastWindowsError() == ERROR_ACCESS_DENIED.toUInt()
     return try {
         memScoped {
             val code = alloc<DWORDVar>()

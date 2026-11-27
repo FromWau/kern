@@ -72,7 +72,10 @@ fun Path.stamp(): Result<FileStamp, FileError.LookupError>
 - `executable = true` adds an execute bit for each class that may read the file. `false` leaves the mode alone.
 - `modifiedAt` gives the file that modification time. By rename, the new file gets it before it takes the name. In
   place, it is set once the content is written.
-- Windows ignores `ownerOnly` and `executable`.
+- Windows native keeps no time before 1601-01-01T00:00:00.0000001Z, so an earlier `modifiedAt` is `WriteFailed`.
+- Windows ignores `ownerOnly` and `executable`. By default, Windows' own rules on a user's profile, which holds
+  `%APPDATA%` and `%LOCALAPPDATA%`, let in only that user, `SYSTEM` and the Administrators, so files kern's base
+  directories hold are private there all the same.
 
 ### Links and other files
 

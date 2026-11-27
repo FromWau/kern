@@ -5,11 +5,8 @@ package com.fromwau.kern.fs
  * written by rename in every mode but [InPlace], also through a symlink whose target is missing.
  *
  * The JVM on Windows reads no link count and no uid, so there [Auto] writes an existing file in place and
- * [Atomic] renames it. On Windows native, whether a rename replaces a file in one step is unverified, so [Auto]
- * writes an existing file in place, and ownership is not checked, so [Atomic] can hand another user's file to
- * this one. kotlinx-io cannot follow a link to an existing file there either, so [Auto] and [Replace] write through
- * such a link in place, keeping it, and [Atomic] refuses it with [AtomicRefusal.Symlink]. A link whose target is
- * missing is followed there as everywhere.
+ * [Atomic] renames it. Windows native reads both, and its rename replaces the file in one call, which Windows
+ * documents as a replacement but not as a single step.
  */
 public sealed interface WriteMode {
     /**

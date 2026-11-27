@@ -267,7 +267,8 @@ You do not need this part on a first read. Come back when a folder, move or link
 
 **Symlinks:**
 
-- `createSymlink` stores `target` as given, a missing one included.
+- `createSymlink` stores `target` as given, a missing one included. On Windows a drive-relative `target` such as
+  `C:notes.txt` is `InvalidName` with `DriveRelative`, since Windows would store it as absolute.
 - Anything at `link` is `AlreadyExists`.
 - It creates no folder, so a missing one is `WriteFailed` with the cause `NotFound`.
 - `readSymlink()` gives what a link holds, as written. Anything else is `NotASymlink` naming what is there.
@@ -283,8 +284,13 @@ You do not need this part on a first read. Come back when a folder, move or link
   `LongName.StagedLink`.
 - A stage of `createDirectoryAtomically` takes the same longest name. `nameProblem(staged = true)` answers
   `TooLongToStage` for each name refused this way.
-- On Windows native, unverified there, a junction reads as a link too. Another kind of reparse point is
-  `Inaccessible`. Making a link there is unverified as well.
+- On Windows native a link to a folder can be renamed over in one step only by a link to a folder, and only with
+  POSIX semantics, which NTFS offers. This is unverified there. Otherwise `switchSymlinkTo`, `moveTo` and a write
+  that replaces a link remove it first. For that moment nothing is at `link`, and a move that then fails puts the old
+  link back.
+- On Windows native, unverified there, a junction reads as a link too, and another kind of link, such as a WSL
+  one, is `Inaccessible`. A cloud placeholder or deduplicated file is no link. Making a link there is unverified as
+  well.
 
 **Writing to a dot name:** a write or copy to a path ending in `.` or `..` is refused before anything is made. Take
 `folder / "a" / "ok" / ".."`:

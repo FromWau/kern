@@ -70,7 +70,8 @@ public sealed interface Reopen {
      * [AppendState.Same] closes the file and opens the path again, so that append lands in the new file. A file moved
      * between that check and the append still takes it, and so does one deleted then, with which that line is lost;
      * [AppendFile.state] answers [AppendState.Deleted] for it. A failed reopen is that append's error, and the next
-     * append tries again. [Duration.ZERO], the default, checks before every append.
+     * append tries again. A deleted file is closed before the reopen, so after a failed one [AppendFile.state] answers
+     * [AppendState.Deleted] and [AppendFile.lastByte] null. [Duration.ZERO], the default, checks before every append.
      *
      * ```kotlin
      * val log = file.openAppend(Reopen.WhenMoved(onReopen = { opened, _ -> opened.append(header).onError(::warn) }))
@@ -201,15 +202,24 @@ internal class ReopeningAppendFile(
     // Set by a reopen that failed, so the next append tries again whatever checkEvery says.
     private var reopenFailed = false
 
+    // Set once a deleted file is closed before its reopen succeeds: nothing is open until one does.
+    private var deletedAndClosed = false
+
     private var closed = false
 
     override fun append(bytes: ByteArray): EmptyResult<FileError> {
         if (closed) return Err(FileError.Closed(path))
         if (reopenFailed || lastCheck.elapsedNow() >= reopen.checkEvery) {
             lastCheck = time.markNow()
-            val state = open.state()
+            val state = state()
             if (state != Ok(AppendState.Same)) {
-                // Opened before the old file is closed, so a failure leaves this AppendFile on the file it had.
+                // A moved file is closed only once the reopen succeeds, so a failure leaves this AppendFile on it. A
+                // deleted one has nothing left to keep, and on Windows its open handle keeps the name from being made
+                // again until closed.
+                if (state == Ok(AppendState.Deleted) && !deletedAndClosed) {
+                    open.close()
+                    deletedAndClosed = true
+                }
                 val reopened = when (val opened = openAgain()) {
                     is Result.Success -> opened.value
                     is Result.Error -> {
@@ -218,7 +228,8 @@ internal class ReopeningAppendFile(
                     }
                 }
                 reopenFailed = false
-                open.close()
+                if (!deletedAndClosed) open.close()
+                deletedAndClosed = false
                 open = reopened
                 reopen.onReopen(reopened, state.getOrNull() ?: AppendState.Unknown)
             }
@@ -226,13 +237,22 @@ internal class ReopeningAppendFile(
         return open.append(bytes)
     }
 
-    override fun state(): Result<AppendState, FileError> = if (closed) Ok(AppendState.Closed) else open.state()
+    override fun state(): Result<AppendState, FileError> = when {
+        closed -> Ok(AppendState.Closed)
+        deletedAndClosed -> Ok(AppendState.Deleted)
+        else -> open.state()
+    }
 
-    override fun lastByte(): Result<Byte?, FileError> = if (closed) Err(FileError.Closed(path)) else open.lastByte()
+    // A deleted file closed before its reopen took its content with it.
+    override fun lastByte(): Result<Byte?, FileError> = when {
+        closed -> Err(FileError.Closed(path))
+        deletedAndClosed -> Ok(null)
+        else -> open.lastByte()
+    }
 
     override fun close() {
         closed = true
-        open.close()
+        if (!deletedAndClosed) open.close()
     }
 }
 

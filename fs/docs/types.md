@@ -198,6 +198,7 @@ The table gives the short meaning of each case. Details, below the table, has th
   - For `singleInstance`: the name is not one name, as `nameProblem()` says, or is `TooLong` for its lock file
     `.<name>.lock`.
   - `LinksToItself`: the target `Writer.switchSymlink` was given names the link at the path itself.
+  - `DriveRelative`: on Windows, a link target such as `C:notes.txt`, which Windows would store as absolute.
 - The `holderPid` of `LockBusy` is this process's own pid for a holder in this process. For another process:
   - Native Linux and Apple name it.
   - The JVM and Android answer null, since their `FileChannel` cannot say who holds a lock.
@@ -243,15 +244,17 @@ An `IoCause` turns each platform's failure into one of six cases. This is how ea
   replaces, an in-place write, opening a lock file, or a delete that failed.
 - There the `exception` carries the system's message led by the path, as the JVM's do:
   `/home/me/.config/app/.app.toml.<id>.tmp: Permission denied`.
-- Windows native types the error code of its own Win32 calls the same way, unverified there. Those calls are making a
-  folder, writing a file, an append or a lock, so a file it may not write is `Denied`, and a full disk `NoSpace`.
-- Windows native reads files through kotlinx-io, so a file it may not read is `Other`.
+- Windows native types the error code of each Win32 call it makes, which is every file call there: a lookup, reading,
+  listing, making a folder, writing, an append, a lock, a delete and a move. Unverified on Windows.
+  - 5, 65 and 1314 are `Denied`, as the JVM types them; 2, 3, 15, 53 and 67 are `NotFound`.
+  - 19 is `ReadOnly`, 39, 112 and 1295 are `NoSpace`, and 1921 is `Loop`.
+  - Any other code is `Other`, such as 32 for a file another process holds open.
 - A failure the platform does not name is `Loop` when the symlinks this library follows on the way run past 40, as
   Linux counts. It counts the links at the last name and in every folder above.
 - So a link to itself, or a path below one, is `Loop` on the JVM too. The JVM reports both as a bare
   `FileSystemException`.
-- Whatever kotlinx-io does itself is `Other`, since its exceptions carry only a message. That is moving on native, and
-  deleting and listing on Windows native.
+- Whatever kotlinx-io does itself is `Other`, since its exceptions carry only a message. That is moving on Linux and
+  Apple.
 - Removing a symlink on native is this library's own call, typed as above.
 - On the JVM and Linux, a write into a folder this process may not write, or onto a file it may not read or write, is
   `WriteFailed(cause = Denied)`.
@@ -369,6 +372,7 @@ The other types the calls take or hand back:
   - `TooLong`, over 255 bytes in UTF-8
   - `LeftoverName`, shaped like a copy a write leaves, such as `.notes.md.<id>.tmp`
   - `LinksToItself`, which only `InvalidName` from `Writer.switchSymlink` carries.
+  - `DriveRelative`, which only `InvalidName` for a link target on Windows carries.
 - `NameProblem.TooLongToStage`, a name past `MAX_STAGED_NAME_BYTES`, 212 bytes, and up to 255. Only
   `nameProblem(staged = true)` and `relativePathProblem(staged = true)` answer it. A stage or a link switch answers
   such a name as `NameTooLong`.

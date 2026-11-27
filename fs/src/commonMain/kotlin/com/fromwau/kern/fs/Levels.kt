@@ -2,7 +2,6 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.result.Result
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /**
  * One folder a [Writer] has opened on its way to a name, [path] being its real path. Every name a call takes is one
@@ -133,7 +132,7 @@ internal class PathLevel(override val path: Path) :
             return
         }
         try {
-            SystemFileSystem.delete(entry)
+            fileCalls.delete(entry, mustExist = true)
         } catch (e: Exception) {
             whyNotDeleted(entry, e)?.let { throw it }
         }
@@ -152,7 +151,7 @@ internal class PathLevel(override val path: Path) :
         to: String,
     ): NoReplaceRename = renameNoReplace(pathOf(from), pathOf(to))
 
-    override fun list(): List<String> = SystemFileSystem.list(path).map { it.name }
+    override fun list(): List<String> = fileCalls.list(path).map { it.name }
 
     override fun openAppend(
         name: String,

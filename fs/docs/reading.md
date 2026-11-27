@@ -115,10 +115,11 @@ println("${info.type}, ${info.size} bytes, ${info.permissions}, written ${info.m
 and `links`, the number of hard links. Where the platform does not say, as on Windows, a field is null.
 
 A cache keyed on `size` and `modifiedAt` can miss a change. A write of the same size may put an old time back, as
-`modifiedAt` on a write and `keepAttributes` on a copy can. Key the cache on `changedAt` too. No call sets it, so it
-moves on every write.
+`modifiedAt` on a write and `keepAttributes` on a copy can. Key the cache on `changedAt` too. kern never sets it, so
+it moves on every write.
 
-`changedAt` is null on Windows, and on the JVM without unix attributes. There size and time are all there is.
+`changedAt` is null on the JVM on Windows, on Windows' FAT, and on the JVM without unix attributes. There size and
+time are all there is.
 
 ### Find a command on PATH
 
@@ -236,8 +237,8 @@ on a platform.
 
 **`info()` by platform:**
 
-- Windows, native or JVM, reads no `changedAt`, `permissions` or owner, so those are null. The JVM there reads no
-  `links` either.
+- Windows, native or JVM, reads no `permissions` or owner, so those are null. The JVM there reads no `changedAt` or
+  `links` either. Windows native reads `changedAt` from NTFS's change time, null on FAT, unverified on Windows.
 - The JVM on a file system with POSIX permissions but no unix attributes reads no `changedAt` and no setuid, setgid or
   sticky bits.
 - Android reads the modification time in a second lookup, so a file replaced in between can mix the two.

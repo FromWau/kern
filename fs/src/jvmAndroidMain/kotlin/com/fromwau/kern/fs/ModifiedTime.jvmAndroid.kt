@@ -11,6 +11,13 @@ public actual fun setLastModified(
     path: Path,
     time: Instant,
 ) {
+    val file = Paths.get(path.toString())
     val stamp = java.time.Instant.ofEpochSecond(time.epochSeconds, time.nanosecondsOfSecond.toLong())
-    Files.setLastModifiedTime(Paths.get(path.toString()), FileTime.from(stamp))
+    Files.setLastModifiedTime(file, FileTime.from(stamp))
+    // The JDK answers success where it stored another time, such as 1970 for 1601 on Linux.
+    val kept = Files.getLastModifiedTime(file).toInstant()
+    val keptAt = Instant.fromEpochSeconds(kept.epochSecond, kept.nano)
+    if ((keptAt - time).absoluteValue >= COARSEST_TIME_STEP) {
+        throw OsCallFailure(IoCause.Other, path, "the file system kept $keptAt, not $time")
+    }
 }

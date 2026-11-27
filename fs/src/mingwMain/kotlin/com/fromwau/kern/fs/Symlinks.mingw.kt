@@ -11,32 +11,31 @@ import kotlinx.cinterop.toKStringFromUtf16
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlinx.io.files.Path
-import platform.windows.CloseHandle
-import platform.windows.CreateSymbolicLinkW
+import platform.windows.DELETE
 import platform.windows.DWORDVar
-import platform.windows.DeleteFileW
-import platform.windows.DeviceIoControl
 import platform.windows.ERROR_ACCESS_DENIED
 import platform.windows.ERROR_DIRECTORY
 import platform.windows.FILE_ATTRIBUTE_DIRECTORY
-import platform.windows.FILE_FLAG_BACKUP_SEMANTICS
-import platform.windows.FILE_FLAG_OPEN_REPARSE_POINT
+import platform.windows.FILE_ATTRIBUTE_REPARSE_POINT
 import platform.windows.FSCTL_GET_REPARSE_POINT
-import platform.windows.GetFileAttributesW
-import platform.windows.GetFinalPathNameByHandleW
-import platform.windows.GetLastError
 import platform.windows.INVALID_FILE_ATTRIBUTES
 import platform.windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE
 import platform.windows.MOVEFILE_REPLACE_EXISTING
-import platform.windows.MoveFileExW
 import platform.windows.OPEN_EXISTING
-import platform.windows.RemoveDirectoryW
 import platform.windows.SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
 import platform.windows.SYMBOLIC_LINK_FLAG_DIRECTORY
+import platform.windows.SYNCHRONIZE
 import platform.windows.WCHARVar
-
-// The longest path the wide Windows APIs take, in characters.
-private const val LONGEST_PATH = 32_768
+import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
+import com.fromwau.kern.fs.win32.kern_fs_CreateSymbolicLinkW as CreateSymbolicLinkW
+import com.fromwau.kern.fs.win32.kern_fs_DeleteFileW as DeleteFileW
+import com.fromwau.kern.fs.win32.kern_fs_DeletePosix as DeletePosix
+import com.fromwau.kern.fs.win32.kern_fs_DeviceIoControl as DeviceIoControl
+import com.fromwau.kern.fs.win32.kern_fs_GetFileAttributesW as GetFileAttributesW
+import com.fromwau.kern.fs.win32.kern_fs_GetFinalPathNameByHandleW as GetFinalPathNameByHandleW
+import com.fromwau.kern.fs.win32.kern_fs_MoveFileExW as MoveFileExW
+import com.fromwau.kern.fs.win32.kern_fs_RemoveDirectoryW as RemoveDirectoryW
+import com.fromwau.kern.fs.win32.kern_fs_RenamePosix as RenamePosix
 
 // A symlink and a junction are both reparse points, and either can lead a walk back up.
 internal actual fun isSymlink(path: Path): Boolean = try {
@@ -49,8 +48,8 @@ internal actual fun isSymlink(path: Path): Boolean = try {
 // relative. A write follows a dangling link through this; one whose target exists it writes through in place.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun readLink(path: Path): Path {
-    val flags = FILE_FLAG_OPEN_REPARSE_POINT.convert<UInt>() or FILE_FLAG_BACKUP_SEMANTICS.convert<UInt>()
-    val handle = openHandle(path, 0u, OPEN_EXISTING, flags) ?: throw windowsFailure(GetLastError(), path)
+    val handle = openHandle(path, 0u, OPEN_EXISTING, ENTRY_ITSELF.convert())
+        ?: throw windowsFailure(lastWindowsError(), path)
     try {
         val data = ByteArray(MAXIMUM_REPARSE_DATA_BUFFER_SIZE)
         val filled = memScoped {
@@ -67,12 +66,12 @@ internal actual fun readLink(path: Path): Path {
                     null,
                 )
             }
-            if (done == 0) throw windowsFailure(GetLastError(), path)
+            if (done == 0) throw windowsFailure(lastWindowsError(), path)
             returned.value.toInt()
         }
         val target = linkTargetOf(data, filled)
             ?: throw OsCallFailure(IoCause.Other, path, "reparse data names no link target")
-        return Path(target)
+        return Path(inKotlinxSpelling(target))
     } finally {
         CloseHandle(handle)
     }
@@ -81,26 +80,102 @@ internal actual fun readLink(path: Path): Path {
 // A link to a folder is removed as a folder, which DeleteFileW refuses as access denied.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun deleteLink(path: Path): Exception? {
-    val name = path.toString()
+    if (deletedAtOnce(path)) return null
+    val name = path.windowsName()
     if (DeleteFileW(name) != 0) return null
-    val fileError = GetLastError()
+    val fileError = lastWindowsError()
     if (fileError != ERROR_ACCESS_DENIED.convert<UInt>()) return windowsFailure(fileError, path)
     if (RemoveDirectoryW(name) != 0) return null
-    val folderError = GetLastError()
+    val folderError = lastWindowsError()
     // Not a folder after all, so the file removal's refusal is the one that explains it.
     val code = if (folderError == ERROR_DIRECTORY.convert<UInt>()) fileError else folderError
     return windowsFailure(code, path)
 }
 
-// Unverified on Windows, as is whether it replaces a link at the target as a link.
+// False where the file system refuses a POSIX delete, as FAT does; DeleteFileW then removes it or says why.
 @OptIn(ExperimentalForeignApi::class)
+private fun deletedAtOnce(path: Path): Boolean {
+    val handle = openHandle(path, DELETE.convert(), OPEN_EXISTING, ENTRY_ITSELF.convert()) ?: return false
+    try {
+        return DeletePosix(handle) != 0
+    } finally {
+        CloseHandle(handle)
+    }
+}
+
+// Unverified on Windows, as is whether it replaces a link at the target as a link.
 internal actual fun moveLink(
     path: Path,
     target: Path,
-): Exception? = if (MoveFileExW(path.toString(), target.toString(), MOVEFILE_REPLACE_EXISTING.convert()) != 0) {
-    null
-} else {
-    windowsFailure(GetLastError(), path)
+): Exception? = moveReplacing(path, target)
+
+/**
+ * Renames [path] to [target], replacing what is there as a rename does on Linux, or answers why it could not. Windows
+ * replaces a link to a folder in one step only with POSIX semantics, and only by a folder or a link to one, so where
+ * it refuses, such a link is removed first, leaving nothing at [target] for that moment, and made again when the
+ * rename still fails.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun moveReplacing(
+    path: Path,
+    target: Path,
+): Exception? {
+    val refused = renameReplacing(path, target) ?: return null
+    if (refused != ERROR_ACCESS_DENIED.convert<UInt>() || !isFolderLink(target)) return windowsFailure(refused, path)
+    val old = try {
+        readLink(target)
+    } catch (e: Exception) {
+        return e
+    }
+    if (RemoveDirectoryW(target.windowsName()) == 0) return windowsFailure(lastWindowsError(), target)
+    val failure = windowsFailure(renameReplacing(path, target) ?: return null, path)
+    val _ = createLink(target, old)
+    return failure
+}
+
+/**
+ * Renames [path] over [target] as `MoveFileExW` does and, where that is refused, with POSIX semantics, which on NTFS
+ * also replace a file another handle holds open with delete sharing, and an empty folder by a folder. Null once
+ * renamed, otherwise the error code of the first refusal.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun renameReplacing(
+    path: Path,
+    target: Path,
+): UInt? {
+    if (MoveFileExW(path.windowsName(), target.windowsName(), MOVEFILE_REPLACE_EXISTING.convert()) != 0) return null
+    val refused = lastWindowsError()
+    // Not every file system takes a POSIX rename, so it is the fallback and not the first try.
+    if (refused == ERROR_ACCESS_DENIED.convert<UInt>() && renamedPosix(path, target)) return null
+    return refused
+}
+
+/** Renames [path] itself, a link not followed, over [target] with POSIX semantics; false when Windows refuses. */
+@OptIn(ExperimentalForeignApi::class)
+private fun renamedPosix(
+    path: Path,
+    target: Path,
+): Boolean {
+    val access = (DELETE or SYNCHRONIZE).convert<UInt>()
+    val handle = openHandle(path, access, OPEN_EXISTING, ENTRY_ITSELF.convert()) ?: return false
+    try {
+        return RenamePosix(handle, target.windowsName()) != 0
+    } finally {
+        CloseHandle(handle)
+    }
+}
+
+/** Whether [path] itself is a link to a folder, which Windows keeps as a folder entry. */
+@OptIn(ExperimentalForeignApi::class)
+private fun isFolderLink(path: Path): Boolean {
+    val attributes = GetFileAttributesW(path.windowsName())
+    val folderLink = (FILE_ATTRIBUTE_REPARSE_POINT or FILE_ATTRIBUTE_DIRECTORY).convert<UInt>()
+    if (attributes == INVALID_FILE_ATTRIBUTES || attributes and folderLink != folderLink) return false
+    return try {
+        isNameSurrogateAt(path)
+    } catch (_: Exception) {
+        false
+    }
 }
 
 // Unverified on Windows. A link to a folder has to say so when it is made, so the target is looked up from the link's
@@ -110,27 +185,27 @@ internal actual fun createLink(
     path: Path,
     target: Path,
 ): Exception? {
-    val attributes = GetFileAttributesW(linkedPath(path, target).toString())
+    val attributes = GetFileAttributesW(linkedPath(path, target).windowsName())
     val isFolder = attributes != INVALID_FILE_ATTRIBUTES && (attributes and FILE_ATTRIBUTE_DIRECTORY.toUInt()) != 0u
     // Lets Developer Mode make links without elevation.
     val unprivileged = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE.convert<UInt>()
     val flags = unprivileged or if (isFolder) SYMBOLIC_LINK_FLAG_DIRECTORY.convert<UInt>() else 0u
     // The target is stored as written, and kotlinx-io joins paths with `/`, which a link's target does not split on.
     val stored = target.toString().replace('/', '\\')
-    if (CreateSymbolicLinkW(path.toString(), stored, flags).toInt() != 0) return null
-    return windowsFailure(GetLastError(), path)
+    if (CreateSymbolicLinkW(path.windowsName(), stored, flags).toInt() != 0) return null
+    return windowsFailure(lastWindowsError(), path)
 }
 
 // kotlinx-io resolves with GetFullPathNameA here, which does not follow links, so the handle is asked instead.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun realPath(path: Path): Path {
-    val handle = openExisting(path, access = 0u) ?: throw windowsFailure(GetLastError(), path)
+    val handle = openExisting(path, access = 0u) ?: throw windowsFailure(lastWindowsError(), path)
     try {
         return memScoped {
             val buffer = allocArray<WCHARVar>(LONGEST_PATH)
             val length = GetFinalPathNameByHandleW(handle, buffer, LONGEST_PATH.convert(), 0u)
-            if (length == 0u || length >= LONGEST_PATH.convert<UInt>()) throw windowsFailure(GetLastError(), path)
-            Path(withoutVerbatimPrefix(buffer.toKStringFromUtf16()))
+            if (length == 0u || length >= LONGEST_PATH.convert<UInt>()) throw windowsFailure(lastWindowsError(), path)
+            Path(inKotlinxSpelling(buffer.toKStringFromUtf16()))
         }
     } finally {
         CloseHandle(handle)

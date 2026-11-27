@@ -78,7 +78,8 @@ private val LONGEST_LOCK_PAUSE = 500.milliseconds
  * afterwards. Do not delete the lock file to tidy up, even when it looks stale: a holder that opens the file
  * after the deletion locks a new one and runs at the same time as the holder still inside.
  *
- * The lock is advisory: it keeps out other [withLock] calls, and nothing that ignores it. Waiting is bounded.
+ * The lock keeps out other [withLock] calls. On Linux and Apple it is advisory and keeps out nothing else; on Windows
+ * it is mandatory, so another process reading or writing the lock file is refused while it is held. Waiting is bounded.
  * A holder that does not let go within [wait] is [FileError.LockBusy], and a [wait] of zero or less tries once, as
  * with `delay` and `withTimeout`. Between attempts the wait pauses 10 ms at first, twice as long each time after, at
  * most 500 ms, and the last pause is cut short so that together they come to [wait]. A wait on a JVM thread that is
@@ -167,6 +168,7 @@ public fun Path.tryLock(): Result<FileLock, FileError> =
 public class FileLock internal constructor(
     public val path: Path,
     private val lockedKey: Any?,
+    private val heldDeleted: () -> Boolean,
     private val shown: (FileError) -> FileError,
     private val release: () -> Unit,
 ) : AutoCloseable {
@@ -182,8 +184,8 @@ public class FileLock internal constructor(
      * ```
      *
      * Symlinks at [path] are followed, as taking the lock follows them. The JVM on Windows has no file keys to tell one
-     * file from another, so there it answers `Ok`; on Windows native it compares the file's volume and index, which is
-     * unverified. Once the lock is closed, it answers `Ok`.
+     * file from another, so there it answers `Ok`; on Windows native it compares the file's volume and file id, which
+     * is unverified. Once the lock is closed, it answers `Ok`.
      *
      * @return `Ok` while [path] names the locked file; [FileError.LockLost] when nothing is there or another file is;
      *   or the error looking [path] up gives when it cannot be looked up for another reason, such as
@@ -192,6 +194,7 @@ public class FileLock internal constructor(
     public fun check(): EmptyResult<FileError> {
         val locked = lockedKey
         if (locked == null || !open.load()) return Ok(Unit)
+        if (heldDeleted()) return Err(shown(FileError.LockLost(path)))
         val found = fileKeyOrNull(path)
         if (found == locked) return Ok(Unit)
         if (found != null) return Err(shown(FileError.LockLost(path)))
@@ -298,7 +301,7 @@ internal fun Path.attemptLock(
     if (os !is OsLock.Held) leaveGate(gate)
     return when (os) {
         is OsLock.Held -> Ok(
-            FileLock(this, os.key, shown) {
+            FileLock(this, os.key, os.deleted, shown) {
                 try {
                     os.release()
                 } finally {
@@ -321,10 +324,12 @@ internal fun lockFailed(
 internal sealed interface OsLock {
     /**
      * Taken; [release] closes the descriptor, which is what lets the lock go. [key] tells the locked file from
-     * another put at its path later, or is null where the platform cannot tell.
+     * another put at its path later, or is null where the platform cannot tell. [deleted] answers true once the held
+     * file is deleted while its name stays until the last close, as on Windows' FAT and some network shares.
      */
     class Held(
         val key: Any?,
+        val deleted: () -> Boolean = { false },
         val release: () -> Unit,
     ) : OsLock
 
@@ -371,10 +376,10 @@ internal expect fun printToStandardError(text: String)
  * process the lock it already holds.
  */
 private fun Path.gateName(): String = try {
-    val resolved = if (SystemFileSystem.exists(this)) {
-        SystemFileSystem.resolve(this)
+    val resolved = if (followedExists(this)) {
+        realPath(this)
     } else {
-        Path(SystemFileSystem.resolve(folderOrDot()), name)
+        Path(realPath(folderOrDot()), name)
     }
     resolved.toString()
 } catch (_: Exception) {

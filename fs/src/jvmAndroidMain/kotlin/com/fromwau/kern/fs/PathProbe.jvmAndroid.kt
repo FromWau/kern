@@ -50,3 +50,5 @@ private fun FileSystemException.runsThroughFile(): Boolean {
     }
     return false
 }
+
+internal actual val kotlinxFollowsLinks: Boolean = true

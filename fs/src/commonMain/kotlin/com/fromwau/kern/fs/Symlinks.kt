@@ -54,8 +54,8 @@ public fun Path.isSymlink(): Result<Boolean, FileError> {
  *
  * @return the target; [FileError.NotASymlink] naming what is there instead when this path is no symlink,
  *   [FileError.NotFound] when nothing is, or [FileError.Inaccessible] when it may not be looked up or read. On
- *   Windows native, which is unverified, a junction reads as a link too, and another kind of reparse point is
- *   [FileError.Inaccessible].
+ *   Windows native, which is unverified, a junction reads as a link too, another kind of link, such as a WSL one, is
+ *   [FileError.Inaccessible], and a cloud placeholder or deduplicated file is no link.
  */
 public fun Path.readSymlink(): Result<Path, FileError> = readSymlinkWith(::readLink)
 
@@ -90,13 +90,15 @@ private fun Path.notASymlink(): Result<Nothing, FileError> =
 
 /**
  * Makes this path a symlink to [target], stored as given: a relative [target] is read from this path's folder
- * whenever the link is followed, and a [target] that does not exist is allowed.
+ * whenever the link is followed, and a [target] that does not exist is allowed. On Windows a drive-relative [target]
+ * such as `C:notes.txt` is refused, since Windows would store it as absolute.
  *
  * ```kotlin
  * (dirs.data / "current").createSymlink(Path("release-42")).onError { println("no current release: $it") }
  * ```
  *
  * @return [FileError.AlreadyExists] for anything already at this path, which is never replaced;
+ *   [FileError.InvalidName] with [NameProblem.DriveRelative] for a drive-relative [target] on Windows;
  *   [FileError.WriteFailed] with the platform's cause when the link could not be made otherwise, such as for a missing
  *   folder to make it in, which is not created and is the cause [IoCause.NotFound]. Windows native, which is
  *   unverified, needs Developer Mode or the right to make links.
@@ -104,7 +106,7 @@ private fun Path.notASymlink(): Result<Nothing, FileError> =
 @OptIn(InternalKernApi::class)
 public fun Path.createSymlink(target: Path): EmptyResult<FileError> {
     refusedPath()?.let { return it }
-    target.refusedName()?.let { return it }
+    target.refusedLinkTarget()?.let { return it }
     val failure = createLink(this, target) ?: return Ok(Unit)
     // Asked of what is there rather than of the failure, whose cause the platform may not type.
     return Err(alreadyExistsOr { writeFailed(this, failure) })
@@ -113,9 +115,11 @@ public fun Path.createSymlink(target: Path): EmptyResult<FileError> {
 /**
  * Points the symlink at this path at [target] in one step, so a reader following it finds the old target or the new
  * and never no link. A new link holding [target] is made beside this one as `.<name>.<id>.link` and moved onto this
- * path, which replaces a link as a link, also when [target] does not exist yet. Only a link is replaced: anything else
- * at this path is refused before the new link is made. With nothing at this path, the link is made there, and the
- * missing folders on the way are created as [createDirectories] makes them.
+ * path, which replaces a link as a link, also when [target] does not exist yet. Where Windows native refuses to
+ * rename onto a link to a folder, the old link is removed first, and for that moment nothing is at this path; a
+ * rename that then fails puts the old link back. Only a link is replaced: anything else at this path is refused
+ * before the new link is made. With nothing at this path, the link is made there, and the missing folders on the way
+ * are created as [createDirectories] makes them.
  *
  * ```kotlin
  * (dirs.data / "current").switchSymlinkTo(Path("release-43")).onError { println("still on the old release: $it") }
@@ -139,7 +143,7 @@ internal fun Path.switchSymlinkWith(
     moveLink: (link: Path, onto: Path) -> Exception?,
 ): EmptyResult<FileError> {
     refusedPath()?.let { return it }
-    target.refusedName()?.let { return it }
+    target.refusedLinkTarget()?.let { return it }
     val staged = besideWith(STAGED_LINK_SUFFIX)
     tooLongToStage(staged, LongName.StagedLink)?.let { return it }
     notALinkHere()?.let { return it }
@@ -149,6 +153,18 @@ internal fun Path.switchSymlinkWith(
     val failure = moveLink(staged, this) ?: return Ok(Unit)
     val _ = staged.delete()
     return Err(writeFailed(this, failure, at = FailedAt.Temp(staged)))
+}
+
+/**
+ * [refusedName] for this symlink target, or [NameProblem.DriveRelative] for one such as `C:notes.txt` on Windows, which
+ * would store another target than the one given.
+ */
+internal fun Path.refusedLinkTarget(): Err<FileError.LookupError>? {
+    refusedName()?.let { return it }
+    val text = toString()
+    val drive = text.length >= 2 && text[0].isLetter() && text[1] == ':'
+    val rooted = text.getOrNull(2).let { it == '/' || it == '\\' }
+    return if (windowsHost && drive && !rooted) Err(FileError.InvalidName(this, NameProblem.DriveRelative)) else null
 }
 
 /**
@@ -267,7 +283,8 @@ internal expect fun deleteLink(path: Path): Exception?
 
 /**
  * Moves the symlink [path] itself to [target] in one step, whatever it points at, replacing a file or link at
- * [target]. Null once moved, or the failure that kept it.
+ * [target]; on Windows native a link to a folder at [target] is removed first. Null once moved, or the failure that
+ * kept it.
  */
 internal expect fun moveLink(
     path: Path,
@@ -327,7 +344,7 @@ public fun Path.canonicalPath(): Result<Path, FileError.LookupError> {
 
 /** This path, taken from the working directory when relative, throwing why the working directory cannot be had. */
 private fun Path.fromWorkingDirectory(): Path =
-    if (isAbsolute) this else Path(SystemFileSystem.resolve(Path(".")), toString())
+    if (isAbsolute) this else Path(realPath(Path(".")), toString())
 
 /** This path with [names] appended, leaving out `.` and taking back the name before each `..`. */
 private fun Path.withNamesAppended(names: List<String>): Path {
@@ -357,17 +374,22 @@ internal fun realPathOrNull(path: Path): Path? = try {
 internal fun Path.oneName(): Path = realPathOrNull(this) ?: this
 
 /** Whether this path is [folder] or below it, by name alone, as two resolved paths compare. */
-internal fun Path.isAtOrBelow(folder: Path): Boolean = generateSequence(this) { it.parent }.any { it == folder }
-
-/**
- * [path] without the `\\?\` prefix Windows puts on a final path name, so `\\?\C:\x` reads `C:\x` and
- * `\\?\UNC\server\share\x` reads `\\server\share\x`, the way the same path is usually spelled.
- */
-internal fun withoutVerbatimPrefix(path: String): String = when {
-    path.startsWith(VERBATIM_UNC_PREFIX) -> "\\\\" + path.removePrefix(VERBATIM_UNC_PREFIX)
-    else -> path.removePrefix(VERBATIM_PREFIX)
+internal fun Path.isAtOrBelow(folder: Path): Boolean {
+    val names = segments()
+    val folderNames = folder.segments()
+    return names.size >= folderNames.size && names.subList(0, folderNames.size) == folderNames
 }
 
-private const val VERBATIM_PREFIX = "\\\\?\\"
+/**
+ * A path Windows spelled, as kotlinx-io spells it: without the `\\?\` prefix of a final path name and with `/`
+ * between names, so `\\?\C:\x` reads `C:/x` and `\\?\UNC\server\share\x` reads `//server/share/x`. kotlinx-io
+ * joins with `/` and compares paths as strings, so a `\` spelling would make the same file two different paths.
+ */
+internal fun inKotlinxSpelling(windows: String): String = when {
+    windows.startsWith(VERBATIM_UNC_PREFIX) -> "\\\\" + windows.removePrefix(VERBATIM_UNC_PREFIX)
+    else -> windows.removePrefix(VERBATIM_PREFIX)
+}.replace('\\', '/')
 
-private const val VERBATIM_UNC_PREFIX = "\\\\?\\UNC\\"
+internal const val VERBATIM_PREFIX = "\\\\?\\"
+
+internal const val VERBATIM_UNC_PREFIX = "\\\\?\\UNC\\"

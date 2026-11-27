@@ -186,7 +186,10 @@ rely on a write surviving a crash.
   gives `Path("")`. It compares whole names as written and resolves no link and no `..`.
 - `relativeTo` is null when `path` is not under `base`, or when only one of the two is absolute. It is also null when
   the rest holds `..` (`/a/../b` relative to `/a`). `a.relativeTo(Path("."))` is null, while `./a` gives `a`.
-- On Windows, spell both paths of `relativeTo` the same way, for example both from `realPath()`.
+- On Windows native, `realPath()` and `canonicalPath()` answer with `/` between names, as kotlinx-io joins them.
+  kotlinx-io's own `SystemFileSystem.resolve` and `SystemTemporaryDirectory` answer with Windows' `\`, and `Path`
+  compares spellings. `relativeTo` reads `\` as `/` on Windows but compares case as written, so pass a path through
+  `realPath()` before comparing it or taking `relativeTo`.
 - `realPath()` looks the path up, so a missing one is `NotFound`.
 - `canonicalPath()` resolves the longest part that exists, as `realPath()` does. It adds the missing rest by name,
   drops `.`, and lets each `..` take back the name before it.
@@ -402,18 +405,18 @@ a cause.
 
 - Linux and Apple: `NoSpace` for the calls this library makes itself, such as an append, a write's temp file or an
   in-place write.
-- Windows native: `NoSpace` for its own Win32 calls, such as writing a file, an append or a lock. This is unverified
-  there.
+- Windows native: `NoSpace` for every file call, since each is its own Win32 call. This is unverified there.
 - JVM and Android: `Other`, because Java raises a bare `IOException` for `ENOSPC`.
-- Windows native, for what it does through kotlinx-io, such as reading: `Other`.
 
 **Long paths.** A walk or a mirror that meets a path past the system's limit reports that entry as a failure.
 [Walk](docs/walking.md#walk) describes it.
 
 **Durability.** kotlinx-io forces nothing to disk on its own, so an in-place write survives a crashed process but not a
-power cut. A rename write forces the temp file and then the folder: `fsync`, `FileChannel.force` on the JVM,
-`FlushFileBuffers` on Windows. macOS's plain `fsync` does not flush the drive's cache, and `F_FULLFSYNC` is not used,
-so a power cut there can still lose a write that returned `Ok`.
+power cut. A rename write forces the temp file and then the folder: `fsync` on Linux and Apple, `FileChannel.force` on
+the JVM. Windows forces the temp file with `FlushFileBuffers` but has no call that forces a folder, so a power cut
+just after a rename write can leave the old file at the name, never a half-written one. macOS's plain `fsync` does not
+flush the drive's cache, and `F_FULLFSYNC` is not used, so a power cut there can still lose a write that returned
+`Ok`.
 
 **Concurrent writes.** An in-place write is not atomic. That is `WriteMode.InPlace`, or `Auto` when it falls back.
 
@@ -457,29 +460,40 @@ check and the rename. java.nio has no rename that refuses one. A folder with ent
 - The exception is Linux before 3.15, or a file system without those flags.
 
 **Names Windows reserves are not refused.** Only a NUL, half of a surrogate pair and a name over 255 bytes are refused. Neither `nameProblem()`
-nor `relativePathProblem()` checks more, so these go to Windows as written: `CON`, `NUL`, `COM1`, a name ending in a
-dot or space, or one holding `<`, `>`, `:`, `"`, `|`, `?` or `*`. Windows then refuses it, trims it or reads a device.
+nor `relativePathProblem()` checks more, so these go to Windows as written. On Windows native each then means
+something other than on other platforms. This follows Microsoft's documentation and was seen under wine, not on Windows:
+
+- `CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9` and `LPT1` to `LPT9` name a device in any folder, so `logs/CON` writes
+  to the console. Whether one with an extension, as `CON.txt`, is the device too is unverified: Microsoft's Win32
+  naming page says so, and its .NET path page says Windows 11 no longer does.
+- A trailing dot or space is trimmed, so `a.` and `a ` name `a`, and `...` or `. ` names the folder it is in. A folder
+  name loses one trailing dot: `b./c` is `b/c`.
+- A `:` names a stream of a file: `notes:x` is the stream `x` of `notes`.
+- Windows refuses a name holding `<`, `>`, `"`, `|`, `?` or `*`.
+- A file another program made with such a name, which a listing shows, is reached only with `\\?\` in front.
 
 **Windows native:**
 
-- Whether a rename replaces an existing file in one step is unverified, so `Auto` writes an existing file in place,
-  and `Atomic` renames regardless.
-- Ownership is not checked, so an `Atomic` write can hand another user's file to you.
-- kotlinx-io cannot follow a link to an existing file, so `Auto` and `Replace` write through it in place and keep the
-  link, and `Atomic` refuses with `AtomicRefused(Symlink)`.
+- A rename replaces an existing file in one call, `MoveFileEx` with `MOVEFILE_REPLACE_EXISTING`. Windows documents
+  that it replaces the file, not that it does so in one step.
+- `MoveFileEx` refuses a file another handle holds open. kern then renames with POSIX semantics, which NTFS offers.
+  That replaces a file held open with delete sharing, as kern's own reads hold it, and the reader keeps the old
+  content. A file held without delete sharing is still refused. This is unverified on Windows.
 - Undoing a failed first write through a link whose target is missing can remove the link. The half-written file
   then stays at its target.
 - `copyTo` tells the source by its real path, and two hard links of one file have different real paths, so copying a
   file onto a hard link of itself can empty it.
-- File calls use the ANSI Windows APIs. A path with non-ASCII characters, such as `Jürgen`, likely fails. The JVM on
-  Windows is unaffected.
+- File calls use the wide Windows APIs, with the `\\?\` prefix for absolute paths, so a path may hold any letters and
+  run past 260 characters. A path that already starts with `\\?\` goes as written, so it reaches a name Windows
+  would otherwise trim or read as a device, such as `a.` or `CON`.
 - Looking up or reading a named pipe opens it, which connects to its server. This is unverified.
 - A `streams` read of a serial port such as `COM3` opens it several times, for the lookups and then the read. Opening
   one can reset a board such as an Arduino. This is unverified.
 
 **Links on Windows**, unverified there:
 
-- Native counts every reparse point as a symlink, junctions included.
+- Native counts a reparse point that stands for another entry as a symlink: a symlink, a junction, a WSL link. A
+  cloud placeholder or a deduplicated file reads as the file or folder it holds.
 - The JVM asks `Files.isSymbolicLink`, which likely answers false for a junction, so a walk under `NoLinks` or
   `AsLinks` may enter one.
 - `realPath()` uses `toRealPath()` on the JVM. On native it uses the final path name, without its `\\?\` prefix.

@@ -1,0 +1,46 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.map
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlinx.io.files.Path
+
+/** A path behind `\\?\` names exactly the file it spells, as Windows documents for that prefix. */
+class VerbatimPathsMingwTest {
+    private val dir = newTempDir()
+
+    @AfterTest
+    fun cleanUp() = dir.deleteTree()
+
+    @Test
+    fun `a verbatim path keeps a trailing dot and space`() {
+        assertEquals("\\\\?\\C:\\x\\a.", Path("\\\\?\\C:\\x\\a.").windowsName())
+        assertEquals("\\\\?\\C:\\x\\b ", Path("\\\\?\\C:\\x\\b ").windowsName())
+    }
+
+    @Test
+    fun `a verbatim path keeps a device name as a file name`() {
+        assertEquals("\\\\?\\C:\\x\\CON", Path("\\\\?\\C:\\x\\CON").windowsName())
+    }
+
+    @Test
+    fun `a name joined to a verbatim folder is one more name`() {
+        assertEquals("\\\\?\\C:\\x\\a.", (Path("\\\\?\\C:\\x") / "a.").windowsName())
+    }
+
+    @Test
+    fun `a file written behind the verbatim prefix keeps its trailing dot`() {
+        val file = Path(dir.windowsName()) / "a."
+        file.writeText("one").assertSuccess()
+
+        assertEquals(Ok(listOf("a.")), file.parent!!.list().map { paths -> paths.map { it.name } })
+        assertEquals(Ok("one"), file.readText())
+        assertFalse(Path(dir, "a").exists())
+        file.delete().assertSuccess()
+        assertEquals(Ok(emptyList()), dir.list())
+    }
+}

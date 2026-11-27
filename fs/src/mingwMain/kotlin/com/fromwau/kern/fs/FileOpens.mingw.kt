@@ -1,42 +1,52 @@
 package com.fromwau.kern.fs
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.value
 import kotlinx.io.Buffer
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
 import platform.windows.CREATE_NEW
-import platform.windows.CloseHandle
+import platform.windows.DWORDVar
 import platform.windows.FILE_APPEND_DATA
 import platform.windows.FILE_READ_ATTRIBUTES
 import platform.windows.FILE_TYPE_DISK
 import platform.windows.FILE_WRITE_ATTRIBUTES
+import platform.windows.GENERIC_READ
 import platform.windows.GENERIC_WRITE
 import platform.windows.GetFileType
-import platform.windows.GetLastError
 import platform.windows.HANDLE
 import platform.windows.OPEN_ALWAYS
-import platform.windows.SetEndOfFile
+import platform.windows.OPEN_EXISTING
 import kotlin.time.Instant
+import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
+import com.fromwau.kern.fs.win32.kern_fs_ReadFile as ReadFile
+import com.fromwau.kern.fs.win32.kern_fs_SetEndOfFile as SetEndOfFile
 
-// kotlinx-io's own opens, whose failures carry only a message, so on Windows native they are always IoCause.Other.
-// They have no way to refuse a link, so followLinks is not kept here. Unverified on Windows.
+// A link is followed whatever followLinks says, as by the sink. Unverified on Windows.
+@OptIn(ExperimentalForeignApi::class)
 internal actual fun openFileSource(
     path: Path,
     followLinks: Boolean,
     streams: Boolean,
 ): FileSource {
     refuseNotRegular(path, streams)
-    return PathSource(path, SystemFileSystem.source(path))
+    val access = GENERIC_READ.convert<UInt>() or FILE_READ_ATTRIBUTES.convert<UInt>()
+    val handle = openHandle(path, access, OPEN_EXISTING) ?: throw windowsFailure(lastWindowsError(), path)
+    return HandleSource(path, handle)
 }
 
 /**
  * Throws [NotRegularFileFailure] for anything at [path] but a regular file or, with [streams], a character device or
- * pipe. kotlinx-io's open takes anything, so the type is looked up first; one that cannot be looked up is left to the
- * open to answer.
+ * pipe. CreateFileW opens a device or pipe as readily as a file, so the type is looked up first; one that cannot be
+ * looked up is left to the open to answer.
  */
 private fun refuseNotRegular(
     path: Path,
@@ -51,14 +61,43 @@ private fun refuseNotRegular(
     throw NotRegularFileFailure(type)
 }
 
-// kotlinx-io hands out no handle to look up, so the info comes from the path.
-private class PathSource(
+@OptIn(ExperimentalForeignApi::class)
+private class HandleSource(
     private val path: Path,
-    source: RawSource,
-) : FileSource,
-    RawSource by source {
-    override fun info(): FileInfo = fileInfoAt(path)
+    private val handle: HANDLE,
+) : FileSource {
+    private val chunk = ByteArray(READ_CHUNK)
+    private var closed = false
+
+    override fun readAtMostTo(
+        sink: Buffer,
+        byteCount: Long,
+    ): Long {
+        require(byteCount >= 0L) { "byteCount: $byteCount" }
+        check(!closed) { "closed" }
+        if (byteCount == 0L) return 0L
+        val wanted = minOf(byteCount, chunk.size.toLong()).toInt()
+        val read = memScoped {
+            val count = alloc<DWORDVar>()
+            val done = chunk.usePinned { ReadFile(handle, it.addressOf(0), wanted.convert(), count.ptr, null) }
+            if (done == 0) throw windowsFailure(lastWindowsError(), path)
+            count.value.toInt()
+        }
+        if (read == 0) return -1L
+        sink.write(chunk, 0, read)
+        return read.toLong()
+    }
+
+    override fun info(): FileInfo = handleInfo(handle, path)
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        CloseHandle(handle)
+    }
 }
+
+private const val READ_CHUNK = 64 * 1024
 
 // Of the permissions, a Windows file carries only whether it is read-only, which would refuse the content, so they
 // are set once the sink is closed. A link is followed whatever followLinks says. Unverified on Windows.
@@ -73,11 +112,11 @@ internal actual fun openFileSink(
     // FILE_APPEND_DATA without FILE_WRITE_DATA puts every write at the end, as Appending does.
     val writing = if (append) FILE_APPEND_DATA.convert<UInt>() else GENERIC_WRITE.convert<UInt>()
     val access = writing or FILE_READ_ATTRIBUTES.convert<UInt>() or FILE_WRITE_ATTRIBUTES.convert<UInt>()
-    val handle = openHandle(path, access, OPEN_ALWAYS) ?: throw windowsFailure(GetLastError(), path)
+    val handle = openHandle(path, access, OPEN_ALWAYS) ?: throw windowsFailure(lastWindowsError(), path)
     val refusal = when {
         GetFileType(handle) != FILE_TYPE_DISK.convert<UInt>() ->
             NotRegularFileFailure(streamTypeOf(handle) ?: FileType.Other)
-        !append && SetEndOfFile(handle) == 0 -> windowsFailure(GetLastError(), path)
+        !append && SetEndOfFile(handle) == 0 -> windowsFailure(lastWindowsError(), path)
         else -> null
     }
     if (refusal != null) {
@@ -134,11 +173,11 @@ internal actual fun createHeldFile(
 ): HeldFile {
     // Held for its attributes alone and shared every way, so the opens, renames and removals by path all still work.
     val handle = openHandle(path, FILE_READ_ATTRIBUTES.convert(), CREATE_NEW)
-        ?: throw windowsFailure(GetLastError(), path)
+        ?: throw windowsFailure(lastWindowsError(), path)
     return PathFile(path, handle)
 }
 
-// kotlinx-io has no file open for both reading and writing, so each call but info opens the file again by its path.
+// Each call but info opens the file again by its path, so the held handle stays one for attributes alone.
 @OptIn(ExperimentalForeignApi::class)
 private class PathFile(
     private var path: Path,
@@ -147,7 +186,7 @@ private class PathFile(
     private var closed = false
 
     override fun moveTo(target: Path) {
-        SystemFileSystem.atomicMove(path, target)
+        fileCalls.move(path, target)
         path = target
     }
 
@@ -184,4 +223,4 @@ internal actual fun checkWritable(path: Path) {
 internal actual fun renameOver(
     from: Path,
     to: Path,
-) = SystemFileSystem.atomicMove(from, to)
+) = fileCalls.move(from, to)

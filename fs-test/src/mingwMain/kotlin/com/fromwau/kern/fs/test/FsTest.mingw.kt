@@ -9,6 +9,8 @@ import com.fromwau.kern.fs.alreadyExists
 import com.fromwau.kern.fs.ofErrno
 import com.fromwau.kern.fs.ofWindowsError
 import com.fromwau.kern.fs.pathError
+import com.fromwau.kern.fs.win32.kern_fs_CreateHardLinkW
+import com.fromwau.kern.fs.win32.kern_fs_lastError
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -21,15 +23,13 @@ import platform.posix.S_IREAD
 import platform.posix.S_IWRITE
 import platform.posix.chmod
 import platform.posix.errno
-import platform.windows.CreateHardLinkW
 import platform.windows.ERROR_ALREADY_EXISTS
-import platform.windows.GetLastError
 
 public actual fun Path.hardLinkTo(target: Path): EmptyResult<FileError> {
     (pathError() ?: target.pathError())?.let { return Err(it) }
     parentsMade()?.let { return Err(it) }
-    if (CreateHardLinkW(toString(), target.toString(), null) != 0) return Ok(Unit)
-    val code = GetLastError()
+    if (kern_fs_CreateHardLinkW(toString(), target.toString(), null) != 0) return Ok(Unit)
+    val code = kern_fs_lastError()
     if (code == ERROR_ALREADY_EXISTS.convert<UInt>()) return Err(alreadyExists())
     return Err(FileError.WriteFailed(this, IoCause.ofWindowsError(code), IOException("$this: windows error $code")))
 }

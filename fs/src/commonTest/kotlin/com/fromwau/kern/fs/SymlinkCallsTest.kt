@@ -20,6 +20,27 @@ class SymlinkCallsTest {
         dir.deleteTree()
     }
 
+    // Windows would store it as absolute, read from that drive's current folder; elsewhere it is one plain name.
+    @Test
+    fun `a drive relative target is InvalidName on Windows and stored as given elsewhere`() {
+        val target = Path("C:notes.txt")
+
+        val made = link.createSymlink(target)
+        val switched = (dir / "other").switchSymlinkTo(target)
+        val written = (dir / "out").writer().assertSuccess().switchSymlink("third", target)
+
+        if (windowsHost) {
+            val refused = Err(FileError.InvalidName(target, NameProblem.DriveRelative))
+            assertEquals(listOf(refused, refused, refused), listOf(made, switched, written))
+            assertEquals(listOf(dir / "out"), SystemFileSystem.list(dir).toList())
+        } else {
+            assertEquals(listOf(Ok(Unit), Ok(Unit), Ok(Unit)), listOf(made, switched, written))
+            assertEquals(Ok(target), link.readSymlink())
+            val _ = (dir / "other").delete()
+            val _ = (dir / "out" / "third").delete()
+        }
+    }
+
     @Test
     fun `a link made to a relative target reads back as written and leads to the file beside it`() {
         (dir / "a.txt").writeRaw("a")

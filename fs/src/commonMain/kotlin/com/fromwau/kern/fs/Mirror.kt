@@ -9,7 +9,6 @@ import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
 import kotlinx.io.files.Path
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Makes [dst] hold what this folder holds: every folder and file the walk of this folder yields is made or copied into
@@ -758,9 +757,6 @@ private fun Writer.isCurrentAt(
     val existing = info(name).getOrNull() ?: return false
     return isCurrent(source, existing)
 }
-
-/** How close to its source's modification time a copy may be made before a matching time stops proving it current. */
-private val COARSEST_TIME_STEP = 2.seconds
 
 /**
  * Whether a same-size edit of [source] could keep the time this copy has, as on a file system with coarse times. A copy

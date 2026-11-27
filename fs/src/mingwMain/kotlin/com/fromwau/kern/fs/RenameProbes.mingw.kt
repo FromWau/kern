@@ -1,33 +1,91 @@
 package com.fromwau.kern.fs
 
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.MemScope
+import kotlinx.cinterop.UIntVar
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.value
 import kotlinx.io.files.Path
 import platform.windows.BY_HANDLE_FILE_INFORMATION
-import platform.windows.CloseHandle
+import platform.windows.ERROR_INSUFFICIENT_BUFFER
+import platform.windows.EqualSid
 import platform.windows.FILE_FLAG_BACKUP_SEMANTICS
-import platform.windows.FlushFileBuffers
 import platform.windows.GENERIC_WRITE
-import platform.windows.GetFileInformationByHandle
-import platform.windows.GetLastError
+import platform.windows.GetCurrentProcess
+import platform.windows.GetSecurityDescriptorOwner
 import platform.windows.HANDLE
+import platform.windows.HANDLEVar
 import platform.windows.OPEN_EXISTING
+import platform.windows.OWNER_SECURITY_INFORMATION
+import platform.windows.OpenProcessToken
+import platform.windows.PSIDVar
+import platform.windows.READ_CONTROL
+import platform.windows.TOKEN_QUERY
+import platform.windows.TOKEN_USER
+import platform.windows.TokenUser
+import platform.windows.WINBOOLVar
+import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
+import com.fromwau.kern.fs.win32.kern_fs_FlushFileBuffers as FlushFileBuffers
+import com.fromwau.kern.fs.win32.kern_fs_GetFileInformationByHandle as GetFileInformationByHandle
+import com.fromwau.kern.fs.win32.kern_fs_GetKernelObjectSecurity as GetKernelObjectSecurity
+import com.fromwau.kern.fs.win32.kern_fs_GetTokenInformation as GetTokenInformation
 
-// Owner checks need the security APIs, which this does not call, so ownership is assumed: an Atomic write here can
-// hand another user's file to this one.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun fileIdentity(path: Path): FileIdentity? {
-    // No access rights: reading a file's attributes needs none, so a file this process may not read still answers.
-    val handle = openExisting(path, access = 0u) ?: return null
-    val links = memScoped {
-        val info = alloc<BY_HANDLE_FILE_INFORMATION>()
-        if (GetFileInformationByHandle(handle, info.ptr) != 0) info.nNumberOfLinks.toLong() else null
+    // Reading attributes and the owner needs no read access, so a file this process may not read still answers.
+    val handle = openExisting(path, access = READ_CONTROL.convert()) ?: return null
+    try {
+        val links = memScoped {
+            val info = alloc<BY_HANDLE_FILE_INFORMATION>()
+            if (GetFileInformationByHandle(handle, info.ptr) != 0) info.nNumberOfLinks.toLong() else null
+        } ?: return null
+        val mine = ownedByCurrentUser(handle) ?: return null
+        return FileIdentity(linkCount = links, ownedByCurrentUser = mine)
+    } finally {
+        CloseHandle(handle)
     }
-    CloseHandle(handle)
-    return links?.let { FileIdentity(linkCount = it, ownedByCurrentUser = true) }
+}
+
+/** Whether the owner of the file open at [handle] is this process's user, or null when either cannot be read. */
+@OptIn(ExperimentalForeignApi::class)
+private fun ownedByCurrentUser(handle: HANDLE): Boolean? = memScoped {
+    val token = alloc<HANDLEVar>()
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY.convert(), token.ptr) == 0) return@memScoped null
+    try {
+        val user = securityData { buffer, size, needed ->
+            GetTokenInformation(token.value, TokenUser, buffer, size, needed)
+        } ?: return@memScoped null
+        val descriptor = securityData { buffer, size, needed ->
+            GetKernelObjectSecurity(handle, OWNER_SECURITY_INFORMATION.convert(), buffer, size, needed)
+        } ?: return@memScoped null
+        val owner = alloc<PSIDVar>()
+        val defaulted = alloc<WINBOOLVar>()
+        if (GetSecurityDescriptorOwner(descriptor, owner.ptr, defaulted.ptr) == 0) return@memScoped null
+        val ownerSid = owner.value ?: return@memScoped null
+        EqualSid(ownerSid, user.reinterpret<TOKEN_USER>().pointed.User.Sid) != 0
+    } finally {
+        CloseHandle(token.value)
+    }
+}
+
+/**
+ * The bytes a Windows call that fills a caller's buffer gives, asked twice: once for the size it needs, then into a
+ * buffer of that size. Null when it fails for any other reason.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun MemScope.securityData(fill: (CPointer<ByteVar>?, UInt, CPointer<UIntVar>) -> Int): CPointer<ByteVar>? {
+    val needed = alloc<UIntVar>()
+    if (fill(null, 0u, needed.ptr) == 0 && lastWindowsError() != ERROR_INSUFFICIENT_BUFFER.convert<UInt>()) return null
+    val buffer = allocArray<ByteVar>(needed.value.toInt())
+    return buffer.takeIf { fill(it, needed.value, needed.ptr) != 0 }
 }
 
 internal actual fun isSameFile(
@@ -40,8 +98,8 @@ internal actual fun isSameFile(
 
 @OptIn(ExperimentalForeignApi::class)
 internal fun syncFile(path: Path): Exception? {
-    val handle = openExisting(path, access = GENERIC_WRITE.convert()) ?: return windowsFailure(GetLastError(), path)
-    val failure = if (FlushFileBuffers(handle) != 0) null else windowsFailure(GetLastError(), path)
+    val handle = openExisting(path, access = GENERIC_WRITE.convert()) ?: return windowsFailure(lastWindowsError(), path)
+    val failure = if (FlushFileBuffers(handle) != 0) null else windowsFailure(lastWindowsError(), path)
     CloseHandle(handle)
     return failure
 }
@@ -49,12 +107,13 @@ internal fun syncFile(path: Path): Exception? {
 // Windows has no call that syncs a directory's entries.
 internal actual fun syncDirectory(directory: Path): Exception? = null
 
-// Whether kotlinx-io's mingw rename replaces an existing file is unverified, so no write relies on it.
-internal actual val renameReplacesAtomically: Boolean = false
+// kern renames here with MoveFileExW and MOVEFILE_REPLACE_EXISTING, the call the JVM's ATOMIC_MOVE makes on Windows.
+// Windows documents that it replaces the file, not that it does so in one step.
+internal actual val renameReplacesAtomically: Boolean = true
 
 /**
  * Opens the file or folder at [path], following links, with [access]; null when it cannot be opened, with the reason
- * in `GetLastError`. Without backup semantics Windows opens no folder.
+ * in [lastWindowsError]. Without backup semantics Windows opens no folder.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal fun openExisting(

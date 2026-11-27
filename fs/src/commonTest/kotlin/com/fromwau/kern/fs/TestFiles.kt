@@ -11,7 +11,6 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
 import kotlinx.io.writeString
 
@@ -23,7 +22,7 @@ private val runDir: Path = scratchDir()
 internal fun newTempDir(): Path = (runDir / Uuid.random().toString()).also(::createDirectoriesRaw)
 
 /**
- * Makes [path] and the missing folders on the way with kotlinx-io directly, each one it makes [mode] whatever the
+ * Makes [path] and the missing folders on the way with fs's own lowest calls, each one it makes [mode] whatever the
  * umask, since `002` would leave them `775`, a folder others may write that kern refuses. A private writer's root
  * takes [OWNER_ONLY_FOLDER].
  */
@@ -32,23 +31,25 @@ internal fun createDirectoriesRaw(
     mode: Int = 0b111_101_101,
 ) {
     val missing = generateSequence(path) { it.parent }
-        .takeWhile { !SystemFileSystem.exists(it) }
+        .takeWhile { !followedExists(it) }
         .toList()
-    SystemFileSystem.createDirectories(path)
+        .asReversed()
+    missing.forEach { val _ = makeFolder(it, mode) }
     missing.forEach { it.chmod(mode).assertSuccess() }
 }
 
-/** Writes [content] with kotlinx-io directly, so a test's setup never depends on the code under test. */
+// The helpers below use fs's lowest calls rather than its public ones, so a test's setup never depends on the code
+// under test, and take any path the platform does, Windows' long and non-ASCII ones included.
+
+/** Writes [content] straight to the file, creating or emptying it. */
 @IgnorableReturnValue
 internal fun Path.writeRaw(content: String): Path = also { path ->
-    SystemFileSystem
-        .sink(path)
+    openFileSink(path, append = false)
         .buffered()
         .use { it.writeString(content) }
 }
 
-internal fun Path.readRaw(): String = SystemFileSystem
-    .source(this)
+internal fun Path.readRaw(): String = openFileSource(this)
     .buffered()
     .use { it.readString() }
 
@@ -57,16 +58,16 @@ internal fun Path.readRaw(): String = SystemFileSystem
  */
 internal fun Path.deleteTree() {
     if (isSymlink(this)) {
-        // kotlinx-io looks a path up before removing it, following links, so it cannot remove a dangling one.
+        // A lookup follows links, so a dangling one would read as nothing there and be left behind.
         deleteLink(this)?.let { throw it }
     } else {
-        if (SystemFileSystem.metadataOrNull(this)?.isDirectory == true) {
-            SystemFileSystem.list(this).forEach { it.deleteTree() }
+        if (followedMetadataOrNull(this)?.isDirectory == true) {
+            fileCalls.list(this).forEach { it.deleteTree() }
         }
-        SystemFileSystem.delete(this, mustExist = false)
+        fileCalls.delete(this, mustExist = false)
     }
-    if (parent == runDir && SystemFileSystem.list(runDir).isEmpty()) {
-        SystemFileSystem.delete(runDir, mustExist = false)
+    if (parent == runDir && fileCalls.list(runDir).isEmpty()) {
+        fileCalls.delete(runDir, mustExist = false)
     }
 }
 
@@ -117,10 +118,10 @@ internal fun Path.assertPermissions(bits: Int) {
 
 /**
  * The mode a shared writer gives a folder under this process's umask, `755` narrowed by it, read from a folder made
- * at [probe] with kotlinx-io directly. Windows keeps no modes, so there it is `755`.
+ * at [probe] with fs's lowest call, asking for `777`. Windows keeps no modes, so there it is `755`.
  */
 internal fun sharedFolderBits(probe: Path): Int {
-    SystemFileSystem.createDirectories(probe)
+    val _ = makeFolder(probe, 0b111_111_111)
     return (probe.permissions().assertSuccess()?.bits ?: 0b111_111_111) and 0b111_101_101
 }
 

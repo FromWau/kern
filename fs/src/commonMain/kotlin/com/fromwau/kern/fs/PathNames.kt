@@ -168,7 +168,8 @@ public fun Path.expandTilde(home: Path): Path {
  * This path written relative to [base], so `/a/b/c` relative to `/a` is `b/c`, and [base] itself gives `Path("")`. Only
  * names are compared, whole segment against whole segment, and the filesystem is never touched: a symlink is not
  * resolved, and `.` and `..` are compared as written. A rest holding `..`, such as `/a/../b` relative to `/a`, is not
- * under [base] by name, so it is null.
+ * under [base] by name, so it is null. On Windows `\` and `/` compare alike, but case does not, so pass both through
+ * [realPath] first to compare `C:/Users` with `c:/users`.
  *
  * @return the rest of this path below [base]; null when this path is not under [base], when the rest holds `..`,
  *   or when one of the two is absolute and the other is not.
@@ -233,14 +234,17 @@ internal fun Path.folderOrDot(): Path = parent ?: Path(".")
 /** This relative path as a [Writer] takes a name: its names joined by `/`. */
 internal fun Path.writerName(): String = names().joinToString("/")
 
-/** The names this path is made of, starting with its root when it has one; none for the empty path. */
+/**
+ * The names this path is made of, starting with its root when it has one; none for the empty path. On Windows a root
+ * spelled with `\` reads as one with `/`, as kotlinx-io reads either between names.
+ */
 internal fun Path.segments(): List<String> = generateSequence(this) { it.parent }
     // The root names itself only in full: `/`, or a drive such as `C:\`, has an empty name.
-    .map { if (it.parent == null) it.toString() else it.name }
+    .map { if (it.parent != null) it.name else if (windowsHost) it.toString().replace('\\', '/') else it.toString() }
     .filter { it.isNotEmpty() }
     .toList()
     .asReversed()
 
 // kotlinx-io reports `/` as mingw's SystemPathSeparator, so the separator cannot tell Windows apart. A drive
 // path is absolute only on a Windows host, JVM or mingw.
-private val windowsHost: Boolean = Path("C:\\x").isAbsolute
+internal val windowsHost: Boolean = Path("C:\\x").isAbsolute

@@ -28,7 +28,9 @@ object FileLocks {
 
 - `lockFile.withLock { work() }` runs the work holding an exclusive lock, so two runs never overlap, whether they are
   threads of one process or two processes, JVM and native alike.
-- The lock is advisory. It keeps out other `withLock`, `tryLock` and `awaitLock` calls and nothing else.
+- The lock keeps out other `withLock`, `tryLock` and `awaitLock` calls. On Linux and Apple it is advisory and
+  keeps out nothing else. On Windows it is mandatory: another process reading or writing the lock file is refused
+  while it is held.
 - Waiting is bounded. A holder that keeps the lock past `wait`, half a second by default, makes the call `LockBusy`.
 - A `wait` of zero or less tries once.
 - What the work throws is rethrown once the lock is released. That holds when it is cancelled too.
@@ -178,8 +180,8 @@ You do not need this part on a first read. Come back when a lock waits, fails or
 - It follows a link at the path, as taking the lock does.
 - A lookup that fails for another reason is that error, such as `Inaccessible`.
 - Once the lock is closed, it answers `Ok`.
-- The JVM on Windows has no file keys, so there it answers `Ok`. Windows native compares volume and index,
-  unverified.
+- The JVM on Windows has no file keys, so there it answers `Ok`. Windows native compares volume and file id,
+  the 128-bit one ReFS needs, unverified.
 - It looks only when you call it, so a holder with no other events to check on, such as a server waiting for
   requests, checks on a timer.
 

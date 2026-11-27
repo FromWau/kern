@@ -6,17 +6,46 @@ import kotlin.test.assertNull
 
 class ReparseDataTest {
     @Test
-    fun `a relative symlink reads back its print name as stored`() {
+    fun `a relative symlink reads back its target as stored`() {
         val data = reparseData(SYMLINK_TAG, substitute = "a.txt", print = "a.txt", flags = 1)
 
         assertEquals("a.txt", linkTargetOf(data, data.size))
     }
 
     @Test
-    fun `an absolute symlink reads back its print name rather than the NT form`() {
+    fun `an absolute symlink reads back its target without the NT prefix`() {
         val data = reparseData(SYMLINK_TAG, substitute = "\\??\\C:\\data\\a.txt", print = "C:\\data\\a.txt", flags = 0)
 
         assertEquals("C:\\data\\a.txt", linkTargetOf(data, data.size))
+    }
+
+    @Test
+    fun `a symlink reads its substitute name when the print name shows something else`() {
+        val data = reparseData(SYMLINK_TAG, substitute = "\\??\\C:\\data", print = "my data", flags = 0)
+
+        assertEquals("C:\\data", linkTargetOf(data, data.size))
+    }
+
+    @Test
+    fun `an absolute symlink to a share reads its substitute name as a UNC path`() {
+        val data = reparseData(SYMLINK_TAG, substitute = "\\??\\UNC\\server\\share\\a", print = "", flags = 0)
+
+        assertEquals("\\\\server\\share\\a", linkTargetOf(data, data.size))
+    }
+
+    @Test
+    fun `a junction to a volume reads its substitute name as a verbatim path`() {
+        val volume = "\\??\\Volume{0b1e5a2c-0000-0000-0000-100000000000}\\"
+        val data = reparseData(MOUNT_POINT_TAG, substitute = volume, print = "", flags = null)
+
+        assertEquals("\\\\?\\Volume{0b1e5a2c-0000-0000-0000-100000000000}\\", linkTargetOf(data, data.size))
+    }
+
+    @Test
+    fun `a relative symlink keeps its substitute name as stored`() {
+        val data = reparseData(SYMLINK_TAG, substitute = "..\\a.txt", print = "elsewhere", flags = 1)
+
+        assertEquals("..\\a.txt", linkTargetOf(data, data.size))
     }
 
     @Test
@@ -27,7 +56,7 @@ class ReparseDataTest {
     }
 
     @Test
-    fun `a junction reads back its print name from the shorter mount point layout`() {
+    fun `a junction reads back its target from the shorter mount point layout`() {
         val data = reparseData(MOUNT_POINT_TAG, substitute = "\\??\\C:\\data", print = "C:\\data", flags = null)
 
         assertEquals("C:\\data", linkTargetOf(data, data.size))
@@ -41,8 +70,8 @@ class ReparseDataTest {
     }
 
     @Test
-    fun `data shorter than the names it claims names no target`() {
-        val data = reparseData(SYMLINK_TAG, substitute = "a.txt", print = "a.txt", flags = 0)
+    fun `data shorter than the substitute name it claims names no target`() {
+        val data = reparseData(SYMLINK_TAG, substitute = "a.txt", print = "", flags = 0)
 
         assertNull(linkTargetOf(data, data.size - 2))
     }
