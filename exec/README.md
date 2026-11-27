@@ -5,7 +5,7 @@ Run a program from Kotlin, a native Linux binary as much as a JVM app: `git log`
 you how it ended, and stops it or lets go of it when you decide to. Nothing is stopped behind your back: not when you
 drop the child, not when this process exits.
 
-**Targets:** JVM (Java 22 and later, on x86_64 and aarch64 Linux), linuxX64, linuxArm64.
+**Targets:** JVM (Java 22 and later, on x86_64 and aarch64 Linux), linuxX64.
 
 ## Add to your build
 

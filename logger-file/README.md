@@ -22,8 +22,7 @@ Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(file)) }
 - `getOrElse` and `onError` come from [`kern:result`](../result/README.md#consuming-one), along with `onSuccess`
   and `isError()`.
 
-**Targets:** JVM, Android, linuxX64, mingwX64, macosArm64, iosArm64, iosSimulatorArm64. There is no JS or Wasm
-target, because `kern:fs`, which `FileSink` writes through, has none.
+**Targets:** JVM, Android, linuxX64.
 
 ## Add to your build
 

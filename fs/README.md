@@ -10,7 +10,7 @@ Three habits cover most code:
 - Use the plain `Path` calls for a path the user picked.
 - Read with `trusted = true` when a file must be yours alone.
 
-**Targets:** JVM, Android, linuxX64, mingwX64, macosArm64, iosArm64, iosSimulatorArm64.
+**Targets:** JVM, Android, linuxX64.
 
 ## Add to your build
 

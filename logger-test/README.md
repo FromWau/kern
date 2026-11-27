@@ -7,8 +7,7 @@ Logging is behaviour too, and a test should be able to check it. This module giv
 - `RecordingSink` wraps a sink of your own. You test it through a real `Logger` and see each write with what it
   returned.
 
-**Targets:** JVM, Android, linuxX64, mingwX64, macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs, the same as
-`kern:logger`.
+**Targets:** JVM, Android, linuxX64, the same as `kern:logger`.
 
 ## Add to your build
 

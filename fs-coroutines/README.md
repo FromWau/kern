@@ -19,7 +19,7 @@ import com.fromwau.kern.result.onError
 (dirs.state / ".sync.lock").awaitLock { syncNow() }.onError { warn(it) }
 ```
 
-**Targets:** JVM, Android, linuxX64, mingwX64, macosArm64, iosArm64, iosSimulatorArm64.
+**Targets:** JVM, Android, linuxX64.
 
 ## Add to your build
 

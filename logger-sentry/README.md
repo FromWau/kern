@@ -23,8 +23,8 @@ Log.tag("Checkout").e(failure, "order" to orderId) { "payment failed" }
 
 `onError` comes from [`kern:result`](../result/README.md#consuming-one).
 
-**Targets:** JVM, Android, linuxX64, mingwX64, macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs. Sentry only
-sends from Android, the JVM and Apple. See [where it sends](#where-it-sends).
+**Targets:** JVM, Android, linuxX64. Sentry only sends from Android and the JVM. See
+[where it sends](#where-it-sends).
 
 ## Add to your build
 

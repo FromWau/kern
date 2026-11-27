@@ -11,8 +11,7 @@ Exiting the process is outside this module. Environment variables are read with 
 this module reads them. `outIsTerminal` and `errIsTerminal` say whether each output stream is a terminal. They come
 from the same probe that decides its colour.
 
-**Targets:** JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64, macosArm64, iosArm64,
-iosSimulatorArm64, androidNativeArm64, androidNativeX64, androidNativeArm32, androidNativeX86.
+**Targets:** JVM, Android, linuxX64.
 
 ## Add to your build
 

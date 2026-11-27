@@ -3,7 +3,10 @@
 [`result`](../result/README.md) for coroutines and flows. Use it to catch exceptions in suspending code, to carry
 results through a flow, and to run fallible work in parallel.
 
-**Targets:** JVM, Android, linuxX64, mingwX64, macosArm64, iosArm64, iosSimulatorArm64.
+**Targets:** every target Kotlin offers: JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64,
+macosArm64, iosArm64, iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosSimulatorArm64,
+watchosDeviceArm64, androidNativeArm64, androidNativeX64, androidNativeArm32, androidNativeX86. It has no
+platform code, and its tests run on each compiler backend: the JVM, Kotlin/Native on linuxX64, and Node.js.
 
 ```kotlin
 import com.fromwau.kern.result.coroutines.*

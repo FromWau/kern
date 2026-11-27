@@ -4,7 +4,7 @@ Every platform keeps an app's config, data, state, cache and temp files in place
 places on every Kotlin Multiplatform target and hands them to you as `Path`s. Ask `BaseDirs.current()` for them once
 at startup and pass the `AppDirs` down. Reading, writing and locking files under them is [`fs`](../fs/README.md).
 
-**Targets:** JVM, Android, linuxX64, mingwX64, macosArm64, iosArm64, iosSimulatorArm64.
+**Targets:** JVM, Android, linuxX64.
 
 ## Add to your build
 

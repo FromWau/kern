@@ -14,8 +14,7 @@ val shown = locale(SystemVariables)
 val everything: Map<String, String> = SystemVariables.all()
 ```
 
-**Targets:** every target kern builds: JVM, Android, linuxX64, linuxArm64, mingwX64, the four androidNative
-targets, macOS, iOS, tvOS, watchOS, js, wasmJs and wasmWasi.
+**Targets:** JVM, Android, linuxX64.
 
 ## Add to your build
 

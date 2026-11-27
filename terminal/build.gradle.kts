@@ -73,7 +73,7 @@ kotlin {
             dependsOn(nativeMain.get())
         }
         linuxMain.get().dependsOn(posixMain)
-        androidNativeMain.get().dependsOn(posixMain)
-        appleMain.get().dependsOn(posixMain)
+        whenPresent("androidNativeMain") { dependsOn(posixMain) }
+        whenPresent("appleMain") { dependsOn(posixMain) }
     }
 }

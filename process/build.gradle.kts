@@ -81,6 +81,6 @@ kotlin {
             dependsOn(nativeMain.get())
         }
         linuxMain.get().dependsOn(posixMain)
-        androidNativeMain.get().dependsOn(posixMain)
+        whenPresent("androidNativeMain") { dependsOn(posixMain) }
     }
 }

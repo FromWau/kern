@@ -11,10 +11,12 @@ kotlin {
     compilerOptions {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
     }
-    js {
-        // The terminal's own tests, which use this module, are bundled as kern-terminal-test, the name this module's
-        // JS file would get.
-        outputModuleName = "kern-terminal-testing"
+    if (kernOptIn.web) {
+        js {
+            // The terminal's own tests, which use this module, are bundled as kern-terminal-test, the name this
+            // module's JS file would get.
+            outputModuleName = "kern-terminal-testing"
+        }
     }
 
     sourceSets {

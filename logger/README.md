@@ -10,7 +10,7 @@ failing network holds up only that one sink. Every failure is a typed error or a
 Log.tag("Scanner").i { "scan complete" }   // printed to the platform's log, no setup needed
 ```
 
-**Targets:** JVM, Android, linuxX64, mingwX64, macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs.
+**Targets:** JVM, Android, linuxX64.
 
 ## Add to your build
 

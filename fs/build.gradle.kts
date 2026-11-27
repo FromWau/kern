@@ -38,7 +38,7 @@ kotlin {
             dependsOn(nativeMain.get())
         }
         linuxMain.get().dependsOn(posixMain)
-        appleMain.get().dependsOn(posixMain)
+        whenPresent("appleMain") { dependsOn(posixMain) }
 
         commonMain.dependencies {
             // Which OS this is, the JVM's user and Node, answered once for every kern module.

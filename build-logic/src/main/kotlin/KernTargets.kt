@@ -1,9 +1,39 @@
+import org.gradle.api.NamedDomainObjectContainer
+import org.gradle.api.plugins.ExtensionAware
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSet
 
-/** JS and Wasm, for the browser and Node.js. */
+/**
+ * Every target, for a module with no platform code of its own: its common code behaves alike on every target of one
+ * compiler backend, and each backend's tests run here, the JVM's, linuxX64's for all of Kotlin/Native, and Node's for
+ * JS and Wasm.
+ */
+fun KotlinMultiplatformExtension.kernEveryTarget() {
+    linuxArm64()
+    mingwX64()
+    macosArm64()
+    iosArm64()
+    iosSimulatorArm64()
+    tvosArm64()
+    tvosSimulatorArm64()
+    watchosArm64()
+    watchosSimulatorArm64()
+    watchosDeviceArm64()
+    androidNativeArm64()
+    androidNativeX64()
+    androidNativeArm32()
+    androidNativeX86()
+    jsAndWasm()
+    wasiOnNode()
+}
+
+/** JS and Wasm, for the browser and Node.js, where opted in. */
 fun KotlinMultiplatformExtension.kernWebTargets() {
+    if (kernOptIn.web) jsAndWasm()
+}
+
+private fun KotlinMultiplatformExtension.jsAndWasm() {
     // Tests run on Node.js only: the browser targets share every line of web code with it, and a browser test
     // task needs a browser installed.
     js {
@@ -24,43 +54,84 @@ fun KotlinMultiplatformExtension.kernLoggerTargets() {
 
 /**
  * kern:terminal's targets on top of the kern-module convention's, which kern:terminal-test shares: every target a
- * command-line program may run on. tvOS and watchOS have none.
+ * command-line program may run on, Android's NDK ones where opted in.
  */
 fun KotlinMultiplatformExtension.kernTerminalTargets() {
-    linuxArm64()
-    androidNativeArm64()
-    androidNativeX64()
-    androidNativeArm32()
-    androidNativeX86()
-
+    kernLinuxArm64()
     kernWebTargets()
     kernWasiTarget()
+    kernAndroidNativeTargets()
 }
 
 /**
- * Every non-deprecated target on top of the kern-module convention's: kern:result, the base any kern module builds
- * on, and kern:result-test, which every module's tests use.
+ * Every target on top of the kern-module convention's: kern:result, the base any kern module builds on, and
+ * kern:result-test, which every module's tests use. Android's NDK, tvOS and watchOS where opted in.
  */
 fun KotlinMultiplatformExtension.kernAllTargets() {
-    linuxArm64()
+    kernLinuxArm64()
     kernWebTargets()
     kernWasiTarget()
+    kernAndroidNativeTargets()
+    if (kernOptIn.apple) {
+        tvosArm64()
+        tvosSimulatorArm64()
+        watchosArm64()
+        watchosSimulatorArm64()
+        watchosDeviceArm64()
+    }
+}
 
-    tvosArm64()
-    tvosSimulatorArm64()
-    watchosArm64()
-    watchosSimulatorArm64()
-    watchosDeviceArm64()
+/** linuxArm64 where opted in, its tests then run under qemu-user by the kern-module convention. */
+fun KotlinMultiplatformExtension.kernLinuxArm64() {
+    if (kernOptIn.linuxArm64) linuxArm64()
+}
 
+private fun KotlinMultiplatformExtension.kernAndroidNativeTargets() {
+    if (!kernOptIn.androidNative) return
     androidNativeArm64()
     androidNativeX64()
     androidNativeArm32()
     androidNativeX86()
+}
+
+/**
+ * The targets a module builds beyond those it always builds, each off unless a `gradle.properties` turns it on: kern
+ * builds and releases only targets whose tests run on its own machines, and keeps the code for the others.
+ */
+class KernOptIn(
+    /** `kern.appleTargets`: macOS, iOS, tvOS and watchOS. */
+    val apple: Boolean,
+    /** `kern.mingwTarget`: Windows native. */
+    val mingw: Boolean,
+    /** `kern.androidNativeTargets`: the four Android NDK targets. */
+    val androidNative: Boolean,
+    /** `kern.linuxArm64Target`: linuxArm64, whose tests qemu-user runs but cannot vouch for threads and signals. */
+    val linuxArm64: Boolean,
+    /** `kern.webTargets`: JS, Wasm and WASI, tested on Node.js. */
+    val web: Boolean,
+)
+
+/** The [KernOptIn] the kern-module convention read for this module. */
+val KotlinMultiplatformExtension.kernOptIn: KernOptIn
+    get() = (this as ExtensionAware).extensions.getByType(KernOptIn::class.java)
+
+/**
+ * Configures the source set [name] once a target creates it, so a module can wire a source set whose targets are off
+ * without creating it unused.
+ */
+fun NamedDomainObjectContainer<KotlinSourceSet>.whenPresent(
+    name: String,
+    configure: KotlinSourceSet.() -> Unit,
+) = matching { it.name == name }.configureEach(configure)
+
+/** WASI where opted in. */
+private fun KotlinMultiplatformExtension.kernWasiTarget() {
+    if (kernOptIn.web) wasiOnNode()
 }
 
 /** WASI on Node.js, whose test run silences every Node `ExperimentalWarning`, WASI's own among them. */
 @OptIn(ExperimentalWasmDsl::class)
-private fun KotlinMultiplatformExtension.kernWasiTarget() {
+private fun KotlinMultiplatformExtension.wasiOnNode() {
     wasmWasi {
         nodejs {
             testTask { nodeJsArgs += "--disable-warning=ExperimentalWarning" }

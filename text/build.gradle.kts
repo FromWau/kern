@@ -5,8 +5,8 @@ plugins {
 description = "kern's own text rules, shared by its modules so they cannot drift apart: not for direct use."
 
 kotlin {
-    // Every target of the modules that use it: env, the widest, builds for all of them.
-    kernAllTargets()
+    // It has no platform code, so it builds every target, which also covers every module that uses it.
+    kernEveryTarget()
 
     compilerOptions {
         optIn.add("com.fromwau.kern.text.InternalKernApi")

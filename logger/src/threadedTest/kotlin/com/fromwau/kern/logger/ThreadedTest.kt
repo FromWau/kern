@@ -579,7 +579,8 @@ class ThreadedTest {
 
             assertTrue(took < 1.seconds, "round $round: close took $took")
             assertEquals(installed.closeFailed(SinkError.TimedOut(1)), closed, "round $round")
-            assertEquals(1L, installed.health.value.dropped, "round $round")
+            // A write still running at the deadline is dropped once it fails, after close returns.
+            eventually { installed.health.value.dropped == 1L }
             assertEquals(0, installed.queued, "round $round")
             logger.removeOrFail(sink)
         }

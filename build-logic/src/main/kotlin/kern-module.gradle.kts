@@ -1,6 +1,10 @@
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeHostTest
 import org.jetbrains.kotlin.gradle.targets.js.EnvSpec
+import org.jetbrains.kotlin.konan.target.KonanTarget
 
 // The Android namespace and framework name are derived from the Gradle project name, like the coordinates
 // kern-publish sets, so a new module declares none of them. The one thing it must set is `description`.
@@ -30,12 +34,18 @@ val moduleName = project.name
 val namespaceName = moduleName.replace('-', '.')
 val frameworkName = moduleName.split('-').joinToString("") { part -> part.replaceFirstChar { it.uppercase() } }
 
-// A module whose C code needs a Mac to compile sets `kern.appleTargets=false` in its own gradle.properties.
-val appleTargets = findProperty("kern.appleTargets")?.toString()?.toBooleanStrict() ?: true
+fun optedIn(property: String): Boolean = findProperty(property)?.toString()?.toBooleanStrict() ?: false
 
-// A module with no Android or Windows implementation sets `kern.androidTarget=false` or `kern.mingwTarget=false`.
+val optIn = KernOptIn(
+    apple = optedIn("kern.appleTargets"),
+    mingw = optedIn("kern.mingwTarget"),
+    androidNative = optedIn("kern.androidNativeTargets"),
+    linuxArm64 = optedIn("kern.linuxArm64Target"),
+    web = optedIn("kern.webTargets"),
+)
+
+// A module with no Android implementation sets `kern.androidTarget=false`.
 val androidTarget = findProperty("kern.androidTarget")?.toString()?.toBooleanStrict() ?: true
-val mingwTarget = findProperty("kern.mingwTarget")?.toString()?.toBooleanStrict() ?: true
 
 // Applied by hand: with the plugin present and no android target configured, AGP fails the module's configuration.
 if (androidTarget) {
@@ -43,6 +53,7 @@ if (androidTarget) {
 }
 
 kotlin {
+    (this as ExtensionAware).extensions.add(KernOptIn::class.java, "kernOptIn", optIn)
     explicitApi()
 
     compilerOptions {
@@ -76,11 +87,11 @@ kotlin {
         attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, jvmTargetJdk)
     }
     linuxX64()
-    if (mingwTarget) {
+    if (optIn.mingw) {
         mingwX64()
     }
 
-    if (appleTargets) {
+    if (optIn.apple) {
         listOf(
             macosArm64(),
             iosArm64(),
@@ -109,6 +120,35 @@ val jvmTestOnTarget = tasks.register<Test>("jvmTestOnTarget") {
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(jvmTargetJdk) }
 }
 tasks.named("check") { dependsOn(jvmTestOnTarget) }
+
+// Kotlin/Native runs no linuxArm64 test on an x86-64 host. With qemu-user-binfmt installed the kernel runs ARM64
+// binaries through qemu, so this is an ordinary native test task, the glibc Kotlin/Native links against loaded from
+// its own sysroot. A child the tests start from an ARM64 binary inherits that and runs the same way.
+val konanHome = providers.environmentVariable("KONAN_DATA_DIR").orNull?.let(::File)
+    ?: File(System.getProperty("user.home"), ".konan")
+kotlin.targets.withType<KotlinNativeTarget>()
+    .matching { it.konanTarget == KonanTarget.LINUX_ARM64 }
+    .configureEach {
+        val binary = binaries.getTest(NativeBuildType.DEBUG)
+        val run = tasks.register<KotlinNativeHostTest>("linuxArm64Test") {
+            description = "Runs the linuxArm64 tests through qemu-user's binfmt registration."
+            group = LifecycleBasePlugin.VERIFICATION_GROUP
+            targetName = "linuxArm64"
+            executable(binary.linkTaskProvider.map { binary.outputFile })
+            onlyIf("the module has tests") { binary.outputFile.exists() }
+            val toolchain = File(konanHome, "dependencies")
+                .listFiles { file -> file.name.startsWith("aarch64-unknown-linux-gnu-gcc") }
+                ?.singleOrNull()
+            if (toolchain != null) {
+                environment("QEMU_LD_PREFIX", File(toolchain, "aarch64-unknown-linux-gnu/sysroot").path)
+            }
+            binaryResultsDirectory.set(layout.buildDirectory.dir("test-results/linuxArm64Test/binary"))
+            reports.junitXml.outputLocation.set(layout.buildDirectory.dir("test-results/linuxArm64Test"))
+            reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/linuxArm64Test"))
+        }
+        tasks.named("allTests") { dependsOn(run) }
+        tasks.named("check") { dependsOn(run) }
+    }
 
 // Tests reach native code through the FFM API, which the JDK warns about on every run unless it is enabled.
 tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }

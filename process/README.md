@@ -8,9 +8,7 @@ A signal handler is a hard place to run code. Almost nothing is safe to call in 
 signals differently. This module takes the request out of the signal handler. It gives it to your code on a thread of
 its own (on Node, on its event loop), the same way on every target that has signals.
 
-**Targets:** JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64, androidNativeArm64,
-androidNativeX64, androidNativeArm32, androidNativeX86. macOS and iOS are not built yet: their C part needs a Mac
-to compile.
+**Targets:** JVM, Android, linuxX64.
 
 ## Add to your build
 

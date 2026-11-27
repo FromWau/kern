@@ -6,7 +6,10 @@ Someone types `stauts` and you have a command called `status`. A good tool says 
 just "unknown command". `fuzzy` finds which of a set of names someone most likely meant, and tells you how far apart
 two words are.
 
-**Targets:** JVM, Android, linuxX64, mingwX64, macosArm64, iosArm64, iosSimulatorArm64.
+**Targets:** every target Kotlin offers: JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64,
+macosArm64, iosArm64, iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosSimulatorArm64,
+watchosDeviceArm64, androidNativeArm64, androidNativeX64, androidNativeArm32, androidNativeX86. It has no
+platform code, and its tests run on each compiler backend: the JVM, Kotlin/Native on linuxX64, and Node.js.
 
 ## Add to your build
 

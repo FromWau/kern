@@ -6,6 +6,8 @@ description = "kern's Result with coroutines: catching in suspending code, flows
     "run in parallel that stops at the first error."
 
 kotlin {
+    kernEveryTarget()
+
     sourceSets {
         commonMain.dependencies {
             // api: Result and Flow appear in this module's signatures.

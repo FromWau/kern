@@ -7,7 +7,10 @@ variables it reads as bytes, and `terminal` the lines of standard input.
 It is not meant for your code. Everything in it is marked `@InternalKernApi`, so using it warns, and it may change in
 any release. It is published only because the kern modules that use it are.
 
-**Targets:** the same as [`kern:env`](../env/README.md).
+**Targets:** every target Kotlin offers: JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64,
+macosArm64, iosArm64, iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosSimulatorArm64,
+watchosDeviceArm64, androidNativeArm64, androidNativeX64, androidNativeArm32, androidNativeX86. It has no
+platform code, and its tests run on each compiler backend: the JVM, Kotlin/Native on linuxX64, and Node.js.
 
 ## The rules
 

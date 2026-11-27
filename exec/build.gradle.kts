@@ -13,7 +13,7 @@ kotlin {
         freeCompilerArgs.add("-Xexpect-actual-classes")
     }
 
-    linuxArm64()
+    kernLinuxArm64()
 
     // Starting a child is C, from src/nativeInterop/cinterop/spawn.def: only async-signal-safe calls may run between
     // fork and exec, and Kotlin is not one.

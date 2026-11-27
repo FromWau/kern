@@ -23,14 +23,14 @@ kotlin {
             dependsOn(nativeMain.get())
         }
         linuxMain.get().dependsOn(posixMain)
-        appleMain.get().dependsOn(posixMain)
+        whenPresent("appleMain") { dependsOn(posixMain) }
 
         // Linux and Apple answer a symlink loop with ELOOP and a chmod of another user's file with EPERM.
         val posixTest = create("posixTest") {
             dependsOn(nativeTest.get())
         }
         linuxTest.get().dependsOn(posixTest)
-        appleTest.get().dependsOn(posixTest)
+        whenPresent("appleTest") { dependsOn(posixTest) }
 
         // Where mkfifo makes a FIFO: Linux, Apple, and the JVM through the mkfifo command. Windows has none.
         val fifoTest = create("fifoTest") {
@@ -38,7 +38,7 @@ kotlin {
         }
         jvmTest.get().dependsOn(fifoTest)
         linuxTest.get().dependsOn(fifoTest)
-        appleTest.get().dependsOn(fifoTest)
+        whenPresent("appleTest") { dependsOn(fifoTest) }
 
         commonMain.dependencies {
             // api: every helper takes a Path and fails with fs's FileError, which a test asserts on with result-test.

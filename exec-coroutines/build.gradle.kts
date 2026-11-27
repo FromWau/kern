@@ -5,7 +5,7 @@ plugins {
 description = "Coroutine helpers for kern:exec: a child's output as a Flow and its exit as a suspending call."
 
 kotlin {
-    linuxArm64()
+    kernLinuxArm64()
 
     sourceSets {
         commonMain.dependencies {

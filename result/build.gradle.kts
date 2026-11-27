@@ -15,7 +15,7 @@ kotlin {
     // under it. Re-applying it before the custom set below keeps both.
     applyDefaultHierarchyTemplate()
 
-    kernAllTargets()
+    kernEveryTarget()
     // A race test spins on one thread until another moves, which never happens on the single JS or Wasm thread.
     kernThreadedTest()
 
@@ -31,7 +31,8 @@ kotlin {
         val nonJvmMain = create("nonJvmMain") {
             dependsOn(commonMain.get())
         }
-        listOf(nativeMain, webMain, wasmWasiMain).forEach { sourceSet -> sourceSet.get().dependsOn(nonJvmMain) }
+        nativeMain.get().dependsOn(nonJvmMain)
+        listOf("webMain", "wasmWasiMain").forEach { whenPresent(it) { dependsOn(nonJvmMain) } }
 
         commonMain.dependencies {
             // compileOnly, never implementation: on JVM and Android a consumer that does not serialize a
@@ -43,8 +44,9 @@ kotlin {
         // a consumer on those targets resolves it whether or not they serialize:
         // https://youtrack.jetbrains.com/issue/KT-78948
         // Same split kotlinx-datetime publishes. Drop this once the issue closes.
-        listOf(nativeMain, webMain, wasmWasiMain).forEach { sourceSet ->
-            sourceSet.dependencies { api(libs.kotlinx.serialization.core) }
+        nativeMain.dependencies { api(libs.kotlinx.serialization.core) }
+        listOf("webMain", "wasmWasiMain").forEach { name ->
+            whenPresent(name) { dependencies { api(libs.kotlinx.serialization.core) } }
         }
 
         commonTest.dependencies {

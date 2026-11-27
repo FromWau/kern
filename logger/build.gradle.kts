@@ -38,14 +38,15 @@ kotlin {
             dependsOn(nativeMain.get())
         }
         linuxMain.get().dependsOn(posixMain)
-        appleMain.get().dependsOn(posixMain)
+        whenPresent("appleMain") { dependsOn(posixMain) }
 
         // Where a program owns a terminal: StdoutSink and StderrSink. Android and iOS route both streams nowhere a
         // user reads, so they are left out.
         val desktopMain = create("desktopMain") {
             dependsOn(stdioMain)
         }
-        listOf(jvmMain, linuxMain, mingwMain, macosMain).forEach { it.get().dependsOn(desktopMain) }
+        listOf(jvmMain, linuxMain).forEach { it.get().dependsOn(desktopMain) }
+        listOf("mingwMain", "macosMain").forEach { whenPresent(it) { dependsOn(desktopMain) } }
 
         commonMain.dependencies {
             // Unpaired surrogates replaced as every kern module replaces them.

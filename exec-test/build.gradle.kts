@@ -5,7 +5,7 @@ plugins {
 description = "Test doubles for kern:exec: a scripted Starter that runs no process."
 
 kotlin {
-    linuxArm64()
+    kernLinuxArm64()
 
     sourceSets {
         commonMain.dependencies {

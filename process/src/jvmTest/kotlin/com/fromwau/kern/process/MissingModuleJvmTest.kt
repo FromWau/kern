@@ -9,7 +9,7 @@ import kotlin.test.assertEquals
 object InstallWithoutSignals {
     @JvmStatic
     fun main(args: Array<String>) {
-        println(onShutdownRequest { it.exitCode })
+        println(onShutdownRequest { })
     }
 }
 

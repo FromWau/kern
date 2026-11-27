@@ -58,17 +58,20 @@ Every kern function that returns a value marks it as one to use. With Kotlin's r
 `Result` warns. `onSuccess`, `onError`, `bind`, `collect` and the `result-test` assertions are exempt. See
 [must-use results](result/README.md#must-use-results).
 
-**Targets:** JVM, Android, linuxX64, mingwX64, macosArm64, iosArm64, iosSimulatorArm64. Some modules add more:
+**Targets:** JVM, Android and linuxX64, in every module but these:
 
-- `logger`, `logger-sentry` and `logger-test` add js and wasmJs.
-- `terminal`, `terminal-test` and `terminal-coroutines` add linuxArm64, the four androidNative targets, js, wasmJs
-  and wasmWasi.
-- `result`, `result-test`, `env`, `env-test`, `text` and `host` add those and tvOS and watchOS too.
-- `process` and `process-test` have `terminal`'s targets without macOS and iOS. Those are not built yet.
-- `exec`, `exec-coroutines` and `exec-test` build for the JVM, linuxX64 and linuxArm64 only. Android, macOS and mingw
-  are planned.
+- `result`, `result-test`, `result-coroutines`, `text` and `fuzzy` have no platform code, so they build every target
+  Kotlin offers. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64 and linuxArm64,
+  and Node.js for JS, Wasm and WASI.
+- `exec`, `exec-coroutines` and `exec-test` build for the JVM and linuxX64 only.
 
-Each module's README lists its own.
+kern builds and releases only targets whose tests run reliably on its own machines.
+
+The other modules' platform code for the web (JS, Wasm, WASI), linuxArm64, Windows native, macOS, iOS, tvOS, watchOS
+and Android's NDK stays in the repository, unbuilt; what module docs say about those platforms describes that code.
+Building it again is one line in `gradle.properties`: `kern.webTargets=true` (tests on Node.js),
+`kern.linuxArm64Target=true` (tests under qemu-user), `kern.mingwTarget=true`, `kern.appleTargets=true` or
+`kern.androidNativeTargets=true`.
 
 ## Requirements
 
@@ -76,7 +79,7 @@ Each module's README lists its own.
 - The JVM and Android artifacts are Java 17 bytecode, so they need JDK 17 or newer; `exec`, `exec-coroutines` and
   `exec-test` need JDK 22 or newer on the JVM.
 - Android needs `minSdk` 26 and `compileSdk` 37.
-- The native and web targets have no such requirement.
+- linuxX64 has no such requirement.
 
 ## License
 

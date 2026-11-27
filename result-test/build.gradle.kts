@@ -7,7 +7,7 @@ description = "Test assertions for kern's Result: the value of a success or the 
 
 kotlin {
     // The same targets as result, so the tests of every module built on result can use these assertions.
-    kernAllTargets()
+    kernEveryTarget()
 
     sourceSets {
         commonMain.dependencies {
