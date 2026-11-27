@@ -199,6 +199,8 @@ The table gives the short meaning of each case. Details, below the table, has th
     `.<name>.lock`.
   - `LinksToItself`: the target `Writer.switchSymlink` was given names the link at the path itself.
   - `DriveRelative`: on Windows, a link target such as `C:notes.txt`, which Windows would store as absolute.
+  - `Unencodable`: a name the platform cannot spell for the file system, as the JVM under a C locale (`LANG=C`)
+    cannot spell `ö`. Every call answers it for such a path.
 - The `holderPid` of `LockBusy` is this process's own pid for a holder in this process. For another process:
   - Native Linux and Apple name it.
   - The JVM and Android answer null, since their `FileChannel` cannot say who holds a lock.
@@ -373,6 +375,7 @@ The other types the calls take or hand back:
   - `LeftoverName`, shaped like a copy a write leaves, such as `.notes.md.<id>.tmp`
   - `LinksToItself`, which only `InvalidName` from `Writer.switchSymlink` carries.
   - `DriveRelative`, which only `InvalidName` for a link target on Windows carries.
+  - `Unencodable`, a name the platform cannot spell, as on the JVM under a C locale.
 - `NameProblem.TooLongToStage`, a name past `MAX_STAGED_NAME_BYTES`, 212 bytes, and up to 255. Only
   `nameProblem(staged = true)` and `relativePathProblem(staged = true)` answer it. A stage or a link switch answers
   such a name as `NameTooLong`.

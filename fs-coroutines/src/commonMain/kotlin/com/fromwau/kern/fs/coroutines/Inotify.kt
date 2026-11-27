@@ -54,6 +54,9 @@ internal val FILE_WATCH_MASK: Int = maskOf(
     InotifyEvent.MASK_ADD,
 )
 
+/** What the kernel tells every watch, whatever events it asked for. */
+internal val ALWAYS_TOLD: Int = maskOf(InotifyEvent.IGNORED, InotifyEvent.Q_OVERFLOW, InotifyEvent.UNMOUNT)
+
 private val FOLDER_GONE =
     maskOf(InotifyEvent.DELETE_SELF, InotifyEvent.MOVE_SELF, InotifyEvent.IGNORED, InotifyEvent.UNMOUNT)
 

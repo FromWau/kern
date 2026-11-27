@@ -1,0 +1,195 @@
+package com.fromwau.kern.fs.coroutines
+
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.files.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+class SharedInotifyTest {
+    private val kernel = FakeInotifyCalls(existing = setOf("/w", "/w/x", "/w/y", "/w/z"))
+    private val inotify = SharedInotify(kernel)
+
+    private fun watch(folders: Map<String, Set<String>>): FolderWaker =
+        assertIs<FolderWaker>(inotify.subscribe(folders.mapKeys { Path(it.key) }))
+
+    @Test
+    fun `a watch two watchers share stays until the last of them closes`() = runBlocking {
+        val first = watch(mapOf("/w/x" to setOf("a")))
+        val second = watch(mapOf("/w/x" to setOf("a")))
+        val wd = kernel.wdOf("/w/x")
+
+        first.close()
+        kernel.deliver(InotifyRecord(wd, InotifyEvent.MODIFY.bit, "a"))
+
+        assertEquals(Wake.Changed, second.nextNews())
+        second.close()
+        assertEquals(emptySet(), kernel.watched())
+        assertEquals(emptySet(), kernel.openFds())
+    }
+
+    @Test
+    fun `an overflow reaches every watcher`() = runBlocking {
+        val first = watch(mapOf("/w/x" to setOf("a")))
+        val second = watch(mapOf("/w/y" to setOf("a")))
+
+        kernel.deliver(InotifyRecord(-1, InotifyEvent.Q_OVERFLOW.bit, null))
+
+        assertEquals(Wake.Overflow, first.nextNews())
+        assertEquals(Wake.Overflow, second.nextNews())
+        first.close()
+        second.close()
+    }
+
+    @Test
+    fun `an event on a shared watch that a watcher did not ask for is not its news`() = runBlocking {
+        val folder = watch(mapOf("/w/x" to setOf("a")))
+        // Watches /w/x as its file, with fewer events than a folder watch asks for.
+        val file = watch(mapOf("/w" to setOf("x")))
+
+        kernel.deliver(InotifyRecord(kernel.wdOf("/w/x"), InotifyEvent.DELETE_SELF.bit, null))
+
+        assertEquals(Wake.FolderGone, folder.nextNews())
+        assertEquals(Wake.Quiet, file.next())
+        folder.close()
+        file.close()
+    }
+
+    @Test
+    fun `events of a removed watch are no news to the watch given its number again`() = runBlocking {
+        val keeper = watch(mapOf("/w/z" to setOf("a")))
+        val removed = watch(mapOf("/w/x" to setOf("a")))
+        val wd = kernel.wdOf("/w/x")
+        kernel.queue(InotifyRecord(wd, InotifyEvent.MODIFY.bit, "a"))
+        removed.close()
+
+        val reused = watch(mapOf("/w/y" to setOf("a")))
+        assertEquals(wd, kernel.wdOf("/w/y"))
+        kernel.deliver()
+
+        assertEquals(Wake.Quiet, reused.next())
+        kernel.deliver(InotifyRecord(wd, InotifyEvent.CREATE.bit, "a"))
+        assertEquals(Wake.Changed, reused.nextNews())
+        keeper.close()
+        reused.close()
+    }
+
+    @Test
+    fun `a missing folder after one watched leaves only the other watchers' watches`() {
+        val keeper = watch(mapOf("/w/z" to setOf("a")))
+
+        val watch = inotify.subscribe(mapOf(Path("/w/x") to setOf("a"), Path("/w/missing") to setOf("a")))
+
+        assertEquals(FolderWatch.Missing, watch)
+        assertEquals(setOf("/w/z"), kernel.watched())
+        keeper.close()
+    }
+
+    @Test
+    fun `a folder past the watch limit is Refused and leaves no watch behind`() {
+        val kernel = FakeInotifyCalls(existing = setOf("/w/x", "/w/y"), watchLimit = 1)
+
+        val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"), Path("/w/y") to setOf("a")))
+
+        assertEquals(FolderWatch.Refused, watch)
+        assertEquals(emptySet(), kernel.watched())
+    }
+
+    @Test
+    fun `a file past the watch limit makes its watcher Refused`() = runBlocking {
+        val kernel = FakeInotifyCalls(existing = setOf("/w/x", "/w/x/a"), watchLimit = 1)
+        val watch = assertIs<FolderWaker>(SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"))))
+
+        assertEquals(Wake.Refused, watch.next())
+        watch.close()
+    }
+
+    private suspend fun FolderWaker.nextNews(): Wake = withTimeout(10.seconds) {
+        var wake = next()
+        while (wake == Wake.Quiet) wake = next()
+        wake
+    }
+}
+
+/**
+ * inotify as the kernel keeps it, in memory: one watch per path given the lowest number free, at most [watchLimit] of
+ * them as `max_user_watches` allows, an IN_IGNORED queued for each removed watch, and events readable only once
+ * delivered.
+ */
+private class FakeInotifyCalls(
+    private val existing: Set<String>,
+    private val watchLimit: Int = Int.MAX_VALUE,
+) : InotifyCalls {
+    private val lock = reentrantLock()
+    private var nextFd = 3
+    private val fds = mutableSetOf<Int>()
+    private val watches = mutableMapOf<String, Int>()
+    private val queued = mutableListOf<InotifyRecord>()
+    private val readable = mutableListOf<InotifyRecord>()
+    private val news = Channel<Unit>(Channel.CONFLATED)
+
+    fun wdOf(path: String): Int = lock.withLock { watches.getValue(path) }
+
+    fun watched(): Set<String> = lock.withLock { watches.keys.toSet() }
+
+    fun openFds(): Set<Int> = lock.withLock { fds.toSet() }
+
+    fun queue(record: InotifyRecord): Unit = lock.withLock { queued += record }
+
+    /** Makes what is queued, and then [record], readable. */
+    fun deliver(record: InotifyRecord? = null) {
+        lock.withLock {
+            readable += queued
+            queued.clear()
+            if (record != null) readable += record
+        }
+        val _ = news.trySend(Unit)
+    }
+
+    override fun open(): InotifyFds = lock.withLock { InotifyFds(nextFd++, nextFd++).also { fds += it.inotify } }
+
+    override fun addWatch(
+        fd: Int,
+        path: String,
+        mask: Int,
+    ): AddedWatch = lock.withLock {
+        if (path !in existing) return AddedWatch.Missing
+        if (path !in watches && watches.size >= watchLimit) return AddedWatch.LimitReached
+        val wd = watches[path] ?: generateSequence(1) { it + 1 }.first { it !in watches.values }
+        watches[path] = wd
+        AddedWatch.Added(wd)
+    }
+
+    override fun removeWatch(
+        fd: Int,
+        wd: Int,
+    ): Unit = lock.withLock {
+        watches.entries.removeAll { it.value == wd }
+        queued += InotifyRecord(wd, InotifyEvent.IGNORED.bit, null)
+    }
+
+    override fun await(
+        fds: InotifyFds,
+        millis: Int,
+    ): InotifyWait {
+        if (lock.withLock { readable.isEmpty() }) {
+            runBlocking { withTimeoutOrNull(millis.milliseconds) { news.receive() } }
+        }
+        return if (lock.withLock { readable.isEmpty() }) InotifyWait.Quiet else InotifyWait.Ready
+    }
+
+    override fun read(fd: Int): List<InotifyRecord> = lock.withLock { readable.toList().also { readable.clear() } }
+
+    override fun wake(fds: InotifyFds) {
+        val _ = news.trySend(Unit)
+    }
+
+    override fun close(fds: InotifyFds): Unit = lock.withLock { this.fds -= fds.inotify }
+}

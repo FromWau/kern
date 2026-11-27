@@ -178,6 +178,22 @@ class FolderWakerLinuxTest {
         }
     }
 
+    @Test
+    fun `a write wakes the second watch on a folder after the first closes`() = runBlocking {
+        val dir = scratchDir()
+        try {
+            val first = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("app.toml"))))
+            val second = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("app.toml"))))
+            second.use {
+                first.close()
+                (dir / "app.toml").writeText("a = 1").assertSuccess()
+                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+            }
+        } finally {
+            dir.deleteRecursively().assertSuccess()
+        }
+    }
+
     private suspend fun FolderWaker.nextNews(): Wake {
         while (true) {
             val wake = next()

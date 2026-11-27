@@ -359,8 +359,9 @@ Symlinks:
 
 - A symlink is watched in the folder of every link in its chain. It is also watched in the folder of the file the
   chain ends at. This goes up to the 40 links Linux follows, so an edit of a target in another folder is an answer.
-- Each folder is watched once, however the chain spells it. All of them go through one system watch per collector,
-  such as one inotify instance.
+- Each folder is watched once, however the chain spells it.
+- On Linux, every watch in the process shares one inotify instance, so watching thousands of folders holds one of the
+  user's instances (often 128 at most) rather than one each. Elsewhere each collector has a system watch of its own.
 - The chain is found again after each answer, so any link in it pointed elsewhere moves the watch. A folder it no
   longer passes through is no longer watched.
 - When the system refuses any of the folders, it looks every `fallback` instead.

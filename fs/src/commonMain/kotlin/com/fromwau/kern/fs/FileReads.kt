@@ -331,7 +331,8 @@ internal fun Path.refusedPath(): Err<FileError.LookupError>? = pathError()?.let(
 
 /**
  * [FileError.InvalidName] for a path holding a NUL, which a native call reads as the end of the path and so would
- * reach another file, or half of a surrogate pair, which the JVM and native write as different names, or
+ * reach another file, half of a surrogate pair, which the JVM and native write as different names, or a letter this
+ * platform cannot spell for the file system, or
  * [FileError.NameTooLong] for one with a name longer than [LONGEST_NAME_BYTES]; null otherwise. A symlink's target,
  * which may be empty, is checked by this alone.
  */
@@ -339,11 +340,15 @@ internal fun Path.refusedName(): Err<FileError.LookupError>? {
     val text = toString()
     if (NUL in text) return Err(FileError.InvalidName(this, NameProblem.Nul))
     if (text.hasUnpairedSurrogate()) return Err(FileError.InvalidName(this, NameProblem.UnpairedSurrogate))
+    if (text.isUnencodablePath()) return Err(FileError.InvalidName(this, NameProblem.Unencodable))
     val longest = generateSequence(this) { it.parent }.maxOf { it.name.utf8Size() }
     return if (longest <= LONGEST_NAME_BYTES) null else Err(FileError.NameTooLong(this, LongName.Path, longest))
 }
 
 internal const val NUL = '\u0000'
+
+/** Whether this platform cannot spell [this] path for the file system, as the JVM cannot spell `ö` under `LANG=C`. */
+internal expect fun String.isUnencodablePath(): Boolean
 
 /** The longest file or folder name, in UTF-8 bytes, kern accepts; a longer one is [FileError.NameTooLong]. */
 public const val LONGEST_NAME_BYTES: Int = 255

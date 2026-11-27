@@ -1,11 +1,12 @@
 package com.fromwau.kern.fs.coroutines
 
-import com.fromwau.kern.fs.div
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ULongVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
+import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.plus
 import kotlinx.cinterop.pointed
@@ -13,10 +14,13 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.toKString
-import kotlinx.coroutines.withContext
+import kotlinx.cinterop.value
 import kotlinx.io.files.Path
+import platform.linux.EFD_CLOEXEC
+import platform.linux.EFD_NONBLOCK
 import platform.linux.IN_CLOEXEC
 import platform.linux.IN_NONBLOCK
+import platform.linux.eventfd
 import platform.linux.inotify_add_watch
 import platform.linux.inotify_event
 import platform.linux.inotify_init1
@@ -27,104 +31,97 @@ import platform.posix.ENOENT
 import platform.posix.ENOSPC
 import platform.posix.ENOTDIR
 import platform.posix.POLLIN
-import platform.posix.close
 import platform.posix.errno
 import platform.posix.poll
 import platform.posix.pollfd
 import platform.posix.read
+import platform.posix.write
 
 // Room for many events at once; one event is at most its header and a name of NAME_MAX + 1 bytes.
 private const val BUFFER_BYTES = 64 * 1024
 
-/**
- * One inotify instance with a watch on each of [folders] and on each file of its names in it; [FolderWatch.Refused]
- * when inotify refuses a folder, as when the watch limit is reached.
- */
+private val inotify = SharedInotify(NativeInotifyCalls)
+
+/** A watch on each of [folders] and on each file of its names in it, in the process's one inotify instance. */
+internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch = inotify.subscribe(folders)
+
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch {
-    val fd = inotify_init1(IN_NONBLOCK or IN_CLOEXEC)
-    if (fd < 0) return FolderWatch.Refused
-    val namesByWatch = mutableMapOf<Int, Set<String>>()
-    for ((folder, names) in folders) {
-        val watch = inotify_add_watch(fd, folder.toString(), FOLDER_WATCH_MASK.convert())
-        if (watch < 0) {
-            // A file where a folder on the way belongs is a folder still to be made.
-            val missing = errno == ENOENT || errno == ENOTDIR
-            close(fd)
-            return if (missing) FolderWatch.Missing else FolderWatch.Refused
+private object NativeInotifyCalls : InotifyCalls {
+    override fun open(): InotifyFds? {
+        val inotify = inotify_init1(IN_NONBLOCK or IN_CLOEXEC)
+        if (inotify < 0) return null
+        val wake = eventfd(0.convert(), EFD_NONBLOCK or EFD_CLOEXEC)
+        if (wake < 0) {
+            val _ = platform.posix.close(inotify)
+            return null
         }
-        // One folder reached by two paths is one watch.
-        namesByWatch[watch] = namesByWatch[watch].orEmpty() + names
+        return InotifyFds(inotify, wake)
     }
-    val files = folders.flatMap { (folder, names) -> names.map { folder / it } }
-    return InotifyWaker(fd, namesByWatch, files).apply { watchFiles() }
-}
 
-@OptIn(ExperimentalForeignApi::class)
-private class InotifyWaker(
-    private val fd: Int,
-    private val namesByWatch: Map<Int, Set<String>>,
-    private val files: List<Path>,
-) : FolderWaker {
-    private val fileWatches = mutableMapOf<Path, Int>()
-
-    // A file there but not watched because the watch limit is reached would lose writes through its other names.
-    private var refused = false
-
-    /** Watches whatever file is at each of [files] now, following a link, and drops a watch on one replaced since. */
-    fun watchFiles() {
-        for (file in files) {
-            val watch = inotify_add_watch(fd, file.toString(), FILE_WATCH_MASK.convert())
-            if (watch < 0 && errno == ENOSPC) refused = true
-            val old = if (watch >= 0) fileWatches.put(file, watch) else fileWatches.remove(file)
-            if (old != null && old != watch && old !in fileWatches.values && old !in namesByWatch) {
-                val _ = inotify_rm_watch(fd, old)
-            }
+    override fun addWatch(
+        fd: Int,
+        path: String,
+        mask: Int,
+    ): AddedWatch {
+        val wd = inotify_add_watch(fd, path, mask.convert())
+        return when {
+            wd >= 0 -> AddedWatch.Added(wd)
+            errno == ENOENT || errno == ENOTDIR -> AddedWatch.Missing
+            errno == ENOSPC -> AddedWatch.LimitReached
+            else -> AddedWatch.Refused
         }
     }
 
-    override suspend fun next(): Wake {
-        if (refused) return Wake.Refused
-        val ready = withContext(WatchWaits) { waitForEvents() }
-        if (ready < 0) return Wake.Refused
-        if (ready == 0) return Wake.Quiet
-        return readEvents() ?: Wake.Quiet
+    override fun removeWatch(
+        fd: Int,
+        wd: Int,
+    ) {
+        val _ = inotify_rm_watch(fd, wd)
     }
 
-    /** poll()'s answer for one slice: above zero when events are ready, below zero when it failed. */
-    private fun waitForEvents(): Int = memScoped {
-        val request = alloc<pollfd>()
-        request.fd = fd
-        request.events = POLLIN.convert()
-        val ready = poll(request.ptr, 1u, WAIT_SLICE_MILLIS)
-        if (ready < 0 && errno == EINTR) 0 else ready
+    override fun await(
+        fds: InotifyFds,
+        millis: Int,
+    ): InotifyWait = memScoped {
+        val requests = allocArray<pollfd>(2)
+        requests[0].fd = fds.inotify
+        requests[0].events = POLLIN.convert()
+        requests[1].fd = fds.wake
+        requests[1].events = POLLIN.convert()
+        val ready = poll(requests, 2u, millis)
+        when {
+            ready > 0 && requests[1].revents.toInt() == 0 -> InotifyWait.Ready
+            ready >= 0 || errno == EINTR -> InotifyWait.Quiet
+            else -> InotifyWait.Failed
+        }
     }
 
-    /** What the events ready to read say, or null when none of them is about a watched file or folder. */
-    private fun readEvents(): Wake? = memScoped {
+    override fun read(fd: Int): List<InotifyRecord>? = memScoped {
         val buffer = allocArray<ByteVar>(BUFFER_BYTES)
         val length = read(fd, buffer, BUFFER_BYTES.convert())
-        if (length < 0) return if (errno == EAGAIN || errno == EINTR) null else Wake.Refused
-        val wakes = mutableSetOf<Wake>()
-        var named = false
+        if (length < 0) return if (errno == EAGAIN || errno == EINTR) emptyList() else null
+        val records = mutableListOf<InotifyRecord>()
+        val header = sizeOf<inotify_event>()
         var offset = 0L
         while (offset < length) {
             val event = (buffer + offset)!!.reinterpret<inotify_event>().pointed
-            val mask = event.mask.toInt()
-            val header = sizeOf<inotify_event>()
-            val onFolderWatch = event.wd in namesByWatch
-            val wake = wakeFor(mask, onFolderWatch, hasName = event.len != 0u) {
-                (buffer + offset + header)!!.toKString() in namesByWatch[event.wd].orEmpty()
-            }
-            if (wake != null) wakes += wake
-            if (wake == Wake.Changed && onFolderWatch) named = true
+            val name = if (event.len == 0u) null else (buffer + offset + header)!!.toKString()
+            records += InotifyRecord(event.wd, event.mask.toInt(), name)
             offset += header + event.len.toLong()
         }
-        if (named) watchFiles()
-        strongest(wakes)
+        records
     }
 
-    override fun close() {
-        platform.posix.close(fd)
+    override fun wake(fds: InotifyFds) {
+        memScoped {
+            val one = alloc<ULongVar>()
+            one.value = 1u
+            val _ = write(fds.wake, one.ptr, 8u)
+        }
+    }
+
+    override fun close(fds: InotifyFds) {
+        val _ = platform.posix.close(fds.inotify)
+        val _ = platform.posix.close(fds.wake)
     }
 }

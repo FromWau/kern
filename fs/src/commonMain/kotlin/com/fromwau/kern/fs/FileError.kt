@@ -493,6 +493,12 @@ public enum class NameProblem {
     LinksToItself,
 
     /**
+     * A name this platform cannot spell for the file system, as the JVM cannot spell a letter outside ASCII under a C
+     * locale (`LANG=C`): no file can be reached by it. Native targets always spell names in UTF-8.
+     */
+    Unencodable,
+
+    /**
      * A symlink target such as `C:notes.txt`, relative to a drive's current folder, which Windows stores as the
      * absolute path that folder gives when the link is made rather than as given. Refused on Windows only; elsewhere
      * it is one plain name.

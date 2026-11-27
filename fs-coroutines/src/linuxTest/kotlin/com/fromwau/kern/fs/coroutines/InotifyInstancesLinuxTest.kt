@@ -72,6 +72,25 @@ class InotifyInstancesLinuxTest {
     }
 
     @Test
+    fun `200 watchers in 200 folders share one inotify instance that closes with the last of them`() = runBlocking {
+        repeat(200) { (dir / "f$it" / "a.txt").writeText("a").assertSuccess() }
+        val before = inotifyWatches().keys
+        val started = List(200) { CompletableDeferred<Unit>() }
+
+        val collectors = List(200) { index ->
+            launch(Dispatchers.Default) {
+                FileWatcher(dir / "f$index" / "a.txt").collect { started[index].complete(Unit) }
+            }
+        }
+        withTimeout(30.seconds) { started.forEach { it.await() } }
+        val opened = inotifyWatches() - before
+        collectors.forEach { it.cancelAndJoin() }
+
+        assertEquals(listOf(400), opened.values.toList(), "one instance watching each folder and each file")
+        assertEquals(before, inotifyWatches().keys, "the instance closes with the last watcher")
+    }
+
+    @Test
     fun `a missing folder among several leaves no inotify instance open`() {
         val before = inotifyWatches().keys
 

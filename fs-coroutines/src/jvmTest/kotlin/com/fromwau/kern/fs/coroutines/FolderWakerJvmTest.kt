@@ -100,6 +100,23 @@ class FolderWakerJvmTest {
         }
     }
 
+    // inotify hands each name over as the file system's bytes, which the FFM reader decodes as UTF-8.
+    @Test
+    fun `a write to a watched file with a non-ASCII name in a non-ASCII folder wakes the watch as a change`() =
+        runBlocking {
+            val dir = scratchDir() / "Jürgen"
+            dir.createDirectories().assertSuccess()
+            try {
+                val waker = openFolderWaker(mapOf(dir to setOf("größe.toml"))) as? FolderWaker ?: return@runBlocking
+                waker.use {
+                    (dir / "größe.toml").writeText("a = 1").assertSuccess()
+                    assertEquals(Wake.Changed, withTimeout(10.seconds) { it.next() })
+                }
+            } finally {
+                dir.parent?.deleteRecursively()?.assertSuccess()
+            }
+        }
+
     @Test
     fun `a write to another file in the folder does not wake the watch as a change`() = runBlocking {
         val dir = scratchDir()

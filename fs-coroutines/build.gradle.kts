@@ -69,6 +69,8 @@ kotlin {
             // Which OS this is, the JVM's user and Node, answered once for every kern module.
             implementation(project(":host"))
             api(project(":fs"))
+            // The lock the one shared inotify instance's watches and reader take.
+            implementation(libs.kotlinx.atomicfu)
             // api: changes() returns a Flow.
             api(libs.kotlinx.coroutines.core)
         }

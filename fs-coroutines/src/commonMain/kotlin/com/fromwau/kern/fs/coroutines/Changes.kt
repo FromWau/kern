@@ -8,6 +8,7 @@ import com.fromwau.kern.fs.Permissions
 import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.linkChain
+import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
@@ -48,8 +49,9 @@ import kotlin.time.Duration
  * misses changes, as on a network file system, use [Watch.Poll].
  *
  * A symlink is watched in the folder of every link in its chain and in the folder of the file the chain ends at, up
- * to the 40 links Linux follows, each folder once however the chain spells it. All of them share one system watch per
- * collector, such as one inotify instance. The chain is found again after each answer, so any link in it pointed
+ * to the 40 links Linux follows, each folder once however the chain spells it. On Linux every watch in the process
+ * shares one inotify instance, so thousands of watched folders hold one of the user's few instances; elsewhere each
+ * collector has a system watch of its own. The chain is found again after each answer, so any link in it pointed
  * elsewhere moves the watch, and a folder the chain no longer passes through is no longer watched.
  *
  * A link to a folder on the way, such as `current -> releases/v1`, is followed too. The watched folders are checked
@@ -59,7 +61,8 @@ import kotlin.time.Duration
  *
  * A file on procfs or sysfs keeps its size and times while its text moves, so neither watch could ever tell it changed:
  * there the only answer is [FileError.Unwatchable], and the flow ends. Read such a file with [textChanges] and
- * [TextWatch.Read].
+ * [TextWatch.Read]. A path no call can take, such as an empty one, one holding a NUL or a name the platform cannot
+ * spell, is answered with the error every call gives it, and the flow ends.
  *
  * @param watch how a change is noticed: the system's watch, or a lookup on a timer.
  * @return a cold flow: each collector watches on its own, and what it watches with is released once it stops.
@@ -67,6 +70,7 @@ import kotlin.time.Duration
 public fun Path.changes(watch: Watch): Flow<Result<FileInfo, FileError>> = everyChange(watch).distinctUntilChanged()
 
 /** An answer each time this path may have changed: what [changes] answers, and the same info again for each write. */
+@OptIn(InternalKernApi::class)
 internal fun Path.everyChange(watch: Watch): Flow<Result<FileInfo, FileError>> {
     val watched = when (watch) {
         is Watch.System -> changes(watch.fallback, ::openFolderWaker)
@@ -74,6 +78,11 @@ internal fun Path.everyChange(watch: Watch): Flow<Result<FileInfo, FileError>> {
         is Watch.Poll -> changes(watch.every, openWaker = { FolderWatch.Refused })
     }
     return flow {
+        // A path no call can take never changes into one that can, so its error is the one answer.
+        pathError()?.let { error ->
+            emit(Err(error))
+            return@flow
+        }
         val pseudo = pseudoFileSystemOf(this@everyChange)
         if (pseudo == null) emitAll(watched) else emit(Err(FileError.Unwatchable(this@everyChange, pseudo)))
     }
@@ -190,10 +199,15 @@ private fun Path.above(): Path? = parent ?: Path(".").takeIf { !isAbsolute && it
  * through, its own folder first; a chain that goes round, null, is watched in its own folder alone. Each folder is
  * keyed by its [canonicalPath], so two spellings of one folder are one watch.
  */
-private fun Path.watchedFolders(chain: List<Path>?): Map<Path, Set<String>> {
+internal fun Path.watchedFolders(chain: List<Path>?): Map<Path, Set<String>> {
     val namesByFolder = LinkedHashMap<Path, MutableSet<String>>()
     for (stop in chain ?: listOf(this)) {
-        val folder = stop.parent ?: Path(".")
+        val folder = stop.above()
+        if (folder == null) {
+            // A root has no folder above it: it is watched as a folder of its own, whose own changes wake a lookup.
+            val _ = namesByFolder.getOrPut(stop) { linkedSetOf() }
+            continue
+        }
         namesByFolder.getOrPut(folder.canonicalPath().getOrNull() ?: folder) { linkedSetOf() } += stop.name
     }
     return namesByFolder

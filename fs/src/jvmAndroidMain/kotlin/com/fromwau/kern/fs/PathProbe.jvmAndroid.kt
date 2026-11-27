@@ -2,6 +2,8 @@ package com.fromwau.kern.fs
 
 import kotlinx.io.files.FileMetadata
 import kotlinx.io.files.Path
+import java.io.File
+import java.nio.charset.Charset
 import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -52,3 +54,17 @@ private fun FileSystemException.runsThroughFile(): Boolean {
 }
 
 internal actual val kotlinxFollowsLinks: Boolean = true
+
+// Only the encoder decides: Windows' Paths.get also refuses `?` or `*`, names it spells but will not take.
+internal actual fun String.isUnencodablePath(): Boolean = fileNameEncoding?.newEncoder()?.canEncode(this) == false
+
+// The locale's encoding on Unix, ASCII under LANG=C; none on Windows, whose UTF-16 spells all. Android names in UTF-8.
+private val fileNameEncoding: Charset? by lazy {
+    if (File.separatorChar == '\\') return@lazy null
+    val name = System.getProperty("sun.jnu.encoding") ?: return@lazy Charsets.UTF_8
+    try {
+        Charset.forName(name)
+    } catch (_: IllegalArgumentException) {
+        Charsets.UTF_8
+    }
+}

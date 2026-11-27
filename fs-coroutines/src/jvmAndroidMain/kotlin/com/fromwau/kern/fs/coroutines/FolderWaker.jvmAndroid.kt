@@ -29,7 +29,7 @@ private val SLICE = 250.milliseconds
  * when a folder cannot be registered.
  */
 internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch {
-    inotify?.open(folders)?.let { return it }
+    inotify?.let { return it.subscribe(folders) }
     if (hostOs == HostOs.MacOs) return FolderWatch.Refused
     val service = try {
         FileSystems.getDefault().newWatchService()
@@ -56,19 +56,17 @@ internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatc
     }
 }
 
-/** Opens an inotify watch through FFM; null when the JDK refuses the native call, so the `WatchService` is used. */
-internal fun interface InotifyOpener {
-    fun open(folders: Map<Path, Set<String>>): FolderWatch?
-}
-
-// FfmInotifyOpener is compiled for Java 22 into the jar's META-INF/versions/22. Android's java.specification.version
-// is 0.9, so it never looks.
-private val inotify: InotifyOpener? by lazy {
+// FfmInotifyCalls is compiled for Java 22 into the jar's META-INF/versions/22. Android's java.specification.version
+// is 0.9, so it never looks. A JDK that denies native access refuses it while it is made, as a LinkageError or wrapped.
+private val inotify: SharedInotify? by lazy {
     val feature = System.getProperty("java.specification.version")?.toIntOrNull() ?: 0
     if (currentLinuxFfmProblem != null || feature < 22) return@lazy null
     try {
-        Class.forName("com.fromwau.kern.fs.coroutines.FfmInotifyOpener").getDeclaredConstructor().newInstance()
-            as InotifyOpener
+        val calls = Class
+            .forName("com.fromwau.kern.fs.coroutines.FfmInotifyCalls")
+            .getDeclaredConstructor()
+            .newInstance()
+        SharedInotify(calls as InotifyCalls)
     } catch (_: ReflectiveOperationException) {
         null
     } catch (_: LinkageError) {
