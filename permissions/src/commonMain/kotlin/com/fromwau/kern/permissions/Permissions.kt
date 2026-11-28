@@ -76,7 +76,10 @@ public enum class Granted {
 public enum class NotGranted : ResultError {
     /**
      * The user said no, and asking again shows the dialog again. It is also the answer when the dialog closed without
-     * any answer, as when the system interrupted it.
+     * any answer: the user pressed Back, or the system interrupted it.
+     *
+     * On Android, a no the first time your app asks for a permission always answers this, as Android shows that
+     * dialog again.
      */
     Denied,
 
@@ -84,10 +87,9 @@ public enum class NotGranted : ResultError {
      * The user said no, and the dialog will not come back: only the system settings can grant it now (see
      * [Permissions.openSettings]).
      *
-     * Android does not say when this happens, so this is a best guess: it is the answer whenever Android would show
-     * the user no reason for asking again. That may also be the case when the user dismissed the dialog the first
-     * time it was shown, by tapping beside it, and it is the case when your manifest does not declare the
-     * permission. Unverified on a device.
+     * Android does not say when this happens, so on Android it is the answer when Android would show the user no
+     * reason for asking again and your app asked for this permission before, in this run or an earlier one, as when
+     * the user denied it twice. Clearing your app's data forgets the earlier asks, as Android forgets the refusals.
      *
      * On the desktops it is the user's `Consent.Deny`, which is remembered until your app's settings forget it.
      */

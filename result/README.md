@@ -11,6 +11,42 @@ macosArm64, iosArm64, iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosA
 watchosDeviceArm64, androidNativeArm64, androidNativeX64, androidNativeArm32, androidNativeX86. It has no
 platform code, and its tests run on each compiler backend: the JVM, Kotlin/Native on linuxX64, and Node.js.
 
+## Quick start
+
+```kotlin
+dependencies {
+    implementation("com.fromwau.kern:result:$kernVersion")  // KMP: in commonMain
+}
+```
+
+This program checks a port number. Each way it can be wrong is a case of its own error type, and `main` handles both
+outcomes:
+
+```kotlin
+import com.fromwau.kern.result.*
+
+sealed interface PortError : ResultError {
+    data class NotANumber(val raw: String) : PortError
+    data class OutOfRange(val port: Int) : PortError
+}
+
+fun parsePort(raw: String): Result<Int, PortError> {
+    val port = raw.toIntOrNull() ?: return Err(PortError.NotANumber(raw))
+    if (port !in 1..65535) return Err(PortError.OutOfRange(port))
+    return Ok(port)
+}
+
+fun main() {
+    when (val port = parsePort("8080")) {
+        is Result.Success -> println("listening on ${port.value}")
+        is Result.Error -> println("not a port: ${port.error}")
+    }
+}
+```
+
+The rest of this page covers the build setup, declaring errors, producing and consuming results, chaining steps,
+collecting every error, serialization, the must-use checker and testing. In one line each:
+
 ```kotlin
 import com.fromwau.kern.result.*
 

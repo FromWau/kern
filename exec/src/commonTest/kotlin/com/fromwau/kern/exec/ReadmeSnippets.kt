@@ -7,6 +7,7 @@ import com.fromwau.kern.result.onSuccess
 import kotlinx.io.files.Path
 
 // The README's samples, compiled here so they keep compiling without warnings. Nothing calls them.
+// The quick start calls exec-coroutines' run, so it is compiled and run in that module's ReadmeSnippets.
 
 private fun gitLog(): Int? {
     val child = when (val started = SystemStarter.start(Command(listOf("git", "log", "--oneline")))) {

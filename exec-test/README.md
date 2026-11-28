@@ -9,6 +9,43 @@ for [`kern:exec`](../exec/README.md): you script what each command does, and it 
 
 **Targets:** the same as [`kern:exec`](../exec/README.md).
 
+## Quick start
+
+```kotlin
+dependencies {
+    testImplementation("com.fromwau.kern:exec-test:$kernVersion")
+}
+```
+
+The code under test takes a `Starter`. The test hands it a `FakeStarter` that plays what `git` would write:
+
+```kotlin
+import com.fromwau.kern.exec.*
+import com.fromwau.kern.exec.coroutines.run
+import com.fromwau.kern.exec.test.*
+import com.fromwau.kern.result.getOrNull
+import kotlinx.coroutines.test.runTest
+import kotlin.test.*
+
+suspend fun currentBranch(starter: Starter): String? =
+    starter.run(Command(listOf("git", "branch", "--show-current"))).getOrNull()?.stdout?.trim()
+
+@Test
+fun `the current branch is what the scripted git wrote`() = runTest {
+    val starter = FakeStarter {
+        FakeRun.Starts(
+            listOf(ChildEvent.Output("main\n", ChildStream.Stdout), ChildEvent.Exited(0), ChildEvent.OutputClosed),
+        )
+    }
+
+    assertEquals("main", currentBranch(starter))
+    assertEquals(listOf("git", "branch", "--show-current"), starter.started.single().argv)
+}
+```
+
+The program passes `SystemStarter`, the real `Starter`. The rest of this page covers the build setup, scripting a
+command for code that reads `next()`, feeding a child while it runs, and how a fake child behaves.
+
 ## Add to your build
 
 ```kotlin

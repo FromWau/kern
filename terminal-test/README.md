@@ -9,6 +9,42 @@ read, when you tell it to.
 
 **Targets:** the same as [`kern:terminal`](../terminal/README.md).
 
+## Quick start
+
+```kotlin
+dependencies {
+    testImplementation("com.fromwau.kern:terminal-test:$kernVersion")
+}
+```
+
+Write the code under test against `Terminal`, and hand it a `RecordingTerminal` in the test:
+
+```kotlin
+import com.fromwau.kern.terminal.*
+import com.fromwau.kern.terminal.test.RecordingTerminal
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+fun sayHello(terminal: Terminal, name: String) {
+    terminal.out("hello, ${name.shellQuoted()}\n")
+}
+
+class SayHelloTest {
+    @Test
+    fun `a name with a space is quoted`() {
+        val terminal = RecordingTerminal()
+
+        sayHello(terminal, "Ada Lovelace")
+
+        assertEquals("hello, 'Ada Lovelace'\n", terminal.out)
+        assertEquals("", terminal.err)
+    }
+}
+```
+
+The rest of the page covers the build setup, checking what your code writes and in which order, failing a stream,
+and feeding standard input.
+
 ## Add to your build
 
 ```kotlin
@@ -107,7 +143,8 @@ fun `a closed pipe exits with the broken pipe code`() = runTest {
 }
 ```
 
-`finish` here is the suspending failure handling from the [kern:terminal README](../terminal/README.md#failed-writes).
+`finish` here is the suspending failure handling from kern:terminal's
+[Failed writes](../terminal/docs/failed-writes.md#when-the-block-runs) page.
 So the test runs in `runTest`, from `org.jetbrains.kotlinx:kotlinx-coroutines-test` at the version matching your
 kotlinx-coroutines.
 
@@ -135,8 +172,7 @@ Each `Write` in `lostWrites` is in the order it was made, and each read is a cop
 
 - `writeResult()` reports standard output's failure before standard error's, as a real terminal does.
 - A second `failWith` for the same stream replaces the first.
-- `afterWrites` runs its block at once on every target, Node included, since a `RecordingTerminal` has no writes to
-  wait for.
+- `afterWrites` runs its block at once, since a `RecordingTerminal` has no writes to wait for.
 - A call to `afterWrites` from inside a block runs once that block returns, as on the real terminal.
 
 ## Feeding standard input

@@ -224,7 +224,7 @@ You do not need this part on a first read. Come back when a folder, move or link
 - The answer is `Ok` of what the block returned. When the block answered an `Err`, it is `Ok` of that `Err`, with
   nothing placed.
 - Something that appears at the path while the block runs is never replaced and is `AlreadyExists`. The exception is
-  the JVM and Android gap [Known limits](../README.md#known-limits) describes.
+  the JVM and Android gap [Known limits](known-limits.md) describes.
 - While the block runs, the build holds a claim `.<name>.<id>.lock` beside the stage, so the stage cannot be
   discarded as a leftover. The claim file goes with the stage.
 - The claim's name is one byte longer than a write's temp. A name with no room for it is `NameTooLong` naming
@@ -241,7 +241,7 @@ You do not need this part on a first read. Come back when a folder, move or link
 
 **Moving:**
 
-- A file already at `target` is replaced on the JVM, Android, Linux and Apple. Windows native is unverified.
+- A file already at `target` is replaced.
 - A link at `target` is replaced as a link.
 - A file or a symlink moved onto a folder is `NotRegularFile` naming the folder, as `copyTo` answers. That holds even
   for a symlink to a folder, or a dangling one.
@@ -284,13 +284,6 @@ You do not need this part on a first read. Come back when a folder, move or link
   `LongName.StagedLink`.
 - A stage of `createDirectoryAtomically` takes the same longest name. `nameProblem(staged = true)` answers
   `TooLongToStage` for each name refused this way.
-- On Windows native a link to a folder can be renamed over in one step only by a link to a folder, and only with
-  POSIX semantics, which NTFS offers. This is unverified there. Otherwise `switchSymlinkTo`, `moveTo` and a write
-  that replaces a link remove it first. For that moment nothing is at `link`, and a move that then fails puts the old
-  link back.
-- On Windows native, unverified there, a junction reads as a link too, and another kind of link, such as a WSL
-  one, is `Inaccessible`. A cloud placeholder or deduplicated file is no link. Making a link there is unverified as
-  well.
 
 **Writing to a dot name:** a write or copy to a path ending in `.` or `..` is refused before anything is made. Take
 `folder / "a" / "ok" / ".."`:

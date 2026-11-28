@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.io.files.Path

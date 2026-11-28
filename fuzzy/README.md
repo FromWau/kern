@@ -11,6 +11,33 @@ macosArm64, iosArm64, iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosA
 watchosDeviceArm64, androidNativeArm64, androidNativeX64, androidNativeArm32, androidNativeX86. It has no
 platform code, and its tests run on each compiler backend: the JVM, Kotlin/Native on linuxX64, and Node.js.
 
+## Quick start
+
+```kotlin
+dependencies {
+    implementation("com.fromwau.kern:fuzzy:$kernVersion")
+}
+```
+
+This program answers a command it does not know with the one that was most likely meant:
+
+```kotlin
+import com.fromwau.kern.fuzzy.didYouMean
+
+fun main(args: Array<String>) {
+    val commands = listOf("status", "commit", "push")
+    val written = args.firstOrNull() ?: "stauts"
+    if (written in commands) {
+        println("running $written")
+    } else {
+        val hint = didYouMean(written, commands)?.let { ", did you mean '$it'?" } ?: ""
+        println("unknown command '$written'$hint")
+    }
+}
+```
+
+The rest of this page covers the build setup, the rules `didYouMean` follows, and `editDistance`.
+
 ## Add to your build
 
 ```kotlin

@@ -4,7 +4,6 @@ package com.fromwau.kern.logger.test
 
 import com.fromwau.kern.logger.BatchSink
 import com.fromwau.kern.logger.DropPolicy
-import com.fromwau.kern.logger.InternalKernApi
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogSink
 import com.fromwau.kern.logger.SinkConfig
@@ -13,6 +12,7 @@ import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.logger.Thrown
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlin.time.Duration

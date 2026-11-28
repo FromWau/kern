@@ -1,9 +1,16 @@
 # logger-sentry
 
+## Quick start
+
 Sentry shows you the errors your users hit, with the trail of what led up to them. `SentrySink` gets your
 [`kern:logger`](../logger/README.md) entries there without a second logging API. It sends each entry to Sentry as an
 event, a breadcrumb and a log, each from a level of its own. It goes through the
 [Sentry Kotlin Multiplatform SDK](https://docs.sentry.io/platforms/kotlin-multiplatform/) your app initialises.
+
+```kotlin
+implementation("com.fromwau.kern:logger-sentry:$kernVersion")
+implementation("io.sentry:sentry-kotlin-multiplatform:0.27.0")
+```
 
 ```kotlin
 import com.fromwau.kern.logger.*
@@ -11,20 +18,28 @@ import com.fromwau.kern.logger.sentry.SentrySink
 import com.fromwau.kern.result.*
 import io.sentry.kotlin.multiplatform.Sentry
 
-Sentry.init { options ->
-    options.dsn = "https://<key>@<org>.ingest.sentry.io/<project>"
-    options.logs.enabled = true
-}
-Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(SentrySink())) }
-    .onError { error -> Log.tag("App").w(error) { "not logging to Sentry" } }
+fun main() {
+    Sentry.init { options ->
+        options.dsn = "https://<key>@<org>.ingest.sentry.io/<project>"
+        options.logs.enabled = true
+    }
+    Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(SentrySink())) }
+        .onError { error -> Log.tag("App").w(error) { "not logging to Sentry" } }
 
-Log.tag("Checkout").e(failure, "order" to orderId) { "payment failed" }
+    Log.tag("Checkout").e("order" to 1042) { "payment failed" }   // an issue in Sentry, a breadcrumb and a log
+
+    Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+    Sentry.close()
+}
 ```
 
 `onError` comes from [`kern:result`](../result/README.md#consuming-one).
 
 **Targets:** JVM, Android, linuxX64. Sentry only sends from Android and the JVM. See
 [where it sends](#where-it-sends).
+
+The rest of this page covers where Sentry sends, the three destinations, grouping into issues, consent and
+testing.
 
 ## Add to your build
 
@@ -45,12 +60,11 @@ dependencies {
 - `kern:logger` comes along as `api`.
 - The Sentry SDK comes along at runtime only, so declare it yourself to call `Sentry.init`. Gradle uses the newer of
   your version and kern's.
-- On Apple your app also links the Sentry Cocoa SDK, as Sentry's setup guide describes.
 - Needs what [every kern module needs](../README.md#requirements).
 
 ## Where it sends
 
-Sentry's SDK sends from Android, the JVM and Apple. On JS, Wasm, Linux and Windows it does nothing.
+Sentry's SDK sends from Android and the JVM. On Linux it does nothing.
 `SentrySink.sendsHere` says whether it sends on this target.
 
 Add the sink only while Sentry runs, as [consent](#consent) shows. Then nothing fails.
@@ -88,54 +102,7 @@ Nothing is required. The defaults:
 - The level in the sink's `SinkConfig` comes first. An entry below it reaches none of the three.
 - An entry below all three levels is written without sending anything, whether Sentry runs or not.
 
-### What an entry becomes
-
-Each part of an entry lands in a place of its own on each destination:
-
-| entry         | event                                              | breadcrumb       | log                   |
-|---------------|----------------------------------------------------|------------------|-----------------------|
-| level         | its Sentry level (see below)                       | the same         | its Sentry log level  |
-| time          | when it was logged (Apple: when the sink sends it) | the same         | the same              |
-| tag           | the tag `tag`                                      | category         | attribute `tag`       |
-| message       | the title, or extra `message` beside a throwable   | message          | body                  |
-| fields        | extras as text, [tags and user](#on-a-server)      | data             | attributes            |
-| `ResultError` | extra `error`, tag `error.type`          | data `error`, `error.type` | attributes `error`, `error.type` |
-| throwable     | the exception                            |                  | attributes `exception.type`, `exception.message` |
-
-**Levels.**
-
-- `VERBOSE` is `debug` on an event and a breadcrumb, and `trace` on a log.
-- `DEBUG`, `INFO`, `WARN` and `ERROR` keep their names. `WARN` is `warning` on an event and a breadcrumb.
-- `WTF` is `fatal`.
-
-**Time.** On Android and the JVM an entry carries the time it was logged, so one replayed by
-`Log.holdUntilConfigured()` or held under `SinkFailure.Retry` keeps its time. On Apple Sentry stamps it when the
-sink sends it, normally milliseconds after it was logged.
-
-**Types.**
-
-- `error.type` is the error's `errorType`, as [Grouping into issues](#grouping-into-issues) explains.
-- `exception.type` is the throwable's class name. It is left out when the class has none.
-- `exception.message` is left out when the throwable has no message. It is `<message threw X>` when reading it
-  throws, and that throw is reported with its stack trace on standard error and to the logger's other sinks.
-- No stack trace goes into a log.
-
-#### Details: field values
-
-Field values and the entry's `ResultError` read as [kern:logger renders them](../logger/README.md#fields).
-
-- An array or a collection reads as its contents, `[1, 2]`, also inside a list or a map.
-- A container that holds itself reads as `(this Collection)` or `(this Map)`.
-- A `toString()` or an iteration that throws reads as `<toString() threw X>`, so the entry still goes out. The throw is
-  reported as kern:logger reports it.
-
-A log and a breadcrumb keep a field's type for a `String`, `Int`, `Long`, `Short`, `Byte`, `Float`, `Double` or
-`Boolean`.
-
-- A `Short` or a `Byte` goes to a log as an integer.
-- Any other `Number` goes as its text.
-- A `NaN` or an infinity goes as the text `NaN`, `Infinity` or `-Infinity`, since Sentry cannot send it as a number.
-- A field whose value is null is left out, since Sentry has no place for it.
+[What an entry becomes](docs/what-an-entry-becomes.md) says where each part of an entry lands on each destination.
 
 ## Grouping into issues
 
@@ -199,74 +166,7 @@ two things:
 
 An `errorType` written as a literal needs neither rule.
 
-## Size limits
-
-Fields can be large, so the sink keeps each entry within a budget on each destination:
-
-| destination | budget per entry |
-|-------------|------------------|
-| event       | 8 KiB            |
-| log         | 8 KiB            |
-| breadcrumb  | 2 KiB            |
-
-The budget is counted as the JSON Sentry receives, keys and escapes included. It covers the event's extras, the
-breadcrumb's data or the log's attributes, with the keys the sink sets there. A log attribute costs more than an
-extra, so a log may keep fewer fields than its event.
-
-An entry within its budget goes as it is. Over its budget:
-
-- The longest values are cut first, each to the same size, ending in `…(truncated)`, so short ones such as ids and
-  counts stay whole.
-- No value is cut below 256 bytes, so one of 256 bytes or less is never cut. Numbers and booleans never are.
-- If cutting is not enough, as with thousands of fields or a huge key, whole fields are left out. The costliest go
-  first, key and value together. The others keep their order.
-- One field `…` then says how many, such as `12 fields left out` or `1 field left out`.
-
-These are never cut: the tag, `error.type`, `exception.type`, the user id, and the message as an event's title, a
-breadcrumb's message or a log's body. No value is cleaned.
-
-### Details: what else counts
-
-A log also carries Sentry's own attributes on top, a few hundred bytes depending on your app. They are the SDK, the
-server address, the user, the environment and the release. A `user.id` the sink sets from its
-[`user` field](#on-a-server) counts toward the 8 KiB instead.
-
-The sink's own texts are never left out. Each keeps at least 1 KiB, or all of itself when shorter:
-
-- the `ResultError` as `error`
-- on an event, the message beside a throwable
-- on a log, `exception.message`
-
-Fields are cut and left out before one of those goes below that, so on a breadcrumb the `ResultError` may take half
-the budget.
-
-Where the tag and the types sit in the object, they count toward its budget, so a very long one leaves less room for
-the fields. Sentry drops a tag value with a newline.
-
-### Sharp edges: an event can still be too big
-
-Sentry rejects an event over 1 MB. An event carries up to 100 breadcrumbs, whose fields take at most 200 KiB
-together. Their messages are never cut.
-
-Nor is the exception an event is built from. The throwable's own message and stack, and those of its causes, go
-whole, so a very long message or a very deep chain of causes can still take an event past Sentry's limit.
-
-### Keys the sink sets
-
-A field gives way where the sink sets the same key:
-
-| destination      | keys where the sink's value wins                                                      |
-|------------------|---------------------------------------------------------------------------------------|
-| event extras     | `error`, `message` beside a throwable, `…`                                            |
-| event tags       | `tag`, `error.type`, also when named in `tags`                                        |
-| breadcrumb data  | `error`, `error.type`, `…`                                                            |
-| log attributes   | `tag`, `error`, `error.type`, `exception.type`, `exception.message`, `user.id`, `…`   |
-
-- The sink sets `…` only when fields were left out.
-- The sink sets `user.id` on a log only when the `user` field is present.
-
-Elsewhere it stays, so an event keeps a field `tag` as an extra, and a breadcrumb keeps it as data. Sentry's SDK
-may overwrite the keys it owns.
+[Size limits](docs/size-limits.md) says how much of an entry each destination keeps and what is cut first.
 
 ## Breadcrumbs and your own events
 
@@ -289,12 +189,11 @@ keeps it. `SentrySink.clearBreadcrumbs()` clears it:
 | platform     | the sink's breadcrumbs go to | `clearBreadcrumbs()` clears                                       |
 |--------------|------------------------------|-------------------------------------------------------------------|
 | JVM, Android | Sentry's global scope        | only that scope. Breadcrumbs your app adds with Sentry's API stay |
-| Apple        | Sentry's current scope       | that scope, breadcrumbs your app added there included             |
 
 Two `SentrySink`s that both take a level add each breadcrumb twice.
 
 Keep the same `SentrySink` object across a reload. It keeps its queue and takes its new `SinkConfig`, as
-[kern:logger](../logger/README.md#sinks) describes.
+[kern:logger](../logger/docs/sinks.md#what-configure-changes) describes.
 
 A new instance instead brings a queue of its own, up to `capacity` entries, and a removed one drains beside it. The
 trail keeps the order breadcrumbs were added in, so while a removed sink still writes its backlog, its lines and the
@@ -320,7 +219,7 @@ To give the sink's events one user for the whole app:
 | platform       | set the user                                                                               |
 |----------------|--------------------------------------------------------------------------------------------|
 | JVM            | on Sentry's global scope, with sentry-java's own API, or with `Sentry.setUser` on the thread that called `Sentry.init` |
-| Android, Apple | with `Sentry.setUser` from any thread: Sentry keeps one scope for the whole app there      |
+| Android        | with `Sentry.setUser` from any thread: Sentry keeps one scope for the whole app there      |
 
 ```kotlin
 io.sentry.Sentry.configureScope(ScopeType.GLOBAL) { scope ->
@@ -426,7 +325,6 @@ reached the sink after Sentry had closed.
   One on the global scope stays, as on the JVM.
 - Android also saves the scope to disk. It fills an ANR or a native crash from an earlier run, reported after a
   restart, with the user saved there. Whether a revoke clears that file is not verified.
-- What Apple keeps across `Sentry.close()` and a new `Sentry.init` is not verified.
 
 ## At exit
 
@@ -473,6 +371,13 @@ Sentry.initWithPlatformOptions { options ->
   clear both before each init, as the first two lines do.
 - Sentry is one global per process, so these tests must not run in parallel, and each closes Sentry before the next
   starts.
+
+## Pages
+
+| page | what it covers |
+|---|---|
+| [What an entry becomes](docs/what-an-entry-becomes.md) | where each part of an entry lands, levels, field values |
+| [Size limits](docs/size-limits.md) | each destination's budget, what is cut first, the keys the sink sets |
 
 ## License
 

@@ -118,7 +118,7 @@ not expect.
 - A file this process may not open is `WriteFailed(cause = Denied)` on the JVM and Linux.
 - A file whose last byte it may not read is `Inaccessible(cause = Denied)` from `lastByte()`.
 
-**`ownerOnly`** applies on Linux, Apple, Android, and the JVM on a file system with POSIX permissions. The folders it
+**`ownerOnly`** applies on Linux, Android, and the JVM on a file system with POSIX permissions. The folders it
 makes on the way are `700`, as [Create folders](folders-and-moves.md#create-folders) describes.
 
 **`Reopen.WhenMoved`:**

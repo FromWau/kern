@@ -5,7 +5,6 @@ import com.fromwau.kern.fs.DEFAULT_LOCK_WAIT
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileLocks
 import com.fromwau.kern.fs.InstanceLock
-import com.fromwau.kern.fs.InternalKernApi
 import com.fromwau.kern.fs.Writer
 import com.fromwau.kern.fs.instanceName
 import com.fromwau.kern.fs.namingInstanceHolder
@@ -18,6 +17,7 @@ import com.fromwau.kern.fs.withLock
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.coroutines.delay
 import kotlinx.io.files.Path
 import kotlin.time.Duration

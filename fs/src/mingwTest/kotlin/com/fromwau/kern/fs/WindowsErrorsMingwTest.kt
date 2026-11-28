@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.windows.SetLastError
 import kotlin.test.AfterTest

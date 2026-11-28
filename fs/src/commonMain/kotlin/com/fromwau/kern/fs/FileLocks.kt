@@ -8,6 +8,7 @@ import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi

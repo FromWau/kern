@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

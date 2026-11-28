@@ -3,7 +3,6 @@
 package com.fromwau.kern.logger.sentry
 
 import com.fromwau.kern.logger.ERROR_SUBJECT
-import com.fromwau.kern.logger.InternalKernApi
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.THROWABLE_SUBJECT
 import com.fromwau.kern.logger.fieldSubject
@@ -11,6 +10,7 @@ import com.fromwau.kern.logger.fieldText
 import com.fromwau.kern.logger.reportRenderingThrew
 import com.fromwau.kern.logger.typedFieldValue
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.text.InternalKernApi
 import io.sentry.kotlin.multiplatform.SentryAttributes
 
 /** Captures [sent] as an event: as its throwable when it has one, otherwise as its message. */

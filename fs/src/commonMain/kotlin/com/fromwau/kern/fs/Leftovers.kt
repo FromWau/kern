@@ -4,6 +4,7 @@ import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi

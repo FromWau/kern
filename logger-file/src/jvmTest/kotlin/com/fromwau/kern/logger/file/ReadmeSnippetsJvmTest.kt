@@ -1,0 +1,48 @@
+package com.fromwau.kern.logger.file
+
+import com.fromwau.kern.logger.ConfiguredSink
+import com.fromwau.kern.logger.LogFormat
+import com.fromwau.kern.logger.Logger
+import com.fromwau.kern.result.onError
+import kotlinx.io.files.Path
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+// The README's snippets, kept here so they compile against the real API and do what the README says.
+class ReadmeSnippetsJvmTest {
+    private val dir = newTempDir()
+
+    @AfterTest
+    fun cleanUp() {
+        dir.deleteTree()
+    }
+
+    private val printed = mutableListOf<String>()
+
+    /** Stands in for the `println` the README's examples call, so a test can read what they print. */
+    private fun println(message: String) {
+        printed += message
+    }
+
+    // Shadows the global Log, so the snippet closes a logger of this test's own.
+    @Suppress("PropertyName")
+    private val Log = Logger()
+
+    @Test
+    fun `the quick start writes one JSON line to app log`() {
+        // The README's Path("app.log"), placed in this test's own folder.
+        val file = FileSink(Path(dir, "app.log"), format = LogFormat.JSON)
+        Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(file)) }
+            .onError { error -> println("logging to the console only: $error") }
+
+        Log.tag("App").i("version" to "1.2.0") { "started" }
+        Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+
+        assertEquals(emptyList<String>(), printed)
+        val line = Path(dir, "app.log").lines().single()
+        assertTrue("\"message\":\"started\"" in line, line)
+        assertTrue("\"version\":\"1.2.0\"" in line, line)
+    }
+}

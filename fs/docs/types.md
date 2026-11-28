@@ -152,8 +152,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 - `NotADirectory` is a file, FIFO, device or socket where a folder was expected. It is also a symlink a folder was
   moved onto, as `Symlink`, such as at the output of a `mirrorTo` folder when that removal stayed, as
   `removalsDeclined` lists it.
-- The `why` of `AtomicRefused` is `OtherHardLinks`, `OtherOwner`, `GroupNotKept`, `Attributes`, or on Windows native
-  `Symlink`, a link it cannot follow.
+- The `why` of `AtomicRefused` is `OtherHardLinks`, `OtherOwner`, `GroupNotKept` or `Attributes`.
 - `Refused`:
   - `info` is what is there.
   - `asked` is the path the call was given. It differs from `path` when the refused place is a folder on the way, or
@@ -202,10 +201,8 @@ The table gives the short meaning of each case. Details, below the table, has th
   - `Unencodable`: a name the platform cannot spell for the file system, as the JVM under a C locale (`LANG=C`)
     cannot spell `ö`. Every call answers it for such a path.
 - The `holderPid` of `LockBusy` is this process's own pid for a holder in this process. For another process:
-  - Native Linux and Apple name it.
+  - Native Linux names it.
   - The JVM and Android answer null, since their `FileChannel` cannot say who holds a lock.
-  - Windows native answers null, except from `singleInstance`. That names the pid in its pid file while a process
-    with it runs, and null otherwise.
 - `RunTempClaimed`: the claim belongs to a `withRunTemp` on the same `AppDirs` still running, or to another process
   holding the same fixed run id. `holderPid` names the holder as `LockBusy` does. Nothing was created or cleared.
 - `LockFailed`: the lock file would not open, or the OS refused the call.
@@ -241,28 +238,22 @@ An `IoCause` turns each platform's failure into one of six cases. This is how ea
 - On the JVM and Android, the exception's type decides: `AccessDeniedException` is `Denied`, `NoSuchFileException`
   `NotFound`, `FileSystemLoopException` `Loop` and `ReadOnlyFileSystemException` `ReadOnly`.
 - There, a bare `FileSystemException` and java.io's `FileNotFoundException` are `Other`.
-- On Linux and Apple, the `errno` decides, for a call this library makes itself. Those calls are a lookup, making a
+- On Linux, the `errno` decides, for a call this library makes itself. Those calls are a lookup, making a
   folder, listing, opening a file to read, an append, a write's temp file or backup, opening the file a write
   replaces, an in-place write, opening a lock file, or a delete that failed.
 - There the `exception` carries the system's message led by the path, as the JVM's do:
   `/home/me/.config/app/.app.toml.<id>.tmp: Permission denied`.
-- Windows native types the error code of each Win32 call it makes, which is every file call there: a lookup, reading,
-  listing, making a folder, writing, an append, a lock, a delete and a move. Unverified on Windows.
-  - 5, 65 and 1314 are `Denied`, as the JVM types them; 2, 3, 15, 53 and 67 are `NotFound`.
-  - 19 is `ReadOnly`, 39, 112 and 1295 are `NoSpace`, and 1921 is `Loop`.
-  - Any other code is `Other`, such as 32 for a file another process holds open.
 - A failure the platform does not name is `Loop` when the symlinks this library follows on the way run past 40, as
   Linux counts. It counts the links at the last name and in every folder above.
 - So a link to itself, or a path below one, is `Loop` on the JVM too. The JVM reports both as a bare
   `FileSystemException`.
-- Whatever kotlinx-io does itself is `Other`, since its exceptions carry only a message. That is moving on Linux and
-  Apple.
+- Whatever kotlinx-io does itself is `Other`, since its exceptions carry only a message. That is moving on Linux.
 - Removing a symlink on native is this library's own call, typed as above.
 - On the JVM and Linux, a write into a folder this process may not write, or onto a file it may not read or write, is
   `WriteFailed(cause = Denied)`.
 - There, a file it may not read is `Inaccessible(cause = Denied)`, by `readText`, `readBytes` or as the source of
   `copyTo`. So is a path it may not look up, or a folder it may not list.
-- Android and Apple run the same code, untested there.
+- Android runs the same code, untested there.
 
 #### Details
 
@@ -294,16 +285,10 @@ each with the `path` the system refused:
 - `Regular`, `Directory`, `Fifo`, `CharacterDevice`, `BlockDevice`, `Socket`, `Symlink`, or `Other`.
 - A `CharacterDevice` is a stream of bytes, such as `/dev/null`, `/dev/zero` or `/dev/tty`. A `BlockDevice` is a disk
   or partition, such as `/dev/sda`.
-- Linux, Apple, and the JVM on a file system with unix attributes tell a FIFO, each kind of device and a socket apart.
+- Linux and the JVM on a file system with unix attributes tell a FIFO, each kind of device and a socket apart.
   Android reads the same attribute, untested on a device.
-- Windows native calls a device such as `NUL` or `COM1` a `CharacterDevice` and a named pipe a `Fifo`, unverified on
-  Windows.
-  - The C runtime's `stat` is asked first, so a device or pipe may be `NotFound` before kern types it.
-  - Looking one up opens it, so looking up a named pipe connects to its server, and reading one likely fails.
-  - A device or pipe whose details Windows does not give has `size` 0, `modifiedAt` 1601-01-01, Windows' zero time,
-    and `links` null.
-  - `fileType(followLinks = false)` may call a device `Regular`, since that call reads attributes alone.
-- The JVM on Windows calls each of them `Other`, as it does anything it cannot name.
+- The JVM on Windows calls a device such as `NUL` or `COM1` and a named pipe `Other`, as it does anything it cannot
+  name.
 - `info()` and `fileType()` follow links by default, so they never answer `Symlink`.
 
 ### Other types
@@ -314,7 +299,7 @@ The other types the calls take or hand back:
   [Writing](writing.md#write-modes) describes.
 - `Written(way, info)`, what a write did. `way` is a `WriteWay` enum of how it replaced the content: `Renamed` or
   `InPlace`. `info` is the `FileInfo` of the file it left.
-- That `info` is read from the file's own descriptor or handle on Linux, Apple and Windows. On the JVM and Android it
+- That `info` is read from the file's own descriptor on Linux. On the JVM and Android it
   is looked up by name right after the write.
 - Its `info.changedAt` can be later than its `modifiedAt` with nothing changed since. Setting `modifiedAt` moves
   `changedAt`, and so can the rename. An `info()` read next matches it.
@@ -380,7 +365,7 @@ The other types the calls take or hand back:
   `nameProblem(staged = true)` and `relativePathProblem(staged = true)` answer it. A stage or a link switch answers
   such a name as `NameTooLong`.
 - `RelativePathProblem`, what `relativePathProblem()` found in a relative path: `Absolute`, or `BadName(index: Int,
-  name: String, problem: NameProblem)` for the first name it refuses, as [Path names](../README.md#path-names)
+  name: String, problem: NameProblem)` for the first name it refuses, as [Path names](path-names.md)
   describes.
 - `FileInfo(type: FileType, size: Long, modifiedAt: Instant, changedAt: Instant?, permissions: Permissions?,
   ownedByMe: Boolean?, links: Int?)`, from `info()`, as [Reading](reading.md#look-at-what-is-at-a-path) describes.

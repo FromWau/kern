@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 
 /** How a permission dialog closed. */
@@ -21,8 +22,8 @@ internal sealed interface DialogAnswer {
 
 /**
  * Android's rules for granting and asking, given the system calls they rest on: which manifest names the app [holds],
- * which the system [defines], whether an Activity is attached ([hasActivity]), and how to [show] the dialog, with each
- * dialog's request run in [asksIn].
+ * which the system [defines], whether an Activity is attached ([hasActivity]), how to [show] the dialog, and which
+ * permissions it showed a dialog for in any run ([askedBefore]), with each dialog's request run in [asksIn].
  */
 internal class AndroidPermissions(
     private val deviceSdk: Int,
@@ -31,10 +32,12 @@ internal class AndroidPermissions(
     private val defines: (String) -> Boolean,
     private val hasActivity: () -> Boolean,
     private val show: (List<String>) -> Unit,
+    private val askedBefore: AskedBefore,
     asksIn: CoroutineContext,
 ) {
     private val asks = Asks<Permission, Result<Granted, NotGranted>>(asksIn)
     private val dialogs = Dialogs<DialogAnswer>()
+    private val asking = AtomicReference<Permission?>(null)
     // Counts the moments a grant may have changed; grants reads the grant again at each one.
     private val rereads = MutableStateFlow(0L)
 
@@ -58,11 +61,19 @@ internal class AndroidPermissions(
 
     private suspend fun askInTurn(permission: Permission): Result<Granted, NotGranted> {
         if (granted(permission) == Granted.Fully) return Ok(Granted.Fully)
-        val asked = permission.androidNames(sdkFor(permission)).filter(defines)
-        return when (val answer = dialogs.show { show(asked) }) {
+        val names = permission.androidNames(sdkFor(permission)).filter(defines)
+        // Android gives no reason to ask again after a first dialog closed with Back too, yet shows it again.
+        val wasAsked = askedBefore.asked(permission)
+        asking.set(permission)
+        val answer = try {
+            dialogs.show { show(names) }
+        } finally {
+            asking.set(null)
+        }
+        return when (answer) {
             DialogAnswer.NoActivity -> Err(NotGranted.NoActivity)
             is DialogAnswer.Answered -> granted(permission)?.let(::Ok)
-                ?: Err(if (answer.mayAskAgain) NotGranted.Denied else NotGranted.OnlyInSettings)
+                ?: Err(if (answer.mayAskAgain || !wasAsked) NotGranted.Denied else NotGranted.OnlyInSettings)
         }
     }
 
@@ -70,6 +81,11 @@ internal class AndroidPermissions(
     // too.
     private fun sdkFor(permission: Permission): Int =
         if (permission == Permission.Notifications) deviceSdk else minOf(deviceSdk, targetSdk)
+
+    /** Notes that the open request's dialog was launched. */
+    fun launched() {
+        asking.get()?.let(askedBefore::record)
+    }
 
     /** Answers the request whose dialog is open, and reads every watched grant again. */
     fun answered(answer: DialogAnswer) {

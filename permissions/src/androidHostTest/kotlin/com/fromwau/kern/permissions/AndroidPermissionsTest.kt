@@ -25,16 +25,28 @@ class AndroidPermissionsTest {
         held: Set<String> = emptySet(),
         val undefined: Set<String> = emptySet(),
         activity: Boolean = true,
+        asked: Set<String> = emptySet(),
     ) {
         val held = held.toMutableSet()
+        val asked = asked.toMutableSet()
         val shown = mutableListOf<List<String>>()
-        val permissions = AndroidPermissions(
+        val permissions: AndroidPermissions = AndroidPermissions(
             deviceSdk = deviceSdk,
             targetSdk = targetSdk,
             holds = { it in this.held || it in undefined },
             defines = { it !in undefined },
             hasActivity = { activity },
-            show = { shown += it },
+            show = {
+                shown += it
+                permissions.launched()
+            },
+            askedBefore = object : AskedBefore {
+                override fun asked(permission: Permission) = permission.id in this@Phone.asked
+
+                override fun record(permission: Permission) {
+                    this@Phone.asked += permission.id
+                }
+            },
             asksIn = asksIn,
         )
     }
@@ -110,8 +122,46 @@ class AndroidPermissionsTest {
     }
 
     @Test
-    fun `a denial Android would not ask again for answers OnlyInSettings`() = runTest {
+    fun `a first dialog closed with Back answers Denied`() = runTest {
         val phone = Phone(asksIn)
+        val answer = async { phone.permissions.request(Permission.Camera) }
+        runCurrent()
+
+        phone.permissions.answered(DialogAnswer.Answered(mayAskAgain = false))
+
+        answer.await().assertError { it == NotGranted.Denied }
+    }
+
+    @Test
+    fun `a first refusal answers Denied and is remembered as asked`() = runTest {
+        val phone = Phone(asksIn)
+        val answer = async { phone.permissions.request(Permission.Camera) }
+        runCurrent()
+
+        phone.permissions.answered(DialogAnswer.Answered(mayAskAgain = true))
+
+        answer.await().assertError { it == NotGranted.Denied }
+        assertEquals(setOf("camera"), phone.asked)
+    }
+
+    @Test
+    fun `a second refusal Android would not ask again for answers OnlyInSettings`() = runTest {
+        val phone = Phone(asksIn)
+        val first = async { phone.permissions.request(Permission.Camera) }
+        runCurrent()
+        phone.permissions.answered(DialogAnswer.Answered(mayAskAgain = true))
+        first.await().assertError { it == NotGranted.Denied }
+
+        val second = async { phone.permissions.request(Permission.Camera) }
+        runCurrent()
+        phone.permissions.answered(DialogAnswer.Answered(mayAskAgain = false))
+
+        second.await().assertError { it == NotGranted.OnlyInSettings }
+    }
+
+    @Test
+    fun `a refusal Android would not ask again for after an earlier run asked answers OnlyInSettings`() = runTest {
+        val phone = Phone(asksIn, asked = setOf("camera"))
         val answer = async { phone.permissions.request(Permission.Camera) }
         runCurrent()
 
@@ -187,7 +237,7 @@ class AndroidPermissionsTest {
         runCurrent()
         phone.permissions.answered(DialogAnswer.Answered(mayAskAgain = false))
 
-        answer.await().assertError { it == NotGranted.OnlyInSettings }
+        answer.await().assertError { it == NotGranted.Denied }
         assertEquals(listOf(listOf("android.permission.POST_NOTIFICATIONS")), phone.shown)
     }
 

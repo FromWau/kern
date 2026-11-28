@@ -1,0 +1,116 @@
+# Managing sinks
+
+What `configure` does to the sinks it swaps, how to find the sink you added, how to watch one you removed drain, and
+what each built-in sink is built with.
+
+Part of [`logger`](../README.md).
+
+## What configure changes
+
+`configure` swaps the whole list in one step. Every entry logged before the change goes to the old list's sinks, by
+their old levels. Every entry after it goes to the new list's sinks, by their new ones.
+
+It returns a `Result<Unit, ConfigError>`. On an error nothing changes:
+
+- `ConfigError.NameTaken`: two sinks in the new list share a name, or one sink is listed twice.
+- `ConfigError.Invalid`: a new sink's capacity is below one or its backoff is negative.
+
+The lambda runs under the logger's lock, so keep it to a `copy`. Two calls from different threads never undo each
+other's change. If the lambda throws, nothing changes and the exception reaches you. So does a throw from a new sink's
+`name`, `onFailure`, `capacity` or `drop`, which `configure` reads on your thread: a broken sink fails where it is set
+up, not later in the logging.
+
+A sink in both lists, as the same object, keeps its queue and health. It takes the `config` of its `ConfiguredSink` in
+the new list.
+
+A removed sink takes no further entries. It writes what it had queued and is then closed in the background, so
+`configure` returns at once.
+
+- A removed sink that keeps failing under `Retry` gives up after five seconds. It counts what it had left as dropped.
+- A removed sink whose single write runs for five seconds without returning is abandoned.
+  [A write that hangs](your-own-sink.md#a-write-that-hangs) explains this.
+- A sink added back takes the `config` it is given then. That holds while it still drains, and after it was closed or
+  abandoned.
+
+## Finding a sink
+
+`Log.config` holds the `LoggerConfig` in force. `Log.sinks` holds an `InstalledSink` for each of its sinks, in the same
+order. That is also the order in which each entry reaches them.
+
+An `InstalledSink` is your handle to one sink's `name`, `config`, `health`, `queued` count, `state` and `close()`. Find
+the one for a sink you added by comparing `sink`:
+
+```kotlin
+val installed: InstalledSink? = Log.sinks.value.firstOrNull { it.sink === file }
+```
+
+## Watching a removed sink drain
+
+A removed sink leaves `Log.sinks` at once, while it still writes what it had queued. Keep its `InstalledSink` from
+before the change to watch it drain:
+
+- `queued` counts down as the sink writes.
+- `health` goes on counting its failures and drops.
+- `config` keeps the settings it had when it was removed.
+
+Its `state` is a `StateFlow<SinkState>`:
+
+- `Active` while the sink is configured. It stays `Active` after you call its `close()`.
+- `Draining` from the `configure` that removed it until it has written its queue, given up on it under `Retry`, or
+  been abandoned. Added back now, it keeps its handle and is `Active` again.
+- `Closed` once it is closed for good. Its `close()` then returns `ClosedAlready`. Adding the sink back gives it a new
+  handle.
+- `Abandoned` when, once it was removed, one write had run for five seconds without returning. That write may have
+  started before or after the removal. The entries in that write and those still queued count as lost. No flush or
+  close waits for the sink again. Its `close()` and adding it back behave as after `Closed`.
+
+Say you want to wait until a removed sink is closed, before you delete the file it wrote:
+
+```kotlin
+val old = Log.sinks.value.single { it.sink === file }
+Log.configure { config -> config.copy(sinks = config.sinks.filter { it.sink !== file }) }
+    .onError { error -> System.err.println("still logging to the file: $error") }
+withTimeoutOrNull(10.seconds) { old.state.first { it == SinkState.Closed } }
+```
+
+This waits for `Closed` alone, because an `Abandoned` sink may still be inside the write it hung in.
+
+Three flows list the sinks:
+
+- `Log.sinks` lists what the config says, in config order.
+- `Log.draining` lists the removed sinks still `Draining`, oldest removal first. A sink leaves it once it is closed or
+  abandoned, or added back.
+- `Log.abandoned` lists the `Abandoned` sinks, oldest abandonment first. A sink leaves it once its stuck call has
+  returned and its `close()` has run.
+
+Only a removed sink whose one write has run for five seconds reaches `Log.abandoned`. It joins `Log.abandoned` before it
+leaves `Log.draining`, so a panel never loses it. For a moment it may show in both. To show every sink in a panel:
+
+```kotlin
+scope.launch {
+    combine(Log.sinks, Log.draining, Log.abandoned) { sinks, draining, abandoned ->
+        sinks.map { "${it.name}: active" } +
+            draining.map { "${it.name}: ${it.queued} left to write" } +
+            abandoned.map { "${it.name}: stuck in a write, its entries lost" }
+    }.collect { lines -> panel.show(lines) }
+}
+```
+
+An `InstalledSink` prints as `InstalledSink(name=file:app.log, state=Draining, queued=4)`.
+
+## Built-in sinks
+
+Each built-in sink is a class, so you can read back what it was built with. Every parameter has a default except
+`FileSink`'s `path`:
+
+| sink          | parameters, with their defaults                                                                       |
+|---------------|-------------------------------------------------------------------------------------------------------|
+| `PlatformSink`| `name = "platform"`, `onFailure = SinkFailure.Drop()`, `capacity = 10_000`, `drop = DropPolicy.OLDEST` |
+| `StdoutSink`  | `format = LogFormat.TEXT`, `color = ColorMode.AUTO`, `name = "stdout"`, then `onFailure`, `capacity`, `drop` as above |
+| `StderrSink`  | the same as `StdoutSink`, with `name = "stderr"`                                                      |
+| `FileSink`    | `path`, `format = LogFormat.TEXT`, `name = "file:<path>"`, `onFailure = SinkFailure.Retry()`, then `capacity`, `drop` as above |
+
+Pass `name` to add two of one kind. A name is free again in the same change that removes its sink.
+
+`FileSink` writes the lines waiting in its queue together, up to 256 in one append. A lone entry it writes at once. The
+console sinks, and every sink of your own, get one `write` per entry.

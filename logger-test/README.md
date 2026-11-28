@@ -1,13 +1,43 @@
 # logger-test
 
-Logging is behaviour too, and a test should be able to check it. This module gives you test sinks for
-[`kern:logger`](../logger/README.md).
+## Quick start
 
-- `TestSink` keeps every entry your code logs and waits for the next one.
-- `RecordingSink` wraps a sink of your own. You test it through a real `Logger` and see each write with what it
-  returned.
+Logging is behaviour too, and a test should be able to check it. This module gives you test sinks for
+[`kern:logger`](../logger/README.md): `TestSink` keeps every entry your code logs and waits for the next one.
 
 **Targets:** JVM, Android, linuxX64, the same as `kern:logger`.
+
+```kotlin
+testImplementation("com.fromwau.kern:logger-test:$kernVersion")
+testImplementation("com.fromwau.kern:result-test:$kernVersion")  // assertSuccess(), as the snippets here use
+```
+
+```kotlin
+import com.fromwau.kern.logger.*
+import com.fromwau.kern.logger.test.TestSink
+import com.fromwau.kern.result.assertSuccess
+import kotlinx.coroutines.test.runTest
+import kotlin.test.*
+
+class GreeterTest {
+    @Test
+    fun `greeting logs the name`() = runTest {
+        val sink = TestSink()
+        val logger = Logger()
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+
+        logger.tag("Greeter").i("name" to "Ada") { "hello" }
+
+        val entry = sink.awaitEntry()
+        assertEquals("hello", entry.message)
+        assertEquals("Ada", entry.fields["name"])
+        logger.awaitClosed().assertSuccess()
+    }
+}
+```
+
+The rest of this page covers `TestSink` in depth, and `RecordingSink`, which wraps a sink of your own. You test it
+through a real `Logger` and see each write with what it returned.
 
 ## Add to your build
 
@@ -148,7 +178,8 @@ drives it. Wrap your sink in a `RecordingSink` and add that to the logger instea
   recorded as a `SinkCall` of its own, with the write's result.
 
 This test checks that an upload the server refuses once is tried again under `SinkFailure.Retry`. The `UploadSink`
-here takes a fake server and its `onFailure` as parameters, unlike the one in the kern:logger README:
+here takes a fake server and its `onFailure` as parameters, unlike the one in
+[Writing a sink](../logger/docs/your-own-sink.md#a-sink-that-holds-something-open):
 
 ```kotlin
 import com.fromwau.kern.logger.test.RecordingSink

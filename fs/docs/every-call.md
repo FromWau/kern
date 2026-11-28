@@ -1,0 +1,200 @@
+# Every call
+
+Every public call of the module, by signature. The [pages](../README.md#pages) explain what each one does.
+
+Part of [`fs`](../README.md).
+
+All of these are extensions on kotlinx-io's `Path` unless they say otherwise.
+
+```kotlin
+operator fun Path.div(child: String): Path
+operator fun Path.div(child: Path): Path
+val Path.extension: String?
+val Path.nameWithoutExtension: String
+fun Path.expandTilde(home: Path): Path
+fun Path.relativeTo(base: Path): Path?
+fun String.nameProblem(staged: Boolean = false): NameProblem?
+fun String.relativePathProblem(staged: Boolean = false): RelativePathProblem?
+
+fun Path.exists(): Boolean
+fun Path.readText(
+    maxBytes: Long? = null,
+    trusted: Boolean = false,
+    streams: Boolean = false,
+    accept: ((FileInfo) -> Boolean)? = null,
+): Result<String, FileError.ReadFileError>
+fun Path.readBytes(
+    maxBytes: Long? = null,
+    trusted: Boolean = false,
+    streams: Boolean = false,
+    accept: ((FileInfo) -> Boolean)? = null,
+): Result<ByteArray, FileError.ReadFileError>
+fun Path.readPrefix(maxBytes: Long): Result<ByteArray, FileError>
+fun Path.fileType(followLinks: Boolean = true): Result<FileType, FileError>
+fun Path.fileSize(): Result<Long, FileError>
+fun Path.modifiedAt(): Result<Instant, FileError>
+fun Path.permissions(): Result<Permissions?, FileError>
+fun Path.info(): Result<FileInfo, FileError.LookupError>
+fun Path.mayExecute(): Result<Boolean, FileError.LookupError>
+fun currentUserId(): Long?
+fun Path.isSymlink(): Result<Boolean, FileError>
+fun Path.realPath(): Result<Path, FileError.LookupError>
+fun Path.canonicalPath(): Result<Path, FileError.LookupError>
+fun Path.readSymlink(): Result<Path, FileError>
+fun Path.list(): Result<List<Path>, FileError>
+fun Path.walkTopDown(
+    symlinks: Symlinks = Symlinks.Inside,
+    exclude: Set<Path> = emptySet(),
+    enter: (WalkEntry.Folder) -> Boolean = { true },
+): Result<Sequence<Result<WalkEntry, WalkFailure>>, FileError>
+fun Path.mirrorTo(
+    dst: Writer,
+    symlinks: Symlinks = Symlinks.AsLinks,
+    exclude: Set<Path> = emptySet(),
+    enter: (WalkEntry.Folder) -> Boolean = { true },
+    keep: (relative: Path) -> Boolean = { false },
+    approveRemovals: (plan: RemovalPlan) -> List<Removal> = { it.defaultApproved() },
+    outputOf: (relative: Path) -> String = { /* its names joined by `/` */ },
+    isCurrent: (source: WalkEntry.File, existing: FileInfo) -> Boolean = { source, existing ->
+        /* size and modification time match, and the copy was made at least 2 s after the source changed */
+    },
+    copy: (source: WalkEntry.File, out: Writer, name: String) -> EmptyResult<FileError> = { source, out, name ->
+        out.copyFrom(source.path, name, keepAttributes = true).map { }
+    },
+): Result<MirrorReport, FileError>
+inline fun <S, E : FileError> Result<S, E>.orIfNotFound(value: () -> S): Result<S, E>
+fun <S, E : FileError> Result<S, E>.orNullIfNotFound(): Result<S?, E>
+
+fun Path.writeText(
+    text: String,
+    mode: WriteMode = WriteMode.Auto,
+    ownerOnly: Boolean = false,
+    executable: Boolean = false,
+    modifiedAt: Instant? = null,
+    unchangedSince: FileStamp? = null,
+): Result<Written, FileError.WriteFileError>
+fun Path.writeBytes(
+    bytes: ByteArray,
+    mode: WriteMode = WriteMode.Auto,
+    ownerOnly: Boolean = false,
+    executable: Boolean = false,
+    modifiedAt: Instant? = null,
+    unchangedSince: FileStamp? = null,
+): Result<Written, FileError.WriteFileError>
+fun Path.copyTo(
+    target: Path,
+    mode: WriteMode = WriteMode.Auto,
+    ownerOnly: Boolean = false,
+    executable: Boolean = false,
+    keepAttributes: Boolean = false,
+    modifiedAt: Instant? = null,
+): Result<Copied, FileError>
+fun Path.stamp(): Result<FileStamp, FileError.LookupError>
+fun Path.openAppend(
+    reopen: Reopen = Reopen.Never,
+    ownerOnly: Boolean = false,
+): Result<AppendFile, FileError>
+fun Path.leftovers(): Result<List<Leftover>, FileError>
+fun Path.leftoversIn(depth: Int = 0): Result<LeftoverScan, FileError>
+fun AppDirs.leftovers(): Result<LeftoverScan, FileError>
+
+fun Path.createDirectories(ownerOnly: Boolean = false): EmptyResult<FileError>
+inline fun <T> Path.createDirectoryAtomically(build: (stage: Path) -> T): Result<T, FileError>
+fun Path.delete(): EmptyResult<FileError>
+fun Path.deleteRecursively(): EmptyResult<FileError>
+fun Path.moveTo(target: Path): EmptyResult<FileError>
+fun Path.createSymlink(target: Path): EmptyResult<FileError>
+fun Path.switchSymlinkTo(target: Path): EmptyResult<FileError>
+const val MAX_STAGED_NAME_BYTES: Int
+
+val DEFAULT_LOCK_WAIT: Duration
+inline fun <T> Path.withLock(
+    wait: Duration = DEFAULT_LOCK_WAIT,
+    block: () -> T,
+): Result<T, FileError>
+fun Path.tryLock(): Result<FileLock, FileError>
+fun AppDirs.singleInstance(name: String): Result<InstanceLock, FileError>
+fun AppDirs.singleInstance(key: Path): Result<InstanceLock, FileError>
+fun currentProcessId(): Long
+object FileLocks {
+    var onReleaseFailed: (lockFile: Path, failure: IOException) -> Unit
+}
+
+inline fun <T> AppDirs.withRunTemp(block: (temp: Writer) -> T): Result<T, FileError>
+fun AppDirs.staleTempRuns(): Result<StaleRuns, FileError>
+fun AppDirs.clearStaleTempRuns(): Result<StaleCleanup, FileError>
+
+fun Path.writer(create: Boolean = true): Result<Writer, FileError>
+fun Path.privateWriter(create: Boolean = true): Result<Writer, FileError>
+fun Path.reader(): Result<Reader, FileError>
+fun Path.privateReader(): Result<Reader, FileError>
+interface Reader {
+    val root: Path
+    fun readText(
+        name: String,
+        maxBytes: Long? = null,
+        trusted: Boolean = false,
+        streams: Boolean = false,
+    ): Result<String, FileError>
+    fun readBytes(
+        name: String,
+        maxBytes: Long? = null,
+        trusted: Boolean = false,
+        streams: Boolean = false,
+    ): Result<ByteArray, FileError>
+    fun readPrefix(name: String, maxBytes: Long): Result<ByteArray, FileError>
+    fun info(name: String, followLinks: Boolean = true): Result<FileInfo, FileError>
+    fun readSymlink(name: String): Result<Path, FileError>
+    fun realName(name: String): Result<String?, FileError>
+    fun list(folder: String? = null): Result<List<String>, FileError>
+}
+class Writer : Reader {
+    val isPrivate: Boolean
+    val reader: Reader
+    fun writeText(
+        name: String,
+        text: String,
+        inPlace: Boolean = false,
+        executable: Boolean = false,
+        replaceLink: Boolean = false,
+        modifiedAt: Instant? = null,
+    ): Result<Written, FileError>
+    fun writeBytes(
+        name: String,
+        bytes: ByteArray,
+        inPlace: Boolean = false,
+        executable: Boolean = false,
+        replaceLink: Boolean = false,
+        modifiedAt: Instant? = null,
+    ): Result<Written, FileError>
+    fun copyFrom(
+        source: Path,
+        name: String,
+        keepAttributes: Boolean = false,
+        executable: Boolean = false,
+        replaceLink: Boolean = false,
+        modifiedAt: Instant? = null,
+    ): Result<Written, FileError>
+    fun openAppend(
+        name: String,
+        reopen: Reopen = Reopen.Never,
+        replaceLink: Boolean = false,
+    ): Result<AppendFile, FileError>
+    fun delete(name: String): EmptyResult<FileError>
+    fun deleteRecursively(name: String): EmptyResult<FileError>
+    fun move(name: String, toName: String): EmptyResult<FileError>
+    fun createDirectories(name: String): EmptyResult<FileError>
+    fun switchSymlink(name: String, target: Path): EmptyResult<FileError>
+    fun tryLock(name: String): Result<FileLock, FileError>
+    inline fun <T> withLock(name: String, wait: Duration = DEFAULT_LOCK_WAIT, block: () -> T): Result<T, FileError>
+    fun writer(name: String): Result<Writer, FileError>
+    fun privateWriter(name: String): Result<Writer, FileError>
+}
+inline fun <T> Writer.createDirectoryAtomically(name: String, build: (stage: Writer) -> T): Result<T, FileError>
+fun Writer.leftovers(depth: Int = 0): Result<LeftoverScan, FileError>
+fun Writer.discard(leftover: Leftover, throughLinks: Boolean = false): EmptyResult<FileError>
+fun Writer.restore(backup: Leftover.Backup, throughLinks: Boolean = false): EmptyResult<FileError>
+```
+
+The four `Writer.` calls after the class are extensions. Each needs its import, such as
+`com.fromwau.kern.fs.restore`, or the star import `com.fromwau.kern.fs.*`.

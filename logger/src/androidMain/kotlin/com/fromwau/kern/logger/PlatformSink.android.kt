@@ -4,6 +4,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
 import android.util.Log as Logcat
+import com.fromwau.kern.text.InternalKernApi
 
 /**
  * Logcat carries the tag, severity and timestamp itself, so it is given the message, fields and error rather than

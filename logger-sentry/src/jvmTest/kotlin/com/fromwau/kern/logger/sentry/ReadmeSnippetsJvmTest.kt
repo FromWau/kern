@@ -109,6 +109,25 @@ class ReadmeSnippetsJvmTest {
     }
 
     @Test
+    fun `the quick start sends an error entry to Sentry as an event`() {
+        Sentry.init { options ->
+            // The README's DSN, swapped for one whose events are recorded rather than sent.
+            options.dsn = "https://key@127.0.0.1/1"
+            options.logs.enabled = true
+            record(options)
+        }
+        Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(SentrySink())) }
+            .onError { error -> Log.tag("App").w(error) { "not logging to Sentry" } }
+
+        Log.tag("Checkout").e("order" to 1042) { "payment failed" }
+
+        Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+        Sentry.close()
+
+        assertTrue(events.any { it.message?.formatted == "payment failed" })
+    }
+
+    @Test
     fun `consent adds the sink and revoking it removes the sink`() {
         grantConsent("https://key@127.0.0.1/1")
         val granted = crashReporting

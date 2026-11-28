@@ -46,6 +46,8 @@ kotlin {
             api(project(":result-test"))
             // TMPDIR read as every kern module reads the environment.
             implementation(project(":env"))
+            // fs' helpers for kern's own modules are marked with text's InternalKernApi.
+            implementation(project(":text"))
         }
     }
 }

@@ -74,6 +74,36 @@ class ReadmeSnippetsTest {
         value class User(val name: String)
     }
 
+    // The quick start, nested so its PortError and parsePort stand beside the ones the overview calls.
+    object QuickStart {
+        sealed interface PortError : ResultError {
+            data class NotANumber(val raw: String) : PortError
+            data class OutOfRange(val port: Int) : PortError
+        }
+
+        fun parsePort(raw: String): Result<Int, PortError> {
+            val port = raw.toIntOrNull() ?: return Err(PortError.NotANumber(raw))
+            if (port !in 1..65535) return Err(PortError.OutOfRange(port))
+            return Ok(port)
+        }
+
+        fun main() {
+            when (val port = parsePort("8080")) {
+                is Result.Success -> println("listening on ${port.value}")
+                is Result.Error -> println("not a port: ${port.error}")
+            }
+        }
+    }
+
+    @Test
+    fun `the quick start parses a port or names why it is not one`() {
+        QuickStart.main()
+
+        assertEquals(Ok(8080), QuickStart.parsePort("8080"))
+        assertEquals(Err(QuickStart.PortError.NotANumber("http")), QuickStart.parsePort("http"))
+        assertEquals(Err(QuickStart.PortError.OutOfRange(70000)), QuickStart.parsePort("70000"))
+    }
+
     @Test
     fun `the overview produces chains collects partitions and catches`() {
         val id = 3L

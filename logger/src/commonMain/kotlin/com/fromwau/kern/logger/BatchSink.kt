@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.text.InternalKernApi
 
 /**
  * A [LogSink] that takes several queued entries in one call. Its worker hands it whatever is waiting, up to 256

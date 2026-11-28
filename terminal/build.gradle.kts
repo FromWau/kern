@@ -46,7 +46,7 @@ kotlin {
             implementation(project(":host"))
             // api: Terminal.writeResult returns a Result.
             api(project(":result"))
-            // api: StandardInput is marked with text's InternalKernApi, so using it warns only with text in view.
+            // api: StandardInput is marked with text's InternalKernApi, so opting in needs text in view.
             api(project(":text"))
             // NO_COLOR, COLUMNS and the rest read as every kern module reads the environment.
             implementation(project(":env"))

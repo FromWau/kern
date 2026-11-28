@@ -13,6 +13,38 @@ val written = terminal.outEach(lines.map { "$it\n" })   // EmptyResult<WriteErro
 
 **Targets:** the same as [`kern:terminal`](../terminal/README.md).
 
+## Quick start
+
+```kotlin
+dependencies {
+    implementation("com.fromwau.kern:terminal-coroutines:$kernVersion")
+}
+```
+
+This program prints ten million lines and turns how the writing ended into an exit code:
+
+```kotlin
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.terminal.*
+import com.fromwau.kern.terminal.coroutines.outEach
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
+import kotlin.system.exitProcess
+
+fun main() {
+    exitProcess(runBlocking { printLines(defaultTerminal(), count = 10_000_000) })
+}
+
+suspend fun printLines(terminal: Terminal, count: Int): Int =
+    when (val written = terminal.outEach((1..count).asFlow().map { "line $it\n" })) {
+        is Result.Success -> 0
+        is Result.Error -> if (written.error is WriteError.BrokenPipe) BROKEN_PIPE_EXIT else 1
+    }
+```
+
+The rest of the page covers the build setup and how `outEach` behaves.
+
 ## Add to your build
 
 ```kotlin
@@ -29,7 +61,7 @@ dependencies {
 - It writes each piece as given, with no newline added.
 - Pieces are joined into writes of about 64 K characters. A longer piece is written alone, never split.
 - `Styled` pieces are coloured when `terminal.ansi` is true.
-- After each write it waits with `awaitWriteResult()`. So under Node too a failure is seen before the next write.
+- After each write it waits with `awaitWriteResult()`, so a failure is seen before the next write.
 
 It returns success after the last piece, also for an empty flow, or a failure, as `awaitWriteResult()` answers it.
 

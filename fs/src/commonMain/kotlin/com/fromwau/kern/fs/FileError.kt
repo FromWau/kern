@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.IOException
 import kotlinx.io.files.FileMetadata
 import kotlinx.io.files.Path

@@ -44,8 +44,9 @@ public interface Permission {
     }
 
     /**
-     * The network: `INTERNET`. Stock Android grants it to every app that declares it, without asking. GrapheneOS lets
-     * the user take it away, and it is not granted then.
+     * The network: `INTERNET`. On Android it reads granted on every phone, without asking: GrapheneOS too, even with
+     * its Network toggle off for your app, so a switched-off network shows as your network call's own error. On the
+     * desktops it is asked through your app's prompt, like every other permission.
      */
     public data object Network : Permission {
         override val id: String = "network"

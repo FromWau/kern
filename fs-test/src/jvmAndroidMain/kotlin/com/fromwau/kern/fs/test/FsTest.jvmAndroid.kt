@@ -3,7 +3,6 @@
 package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.FileError
-import com.fromwau.kern.fs.InternalKernApi
 import com.fromwau.kern.fs.IoCause
 import com.fromwau.kern.fs.alreadyExists
 import com.fromwau.kern.fs.isSymlink
@@ -13,6 +12,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException

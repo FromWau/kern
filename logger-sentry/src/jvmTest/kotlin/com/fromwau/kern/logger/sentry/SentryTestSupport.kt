@@ -1,7 +1,6 @@
 package com.fromwau.kern.logger.sentry
 
 import com.fromwau.kern.logger.ConfiguredSink
-import com.fromwau.kern.logger.InternalKernApi
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.LogSink
@@ -11,6 +10,7 @@ import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.reportFailuresTo
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.text.InternalKernApi
 import io.sentry.Breadcrumb
 import io.sentry.JsonObjectWriter
 import io.sentry.NoOpLogger

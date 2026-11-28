@@ -8,6 +8,7 @@ import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
+import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration

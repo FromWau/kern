@@ -1,0 +1,93 @@
+# Watching a file
+
+What `changes()`, `FileWatcher` and `textChanges()` answer, how each `watch` notices a change, and what no
+watch can see.
+
+Part of [`fs-coroutines`](../README.md).
+
+## `changes()`
+
+- An answer differs when it is another `FileInfo`, an error where there was info or the reverse, or another error.
+- A deleted file is one `NotFound`. A file made there again is info once more.
+- The `info()` answer includes `changedAt`, so a `chmod`, or a write that put the old modification time back, is a
+  change.
+- A change to a watched folder's mode or owner gives no answer here, and `FileWatcher` answers the same info again.
+  Another file written in the folder gives none in either.
+- Under `Watch.Poll` a write that leaves the size and times as they were is not seen, since only a lookup tells.
+- To reload a file when its content changes, use `textChanges()`. It reads the file on each answer and answers only
+  when the text differs, as
+  [Reload a file when its text changes](../README.md#reload-a-file-when-its-text-changes) shows.
+- A `Watch` or `TextWatch` made with a duration that is not positive is `IllegalArgumentException`.
+- A path on procfs or sysfs is `Unwatchable`, a missing one too, judged by the nearest of it and its folders that
+  exists: by `statfs` natively and the file store's type on the JVM and Android.
+
+How it watches:
+
+- It waits for the system to say the file or its folder changed. Then it looks the path up.
+- With inotify the file itself is watched too, so a write through a hard link in another folder is seen.
+  With inotify, a watched path that is a folder answers when an entry in it is made, removed or renamed.
+- A missing folder, or one deleted or moved away while watched, is waited for through a watch on the nearest folder
+  above it that is there.
+- A folder on the way replaced by another at its path, as `mv top top.old; mv new top` does, is found within a quarter
+  second, and the watch moves to the new one.
+- The system's watch is inotify on Linux, and a `WatchService` on Android and other JVMs.
+- On the JVM on Linux from Java 22 on, it is inotify too, reached through FFM. The JDK then prints its warning about a
+  restricted method once, unless your app grants native access with `--enable-native-access=ALL-UNNAMED`, or
+  `Enable-Native-Access: ALL-UNNAMED` in an executable jar's manifest. A JDK that refuses the call gets the
+  `WatchService`.
+- A `WatchService` never tells of a folder's own change, so there the path and each watched folder are looked up at
+  least every quarter second.
+- When the system dropped events because too many came at once, it looks at once and sets the watch again, since a
+  folder may have moved away unseen.
+- Stopping the collection releases what it watched with.
+
+Under `Watch.System` it looks every `fallback` instead, without saying so:
+
+- on the JVM on macOS, whose `WatchService` itself polls at a pace you cannot set
+- after the system refused to watch the folder, as when the inotify watch limit is reached
+- once a root the path is under was missing, such as a drive not plugged in.
+
+Symlinks:
+
+- A symlink is watched in the folder of every link in its chain. It is also watched in the folder of the file the
+  chain ends at. This goes up to the 40 links Linux follows, so an edit of a target in another folder is an answer.
+- Each folder is watched once, however the chain spells it.
+- On Linux, every watch in the process shares one inotify instance, so watching thousands of folders holds one of the
+  user's instances (often 128 at most) rather than one each. Elsewhere each collector has a system watch of its own.
+- The chain is found again after each answer, so any link in it pointed elsewhere moves the watch. A folder it no
+  longer passes through is no longer watched.
+- When the system refuses any of the folders, it looks every `fallback` instead.
+- A link to a folder on the way, such as `app/current -> releases/v1`, is followed too. The watched folders' real paths
+  are checked after each change and each quarter second.
+- So pointing that link at `releases/v2` moves the watch there. You get an answer when the file's `info()` differs.
+
+## Sharp edges of `changes()`
+
+- Windows has no `changedAt`, so a file replaced by one of the same size and modification time gives no answer from
+  `changes()` there. `FileWatcher` answers it.
+- No watch sees a write by a process that keeps the file mapped into memory until it unmaps it, nor a change made on
+  another machine, or below a FUSE or overlay mount.
+- A `WatchService`, on Android, on a JVM on Windows, and on Linux before Java 22, misses a write through a hard link, a
+  write through a memory map, and a file opened for writing and closed unchanged.
+- Windows refuses to rename a folder above a watched one while the watch is open, as it does for any program
+  watching it.
+- Inotify watches a file itself only when you may read it, so a write through a hard link in another folder to a file
+  you cannot read is missed.
+- The folders beyond the link's own are verified only on Linux, native and on the JVM.
+- Following a link to a folder on the way is verified on Linux, native and on the JVM.
+
+## `textChanges()`
+
+- A read differs when it is other text, an error where there was text or the reverse, or another error.
+- Errors compare as `FileError` compares, so two that differ only in their exception are one.
+- A `Refused` holds the `FileInfo` it found, so a file that changes while it is refused is refused again.
+- A deleted file is one `NotFound`. Its text comes again once it is back, also when it is the text it had.
+
+## `textChanges()` under `TextWatch.Read`
+
+- It reads when collection starts, then `every` after each read ends and you have handled its answer, if it gave
+  one, so a slow read or a slow collector stretches the gap.
+- The reads run on the collector's thread and block it, as under any watch. Add `flowOn` with a dispatcher for
+  blocking work to read elsewhere.
+- The wait between reads is a `delay`, so under `runTest` it passes on virtual time.
+- A procfs or sysfs file reports size 0 and is read to its end, so `maxBytes` bounds what it gives.

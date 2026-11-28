@@ -3,9 +3,22 @@
 `FakeVariables` is a test [`Variables`](../env/README.md) that holds exactly the variables you give it, so a test of
 code that reads the environment never depends on the machine it runs on.
 
+**Targets:** the same as [`kern:env`](../env/README.md).
+
+## Quick start
+
+```kotlin
+dependencies {
+    testImplementation("com.fromwau.kern:env-test:$kernVersion")
+}
+```
+
+The code under test takes a `Variables`. The program passes `SystemVariables`, and the test a `FakeVariables`:
+
 ```kotlin
 import com.fromwau.kern.env.Variables
 import com.fromwau.kern.env.test.FakeVariables
+import kotlin.test.*
 
 fun locale(variables: Variables): String? = variables["LC_ALL"] ?: variables["LANG"]
 
@@ -15,7 +28,7 @@ fun `the locale comes from LANG when LC_ALL is not set`() {
 }
 ```
 
-**Targets:** the same as [`kern:env`](../env/README.md).
+The rest of this page covers the build setup and what a `FakeVariables` answers.
 
 ## Add to your build
 

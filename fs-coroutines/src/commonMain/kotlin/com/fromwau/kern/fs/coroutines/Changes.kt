@@ -3,7 +3,6 @@ package com.fromwau.kern.fs.coroutines
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileInfo
 import com.fromwau.kern.fs.FileType
-import com.fromwau.kern.fs.InternalKernApi
 import com.fromwau.kern.fs.Permissions
 import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.info
@@ -12,6 +11,7 @@ import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged

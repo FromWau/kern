@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 import java.nio.file.Files
 import java.nio.file.Paths

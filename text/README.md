@@ -4,8 +4,8 @@ kern's own text rules, shared by its modules so that each behaves the same way: 
 decode and encode, and where a line ends, the same on every platform. `exec` decodes a child's output with it, `env` the
 variables it reads as bytes, and `terminal` the lines of standard input.
 
-It is not meant for your code. Everything in it is marked `@InternalKernApi`, so using it warns, and it may change in
-any release. It is published only because the kern modules that use it are.
+It is not meant for your code. Everything in it is marked `@InternalKernApi`, so using it does not compile without an
+opt-in, and it may change in any release. It is published only because the kern modules that use it are.
 
 **Targets:** every target Kotlin offers: JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64,
 macosArm64, iosArm64, iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosSimulatorArm64,

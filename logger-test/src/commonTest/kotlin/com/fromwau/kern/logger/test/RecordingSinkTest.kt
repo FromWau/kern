@@ -4,7 +4,6 @@ import com.fromwau.kern.logger.BatchSink
 import com.fromwau.kern.logger.DropPolicy
 import com.fromwau.kern.logger.FlushError
 import com.fromwau.kern.logger.Flushed
-import com.fromwau.kern.logger.InternalKernApi
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.LogSink
@@ -17,6 +16,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.Dispatchers

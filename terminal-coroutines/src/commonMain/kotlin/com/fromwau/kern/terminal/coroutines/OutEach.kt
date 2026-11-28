@@ -3,12 +3,12 @@ package com.fromwau.kern.terminal.coroutines
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.terminal.InternalKernApi
 import com.fromwau.kern.terminal.OutChunks
 import com.fromwau.kern.terminal.Stream
 import com.fromwau.kern.terminal.Styled
 import com.fromwau.kern.terminal.Terminal
 import com.fromwau.kern.terminal.WriteError
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.takeWhile

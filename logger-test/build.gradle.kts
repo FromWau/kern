@@ -24,6 +24,8 @@ kotlin {
             api(libs.kotlin.test)
 
             implementation(libs.kotlinx.atomicfu)
+            // The logger's hooks for kern's own sinks are marked with text's InternalKernApi.
+            implementation(project(":text"))
         }
 
         commonTest.dependencies {

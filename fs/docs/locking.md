@@ -28,7 +28,7 @@ object FileLocks {
 
 - `lockFile.withLock { work() }` runs the work holding an exclusive lock, so two runs never overlap, whether they are
   threads of one process or two processes, JVM and native alike.
-- The lock keeps out other `withLock`, `tryLock` and `awaitLock` calls. On Linux and Apple it is advisory and
+- The lock keeps out other `withLock`, `tryLock` and `awaitLock` calls. On Linux and macOS it is advisory and
   keeps out nothing else. On Windows it is mandatory: another process reading or writing the lock file is refused
   while it is held.
 - Waiting is bounded. A holder that keeps the lock past `wait`, half a second by default, makes the call `LockBusy`.
@@ -160,7 +160,7 @@ You do not need this part on a first read. Come back when a lock waits, fails or
 
 **Mechanism and waiting:**
 
-- It is `fcntl` on Linux and Apple, the primitive the JVM's `FileChannel.lock` also uses. On Windows it is
+- It is `fcntl` on Linux and macOS, the primitive the JVM's `FileChannel.lock` also uses. On Windows it is
   `LockFileEx`.
 - Between attempts it pauses 10 ms, then twice as long each time, at most 500 ms.
 - The last pause is cut short so the pauses add up to `wait`. Their sum is the `waited` a `LockBusy` reports.
@@ -169,7 +169,7 @@ You do not need this part on a first read. Come back when a lock waits, fails or
   coroutine is cancelled.
 - When you call `withLock` from a coroutine, the work may call suspending functions. The wait still blocks.
 - `tryLock` answers a second lock of this process's own at once.
-- On native Linux and Apple, a second spelling of one lock file can pass the in-process check, such as a dangling
+- On native Linux, a second spelling of one lock file can pass the in-process check, such as a dangling
   symlink or a hard link to it. `fcntl` then lets the same process through, so lock a plain file nothing links to.
 - Without `result { }`, work that returns a `Result` comes back nested. `withLock { ... }.flatten()` makes it one,
   and `flatten(AppError::File)` maps the lock's error.
@@ -180,16 +180,14 @@ You do not need this part on a first read. Come back when a lock waits, fails or
 - It follows a link at the path, as taking the lock does.
 - A lookup that fails for another reason is that error, such as `Inaccessible`.
 - Once the lock is closed, it answers `Ok`.
-- The JVM on Windows has no file keys, so there it answers `Ok`. Windows native compares volume and file id,
-  the 128-bit one ReFS needs, unverified.
+- The JVM on Windows has no file keys, so there it answers `Ok`.
 - It looks only when you call it, so a holder with no other events to check on, such as a server waiting for
   requests, checks on a timer.
 
 **Who holds it:**
 
 - `LockBusy.holderPid` is this process's own pid for a holder in this process.
-- Another process is named on native Linux and Apple. It is null on the JVM, Android and Windows native, except from
-  `singleInstance`.
+- Another process is named on native Linux. It is null on the JVM and Android, except from `singleInstance`.
 - To name a holder there yourself, write your pid to a sibling file once you hold the lock, and read it on
   `LockBusy`. Never write it into the lock file.
 - That pid can be stale: a killed holder leaves its pid behind.

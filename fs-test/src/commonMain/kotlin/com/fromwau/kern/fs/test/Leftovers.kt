@@ -1,7 +1,6 @@
 package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.FileError
-import com.fromwau.kern.fs.InternalKernApi
 import com.fromwau.kern.fs.Leftover
 import com.fromwau.kern.fs.LeftoverNames
 import com.fromwau.kern.fs.createDirectories
@@ -9,6 +8,7 @@ import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 
 /** Each kind of [Leftover] [leaveLeftover] can leave beside a file. */

@@ -18,6 +18,11 @@ import kotlin.test.assertTrue
 private val ESC = Char(27)
 
 // Handed a terminal rather than calling defaultTerminal(), so a test run prints nothing to the real console.
+private fun report(terminal: Terminal, saved: List<String>, missing: String) {
+    for (name in saved) terminal.out(green("saved ") + name.shellQuoted() + "\n")
+    terminal.err(red("error: ", bold(missing.shellQuoted()), " is missing\n"))
+}
+
 private fun writing(terminal: Terminal) {
     terminal.out("hello\n")
     terminal.err("something went wrong\n")
@@ -61,6 +66,13 @@ fun cannotWrite(terminal: Terminal, stream: Stream, detail: String?): Int {
     val name = if (stream == Stream.Out) "standard output" else "standard error"
     terminal.err("error: cannot write to $name: $detail\n")
     return 1
+}
+
+private fun export(terminal: Terminal, tables: List<String>, render: (String) -> String) {
+    for (table in tables) {
+        if (terminal.writeResult(Stream.Out) is Result.Error) return
+        terminal.out(render(table))
+    }
 }
 
 // The README's streaming main, with the lines and the exit code handed in.
@@ -120,8 +132,26 @@ class Recorder : Terminal {
     override fun err(text: String) = Unit
 }
 
-// The README's snippets, kept here so they compile against the real API and do what the README says.
+// The snippets of the README and its docs pages, kept here so they compile against the real API and do what the README says.
 class ReadmeSnippetsTest {
+
+    @Test
+    fun `the quick start prints quoted names plain when the streams take no colour`() {
+        val terminal = RecordingTerminal()
+        report(terminal, saved = listOf("notes.txt", "my photo.jpg"), missing = "old.txt")
+
+        assertEquals("saved notes.txt\nsaved 'my photo.jpg'\n", terminal.out)
+        assertEquals("error: old.txt is missing\n", terminal.err)
+    }
+
+    @Test
+    fun `the quick start colours each stream that takes colour`() {
+        val terminal = RecordingTerminal(ansi = true, errAnsi = true)
+        report(terminal, saved = listOf("my photo.jpg"), missing = "old.txt")
+
+        assertEquals("$ESC[32msaved $ESC[0m'my photo.jpg'\n", terminal.out)
+        assertEquals("$ESC[31merror: $ESC[1mold.txt$ESC[0m$ESC[31m is missing$ESC[0m\n", terminal.err)
+    }
 
     @Test
     fun `writing sends each line to its own stream`() {
@@ -232,6 +262,32 @@ class ReadmeSnippetsTest {
 
         assertEquals(1, finish(terminal))
         assertEquals("error: cannot write to standard output: No space left on device\n", terminal.err)
+    }
+
+    @Test
+    fun `an export renders no table after standard output failed`() {
+        val terminal = RecordingTerminal()
+        val rendered = mutableListOf<String>()
+
+        export(terminal, listOf("a", "b", "c")) { table ->
+            rendered += table
+            if (table == "a") terminal.failWith(WriteError.BrokenPipe(Stream.Out))
+            "$table\n"
+        }
+
+        assertEquals(listOf("a"), rendered)
+        assertEquals("", terminal.out)
+        assertEquals(BROKEN_PIPE_EXIT, exitCode(terminal, terminal.writeResult()))
+    }
+
+    @Test
+    fun `an export goes on when only standard error failed`() {
+        val terminal = RecordingTerminal()
+        terminal.failWith(WriteError.Refused(Stream.Err, "disk full"))
+
+        export(terminal, listOf("a", "b")) { table -> "$table\n" }
+
+        assertEquals("a\nb\n", terminal.out)
     }
 
     @Test

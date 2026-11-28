@@ -5,7 +5,6 @@ import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.InstalledSink
-import com.fromwau.kern.logger.InternalKernApi
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.LogSink
@@ -16,6 +15,7 @@ import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.logger.reportFailuresTo
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem

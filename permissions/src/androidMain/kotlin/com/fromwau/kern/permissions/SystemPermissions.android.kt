@@ -20,9 +20,15 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 
 /**
  * Answers from [context] alone, and needs an Activity only to show a dialog: see [attach].
+ *
+ * It keeps one small file in your app's `noBackupFilesDir`, naming the permissions it showed a dialog for, so that a
+ * no answers [NotGranted.Denied] the first time and [NotGranted.OnlyInSettings] once Android will not ask again. It
+ * holds no grants: Android alone answers those. No backup carries the file to another phone, and clearing your app's
+ * data deletes it.
  *
  * @param context any Context of your app, such as Koin's `androidContext()`; only its application Context is kept.
  */
@@ -38,6 +44,8 @@ public actual class SystemPermissions(context: Context) : Permissions {
         defines = app::defines,
         hasActivity = attachments::anyAttached,
         show = ::show,
+        // No backup carries it to another phone, where Android's own record of the refusals starts empty.
+        askedBefore = AskedBeforeFile { File(app.noBackupFilesDir, ASKED_FILE) },
         asksIn = Dispatchers.Default,
     )
 
@@ -58,14 +66,14 @@ public actual class SystemPermissions(context: Context) : Permissions {
      * It works the same from Compose and from Views. The newest attached Activity that is started (visible) shows the
      * dialogs, so each Activity of an app with several can attach itself. While Activities are attached but none is
      * started, a request waits and its dialog shows once one starts: a request from `onCreate` or a ViewModel's init
-     * shows at `onStart`, and one made while the app is in the background shows when the user returns to it (unverified
-     * on a device). When the Activity showing a dialog, or the last one a waiting request could show in, is closed for
-     * good, that request answers [NotGranted.NoActivity] and the next request goes on. While no Activity is attached,
-     * [granted] and [openSettings] work as usual, and [request] answers a permission held in full with
-     * [Granted.Fully] and any other with [NotGranted.NoActivity].
+     * shows at `onStart`, and one made while the app is in the background shows when the user returns to it. When the
+     * Activity showing a dialog, or the last one a waiting request could show in, is closed for good, that request
+     * answers [NotGranted.NoActivity] and the next request goes on. While no Activity is attached, [granted] and
+     * [openSettings] work as usual, and [request] answers a permission held in full with [Granted.Fully] and any
+     * other with [NotGranted.NoActivity].
      *
      * When Android recreates the Activity while its dialog is open, as on a rotation, the request waits for the next
-     * Activity of the same class attached and answers what the user chose there (unverified on a device).
+     * Activity of the same class attached and answers what the user chose there.
      */
     public fun attach(activity: ComponentActivity) {
         lateinit var attachment: Attached
@@ -144,7 +152,12 @@ public actual class SystemPermissions(context: Context) : Permissions {
         } catch (_: ActivityNotFoundException) {
             false
         }
-        if (shown) attachments.shows(attachment) else closedUnanswered()
+        if (shown) {
+            attachments.shows(attachment)
+            android.launched()
+        } else {
+            closedUnanswered()
+        }
     }
 
     private fun closedUnanswered() {
@@ -156,6 +169,7 @@ public actual class SystemPermissions(context: Context) : Permissions {
 
     private companion object {
         const val RESULT_KEY = "com.fromwau.kern.permissions"
+        const val ASKED_FILE = "com.fromwau.kern.permissions.asked"
     }
 }
 

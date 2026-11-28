@@ -8,6 +8,7 @@ import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 

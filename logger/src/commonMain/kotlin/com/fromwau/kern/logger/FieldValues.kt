@@ -2,6 +2,8 @@
 
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.text.InternalKernApi
+
 /**
  * A value as text: containers as their contents at any depth, a placeholder where rendering throws, which is reported
  * through [reportRenderingThrew] as [subject], such as `field "count"`.

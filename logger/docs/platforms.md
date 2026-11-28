@@ -1,0 +1,37 @@
+# Platform notes
+
+Colour, the console, time zones and Android: what differs from one platform to the next.
+
+Part of [`logger`](../README.md).
+
+**Colour.** `StdoutSink` and `StderrSink` take a `ColorMode`, and `PlatformSink` uses `AUTO`. `AUTO` colours a line when
+the stream is a terminal, unless `NO_COLOR`, `FORCE_COLOR` and the rest say otherwise. The rules are
+[`kern:terminal`'s colour rules](../../terminal/README.md#colour), so a CLI and its logger agree.
+
+`ALWAYS` colours a pipe too, which CI logs usually want. `NEVER` never colours. Each stream is asked on its own, so
+`app 2>err.log` stays plain while standard output is a terminal. A JSON line and the log file are never coloured.
+
+**The JVM** can only ask whether stdin and stdout are both terminals, so there standard output is coloured only when
+stdin is a terminal too, and standard error only under `FORCE_COLOR`.
+
+Console lines go to the process's own file descriptors, so `System.setOut` does not capture them. Test what you log with
+a sink of your own.
+
+**Windows.** On the JVM on Windows the console is switched to neither virtual-terminal processing nor UTF-8.
+
+**A closed pipe ends a native process.** On Linux, the reader of a pipe can go away (`app | head -1`). The
+next console line then ends the process with `SIGPIPE`. To keep running, ignore `SIGPIPE` at the start of `main`. The
+console sink then fails with `SinkError.Dropped`, carrying a `WriteError`, and the other sinks keep every entry.
+
+Each console sink holds its own handle on its stream. Once a write to it fails, that sink drops every entry until it is
+closed. It writes the next entry after the close to the stream again.
+
+**Time zone.** Each sink looks up the local zone once, on its first entry, whatever its format.
+
+- On Linux the C library supplies it, so `TZ` means what it means to `date`, daylight saving rules included.
+- The JVM reads `TZ` its own way.
+- A zone that cannot be named gives UTC.
+
+**Android.** Logcat stamps its own time and level, so `PlatformSink` gives it the message, fields and error, and ignores
+`Timestamp`. `WTF` is logged at `ASSERT`, without calling `Log.wtf`, which can end the process. Add a
+[`FileSink`](../../logger-file/README.md) to get JSON on Android.

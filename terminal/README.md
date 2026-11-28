@@ -2,9 +2,8 @@
 
 Terminal IO for Kotlin Multiplatform: where text goes, how wide it is, and whether it may be coloured.
 
-Writing to a console is the easy part. The hard part is knowing whether the other end is a terminal at all, what
-the user has said about colour, and what Windows needs before it renders an escape sequence. This module answers
-that once, the same way, on every target.
+Writing to a console is the easy part. The hard part is knowing whether the other end is a terminal at all and what
+the user has said about colour. This module answers that once, the same way, on every target.
 
 Standard input is read whole as bytes, or line by line: see [Reading standard input](#reading-standard-input).
 Exiting the process is outside this module. Environment variables are read with [`kern:env`](../env/README.md), as
@@ -12,6 +11,37 @@ this module reads them. `outIsTerminal` and `errIsTerminal` say whether each out
 from the same probe that decides its colour.
 
 **Targets:** JVM, Android, linuxX64.
+
+## Quick start
+
+```kotlin
+dependencies {
+    implementation("com.fromwau.kern:terminal:$kernVersion")
+}
+```
+
+`defaultTerminal()` is the process's standard output and error. Style text once, and each stream decides for itself
+whether the colour goes out:
+
+```kotlin
+import com.fromwau.kern.terminal.*
+
+fun main() {
+    report(defaultTerminal(), saved = listOf("notes.txt", "my photo.jpg"), missing = "old.txt")
+}
+
+fun report(terminal: Terminal, saved: List<String>, missing: String) {
+    for (name in saved) terminal.out(green("saved ") + name.shellQuoted() + "\n")
+    terminal.err(red("error: ", bold(missing.shellQuoted()), " is missing\n"))
+}
+```
+
+- At a terminal the names are green and the error red. Piped, or with `NO_COLOR` set, the same calls print plain text.
+- `shellQuoted()` turns `my photo.jpg` into `'my photo.jpg'`, so a name with a space or an escape code reads as
+  one name.
+
+The rest of the page covers the build setup, writing, colour, width, failed writes, reading standard input and
+testing. Detailed reference is on the [pages](#pages) linked at the end.
 
 ## Add to your build
 
@@ -45,12 +75,13 @@ terminal.err("something went wrong\n")
 
 `defaultTerminal()` is the real process stdout and stderr, with the colour and width policy already applied.
 
-Ask for it once and keep it. In a Windows native (mingwX64) build the first call opts the console into
-virtual-terminal processing and UTF-8 output. Both have to happen before anything is written. The JVM on Windows
-does neither.
+Ask for it once and keep it. On the JVM on Windows it leaves the console's modes as they are: it turns on neither
+virtual-terminal processing nor UTF-8 output, so colour and non-ASCII text show as that console is set up to show them.
 
 Each `out` and `err` call is one write to the stream, with no buffering in between. When you write many small
 pieces and speed matters, join them into one string first.
+
+`out` and `err` return nothing, even when the write fails: [Failed writes](#failed-writes) says when to ask.
 
 ### Text you do not control
 
@@ -63,22 +94,8 @@ val name = "evil\u001B[31m.txt"
 terminal.out("${name.shellQuoted()}: OK\n")        // 'evil'$'\033''[31m.txt': OK
 ```
 
-- It matches `ls --quoting-style=shell-escape`: a plain name prints as it is, one with a space or a shell character in
-  single quotes (`'my notes.txt'`), one with a single quote and otherwise only spaces, `:` or a leading `#` or `~` in
-  double quotes (`"it's.txt"`), and a character that does not print in `$'…'` (`$'\n'`, `$'\033'`). Pasted into bash it
-  is the same name, except a brace pattern such as `a{b,c}`, which GNU leaves unquoted and bash expands; `always = true`
-  quotes that too.
-- `shellQuoted(always = true)` quotes a plain name too (`'notes.txt'`), as `ls --quoting-style=shell-escape-always`
-  does, for a word you set apart in a sentence, as GNU's option errors do (`unrecognized option '--nope'`).
-- `shellQuoted(forMessage = true)` also quotes a name holding `:`, as GNU's messages do (`cat: 'a:b': No such file
-  or directory`), so the colon is not read as the end of the name.
-- Running text that holds input, such as an error message quoting a line of a file, is not a name. Write it with
-  `escapeControls()` instead, which escapes as `ls --quoting-style=escape` does but leaves spaces alone: an escape
-  shows as `\033`, a line break as `\n`, a backslash as `\\`, and the text keeps its shape.
-- `escapeControls(keepLayout = true)` keeps line breaks and tabs, for a message of several lines. Use it only when
-  every line break in the text is yours: escape each piece of input with `escapeControls()` before you put it in
-  such a message, or a line break in the input starts a line that reads like your own.
-- Quote only what you print for a person. Output for a program, such as JSON, has its own escaping.
+[Printing text you do not control](docs/quoting.md) covers the other quoting styles and `escapeControls()` for
+running text.
 
 ## Colour
 
@@ -103,23 +120,6 @@ Without them the call fails with "actual type is 'Styled', but 'String' was expe
 A `Style` is called like a function: `red("x")` gives `Styled`. A `Style.invoke(String)` extension of your own is
 shadowed by this member, since a member wins. Rename it, or build `Styled` text and let a `Terminal` render it.
 
-### The palette
-
-- Colours: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `brightBlack`.
-- Styles: `bold`, `dim`, `italic` and `underline`.
-- `plain`, which adds nothing.
-
-Combine styles with `+`: `(bold + red)("failed")`. Two colours in one style write both codes in number order. The
-terminal shows the last, so `red + green` and `green + red` both show green.
-
-- A style takes any mix of strings and `Styled` pieces.
-- Text after a nested piece is written in the outer style again. An empty piece writes nothing.
-- Join pieces with `+`: `red("a") + " b"` is `Styled`.
-- Join a list with `joinToStyled`: `listOf(red("a"), "b").joinToStyled(dim(" | "))` is `Styled`. `joinToString`
-  gives the plain text; use `joinToStyled` to keep the styles.
-- `toString()` and a string template give the plain text, never escape codes.
-- To hand styled text to something that is not a `Terminal`, `render(ansi)` gives the string with or without codes.
-
 ### Overriding the decision
 
 For a `--color=always|never` option, wrap the terminal:
@@ -134,61 +134,8 @@ val terminal = when (colorOption) {
 
 `withAnsi` changes `ansi` and `errAnsi` only. Writes, width and failures still come from the terminal it wraps.
 
-### What `ansi` actually decides
-
-The rules, highest precedence first:
-
-| rule | effect |
-|---|---|
-| `NO_COLOR` set and non-empty | off, always ([no-color.org](https://no-color.org)) |
-| `FORCE_COLOR` / `CLICOLOR_FORCE` set, not empty, not `0` and not `false` | on, even when piped |
-| handle cannot render escapes | off |
-| `CLICOLOR=0` | off |
-| `TERM=dumb` | off |
-| otherwise | on when that stream is a real tty |
-
-- Any other value of `FORCE_COLOR` or `CLICOLOR_FORCE` forces, `yes` included.
-- The names match exactly, Windows included, as [`kern:env`](../env/README.md) reads them: `no_color` is not
-  `NO_COLOR`.
-- Forcing is the one rule that ignores what the handle can render. That is what makes `FORCE_COLOR=1` work for CI
-  logs that are captured rather than displayed.
-- `ansi` answers for standard output and `errAnsi` for standard error, each from its own stream. That is what
-  `ls --color=auto` and git do: a piped stdout loses colour while a stderr still on the terminal keeps it.
-
-**Resolving the environment yourself?** The default terminal uses these two functions. You can call them with your
-own lookup, such as `SystemVariables::get` from [`kern:env`](../env/README.md) or `myEnv::get`:
-
-```kotlin
-fun ansiEnabled(isTty: Boolean, env: (String) -> String?, supported: Boolean = true): Boolean
-fun resolveColumns(env: (String) -> String?, detected: Int? = null): Int
-```
-
-### Sharp edges of colour
-
-- **A `String` on the left wins.** `"a " + red("b")` is a plain `String`. Start with the styled piece, or write
-  `plain("a ", red("b"))`.
-- **Each line is closed on its own.** The reset goes before every line break, and the next line opens its styles
-  again, so `app --color=always | head -1` leaves no colour behind. Line breaks alone are written without codes.
-- **Padding counts characters, not columns.** `length`, `padEnd` and `padStart` count the text without the codes a
-  style adds: `red(name).padEnd(12)`. They count characters as Kotlin's `String.length` does, so columns line up
-  for text whose every character takes one column.
-  - A CJK character counts one but takes two columns. A combining accent counts one but takes none. Emoji vary, so
-    such text does not line up.
-  - A line break counts as one character too, so `red("a\n").padEnd(4)` puts the padding after the break. Pad
-    first, then add the newline.
-- **Your own escape codes.** An escape code you put inside a `String` piece yourself is written unchanged. That is
-  the one way to write a code the palette does not have. `length` and padding count its characters like any other
-  text.
-- **The JVM and Android cannot ask about one stream.** The JDK's console probe is true only when stdin and stdout
-  are both terminals, so `app < input.txt` prints plain text on the JVM though stdout is a terminal. `errAnsi` is
-  on there only when forced. Set `FORCE_COLOR=1` where that matters.
-- **How the other targets ask.** Natively each stream is asked with `isatty`. On Windows each handle also has to
-  accept virtual-terminal processing. Under Node it is `isTTY`, and under WASI the host's file descriptor.
-- **A browser console is never coloured.** It shows escape codes as text. A page has no environment, so not even
-  `FORCE_COLOR` turns colour on there.
-  - `out` goes to `console.log` and `err` to `console.error`. Each call is one console line, so the newline that
-    ends your text is dropped.
-  - Under Node both write to the process streams.
+[Colour](docs/colour.md) lists the palette and the rules that decide `ansi`, and where styled text behaves
+differently from a `String`.
 
 ## Width
 
@@ -197,12 +144,8 @@ size, else `80`.
 
 How the size is detected:
 
-- Linux and Apple: `ioctl(TIOCGWINSZ)`.
-- Windows: `GetConsoleScreenBufferInfo`.
-- Node: the stream's `columns`.
-- Each of these falls back to stderr when stdout is redirected.
-- The JVM, Android, androidNative and WASI cannot detect it. There only `COLUMNS` sets it.
-- A browser has neither a terminal nor an environment. There the width is always `80`.
+- Linux native: `ioctl(TIOCGWINSZ)`. It falls back to stderr when stdout is redirected.
+- The JVM and Android cannot detect it. There only `COLUMNS` sets it.
 
 Because of that fallback, a piped stdout still reports stderr's width, so `columns` is no evidence that stdout is a
 terminal. To wrap only for a person reading, ask `outIsTerminal`:
@@ -222,19 +165,21 @@ under a character, or to align and wrap text that may hold such characters:
 val caret = " ".repeat(line.take(column).displayColumns()) + "^"
 ```
 
-### Details
-
-`resolveColumns` reads `COLUMNS` first, then `detected`:
-
-- It takes `COLUMNS` when it is a whole number above 0 with no spaces around it, so `" 100 "`, `"0"`, `"-5"` and a
-  number too large for an `Int` are ignored.
-- A leading `+` is allowed: `COLUMNS=+100` gives 100.
-- Then it takes `detected` when that is above 0. Otherwise it answers `80`.
-
 ## Failed writes
 
 `yourtool | head -1` closes the pipe while you are still writing. `yourtool > /dev/full` runs out of space. Neither
-throws, so a program that never asks can exit 0 having written nothing. `afterWrites` asks:
+throws, so a program that never asks can exit 0 having written nothing. Each stream keeps its first failure instead:
+
+- After a failed write the stream writes nothing more. Later calls return normally.
+- `writeResult()` keeps answering that first failure, however many writes come after it.
+
+So ask at two points:
+
+1. **Once at the end**, for the exit code. Ask `writeResult()` before exiting and turn it into the code.
+2. **Between steps**, when more work follows a write: see [Stopping between steps](#stopping-between-steps).
+
+`afterWrites` hands `writeResult()` to your block once every write so far has landed, so it makes the check at the
+end:
 
 ```kotlin
 import com.fromwau.kern.result.EmptyResult
@@ -267,101 +212,30 @@ fun cannotWrite(terminal: Terminal, stream: Stream, detail: String?): Int {
 - `BROKEN_PIPE_EXIT` is the shell's 128+SIGPIPE convention for reporting a pipe the reader closed.
 - Import kern's `Result`. Without it, `Result` is Kotlin's own and the `when` does not compile.
 
-`exit` is yours, since ending the process is outside this module:
+`exit` is yours, since ending the process is outside this module.
+[Ending the process](docs/failed-writes.md#ending-the-process) shows it for each platform.
+
+[Failed writes](docs/failed-writes.md) also covers when the block runs, which stream failed, what each platform
+reports, and acting after a closed pipe.
+
+### Stopping between steps
+
+A failed write does not stop your program. An export piped into `head -1` would go on rendering every table for a
+reader that is gone. Ask `writeResult(Stream.Out)` before each expensive step:
 
 ```kotlin
-// commonMain
-expect fun exit(code: Int): Nothing
-
-// jvmMain, androidMain and nativeMain
-actual fun exit(code: Int): Nothing = exitProcess(code)  // import kotlin.system.exitProcess
-
-// jsMain and wasmJsMain, or webMain for both: under Node (import kotlin.js.ExperimentalWasmJsInterop)
-actual fun exit(code: Int): Nothing {
-    processExit(code)
-    error("process.exit returned")
+fun export(terminal: Terminal, tables: List<String>, render: (String) -> String) {
+    for (table in tables) {
+        if (terminal.writeResult(Stream.Out) is Result.Error) return
+        terminal.out(render(table))
+    }
 }
-
-@OptIn(ExperimentalWasmJsInterop::class)
-private fun processExit(code: Int): Unit = js("process.exit(code)")
-
-// wasmWasiMain (import kotlin.wasm.ExperimentalWasmInterop and kotlin.wasm.WasmImport)
-actual fun exit(code: Int): Nothing {
-    procExit(code)
-    error("proc_exit returned")
-}
-
-@OptIn(ExperimentalWasmInterop::class)
-@WasmImport("wasi_snapshot_preview1", "proc_exit")
-private external fun procExit(code: Int)
 ```
 
-Under WASI the host decides what becomes of the code. The Node launcher Kotlin generates for a WASI executable
-ignores it, so the process exits 0 there.
-
-### When the block runs
-
-`afterWrites` calls your block once, with `writeResult()`, after every write so far has landed or failed.
-
-- Only Node needs the wait. It reports a failed write after the write returns, so `writeResult()` right after
-  writing answers success there.
-- Under Node the block runs later. The pending writes keep the process alive until it does, so the block can end
-  the process with nothing left to write.
-- Everywhere else it runs at once. The exception is a call to `afterWrites` from inside another block, as
-  [Writing a long output](#writing-a-long-output) describes.
-
-Make `afterWrites` your last call. Code after it runs after the block on the JVM, Android, natively and under WASI,
-but before the block under Node.
-
-Code that already suspends can ask `awaitWriteResult()` instead. It waits the same way:
-
-```kotlin
-suspend fun finish(terminal: Terminal): Int = exitCode(terminal, terminal.awaitWriteResult())
-```
-
-### Which stream failed
-
-`writeResult()`, `afterWrites` and `awaitWriteResult()` report standard output's failure before standard error's.
-Each error names its `stream`. A stream writes nothing after its first failure.
-
-To ask about one stream alone, call `writeResult(Stream.Out)` or `writeResult(Stream.Err)`. On `defaultTerminal()`
-and `RecordingTerminal`, a failure on the other stream neither hides it nor stands in for it. A terminal of your own
-that overrides only `writeResult()` reports at most the stream that one names.
-
-### What each platform reports
-
-| failure | Linux and macOS | Windows native | WASI | JVM and Android | Node |
-|---|---|---|---|---|---|
-| the reader closed the pipe | `SIGPIPE` ends the process | `BrokenPipe` | `BrokenPipe` | `Unknown` | `BrokenPipe` |
-| a full disk | `Refused` | untested | `Refused` | `Unknown` | `Unknown` |
-| a closed handle (`>&-`, `2>&-`) | `Refused` | untested | `Refused` | `Unknown` | success |
-
-- **Linux and macOS.** A closed pipe ends the process with `SIGPIPE` first. It is `BrokenPipe` on Linux and
-  androidNative after kern:process's `handleWriteSignals()`, and on macOS once you ignore the signal. `Refused` carries
-  the system's message.
-- **Windows native.** A closed pipe is `BrokenPipe`, tested under wine. `Refused` carries the C runtime's message.
-- **WASI.** `Refused` carries the WASI error number.
-- **JVM and Android.** `Unknown` carries the JDK's message.
-- **Node.** Failures arrive from `afterWrites`. `Unknown` carries Node's message. A closed handle is a success,
-  because Node opens `/dev/null` in its place at startup, for standard output and standard error alike.
-
-The JVM raises every failed write as the same exception, without the system's error code, so it cannot tell a
-closed pipe from a full disk. `yourtool | head -1` reaches the `Unknown` branch there. That is why the snippet above
-prints the failure and exits 1 rather than guessing.
-
-On the JVM, `detail` is the JDK's message, in the system's language. `cause` is the `IOException` the JDK threw,
-for you to inspect or log. Elsewhere `cause` is null.
-
-### Sharp edges of failed writes
-
-- **Node keeps running** after a closed pipe.
-- **Your last message under Node.** On Linux, a message the block writes, like `cannotWrite`'s, still reaches
-  standard error before the block ends the process. That holds also when standard error is a pipe, since Node
-  hands it to the pipe at once. Only what the pipe cannot take at once is lost, so a message longer than the pipe's
-  64 KiB can be cut short. Other systems are untested.
-- **A browser console write** cannot fail.
-- **What is untested.** Under WASI only a write the host refuses outright is tested. The closed pipe and full disk
-  answers are untested. On Windows native the full disk and closed handle answers are untested.
+- `writeResult(Stream.Out)` answers for standard output alone, so a failed standard error does not stop the export.
+  Ask `writeResult(Stream.Err)` for work that writes there.
+- End `main` with `afterWrites` as above, so the exit code still reports the failure.
+- For output that is one long run of pieces, `outEach` makes this check for you: see below.
 
 ### Writing a long output
 
@@ -387,43 +261,8 @@ the JVM a closed pipe arrives as `Unknown`, so `exitCode` prints the error and e
 Code that suspends can write a `Flow` the same way, with `outEach` from
 [`kern:terminal-coroutines`](../terminal-coroutines/README.md).
 
-#### Details
-
-- A call to `afterWrites` from inside a block does not run inside it. Its block runs once the running one returns.
-- So a loop that writes and calls `afterWrites` again from its block keeps a flat stack however long it runs. That
-  is how `outEach` works.
-- This holds per thread, for every terminal. Inside a block, another terminal's `afterWrites` waits too.
-- Waiting blocks run in the order they were added.
-- If a block throws, the exception reaches the outermost `afterWrites` call. Under Node it is uncaught. The blocks
-  still waiting are dropped.
-
-### Writing your last message after a closed pipe
-
-On Linux and macOS a write to a closed pipe ends the process with `SIGPIPE` before `writeResult()` can answer. That
-is usually what you want: `yourtool | head -1` stops quietly. kern:terminal does not change it.
-
-When you still need to act after the pipe closes, for example to remove a temporary file or write a last message to
-stderr, call [`kern:process`](../process/README.md#writes-to-a-closed-pipe)'s `handleWriteSignals()` first thing in
-`main`. Writes to the closed pipe then fail as `BrokenPipe`, and its `endByBrokenPipe()` ends the process by `SIGPIPE`
-once you are done, as GNU tools end.
-
-kern:process does not build for macOS and iOS yet. There, ignore the signal yourself; programs your program starts
-then inherit the ignore, so a `yes` started from it prints an error in `yes | head -1` instead of stopping quietly:
-
-```kotlin
-import kotlinx.cinterop.ExperimentalForeignApi
-import platform.posix.SIGPIPE
-import platform.posix.SIG_IGN
-import platform.posix.signal
-
-@OptIn(ExperimentalForeignApi::class)
-fun ignoreBrokenPipes() {
-    signal(SIGPIPE, SIG_IGN)
-}
-```
-
-- Call it first thing in `main`, in `appleMain`.
-- Writes to the closed pipe then fail as `BrokenPipe`.
+`afterWrites` called from inside a block waits for that block to return:
+[Calling `afterWrites` from a block](docs/failed-writes.md#calling-afterwrites-from-a-block).
 
 ## Reading standard input
 
@@ -451,17 +290,8 @@ fun describe(error: ReadError): String = when (error) {
 }
 ```
 
-- The bytes are exactly what was written. A CRLF stays a CRLF, also on Windows, a byte order mark stays, and bytes
-  that are no valid UTF-8 come through. Decoding is yours: `decodeToString()` turns invalid UTF-8 into U+FFFD.
-- It blocks until the writer closes its end. At a terminal that is when the user ends the input, as Ctrl-D does on
-  Linux and macOS and a line starting with Ctrl-Z does on Windows native, so check `inIsTerminal` first when nobody is
-  meant to type.
-- Read it once. The first call uses it up: a second finds nothing more in a pipe or a file, and at a terminal it
-  waits for the user to type again. After `readInLines()`, it reads on from where the lines stopped.
-- Past `maxBytes` the read stops with `ReadError.TooLarge`, one byte past the limit, which `atLeastBytes` holds. The
-  rest is never read. Leave `maxBytes` out to read it all, but give it when standard input may never end, as
-  `< /dev/zero` does: a pipe, a file, a socket or a device are all read alike.
-- `getOrElse` is `com.fromwau.kern.result.getOrElse`, from `kern:result`, which comes along with this module.
+[Reading standard input](docs/reading-input.md) covers what the bytes hold, when the read blocks, `maxBytes`, and
+what each platform reads.
 
 ### Line by line
 
@@ -479,37 +309,6 @@ fun firstLine(terminal: Terminal): Int {
     return 0
 }
 ```
-
-- A line ends at `\n` or `\r\n`, which it leaves out, so a file written on Windows reads like one written on Linux. A
-  lone `\r` stays in the line, and the last line comes even without a `\n` after it.
-- Lines are decoded as UTF-8. Bytes that are no valid UTF-8 become `�` (U+FFFD), one for each bad sequence, the same
-  on every platform, and the line still comes.
-- A failed read is the last item, the same `ReadError` as `readIn()` gives.
-- `maxLineBytes` limits one line, not counting its ending. A longer line is `ReadError.TooLarge`, the last item. Leave
-  it out to allow any line one array can hold, up to about 2 GiB.
-- Each read takes what the system hands over, up to 64 KiB, so it may take more than the line. What it took past the
-  last line you took is kept: a later `readInLines()` or `readIn()`, of any terminal `defaultTerminal()` gives, goes on
-  from there. A program you start afterwards does not see it, as with `head` or any other program that reads ahead.
-
-### What each platform reads
-
-- **JVM and Android** read `System.in`. Every failure, a directory too, is `Unknown`, with the `IOException` as
-  its `cause`. `inIsTerminal` comes from the probe behind `outIsTerminal`, which answers for standard input and
-  output together, so a redirected standard output makes it false.
-- **Linux, macOS, iOS and Android native** read descriptor 0. A directory is `IsADirectory` where the system reports
-  `EISDIR`, as Linux does, and any other failure is `Refused` with the system's message. While a non-blocking
-  descriptor has nothing yet, it waits 10 ms and asks again, as Node does. `inIsTerminal` is `isatty(0)`.
-- **Windows native** reads descriptor 0 the same way, switched to binary mode first so CRLF is not turned into LF.
-  At a console it reads what is typed as Unicode instead and hands it out as UTF-8, since the console's own byte
-  encoding is not UTF-8 and its UTF-8 setting loses every character past ASCII. A line that starts with Ctrl-Z ends
-  the input there. `inIsTerminal` is `isatty(0)`.
-- **WASI** reads descriptor 0, a directory is `IsADirectory`, and any other failure is `Refused` with its errno.
-  `inIsTerminal` is true for a character device that cannot seek, as for the output streams.
-- **Node** reads descriptor 0 synchronously, a directory is `IsADirectory`, and any other failure is `Unknown` with
-  Node's message. While a non-blocking descriptor has nothing yet, it waits 10 ms and asks again. `inIsTerminal` is
-  `tty.isatty(0)`.
-- **A browser** has no standard input: `readIn()` is `ReadError.Unavailable`, so is `readInLines()`'s one item, and
-  `inIsTerminal` is false.
 
 ## Testing
 
@@ -557,6 +356,17 @@ One that overrides only `out` and `err` has these defaults:
 So there is no wrapping and there are no escape codes. To report failures, override `writeResult()`.
 `writeResult(stream)`, `afterWrites` and `awaitWriteResult()` read it, so overriding only `writeResult(stream)`
 leaves `writeResult()` answering success.
+
+## Pages
+
+- [Printing text you do not control](docs/quoting.md): quoting a name as GNU does, escaping running text.
+  `shellQuoted`, `escapeControls`.
+- [Colour](docs/colour.md): the palette, the rules behind `ansi` and `errAnsi`, padding and other sharp edges.
+  `red`, `joinToStyled`, `ansiEnabled`, `resolveColumns`.
+- [Failed writes](docs/failed-writes.md): ending the process, when the block runs, which stream failed, what each
+  platform reports, a closed pipe. `afterWrites`, `awaitWriteResult`, `writeResult`.
+- [Reading standard input](docs/reading-input.md): what the bytes hold, blocking, limits, line endings, reading
+  ahead, what each platform reads. `readIn`, `readInLines`.
 
 ## License
 

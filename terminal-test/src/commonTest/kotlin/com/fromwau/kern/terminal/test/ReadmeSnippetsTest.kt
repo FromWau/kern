@@ -9,9 +9,14 @@ import com.fromwau.kern.terminal.Terminal
 import com.fromwau.kern.terminal.WriteError
 import com.fromwau.kern.terminal.err
 import com.fromwau.kern.terminal.red
+import com.fromwau.kern.terminal.shellQuoted
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+
+private fun sayHello(terminal: Terminal, name: String) {
+    terminal.out("hello, ${name.shellQuoted()}\n")
+}
 
 // Not in the README: the code under test.
 private fun report(terminal: Terminal, missing: String) {
@@ -37,7 +42,7 @@ private fun greet(terminal: Terminal) {
     }
 }
 
-// Not in this README: the failure handling from kern:terminal's README, which a snippet here calls.
+// Not in this README: the failure handling from kern:terminal's Failed writes page, which a snippet here calls.
 private suspend fun finish(terminal: Terminal): Int = exitCode(terminal, terminal.awaitWriteResult())
 
 private fun exitCode(terminal: Terminal, written: EmptyResult<WriteError>): Int =
@@ -58,6 +63,16 @@ private fun cannotWrite(terminal: Terminal, stream: Stream, detail: String?): In
 
 // The README's snippets, kept here so they compile against the real API and do what the README says.
 class ReadmeSnippetsTest {
+
+    @Test
+    fun `the quick start test sees a name with a space quoted on standard output`() {
+        val terminal = RecordingTerminal()
+
+        sayHello(terminal, "Ada Lovelace")
+
+        assertEquals("hello, 'Ada Lovelace'\n", terminal.out)
+        assertEquals("", terminal.err)
+    }
 
     @Test
     fun `a missing file is reported in red`() {

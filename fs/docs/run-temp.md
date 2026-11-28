@@ -147,7 +147,7 @@ Below, "the folder holding the runs" is the parent of `dirs.temp`, which holds e
 
 - The claim is a lock on `.<run id>.lock` beside the folder, taken before the folder is created.
 - A new claim file is `644`, as every new [lock file](locking.md#rules) is. It sits beside the `700` folder.
-- The folder is `700` on Linux, Apple, Android and the JVM on a file system with POSIX permissions. One already there
+- The folder is `700` on Linux, Android and the JVM on a file system with POSIX permissions. One already there
   under a fixed run id is made `700` before the block runs.
 - Windows leaves the folder's permissions to the folder it is made in.
 - The folder holding the runs, and each missing one above it, is made as a shared writer makes a folder: `755`, or
@@ -169,8 +169,7 @@ Below, "the folder holding the runs" is the parent of `dirs.temp`, which holds e
 - A symlink at the run temp's own path is not followed. Claiming is `NotADirectory`.
 - A link put at the run temp's path while the block runs, one leading nowhere too, is `FolderReplaced` when the
   folder is cleared. What it leads to is left alone.
-- On the JVM, Android, macOS and Windows, a link swapped in just as a call reaches the folder can be followed, as for
-  any writer.
+- On the JVM and Android, a link swapped in just as a call reaches the folder can be followed, as for any writer.
 
 ### Clearing stale runs
 

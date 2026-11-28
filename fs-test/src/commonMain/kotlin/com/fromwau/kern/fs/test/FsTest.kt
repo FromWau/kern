@@ -2,7 +2,6 @@ package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.fs.FileError
-import com.fromwau.kern.fs.InternalKernApi
 import com.fromwau.kern.fs.IoCause
 import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.createDirectories
@@ -15,6 +14,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.io.files.Path

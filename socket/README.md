@@ -6,6 +6,43 @@ waits suspends rather than holding a thread.
 
 **Targets:** JVM (Java 22 and later, on x86_64 and aarch64 Linux), linuxX64.
 
+## Quick start
+
+```kotlin
+dependencies {
+    implementation("com.fromwau.kern:socket:$kernVersion")
+}
+```
+
+This program sends one line to the server at a socket file and prints the line it answers. A read or write
+suspends, so a plain `main` calls it through `runBlocking`:
+
+```kotlin
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.socket.SocketError
+import com.fromwau.kern.socket.UnixSocket
+import kotlinx.coroutines.runBlocking
+
+suspend fun ask(path: String, request: String): Result<String, SocketError> =
+    UnixSocket.connect(path).flatMap { socket ->
+        socket.use { it.write("$request\n".encodeToByteArray()).flatMap { _ -> it.readLine() } }
+    }
+
+fun main() = runBlocking {
+    when (val answer = ask("/run/user/1000/myapp.sock", "status")) {
+        is Result.Success -> println("the server says ${answer.value}")
+        is Result.Error -> println("no answer: ${answer.error}")
+    }
+}
+```
+
+- `use` closes the socket when the block ends.
+- On the JVM, run it with `--enable-native-access=ALL-UNNAMED`, as [Platforms](#platforms) says.
+
+The rest of this page covers the build setup, talking to a server, serving, two connected sockets, passing file
+descriptors, how reads and writes behave, the platforms and the errors.
+
 ## Add to your build
 
 ```kotlin

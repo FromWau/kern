@@ -9,7 +9,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-// The README's example, run so it keeps matching the API.
+// The README's quick start, run so it keeps matching the API.
 class ReadmeSnippets {
     private enum class CameraScreen {
         Preview,

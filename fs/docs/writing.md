@@ -44,8 +44,8 @@ fun Path.stamp(): Result<FileStamp, FileError.LookupError>
 - `way` says how it replaced the file: `WriteWay.Renamed` or `WriteWay.InPlace`.
 - `info` is the `FileInfo` of the file it left. It is read once the content and time are in, and for a rename once
   the file is renamed.
-- Linux, Apple and Windows read that info from the written file's own descriptor or handle, so a file another process
-  puts at the path afterwards is never the one it describes.
+- Linux reads that info from the written file's own descriptor, so a file another process puts at the path
+  afterwards is never the one it describes.
 - The JVM and Android look the path up by name right after the write.
 
 ### By rename
@@ -72,7 +72,6 @@ fun Path.stamp(): Result<FileStamp, FileError.LookupError>
 - `executable = true` adds an execute bit for each class that may read the file. `false` leaves the mode alone.
 - `modifiedAt` gives the file that modification time. By rename, the new file gets it before it takes the name. In
   place, it is set once the content is written.
-- Windows native keeps no time before 1601-01-01T00:00:00.0000001Z, so an earlier `modifiedAt` is `WriteFailed`.
 - Windows ignores `ownerOnly` and `executable`. By default, Windows' own rules on a user's profile, which holds
   `%APPDATA%` and `%LOCALAPPDATA%`, let in only that user, `SYSTEM` and the Administrators, so files kern's base
   directories hold are private there all the same.
@@ -125,8 +124,8 @@ This is what each `WriteMode` does to a file that already exists:
 - A rename gives the new file the old one's ACL and extended attributes, an SELinux label included, and takes off
   any the folder's default ACL gave it. One that cannot be copied makes `Auto` write in place and `Atomic` refuse
   with `AtomicRefused(Attributes)`. `Replace` renames anyway and loses it.
-- That copy runs on Linux. The JVM copies only `user.*`, as it cannot see an ACL. Apple and Android do not copy, nor
-  does any target copy `chattr` flags, so a rename loses those.
+- That copy runs on Linux. The JVM copies only `user.*`, as it cannot see an ACL. Android does not copy, nor does any
+  target copy `chattr` flags, so a rename loses those.
 
 To pick one:
 
@@ -278,7 +277,7 @@ something you did not expect.
 - In place it narrows the file itself, so every hard link to it is narrowed. A file you do not own is `WriteFailed`.
 - A refused write, such as `AtomicRefused` or `NameTooLong`, changes nothing, so the file keeps its mode.
 - For a file that must end up `600`, write with `WriteMode.Replace`. It never answers `AtomicRefused`.
-- It applies on Linux, Apple, Android, and the JVM on a file system with POSIX permissions.
+- It applies on Linux, Android, and the JVM on a file system with POSIX permissions.
 - Missing folders are made as [Creating folders](folders-and-moves.md#create-folders) describes.
 
 **`executable`:**
@@ -302,7 +301,7 @@ something you did not expect.
 - A file that cannot be read or written is refused in every mode. So is a folder that cannot be written.
 - `NotRegularFile` keeps a write from opening a FIFO, which waits on a reader that may never come. It also keeps a
   write from replacing a device node with a regular file.
-- [Known limits](../README.md#known-limits) has what the modes cannot promise, such as two writes at once.
+- [Known limits](known-limits.md) has what the modes cannot promise, such as two writes at once.
 
 **Links.** The temp file and the backup sit beside the link's target, not beside the link.
 [`leftovers()`](leftovers.md) looks there.
@@ -317,7 +316,7 @@ something you did not expect.
   once the content is in, to the precision both file systems keep. `ownerOnly = true` still leaves the copy `600`.
 - `modifiedAt` gives the copy that time in place of the one `keepAttributes` keeps. It is set as a write sets it,
   with or without `keepAttributes`, so a copy can carry its source's time without its permissions.
-- Windows keeps the time. Of the permissions, Windows native carries only the read-only flag.
+- Windows keeps the time.
 - A `target` that is the source itself is left as it is. That covers another name, a hard link and a symlink. The
   answer is `Copied.Unchanged(info)`, with the file's info.
 - Like a write, `copyTo` follows a link at `target`. `Writer.copyFrom` puts the copy in the link's place instead, also

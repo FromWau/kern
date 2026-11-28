@@ -8,6 +8,7 @@ import com.fromwau.kern.terminal.Stream
 import com.fromwau.kern.terminal.WriteError
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains

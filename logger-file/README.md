@@ -1,28 +1,33 @@
 # logger-file
 
-A log file is the simplest place to keep what your app logged. It stays when the app crashes, and logrotate can
-manage it. `FileSink` is that sink for [`kern:logger`](../logger/README.md). It appends whole lines to a file, in as
-few writes as the queue allows. It starts a new file when the old one is rotated or deleted. Every failure comes
-back as a typed `FileError` from [`kern:fs`](../fs/docs/types.md).
+## Quick start
+
+`FileSink` is the log file sink for [`kern:logger`](../logger/README.md). A log file stays when the app crashes, and
+logrotate can manage it. Every failure comes back as a typed `FileError` from [`kern:fs`](../fs/docs/types.md).
+
+**Targets:** JVM, Android, linuxX64.
 
 ```kotlin
-import com.fromwau.kern.fs.writer
+implementation("com.fromwau.kern:logger-file:$kernVersion")
+```
+
+```kotlin
 import com.fromwau.kern.logger.*
 import com.fromwau.kern.logger.file.FileSink
 import com.fromwau.kern.result.*
+import kotlinx.io.files.Path
 
-val state = dirs.state.writer().getOrElse { return warn(it) }
-val file = FileSink(state, "app.log", format = LogFormat.JSON)
-Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(file)) }
-    .onError { error -> Log.tag("App").w(error) { "logging to the console only" } }
+fun main() {
+    val file = FileSink(Path("app.log"), format = LogFormat.JSON)
+    Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(file)) }
+        .onError { error -> println("logging to the console only: $error") }
+
+    Log.tag("App").i("version" to "1.2.0") { "started" }   // one JSON line in app.log, and one in the platform's log
+    Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+}
 ```
 
-- `dirs` is an `AppDirs` from [`kern:dirs`](../dirs/README.md). It reaches your classpath through `kern:fs`.
-- `writer()` is kern:fs's [`Writer`](../fs/docs/writer.md).
-- `getOrElse` and `onError` come from [`kern:result`](../result/README.md#consuming-one), along with `onSuccess`
-  and `isError()`.
-
-**Targets:** JVM, Android, linuxX64.
+The rest of this page covers the two ways to make a `FileSink`, how lines are written, failures and rotation.
 
 ## Add to your build
 
@@ -45,6 +50,9 @@ dependencies {
 
 ## The log file
 
+`FileSink` appends whole lines to a file, in as few writes as the queue allows. It starts a new file when the old one
+is rotated or deleted.
+
 There are two ways to make a `FileSink`. Pick by who owns the folder.
 
 **Your app's own log.** `FileSink(writer, name, format, sinkName, onFailure, capacity, drop)` appends to the file
@@ -53,6 +61,23 @@ There are two ways to make a `FileSink`. Pick by who owns the folder.
 - The folders on the way keep to that root.
 - A symlink planted at `name` is replaced by a new file. It is never written through.
 - Missing folders are created.
+
+```kotlin
+import com.fromwau.kern.fs.writer
+import com.fromwau.kern.logger.*
+import com.fromwau.kern.logger.file.FileSink
+import com.fromwau.kern.result.*
+
+val state = dirs.state.writer().getOrElse { return warn(it) }
+val file = FileSink(state, "app.log", format = LogFormat.JSON)
+Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(file)) }
+    .onError { error -> Log.tag("App").w(error) { "logging to the console only" } }
+```
+
+- `dirs` is an `AppDirs` from [`kern:dirs`](../dirs/README.md). It reaches your classpath through `kern:fs`.
+- `writer()` is kern:fs's [`Writer`](../fs/docs/writer.md).
+- `getOrElse` and `onError` come from [`kern:result`](../result/README.md#consuming-one), along with `onSuccess`
+  and `isError()`.
 
 **A file the user picked.** `FileSink(path, format, name, onFailure, capacity, drop)` appends to the file at `path`.
 
@@ -157,9 +182,9 @@ Writing them again can fail, as any write can. That is a failure of the sink lik
 
 ## Platform notes
 
-**Windows.** A native Windows build notices a moved or deleted file the same way. The JVM on Windows opens the file
-so that no other process can move or delete it while it is open. There a rotation succeeds only between a `close()`
-on its `InstalledSink` and the next entry, which opens the file again.
+**Windows.** The JVM on Windows opens the file so that no other process can move or delete it while it is open.
+There a rotation succeeds only between a `close()` on its `InstalledSink` and the next entry, which opens the file
+again.
 
 **A file size limit ends a native process.** Under `ulimit -f` or systemd's `LimitFSIZE=`, the write that crosses
 the limit ends the process with `SIGXFSZ`. Ignore `SIGXFSZ` at the start of `main` to avoid that. The write then

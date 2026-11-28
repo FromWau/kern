@@ -8,6 +8,7 @@ import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.fold
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
+import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.encodeUtf8
 import com.fromwau.kern.text.utf8Size
 import kotlin.time.Instant

@@ -2,18 +2,10 @@
 
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Instant
-
-/** Marks what kern's own sink modules use from the logger's core. It may change in any release. */
-@RequiresOptIn(
-    message = "For kern's own modules, such as logger-file; it may change in any release.",
-    level = RequiresOptIn.Level.ERROR,
-)
-@Retention(AnnotationRetention.BINARY)
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY)
-public annotation class InternalKernApi
 
 /**
  * Counts [count] entries that the sink whose write or close is running on this thread lost by itself, logged between

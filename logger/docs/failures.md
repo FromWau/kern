@@ -1,0 +1,116 @@
+# Failures
+
+What a failed write leads to, how a full queue drops entries, how to watch a sink's health and what each
+`SinkError` means. The [README](../README.md#failures) has the `onFailure` table.
+
+Part of [`logger`](../README.md).
+
+## Drop and Retry
+
+- Under `Drop` the sink is not called while the backoff runs, so a sink that times out on every call cannot slow
+  anything down.
+- Under `Retry` later entries wait in line behind the failed one. A flush or close makes the sink try again at once.
+
+## A full queue
+
+Each sink queues up to `capacity` entries, 10,000 by default. When the queue is full, `drop` decides which entry gives
+way:
+
+- `DropPolicy.OLDEST`, the default, keeps the most recent context.
+- `DropPolicy.NEWEST` keeps the lead-up to the failure.
+
+Once the sink takes a write again after dropping entries, a warning in their place says how many and when:
+
+```
+2026-08-11T14:05:40.112+02:00 WARN    kern.logger - dropped 312 entries this sink did not take, logged between 2026-08-11T12:02:11.034Z and 2026-08-11T12:05:40.101Z dropped=312
+```
+
+The warning is logged at `WARN` with the tag `kern.logger`. It carries the count in its field `dropped`, a `Long`.
+
+- It reaches the sink that dropped the entries whatever that sink's level, so a crash reporter at `ERROR` sees it too.
+- A sink gets at most one such warning a second. Drops in between add to the next warning's count.
+- A close writes a warning that is still pending.
+
+## Watching a sink's health
+
+Each sink keeps a running count of what it lost and how often it failed, so a screen can warn the user when
+logging breaks.
+
+```kotlin
+Log.sinks.value.forEach { sink ->
+    scope.launch {
+        sink.health.collect { health ->
+            val since = health.failingSince
+            if (since != null) showBanner("Logging has failed since $since: ${health.lastError}")
+        }
+    }
+}
+```
+
+| field          | what it holds                                                                 |
+|----------------|-------------------------------------------------------------------------------|
+| `dropped`      | entries the sink never got, for any of the reasons below                      |
+| `failures`     | writes that failed, retries included, and closes that failed                  |
+| `failingSince` | when the current run of failures began; null once a write succeeds again      |
+| `lastError`    | the most recent `SinkError`, kept after the sink recovers                     |
+
+An entry counts as `dropped` when one of these loses it:
+
+- a full queue,
+- a `Drop` failure or its backoff,
+- a close that gave up,
+- a `FileSink` that could not write a line of a deleted log file again.
+
+`health` belongs to one `InstalledSink` and starts at zero for a new one, so a reload that builds its sinks anew
+starts a fresh count. A flush and a close sum every sink of a name, removed ones included, as
+[Flushing and closing](shutdown.md) explains.
+
+`health` changes only when something is dropped, fails or recovers, so collecting it costs nothing while all is well.
+
+`queued`, on the `InstalledSink`, is an `Int`. It says how many entries are waiting at the moment you read it, those
+being written included. It is not a flow, so read it again to see it change.
+
+A `SinkError` is one of four cases:
+
+- `Dropped(error)` is a sink that could not take the entry, with its own typed reason. The reason is one of:
+  - a console stream's `WriteError` from [`kern:terminal`](../../terminal/README.md#failed-writes), saying which stream
+    and why,
+  - a `FileSink`'s `FileError` from [`kern:fs`](../../fs/docs/types.md),
+  - `Thrown(throwable)` for anything the sink's write or close threw, passed through as it is.
+- `TimedOut(pending)` is a close whose time ran out with `pending` entries not yet written.
+- `Lost(count)` is a close finding `count` entries lost under a sink's name since it was first added. That includes a
+  sink removed and added back.
+- `ClosedAlready` comes in the `CloseError` that `close()` on an `InstalledSink` returns, once its sink was removed and
+  has been closed for good. `Log.close()` never reports it.
+
+```kotlin
+when (val error = health.lastError) {
+    is SinkError.Dropped -> showBanner("Logging failed: ${error.error}")
+    is SinkError.TimedOut, is SinkError.Lost, SinkError.ClosedAlready, null -> Unit
+}
+```
+
+The first failure under each sink name is also reported in one line on standard error, whatever the levels say. In an
+Android app standard error goes nowhere.
+
+```
+kern.logger: sink "file:/var/log/app.log" failed: Dropped(error=WriteFailed(path=/var/log/app.log, cause=Denied, exception=/var/log/app.log: Permission denied, at=null))
+```
+
+When the sink threw, the line says `sink "name" threw` and the stack trace follows it. The same goes to every other
+sink as an `ERROR` entry tagged `kern.logger`, with the throw as its exception.
+
+Later failures under that name only count in `health`, until a sink of that name writes successfully. Its next failure
+is reported again. A reload that builds a failing sink anew under the same name does not repeat the line. If standard
+error itself throws, that one line is lost and the logger goes on.
+
+## Details
+
+- Entries a full queue drops show in `health` once the sink takes its next entry or a flush or close starts. Reading
+  `health` counts them at once.
+- Any sink can hold its `capacity` plus the entry being written. A `FileSink` can hold its `capacity` plus up to 256,
+  which it writes at once.
+- A sink of your own that cannot take an entry once closed may return `ClosedAlready` from `write`. It then shows in
+  `health.lastError`. No built-in sink does, since each reopens what it needs.
+- Like console lines, the failure line goes to the process's own standard error, so `System.setErr` does not capture
+  it.

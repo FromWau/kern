@@ -4,14 +4,9 @@ A test of file code needs a folder of its own and some odd things in it: a symli
 may read, a FIFO. It may also need what a killed write leaves behind. This module makes all of that for tests of
 [`kern:fs`](../fs/README.md) code.
 
-- `scratchDir()` makes a scratch folder of the test's own.
-- Small helpers make the symlinks, hard links, permission bits and FIFOs a test sets up. Each fails with `fs`'s typed
-  `FileError` rather than throwing.
-- `leaveLeftover` makes the files a killed write leaves behind.
-
 **Targets:** the same as [`kern:fs`](../fs/README.md).
 
-## Add to your build
+## Quick start
 
 ```kotlin
 dependencies {
@@ -19,32 +14,7 @@ dependencies {
 }
 ```
 
-- KMP consumers put it in `commonTest`.
-- `kern:fs` and `kern:result-test` come along as `api`. `result-test` gives you `assertSuccess()`, as in the examples
-  below.
-- Everything here is in the package `com.fromwau.kern.fs.test`.
-- The assertions of `result-test`, such as `assertSuccess()`, are in `com.fromwau.kern.result`, so
-  `import com.fromwau.kern.result.*` brings them in.
-- Needs what [every kern module needs](../README.md#requirements).
-
-## Rules
-
-- `scratchDir()` makes a new, empty folder, `kern-scratch-<uuid>`, directly under the temp folder. It answers its
-  `Path`.
-- The scratch folder is `755` whatever the umask.
-- Nothing removes it, so a test deletes it when it is done.
-- The temp folder is `$TMPDIR` whenever that is an absolute path. This holds on every target, the JVM included.
-- Otherwise it is the platform's own: `java.io.tmpdir` on the JVM and Android, and the system's on native. On Linux
-  that is `/tmp` when nothing names one.
-- Links in the temp folder's path are resolved, whichever it is. The scratch folder's path is its real one, the same
-  `realPath()` gives.
-- A scratch folder or leftover that cannot be made throws `IllegalStateException`, since the test cannot go on.
-- Every other helper answers an `EmptyResult<FileError>`. It checks its paths as every `fs` call does.
-- It fails with the cause an `fs` call would give, such as `ReadOnly` or `Loop`.
-
-## Tasks
-
-### Use a scratch folder in a test
+This test writes a config only its owner may read into a scratch folder of its own, and checks that it loads.
 
 ```kotlin
 import com.fromwau.kern.fs.*
@@ -73,6 +43,42 @@ class ConfigTest {
 
 If a test sets a folder in it to `000` with `chmod`, give that folder its mode back before `deleteRecursively()`, or
 it cannot be removed.
+
+The rest of this page covers what the module gives you, the build setup, the rules, and the tasks a test meets.
+
+## What it gives you
+
+- `scratchDir()` makes a scratch folder of the test's own.
+- Small helpers make the symlinks, hard links, permission bits and FIFOs a test sets up. Each fails with `fs`'s typed
+  `FileError` rather than throwing.
+- `leaveLeftover` makes the files a killed write leaves behind.
+
+## Add to your build
+
+- KMP consumers put it in `commonTest`.
+- `kern:fs` and `kern:result-test` come along as `api`. `result-test` gives you `assertSuccess()`, as in the examples
+  below.
+- Everything here is in the package `com.fromwau.kern.fs.test`.
+- The assertions of `result-test`, such as `assertSuccess()`, are in `com.fromwau.kern.result`, so
+  `import com.fromwau.kern.result.*` brings them in.
+- Needs what [every kern module needs](../README.md#requirements).
+
+## Rules
+
+- `scratchDir()` makes a new, empty folder, `kern-scratch-<uuid>`, directly under the temp folder. It answers its
+  `Path`.
+- The scratch folder is `755` whatever the umask.
+- Nothing removes it, so a test deletes it when it is done.
+- The temp folder is `$TMPDIR` whenever that is an absolute path. This holds on every target, the JVM included.
+- Otherwise it is the platform's own: `java.io.tmpdir` on the JVM and Android, and the system's on native. On Linux
+  that is `/tmp` when nothing names one.
+- Links in the temp folder's path are resolved, whichever it is. The scratch folder's path is its real one, the same
+  `realPath()` gives.
+- A scratch folder or leftover that cannot be made throws `IllegalStateException`, since the test cannot go on.
+- Every other helper answers an `EmptyResult<FileError>`. It checks its paths as every `fs` call does.
+- It fails with the cause an `fs` call would give, such as `ReadOnly` or `Loop`.
+
+## Tasks
 
 ### Rerun tests when `TMPDIR` changes
 
@@ -185,12 +191,11 @@ These differ by platform. Check them when a test passes on one target and fails 
 - **The JVM runs the `mkfifo` command**, since Java has no call that makes a FIFO, so it needs one on the `PATH`. A
   missing command is `WriteFailed`.
 - **The JVM sets the nine permission bits alone** on a file system without unix attributes.
-- **`setModifiedAt` keeps microseconds on Linux and Apple.** It sets the access time there too. The JVM and Windows
+- **`setModifiedAt` keeps microseconds on Linux.** It sets the access time there too. The JVM and Windows
   keep what the file system keeps.
 - **On the JVM and Android `setModifiedAt` needs read access to the file.** So a file of yours with mode `000` is
   `WriteFailed` there. Linux native sets its time.
-- **Windows**, native or JVM, keeps only whether the owner may write. `chmod` sets that as the file's read-only flag.
-- Windows has no FIFOs, so `mkfifo` on Windows native is `WriteFailed` for every path `fs` would accept.
+- **Windows** keeps only whether the owner may write. `chmod` sets that as the file's read-only flag.
 - Making a symlink on Windows needs Developer Mode or the right to make links.
 - None of the Windows behaviour has been verified on Windows.
 

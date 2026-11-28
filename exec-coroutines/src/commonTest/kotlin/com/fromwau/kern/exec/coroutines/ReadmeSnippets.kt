@@ -9,10 +9,14 @@ import com.fromwau.kern.exec.SystemStarter
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
 
-// The README's samples, compiled here so they keep compiling without warnings. Nothing calls them.
+// The README's samples, compiled here so they keep compiling without warnings. The tests at the end run the quick
+// starts; nothing calls the rest.
 
 private suspend fun printUntilReady(child: Child) {
     child.events()
@@ -35,4 +39,32 @@ private suspend fun killAfterTimeout(child: Child) {
 private suspend fun currentBranch(): String? {
     val git = Command(listOf("git", "branch", "--show-current"))
     return SystemStarter.run(git, timeout = 5.seconds).getOrNull()?.stdout?.trim()
+}
+
+// exec's quick start, which runs through this module. Its main is renamed so that this file declares no entry point.
+private fun listFilesMain() = runBlocking {
+    when (val ls = SystemStarter.run(Command(listOf("ls", "-la")), timeout = 10.seconds)) {
+        is Result.Success -> print(ls.value.stdout)
+        is Result.Error -> println("ls did not finish: ${ls.error}")
+    }
+}
+
+// The quick start's main, renamed as exec's is.
+private fun currentBranchMain() = runBlocking {
+    println("on branch ${currentBranch() ?: "none"}")
+}
+
+class ReadmeSnippetsTest {
+    @Test
+    fun `the quick start prints the current branch or none`() {
+        currentBranchMain()
+    }
+
+    @Test
+    fun `exec's quick start runs ls to its end and prints what it wrote`() {
+        listFilesMain()
+
+        val ls = runBlocking { SystemStarter.run(Command(listOf("ls", "-la")), timeout = 10.seconds) }
+        assertEquals(0, ls.getOrNull()?.exitCode)
+    }
 }

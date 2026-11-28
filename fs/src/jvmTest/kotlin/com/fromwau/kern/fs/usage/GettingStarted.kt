@@ -6,7 +6,7 @@ import com.fromwau.kern.dirs.current
 import com.fromwau.kern.fs.*
 import com.fromwau.kern.result.*
 
-// The README's Getting started, as written there; GettingStartedJvmTest runs it as its own process.
+// The README's Quick start, as written there; GettingStartedJvmTest runs it as its own process.
 
 sealed interface AppError : ResultError {
     data class Dirs(val error: DirsError) : AppError

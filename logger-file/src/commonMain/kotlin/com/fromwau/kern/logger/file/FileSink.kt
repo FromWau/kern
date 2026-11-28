@@ -8,7 +8,6 @@ import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.logger.BatchSink
 import com.fromwau.kern.logger.DropPolicy
-import com.fromwau.kern.logger.InternalKernApi
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.SinkConfig
@@ -22,6 +21,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds

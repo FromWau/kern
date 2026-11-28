@@ -8,6 +8,44 @@ macosArm64, iosArm64, iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosA
 watchosDeviceArm64, androidNativeArm64, androidNativeX64, androidNativeArm32, androidNativeX86. It has no
 platform code, and its tests run on each compiler backend: the JVM, Kotlin/Native on linuxX64, and Node.js.
 
+## Quick start
+
+```kotlin
+dependencies {
+    implementation("com.fromwau.kern:result-coroutines:$kernVersion")
+}
+```
+
+This program looks up a forecast for three cities, two at a time. A city without one would end the whole lookup
+with its error:
+
+```kotlin
+import com.fromwau.kern.result.*
+import com.fromwau.kern.result.coroutines.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+
+data class NoForecast(val city: String) : ResultError
+
+suspend fun forecast(city: String): Result<Int, NoForecast> {
+    delay(100)  // stands in for a network call
+    return if (city == "Atlantis") Err(NoForecast(city)) else Ok(city.length * 3)
+}
+
+fun main() = runBlocking {
+    when (val all = listOf("Vienna", "Oslo", "Lima").parMapResult(concurrency = 2) { forecast(it) }) {
+        is Result.Success -> println("temperatures: ${all.value}")
+        is Result.Error -> println("no forecast for ${all.error.city}")
+    }
+}
+```
+
+`runBlocking` exists on the JVM and native targets. On js and Wasm, call `parMapResult` from a coroutine you already
+run.
+
+The rest of this page covers the build setup, what each function does, and a stream of results end to end. In one
+line each:
+
 ```kotlin
 import com.fromwau.kern.result.coroutines.*
 

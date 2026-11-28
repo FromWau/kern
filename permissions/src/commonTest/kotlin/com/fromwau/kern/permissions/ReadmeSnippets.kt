@@ -24,7 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-// The README's examples, run so they keep matching the API.
+// The examples of the README and its docs pages, run so they keep matching the API.
 class ReadmeSnippets {
     private data class Photo(val bytes: Int)
 

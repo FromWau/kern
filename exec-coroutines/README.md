@@ -1,6 +1,53 @@
 # exec-coroutines
 
-[`kern:exec`](../exec/README.md) for coroutine code.
+[`kern:exec`](../exec/README.md) for coroutine code. It runs a program to its end and hands you what it wrote, or
+hands you a running child's output as a `Flow`, and never blocks the thread your coroutine runs on.
+
+**Targets:** the same as [`kern:exec`](../exec/README.md).
+
+## Quick start
+
+```kotlin
+dependencies {
+    implementation("com.fromwau.kern:exec-coroutines:$kernVersion")
+}
+```
+
+`run()` starts a command, waits for it to exit, and gives you what it wrote and its exit code. A plain `main` calls it
+through `runBlocking`:
+
+```kotlin
+import com.fromwau.kern.exec.Command
+import com.fromwau.kern.exec.SystemStarter
+import com.fromwau.kern.exec.coroutines.run
+import com.fromwau.kern.result.getOrNull
+import kotlinx.coroutines.runBlocking
+import kotlin.time.Duration.Companion.seconds
+
+suspend fun currentBranch(): String? {
+    val git = Command(listOf("git", "branch", "--show-current"))
+    return SystemStarter.run(git, timeout = 5.seconds).getOrNull()?.stdout?.trim()
+}
+
+fun main() = runBlocking {
+    println("on branch ${currentBranch() ?: "none"}")
+}
+```
+
+The rest of this page covers the build setup, a child's events and its exit, and how each call behaves.
+
+## Add to your build
+
+```kotlin
+dependencies {
+    implementation("com.fromwau.kern:exec-coroutines:$kernVersion")
+}
+```
+
+- It brings `kern:exec` and kotlinx-coroutines with it.
+- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
+
+## A child's events and its exit
 
 `events()` hands a child's events to you as a `Flow`, and `awaitExit()` suspends until it has exited. Neither blocks
 the thread your coroutine runs on.
@@ -28,34 +75,6 @@ suspend fun exitCode(child: Child): Int? = when (val exit: Result<Int, ExecError
     }
 }
 ```
-
-`run()` starts a command, waits for it to exit, and gives you what it wrote and its exit code:
-
-```kotlin
-import com.fromwau.kern.exec.Command
-import com.fromwau.kern.exec.SystemStarter
-import com.fromwau.kern.exec.coroutines.run
-import com.fromwau.kern.result.getOrNull
-import kotlin.time.Duration.Companion.seconds
-
-suspend fun currentBranch(): String? {
-    val git = Command(listOf("git", "branch", "--show-current"))
-    return SystemStarter.run(git, timeout = 5.seconds).getOrNull()?.stdout?.trim()
-}
-```
-
-**Targets:** the same as [`kern:exec`](../exec/README.md).
-
-## Add to your build
-
-```kotlin
-dependencies {
-    implementation("com.fromwau.kern:exec-coroutines:$kernVersion")
-}
-```
-
-- It brings `kern:exec` and kotlinx-coroutines with it.
-- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
 
 ## How it behaves
 

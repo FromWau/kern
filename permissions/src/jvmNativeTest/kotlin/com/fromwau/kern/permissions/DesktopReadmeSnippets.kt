@@ -1,20 +1,26 @@
 package com.fromwau.kern.permissions
 
 import com.fromwau.kern.dirs.AppDirs
+import com.fromwau.kern.dirs.BaseDirs
+import com.fromwau.kern.dirs.current
 import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.test.LeftoverKind
 import com.fromwau.kern.fs.test.leaveLeftover
 import com.fromwau.kern.fs.test.scratchDir
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.onError
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-// The README's desktop examples, run so they keep matching the API.
+// The examples of docs/desktop.md, run so they keep matching the API, and the README's quick start, compiled.
 class DesktopReadmeSnippets {
     private val root = scratchDir()
     private val dirs = AppDirs(
@@ -63,6 +69,20 @@ class DesktopReadmeSnippets {
             Choice.Allow -> Consent.Always
             Choice.DontAllow -> Consent.Deny
         }
+    }
+
+    @Test
+    fun `the quick start's answer is remembered so the next run asks nothing`() = runTest {
+        var asked = 0
+        val ask: suspend (Permission) -> Consent = {
+            asked++
+            Consent.Always
+        }
+
+        SystemPermissions(dirs = dirs, ask = ask).request(Permission.Camera).assertSuccess()
+        SystemPermissions(dirs = dirs, ask = ask).request(Permission.Camera).assertSuccess()
+
+        assertEquals(1, asked)
     }
 
     @Test
@@ -120,3 +140,23 @@ class DesktopReadmeSnippets {
 }
 
 private fun titleFor(permission: Permission): String = "Allow ${permission.id}?"
+
+// The quick start's main, renamed so that this file declares no entry point. It reads the terminal, so no test runs
+// it.
+private fun quickStartMain() = runBlocking {
+    val dirs = BaseDirs.current().flatMap { it.forApp("myapp") }.getOrElse {
+        println("no app folders: $it")
+        return@runBlocking
+    }
+    val permissions = SystemPermissions(
+        dirs = dirs,
+        ask = { permission ->
+            print("Allow ${permission.id}? [y/n] ")
+            if (readln() == "y") Consent.Always else Consent.Deny
+        },
+    )
+    when (val camera = permissions.request(Permission.Camera)) {
+        is Result.Success -> println("camera allowed")
+        is Result.Error -> println("camera not allowed: ${camera.error}")
+    }
+}

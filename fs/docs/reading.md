@@ -53,10 +53,6 @@ These hold for every call on this page.
     `TooLarge`. Give it for an endless device such as `/dev/zero`.
   - A folder, a socket and a `BlockDevice` stay `NotRegularFile`. A block device holds a whole disk, not a stream.
   - `trusted` judges the folder before the open, and the FIFO or device once it is open, so after its writer came.
-  - Windows native reads a device such as `NUL` or `COM1` and a named pipe such as `\\.\pipe\name`, unverified on
-    Windows. The C runtime's `stat` is asked about the path before kern types what is there, so a device or pipe may
-    be `NotFound` first. Reading a named pipe likely fails, since each lookup opens it and so connects to its server
-    as a client.
   - The JVM on Windows reads no stream, so there `streams` changes nothing.
 - A file longer than `maxBytes` is `TooLarge`. `readPrefix(maxBytes)` reads at most that much and is never
   `TooLarge`.
@@ -118,8 +114,8 @@ A cache keyed on `size` and `modifiedAt` can miss a change. A write of the same 
 `modifiedAt` on a write and `keepAttributes` on a copy can. Key the cache on `changedAt` too. kern never sets it, so
 it moves on every write.
 
-`changedAt` is null on the JVM on Windows, on Windows' FAT, and on the JVM without unix attributes. There size and
-time are all there is.
+`changedAt` is null on the JVM on Windows and on the JVM without unix attributes. There size and time are all
+there is.
 
 ### Find a command on PATH
 
@@ -153,8 +149,8 @@ println("loaded ${text.length} characters of $config, written ${loaded?.modified
 You often want to log which file a read loaded, and when it was written. A second look-up after the read could
 find a different file, one put at the path after the read. `accept` avoids that.
 
-`accept` is handed the info of the file the read opened, before any of it is read, so record it there. On the JVM,
-Android and Windows the info is looked up by the path just after the open, as the [Reference](#reference) describes.
+`accept` is handed the info of the file the read opened, before any of it is read, so record it there. On the JVM and
+Android the info is looked up by the path just after the open, as the [Reference](#reference) describes.
 
 On a refused read whose `Refused.path` is the file, `Refused.info` is the `FileInfo` to record. `Refused.path` is
 always the file for `Accept`. `accept` saw the same info, and a read `trusted` refuses never asks `accept`.
@@ -208,9 +204,8 @@ on a platform.
 - `fileSize()` is the byte count of a regular file. Anything else is `NotRegularFile`.
 - `modifiedAt()` is a `kotlin.time.Instant`, to the precision the file system keeps.
 - `isSymlink()` does not follow the path, so a dangling link is one too, and nothing at all is `NotFound`.
-- Following a link is verified on Linux, Apple and the JVM. Windows native has not been verified.
+- Following a link is verified on Linux and the JVM.
 - `realPath()` is the absolute path with every link resolved, for a path that exists.
-- On Windows `realPath()` drops the `\\?\` prefix: `C:\x`, and a share as `\\server\share\x`.
 
 **Permissions:**
 
@@ -220,25 +215,24 @@ on a platform.
 - `anyExecute` says whether the owner, the group or everyone else may run it.
 - No owner comes with it, so the bits alone cannot tell whether another user may write. `info().ownedByMe` says
   whether you own it.
-- It is null on Windows, native or JVM, where who may read comes from the folder's access rules.
-- `mayExecute()` asks `access` on Linux and Apple, `Os.access` on Android and `Files.isExecutable` on the JVM, which
+- It is null on Windows, where who may read comes from the folder's access rules.
+- `mayExecute()` asks `access` on Linux, `Os.access` on Android and `Files.isExecutable` on the JVM, which
   asks `access` on Linux and macOS. It judges as the real user, which differs from the effective one only in a setuid
   program.
 - `mayExecute()` is `true` for root on any regular file with an execute bit, as the system lets root run it.
 - `mayExecute()` is `false` for anything but a regular file, a folder included, since only a file runs.
-- On Windows, native or JVM, `mayExecute()` is `true` for any regular file. Windows has no execute bit, and the
-  file's extension decides what runs.
+- On Windows `mayExecute()` is `true` for any regular file. Windows has no execute bit, and the file's extension
+  decides what runs.
 - `currentUserId()` is the effective uid, the user `ownedByMe` compares the owner with. It is what D-Bus `EXTERNAL`
   authentication and a polkit `unix-user` subject ask for.
-- `currentUserId()` is `geteuid` on Linux and Apple and `Os.geteuid` on Android. The JVM asks the JDK's `UnixSystem`
+- `currentUserId()` is `geteuid` on Linux and `Os.geteuid` on Android. The JVM asks the JDK's `UnixSystem`
   once per process, which reads `getuid`, the same uid unless the JVM was started setuid; it is null on a JVM
   without the `jdk.security.auth` module.
-- `currentUserId()` is null on Windows, native or JVM, where a user is a SID rather than a number.
+- `currentUserId()` is null on Windows, where a user is a SID rather than a number.
 
 **`info()` by platform:**
 
-- Windows, native or JVM, reads no `permissions` or owner, so those are null. The JVM there reads no `changedAt` or
-  `links` either. Windows native reads `changedAt` from NTFS's change time, null on FAT, unverified on Windows.
+- The JVM on Windows reads no `permissions`, owner, `changedAt` or `links`, so those are null.
 - The JVM on a file system with POSIX permissions but no unix attributes reads no `changedAt` and no setuid, setgid or
   sticky bits.
 - Android reads the modification time in a second lookup, so a file replaced in between can mix the two.
@@ -254,11 +248,10 @@ on a platform.
 
 **`accept`:**
 
-- On Linux and Apple the `FileInfo` is read from the open file, so a file moved over the path after the open is never
+- On Linux the `FileInfo` is read from the open file, so a file moved over the path after the open is never
   the one described.
 - The JVM and Android look the path up after the open. They answer `Inaccessible` when its file key says it no
   longer names the file opened.
-- On Windows the path is looked up after the open with no such check. The JVM there has no file keys, and native
-  reads through kotlinx-io, which hands out no handle.
+- The JVM on Windows has no file keys, so there the path is looked up after the open with no such check.
 - A file refused before it is opened, as `TooLarge`, a folder, or by a trusted read, is never passed to `accept`.
 - What `accept` throws is thrown from the read.

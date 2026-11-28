@@ -7,6 +7,43 @@ drop the child, not when this process exits.
 
 **Targets:** JVM (Java 22 and later, on x86_64 and aarch64 Linux), linuxX64.
 
+## Quick start
+
+To run a command to its end and read what it wrote, add [`kern:exec-coroutines`](../exec-coroutines/README.md). It
+brings `kern:exec` with it:
+
+```kotlin
+dependencies {
+    implementation("com.fromwau.kern:exec-coroutines:$kernVersion")
+}
+```
+
+`run` suspends until the command exits, so a plain `main` calls it through `runBlocking`:
+
+```kotlin
+import com.fromwau.kern.exec.Command
+import com.fromwau.kern.exec.SystemStarter
+import com.fromwau.kern.exec.coroutines.run
+import com.fromwau.kern.result.Result
+import kotlinx.coroutines.runBlocking
+import kotlin.time.Duration.Companion.seconds
+
+fun main() = runBlocking {
+    when (val ls = SystemStarter.run(Command(listOf("ls", "-la")), timeout = 10.seconds)) {
+        is Result.Success -> print(ls.value.stdout)
+        is Result.Error -> println("ls did not finish: ${ls.error}")
+    }
+}
+```
+
+- `ls.value` also holds `stderr` and `exitCode`. Any exit code is a success: `grep` finding nothing exits 1.
+- On the JVM, run it with `--enable-native-access=ALL-UNNAMED`, as [Platforms](#platforms) says.
+- To read the output while the command still runs, use `next()` from `kern:exec` alone:
+  [Running a command](#running-a-command) shows it.
+
+The rest of this page covers the build setup, running a command and reading its events, stopping and detaching a
+child, the platforms, the errors, the sharp edges and testing.
+
 ## Add to your build
 
 ```kotlin

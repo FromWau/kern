@@ -436,11 +436,9 @@ when each one comes.
 - Windows keeps no such permissions, so there a private writer is a shared one. By default, Windows' own rules on a
   user's profile, which holds `%APPDATA%` and `%LOCALAPPDATA%`, let in only that user, `SYSTEM` and the Administrators,
   so files kern's base directories hold are private there all the same.
-- Linux and iOS open each folder on the way one at a time without following a link, so a folder swapped for a link
-  while a call runs is never entered.
-- The JVM, Android, macOS and Windows reach each folder by its path and check it just before use, so a folder swapped
+- Linux opens each folder on the way one at a time without following a link, so a folder swapped for a link while a
+  call runs is never entered.
+- The JVM and Android reach each folder by its path and check it just before use, so a folder swapped
   for a link in that moment is followed.
-- On Windows a root replaced by another folder may go unnoticed. The JVM there cannot tell one folder from another,
-  and Windows native is unverified.
-- On Windows a name Win32 trims or reads as a device goes as written, so `...` or `a/.. ` names the root itself and
-  `logs/CON` writes to the console device, not to a file in `logs`. This was seen under wine, not on Windows.
+- On Windows a root replaced by another folder may go unnoticed, since the JVM there cannot tell one folder from
+  another.

@@ -12,6 +12,15 @@ import com.fromwau.kern.terminal.defaultTerminal
 
 // The README's samples, compiled here so they keep compiling without warnings. Nothing calls them.
 
+private fun countingUntilAShutdownRequestExitsZero() {
+    val stop = stopOnShutdownRequest(exitCode = 0)
+        .onError { println("shutdown requests are not handled: $it") }
+        .getOrNull() ?: return
+    var rounds = 0L
+    while (!stop.requested) rounds++
+    println("${stop.request} after $rounds rounds")
+}
+
 private class Server {
     fun stop() = Unit
 

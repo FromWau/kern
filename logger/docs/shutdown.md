@@ -1,0 +1,113 @@
+# Flushing and closing
+
+What `close` and `flush` wait for, what they report, and how they count what was lost. The
+[README](../README.md#shutdown-and-tests) shows where to close the logger.
+
+Part of [`logger`](../README.md).
+
+## Closing
+
+`close(timeout)` waits up to `timeout`, five seconds by default, for every sink's queue. Then it closes each sink.
+
+- It also waits for a sink you removed with `configure`, while that sink still writes what it had queued.
+- A sink in a `Retry` backoff tries again at once.
+- A `Retry` write that fails while close waits is tried again after the sink's backoff. That goes on until it is
+  written or the time runs out.
+
+`close` returns `Ok` only when every sink did all of this:
+
+- wrote everything queued before the call,
+- never lost an entry since it was added,
+- closed cleanly.
+
+So its result alone can decide an exit status. Dropping an entry is a failure, whatever dropped it: a full queue, a
+`Drop` write, a line a `FileSink` could not write again, or an earlier close that ran out of time. A sink you removed
+with `configure` counts too, after it was closed, when it dropped entries or its close failed.
+
+Otherwise `close` returns `CloseError`. Its `errors` map the name of each sink that failed to its `SinkError`s, in this
+order:
+
+- `TimedOut(pending)` when the time ran out. `pending` counts every entry not yet written, a write still running
+  included. All but the running write are dropped. That write may yet land, and the sink is closed once it returns.
+- The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
+  file was deleted. Another is an error when the warning for entries the sink dropped could not be written.
+- `Lost(count)` when `count` entries were lost under that name since it was first added, a sink removed and added back
+  included. Every close reports the whole count, including a loss an earlier flush or close reported.
+
+The entries a timed-out close drops are counted in its `TimedOut`. From the next close on they are in `Lost`.
+
+Each name is one entry. A sink removed with `configure` adds into the entry of its name, while it drains and after it
+was closed. Each sink's own [`health`](failures.md#watching-a-sinks-health) counts only what it dropped. The list for
+a name then has one `TimedOut` and one `Lost`, each summed over those sinks. Look a sink up by its name:
+
+```kotlin
+Log.close().onError { failed ->
+    failed.errors["file:app.log"]?.let { errors -> System.err.println("app.log: $errors") }
+}
+```
+
+The sinks stay configured and take the next entry, so call `close` to shut down, not to stop logging. To stop logging
+to a sink, remove it with `configure`.
+
+The logger has no exit hook of its own. On the JVM and native, entries still queued when the process ends are lost.
+
+The workers never keep a JVM or Android process alive. Each sink runs on its own view of `Dispatchers.IO`, whose
+threads are daemon threads.
+
+## Flushing
+
+A flush waits for the queues without closing anything. Use it to check that entries were written.
+
+`flush(timeout)` waits the same way, five seconds by default, for configured and removed sinks alike. It keeps every
+entry queued. It fails only when a sink lost entries, with `FlushError.Lost(lost, stillQueued)`.
+
+- `lost` says how many entries each sink name lost since the last flush or close.
+- `stillQueued` maps each sink name still holding entries to its `Pending`, as `StillQueued` below does. It is empty
+  when every sink wrote everything.
+
+Both maps are keyed by sink name, and each name is one entry. A sink removed while still draining adds into the entry
+of its name. So does one that lost entries before it was removed:
+
+```kotlin
+Log.flush().onError { error ->
+    when (error) {
+        is FlushError.Lost -> error.lost.forEach { (name, count) -> System.err.println("$name lost $count") }
+        FlushError.CannotWait -> Unit
+    }
+}
+```
+
+A flush reports each loss once. The next flush reports only what was lost after it, while `close` still counts it. A
+close resets it too: a flush after a close reports only what was lost since that close.
+
+Otherwise flush succeeds with one of two `Flushed` values:
+
+- `FullyWritten` when every sink wrote everything queued before the call.
+- `StillQueued(pending)` when some sinks still hold entries and nothing is lost. Each name has a `Pending`. The sink
+  writes those entries as its `onFailure` says.
+
+A `Pending` is one of two:
+
+- `GaveUp(count, error)` for a `Retry` sink whose write failed while flush waited. That ends the wait for that sink at
+  once.
+- `TimedOut(count)` for a sink still writing when the time ran out.
+
+When a removed sink still draining shares the name, the counts add up. The entry is then a `GaveUp` if any of them gave
+up, with the configured sink's error before a removed one's.
+
+A test or an audit that needs every entry written compares with `Ok(Flushed.FullyWritten)`. `isError()` is not that
+check. It is false for `StillQueued`, where nothing is lost but some entries are not written yet.
+
+```kotlin
+val everythingWritten = Log.flush() == Ok(Flushed.FullyWritten)
+```
+
+## What flush and close count
+
+- `health.dropped` counts each dropped entry once, as it is dropped, whatever dropped it. That includes a close that ran
+  out of time.
+- A `TimedOut(pending)` also counts a write still running, which is dropped only if it then fails, so `pending` can be
+  one more than what that close added to `health.dropped`.
+- Called from inside a sink's own write, `flush()` and `close()` do not wait for that sink. They report it as pending at
+  once, and `close()` leaves it open.
+- A sink removed with `configure` from inside its own write is removed at once. It is closed once that write returns.

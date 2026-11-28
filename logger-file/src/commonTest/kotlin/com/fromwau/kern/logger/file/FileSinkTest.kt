@@ -12,7 +12,6 @@ import com.fromwau.kern.fs.writer
 import com.fromwau.kern.logger.CloseError
 import com.fromwau.kern.logger.FlushError
 import com.fromwau.kern.logger.Flushed
-import com.fromwau.kern.logger.InternalKernApi
 import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.Pending
 import com.fromwau.kern.logger.SinkConfig
@@ -29,6 +28,7 @@ import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains

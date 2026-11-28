@@ -2,6 +2,7 @@ package com.fromwau.kern.terminal
 
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.InternalKernApi
 
 private const val CHUNK_LENGTH = 64 * 1024
 

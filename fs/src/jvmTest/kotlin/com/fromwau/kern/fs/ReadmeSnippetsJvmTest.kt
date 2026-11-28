@@ -916,7 +916,7 @@ class ReadmeSnippetsJvmTest {
         assertEquals(emptyList(), SystemFileSystem.list(elsewhere))
     }
 
-    /** The README's name check from Path names, as written there. */
+    /** The README's name check from Check a name someone typed, as written there. */
     private fun save(
         dirs: AppDirs,
         name: String,
@@ -939,7 +939,7 @@ class ReadmeSnippetsJvmTest {
         assertFalse(SystemFileSystem.exists(dir / "escape.txt"))
     }
 
-    /** The README's manifest check from Path names, as written there. */
+    /** The README's manifest check from Check a relative path from a manifest, as written there. */
     private fun unpack(
         stage: Writer,
         manifest: Map<String, ByteArray>,

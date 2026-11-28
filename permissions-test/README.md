@@ -4,10 +4,40 @@
 request as you script it, and records what was requested. A test of code that asks for a permission then shows no
 dialog and does not depend on the device it runs on.
 
+**Targets:** the same as [`kern:permissions`](../permissions/README.md).
+
+## Quick start
+
+```kotlin
+dependencies {
+    testImplementation("com.fromwau.kern:permissions-test:$kernVersion")
+}
+```
+
+The code under test picks a camera screen from the user's answer. The test scripts two answers, then grants the
+camera the way the user would in the settings:
+
 ```kotlin
 import com.fromwau.kern.permissions.*
 import com.fromwau.kern.permissions.test.FakePermissions
 import com.fromwau.kern.result.*
+import kotlinx.coroutines.test.runTest
+import kotlin.test.*
+
+enum class CameraScreen {
+    Preview,
+    AskAgain,
+    OfferSettings,
+}
+
+suspend fun openCamera(permissions: Permissions): CameraScreen =
+    when (val answer = permissions.request(Permission.Camera)) {
+        is Result.Success -> CameraScreen.Preview
+        is Result.Error -> when (answer.error) {
+            NotGranted.OnlyInSettings -> CameraScreen.OfferSettings
+            NotGranted.Denied, NotGranted.NoActivity -> CameraScreen.AskAgain
+        }
+    }
 
 @Test
 fun `the camera screen follows what the user granted`() = runTest {
@@ -24,7 +54,7 @@ fun `the camera screen follows what the user granted`() = runTest {
 }
 ```
 
-**Targets:** the same as [`kern:permissions`](../permissions/README.md).
+The rest of this page covers the build setup and how the fake answers.
 
 ## Add to your build
 

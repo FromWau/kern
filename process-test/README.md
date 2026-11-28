@@ -9,6 +9,46 @@ you a fake instead. `FakeShutdownSource` is a test `ShutdownSource` for [`kern:p
 
 **Targets:** the same as [`kern:process`](../process/README.md).
 
+## Quick start
+
+```kotlin
+dependencies {
+    testImplementation("com.fromwau.kern:process-test:$kernVersion")
+}
+```
+
+A loop that polls a stop, tested by sending it a Ctrl-C between two jobs:
+
+```kotlin
+import com.fromwau.kern.process.*
+import com.fromwau.kern.process.test.FakeShutdownSource
+import com.fromwau.kern.result.getOrNull
+import kotlin.test.*
+
+fun runJobs(source: ShutdownSource, jobs: List<() -> Unit>): Int {
+    val stop = source.stopOnShutdownRequest().getOrNull() ?: return 0
+    var done = 0
+    for (job in jobs) {
+        if (stop.requested) break
+        job()
+        done++
+    }
+    return done
+}
+
+@Test
+fun `an interrupt stops the loop before the next job`() {
+    val source = FakeShutdownSource()
+
+    val done = runJobs(source, listOf({ source.request(ShutdownRequest.Interrupt) }, {}))
+
+    assertEquals(1, done)
+    assertEquals(130, source.exitCode)
+}
+```
+
+The rest of the page covers the build setup, sending a request to a handler, and the fake's sharp edges.
+
 ## Add to your build
 
 ```kotlin

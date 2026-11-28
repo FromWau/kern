@@ -1,7 +1,6 @@
 package com.fromwau.kern.logger.sentry
 
 import com.fromwau.kern.logger.DropPolicy
-import com.fromwau.kern.logger.InternalKernApi
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.LogSink
@@ -13,6 +12,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.text.InternalKernApi
 import io.sentry.kotlin.multiplatform.Sentry
 import io.sentry.kotlin.multiplatform.SentryLevel
 import io.sentry.kotlin.multiplatform.log.SentryLogLevel

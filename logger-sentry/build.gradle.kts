@@ -25,6 +25,8 @@ kotlin {
 
             // No Sentry type is in the API; the app declares Sentry itself to call Sentry.init.
             implementation(libs.sentry.kotlin.multiplatform)
+            // The logger's hooks for kern's own sinks are marked with text's InternalKernApi.
+            implementation(project(":text"))
         }
 
         commonTest.dependencies {

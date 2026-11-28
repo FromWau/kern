@@ -13,6 +13,30 @@ class ReadmeSnippetsTest {
         printed += message
     }
 
+    // The quick start's main, renamed so that this file declares no entry point.
+    private fun quickStartMain(args: Array<String>) {
+        val commands = listOf("status", "commit", "push")
+        val written = args.firstOrNull() ?: "stauts"
+        if (written in commands) {
+            println("running $written")
+        } else {
+            val hint = didYouMean(written, commands)?.let { ", did you mean '$it'?" } ?: ""
+            println("unknown command '$written'$hint")
+        }
+    }
+
+    @Test
+    fun `the quick start runs a known command and suggests one for a typo or none for an unrelated word`() {
+        quickStartMain(emptyArray())
+        quickStartMain(arrayOf("push"))
+        quickStartMain(arrayOf("triangle"))
+
+        assertEquals(
+            listOf("unknown command 'stauts', did you mean 'status'?", "running push", "unknown command 'triangle'"),
+            printed,
+        )
+    }
+
     @Test
     fun `an unknown command is answered with the command it most likely meant`() {
         val commands = listOf("status", "commit", "push")
