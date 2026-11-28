@@ -47,6 +47,9 @@ val optIn = KernOptIn(
 // A module with no Android implementation sets `kern.androidTarget=false`.
 val androidTarget = findProperty("kern.androidTarget")?.toString()?.toBooleanStrict() ?: true
 
+// A module whose code is wrong on iOS sets `kern.iosTargets=false`, and still builds macOS where Apple is opted in.
+val iosTargets = findProperty("kern.iosTargets")?.toString()?.toBooleanStrict() ?: true
+
 // Applied by hand: with the plugin present and no android target configured, AGP fails the module's configuration.
 if (androidTarget) {
     pluginManager.apply("com.android.kotlin.multiplatform.library")
@@ -92,11 +95,8 @@ kotlin {
     }
 
     if (optIn.apple) {
-        listOf(
-            macosArm64(),
-            iosArm64(),
-            iosSimulatorArm64(),
-        ).forEach { appleTarget ->
+        val ios = if (iosTargets) listOf(iosArm64(), iosSimulatorArm64()) else emptyList()
+        (listOf(macosArm64()) + ios).forEach { appleTarget ->
             appleTarget.binaries.framework {
                 baseName = "Kern$frameworkName"
                 isStatic = true

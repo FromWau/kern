@@ -2,6 +2,7 @@
 kernVersion = "0.7.0"
 
 agp = "9.5.1"
+androidx-activity = "1.13.0"
 android-compileSdk = "37"
 # 26 is where Android got `java.nio.file`, which is how kotlinx-io moves a file, so below it a failed write
 # cannot put its backup back and reports a damaged file instead. Lower it and that case stops working.
@@ -22,6 +23,7 @@ kotlinx-serialization = "1.13.0"
 sentry-kmp = "0.29.0"
 
 [libraries]
+androidx-activity = { module = "androidx.activity:activity", version.ref = "androidx-activity" }
 android-gradlePlugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 dotenv-gradlePlugin = { module = "com.fromwau:dotenv-gradle", version.ref = "dotenv-gradle" }
 kotlin-gradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }

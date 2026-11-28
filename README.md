@@ -27,6 +27,8 @@ Pick a module from the table. The last column says what it brings along.
 | [`fs`](fs/README.md) | `Path` helpers that return typed errors: `dir / "name"`, read, write by rename or in place, append, list, walk, move, delete and lock; `mayExecute()` and `currentUserId()` | `dirs`; at runtime `host`, `text` |
 | [`fs-test`](fs-test/README.md) | test helpers for `fs`: `scratchDir()`, and `symlinkTo`, `hardLinkTo`, `chmod` and `mkfifo` failing with `fs`'s `FileError` | `fs`, `result-test` |
 | [`fs-coroutines`](fs-coroutines/README.md) | `awaitLock`: the `fs` file lock, waiting by suspending instead of blocking the thread; `changes()` and `textChanges()`: a flow of a file's `info()` or text each time it changes, by the system's watch, a lookup on a timer, or for `/proc` and `/sys` a read on a timer | `fs`, coroutines; at runtime `host` |
+| [`permissions`](permissions/README.md) | whether the app holds a runtime permission, and `request` to ask the user through Android's dialog or, on the desktop, your own prompt with the answer remembered; a permission not granted is a typed error, `requiring` runs work once every permission it needs is granted, and `grants` follows a grant as it changes | `result`, coroutines; on Android `androidx.activity`; elsewhere `dirs`, `fs`; at runtime atomicfu, and serialization-json elsewhere |
+| [`permissions-test`](permissions-test/README.md) | `FakePermissions`: holds the grants a test chooses, answers each request as scripted, records what was requested, and emits each change through `grants` | `permissions` |
 | [`process`](process/README.md) | `onShutdownRequest` or `stopOnShutdownRequest`: a handler, or a flag your loop polls, for Ctrl-C, `SIGTERM` and `SIGHUP`, then the shell's 128+N exit code; `handleWriteSignals`: a write to a closed pipe fails instead of ending the process | `result`; at runtime `host` |
 | [`process-test`](process-test/README.md) | `FakeShutdownSource`: sends a shutdown request to your handler or stop in a test and records the exit code, without exiting | `process` |
 | [`exec`](exec/README.md) | `SystemStarter.start`: run a program with the argument list you give, read its stdout and stderr as it writes them, `stop` it by a signal or `detach` from it; nothing stops behind your back | `result`, kotlinx-io; at runtime `env`, `host`, `text` |
@@ -64,6 +66,7 @@ Every kern function that returns a value marks it as one to use. With Kotlin's r
   Kotlin offers. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64 and linuxArm64,
   and Node.js for JS, Wasm and WASI.
 - `exec`, `exec-coroutines` and `exec-test` build for the JVM and linuxX64 only.
+- `permissions` and `permissions-test` build macOS where Apple targets are built, but never iOS.
 
 kern builds and releases only targets whose tests run reliably on its own machines.
 
