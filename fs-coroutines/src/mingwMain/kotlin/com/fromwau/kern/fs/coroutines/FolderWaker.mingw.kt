@@ -87,12 +87,12 @@ internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatc
             val error = GetLastError().toInt()
             reads.forEach { it.close() }
             val missing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
-            return if (missing) FolderWatch.Missing else FolderWatch.Refused
+            return if (missing) FolderWatch.Missing else FolderWatch.Refused("CreateFileW $folder error $error")
         }
         val read = FolderChanges.startOrNull(names, directory)
         if (read == null) {
             reads.forEach { it.close() }
-            return FolderWatch.Refused
+            return FolderWatch.Refused("CreateEventW or ReadDirectoryChangesW $folder")
         }
         reads += read
     }

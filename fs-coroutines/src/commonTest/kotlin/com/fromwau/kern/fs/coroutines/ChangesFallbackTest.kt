@@ -41,6 +41,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
+private val REFUSED = FolderWatch.Refused("refused by the test")
+
 // The operating system's watch is replaced here, so these run on virtual time and say when changes() looks.
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChangesFallbackTest {
@@ -66,7 +68,7 @@ class ChangesFallbackTest {
     }
 
     /**
-     * Hands out [watches] in turn, [FolderWatch.Refused] once they run out, and counts the calls; [onCall] runs with
+     * Hands out [watches] in turn, [REFUSED] once they run out, and counts the calls; [onCall] runs with
      * each call's number before it answers.
      */
     private class Opener(
@@ -81,7 +83,7 @@ class ChangesFallbackTest {
             calls++
             asked += folders
             onCall(calls)
-            return left.removeFirstOrNull() ?: FolderWatch.Refused
+            return left.removeFirstOrNull() ?: REFUSED
         }
     }
 
@@ -307,7 +309,7 @@ class ChangesFallbackTest {
     @Test
     fun `a refused watch on a link's folders looks every pollEvery`() = runTest {
         val target = linkToDotfiles()
-        val opener = Opener(FolderWatch.Refused)
+        val opener = Opener(REFUSED)
         val answers = answers(opener)
         assertEquals(5, answers.size())
 
@@ -321,7 +323,7 @@ class ChangesFallbackTest {
     @Test
     fun `cancelling a collection that polls after a refusal stops its lookups`() = runTest {
         file.writeText("a = 1").assertSuccess()
-        val polls = file.changes(pollEvery, StandardTestDispatcher(testScheduler), Opener(FolderWatch.Refused))
+        val polls = file.changes(pollEvery, StandardTestDispatcher(testScheduler), Opener(REFUSED))
         val collector = backgroundScope.launch { polls.collect {} }
         runCurrent()
 
@@ -334,7 +336,7 @@ class ChangesFallbackTest {
     @Test
     fun `a refused watch looks every pollEvery and asks for no watch again`() = runTest {
         file.writeText("a = 1").assertSuccess()
-        val opener = Opener(FolderWatch.Refused)
+        val opener = Opener(REFUSED)
         val answers = answers(opener)
         assertEquals(5, answers.size())
 
@@ -351,7 +353,7 @@ class ChangesFallbackTest {
     @Test
     fun `a refused watch on a folder that is not there is not asked for again`() = runTest {
         val config = dir / "config" / "app.toml"
-        val opener = Opener(FolderWatch.Refused, FakeWaker())
+        val opener = Opener(REFUSED, FakeWaker())
         val answers = answers(opener, config)
         assertEquals(Err(FileError.NotFound(config)), answers.tryReceive().getOrNull())
 
@@ -598,7 +600,7 @@ class ChangesFallbackTest {
     @Test
     fun `a lookup on the timer answers only what differs`() = runTest {
         file.writeText("a = 1").assertSuccess()
-        val answers = answers(Opener(FolderWatch.Refused))
+        val answers = answers(Opener(REFUSED))
         assertEquals(5, answers.size())
 
         wait(pollEvery * 3)

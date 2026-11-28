@@ -16,7 +16,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -39,9 +41,12 @@ class FolderWakerJvmTest {
     fun `a folder that is not there is Missing everywhere but macOS`() {
         val dir = scratchDir()
         try {
-            val onMac = System.getProperty("os.name").startsWith("Mac")
-            val expected = if (onMac) FolderWatch.Refused else FolderWatch.Missing
-            assertEquals(expected, openFolderWaker(mapOf(dir / "missing" to setOf("app.toml"))))
+            val watch = openFolderWaker(mapOf(dir / "missing" to setOf("app.toml")))
+            if (System.getProperty("os.name").startsWith("Mac")) {
+                assertIs<FolderWatch.Refused>(watch)
+            } else {
+                assertEquals(FolderWatch.Missing, watch)
+            }
         } finally {
             SystemFileSystem.delete(dir)
         }
@@ -63,7 +68,7 @@ class FolderWakerJvmTest {
             repeat(2_000) { _ ->
                 val watch = openFolderWaker(mapOf(dir / "config" to setOf("app.toml")))
                 (watch as? FolderWaker)?.close()
-                assertNotEquals(FolderWatch.Refused, watch)
+                assertTrue(watch !is FolderWatch.Refused, "refused: ${(watch as? FolderWatch.Refused)?.why}")
             }
         } finally {
             stop.set(true)

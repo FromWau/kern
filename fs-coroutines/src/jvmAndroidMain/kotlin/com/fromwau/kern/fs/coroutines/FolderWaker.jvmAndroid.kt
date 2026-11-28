@@ -31,11 +31,11 @@ private val SLICE = 250.milliseconds
  */
 internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch {
     inotify?.let { return it.subscribe(folders) }
-    if (hostOs == HostOs.MacOs) return FolderWatch.Refused
+    if (hostOs == HostOs.MacOs) return FolderWatch.Refused("the macOS WatchService only polls")
     val service = try {
         FileSystems.getDefault().newWatchService()
-    } catch (_: Exception) {
-        return FolderWatch.Refused
+    } catch (e: Exception) {
+        return FolderWatch.Refused("newWatchService: $e")
     }
     return try {
         val watched = mutableMapOf<WatchKey, Set<String>>()
@@ -52,7 +52,7 @@ internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatc
             e is NoSuchFileException || e is NotDirectoryException -> FolderWatch.Missing
             // A file where a folder on the way belongs is a folder still to be made, as one not there is.
             folders.keys.any { !File(it.toString()).isDirectory } -> FolderWatch.Missing
-            else -> FolderWatch.Refused
+            else -> FolderWatch.Refused("WatchService register: $e")
         }
     }
 }

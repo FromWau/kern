@@ -98,8 +98,27 @@ class SharedInotifyTest {
 
         val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"), Path("/w/y") to setOf("a")))
 
-        assertEquals(FolderWatch.Refused, watch)
+        assertEquals(FolderWatch.Refused("inotify_add_watch /w/y errno 28 (ENOSPC)"), watch)
         assertEquals(emptySet(), kernel.watched())
+    }
+
+    @Test
+    fun `a folder the system will not watch is Refused with its errno and leaves no watch behind`() {
+        val kernel = FakeInotifyCalls(existing = setOf("/w/x", "/w/y"), forbidden = setOf("/w/y"))
+
+        val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"), Path("/w/y") to setOf("a")))
+
+        assertEquals(FolderWatch.Refused("inotify_add_watch /w/y errno 13"), watch)
+        assertEquals(emptySet(), kernel.watched())
+    }
+
+    @Test
+    fun `an instance the system will not open is Refused with its errno`() {
+        val kernel = FakeInotifyCalls(existing = setOf("/w/x"), opens = false)
+
+        val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")))
+
+        assertEquals(FolderWatch.Refused("inotify_init1 errno 24"), watch)
     }
 
     @Test
@@ -121,11 +140,13 @@ class SharedInotifyTest {
 /**
  * inotify as the kernel keeps it, in memory: one watch per path given the lowest number free, at most [watchLimit] of
  * them as `max_user_watches` allows, an IN_IGNORED queued for each removed watch, and events readable only once
- * delivered.
+ * delivered. A [forbidden] path is refused as EACCES, and no instance opens unless it [opens], as with EMFILE.
  */
 private class FakeInotifyCalls(
     private val existing: Set<String>,
     private val watchLimit: Int = Int.MAX_VALUE,
+    private val forbidden: Set<String> = emptySet(),
+    private val opens: Boolean = true,
 ) : InotifyCalls {
     private val lock = reentrantLock()
     private var nextFd = 3
@@ -153,7 +174,10 @@ private class FakeInotifyCalls(
         val _ = news.trySend(Unit)
     }
 
-    override fun open(): InotifyFds = lock.withLock { InotifyFds(nextFd++, nextFd++).also { fds += it.inotify } }
+    override fun open(): OpenedInotify = lock.withLock {
+        if (!opens) return OpenedInotify.Refused(callFailed("inotify_init1", 24, null))
+        InotifyFds(nextFd++, nextFd++).also { fds += it.inotify }
+    }
 
     override fun addWatch(
         fd: Int,
@@ -161,7 +185,10 @@ private class FakeInotifyCalls(
         mask: Int,
     ): AddedWatch = lock.withLock {
         if (path !in existing) return AddedWatch.Missing
-        if (path !in watches && watches.size >= watchLimit) return AddedWatch.LimitReached
+        if (path in forbidden) return AddedWatch.Refused(callFailed("inotify_add_watch $path", 13, null))
+        if (path !in watches && watches.size >= watchLimit) {
+            return AddedWatch.LimitReached(callFailed("inotify_add_watch $path", 28, "ENOSPC"))
+        }
         val wd = watches[path] ?: generateSequence(1) { it + 1 }.first { it !in watches.values }
         watches[path] = wd
         AddedWatch.Added(wd)

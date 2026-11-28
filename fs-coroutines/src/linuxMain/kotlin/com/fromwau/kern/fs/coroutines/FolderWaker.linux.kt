@@ -35,6 +35,7 @@ import platform.posix.errno
 import platform.posix.poll
 import platform.posix.pollfd
 import platform.posix.read
+import platform.posix.strerror
 import platform.posix.write
 
 // Room for many events at once; one event is at most its header and a name of NAME_MAX + 1 bytes.
@@ -47,13 +48,14 @@ internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatc
 
 @OptIn(ExperimentalForeignApi::class)
 private object NativeInotifyCalls : InotifyCalls {
-    override fun open(): InotifyFds? {
+    override fun open(): OpenedInotify {
         val inotify = inotify_init1(IN_NONBLOCK or IN_CLOEXEC)
-        if (inotify < 0) return null
+        if (inotify < 0) return OpenedInotify.Refused(failed("inotify_init1"))
         val wake = eventfd(0.convert(), EFD_NONBLOCK or EFD_CLOEXEC)
         if (wake < 0) {
+            val why = failed("eventfd")
             val _ = platform.posix.close(inotify)
-            return null
+            return OpenedInotify.Refused(why)
         }
         return InotifyFds(inotify, wake)
     }
@@ -67,10 +69,13 @@ private object NativeInotifyCalls : InotifyCalls {
         return when {
             wd >= 0 -> AddedWatch.Added(wd)
             errno == ENOENT || errno == ENOTDIR -> AddedWatch.Missing
-            errno == ENOSPC -> AddedWatch.LimitReached
-            else -> AddedWatch.Refused
+            errno == ENOSPC -> AddedWatch.LimitReached(failed("inotify_add_watch $path"))
+            else -> AddedWatch.Refused(failed("inotify_add_watch $path"))
         }
     }
+
+    /** Why [call] failed, by the errno it left and the system's text for it. */
+    private fun failed(call: String): String = callFailed(call, errno, strerror(errno)?.toKString())
 
     override fun removeWatch(
         fd: Int,

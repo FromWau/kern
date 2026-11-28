@@ -50,8 +50,8 @@ internal class FfmInotifyCalls : InotifyCalls {
     private fun handle(name: String, descriptor: FunctionDescriptor, vararg options: Linker.Option): MethodHandle =
         linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), descriptor, *options)
 
-    private val inotifyInit1 = handle("inotify_init1", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
-    private val eventfd = handle("eventfd", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
+    private val inotifyInit1 = handle("inotify_init1", FunctionDescriptor.of(JAVA_INT, JAVA_INT), errnoState)
+    private val eventfd = handle("eventfd", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
     private val inotifyAddWatch = handle(
         "inotify_add_watch",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
@@ -63,18 +63,24 @@ internal class FfmInotifyCalls : InotifyCalls {
     private val writeCall = handle("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
     private val closeCall = handle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
 
-    private fun MemorySegment.errno(): Errno? = Errno.fromOrNull(errnoHandle.get(this, 0L) as Int)
+    private fun MemorySegment.errnoNumber(): Int = errnoHandle.get(this, 0L) as Int
 
-    override fun open(): InotifyFds? {
+    private fun MemorySegment.errno(): Errno? = Errno.fromOrNull(errnoNumber())
+
+    private fun MemorySegment.failed(call: String): String = callFailed(call, errnoNumber(), errno()?.name)
+
+    override fun open(): OpenedInotify = Arena.ofConfined().use { arena ->
+        val state = arena.allocate(stateLayout)
         val flags = InitFlag.NONBLOCK.bit or InitFlag.CLOEXEC.bit
-        val inotify = inotifyInit1.invokeWithArguments(flags) as Int
-        if (inotify < 0) return null
-        val wake = eventfd.invokeWithArguments(0, flags) as Int
+        val inotify = inotifyInit1.invokeWithArguments(state, flags) as Int
+        if (inotify < 0) return OpenedInotify.Refused(state.failed("inotify_init1"))
+        val wake = eventfd.invokeWithArguments(state, 0, flags) as Int
         if (wake < 0) {
+            val why = state.failed("eventfd")
             val _ = closeCall.invokeWithArguments(inotify)
-            return null
+            return OpenedInotify.Refused(why)
         }
-        return InotifyFds(inotify, wake)
+        InotifyFds(inotify, wake)
     }
 
     override fun addWatch(
@@ -88,8 +94,8 @@ internal class FfmInotifyCalls : InotifyCalls {
             wd >= 0 -> AddedWatch.Added(wd)
             else -> when (state.errno()) {
                 Errno.ENOENT, Errno.ENOTDIR -> AddedWatch.Missing
-                Errno.ENOSPC -> AddedWatch.LimitReached
-                else -> AddedWatch.Refused
+                Errno.ENOSPC -> AddedWatch.LimitReached(state.failed("inotify_add_watch $path"))
+                else -> AddedWatch.Refused(state.failed("inotify_add_watch $path"))
             }
         }
     }

@@ -5,8 +5,8 @@ package com.fromwau.kern.fs.coroutines
  * descriptor.
  */
 internal interface InotifyCalls {
-    /** A new non-blocking instance with its wake descriptor, or null when the system will not open both. */
-    fun open(): InotifyFds?
+    /** A new non-blocking instance with its wake descriptor, or why the system will not open both. */
+    fun open(): OpenedInotify
 
     /** Watches the file or folder at [path] for the events in [mask]. */
     fun addWatch(
@@ -39,7 +39,13 @@ internal interface InotifyCalls {
  * An inotify instance's descriptor, and the eventfd its reader waits on beside it. A descriptor closed while a thread
  * waits on it stays open in the kernel until that wait ends, so the reader is woken rather than left to its slice.
  */
-internal data class InotifyFds(val inotify: Int, val wake: Int)
+internal data class InotifyFds(val inotify: Int, val wake: Int) : OpenedInotify
+
+/** What [InotifyCalls.open] answers: the [InotifyFds], or [Refused]. */
+internal sealed interface OpenedInotify {
+    /** The system will not open them, [why] naming the call and its errno. */
+    data class Refused(val why: String) : OpenedInotify
+}
 
 /** What [InotifyCalls.addWatch] answers. */
 internal sealed interface AddedWatch {
@@ -49,12 +55,19 @@ internal sealed interface AddedWatch {
     /** Nothing is there, or a file is where a folder on the way belongs. */
     data object Missing : AddedWatch
 
-    /** The user's watch limit is reached. */
-    data object LimitReached : AddedWatch
+    /** The user's watch limit is reached, [why] naming the call and its errno. */
+    data class LimitReached(val why: String) : AddedWatch
 
-    /** The system will not watch it for another reason, such as permissions. */
-    data object Refused : AddedWatch
+    /** The system will not watch it for another reason, such as permissions, [why] naming the call and its errno. */
+    data class Refused(val why: String) : AddedWatch
 }
+
+/** Why [call] failed with [errno], with the errno's [name] when it is known. */
+internal fun callFailed(
+    call: String,
+    errno: Int,
+    name: String?,
+): String = if (name == null) "$call errno $errno" else "$call errno $errno ($name)"
 
 /** What one [InotifyCalls.await] ends with. */
 internal enum class InotifyWait {

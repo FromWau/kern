@@ -29,7 +29,10 @@ internal class SharedInotify(private val calls: InotifyCalls) {
      * folder or a new instance, and [FolderWatch.Missing] when a folder is not there.
      */
     fun subscribe(folders: Map<Path, Set<String>>): FolderWatch = lock.withLock {
-        val instance = current ?: open() ?: return FolderWatch.Refused
+        val instance = current ?: when (val opened = calls.open()) {
+            is InotifyFds -> start(opened)
+            is OpenedInotify.Refused -> return FolderWatch.Refused(opened.why)
+        }
         val files = folders.flatMap { (folder, names) -> names.map { folder / it } }
         val subscription = Subscription(instance, files)
         instance.subscriptions += subscription
@@ -37,15 +40,16 @@ internal class SharedInotify(private val calls: InotifyCalls) {
             when (val added = instance.hold(subscription, folder.toString(), FOLDER_WATCH_MASK)) {
                 is AddedWatch.Added -> subscription.watchFolder(added.wd, names)
                 AddedWatch.Missing -> return subscription.closeWith(FolderWatch.Missing)
-                AddedWatch.LimitReached, AddedWatch.Refused -> return subscription.closeWith(FolderWatch.Refused)
+                is AddedWatch.LimitReached -> return subscription.closeWith(FolderWatch.Refused(added.why))
+                is AddedWatch.Refused -> return subscription.closeWith(FolderWatch.Refused(added.why))
             }
         }
         subscription.watchFiles()
         subscription
     }
 
-    private fun open(): Instance? {
-        val instance = Instance(calls.open() ?: return null)
+    private fun start(fds: InotifyFds): Instance {
+        val instance = Instance(fds)
         current = instance
         readers.launch { instance.read() }
         return instance
@@ -70,7 +74,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
             path: String,
             mask: Int,
         ): AddedWatch {
-            if (closed) return AddedWatch.Refused
+            if (closed) return AddedWatch.Refused("the shared inotify instance is closed")
             // Without MASK_ADD a second holder's mask would replace the first's on their shared watch.
             val added = calls.addWatch(fd, path, mask or InotifyEvent.MASK_ADD.bit)
             if (added is AddedWatch.Added) {
@@ -185,7 +189,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
         fun watchFiles() {
             for (file in files) {
                 val added = instance.hold(this, file.toString(), FILE_WATCH_MASK)
-                if (added == AddedWatch.LimitReached) refused = true
+                if (added is AddedWatch.LimitReached) refused = true
                 val old = if (added is AddedWatch.Added) fileWatches.put(file, added.wd) else fileWatches.remove(file)
                 if (old != null) instance.release(this, old)
             }

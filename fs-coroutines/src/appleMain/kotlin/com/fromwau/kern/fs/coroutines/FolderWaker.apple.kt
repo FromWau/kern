@@ -8,6 +8,7 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.toKString
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
@@ -32,6 +33,7 @@ import platform.posix.O_EVTONLY
 import platform.posix.O_NONBLOCK
 import platform.posix.errno
 import platform.posix.open
+import platform.posix.strerror
 import platform.posix.timespec
 
 private const val EVENTS_AT_ONCE = 8
@@ -49,14 +51,15 @@ private const val FOLDER_GONE = NOTE_DELETE or NOTE_RENAME or NOTE_REVOKE
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch {
     val queue = kqueue()
-    if (queue < 0) return FolderWatch.Refused
+    if (queue < 0) return FolderWatch.Refused(failed("kqueue"))
     val folderFds = mutableListOf<Int>()
     for (folder in folders.keys) {
         val folderFd = open(folder.toString(), O_EVTONLY)
         val refusal = when {
             // A file where a folder on the way belongs is a folder still to be made.
-            folderFd < 0 -> if (errno == ENOENT || errno == ENOTDIR) FolderWatch.Missing else FolderWatch.Refused
-            !register(queue, folderFd) -> FolderWatch.Refused
+            folderFd < 0 && (errno == ENOENT || errno == ENOTDIR) -> FolderWatch.Missing
+            folderFd < 0 -> FolderWatch.Refused(failed("open $folder"))
+            !register(queue, folderFd) -> FolderWatch.Refused(failed("kevent $folder"))
             else -> null
         }
         if (refusal != null) {
@@ -72,6 +75,10 @@ internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatc
 }
 
 /** Adds [fd] to [queue] for every change kqueue tells of a file; false when it could not. */
+/** Why [call] failed, by the errno it left and the system's text for it. */
+@OptIn(ExperimentalForeignApi::class)
+private fun failed(call: String): String = callFailed(call, errno, strerror(errno)?.toKString())
+
 @OptIn(ExperimentalForeignApi::class)
 private fun register(queue: Int, fd: Int): Boolean = memScoped {
     val change = alloc<kevent>()

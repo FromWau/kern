@@ -88,7 +88,7 @@ internal fun Path.everyChange(
     val watched = when (watch) {
         is Watch.System -> changes(watch.fallback, dispatcher, ::openFolderWaker)
         // After a refusal no watch is asked for again, so every answer comes from a lookup.
-        is Watch.Poll -> changes(watch.every, dispatcher, openWaker = { FolderWatch.Refused })
+        is Watch.Poll -> changes(watch.every, dispatcher, openWaker = { FolderWatch.Refused("polling was asked for") })
     }
     return flow {
         // A path no call can take never changes into one that can, so its error is the one answer.
@@ -145,7 +145,10 @@ internal fun Path.changes(
                     folders.keys.map { it.folderIdentity() } == identities
             }
 
-            val watch = if (refused) FolderWatch.Refused else runToEnd(dispatcher) { openWaker(folders) }
+            val watch = when {
+                refused -> FolderWatch.Refused("an earlier watch was refused")
+                else -> runToEnd(dispatcher) { openWaker(folders) }
+            }
             if (watch == FolderWatch.Missing) {
                 look(folders.keys)
                 refused = awaitMissingFolder(folders.keys, dispatcher, openWaker) { unmoved() }
@@ -191,7 +194,7 @@ private suspend fun awaitMissingFolder(
     val spot = withContext(dispatcher) { missingSpot(folders) } ?: return false
     val watched = spot.watched ?: return true
     val watch = runToEnd(dispatcher) { openWaker(mapOf(watched to setOf(spot.below.name))) }
-    if (watch !is FolderWaker) return watch == FolderWatch.Refused
+    if (watch !is FolderWaker) return watch is FolderWatch.Refused
     return watch.useOn(dispatcher) { waker ->
         // A folder made while the watch was set up, a link on the way pointed elsewhere, or the folder above swapped
         // tells this watch nothing, so each is looked for after every wake. A look names nothing on the way down.
@@ -308,8 +311,8 @@ internal sealed interface FolderWatch {
     /** The folder was not there to watch. */
     data object Missing : FolderWatch
 
-    /** The system will not watch the folder. */
-    data object Refused : FolderWatch
+    /** The system will not watch the folder, [why] naming the call that refused and how. */
+    data class Refused(val why: String) : FolderWatch
 }
 
 /** The system's watch on some folders, for some file names in each. */
