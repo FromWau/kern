@@ -11,8 +11,10 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
@@ -53,12 +55,20 @@ public data class Finished(val stdout: String, val stderr: String, val exitCode:
  *
  * @param timeout how long to wait for the exit; past it the group is stopped and the call answers
  * [ExecError.TimedOut]. Null waits as long as it takes.
+ * @param dispatcher where the blocking work runs: [Starter.start] and each blocking [Child.next]. By default threads of
+ * `Dispatchers.IO` not bound by its thread limit, as for [events]. A [SuspendingChild] is awaited on the caller's
+ * context instead. A test in virtual time passes its test dispatcher, as in
+ * `starter.run(command, timeout, dispatcher = StandardTestDispatcher(testScheduler))`.
  * @return the [Finished] command, or why it did not finish: what [Starter.start] answered, [ExecError.TimedOut], or
  * the error of a [ChildEvent.Failed] before the timeout. One during the stop after the timeout is part of that stop,
  * and the call answers [ExecError.TimedOut].
  */
-public suspend fun Starter.run(command: Command, timeout: Duration? = null): Result<Finished, ExecError> {
-    val child = when (val started = start(command)) {
+public suspend fun Starter.run(
+    command: Command,
+    timeout: Duration? = null,
+    dispatcher: CoroutineDispatcher = waiting,
+): Result<Finished, ExecError> {
+    val child = when (val started = startOn(dispatcher, command)) {
         is Result.Success -> started.value
         is Result.Error -> return Err(started.error)
     }
@@ -83,7 +93,7 @@ public suspend fun Starter.run(command: Command, timeout: Duration? = null): Res
                 }
             }
             while (true) {
-                val event = child.readNext() ?: break
+                val event = child.readNext(dispatcher) ?: break
                 val keeping = exitCode == null && !timedOut.isCompleted
                 when (event) {
                     is ChildEvent.Output -> if (keeping) {
@@ -145,12 +155,32 @@ private fun Child.killAndLetGo() {
     detach()
 }
 
+/** [Starter.start] on [dispatcher], not awaited by a cancelled caller; a child started after that is stopped. */
+@OptIn(ExperimentalCoroutinesApi::class)
+private suspend fun Starter.startOn(
+    dispatcher: CoroutineDispatcher,
+    command: Command,
+): Result<Child, ExecError.StartError> {
+    val starting = inBackground.async(dispatcher) { start(command) }
+    try {
+        return starting.await()
+    } catch (thrown: Throwable) {
+        val _ = starting.invokeOnCompletion { failure ->
+            val started = if (failure == null) starting.getCompleted() else null
+            if (started is Result.Success) {
+                val _ = inBackground.launch { started.value.stopGroup() }
+            }
+        }
+        throw thrown
+    }
+}
+
 /**
  * [Child.next], read so that cancelling the call abandons the read instead of detaching the child as [events] does:
  * the pid then stays held until the stop that follows lets go of it.
  */
-private suspend fun Child.readNext(): ChildEvent? =
-    if (this is SuspendingChild) awaitNext() else inBackground.async(waiting) { next() }.await()
+private suspend fun Child.readNext(dispatcher: CoroutineDispatcher): ChildEvent? =
+    if (this is SuspendingChild) awaitNext() else inBackground.async(dispatcher) { next() }.await()
 
 // Outlives the call: the stop after a cancellation or a Failed, and a read a cancellation abandoned.
 private val inBackground = CoroutineScope(SupervisorJob() + Dispatchers.Default)

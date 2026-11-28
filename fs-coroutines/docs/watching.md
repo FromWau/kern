@@ -87,7 +87,8 @@ Symlinks:
 
 - It reads when collection starts, then `every` after each read ends and you have handled its answer, if it gave
   one, so a slow read or a slow collector stretches the gap.
-- The reads run on the collector's thread and block it, as under any watch. Add `flowOn` with a dispatcher for
-  blocking work to read elsewhere.
-- The wait between reads is a `delay`, so under `runTest` it passes on virtual time.
+- The reads run on `dispatcher`, as under any watch, so on the collector's thread only when you pass
+  `Dispatchers.Unconfined` or a dispatcher of that thread.
+- The wait between reads is a `delay`, so under `runTest` it passes on virtual time once you pass
+  `dispatcher = Dispatchers.Unconfined` or a test dispatcher. Otherwise the reads and lookups run on real IO threads.
 - A procfs or sysfs file reports size 0 and is read to its end, so `maxBytes` bounds what it gives.

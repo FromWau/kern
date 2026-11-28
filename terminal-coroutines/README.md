@@ -62,6 +62,9 @@ dependencies {
 - Pieces are joined into writes of about 64 K characters. A longer piece is written alone, never split.
 - `Styled` pieces are coloured when `terminal.ansi` is true.
 - After each write it waits with `awaitWriteResult()`, so a failure is seen before the next write.
+- Each write runs on the optional `dispatcher`, `Dispatchers.IO` by default, so a write that blocks, such as one to a
+  full pipe, never blocks the thread your coroutine runs on. On JS, Wasm and WASI, which have one thread, the default
+  is `Dispatchers.Default`. The flow is collected on your coroutine's context.
 
 It returns success after the last piece, also for an empty flow, or a failure, as `awaitWriteResult()` answers it.
 

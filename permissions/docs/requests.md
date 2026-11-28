@@ -28,6 +28,8 @@ Part of [`permissions`](../README.md).
 - Cancelling a waiting request takes it out of the line. Cancelling one that shares an ask leaves the ask for the
   others. Cancelling one whose dialog is open leaves the dialog open, and the next request waits until the user
   answers it.
+- `request` and `grants` are safe to call from the main thread: kern reads and writes its own file on
+  `Dispatchers.IO`, or on the `dispatcher` you pass `SystemPermissions`.
 - A grant can change at any time, as the user may take it away in the settings. The call that needs it answers last:
   handle its own error even after a grant.
 

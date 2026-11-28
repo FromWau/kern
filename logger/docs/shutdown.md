@@ -46,6 +46,9 @@ Log.close().onError { failed ->
 }
 ```
 
+`awaitClosed` does the same without blocking a thread, so you can call it from a main thread. It closes the sinks on
+its `dispatcher`, one at a time on `Dispatchers.IO` by default, `Dispatchers.Default` on JS and Wasm.
+
 The sinks stay configured and take the next entry, so call `close` to shut down, not to stop logging. To stop logging
 to a sink, remove it with `configure`.
 

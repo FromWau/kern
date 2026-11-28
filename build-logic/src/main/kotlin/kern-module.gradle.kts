@@ -50,6 +50,11 @@ val androidTarget = findProperty("kern.androidTarget")?.toString()?.toBooleanStr
 // A module whose code is wrong on iOS sets `kern.iosTargets=false`, and still builds macOS where Apple is opted in.
 val iosTargets = findProperty("kern.iosTargets")?.toString()?.toBooleanStrict() ?: true
 
+// A module with no Windows or no Apple code sets these to false. Their own names, as a `-P` switching the group on
+// for the whole build would win over a module's `kern.mingwTarget=false`.
+val mingwSupported = findProperty("kern.mingwSupported")?.toString()?.toBooleanStrict() ?: true
+val appleSupported = findProperty("kern.appleSupported")?.toString()?.toBooleanStrict() ?: true
+
 // Applied by hand: with the plugin present and no android target configured, AGP fails the module's configuration.
 if (androidTarget) {
     pluginManager.apply("com.android.kotlin.multiplatform.library")
@@ -90,11 +95,11 @@ kotlin {
         attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, jvmTargetJdk)
     }
     linuxX64()
-    if (optIn.mingw) {
+    if (optIn.mingw && mingwSupported) {
         mingwX64()
     }
 
-    if (optIn.apple) {
+    if (optIn.apple && appleSupported) {
         val ios = if (iosTargets) listOf(iosArm64(), iosSimulatorArm64()) else emptyList()
         (listOf(macosArm64()) + ios).forEach { appleTarget ->
             appleTarget.binaries.framework {
@@ -124,10 +129,12 @@ tasks.named("check") { dependsOn(jvmTestOnTarget) }
 // Kotlin/Native runs no linuxArm64 test on an x86-64 host. With qemu-user-binfmt installed the kernel runs ARM64
 // binaries through qemu, so this is an ordinary native test task, the glibc Kotlin/Native links against loaded from
 // its own sysroot. A child the tests start from an ARM64 binary inherits that and runs the same way.
+// Only where linuxArm64 is opted in: a pure module builds it by default, and linuxX64's tests already cover its
+// Kotlin/Native code, which qemu could not prove more reliably.
 val konanHome = providers.environmentVariable("KONAN_DATA_DIR").orNull?.let(::File)
     ?: File(System.getProperty("user.home"), ".konan")
 kotlin.targets.withType<KotlinNativeTarget>()
-    .matching { it.konanTarget == KonanTarget.LINUX_ARM64 }
+    .matching { optIn.linuxArm64 && it.konanTarget == KonanTarget.LINUX_ARM64 }
     .configureEach {
         val binary = binaries.getTest(NativeBuildType.DEBUG)
         val run = tasks.register<KotlinNativeHostTest>("linuxArm64Test") {

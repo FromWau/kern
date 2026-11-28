@@ -56,7 +56,7 @@ class FolderWakerLinuxTest {
             val waker = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("app.toml"))))
             waker.use {
                 dir.chmod(0b111_000_000).assertSuccess()
-                assertEquals(Wake.Look, withTimeout(10.seconds) { it.next() })
+                assertEquals(Wake.Look, withTimeout(10.seconds) { it.next(WatchWaits) })
             }
         } finally {
             SystemFileSystem.delete(dir)
@@ -70,7 +70,7 @@ class FolderWakerLinuxTest {
             val waker = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("app.toml"))))
             waker.use {
                 (dir / "app.toml").writeText("a = 1").assertSuccess()
-                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.next() })
+                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.next(WatchWaits) })
             }
         } finally {
             dir.deleteRecursively().assertSuccess()
@@ -84,7 +84,7 @@ class FolderWakerLinuxTest {
             val waker = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("app.toml"))))
             waker.use {
                 (dir / "log.txt").writeText("started").assertSuccess()
-                assertNotEquals(Wake.Changed, withTimeout(10.seconds) { it.next() })
+                assertNotEquals(Wake.Changed, withTimeout(10.seconds) { it.next(WatchWaits) })
             }
         } finally {
             dir.deleteRecursively().assertSuccess()
@@ -123,7 +123,7 @@ class FolderWakerLinuxTest {
             val waker = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("app.toml"))))
             waker.use {
                 // Not cancelled on a timeout: a wait that never got a thread could not finish its cancellation either.
-                val wait = async { it.next() }
+                val wait = async { it.next(WatchWaits) }
                 val woke = withTimeoutOrNull(10.seconds) { wait.await() }
                 release.complete(Unit)
                 wait.join()
@@ -196,7 +196,7 @@ class FolderWakerLinuxTest {
 
     private suspend fun FolderWaker.nextNews(): Wake {
         while (true) {
-            val wake = next()
+            val wake = next(WatchWaits)
             if (wake != Wake.Quiet) return wake
         }
     }

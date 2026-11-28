@@ -72,7 +72,7 @@ class FolderWakerMingwTest {
             waker.use {
                 (dir / "log.txt").writeText("started").assertSuccess()
                 val wakes = mutableListOf<Wake>()
-                val _ = withTimeoutOrNull(1.seconds) { while (true) wakes += it.next() }
+                val _ = withTimeoutOrNull(1.seconds) { while (true) wakes += it.next(WatchWaits) }
                 assertFalse(Wake.Changed in wakes, "wakes: $wakes")
             }
         } finally {
@@ -83,7 +83,7 @@ class FolderWakerMingwTest {
     // A batch may hold only the stage a write makes beside the file, before the rename that names it.
     private suspend fun FolderWaker.nextNews(): Wake {
         while (true) {
-            val wake = next()
+            val wake = next(WatchWaits)
             if (wake != Wake.Quiet) return wake
         }
     }

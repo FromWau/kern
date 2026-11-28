@@ -67,7 +67,10 @@ class SystemPermissionsJvmNativeTest {
     private fun TestScope.permissions(
         ask: suspend (Permission) -> Consent,
         settings: (() -> Unit)? = null,
-    ) = SystemPermissions(dirs, ask, settings, StandardTestDispatcher(testScheduler))
+    ): SystemPermissions {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        return SystemPermissions(dirs, ask, settings, asksIn = dispatcher, dispatcher = dispatcher)
+    }
 
     private fun recordedIds(key: String): List<String> {
         val text = record.readText().assertSuccess()

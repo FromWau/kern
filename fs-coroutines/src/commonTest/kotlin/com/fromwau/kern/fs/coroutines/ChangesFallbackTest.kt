@@ -16,12 +16,15 @@ import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -55,7 +58,7 @@ class ChangesFallbackTest {
         val wakes = Channel<Wake>(Channel.UNLIMITED)
         var closed = false
 
-        override suspend fun next(): Wake = wakes.receive()
+        override suspend fun next(dispatcher: CoroutineDispatcher): Wake = wakes.receive()
 
         override fun close() {
             closed = true
@@ -86,7 +89,7 @@ class ChangesFallbackTest {
     private fun real(folder: Path): Path = folder.canonicalPath().assertSuccess()
 
     private fun TestScope.answers(opener: Opener, path: Path = file): ReceiveChannel<Result<FileInfo, FileError>> {
-        val answers = path.changes(pollEvery, opener).produceIn(backgroundScope)
+        val answers = path.changes(pollEvery, StandardTestDispatcher(testScheduler), opener).produceIn(backgroundScope)
         runCurrent()
         return answers
     }
@@ -318,7 +321,7 @@ class ChangesFallbackTest {
     @Test
     fun `cancelling a collection that polls after a refusal stops its lookups`() = runTest {
         file.writeText("a = 1").assertSuccess()
-        val polls = file.changes(pollEvery, Opener(FolderWatch.Refused))
+        val polls = file.changes(pollEvery, StandardTestDispatcher(testScheduler), Opener(FolderWatch.Refused))
         val collector = backgroundScope.launch { polls.collect {} }
         runCurrent()
 
@@ -695,9 +698,33 @@ class ChangesFallbackTest {
     fun `a collector that stops at the first answer closes the watch`() = runTest {
         val waker = FakeWaker()
 
-        val _ = file.changes(pollEvery, Opener(waker)).first()
+        val _ = file.changes(pollEvery, StandardTestDispatcher(testScheduler), Opener(waker)).first()
 
         assertTrue(waker.closed)
+    }
+
+    @Test
+    fun `a watch that waits in place still lets other work on the collector's thread run`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        var ran = false
+        val waker = object : FolderWaker {
+            var waits = 0
+
+            // Fails rather than spins forever when nothing else gets a turn.
+            override suspend fun next(dispatcher: CoroutineDispatcher): Wake {
+                check(ran || ++waits < 1_000) { "nothing else ran while the watch waited" }
+                return Wake.Quiet
+            }
+
+            override fun close() {}
+        }
+        val _ = backgroundScope.launch {
+            file.changes(pollEvery, Dispatchers.Unconfined, Opener(waker)).collect {}
+        }
+
+        launch { ran = true }.join()
+
+        assertTrue(ran)
     }
 
     @Test

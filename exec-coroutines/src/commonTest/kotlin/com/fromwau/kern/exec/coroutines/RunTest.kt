@@ -25,6 +25,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 
@@ -90,7 +91,9 @@ class RunTest {
     @Test
     fun `a fake child past its timeout is stopped in virtual time`() = runTest {
         val starter = FakeStarter { FakeRun.Live() }
-        val finished = async { starter.run(sh("anything"), timeout = 5.seconds) }
+        val finished = async {
+            starter.run(sh("anything"), timeout = 5.seconds, dispatcher = StandardTestDispatcher(testScheduler))
+        }
 
         delay(1.seconds)
         starter.children.single().emit(ChildEvent.Output("partial\n", ChildStream.Stdout))

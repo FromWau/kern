@@ -8,8 +8,12 @@ import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.mapError
 import com.fromwau.kern.result.onError
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 
 /** Why [UnixSocketServer.Companion.listenPrivately] could not listen. */
@@ -42,14 +46,17 @@ public sealed interface PrivateListenError : ResultError {
  * ```
  *
  * @param path where the socket file goes.
+ * @param dispatcher where the folders are made and the system calls of the listen run; defaults to `Dispatchers.IO`.
  * @return the server; [PrivateListenError.NoFolder] where a folder could not be made, and
  *   [PrivateListenError.NoListening] with why [UnixSocketServer.listen] failed.
  */
 public suspend fun UnixSocketServer.Companion.listenPrivately(
     path: Path,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): Result<UnixSocketServer, PrivateListenError> {
-    path.parent?.createDirectories(ownerOnly = true)?.onError { return Err(PrivateListenError.NoFolder(it)) }
-    return listen(path.toString()).mapError { PrivateListenError.NoListening(it) }
+    val folder = path.parent?.let { withContext(dispatcher) { it.createDirectories(ownerOnly = true) } }
+    folder?.onError { return Err(PrivateListenError.NoFolder(it)) }
+    return listen(path.toString(), dispatcher).mapError { PrivateListenError.NoListening(it) }
 }
 
 /**

@@ -136,7 +136,10 @@ class AwaitSingleInstanceTest {
 
     @Test
     fun `a cancelled block releases the instance`() = runTest {
-        val holder = launch { val _ = dirs.awaitSingleInstance("app") { awaitCancellation() } }
+        // Unconfined: the instance is taken on the test's thread, before the yield returns.
+        val holder = launch {
+            val _ = dirs.awaitSingleInstance("app", dispatcher = Dispatchers.Unconfined) { awaitCancellation() }
+        }
         yield()
         dirs.singleInstance("app").assertError<FileError.LockBusy>()
 

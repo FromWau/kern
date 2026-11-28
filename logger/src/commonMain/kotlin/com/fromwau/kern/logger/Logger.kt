@@ -10,6 +10,7 @@ import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.getOrElse
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -300,17 +301,22 @@ public class Logger {
      * [close] without blocking a thread, on every platform: ends a hold, if any, suspends until every sink's queue
      * has drained, for up to [timeout] of real time, then closes each sink.
      *
+     * @param dispatcher where the wait for the queues runs and each sink is closed; defaults to one task at a time
+     *   on `Dispatchers.IO`, or on `Dispatchers.Default` on JS and Wasm.
      * @return `Ok` only when every sink wrote everything, never lost an entry since it was added and closed
      *   cleanly; otherwise [CloseError], as [close] returns it.
      */
-    public suspend fun awaitClosed(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
+    public suspend fun awaitClosed(
+        timeout: Duration = 5.seconds,
+        dispatcher: CoroutineDispatcher = sinkDispatcher(),
+    ): EmptyResult<CloseError> {
         endHold()
         val deadline = TimeSource.Monotonic.markNow() + timeout
         val waited = waitedOn(closing = true)
         val sinks = waited.draining
         val writer = currentWriter
         // Closing calls into each sink, which may block.
-        val closed = withContext(sinkDispatcher()) {
+        val closed = withContext(dispatcher) {
             val undrained = undrained(sinks, writer, timeout, retryFailureEndsWait = false)
             sinks.map { sink ->
                 sink.name to when (sink) {

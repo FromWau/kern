@@ -18,24 +18,33 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.text.InternalKernApi
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import kotlin.time.Duration
 
 /**
  * Runs [block] holding the lock [withLock] takes on this file, waiting for another holder by suspending rather
- * than blocking the thread. Each attempt opens and locks the file with a little blocking I/O on the calling
- * thread; the wait between attempts blocks nothing.
+ * than blocking the thread. Each attempt opens and locks the file on [dispatcher], so this is safe to call from a
+ * main thread; the wait between attempts blocks nothing.
  *
  * ```kotlin
  * (dirs.state / ".sync.lock").awaitLock { syncNow() }.onError { println("not synced: $it") }
  * ```
  *
  * The rules of [withLock] apply: lock a file nothing else opens, and leave it in place afterwards. The lock is
- * released when [block] returns, throws, or is cancelled. A wait that is cancelled holds nothing.
+ * released when [block] returns, throws, or is cancelled. A wait that is cancelled holds nothing and never runs
+ * [block].
  *
  * @param wait how long to wait for a holder before giving up; zero or less tries once, as with `delay`. The pauses
  *   between attempts are those [withLock] describes.
+ * @param dispatcher where each attempt and the release run; defaults to `Dispatchers.IO`. The wait between attempts
+ *   and [block] run on the caller's dispatcher.
  * @param block the work, which may suspend and resume on another thread while the lock is held. A throw from this
  *   block is not caught, and is rethrown once the lock is released, also when it is cancelled.
  * @return what [block] returned; [FileError.LockBusy] when the lock was not free in time, naming the holder as
@@ -47,9 +56,10 @@ import kotlin.time.Duration
 @OptIn(InternalKernApi::class)
 public suspend fun <T> Path.awaitLock(
     wait: Duration = DEFAULT_LOCK_WAIT,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
     block: suspend () -> T,
-): Result<T, FileError> = when (val held = whileBusy(wait) { tryLock() }) {
-    is Result.Success -> Ok(held.value.runThenRelease { block() })
+): Result<T, FileError> = when (val held = whileBusy(wait, dispatcher) { tryLock() }) {
+    is Result.Success -> Ok(held.value.runThenReleasing(dispatcher, block) { value -> runThenRelease { value } })
     is Result.Error -> held
 }
 
@@ -62,6 +72,8 @@ public suspend fun <T> Path.awaitLock(
  * ```
  *
  * @param wait how long to wait for a holder before giving up; zero or less tries once, as with `delay`.
+ * @param dispatcher where each attempt and the release run; defaults to `Dispatchers.IO`. The wait between attempts
+ *   and [block] run on the caller's dispatcher.
  * @param block the work, which may suspend and resume on another thread while the lock is held. A throw from this
  *   block is not caught, and is rethrown once the lock is released, also when it is cancelled.
  * @return what [block] returned; [FileError.LockBusy] when the lock was not free in time; or what [Writer.tryLock]
@@ -71,9 +83,10 @@ public suspend fun <T> Path.awaitLock(
 public suspend fun <T> Writer.awaitLock(
     name: String,
     wait: Duration = DEFAULT_LOCK_WAIT,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
     block: suspend () -> T,
-): Result<T, FileError> = when (val held = whileBusy(wait) { tryLock(name) }) {
-    is Result.Success -> Ok(held.value.runThenRelease { block() })
+): Result<T, FileError> = when (val held = whileBusy(wait, dispatcher) { tryLock(name) }) {
+    is Result.Success -> Ok(held.value.runThenReleasing(dispatcher, block) { value -> runThenRelease { value } })
     is Result.Error -> held
 }
 
@@ -91,10 +104,12 @@ public suspend fun <T> Writer.awaitLock(
  * The rules of [singleInstance] apply: this process's pid is in the pid file while [block] runs, and both files stay
  * afterwards. Take that lock file with this or [singleInstance] alone, as "One instance of an app" in fs's locking
  * page explains. The instance is released when [block] returns, throws, or is cancelled. A wait that is cancelled holds
- * nothing.
+ * nothing and never runs [block].
  *
  * @param name the app's or the task's name, one name in a folder, as [singleInstance] takes it.
  * @param wait how long to wait for another holder before giving up; zero or less tries once, as with `delay`.
+ * @param dispatcher where each attempt, the read naming a holder and the release run; defaults to `Dispatchers.IO`.
+ *   The wait between attempts and [block] run on the caller's dispatcher.
  * @param block the work, which may suspend and resume on another thread while the instance is held. It is handed the
  *   [InstanceLock] it holds, so work that runs long can call [InstanceLock.check] to learn whether the lock file was
  *   since deleted or replaced. A throw from this block is not caught, and is rethrown once the instance is released,
@@ -107,10 +122,14 @@ public suspend fun <T> Writer.awaitLock(
 public suspend fun <T> AppDirs.awaitSingleInstance(
     name: String,
     wait: Duration = DEFAULT_LOCK_WAIT,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
     block: suspend (instance: InstanceLock) -> T,
-): Result<T, FileError> = when (val held = whileBusy(wait) { singleInstanceAttempt(name) }) {
-    is Result.Success -> Ok(held.value.runThenRelease { block(it) })
-    is Result.Error -> Err(namingHolder(name, held.error))
+): Result<T, FileError> = when (val held = whileBusy(wait, dispatcher) { singleInstanceAttempt(name) }) {
+    is Result.Success -> {
+        val instance = held.value
+        Ok(instance.runThenReleasing(dispatcher, { block(instance) }) { value -> runThenRelease { value } })
+    }
+    is Result.Error -> Err(withContext(dispatcher) { namingHolder(name, held.error) })
 }
 
 /**
@@ -123,6 +142,7 @@ public suspend fun <T> AppDirs.awaitSingleInstance(
  *
  * @param key the path the work is about, resolved as `singleInstance(key)` resolves it, also before it exists.
  * @param wait how long to wait for another holder before giving up; zero or less tries once, as with `delay`.
+ * @param dispatcher where each attempt and the release run, as for the [awaitSingleInstance] taking a name.
  * @param block the work, handed the [InstanceLock] it holds, as the [awaitSingleInstance] taking a name hands it. A
  *   throw from this block is not caught, and is rethrown once the instance is released, also when it is cancelled.
  * @return what the [awaitSingleInstance] taking a name answers for the key's instance name, or what resolving [key]
@@ -132,9 +152,10 @@ public suspend fun <T> AppDirs.awaitSingleInstance(
 public suspend fun <T> AppDirs.awaitSingleInstance(
     key: Path,
     wait: Duration = DEFAULT_LOCK_WAIT,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
     block: suspend (instance: InstanceLock) -> T,
 ): Result<T, FileError> = when (val name = key.instanceName()) {
-    is Result.Success -> awaitSingleInstance(name.value, wait, block)
+    is Result.Success -> awaitSingleInstance(name.value, wait, dispatcher, block)
     is Result.Error -> name
 }
 
@@ -147,11 +168,12 @@ internal suspend fun AppDirs.namingHolder(
 
 /**
  * What [attempt] answers once it is anything but [FileError.LockBusy], or [wait] is up, suspending between attempts as
- * [withLock] sleeps.
+ * [withLock] sleeps. Each attempt runs on [dispatcher].
  */
 @OptIn(InternalKernApi::class)
 private suspend fun <L> whileBusy(
     wait: Duration,
+    dispatcher: CoroutineDispatcher,
     attempt: () -> Result<L, FileError>,
 ): Result<L, FileError> = retryWhileLockBusy(
     wait,
@@ -159,5 +181,25 @@ private suspend fun <L> whileBusy(
         delay(it)
         true
     },
-    attempt,
+    attempt = { runToEnd(dispatcher, attempt) },
 )
+
+/**
+ * [block] run on the caller while this lock is held, then the lock let go on [dispatcher]: by [release] with what
+ * [block] returned, or closed when it threw or was cancelled.
+ */
+private suspend fun <L : AutoCloseable, T> L.runThenReleasing(
+    dispatcher: CoroutineDispatcher,
+    block: suspend () -> T,
+    release: L.(value: T) -> T,
+): T {
+    val value = try {
+        // runToEnd hands the lock back even to a caller cancelled meanwhile, whose block must not run.
+        currentCoroutineContext().ensureActive()
+        block()
+    } catch (thrown: Throwable) {
+        runToEnd(dispatcher) { close() }
+        throw thrown
+    }
+    return runToEnd(dispatcher) { release(value) }
+}

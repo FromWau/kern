@@ -123,7 +123,8 @@ class AwaitLockTest {
 
     @Test
     fun `a cancelled block releases the lock`() = runTest {
-        val holder = launch { val _ = lockFile.awaitLock { awaitCancellation() } }
+        // Unconfined: the lock is taken on the test's thread, before the yield returns.
+        val holder = launch { val _ = lockFile.awaitLock(dispatcher = Dispatchers.Unconfined) { awaitCancellation() } }
         yield()
         lockFile.tryLock().assertError<FileError.LockBusy>()
 

@@ -64,7 +64,7 @@ Every kern function that returns a value marks it as one to use. With Kotlin's r
 **Targets:** JVM, Android and linuxX64, in every module but these:
 
 - `result`, `result-test`, `result-coroutines`, `text` and `fuzzy` have no platform code, so they build every target
-  Kotlin offers. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64 and linuxArm64,
+  Kotlin offers. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64,
   and Node.js for JS, Wasm and WASI.
 - `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM and linuxX64 only.
 

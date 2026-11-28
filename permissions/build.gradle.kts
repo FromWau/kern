@@ -66,6 +66,7 @@ kotlin {
         commonTest.dependencies {
             implementation(project(":permissions-test"))
             implementation(project(":result-test"))
+            implementation(project(":test-support"))
             implementation(libs.kotlinx.coroutines.test)
         }
     }

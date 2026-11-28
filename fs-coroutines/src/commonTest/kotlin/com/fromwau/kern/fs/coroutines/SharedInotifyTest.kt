@@ -57,7 +57,7 @@ class SharedInotifyTest {
         kernel.deliver(InotifyRecord(kernel.wdOf("/w/x"), InotifyEvent.DELETE_SELF.bit, null))
 
         assertEquals(Wake.FolderGone, folder.nextNews())
-        assertEquals(Wake.Quiet, file.next())
+        assertEquals(Wake.Quiet, file.next(WatchWaits))
         folder.close()
         file.close()
     }
@@ -74,7 +74,7 @@ class SharedInotifyTest {
         assertEquals(wd, kernel.wdOf("/w/y"))
         kernel.deliver()
 
-        assertEquals(Wake.Quiet, reused.next())
+        assertEquals(Wake.Quiet, reused.next(WatchWaits))
         kernel.deliver(InotifyRecord(wd, InotifyEvent.CREATE.bit, "a"))
         assertEquals(Wake.Changed, reused.nextNews())
         keeper.close()
@@ -107,13 +107,13 @@ class SharedInotifyTest {
         val kernel = FakeInotifyCalls(existing = setOf("/w/x", "/w/x/a"), watchLimit = 1)
         val watch = assertIs<FolderWaker>(SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"))))
 
-        assertEquals(Wake.Refused, watch.next())
+        assertEquals(Wake.Refused, watch.next(WatchWaits))
         watch.close()
     }
 
     private suspend fun FolderWaker.nextNews(): Wake = withTimeout(10.seconds) {
-        var wake = next()
-        while (wake == Wake.Quiet) wake = next()
+        var wake = next(WatchWaits)
+        while (wake == Wake.Quiet) wake = next(WatchWaits)
         wake
     }
 }

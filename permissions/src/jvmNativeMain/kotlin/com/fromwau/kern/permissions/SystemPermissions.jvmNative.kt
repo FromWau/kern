@@ -14,13 +14,18 @@ import com.fromwau.kern.result.map
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
 /** What the user answered your app's prompt for a [Permission] on the desktop. */
@@ -60,12 +65,17 @@ public enum class Consent {
  * Several instances, in this process or in others, may share one record: each remembered answer is written over the
  * record as it is in the file then, so none drops another's. An instance reads the answers others remembered when it
  * remembers or forgets one, and before each prompt; [granted], [grants] and [recorded] answer what it read last.
+ *
+ * [request] and [grants] read and write the record on the `dispatcher` you pass, so both are safe to call from your UI
+ * thread. [granted] and [recorded] read it on the caller's thread where nothing read it yet, and [forget] writes it
+ * there.
  */
 public actual class SystemPermissions internal constructor(
     dirs: AppDirs,
     ask: suspend (Permission) -> Consent,
     private val settings: (() -> Unit)?,
     asksIn: CoroutineContext,
+    private val dispatcher: CoroutineDispatcher,
 ) : Permissions {
     /**
      * @param dirs your app's folders, as `BaseDirs.forApp` gives them.
@@ -79,17 +89,20 @@ public actual class SystemPermissions internal constructor(
      *   request is asked as usual.
      * @param settings opens your app's own page for its permissions, where the user can call [forget] for one; without
      *   it [openSettings] answers [SettingsError.NoSettingsPage]. A throw from it is not caught.
+     * @param dispatcher where [request] and [grants] read and write `permissions.json`; defaults to `Dispatchers.IO`.
      */
     public constructor(
         dirs: AppDirs,
         ask: suspend (Permission) -> Consent,
         settings: (() -> Unit)? = null,
-    ) : this(dirs, ask, settings, Dispatchers.Default)
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(dirs, ask, settings, Dispatchers.Default, dispatcher)
 
     private val prompt = ask
     private val file = dirs.config / "permissions.json"
     private val lock = reentrantLock()
-    private val record by lazy { MutableStateFlow(ConsentRecord.read(file)) }
+    private val firstRead = lazy { MutableStateFlow(ConsentRecord.read(file)) }
+    private val record by firstRead
     private val asks = Asks<Permission, Result<Granted, NotGranted>>(asksIn)
 
     /** [Granted.Fully] when the user answered [Consent.Always] for [permission], else null. */
@@ -99,9 +112,10 @@ public actual class SystemPermissions internal constructor(
      * The grant now, then [Granted.Fully] once [Consent.Always] is remembered and null once [forget] drops it, by this
      * instance or by another on the same record once this one reads it.
      */
-    actual override fun grants(permission: Permission): Flow<Granted?> = record
-        .map { it.consentOf(permission.id).grant() }
-        .distinctUntilChanged()
+    actual override fun grants(permission: Permission): Flow<Granted?> = flow {
+        load()
+        emitAll(record.map { it.consentOf(permission.id).grant() }.distinctUntilChanged())
+    }
 
     /**
      * Answers from the remembered answer without asking: [Granted.Fully] for [Consent.Always], and
@@ -109,11 +123,13 @@ public actual class SystemPermissions internal constructor(
      * [Granted.Fully] for [Consent.Once] or [Consent.Always], [NotGranted.OnlyInSettings] for [Consent.Deny], and
      * [NotGranted.Denied] for a prompt that threw a [CancellationException].
      */
-    actual override suspend fun request(permission: Permission): Result<Granted, NotGranted> =
-        decided(permission) ?: asks.ask(permission) {
-            reread()
+    actual override suspend fun request(permission: Permission): Result<Granted, NotGranted> {
+        load()
+        return decided(permission) ?: asks.ask(permission) {
+            withContext(dispatcher) { reread() }
             decided(permission) ?: prompted(permission)
         }
+    }
 
     /** Calls the `settings` your app gave and answers Ok, or [SettingsError.NoSettingsPage] without one. */
     actual override fun openSettings(): EmptyResult<SettingsError> {
@@ -139,6 +155,11 @@ public actual class SystemPermissions internal constructor(
      */
     public fun forget(permission: Permission): EmptyResult<FileError.WriteFileError> = remember(permission, null)
 
+    /** Reads the record on [dispatcher] where nothing read it yet. */
+    private suspend fun load() {
+        if (!firstRead.isInitialized()) withContext(dispatcher) { val _ = record }
+    }
+
     private fun decided(permission: Permission): Result<Granted, NotGranted>? =
         record.value.consentOf(permission.id)?.answer()
 
@@ -153,13 +174,13 @@ public actual class SystemPermissions internal constructor(
         return answer(permission, consent)
     }
 
-    private fun answer(
+    private suspend fun answer(
         permission: Permission,
         consent: Consent,
     ): Result<Granted, NotGranted> {
         // A record that cannot be written leaves the answer to this request alone.
         if (consent != Consent.Once) {
-            val _ = remember(permission, consent)
+            val _ = withContext(dispatcher) { remember(permission, consent) }
         }
         return consent.answer()
     }

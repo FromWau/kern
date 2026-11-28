@@ -49,8 +49,11 @@ class TextWatchReadTest {
         dir.deleteRecursively().assertSuccess()
     }
 
+    // Unconfined: each read runs on the test's thread, so the virtual clock decides when one comes.
     private fun TestScope.texts(): ReceiveChannel<Result<String, FileError>> {
-        val texts = file.textChanges(maxBytes = 1_024, watch = TextWatch.Read(interval)).produceIn(backgroundScope)
+        val texts = file
+            .textChanges(maxBytes = 1_024, watch = TextWatch.Read(interval), dispatcher = Dispatchers.Unconfined)
+            .produceIn(backgroundScope)
         runCurrent()
         return texts
     }

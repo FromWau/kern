@@ -8,6 +8,7 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import platform.darwin.EVFILT_VNODE
@@ -116,11 +117,11 @@ private class KqueueWaker(
         }
     }
 
-    override suspend fun next(): Wake {
-        if (refused) return Wake.Refused
-        val wake = withContext(WatchWaits) { waitForEvents() } ?: return Wake.Quiet
+    override suspend fun next(dispatcher: CoroutineDispatcher): Wake = withContext(dispatcher) {
+        if (refused) return@withContext Wake.Refused
+        val wake = waitForEvents() ?: return@withContext Wake.Quiet
         watchFiles()
-        return if (refused) Wake.Refused else wake
+        if (refused) Wake.Refused else wake
     }
 
     /** What the events of one slice say, or null when none came. */

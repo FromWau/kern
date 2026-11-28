@@ -10,6 +10,9 @@ import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -243,14 +246,19 @@ public class UnixSocket internal constructor(private val connection: Connection)
         /**
          * Connects to the socket at [path].
          *
+         * @param path the socket file to connect to.
+         * @param dispatcher where the system calls of the connect run; defaults to `Dispatchers.IO`.
          * @return the socket; [SocketError.NotFound] where there is no socket file at [path],
          *   [SocketError.Refused] where there is one but nothing accepts on it, as is left behind when its server
          *   dies, [SocketError.Unsupported] on a JVM that cannot reach the system's sockets, and
          *   [SocketError.Failed] where connecting fails otherwise, as when this user may not.
          */
-        public suspend fun connect(path: String): Result<UnixSocket, SocketError> {
-            if (!Path(path).exists()) return Err(SocketError.NotFound(path))
-            return connectTo(path).map(::UnixSocket)
+        public suspend fun connect(
+            path: String,
+            dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): Result<UnixSocket, SocketError> = madeOn(dispatcher) {
+            if (!Path(path).exists()) return@madeOn Err(SocketError.NotFound(path))
+            connectTo(path).map(::UnixSocket)
         }
 
         /**

@@ -8,6 +8,7 @@ import com.fromwau.kern.terminal.Terminal
 import com.fromwau.kern.terminal.WriteError
 import com.fromwau.kern.terminal.red
 import com.fromwau.kern.terminal.test.RecordingTerminal
+import com.fromwau.kern.test.support.CountingDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.asFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,6 +40,31 @@ private class ChunkRecorder(val recording: RecordingTerminal = RecordingTerminal
 }
 
 class OutEachTest {
+
+    @Test
+    fun `every write runs on the dispatcher it is given and the pieces on the caller`() = runTest {
+        val dispatcher = CountingDispatcher(StandardTestDispatcher(testScheduler))
+        val writesOnIt = mutableListOf<Boolean>()
+        val terminal = object : Terminal by RecordingTerminal() {
+            override fun out(text: String) {
+                writesOnIt += dispatcher.isRunning
+            }
+        }
+        val piecesOnIt = mutableListOf<Boolean>()
+        val pieces = flow {
+            for (number in 1..5_000) {
+                piecesOnIt += dispatcher.isRunning
+                emit(piece(number))
+            }
+        }
+
+        val written = terminal.outEach(pieces, dispatcher)
+
+        assertEquals(Ok(Unit), written)
+        // The full first chunk, then the rest.
+        assertEquals(listOf(true, true), writesOnIt)
+        assertTrue(piecesOnIt.none { it }, "a piece was made on the dispatcher")
+    }
 
     @Test
     fun `every piece is written in order as given`() = runTest {

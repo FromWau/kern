@@ -3,9 +3,11 @@ package com.fromwau.kern.fs.coroutines
 import com.fromwau.kern.fs.div
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import kotlin.time.Duration.Companion.milliseconds
@@ -209,10 +211,11 @@ internal class SharedInotify(private val calls: InotifyCalls) {
             val _ = news.trySend(Unit)
         }
 
-        override suspend fun next(): Wake {
-            take()?.let { return it }
+        // Taking the news may wait for the reader's lock and add watches; only waiting for it suspends.
+        override suspend fun next(dispatcher: CoroutineDispatcher): Wake {
+            withContext(dispatcher) { take() }?.let { return it }
             withTimeoutOrNull(WAIT_SLICE_MILLIS.milliseconds) { news.receive() }
-            return take() ?: Wake.Quiet
+            return withContext(dispatcher) { take() } ?: Wake.Quiet
         }
 
         private fun take(): Wake? = lock.withLock {

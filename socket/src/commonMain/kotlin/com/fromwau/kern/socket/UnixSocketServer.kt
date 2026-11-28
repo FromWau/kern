@@ -7,6 +7,9 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.files.Path
@@ -65,15 +68,20 @@ public class UnixSocketServer private constructor(
          * listened first then out of reach. A program that may be started twice takes kern `fs`'s `singleInstance` lock
          * before it listens.
          *
+         * @param path where the socket file goes.
+         * @param dispatcher where the system calls of the listen run; defaults to `Dispatchers.IO`.
          * @return the server; [ListenError.InUse] where something other than a dead socket file is at [path],
          *   [ListenError.Unsupported] on a JVM that cannot reach the system's sockets, and [ListenError.Failed] where
          *   the socket cannot be made, such as in a folder that does not exist.
          */
-        public suspend fun listen(path: String): Result<UnixSocketServer, ListenError> {
-            when (val probe = UnixSocket.connect(path)) {
+        public suspend fun listen(
+            path: String,
+            dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): Result<UnixSocketServer, ListenError> = madeOn(dispatcher) {
+            when (val probe = UnixSocket.connect(path, dispatcher)) {
                 is Result.Success -> {
                     probe.value.close()
-                    return Err(ListenError.InUse(path))
+                    return@madeOn Err(ListenError.InUse(path))
                 }
 
                 // A connect to a regular file is refused too, so only a socket file is taken for a dead server's.
@@ -82,7 +90,7 @@ public class UnixSocketServer private constructor(
                     val _ = Path(path).delete()
                 }
             }
-            return listenAt(path).map { UnixSocketServer(it, path) }
+            listenAt(path).map { UnixSocketServer(it, path) }
         }
 
         private fun Path.isSocketFile(): Boolean = fileType(followLinks = false) == Ok(FileType.Socket)

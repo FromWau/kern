@@ -123,7 +123,9 @@ A `FakeChild` can also be made without a starter, for code that takes a `Child`:
 A live child models output that arrives after something the test checks. Its `next()` waits until the test emits
 something, stops it or detaches it. `FakeChild` is a `SuspendingChild` from
 [`exec-coroutines`](../exec-coroutines/README.md), so `events()` and `awaitExit()` suspend on it instead of blocking,
-and `runTest` drives them in virtual time:
+and `runTest` drives them in virtual time. Since `run()` took a `dispatcher`, a virtual-time test of it with a
+`FakeStarter` passes its test dispatcher, so an existing such test needs that argument:
+`starter.run(command, 5.seconds, dispatcher = StandardTestDispatcher(testScheduler))`.
 
 ```kotlin
 @Test

@@ -202,6 +202,8 @@ suspend fun takeOver(socket: UnixSocket): Result<OwnedFd?, SocketError> =
   at once; where some had, the rest follows and the write succeeds.
 - Everything the other end sent before it hung up or reset the connection is read before the hang-up is reported.
 - A write to a peer that hung up is `SocketError.Closed`; it never raises SIGPIPE.
+- Every suspend call is safe from the main thread. `connect`, `listen` and `listenPrivately` make their system calls
+  on `Dispatchers.IO`, or on the `dispatcher` you pass them; reads, writes and accepts never block a thread.
 - Every socket and server of the process waits on one epoll, read by one thread. The epoll and the thread are opened
   with the first socket or server and closed with the last one, so a process that closed them all holds neither.
 

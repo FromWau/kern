@@ -5,11 +5,13 @@ import com.fromwau.kern.fs.FileInfo
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 
 /**
@@ -38,27 +40,31 @@ import kotlinx.io.files.Path
  * if it gave one, so a slow read or a slow collector stretches the time between two. [TextWatch.Read.every] is not
  * the time between answers either: a counter that did not move gives none, so a rate computed from answers must
  * divide by the time measured between them. The wait between reads suspends, so under `runTest` it passes on virtual
- * time. Reads block the collector's thread under any watch; add `flowOn` with a dispatcher meant for blocking work to
- * read elsewhere.
+ * time once you pass `dispatcher = Dispatchers.Unconfined` or a test dispatcher; otherwise the reads and lookups run on
+ * real IO threads.
  *
  * @param maxBytes the largest file read; a larger one is [FileError.TooLarge]. A procfs or sysfs file reports a size
  *   of 0 and is read to its end, so this bounds what it gives.
  * @param trusted reads as [readText] with `trusted` does, refusing a file or folder someone besides you may change.
  * @param watch how a change is noticed: the system's watch, a lookup on a timer, or a read on a timer.
+ * @param dispatcher where the lookups, the reads and the system's watch run; defaults to `Dispatchers.IO` threads not
+ *   bound by its limit of 64, so many watches never starve other work there. `Dispatchers.Unconfined` runs them on
+ *   the collector's thread, the waits for a change too.
  * @return a cold flow: each collector watches and reads on its own.
  */
 public fun Path.textChanges(
     maxBytes: Long,
     trusted: Boolean = false,
     watch: TextWatch,
+    dispatcher: CoroutineDispatcher = WatchWaits,
 ): Flow<Result<String, FileError>> = when (watch) {
-    is Watch -> everyChange(watch).map { answer ->
+    is Watch -> everyChange(watch, dispatcher).map { answer ->
         val unwatchable = (answer as? Result.Error)?.error as? FileError.Unwatchable
-        if (unwatchable == null) readText(maxBytes, trusted) else Err(unwatchable)
+        if (unwatchable == null) withContext(dispatcher) { readText(maxBytes, trusted) } else Err(unwatchable)
     }
     is TextWatch.Read -> flow {
         while (true) {
-            emit(readText(maxBytes, trusted))
+            emit(withContext(dispatcher) { readText(maxBytes, trusted) })
             delay(watch.every)
         }
     }

@@ -17,6 +17,7 @@ import java.nio.file.WatchService
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
 import kotlinx.io.files.Path
 
@@ -78,7 +79,7 @@ private class WatchServiceWaker(
     private val service: WatchService,
     private val watched: Map<WatchKey, Set<String>>,
 ) : FolderWaker {
-    override suspend fun next(): Wake = runInterruptible(WatchWaits) { awaitSlice() }
+    override suspend fun next(dispatcher: CoroutineDispatcher): Wake = runInterruptible(dispatcher) { awaitSlice() }
 
     /** Blocks until an event about a watched file, or at most one [SLICE]. */
     private fun awaitSlice(): Wake {

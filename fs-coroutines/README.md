@@ -59,17 +59,19 @@ The rest of this page covers what the module gives you, the build setup, the rul
 
 ## Rules
 
-`awaitLock` and `awaitSingleInstance` follow the first seven rules. `FileWatcher`, `changes()` and `textChanges()`
-follow the last four, whatever their `watch`.
+Every call is safe to make from your main thread: each moves its own blocking work off the caller, onto the
+`dispatcher` you can pass. `awaitLock` and `awaitSingleInstance` follow the first seven rules below. `FileWatcher`,
+`changes()` and `textChanges()` follow the last five, whatever their `watch`.
 
 - `awaitLock` takes the lock `withLock` takes, so the two keep each other out, in one process or across processes.
-- Each attempt does a little blocking file I/O on the calling thread. Only the wait between attempts is free of it.
-- The block may suspend while it holds the lock. It may also resume on another thread.
+- Each attempt and the release run on `dispatcher`, `Dispatchers.IO` unless you pass another. The wait between
+  attempts suspends, on the caller.
+- The block runs on the caller's dispatcher. It may suspend while it holds the lock, and may resume on another thread.
 - The lock is released when the block returns, throws or is cancelled. What the block throws is rethrown once the lock
   is released.
 - A lock that will not be released once the block returned still answers what the block returned, and goes to
   `FileLocks.onReleaseFailed` as [Locking](../fs/docs/locking.md#rules) says.
-- A wait that is cancelled holds nothing.
+- A wait that is cancelled holds nothing, and its block never runs.
 - A holder that keeps the lock past `wait` is `LockBusy`. [Locking](../fs/docs/locking.md#rules) bounds `wait`, the
   default included.
 - Everything else is as [Locking](../fs/docs/locking.md) describes: lock a sibling `.lock` file and leave it in place.
@@ -82,6 +84,9 @@ follow the last four, whatever their `watch`.
   answers it once and ends, since no watch could follow such a file.
 - `textChanges()` reads the file on each of those answers, or on a timer under `TextWatch.Read`. It answers only when
   the read differs from its last answer.
+- Lookups, reads and the system's watch run on `dispatcher`, by default `Dispatchers.IO` threads not bound by its
+  limit of 64, so many watches never starve other work there. Pass `Dispatchers.Unconfined` to do that work on the
+  collector's thread instead, the waits for a change too.
 
 ## Tasks
 
@@ -222,12 +227,17 @@ Path("/proc/meminfo").textChanges(maxBytes = 65_536, watch = TextWatch.Read(2.se
 
 ```kotlin
 runBlocking {
-    launch(start = CoroutineStart.UNDISPATCHED) { config.changes(Watch.System()).collect { load(it) } }
+    val loaded = config.info()
+    load(loaded)
+    launch { config.changes(Watch.System()).dropWhile { it == loaded }.collect { load(it) } }
     serve()
 }
 ```
 
-A collector launched normally on the same thread as code that does not suspend sees nothing until that code suspends.
+The direct `info()` loads the config before `serve()` runs. The watcher's first answer is what `info()` answers when
+it starts, so `dropWhile` skips it unless the file changed in between. Passing `Dispatchers.Unconfined` to `changes`
+instead would run every wait for a change on the collector's thread, which on the JVM, Android, Apple and Windows
+holds it up to a quarter second each.
 
 ### Watch a network share
 

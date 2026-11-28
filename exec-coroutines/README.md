@@ -118,8 +118,11 @@ suspend fun exitCode(child: Child): Int? = when (val exit: Result<Int, ExecError
   with what both streams had got. Cancelling the call, a `ChildEvent.Failed`, or a throw from the child's `next()`
   stops the group too, without the call waiting for it. The throw reaches you.
 - Everything the command writes is kept in memory. Read a command whose output has no end with `events()`.
-- It takes a `Starter`, so a test hands it a `FakeStarter` from [`exec-test`](../exec-test/README.md); a live fake
-  child's timeout then runs in virtual time.
+- The start and each read of the child run on its optional `dispatcher`, the unlimited view of `Dispatchers.IO` by
+  default, so the call never blocks the thread your coroutine runs on.
+- It takes a `Starter`, so a test hands it a `FakeStarter` from [`exec-test`](../exec-test/README.md). A test in
+  virtual time passes its test dispatcher, so a live fake child's timeout runs in virtual time:
+  `starter.run(command, 5.seconds, dispatcher = StandardTestDispatcher(testScheduler))`.
 
 ## License
 

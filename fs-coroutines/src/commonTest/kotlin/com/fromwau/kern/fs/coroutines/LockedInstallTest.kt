@@ -21,7 +21,10 @@ import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.orElse
 import com.fromwau.kern.result.result
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
@@ -82,7 +85,10 @@ class LockedInstallTest {
     fun `a locked install that waited for another install of the version answers it installed`() = runTest {
         val locks = (dirs.cache / "locks").writer().assertSuccess()
         val first = locks.tryLock("tool/1.0.lock").assertSuccess()
-        val waiter = async { dirs.installLocked("tool", "1.0", mapOf("a" to "second".encodeToByteArray())) }
+        // Unconfined: the first attempt finds the lock busy within runCurrent, before the test lets it go.
+        val waiter = async {
+            dirs.installLocked("tool", "1.0", mapOf("a" to "second".encodeToByteArray()), Dispatchers.Unconfined)
+        }
         runCurrent()
 
         (dirs.cache / "packages").writer().assertSuccess()
@@ -181,15 +187,16 @@ class LockedInstallTest {
     }
 }
 
-/** The locked install from fs's docs/folders-and-moves.md, as written there. */
+/** The locked install from fs's docs/folders-and-moves.md, as written there when [dispatcher] is left out. */
 internal suspend fun AppDirs.installLocked(
     name: String,
     version: String,
     files: Map<String, ByteArray>,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): EmptyResult<FileError> = result {
     val locks = (cache / "locks").writer().bind()
     val packages = (cache / "packages").writer().bind()
-    locks.awaitLock("$name/$version.lock", wait = 30.seconds) {
+    locks.awaitLock("$name/$version.lock", wait = 30.seconds, dispatcher = dispatcher) {
         packages.createDirectoryAtomically("$name/$version") { stage ->
             for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
         }.orElse { failure ->

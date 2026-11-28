@@ -2,6 +2,8 @@ package com.fromwau.kern.permissions
 
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.CountingDispatcher
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
@@ -10,7 +12,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -19,13 +20,14 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class AndroidPermissionsTest {
     private class Phone(
-        asksIn: CoroutineContext,
+        asksIn: CoroutineDispatcher,
         deviceSdk: Int = 37,
         targetSdk: Int = 37,
         held: Set<String> = emptySet(),
         val undefined: Set<String> = emptySet(),
         activity: Boolean = true,
         asked: Set<String> = emptySet(),
+        dispatcher: CoroutineDispatcher = asksIn,
     ) {
         val held = held.toMutableSet()
         val asked = asked.toMutableSet()
@@ -48,10 +50,11 @@ class AndroidPermissionsTest {
                 }
             },
             asksIn = asksIn,
+            dispatcher = dispatcher,
         )
     }
 
-    private val TestScope.asksIn: CoroutineContext get() = StandardTestDispatcher(testScheduler)
+    private val TestScope.asksIn: CoroutineDispatcher get() = StandardTestDispatcher(testScheduler)
 
     @Test
     fun `a permission held in full answers without a dialog`() = runTest {
@@ -142,6 +145,21 @@ class AndroidPermissionsTest {
 
         answer.await().assertError { it == NotGranted.Denied }
         assertEquals(setOf("camera"), phone.asked)
+    }
+
+    @Test
+    fun `the file of permissions asked for before is read and written on the dispatcher given`() = runTest {
+        val io = CountingDispatcher(StandardTestDispatcher(testScheduler))
+        val phone = Phone(asksIn, dispatcher = io)
+        val answer = async { phone.permissions.request(Permission.Camera) }
+        runCurrent()
+
+        phone.permissions.answered(DialogAnswer.Answered(mayAskAgain = true))
+
+        answer.await().assertError { it == NotGranted.Denied }
+        assertEquals(setOf("camera"), phone.asked)
+        // Once to read whether it was asked before, once to record the dialog that launched.
+        assertEquals(2, io.dispatched)
     }
 
     @Test

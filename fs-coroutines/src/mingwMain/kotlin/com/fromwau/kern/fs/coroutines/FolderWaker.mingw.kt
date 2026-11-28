@@ -18,6 +18,7 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.value
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import platform.posix.memset
@@ -101,10 +102,10 @@ internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatc
 /** The [reads], one for each watched folder. */
 @OptIn(ExperimentalForeignApi::class)
 private class DirectoryChangesWaker(private val reads: List<FolderChanges>) : FolderWaker {
-    override suspend fun next(): Wake {
-        val waited = withContext(WatchWaits) { waitForAny() }
+    override suspend fun next(dispatcher: CoroutineDispatcher): Wake = withContext(dispatcher) {
+        val waited = waitForAny()
         val woken = (waited - WAIT_OBJECT_0).toInt()
-        return when {
+        when {
             woken in reads.indices -> reads[woken].take() ?: Wake.Quiet
             waited == WAIT_TIMEOUT.convert<UInt>() -> Wake.Quiet
             else -> Wake.Refused

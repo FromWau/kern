@@ -48,9 +48,10 @@ class TextChangesTest {
         dir.deleteRecursively().assertSuccess()
     }
 
+    // Unconfined: each lookup and read runs on the test's thread, so the virtual clock decides when one comes.
     private fun TestScope.texts(): ReceiveChannel<Result<String, FileError>> {
         val texts = file
-            .textChanges(maxBytes = 1_024, trusted = true, watch = Watch.Poll(every))
+            .textChanges(maxBytes = 1_024, trusted = true, Watch.Poll(every), Dispatchers.Unconfined)
             .produceIn(backgroundScope)
         runCurrent()
         return texts

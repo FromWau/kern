@@ -12,11 +12,14 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.text.InternalKernApi
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.io.files.Path
 import kotlin.time.Duration
 
@@ -30,15 +33,15 @@ import kotlin.time.Duration
  * share.changes(Watch.Poll(5.seconds)).collect { change -> change.onSuccess { reload() } }
  * ```
  *
- * The first answer comes when collection starts, not when you call this. A collector launched on the same thread
- * before code that does not suspend sees nothing until that code suspends. Launched with
- * `start = CoroutineStart.UNDISPATCHED`, it collects the first answer before `launch` returns. After it, an answer
- * comes whenever it differs from the last one: another [FileInfo], an error where there was info or the reverse, or
- * another error. An error never ends the flow, so a deleted file is one [FileError.NotFound], and a file made there
- * again is info once more; a lookup racing the delete may answer one last info, with no links left, before it.
- * Changes close together may come as one answer. A write that leaves the info as it was, as a same-size write within
- * one tick of a file system that keeps whole seconds does, gives no answer here; to act on every write, collect a
- * [FileWatcher].
+ * The first answer comes when collection starts, not when you call this, once its lookup on [dispatcher] returns. A
+ * collector launched on the same thread before code that does not suspend sees nothing until that code suspends; to
+ * have the file loaded before such code runs, read [info] yourself first and skip a first answer equal to it. After it,
+ * an answer comes whenever it differs from the last one: another [FileInfo], an error where there was info or the
+ * reverse, or another error. An error never ends the flow, so a deleted file is one [FileError.NotFound], and a file
+ * made there again is info once more; a lookup racing the delete may answer one last info, with no links left, before
+ * it. Changes close together may come as one answer. A write that leaves the info as it was, as a same-size write
+ * within one tick of a file system that keeps whole seconds does, gives no answer here; to act on every write, collect
+ * a [FileWatcher].
  *
  * Under [Watch.System] the operating system says when the file changed: inotify on Linux, also on the JVM from Java 22
  * on, kqueue on Apple, `ReadDirectoryChangesW` on Windows, and `WatchService` on Android and other JVMs. With inotify
@@ -65,17 +68,27 @@ import kotlin.time.Duration
  * spell, is answered with the error every call gives it, and the flow ends.
  *
  * @param watch how a change is noticed: the system's watch, or a lookup on a timer.
+ * @param dispatcher where the lookups and the system's watch run; defaults to `Dispatchers.IO` threads not bound by
+ *   its limit of 64, so many watches never starve other work there. `Dispatchers.Unconfined` runs them on the
+ *   collector's thread, the waits for a change too, which on the JVM, Android, Apple and Windows hold it up to a
+ *   quarter second each.
  * @return a cold flow: each collector watches on its own, and what it watches with is released once it stops.
  */
-public fun Path.changes(watch: Watch): Flow<Result<FileInfo, FileError>> = everyChange(watch).distinctUntilChanged()
+public fun Path.changes(
+    watch: Watch,
+    dispatcher: CoroutineDispatcher = WatchWaits,
+): Flow<Result<FileInfo, FileError>> = everyChange(watch, dispatcher).distinctUntilChanged()
 
 /** An answer each time this path may have changed: what [changes] answers, and the same info again for each write. */
 @OptIn(InternalKernApi::class)
-internal fun Path.everyChange(watch: Watch): Flow<Result<FileInfo, FileError>> {
+internal fun Path.everyChange(
+    watch: Watch,
+    dispatcher: CoroutineDispatcher,
+): Flow<Result<FileInfo, FileError>> {
     val watched = when (watch) {
-        is Watch.System -> changes(watch.fallback, ::openFolderWaker)
+        is Watch.System -> changes(watch.fallback, dispatcher, ::openFolderWaker)
         // After a refusal no watch is asked for again, so every answer comes from a lookup.
-        is Watch.Poll -> changes(watch.every, openWaker = { FolderWatch.Refused })
+        is Watch.Poll -> changes(watch.every, dispatcher, openWaker = { FolderWatch.Refused })
     }
     return flow {
         // A path no call can take never changes into one that can, so its error is the one answer.
@@ -83,7 +96,7 @@ internal fun Path.everyChange(watch: Watch): Flow<Result<FileInfo, FileError>> {
             emit(Err(error))
             return@flow
         }
-        val pseudo = pseudoFileSystemOf(this@everyChange)
+        val pseudo = withContext(dispatcher) { pseudoFileSystemOf(this@everyChange) }
         if (pseudo == null) emitAll(watched) else emit(Err(FileError.Unwatchable(this@everyChange, pseudo)))
     }
 }
@@ -92,6 +105,7 @@ internal fun Path.everyChange(watch: Watch): Flow<Result<FileInfo, FileError>> {
 @OptIn(InternalKernApi::class)
 internal fun Path.changes(
     pollEvery: Duration,
+    dispatcher: CoroutineDispatcher,
     openWaker: (folders: Map<Path, Set<String>>) -> FolderWatch,
 ): Flow<Result<FileInfo, FileError>> {
     require(pollEvery.isPositive()) { "pollEvery must be positive, was $pollEvery" }
@@ -103,9 +117,10 @@ internal fun Path.changes(
         // A change the system told of is answered even when the info looks the same, as a same-size write in the same
         // time tick of a file system with coarse times does.
         suspend fun look(folders: Set<Path>, told: Boolean = false) {
-            val trust = folders.mapNotNull { folder -> folder.trust()?.let { folder to it } }.toMap()
+            val (trust, now) = withContext(dispatcher) {
+                folders.mapNotNull { folder -> folder.trust()?.let { folder to it } }.toMap() to info()
+            }
             val trustChanged = trust.any { (folder, current) -> seenTrust[folder].let { it != null && it != current } }
-            val now = info()
             seenTrust = seenTrust + trust
             if (now != last || trustChanged || told) {
                 last = now
@@ -115,21 +130,25 @@ internal fun Path.changes(
 
         var refused = false
         while (true) {
-            val chain = linkChain()
-            val folders = watchedFolders(chain)
-            // Read before the watch is set, so a folder put at its path while it is set up is told apart.
-            val identities = folders.keys.map { it.folderIdentity() }
+            val (chain, folders, identities) = withContext(dispatcher) {
+                val chain = linkChain()
+                val folders = watchedFolders(chain)
+                // Read before the watch is set, so a folder put at its path while it is set up is told apart.
+                Triple(chain, folders, folders.keys.map { it.folderIdentity() })
+            }
 
             // A link on the way to a watched folder, such as `current -> releases/v1`, tells its folder nothing when
             // pointed elsewhere, nor does a folder further up moved away, so both are checked after every wake.
-            fun unmoved() = linkChain() == chain &&
-                watchedFolders(chain) == folders &&
-                folders.keys.map { it.folderIdentity() } == identities
+            suspend fun unmoved() = withContext(dispatcher) {
+                linkChain() == chain &&
+                    watchedFolders(chain) == folders &&
+                    folders.keys.map { it.folderIdentity() } == identities
+            }
 
-            val watch = if (refused) FolderWatch.Refused else openWaker(folders)
+            val watch = if (refused) FolderWatch.Refused else runToEnd(dispatcher) { openWaker(folders) }
             if (watch == FolderWatch.Missing) {
                 look(folders.keys)
-                refused = awaitMissingFolder(folders.keys, openWaker, ::unmoved)
+                refused = awaitMissingFolder(folders.keys, dispatcher, openWaker) { unmoved() }
                 continue
             }
             if (watch !is FolderWaker) {
@@ -138,13 +157,13 @@ internal fun Path.changes(
                 delay(pollEvery)
                 continue
             }
-            val lost = watch.use { waker ->
+            val lost = watch.useOn(dispatcher) { waker ->
                 // Looked up after the watch is set, so a change made while it was set up, a link pointed elsewhere
                 // included, is not missed.
                 look(folders.keys)
                 var wake = Wake.Look
                 while (wake in WATCH_GOES_ON && unmoved()) {
-                    wake = waker.next()
+                    wake = waker.nextThenYield(dispatcher)
                     when (wake) {
                         Wake.Quiet -> {}
                         Wake.Changed, Wake.Overflow -> look(folders.keys, told = true)
@@ -165,28 +184,65 @@ internal fun Path.changes(
  */
 private suspend fun awaitMissingFolder(
     folders: Set<Path>,
+    dispatcher: CoroutineDispatcher,
     openWaker: (folders: Map<Path, Set<String>>) -> FolderWatch,
-    unmoved: () -> Boolean,
+    unmoved: suspend () -> Boolean,
 ): Boolean {
-    var below = folders.firstOrNull { !it.isFolder() } ?: return false
-    var above = below.above() ?: return true
-    while (!above.isFolder()) {
-        below = above
-        above = above.above() ?: return true
-    }
-    val watched = above.canonicalPath().getOrNull() ?: above
-    val identity = watched.folderIdentity()
-    val watch = openWaker(mapOf(watched to setOf(below.name)))
+    val spot = withContext(dispatcher) { missingSpot(folders) } ?: return false
+    val watched = spot.watched ?: return true
+    val watch = runToEnd(dispatcher) { openWaker(mapOf(watched to setOf(spot.below.name))) }
     if (watch !is FolderWaker) return watch == FolderWatch.Refused
-    return watch.use { waker ->
+    return watch.useOn(dispatcher) { waker ->
         // A folder made while the watch was set up, a link on the way pointed elsewhere, or the folder above swapped
         // tells this watch nothing, so each is looked for after every wake. A look names nothing on the way down.
         var wake = Wake.Quiet
-        while (wake in AWAIT_GOES_ON && !below.isFolder() && unmoved() && watched.folderIdentity() == identity) {
-            wake = waker.next()
+        while (wake in AWAIT_GOES_ON && withContext(dispatcher) { spot.isStillMissing() } && unmoved()) {
+            wake = waker.nextThenYield(dispatcher)
         }
         wake == Wake.Refused
     }
+}
+
+/**
+ * The first missing folder, [below], and [watched], the nearest folder above it that is there, with its [identity];
+ * [watched] is null when there is none up to a root.
+ */
+private class MissingSpot(
+    val below: Path,
+    val watched: Path?,
+    val identity: Any?,
+) {
+    fun isStillMissing(): Boolean = !below.isFolder() && watched?.folderIdentity() == identity
+}
+
+/** Where the first of [folders] that is missing sits, or null when every one is there. */
+private fun missingSpot(folders: Set<Path>): MissingSpot? {
+    var below = folders.firstOrNull { !it.isFolder() } ?: return null
+    var above = below.above() ?: return MissingSpot(below, watched = null, identity = null)
+    while (!above.isFolder()) {
+        below = above
+        above = above.above() ?: return MissingSpot(below, watched = null, identity = null)
+    }
+    val watched = above.canonicalPath().getOrNull() ?: above
+    return MissingSpot(below, watched, watched.folderIdentity())
+}
+
+/** [FolderWaker.next], then a turn for other work on the collector's thread. */
+private suspend fun FolderWaker.nextThenYield(dispatcher: CoroutineDispatcher): Wake {
+    val wake = next(dispatcher)
+    // On a dispatcher that runs in place, such as Dispatchers.Unconfined, the wait itself never suspends.
+    yield()
+    return wake
+}
+
+/** Runs [block] with this watch, then closes it on [dispatcher], also when [block] throws or is cancelled. */
+private suspend inline fun <T> FolderWaker.useOn(
+    dispatcher: CoroutineDispatcher,
+    block: (FolderWaker) -> T,
+): T = try {
+    block(this)
+} finally {
+    runToEnd(dispatcher) { close() }
 }
 
 private fun Path.isFolder(): Boolean = info().getOrNull()?.type == FileType.Directory
@@ -258,8 +314,11 @@ internal sealed interface FolderWatch {
 
 /** The system's watch on some folders, for some file names in each. */
 internal interface FolderWaker : FolderWatch, AutoCloseable {
-    /** Suspends until the system tells of a change to a watched file or folder, the watch ends, or a slice passes. */
-    suspend fun next(): Wake
+    /**
+     * Suspends until the system tells of a change to a watched file or folder, the watch ends, or a slice passes,
+     * waiting on [dispatcher].
+     */
+    suspend fun next(dispatcher: CoroutineDispatcher): Wake
 }
 
 /**

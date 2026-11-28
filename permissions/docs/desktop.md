@@ -35,6 +35,9 @@ class PermissionPrompt(private val dialogs: Dialogs) {
 - Several `SystemPermissions` on one config folder, in one process or in several, keep each other's answers: kern
   writes each answer over the record as it is in the file then. Each reads the others' answers again when it
   remembers or forgets one, and before each prompt. `granted`, `grants` and `recorded` answer what it read last.
+- `request` and `grants` read and write the record on `Dispatchers.IO`, or on the `dispatcher` you pass
+  `SystemPermissions`. `granted` and `recorded` read it on the calling thread when nothing read it yet, and `forget`
+  writes it there: call `forget` off your UI thread.
 - When kern cannot write the record, the request still answers the user's choice, and nothing is remembered:
   `granted` stays null, `grants` emits nothing, and the next request asks again, as after `Once`.
 - Your `ask` runs once per prompt, one prompt at a time, on `Dispatchers.Default` rather than the thread that made the

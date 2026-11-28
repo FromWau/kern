@@ -18,6 +18,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import java.io.File
@@ -30,9 +31,15 @@ import java.io.File
  * holds no grants: Android alone answers those. No backup carries the file to another phone, and clearing your app's
  * data deletes it.
  *
+ * The file is read and written on [dispatcher], never on the thread that called.
+ *
  * @param context any Context of your app, such as Koin's `androidContext()`; only its application Context is kept.
+ * @param dispatcher where the file of permissions asked for before is read and written; defaults to `Dispatchers.IO`.
  */
-public actual class SystemPermissions(context: Context) : Permissions {
+public actual class SystemPermissions(
+    context: Context,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : Permissions {
     // Null only while the Application itself is still being created.
     private val app: Context = context.applicationContext ?: context
     private val attachments = Attachments<Attached> { it.activity.javaClass }
@@ -47,6 +54,7 @@ public actual class SystemPermissions(context: Context) : Permissions {
         // No backup carries it to another phone, where Android's own record of the refusals starts empty.
         askedBefore = AskedBeforeFile { File(app.noBackupFilesDir, ASKED_FILE) },
         asksIn = Dispatchers.Default,
+        dispatcher = dispatcher,
     )
 
     /**

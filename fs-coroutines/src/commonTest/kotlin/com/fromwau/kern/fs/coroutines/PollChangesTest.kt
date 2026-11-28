@@ -8,6 +8,7 @@ import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.produceIn
@@ -35,8 +36,9 @@ class PollChangesTest {
         dir.deleteRecursively().assertSuccess()
     }
 
+    // Unconfined: each lookup runs on the test's thread, so the virtual clock decides when one comes.
     private fun TestScope.answers(): ReceiveChannel<Result<FileInfo, FileError>> {
-        val answers = file.changes(Watch.Poll(every)).produceIn(backgroundScope)
+        val answers = file.changes(Watch.Poll(every), Dispatchers.Unconfined).produceIn(backgroundScope)
         runCurrent()
         return answers
     }

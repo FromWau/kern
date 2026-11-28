@@ -4,6 +4,7 @@ import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.test.support.CountingDispatcher
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
@@ -414,5 +415,26 @@ class FlushCloseTest {
         assertEquals(INTERNAL_TAG, gap.tag)
         assertEquals(mapOf("dropped" to 1L), gap.fields)
         assertEquals(0, sink.writesAfterClose)
+    }
+
+    @Test
+    fun `awaitClosed closes each sink on the dispatcher it is given`() = runTest {
+        val dispatcher = CountingDispatcher()
+        var closedThere: Boolean? = null
+        val sink = object : LogSink {
+            override val name = "closing"
+
+            override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+
+            override fun close(): EmptyResult<SinkError> {
+                closedThere = dispatcher.isRunning
+                return Ok(Unit)
+            }
+        }
+        val _ = logger.addOrFail(sink)
+
+        assertEquals(Ok(Unit), logger.awaitClosed(dispatcher = dispatcher))
+
+        assertEquals(true, closedThere)
     }
 }

@@ -9,10 +9,10 @@ import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -45,11 +45,13 @@ class ChangesStartTest {
     }
 
     @Test
-    fun `an undispatched collector loads the file once before the code after launch runs`() {
+    fun `a config loaded directly before its watcher starts is loaded once before the code after launch runs`() {
         config.writeText("a = 1").assertSuccess()
 
         runBlocking {
-            launch(start = CoroutineStart.UNDISPATCHED) { config.changes(Watch.System()).collect { load(it) } }
+            val loaded = config.info()
+            load(loaded)
+            launch { config.changes(Watch.System()).dropWhile { it == loaded }.collect { load(it) } }
             serve()
         }
 
