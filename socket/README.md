@@ -1,0 +1,206 @@
+# socket
+
+Unix domain sockets from Kotlin, on the JVM and native Linux: connect to a socket file, listen on one, read lines or
+bytes, write, and hand file descriptors to the other end. Every failure is a typed error, and a read or write that
+waits suspends rather than holding a thread.
+
+**Targets:** JVM (Java 22 and later, on x86_64 and aarch64 Linux), linuxX64.
+
+## Add to your build
+
+```kotlin
+repositories {
+    mavenCentral()
+    maven("https://maven.frommhund.xyz/releases")
+}
+
+dependencies {
+    implementation("com.fromwau.kern:socket:$kernVersion")
+}
+```
+
+- KMP consumers put it in `commonMain`.
+- Everything is in the package `com.fromwau.kern.socket`.
+- kern's `result` and `fs`, and kotlinx-coroutines, come along as `api`: reads suspend and answer a `Result`,
+  `lines()` is a `Flow`, and `listenPrivately` takes a `Path` and can fail with `fs`'s `FileError`.
+- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
+
+## Talking to a server
+
+`UnixSocket.connect` returns a connected socket, or why there is none:
+
+```kotlin
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.socket.SocketError
+import com.fromwau.kern.socket.UnixSocket
+
+suspend fun status(path: String): Result<String, SocketError> {
+    val socket = UnixSocket.connect(path).getOrElse { return Err(it) }
+    return socket.use {
+        it.write("status\n".encodeToByteArray()).getOrElse { error -> return Err(error) }
+        it.readLine()
+    }
+}
+```
+
+| read | returns |
+|---|---|
+| `readLine(terminator = "\n")` | the next line as UTF-8, without its terminator |
+| `readExactly(count)` | exactly `count` bytes |
+| `readToEnd()` | every byte until the other end stops writing |
+| `lines(terminator = "\n")` | a `Flow` of each line, ending with `Err(SocketError.Closed)` once the other end hangs up |
+
+- What arrives after a line stays for the next read, so a protocol can switch from lines to bytes and miss nothing.
+- `write` returns once the system holds all but at most 1 MiB of what you wrote. The rest goes on in the background,
+  also after you close the socket, for as long as the other end takes it.
+- `finishWriting()` sends what is left and tells the other end nothing more comes, for a peer that reads a request
+  to its end.
+
+## Serving
+
+`UnixSocketServer.listen` listens at a path whose folder exists; `listenPrivately` makes the missing folders first,
+each one only this user may enter. `serve` hands every client to your block in a coroutine of its own:
+
+```kotlin
+import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.result.onError
+import com.fromwau.kern.socket.PrivateListenError
+import com.fromwau.kern.socket.UnixSocketServer
+import com.fromwau.kern.socket.listenPrivately
+import com.fromwau.kern.socket.serve
+import kotlinx.io.files.Path
+
+suspend fun serveEcho(path: Path): EmptyResult<PrivateListenError> {
+    val server = UnixSocketServer.listenPrivately(path).getOrElse { return Err(it) }
+    val stopped = server.serve { client ->
+        val line = client.readLine().getOrElse { return@serve }
+        client.write("$line\n".encodeToByteArray()).onError { println("client went away: $it") }
+    }
+    println("stopped serving: $stopped")
+    return Ok(Unit)
+}
+```
+
+Another coroutine closes the server to stop it, such as on a shutdown request.
+
+- `serve` closes each client once your block returns, and returns only after the server is closed and every client
+  being served has been, with `SocketError.Closed`.
+- A socket file at the path that nothing answers on any more, as a server that died leaves, is replaced. Anything
+  else there is `ListenError.InUse` and stays as it is: a server that answers, a regular file, a folder or a link.
+- Two servers started at the same moment over one dead socket file can both succeed, the first then out of reach. A
+  program that may be started twice takes `fs`'s `singleInstance` lock before it listens.
+- Closing the server removes its socket file, so a client then finds `SocketError.NotFound` and not a dead socket.
+  Closing it again does nothing.
+- `accept()` takes one connection, for a server that runs its own loop. Accepts asked for at once take one each, in
+  turn.
+
+## Two connected sockets
+
+`UnixSocket.pair()` gives two sockets connected to each other and to nothing else, as `socketpair` makes them. Use
+one end in code that talks to a peer, such as a test of a protocol, and play the peer on the other:
+
+```kotlin
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.socket.SocketError
+import com.fromwau.kern.socket.UnixSocket
+
+suspend fun pingPong(): Result<String, SocketError> {
+    val (client, server) = UnixSocket.pair().getOrElse { return Err(it) }
+    client.use {
+        server.use {
+            client.write("ping\n".encodeToByteArray()).getOrElse { return Err(it) }
+            return server.readLine()
+        }
+    }
+}
+```
+
+Both ends are yours to close.
+
+## Passing file descriptors
+
+A write can carry descriptors, which the other end receives as descriptors of its own:
+
+```kotlin
+import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.map
+import com.fromwau.kern.socket.OwnedFd
+import com.fromwau.kern.socket.SocketError
+import com.fromwau.kern.socket.UnixSocket
+
+suspend fun handOver(
+    socket: UnixSocket,
+    file: OwnedFd,
+): EmptyResult<SocketError> = socket.write(byteArrayOf(1), fds = listOf(file))
+
+suspend fun takeOver(socket: UnixSocket): Result<OwnedFd?, SocketError> =
+    socket.readExactly(1).map { socket.takeReceivedFds(1).singleOrNull() }
+```
+
+- The descriptors go with the first byte of the write, so a write with descriptors needs at least one byte, and
+  carries at most 253, as many as Linux sends with one message.
+- Sending copies them: yours stay open, so close each once you no longer need it.
+- One that arrives is there once the byte it came with has been read. `takeReceivedFds(count)` hands out the oldest
+  ones first, each an `OwnedFd` for you to close; those nobody took are closed with the socket.
+- `OwnedFd` closes its descriptor once however often you close it. `dup()` gives a second one on the same file, for a
+  part of your program that closes its own.
+- Every descriptor this module makes or receives is closed on exec, so a child process you start does not inherit it.
+
+## How it behaves
+
+- One read runs at a time: a read asked for while another runs is `SocketError.ReadInProgress`, and the running one
+  goes on. Writes may come from several coroutines at once, each sent whole, and a read and a write may run at once.
+- Cancelling a read closes the socket, since a read cut short leaves the stream at a place nobody knows. A write runs
+  to its end and only then gives way to a cancellation, so nothing is ever sent half.
+- Closing a socket ends a read waiting on it with `SocketError.Closed`, and so is every read or write after. A write
+  waiting on it is `Closed` and sends nothing where none of its bytes had gone out, so you may close its descriptors
+  at once; where some had, the rest follows and the write succeeds.
+- Everything the other end sent before it hung up or reset the connection is read before the hang-up is reported.
+- A write to a peer that hung up is `SocketError.Closed`; it never raises SIGPIPE.
+- Every socket and server of the process waits on one epoll, read by one thread. The epoll and the thread are opened
+  with the first socket or server and closed with the last one, so a process that closed them all holds neither.
+
+## Platforms
+
+The JVM side calls Linux's libc through the JDK's foreign function API, which is why `socket` needs Java 22 or later
+where most kern modules need 17.
+
+- **Grant native access.** Run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access:
+  ALL-UNNAMED` in an executable jar's manifest. Without it the JDK prints a warning on first use, and a JDK that
+  denies native access (`--illegal-native-access=deny`) answers every connect, listen and pair with `Unsupported`.
+- **Only on x86_64 and aarch64 Linux.** A JVM on another system or CPU answers `Unsupported` naming what it runs on.
+
+## Errors
+
+| `SocketError` | when |
+|---|---|
+| `NotFound(path)` | there is no socket file at `path` |
+| `Refused(path)` | a socket file is there but nothing accepts on it, as a server that died leaves behind |
+| `Closed` | the other end hung up, or this socket or server was closed, before the read or write was done |
+| `ReadInProgress` | a read was asked for while another read of the same socket ran |
+| `NegativeCount(count)` | `readExactly` was asked for fewer than 0 bytes |
+| `FdsWithoutBytes` | a write gave descriptors and no bytes to carry them; nothing was sent |
+| `TooManyFds(count)` | a write gave more than 253 descriptors; nothing was sent |
+| `Unsupported(reason)` | this JVM cannot reach the system's sockets (see [Platforms](#platforms)) |
+| `Failed(detail)` | the system refused for another reason, such as a socket this user may not connect to; `detail` is its message |
+
+| `ListenError` | when |
+|---|---|
+| `InUse(path)` | a server still answers at `path`, or something there is not a dead socket file |
+| `Unsupported(reason)` | this JVM cannot reach the system's sockets |
+| `Failed(detail)` | the socket could not be made, such as in a folder that does not exist |
+
+`listenPrivately` answers `PrivateListenError`: `NoFolder(cause)` with `fs`'s `FileError` when a folder could not be
+made, or `NoListening(cause)` with the `ListenError`.
+
+## License
+
+[Apache-2.0](../LICENSE).

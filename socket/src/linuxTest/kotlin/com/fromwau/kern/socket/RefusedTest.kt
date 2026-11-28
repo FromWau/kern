@@ -1,0 +1,64 @@
+package com.fromwau.kern.socket
+
+import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.test.scratchDir
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.assertSuccess
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.convert
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.set
+import kotlinx.cinterop.sizeOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.io.files.Path
+import platform.posix.AF_UNIX
+import platform.posix.SOCK_STREAM
+import platform.posix.bind
+import platform.posix.chmod
+import platform.posix.close
+import platform.linux.sockaddr_un
+import platform.posix.socket
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * Connections the system refuses: a socket file whose server died, made with libc since this module's own server
+ * removes its file as it closes, and one this user may not connect to.
+ */
+@OptIn(ExperimentalForeignApi::class)
+class RefusedTest {
+    private val scratch = scratchDir()
+    private val path = Path(scratch, "dead").toString()
+
+    @AfterTest
+    fun tearDown() {
+        scratch.deleteRecursively().assertSuccess()
+    }
+
+    @Test
+    fun `a socket file nobody listens on any more is refused`() = runBlocking<Unit> {
+        val fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        memScoped {
+            val address = alloc<sockaddr_un>()
+            address.sun_family = AF_UNIX.convert()
+            path.encodeToByteArray().forEachIndexed { index, byte -> address.sun_path[index] = byte }
+            assertEquals(0, bind(fd, address.ptr.reinterpret(), sizeOf<sockaddr_un>().convert()))
+        }
+        close(fd)
+
+        assertEquals(Err(SocketError.Refused(path)), UnixSocket.connect(path))
+    }
+
+    @Test
+    fun `a socket this user may not connect to fails with the system's reason`() = runBlocking<Unit> {
+        UnixSocketServer.listen(path).assertSuccess().use {
+            assertEquals(0, chmod(path, 0u))
+
+            assertEquals(Err(SocketError.Failed("Permission denied")), UnixSocket.connect(path))
+        }
+    }
+}

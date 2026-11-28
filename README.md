@@ -34,6 +34,7 @@ Pick a module from the table. The last column says what it brings along.
 | [`exec`](exec/README.md) | `SystemStarter.start`: run a program with the argument list you give, read its stdout and stderr as it writes them, `stop` it by a signal or `detach` from it; nothing stops behind your back | `result`, kotlinx-io; at runtime `env`, `host`, `text` |
 | [`exec-coroutines`](exec-coroutines/README.md) | a child's events as a `Flow` and a suspending `awaitExit` | `exec`, coroutines |
 | [`exec-test`](exec-test/README.md) | `FakeStarter`: scripts what each command does, runs no process, and records the commands and children | `exec`; at runtime atomicfu |
+| [`socket`](socket/README.md) | Unix domain sockets: `connect`, `listen` and `serve`, lines or bytes read without blocking a thread, `UnixSocket.pair()`, and file descriptors passed to the other end; every failure is a typed error | `result`, `fs`, coroutines; at runtime atomicfu, `host` |
 | [`env`](env/README.md) | environment variables: `variables[name]` or `all()`, read through a `Variables` a test can replace | at runtime `host`, `text` |
 | [`env-test`](env-test/README.md) | `FakeVariables`: a test `Variables` that holds exactly the variables you give it | `env` |
 | [`fuzzy`](fuzzy/README.md) | `didYouMean`: the name someone most likely meant by a word that is not one, and `editDistance` | nothing |
@@ -65,7 +66,7 @@ Every kern function that returns a value marks it as one to use. With Kotlin's r
 - `result`, `result-test`, `result-coroutines`, `text` and `fuzzy` have no platform code, so they build every target
   Kotlin offers. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64 and linuxArm64,
   and Node.js for JS, Wasm and WASI.
-- `exec`, `exec-coroutines` and `exec-test` build for the JVM and linuxX64 only.
+- `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM and linuxX64 only.
 - `permissions` and `permissions-test` build macOS where Apple targets are built, but never iOS.
 
 kern builds and releases only targets whose tests run reliably on its own machines.
@@ -79,8 +80,8 @@ Building it again is one line in `gradle.properties`: `kern.webTargets=true` (te
 ## Requirements
 
 - Kotlin 2.4.20 or newer.
-- The JVM and Android artifacts are Java 17 bytecode, so they need JDK 17 or newer; `exec`, `exec-coroutines` and
-  `exec-test` need JDK 22 or newer on the JVM.
+- The JVM and Android artifacts are Java 17 bytecode, so they need JDK 17 or newer; `exec`, `exec-coroutines`,
+  `exec-test` and `socket` need JDK 22 or newer on the JVM.
 - Android needs `minSdk` 26 and `compileSdk` 37.
 - linuxX64 has no such requirement.
 

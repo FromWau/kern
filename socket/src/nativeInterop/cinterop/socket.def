@@ -1,0 +1,31 @@
+package = com.fromwau.kern.socket.libc
+---
+// glibc declares accept4 and MSG_CMSG_CLOEXEC only with _GNU_SOURCE.
+#define _GNU_SOURCE
+#include <sys/socket.h>
+#include <sys/types.h>
+
+#define KERN_SOCKET_FLAGS (SOCK_NONBLOCK | SOCK_CLOEXEC)
+
+// A non-blocking stream socket, closed on exec, as every descriptor here is.
+static int kern_socket_open(void) {
+    return socket(AF_UNIX, SOCK_STREAM | KERN_SOCKET_FLAGS, 0);
+}
+
+static int kern_socket_pair(int ends[2]) {
+    return socketpair(AF_UNIX, SOCK_STREAM | KERN_SOCKET_FLAGS, 0, ends);
+}
+
+static int kern_socket_accept(int fd) {
+    return accept4(fd, 0, 0, KERN_SOCKET_FLAGS);
+}
+
+// Descriptors that arrive are closed on exec too.
+static ssize_t kern_socket_receive(int fd, struct msghdr *message) {
+    return recvmsg(fd, message, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+}
+
+// A peer that hung up fails the send with EPIPE instead of raising SIGPIPE.
+static ssize_t kern_socket_send(int fd, const struct msghdr *message) {
+    return sendmsg(fd, message, MSG_DONTWAIT | MSG_NOSIGNAL);
+}

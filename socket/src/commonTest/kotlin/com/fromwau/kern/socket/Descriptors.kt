@@ -1,0 +1,33 @@
+package com.fromwau.kern.socket
+
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+
+/** A pipe's two ends: what is written into the second comes out of the first. */
+internal expect fun pipe(): Pair<OwnedFd, OwnedFd>
+
+internal expect fun OwnedFd.writeAll(bytes: ByteArray)
+
+/** Reads [count] bytes, waiting for them. */
+internal expect fun OwnedFd.readExactly(count: Int): ByteArray
+
+/** What descriptor [number] of this process is open on, as `/proc/self/fd` names it, or null where it is not open. */
+internal expect fun openFileOf(number: Int): String?
+
+/** Whether descriptor [number] is closed in a program this process executes. */
+internal expect fun isCloseOnExec(number: Int): Boolean
+
+/** How many of the shared poller's threads run now. */
+internal expect fun pollerThreads(): Int
+
+/** How many descriptors of this process are open on [file], which tells a copy received from one closed. */
+internal fun descriptorsOpenOn(file: String): Int = SystemFileSystem
+    .list(Path("/proc/self/fd"))
+    .count { openFileOf(it.name.toInt()) == file }
+
+/** What each socket, epoll and eventfd descriptor of this process is open on, sorted. */
+internal fun socketDescriptors(): List<String> = SystemFileSystem
+    .list(Path("/proc/self/fd"))
+    .mapNotNull { openFileOf(it.name.toInt()) }
+    .filter { it.startsWith("socket:") || it == "anon_inode:[eventpoll]" || it == "anon_inode:[eventfd]" }
+    .sorted()
