@@ -141,8 +141,8 @@ for (name in data.list("notes").getOrElse { return warn(it) }) println(name)
 ```
 
 `reader()` answers a `Reader` with the writer's reads, under the same rules: `readText`, `readBytes`, `readPrefix`,
-`readSymlink`, `realName`, `info`, `list` and `root`. It never makes anything, so a missing folder is `NotFound`. Use
-it for a read-only command such as `status`. `privateReader()` reads as a private writer reads.
+`openRead`, `readSymlink`, `realName`, `info`, `list` and `root`. It never makes anything, so a missing folder is
+`NotFound`. Use it for a read-only command such as `status`. `privateReader()` reads as a private writer reads.
 
 A `Writer` is a `Reader`, so code that only reads can take either. Say you hold a writer and want to hand it to such
 code without letting it write. Pass `writer.reader`, a view with the same reads that cannot be cast back to a `Writer`.
@@ -155,6 +155,22 @@ data.copyFrom(picked, "imports/${picked.name}", keepAttributes = true).onError {
 
 `keepAttributes` keeps the source's modification time. It keeps its permission bits within `755`, so the group and
 everyone else never get to write the copy. A private writer's `600` file stays `600`.
+
+### Write a large file a piece at a time
+
+```kotlin
+data.writeStreamed("exports/events.log") { out ->
+    for (event in events) {
+        val _ = out.writeLine(event)
+    }
+}.onError { println("not exported: $it") }
+```
+
+The parts go into the temp, and the file is replaced once the block returns, as
+[Writing](writing.md#write-a-large-file-a-piece-at-a-time) describes for a path. A root replaced while the block runs
+is `FolderReplaced`, with nothing placed in the new root. On Linux and iOS the write is undone in the folder the root
+went to. On the JVM, Android, macOS and Windows, which reach a writer's folders by path, it stays there: the temp as a
+`Leftover.Temp`, and an `inPlace` file as written, with its backup a `Leftover.Backup` that `restore` puts back.
 
 ### Append to a log another tool rotates
 
@@ -338,8 +354,10 @@ when each one comes.
 |---|---|---|
 | `writeText`, `writeBytes` | replaces the file by rename, or in place with `inPlace` | `NotRegularFile`, `PendingBackup`, `NameTooLong` |
 | `copyFrom(source, name)` | copies a file from anywhere into the folder, as a write | `NotFound`, `NotRegularFile`, `Inaccessible`, then what a write answers |
+| `writeStreamed(name) { out -> }` | writes a file a piece at a time, as `writeBytes` writes it | what a write answers, and the first failed `out.write` |
 | `readText`, `readBytes` | reads a file | `NotFound`, `NotRegularFile`, `TooLarge`, `Refused` |
 | `readPrefix(name, maxBytes)` | reads up to `maxBytes` from the start of a file | `NotFound`, `NotRegularFile`, `Refused` |
+| `openRead(name)` | opens a file to read in lines or chunks, as [Reading](reading.md#read-a-large-file-line-by-line) does | `NotFound`, `NotRegularFile`, `Refused` |
 | `info(name, followLinks = true)` | what is at the name | `NotFound` |
 | `readSymlink(name)` | the target a link holds, as written | `NotASymlink`, `NotFound` |
 | `realName(name)` | the name below the root of what is really at `name` | `Escapes`, `NotFound` |
@@ -372,13 +390,13 @@ when each one comes.
 - `NotFound`, `NotRegularFile` or `Inaccessible` name `source`, and come before anything is touched. After that it
   answers what a write answers.
 
-**`readText`, `readBytes`, `readPrefix`:**
+**`readText`, `readBytes`, `readPrefix`, `openRead`:**
 
-- `trusted` makes `readText` and `readBytes` refuse a file others may change.
-- `streams = true` makes `readText` and `readBytes` read a FIFO or a character device too, as
-  [`Path.readText`](reading.md#rules) reads it.
-- `Refused` comes with `trusted`, or for a private writer or reader. For `readPrefix` it comes only for a private
-  writer or reader.
+- `trusted` makes them refuse a file others may change.
+- `streams = true` makes them read a FIFO or a character device too, as [`Path.readText`](reading.md#rules) reads it.
+- `Refused` comes with `trusted`, or for a private writer or reader.
+- `openRead` finds and judges the file once, at the open. The `ReadFile` keeps no folder open, and its `path` is the
+  root and `name`.
 
 **`info`, `readSymlink`, `realName`, `list`:**
 

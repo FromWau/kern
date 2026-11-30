@@ -93,6 +93,18 @@ class StageErrorNamesTest {
     }
 
     @Test
+    fun `a read file a stage opened names the placed path once closed`() {
+        val read = inStage { stage ->
+            stage.writeText("notes.txt", "a").assertSuccess()
+            val notes = stage.openRead("notes.txt").assertSuccess()
+            notes.close()
+            notes.lines().single()
+        }
+
+        assertEquals(Err(FileError.Closed(placed / "notes.txt")), read)
+    }
+
+    @Test
     fun `a lock a stage took names the placed path once its file is gone`() {
         val checked = inStage { stage ->
             stage.tryLock("build.lock").assertSuccess().use { lock ->

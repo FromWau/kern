@@ -74,11 +74,40 @@ public interface Reader {
      * Up to [maxBytes] from the start of the file [name], all of it when it is shorter, read as [readText] reads.
      *
      * @param maxBytes how many bytes to read at most; zero or less reads none.
+     * @param trusted refuses a file, the root, or a folder on the way, that someone besides you may change, as
+     *   [readText] refuses it.
+     * @param streams reads a FIFO or a character device too, as [readText] reads it, until [maxBytes] came or it ends.
+     * @return the bytes; or what [readText] answers for a file it would not read.
      */
     public fun readPrefix(
         name: String,
         maxBytes: Long,
+        trusted: Boolean = false,
+        streams: Boolean = false,
     ): Result<ByteArray, FileError>
+
+    /**
+     * Opens the file [name] for reading in steps, as lines or chunks, as [Path.openRead] opens a path: for a file too
+     * large to read whole with [readBytes]. It is found and judged once, here, as [readText] finds and judges it, and
+     * the [ReadFile] keeps nothing else open: later reads read that file, wherever it is moved meanwhile.
+     *
+     * ```kotlin
+     * val log = reader.openRead("logs/app.log").getOrElse { return warn(it) }
+     * log.use { it.lines(maxLineBytes = 64 * 1024).forEach { line -> line.onSuccess(::println) } }
+     * ```
+     *
+     * @param trusted refuses a file, the root, or a folder on the way, that someone besides you may change, as
+     *   [readText] refuses it.
+     * @param streams opens a FIFO or a character device too, as [readText] reads it: the open may block until a FIFO's
+     *   writer comes, and each read until it writes or closes.
+     * @return the open file, its [ReadFile.path] the root and [name]; or what [readText] answers for a file it would
+     *   not read.
+     */
+    public fun openRead(
+        name: String,
+        trusted: Boolean = false,
+        streams: Boolean = false,
+    ): Result<ReadFile, FileError>
 
     /**
      * The target the symlink [name] holds, as it was written: a relative one is read from the link's folder. The link

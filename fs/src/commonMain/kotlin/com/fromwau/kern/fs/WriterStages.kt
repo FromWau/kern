@@ -26,12 +26,13 @@ import kotlinx.io.files.Path
  * made some other way. A link to a folder inside the stage is followed. Once [name] is in place, that writer answers
  * [FileError.FolderReplaced].
  *
- * Its errors, and those of its children and of the [AppendFile]s, [FileLock]s and leftover scans they open, name
- * each path in the stage as it will be once placed, such as `packages/1.0/lib/up` below the root, and the placed
- * folder as an [FileError.Escapes]'s boundary, while its [Writer.root] is the stage. A [FileError.WriteFailed] or
- * [FileError.RestoreFailed] that names no spot of its own has the path in the stage as its [FailedAt.Temp].
+ * Its errors, and those of its children and of the [AppendFile]s, [ReadFile]s, [FileLock]s and leftover scans they
+ * open, name each path in the stage as it will be once placed, such as `packages/1.0/lib/up` below the root, and the
+ * placed folder as an [FileError.Escapes]'s boundary, while its [Writer.root] is the stage. A [FileError.WriteFailed]
+ * or [FileError.RestoreFailed] that names no spot of its own has the path in the stage as its [FailedAt.Temp].
  * [FileError.FolderReplaced] names the stage, its root. What you hand back to that writer keeps its path in the stage:
- * the [Leftover]s a scan finds or a [FileError.PendingBackup] carries, and an [AppendFile]'s or [FileLock]'s path.
+ * the [Leftover]s a scan finds or a [FileError.PendingBackup] carries, and an [AppendFile]'s, [ReadFile]'s or
+ * [FileLock]'s path.
  *
  * A build whose folder is replaced answers [FileError.FolderReplaced] and leaves its stage in that folder, wherever it
  * went; a [leftoversIn] scan of it finds a [Leftover.StagedFolder], which [discard] removes.

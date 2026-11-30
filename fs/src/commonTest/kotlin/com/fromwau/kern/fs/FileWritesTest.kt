@@ -6,6 +6,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.map
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -135,7 +136,6 @@ class FileWritesTest {
             path = file,
             folder = PathFolder(dir),
             name = file.name,
-            content = { it.write("new".encodeToByteArray()) },
             mode = WriteMode.Replace,
             ownerOnly = false,
             permissions = 0b010_000_000,
@@ -143,7 +143,9 @@ class FileWritesTest {
             modified = null,
         )
 
-        val written = plan.byRename(existed = false)
+        val written = plan.beginByRename(existed = false).flatMap { open ->
+            open.put { it.write("new".encodeToByteArray()) }
+        }
 
         assertEquals(WriteWay.Renamed, written.assertSuccess().way)
         if (file.bits() == null) return

@@ -86,8 +86,8 @@ Start from what you want to do. Each row names the calls to reach for and the pa
 |---|---|---|
 | build a whole app: a command-line tool, a daemon, a site builder | `BaseDirs`, `singleInstance`, `withRunTemp`, `mirrorTo` | [Whole apps](docs/apps.md) |
 | write, read, move or lock files in your app's own folders | `dirs.data.writer()`, `privateWriter()` for secrets | [Writer](docs/writer.md) |
-| write a file at a path the user picked | `path.writeText(text)`, `copyTo` | [Writing](docs/writing.md) |
-| read a file | `path.readText(maxBytes)`, `trusted = true` | [Reading](docs/reading.md) |
+| write a file at a path the user picked | `path.writeText(text)`, `writeStreamed` for a large one, `copyTo` | [Writing](docs/writing.md) |
+| read a file | `path.readText(maxBytes)`, `trusted = true`, `openRead()` for a large one | [Reading](docs/reading.md) |
 | visit or copy a tree | `walkTopDown`, `mirrorTo` | [Walking](docs/walking.md) |
 | clean up after a crash | `leftovers`, `restore`, `discard` | [Leftovers](docs/leftovers.md) |
 | keep two runs apart | `withLock`, `singleInstance` | [Locking](docs/locking.md) |
@@ -168,8 +168,8 @@ Each page covers one job in depth.
 | page | what it covers | main calls |
 |---|---|---|
 | [Writer](docs/writer.md) | an app folder no name and no symlink reaches outside; private folders | `writer`, `privateWriter`, `reader` |
-| [Reading](docs/reading.md) | looking a path up, reading a file, a file only you may change, a config that reloads | `readText`, `info`, `orIfNotFound` |
-| [Writing](docs/writing.md) | replacing a file by rename or in place, `WriteMode`, `ownerOnly`, a file changed since read, secrets, copying | `writeText`, `stamp`, `copyTo` |
+| [Reading](docs/reading.md) | looking a path up, reading a file, a large file line by line, a file only you may change, a config that reloads | `readText`, `openRead`, `info`, `orIfNotFound` |
+| [Writing](docs/writing.md) | replacing a file by rename or in place, `WriteMode`, `ownerOnly`, a large file a piece at a time, a file changed since read, secrets, copying | `writeText`, `writeStreamed`, `stamp`, `copyTo` |
 | [Appending](docs/appending.md) | adding to the end of a file, logs another tool rotates | `openAppend`, `Reopen.WhenMoved` |
 | [Folders and moves](docs/folders-and-moves.md) | creating folders, building one whole, moving, removing, listing, symlinks | `createDirectories`, `createDirectoryAtomically`, `moveTo`, `switchSymlinkTo` |
 | [Walking](docs/walking.md) | every entry under a folder, which links to follow, mirroring a tree | `walkTopDown`, `mirrorTo` |

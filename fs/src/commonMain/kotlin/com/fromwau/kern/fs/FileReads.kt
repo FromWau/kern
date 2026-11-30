@@ -12,7 +12,6 @@ import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.text.hasUnpairedSurrogate
 import com.fromwau.kern.text.utf8Size
 import kotlin.time.Instant
-import kotlinx.io.Buffer
 import kotlinx.io.RawSource
 import kotlinx.io.buffered
 import kotlinx.io.files.FileMetadata
@@ -96,7 +95,7 @@ public fun Path.readBytes(
  * [FileError.Refused] for the folder this file sits in, or for the one the file a link here leads to really sits in,
  * when someone besides this user may change it, since whoever may write a folder can swap the file for their own.
  */
-private fun Path.untrustedFolder(): FileError.ReadFileError? {
+internal fun Path.untrustedFolder(): FileError.ReadFileError? {
     val real = canonicalPath().getOrElse { return it }
     for (folder in listOfNotNull(folderOrDot(), real.parent).distinct()) {
         val info = folder.info().getOrElse { return it }
@@ -107,7 +106,7 @@ private fun Path.untrustedFolder(): FileError.ReadFileError? {
 
 /**
  * Up to [maxBytes] from the start of the file, all of it when it is shorter, so a file larger than that is never
- * [FileError.TooLarge]. What is no regular file is refused as [readBytes] refuses it, without being opened.
+ * [FileError.TooLarge]. The file is opened and judged as [readBytes] opens and judges it.
  *
  * ```kotlin
  * val head = image.readPrefix(maxBytes = 8).getOrElse { return warn(it) }
@@ -115,10 +114,20 @@ private fun Path.untrustedFolder(): FileError.ReadFileError? {
  * ```
  *
  * @param maxBytes how many bytes to read at most; zero or less reads none.
+ * @param trusted refuses a file someone besides you may change, or one in a folder they may change, as [readBytes]
+ *   refuses it.
+ * @param streams reads a FIFO or a character device too, as [readBytes] reads it, until [maxBytes] came or it ends.
+ * @param accept asked about the file once it is open, before any of it is read, as [readBytes] asks it. A throw from
+ *   this block is not caught, and is thrown from this call with the file closed.
+ * @return the bytes; or what [readBytes] answers for a file it would not read.
  */
-public fun Path.readPrefix(maxBytes: Long): Result<ByteArray, FileError> = readableMetadata().flatMap {
-    openSource().flatMap { readFrom(it, Read.Prefix(maxBytes.coerceAtLeast(0))) }
-}
+public fun Path.readPrefix(
+    maxBytes: Long,
+    trusted: Boolean = false,
+    streams: Boolean = false,
+    accept: ((FileInfo) -> Boolean)? = null,
+): Result<ByteArray, FileError.ReadFileError> =
+    openReadFile(trusted, streams, accept).flatMap { opened -> opened.use { it.prefix(maxBytes) } }
 
 /**
  * Opens this file, or with [streams] the FIFO or character device, and reads it whole, or [FileError.TooLarge] past
@@ -130,7 +139,19 @@ internal fun Path.readWhole(
     trusted: Boolean = false,
     streams: Boolean = false,
     onOpened: () -> Unit = {},
-): Result<ByteArray, FileError.ReadFileError> = openSource(streams).flatMap { opened ->
+): Result<ByteArray, FileError.ReadFileError> =
+    openChecked(accept, trusted, streams, onOpened).flatMap { readFrom(it, maxBytes) }
+
+/**
+ * Opens this file, or with [streams] the FIFO or character device, once [trusted] and [accept] took the opened file,
+ * as [refusalOf] judges it. [onOpened] runs right after the open.
+ */
+internal fun Path.openChecked(
+    accept: ((FileInfo) -> Boolean)?,
+    trusted: Boolean,
+    streams: Boolean,
+    onOpened: () -> Unit = {},
+): Result<FileSource, FileError.ReadFileError> = openSource(streams).flatMap { opened ->
     onOpened()
     val refusal = if (accept == null && !trusted) {
         null
@@ -143,7 +164,7 @@ internal fun Path.readWhole(
         }
     }
     if (refusal == null) {
-        readFrom(opened, Read.Whole(maxBytes))
+        Ok(opened)
     } else {
         opened.closeQuietly()
         Err(refusal)
@@ -177,43 +198,21 @@ internal fun Path.refusalOf(
     return FileError.Refused(file, info, RefusedBecause.Accept, this)
 }
 
-/** How much of a file [readFrom] reads. */
-internal sealed interface Read {
-    /** All of it, or [FileError.TooLarge] once it holds more than [maxBytes] when that is set. */
-    data class Whole(val maxBytes: Long?) : Read
-
-    /** Its first [bytes], or all of it when shorter. */
-    data class Prefix(val bytes: Long) : Read
-}
-
-/** Reads [opened], this file, as [read] says, and closes it. */
+/** Reads [opened], this file, whole, or [FileError.TooLarge] once it holds more than [maxBytes], and closes it. */
 internal fun Path.readFrom(
     opened: RawSource,
-    read: Read,
+    maxBytes: Long?,
 ): Result<ByteArray, FileError.ReadFileError> = try {
     opened
         .buffered()
         .use { source ->
-            when (read) {
-                is Read.Prefix -> {
-                    val prefix = Buffer()
-                    var more = true
-                    while (more && prefix.size < read.bytes) {
-                        more = source.readAtMostTo(prefix, read.bytes - prefix.size) >= 0
-                    }
-                    Ok(prefix.readByteArray())
-                }
-                is Read.Whole -> {
-                    val limit = read.maxBytes
-                    // The file can grow or be replaced after the size check, so the limit bounds the read as well.
-                    // Below zero no byte fits, so even an empty stream is too large, as an empty file is.
-                    val tooMany = if (limit == null || limit == Long.MAX_VALUE) null else maxOf(limit + 1, 0)
-                    if (limit != null && tooMany != null && source.request(tooMany)) {
-                        Err(FileError.TooLarge(this, limit, tooMany))
-                    } else {
-                        Ok(source.readByteArray())
-                    }
-                }
+            // The file can grow or be replaced after the size check, so the limit bounds the read as well. Below zero
+            // no byte fits, so even an empty stream is too large, as an empty file is.
+            val tooMany = if (maxBytes == null || maxBytes == Long.MAX_VALUE) null else maxOf(maxBytes + 1, 0)
+            if (maxBytes != null && tooMany != null && source.request(tooMany)) {
+                Err(FileError.TooLarge(this, maxBytes, tooMany))
+            } else {
+                Ok(source.readByteArray())
             }
         }
 } catch (e: Exception) {
@@ -256,7 +255,7 @@ public fun Path.fileSize(): Result<Long, FileError> = readableMetadata().map { i
  * [metadata] for a regular file at this path, or with [streams] a FIFO or character device; anything else is
  * [FileError.NotRegularFile] naming what it is.
  */
-private fun Path.readableMetadata(streams: Boolean = false): Result<FileMetadata, FileError.ReadFileError> =
+internal fun Path.readableMetadata(streams: Boolean = false): Result<FileMetadata, FileError.ReadFileError> =
     metadata().flatMap { metadata ->
         val type = typeOf(metadata)
         if (type.isReadable(streams)) Ok(metadata) else Err(FileError.NotRegularFile(this, type))

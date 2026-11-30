@@ -29,7 +29,17 @@ fun Path.readBytes(
     streams: Boolean = false,
     accept: ((FileInfo) -> Boolean)? = null,
 ): Result<ByteArray, FileError.ReadFileError>
-fun Path.readPrefix(maxBytes: Long): Result<ByteArray, FileError>
+fun Path.readPrefix(
+    maxBytes: Long,
+    trusted: Boolean = false,
+    streams: Boolean = false,
+    accept: ((FileInfo) -> Boolean)? = null,
+): Result<ByteArray, FileError.ReadFileError>
+fun Path.openRead(
+    trusted: Boolean = false,
+    streams: Boolean = false,
+    accept: ((FileInfo) -> Boolean)? = null,
+): Result<ReadFile, FileError.ReadFileError>
 fun Path.fileType(followLinks: Boolean = true): Result<FileType, FileError>
 fun Path.fileSize(): Result<Long, FileError>
 fun Path.modifiedAt(): Result<Instant, FileError>
@@ -142,7 +152,13 @@ interface Reader {
         trusted: Boolean = false,
         streams: Boolean = false,
     ): Result<ByteArray, FileError>
-    fun readPrefix(name: String, maxBytes: Long): Result<ByteArray, FileError>
+    fun readPrefix(
+        name: String,
+        maxBytes: Long,
+        trusted: Boolean = false,
+        streams: Boolean = false,
+    ): Result<ByteArray, FileError>
+    fun openRead(name: String, trusted: Boolean = false, streams: Boolean = false): Result<ReadFile, FileError>
     fun info(name: String, followLinks: Boolean = true): Result<FileInfo, FileError>
     fun readSymlink(name: String): Result<Path, FileError>
     fun realName(name: String): Result<String?, FileError>

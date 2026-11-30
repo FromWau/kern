@@ -33,6 +33,14 @@ fun Path.copyTo(
     keepAttributes: Boolean = false,
     modifiedAt: Instant? = null,
 ): Result<Copied, FileError>
+inline fun Path.writeStreamed(
+    mode: WriteMode = WriteMode.Auto,
+    ownerOnly: Boolean = false,
+    executable: Boolean = false,
+    modifiedAt: Instant? = null,
+    unchangedSince: FileStamp? = null,
+    fill: (out: FileOut) -> Unit,
+): Result<Written, FileError.WriteFileError>
 fun Path.stamp(): Result<FileStamp, FileError.LookupError>
 ```
 
@@ -251,6 +259,28 @@ config.copyFrom(source, "app.toml").onError { return report(it) }
 
 `keepAttributes = true` also gives the copy the source's permissions and modification time. `modifiedAt` gives it the
 time you name instead, as for a write.
+
+### Write a large file a piece at a time
+
+```kotlin
+export.writeStreamed { out ->
+    for (row in rows) {
+        val _ = out.writeLine(row)
+    }
+}.onError { return report(it) }
+```
+
+`writeStreamed` is `writeBytes` for content that arrives in parts, so a file too large to hold in memory is never held
+whole. It takes the same `mode` and gives the same answers.
+
+- By rename, the parts go into the temp, and the file is replaced only once the block returns.
+- In place, readers may see the file partial while the block runs. A failure copies the backup back.
+- The first `out.write` that fails sticks. Every later write answers that same error, and so does the call, with
+  nothing placed, even when the block returns normally. So a loop can leave each write's answer unread, as above.
+- A throw out of the block, or a `return` out of the function around it, removes the temp, or puts the file back in
+  place, and places nothing. The throw is rethrown once that is done. When the file could not be put back, its backup
+  stays beside it as a `Leftover.Backup`, and the throw carries why as a suppressed exception.
+- `out` is only for the block: used after it, a write is `Closed`.
 
 ## Reference
 

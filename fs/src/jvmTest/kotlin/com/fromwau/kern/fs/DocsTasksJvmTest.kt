@@ -344,6 +344,29 @@ class DocsTasksJvmTest {
         assertEquals(emptyList(), reports)
     }
 
+    /** The large file read from docs/reading.md, as written there. */
+    private fun printErrors(log: Path) {
+        val opened = log.openRead().getOrElse { return report(it) }
+        opened.use { file ->
+            for (line in file.lines(maxLineBytes = 65_536)) {
+                val text = line.getOrElse { return report(it) }
+                if ("ERROR" in text) println(text)
+            }
+        }
+    }
+
+    @Test
+    fun `the large file read prints each error line and reports a line too long`() {
+        printErrors((dir / "app.log").writeRaw("ok\r\nERROR one\nfine\nERROR two"))
+
+        assertEquals(listOf("ERROR one", "ERROR two"), printed)
+        assertEquals(emptyList(), reports)
+
+        printErrors((dir / "long.log").writeRaw("ERROR " + "x".repeat(65_536)))
+
+        assertEquals(listOf<FileError>(FileError.TooLarge(dir / "long.log", 65_536, 65_542)), reports)
+    }
+
     /** The lookup from docs/reading.md, as written there. */
     private fun describe(path: Path) {
         val info = path.info().getOrElse { return report(it) }
@@ -1277,6 +1300,50 @@ class DocsTasksJvmTest {
         assertEquals(emptyList(), reports)
         assertEquals(listOf("backed up $script", "$script is its own backup already"), printed)
         assertEquals("#!/bin/sh\n", (dir / "backup" / "tool.sh").readRaw())
+    }
+
+    /** The streamed export from docs/writing.md, as written there. */
+    private fun exportRows(
+        export: Path,
+        rows: List<String>,
+    ) {
+        export.writeStreamed { out ->
+            for (row in rows) {
+                val _ = out.writeLine(row)
+            }
+        }.onError { return report(it) }
+    }
+
+    @Test
+    fun `the streamed export writes every row and replaces the file whole`() {
+        val folder = (dir / "exports").also { createDirectoriesRaw(it) }
+        val export = (folder / "export.csv").writeRaw("old")
+
+        exportRows(export, listOf("a,1", "b,2"))
+
+        assertEquals(emptyList(), reports)
+        assertEquals("a,1\nb,2\n", export.readRaw())
+        assertEquals(listOf(export), SystemFileSystem.list(folder))
+    }
+
+    /** The streamed export from docs/writer.md, as written there. */
+    private fun exportEvents(
+        data: Writer,
+        events: List<String>,
+    ) {
+        data.writeStreamed("exports/events.log") { out ->
+            for (event in events) {
+                val _ = out.writeLine(event)
+            }
+        }.onError { println("not exported: $it") }
+    }
+
+    @Test
+    fun `the writer's streamed export makes the folder on the way and writes every event`() {
+        exportEvents(dirs.data.writer().assertSuccess(), listOf("started", "stopped"))
+
+        assertEquals(emptyList(), printed)
+        assertEquals("started\nstopped\n", (dirs.data / "exports" / "events.log").readRaw())
     }
 }
 

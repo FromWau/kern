@@ -3,7 +3,7 @@
 Most reads are simple: load a file, or treat a missing one as empty. Some need more care. A config that runs
 commands must not be one another user could change, and a huge file should not fill your memory.
 
-These calls look a path up, and read a file whole or its start. Read a path the user picked as it is. Pass
+These calls look a path up, and read a file whole, its start, or in steps. Read a path the user picked as it is. Pass
 `trusted = true` for a file that must be yours alone, such as a config that runs commands.
 
 Part of [`fs`](../README.md).
@@ -22,7 +22,17 @@ fun Path.readBytes(
     streams: Boolean = false,
     accept: ((FileInfo) -> Boolean)? = null,
 ): Result<ByteArray, FileError.ReadFileError>
-fun Path.readPrefix(maxBytes: Long): Result<ByteArray, FileError>
+fun Path.readPrefix(
+    maxBytes: Long,
+    trusted: Boolean = false,
+    streams: Boolean = false,
+    accept: ((FileInfo) -> Boolean)? = null,
+): Result<ByteArray, FileError.ReadFileError>
+fun Path.openRead(
+    trusted: Boolean = false,
+    streams: Boolean = false,
+    accept: ((FileInfo) -> Boolean)? = null,
+): Result<ReadFile, FileError.ReadFileError>
 fun Path.fileType(followLinks: Boolean = true): Result<FileType, FileError>
 fun Path.fileSize(): Result<Long, FileError>
 fun Path.modifiedAt(): Result<Instant, FileError>
@@ -44,8 +54,10 @@ These hold for every call on this page.
   `fileType(followLinks = false)`.
 - `exists()` answers `false` both for a path that is not there and for one that cannot be looked up. A `Result`
   keeps them apart: `NotFound` or `Inaccessible`.
-- `readText` and `readBytes` refuse a folder, FIFO, device or socket as `NotRegularFile` before opening it, since
-  opening a FIFO blocks until something writes to it.
+- `readText`, `readBytes`, `readPrefix` and `openRead` refuse a folder, FIFO, device or socket as `NotRegularFile`
+  before opening it, since opening a FIFO blocks until something writes to it.
+- `readPrefix` and `openRead` take `trusted`, `streams` and `accept` as `readBytes` takes them, and answer what it
+  answers for a file it would not read.
 - `streams = true` reads a FIFO or a character device too, such as `/dev/stdin` or `/dev/null`, to its end.
   - The call may block. Opening a FIFO waits for a writer, and the read lasts until every writer has closed it. A
     terminal or a serial device is read until it ends, and on Linux its open may wait as well.
@@ -99,6 +111,31 @@ A crash's backup may wait beside the file in the dotfiles folder. Until it is de
 `PendingBackup` and writes nothing. Its `via` is the link at the name.
 [Deal with what a killed write left](writer.md#deal-with-what-a-killed-write-left) restores or discards it with
 `throughLinks = true`, since it lies where that link leads.
+
+### Read a large file line by line
+
+```kotlin
+val opened = log.openRead().getOrElse { return report(it) }
+opened.use { file ->
+    for (line in file.lines(maxLineBytes = 65_536)) {
+        val text = line.getOrElse { return report(it) }
+        if ("ERROR" in text) println(text)
+    }
+}
+```
+
+`readText` holds the whole file in memory. `openRead()` holds one buffer, so a log of many gigabytes reads in little
+memory.
+
+- `lines()` leaves out each `\n` or `\r\n`, and a last line needs neither. It ends after its first error.
+- A line longer than `maxLineBytes` is `TooLarge`. Give it, or a file with no `\n` becomes one line held whole.
+- `read(into)` fills a `ByteArray` of your own and answers how many bytes came, `0` at the end. Use it for a file that
+  is no text.
+- `lines()` and `read(into)` share one buffer, so they mix: read a header line, then the body as bytes.
+- A failed read is `Inaccessible`. Anything after `close()` is `Closed`, and a second `close()` does nothing.
+- `trusted` and `accept` judge the file once, at the open. Later reads read the file that was opened, wherever it is
+  moved meanwhile.
+- Use a `ReadFile` from one thread at a time. A [Writer](writer.md#reference) opens one with `openRead(name)`.
 
 ### Look at what is at a path
 

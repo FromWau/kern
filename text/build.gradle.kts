@@ -11,4 +11,11 @@ kotlin {
     compilerOptions {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
     }
+
+    sourceSets {
+        commonMain.dependencies {
+            // api: ChunkedLines answers a Result.
+            api(project(":result"))
+        }
+    }
 }

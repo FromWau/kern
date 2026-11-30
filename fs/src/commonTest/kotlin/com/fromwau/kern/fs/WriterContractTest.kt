@@ -41,9 +41,15 @@ class WriterContractTest {
     private val writeText = { w: Writer, name: String -> w.writeText(name, "new") }
     private val writeBytes = { w: Writer, name: String -> w.writeBytes(name, "new".encodeToByteArray()) }
     private val copyFrom = { w: Writer, name: String -> w.copyFrom(source, name) }
+    private val writeStreamed = { w: Writer, name: String -> w.writeStreamed(name) { it.writeNew() } }
+
+    private fun FileOut.writeNew() = writeText("new").assertSuccess()
     private val readText = { w: Writer, name: String -> w.readText(name) }
     private val readBytes = { w: Writer, name: String -> w.readBytes(name) }
     private val readPrefix = { w: Writer, name: String -> w.readPrefix(name, maxBytes = 3) }
+    private val openRead = { w: Writer, name: String ->
+        w.openRead(name).map { file -> file.use { it.lines().toList() } }
+    }
     private val info = { w: Writer, name: String -> w.info(name) }
     private val append = { w: Writer, name: String ->
         w.openAppend(name).flatMap { file -> file.use { it.appendLine("line") } }
@@ -214,6 +220,37 @@ class WriterContractTest {
     @Test
     fun `copyFrom in a replaced root is FolderReplaced`() = assertReplacedRootDoesNothing(copyFrom)
 
+    // --- writeStreamed
+
+    @Test
+    fun `writeStreamed writes a file inside`() {
+        assertEquals(Ok(WriteWay.Renamed), writer.writeStreamed("s/w.txt") { it.writeNew() }.way())
+        assertEquals("new", (rootPath / "s" / "w.txt").readRaw())
+    }
+
+    @Test
+    fun `writeStreamed of a bad name touches nothing`() = assertBadNameTouchesNothing(writeStreamed)
+
+    @Test
+    fun `writeStreamed through a link leading out is Escapes`() = assertLinkOutOnTheWayEscapes(writeStreamed)
+
+    @Test
+    fun `writeStreamed refuses a link at the name and touches nothing`() {
+        assertEquals(refusedLink, withLinkAtName(writeStreamed))
+        assertLinkKept()
+    }
+
+    @Test
+    fun `writeStreamed with replaceLink replaces a link at the name`() {
+        val replaced = withLinkAtName { w, name -> w.writeStreamed(name, replaceLink = true) { it.writeNew() } }
+        assertEquals(WriteWay.Renamed, assertIs<Written>(replaced.assertSuccess()).way)
+        assertLinkReplacedByFile()
+        assertEquals("new", (rootPath / "x").readRaw())
+    }
+
+    @Test
+    fun `writeStreamed in a replaced root is FolderReplaced`() = assertReplacedRootDoesNothing(writeStreamed)
+
     // --- readText
 
     @Test
@@ -283,6 +320,29 @@ class WriterContractTest {
 
     @Test
     fun `readPrefix in a replaced root is FolderReplaced`() = assertReplacedRootDoesNothing(readPrefix)
+
+    // --- openRead
+
+    @Test
+    fun `openRead opens a file inside`() {
+        (rootPath / "r.txt").writeRaw("one\ntwo")
+
+        assertEquals(Ok(listOf(Ok("one"), Ok("two"))), openRead(writer, "r.txt"))
+    }
+
+    @Test
+    fun `openRead of a bad name touches nothing`() = assertBadNameTouchesNothing(openRead)
+
+    @Test
+    fun `openRead through a link leading out is Escapes`() = assertLinkOutOnTheWayEscapes(openRead)
+
+    @Test
+    fun `openRead of a link at the name leading out is Escapes`() {
+        assertEquals(escapesAtName, withLinkAtName(openRead))
+    }
+
+    @Test
+    fun `openRead in a replaced root is FolderReplaced`() = assertReplacedRootDoesNothing(openRead)
 
     // --- info
 

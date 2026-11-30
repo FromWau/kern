@@ -4,6 +4,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
@@ -282,15 +283,26 @@ public class Writer internal constructor(
             opened.closeQuietly()
             Err(FileError.TooLarge(path, maxBytes, size))
         } else {
-            path.readFrom(opened, Read.Whole(maxBytes))
+            path.readFrom(opened, maxBytes)
         }
     }
 
     override fun readPrefix(
         name: String,
         maxBytes: Long,
-    ): Result<ByteArray, FileError> = read(name, trusted = false) { path, opened ->
-        path.readFrom(opened, Read.Prefix(maxBytes.coerceAtLeast(0)))
+        trusted: Boolean,
+        streams: Boolean,
+    ): Result<ByteArray, FileError> = read(name, trusted, streams) { path, opened ->
+        SourceReadFile(path, opened).use { it.prefix(maxBytes) }
+    }
+
+    override fun openRead(
+        name: String,
+        trusted: Boolean,
+        streams: Boolean,
+    ): Result<ReadFile, FileError> = read(name, trusted, streams) { path, opened ->
+        val file = SourceReadFile(path, opened)
+        Ok(if (placedBoundary == null) file else ShownReadFile(file, ::shown))
     }
 
     override fun readSymlink(name: String): Result<Path, FileError> = named(name) { session ->
@@ -693,6 +705,9 @@ public class Writer internal constructor(
     /** `Ok` while the root is still the folder this writer was made for, as every call checks first. */
     internal fun checkRoot(): EmptyResult<FileError> = inSession(root) { Ok(Unit) }
 
+    /** Whether the root is proved to be another folder by now; a check that cannot tell has not proved it. */
+    internal fun rootReplaced(): Boolean = (checkRoot() as? Result.Error)?.error is FileError.FolderReplaced
+
     /** What is at [name] itself, a link being [FileType.Symlink], or null when nothing is there or on the way to it. */
     internal fun typeAt(name: String): Result<FileType?, FileError> = named(name) { session ->
         when (val walked = session.walk(name, LastName.Entry, makeFolders = false)) {
@@ -714,34 +729,53 @@ public class Writer internal constructor(
         modifiedAt: Instant?,
         content: (Sink) -> Unit,
     ): Result<Written, FileError> = named(name, makes = true) { session ->
+        val written = beginWrite(session, name, inPlace, executable, replaceLink, kept, modifiedAt)
+            .flatMap { it.put(content) }
+        // What a failed write left is in the folder the root went to, not in the one that has its name now.
+        if (written is Result.Error && rootReplaced()) Err(FileError.FolderReplaced(root)) else written
+    }
+
+    /**
+     * Begins writing [name] in [session], as [write] describes, for its content to be put in and the write finished
+     * while [session] is still open; why it could not begin.
+     */
+    internal fun beginWrite(
+        session: WriterSession,
+        name: String,
+        inPlace: Boolean,
+        executable: Boolean,
+        replaceLink: Boolean,
+        kept: KeptAttributes?,
+        modifiedAt: Instant?,
+    ): Result<OpenWrite, FileError> {
         val spot = session.walk(name, LastName.Entry, makeFolders = true, folderMode = folderMode)
-            .getOrElse { return@named Err(it) }
+            .getOrElse { return Err(it) }
         val path = root / name
-        val there = spot.level.typeOrError(spot.name, path).getOrElse { return@named Err(it) }
-        refusedAtName(there, path, replaceLink)?.let { return@named Err(it) }
+        val there = spot.level.typeOrError(spot.name, path).getOrElse { return Err(it) }
+        refusedAtName(there, path, replaceLink)?.let { return Err(it) }
         val pending = spot.level.pendingBackup(spot.name, path) { path.linkToCopies(followsName = false) }
-        pending?.let { return@named Err(it) }
+        pending?.let { return Err(it) }
         val existed = there == FileType.Regular
         val plan = WritePlan(
             path = path,
             folder = spot.level,
             name = spot.name,
-            content = content,
             mode = WriteMode.Replace,
             ownerOnly = isPrivate,
             permissions = if (isPrivate) OWNER_READ_WRITE else kept?.permissions?.and(SHARED_FOLDER_MODE),
             executable = executable,
             modified = modifiedTimeFor(modifiedAt, kept),
             newFileMode = SHARED_FILE_MODE,
+            canUndo = if (spot.level is PathLevel) ({ !rootReplaced() }) else ({ true }),
         )
-        if (inPlace && there != FileType.Symlink) {
+        return if (inPlace && there != FileType.Symlink) {
             if (existed) {
                 val partial = spot.level.pathOf(spot.name).besideWith(PARTIAL_BACKUP_SUFFIX)
-                path.tooLongBeside(partial, LongName.PartialBackup)?.let { return@named it }
+                path.tooLongBeside(partial, LongName.PartialBackup)?.let { return it }
             }
-            plan.inPlace(existed)
+            plan.beginInPlace(existed)
         } else {
-            plan.byRename(existed)
+            plan.beginByRename(existed)
         }
     }
 
@@ -781,7 +815,7 @@ public class Writer internal constructor(
         ?.let { Err(shown(FileError.InvalidRelativePath(root, name, it))) }
 
     /** [refused], refusing a leftover's name too, for a call that makes an entry at [name]. */
-    private fun refusedToMake(name: String): Err<FileError>? =
+    internal fun refusedToMake(name: String): Err<FileError>? =
         name.relativePathProblem()?.let { Err(shown(FileError.InvalidRelativePath(root, name, it))) }
 
     /**
@@ -827,7 +861,7 @@ public class Writer internal constructor(
      * The folders from the boundary down to the root, opened and checked against what this writer recorded, for a call
      * given [asked].
      */
-    private fun openSession(asked: Path): Result<WriterSession, FileError> {
+    internal fun openSession(asked: Path): Result<WriterSession, FileError> {
         val levels = mutableListOf<Level>()
         val failure = try {
             levels += openLevel(boundary)

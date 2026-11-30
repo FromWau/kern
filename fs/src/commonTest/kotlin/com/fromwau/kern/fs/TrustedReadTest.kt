@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import kotlin.test.AfterTest
@@ -63,6 +64,29 @@ class TrustedReadTest {
     }
 
     @Test
+    fun `openRead and readPrefix with trusted refuse what readBytes with trusted refuses`() {
+        real.chmod(0b110_110_110).assertSuccess()
+        if (!hasPermissions()) return
+        val refused = Err(link.readBytes(trusted = true).assertError<FileError.Refused>())
+
+        assertEquals(RefusedBecause.OthersMayWrite, refused.error.why)
+        assertEquals(refused, link.openRead(trusted = true))
+        assertEquals(refused, link.readPrefix(maxBytes = 3, trusted = true))
+        assertEquals(Ok("a = 1"), link.openRead().assertSuccess().use { it.lines().first() })
+    }
+
+    @Test
+    fun `openRead and readPrefix with trusted refuse a link that sits in a folder the group may write`() {
+        config.chmod(0b111_111_000).assertSuccess()
+        if (!hasPermissions()) return
+        val refused = Err(link.readBytes(trusted = true).assertError<FileError.Refused>())
+
+        assertEquals(config, refused.error.path)
+        assertEquals(refused, link.openRead(trusted = true))
+        assertEquals(refused, link.readPrefix(maxBytes = 3, trusted = true))
+    }
+
+    @Test
     fun `a reader's trusted read refuses a file others may write through a link naming the file and the link asked`() {
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
@@ -78,6 +102,8 @@ class TrustedReadTest {
 
         assertEquals(refused, reader.readText("config/rel.toml", trusted = true))
         assertEquals(refused, reader.readBytes("config/rel.toml", trusted = true))
+        assertEquals(refused, reader.openRead("config/rel.toml", trusted = true))
+        assertEquals(refused, reader.readPrefix("config/rel.toml", maxBytes = 3, trusted = true))
     }
 
     @Test
@@ -96,6 +122,7 @@ class TrustedReadTest {
         )
 
         assertEquals(refused, reader.readText("config/rel.toml"))
+        assertEquals(refused, reader.openRead("config/rel.toml"))
     }
 
     @Test

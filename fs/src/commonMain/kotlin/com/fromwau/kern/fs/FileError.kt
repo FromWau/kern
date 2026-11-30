@@ -262,7 +262,10 @@ public sealed interface FileError : ResultError {
      */
     public data class LockLost(override val path: Path) : FileError
 
-    /** The [AppendFile] open at [path] was used after it was closed. */
+    /**
+     * A handle on the file at [path] was used after it ended: an [AppendFile] or a [ReadFile] after it was closed, or a
+     * [FileOut] after the block it was handed to.
+     */
     public data class Closed(override val path: Path) : FileError
 
     /**

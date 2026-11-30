@@ -16,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 
 class SuspendingBlocksTest {
     private val dir = newTempDir()
@@ -33,6 +34,39 @@ class SuspendingBlocksTest {
     @AfterTest
     fun cleanUp() {
         dir.deleteTree()
+    }
+
+    @Test
+    fun `a writeStreamed block may suspend between its writes`() = runTest {
+        val file = dir / "out.txt"
+
+        val written = file.writeStreamed { out ->
+            out.writeLine("first").assertSuccess()
+            delay(1_000)
+            out.writeLine("second").assertSuccess()
+        }
+
+        assertEquals(WriteWay.Renamed, written.assertSuccess().way)
+        assertEquals("first\nsecond\n", file.readRaw())
+    }
+
+    @Test
+    fun `a writeStreamed block cancelled midway places nothing and leaves no temp`() = runTest {
+        val file = (dir / "out.txt").writeRaw("old")
+        val started = CompletableDeferred<Unit>()
+        val running = launch {
+            val _ = file.writeStreamed { out ->
+                out.writeLine("new").assertSuccess()
+                started.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        started.await()
+
+        running.cancelAndJoin()
+
+        assertEquals("old", file.readRaw())
+        assertEquals(emptyList(), SystemFileSystem.list(dir).filter { it.name.endsWith(".tmp") })
     }
 
     @Test

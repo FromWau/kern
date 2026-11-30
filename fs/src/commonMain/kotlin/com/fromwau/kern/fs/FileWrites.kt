@@ -5,6 +5,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.fold
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
@@ -225,7 +226,22 @@ internal fun Path.write(
     modifiedAt: Instant? = null,
     unchangedSince: FileStamp? = null,
     content: (Sink) -> Unit,
-): Result<Written, FileError.WriteFileError> {
+): Result<Written, FileError.WriteFileError> =
+    beginWrite(mode, ownerOnly, keepGroup, carryAttributes, kept, backUp, executable, modifiedAt, unchangedSince)
+        .flatMap { it.put(content) }
+
+/** Begins the write [write] describes, for its content to be put in and the write finished; why it could not begin. */
+internal fun Path.beginWrite(
+    mode: WriteMode,
+    ownerOnly: Boolean = false,
+    keepGroup: (from: Path, to: Path) -> Boolean = ::copyGroup,
+    carryAttributes: (from: Path, to: Path) -> Boolean = ::copyAttributes,
+    kept: KeptAttributes? = null,
+    backUp: ((from: Path, to: Path, ownerOnly: Boolean) -> HeldFile)? = null,
+    executable: Boolean = false,
+    modifiedAt: Instant? = null,
+    unchangedSince: FileStamp? = null,
+): Result<OpenWrite, FileError.WriteFileError> {
     refusedPath()?.let { return it }
     val entry = namedEntry()
     if (entry != this) return Err(folderWriteError(entry))
@@ -253,7 +269,6 @@ internal fun Path.write(
         path = this,
         folder = folder,
         name = target.name,
-        content = content,
         mode = mode,
         ownerOnly = ownerOnly,
         permissions = if (ownerOnly) OWNER_READ_WRITE else kept?.permissions,
@@ -263,8 +278,8 @@ internal fun Path.write(
         unchangedSince = unchangedSince,
     )
     return when (way) {
-        Replacement.Rename -> plan.byRename(existed)
-        Replacement.InPlace -> plan.inPlace(existed)
+        Replacement.Rename -> plan.beginByRename(existed)
+        Replacement.InPlace -> plan.beginInPlace(existed)
         is Replacement.Refused -> Err(FileError.AtomicRefused(this, way.why))
     }
 }
@@ -372,13 +387,13 @@ private fun whyRenameLoses(identity: FileIdentity): AtomicRefusal? = when {
  * [permissions] and [modified] time the file gets, where it has them, whether it is made [executable], whether its
  * temp and backup are made for the owner alone, [ownerOnly], and which [mode] decides a group that cannot be kept.
  * A new file without [permissions] asks for [newFileMode], which the umask narrows. With [unchangedSince], a file
- * changed since is refused right before the rename or the emptying.
+ * changed since is refused right before the rename or the emptying. An in-place write is undone only while
+ * [canUndo] says [folder] is still the folder it began in.
  */
 internal class WritePlan(
     val path: Path,
     val folder: WriteFolder,
     val name: String,
-    val content: (Sink) -> Unit,
     val mode: WriteMode,
     val ownerOnly: Boolean,
     val permissions: Int?,
@@ -387,14 +402,18 @@ internal class WritePlan(
     val newFileMode: Int = NEW_FILE_MODE,
     val carryAttributes: (from: Path, to: Path) -> Boolean = ::copyAttributes,
     val unchangedSince: FileStamp? = null,
+    val canUndo: () -> Boolean = { true },
 ) {
     private val target: Path = folder.pathOf(name)
 
-    fun byRename(existed: Boolean): Result<Written, FileError.WriteFileError> {
+    /**
+     * Makes the temp a rename write fills, with the file's group, permissions and attributes, or begins the in-place
+     * write [mode] falls back to when those cannot be kept; why neither could begin otherwise, with nothing left.
+     */
+    fun beginByRename(existed: Boolean): Result<OpenWrite, FileError.WriteFileError> {
         val temp = target.tempBeside()
-        var written: FileInfo? = null
-        var changed = false
-        val failure = try {
+        var made: HeldFile? = null
+        val lost = try {
             if (existed) {
                 // A rename never opens the file, so without this it would replace one this process may not touch.
                 failingAt(FailedAt.LinkTarget(target)) {
@@ -403,67 +422,60 @@ internal class WritePlan(
                 }
             }
             // Empty until it has the file's group and permissions.
-            val made = failingAt(FailedAt.Temp(temp)) {
+            val copy = failingAt(FailedAt.Temp(temp)) {
                 folder.createHeldFile(temp.name, OWNER_READ_WRITE.takeIf { ownerOnly }, newFileMode)
             }
-            val lost = made.use { copy ->
-                val groupKept = !existed || folder.copyGroup(name, temp.name)
-                var lost = if (groupKept) null else AtomicRefusal.GroupNotKept
-                if (lost == null || mode == WriteMode.Replace) {
-                    // After the group, since a chown can clear the setuid and setgid bits. A group that was not kept
-                    // gets none of the file's group permissions, which were meant for the group the copy does not have.
-                    val keep = if (groupKept) PERMISSION_BITS else PERMISSION_BITS and GROUP_BITS.inv()
-                    when {
-                        permissions != null -> copy.setPermissions(permissions and keep)
-                        existed -> folder.permissionBits(name)?.let { copy.setPermissions(it and keep) }
-                    }
-                    // After the permissions, which would set an ACL's mask, and before the execute bits added to it.
-                    if (existed && !carryAttributes(target, folder.pathOf(temp.name))) {
-                        lost = lost ?: AtomicRefusal.Attributes
-                    }
-                }
-                if (lost == null || mode == WriteMode.Replace) {
-                    if (executable) {
-                        folder.permissionBits(temp.name)?.let { copy.setPermissions(it.withExecuteForReaders()) }
-                    }
-                    copy
-                        .sink()
-                        .buffered()
-                        .use(content)
-                    modified?.let { copy.setModifiedTime(it) }
-                    copy.sync()
-                    failingAt(FailedAt.Temp(temp)) { copy.keepForReading() }
-                    changed = target.changedSince(unchangedSince)
-                    if (!changed) {
-                        failingAt(FailedAt.Temp(temp)) { copy.moveTo(target) }
-                        // Read after the rename, which moves the file's changedAt on most file systems.
-                        written = failingAt(FailedAt.LinkTarget(target)) { copy.info() }
-                    }
-                    null
-                } else {
-                    lost
-                }
-            }
-            if (lost != null) {
-                folder.deleteQuietly(temp.name)
-                if (mode == WriteMode.Atomic) return Err(FileError.AtomicRefused(path, lost))
-                path.sidecarTooLong(target, Replacement.InPlace, existed = true)?.let { return it }
-                return inPlace(existed = true)
-            }
-            null
+            made = copy
+            keptOnto(copy, temp, existed) ?: return Ok(failingAt(FailedAt.Temp(temp)) { RenameWrite(copy, temp) })
         } catch (e: Exception) {
-            e
-        }
-        if (failure != null || changed) {
+            made?.closeQuietly()
             folder.deleteQuietly(temp.name)
-            return Err(failure?.writeError(path) ?: FileError.ChangedSince(path))
+            return Err(e.writeError(path))
         }
-        // The content is in place once renamed, so a folder that will not sync costs durability, not the write.
-        val _ = folder.sync()
-        return Ok(Written(WriteWay.Renamed, checkNotNull(written)))
+        val copy = checkNotNull(made)
+        copy.closeQuietly()
+        folder.deleteQuietly(temp.name)
+        if (mode == WriteMode.Atomic) return Err(FileError.AtomicRefused(path, lost))
+        path.sidecarTooLong(target, Replacement.InPlace, existed = true)?.let { return it }
+        return beginInPlace(existed = true)
     }
 
-    fun inPlace(existed: Boolean): Result<Written, FileError.WriteFileError> {
+    /**
+     * Gives [copy], the new temp at [temp], the group, permissions, attributes and execute bits the file gets, and
+     * answers what it could not keep of a file that [existed], unless [mode] replaces it anyway; null when nothing.
+     */
+    private fun keptOnto(
+        copy: HeldFile,
+        temp: Path,
+        existed: Boolean,
+    ): AtomicRefusal? {
+        val groupKept = !existed || folder.copyGroup(name, temp.name)
+        var lost = if (groupKept) null else AtomicRefusal.GroupNotKept
+        if (lost == null || mode == WriteMode.Replace) {
+            // After the group, since a chown can clear the setuid and setgid bits. A group that was not kept
+            // gets none of the file's group permissions, which were meant for the group the copy does not have.
+            val keep = if (groupKept) PERMISSION_BITS else PERMISSION_BITS and GROUP_BITS.inv()
+            when {
+                permissions != null -> copy.setPermissions(permissions and keep)
+                existed -> folder.permissionBits(name)?.let { copy.setPermissions(it and keep) }
+            }
+            // After the permissions, which would set an ACL's mask, and before the execute bits added to it.
+            if (existed && !carryAttributes(target, folder.pathOf(temp.name))) {
+                lost = lost ?: AtomicRefusal.Attributes
+            }
+        }
+        if (lost != null && mode != WriteMode.Replace) return lost
+        if (executable) {
+            folder.permissionBits(temp.name)?.let { copy.setPermissions(it.withExecuteForReaders()) }
+        }
+        return null
+    }
+
+    /**
+     * Backs the file up, when it [existed], and opens it emptied for an in-place write; why it could not begin
+     * otherwise, with the file as it was.
+     */
+    fun beginInPlace(existed: Boolean): Result<OpenWrite, FileError.WriteFileError> {
         var partPath: Path? = null
         var backupPath: Path? = null
         var backup: HeldFile? = null
@@ -498,8 +510,8 @@ internal class WritePlan(
             backupPath?.let { folder.deleteQuietly(it.name) }
             return Err(FileError.ChangedSince(path))
         }
-
-        return try {
+        val open = InPlaceWrite(sink, backup, backupPath)
+        try {
             // A new file has the mode the umask gave it only once it is made.
             if (executable && permissions == null && !existed) {
                 failingAt(FailedAt.LinkTarget(target)) {
@@ -507,25 +519,10 @@ internal class WritePlan(
                     if (made != null) sink.setPermissions(made.withExecuteForReaders())
                 }
             }
-            val written = sink.buffered().use {
-                content(it)
-                // Every byte is in before the time is set and the file read, so nothing written later moves either.
-                it.flush()
-                if (modified != null) sink.setModifiedTime(modified)
-                failingAt(FailedAt.LinkTarget(target)) { sink.info() }
-            }
-            backup?.closeQuietly()
-            backupPath?.let { folder.deleteQuietly(it.name) }
-            Ok(Written(WriteWay.InPlace, written))
         } catch (e: Exception) {
-            val undo = if (backupPath != null && backup != null) Undo.Restore(backupPath, backup) else Undo.Remove
-            val undone = undoFailure(undo, folder, name) ?: return Err(writeFailed(path, e))
-            // Only a backup proved gone goes unnamed: pointing a recovery at a path that holds nothing is worse than
-            // saying there is none, and a lookup that cannot answer has proved nothing.
-            Err(restoreFailed(path, undone, backup = backupPath?.takeUnless { folder.isGone(it.name) }))
-        } finally {
-            backup?.closeQuietly()
+            return Err(open.fail(e))
         }
+        return Ok(open)
     }
 
     /**
@@ -536,6 +533,157 @@ internal class WritePlan(
         if (!executable) return permissions
         val base = permissions ?: if (existed) folder.permissionBits(name) else null
         return base?.withExecuteForReaders()
+    }
+
+    /** A write filling [copy], the held temp at [temp], renamed over the file once finished. */
+    private inner class RenameWrite(
+        private val copy: HeldFile,
+        private val temp: Path,
+    ) : OpenWrite(path, FailedAt.Temp(temp)) {
+        override val sink: Sink = copy.sink().buffered()
+
+        override fun placed(): Result<Written, FileError.WriteFileError> {
+            var written: FileInfo? = null
+            var changed = false
+            val failure = try {
+                copy.use {
+                    failingAt(at) { sink.close() }
+                    modified?.let { copy.setModifiedTime(it) }
+                    copy.sync()
+                    failingAt(FailedAt.Temp(temp)) { copy.keepForReading() }
+                    changed = target.changedSince(unchangedSince)
+                    if (!changed) {
+                        failingAt(FailedAt.Temp(temp)) { copy.moveTo(target) }
+                        // Read after the rename, which moves the file's changedAt on most file systems.
+                        written = failingAt(FailedAt.LinkTarget(target)) { copy.info() }
+                    }
+                }
+                null
+            } catch (e: Exception) {
+                e
+            }
+            if (failure != null || changed) {
+                folder.deleteQuietly(temp.name)
+                return Err(failure?.writeError(path) ?: FileError.ChangedSince(path))
+            }
+            // The content is in place once renamed, so a folder that will not sync costs durability, not the write.
+            val _ = folder.sync()
+            return Ok(Written(WriteWay.Renamed, checkNotNull(written)))
+        }
+
+        override fun failed(cause: Exception): FileError.WriteFileError {
+            abandoned()
+            return cause.writeError(path)
+        }
+
+        override fun abandoned(): FileError.RestoreFailed? {
+            sink.closeQuietly()
+            copy.closeQuietly()
+            folder.deleteQuietly(temp.name)
+            return null
+        }
+    }
+
+    /**
+     * A write into [file] itself, opened emptied, with the [backup] held open at [backupPath] to restore from when the
+     * file was there before.
+     */
+    private inner class InPlaceWrite(
+        private val file: FileSink,
+        private val backup: HeldFile?,
+        private val backupPath: Path?,
+    ) : OpenWrite(path, FailedAt.LinkTarget(target)) {
+        override val sink: Sink = file.buffered()
+
+        override fun placed(): Result<Written, FileError.WriteFileError> {
+            val written = try {
+                sink.use {
+                    // Every byte is in before the time is set and the file read, so nothing written later moves either.
+                    failingAt(at) { it.flush() }
+                    if (modified != null) file.setModifiedTime(modified)
+                    failingAt(FailedAt.LinkTarget(target)) { file.info() }
+                }
+            } catch (e: Exception) {
+                return Err(failed(e))
+            }
+            backup?.closeQuietly()
+            backupPath?.let { folder.deleteQuietly(it.name) }
+            return Ok(Written(WriteWay.InPlace, written))
+        }
+
+        override fun failed(cause: Exception): FileError.WriteFileError = abandoned() ?: cause.writeError(path)
+
+        override fun abandoned(): FileError.RestoreFailed? {
+            val undone = undo() ?: return null
+            // Only a backup proved gone goes unnamed: pointing a recovery at a path that holds nothing is worse than
+            // saying there is none, and a lookup that cannot answer has proved nothing.
+            return restoreFailed(path, undone, backup = backupPath?.takeUnless { folder.isGone(it.name) })
+        }
+
+        /** Puts the file back as it was, or removes a new one, as [undoFailure] does; why that failed, or null. */
+        private fun undo(): Exception? {
+            sink.closeQuietly()
+            // Reached by path, a replaced folder's undo would land on whatever has its name by now.
+            if (!canUndo()) {
+                backup?.closeQuietly()
+                return null
+            }
+            val undo = if (backupPath != null && backup != null) Undo.Restore(backupPath, backup) else Undo.Remove
+            val undone = undoFailure(undo, folder, name)
+            backup?.closeQuietly()
+            return undone
+        }
+    }
+}
+
+/**
+ * A write begun on the file at [path] and not yet ended: [sink] takes its content, and [finish] places it, [fail]
+ * undoes it for a failure, or [abandon] undoes it without one. Each ends it, and [abandon] after the end does nothing.
+ * A failure writing into [sink] is one at [at], the temp of a rename or the file itself in place.
+ */
+@PublishedApi
+internal abstract class OpenWrite(
+    val path: Path,
+    val at: FailedAt,
+) {
+    internal abstract val sink: Sink
+
+    private var ended = false
+
+    /** Places what [sink] took: renamed over the file, or left in it with its backup removed. */
+    protected abstract fun placed(): Result<Written, FileError.WriteFileError>
+
+    /** Undoes the write and answers [cause] as the write's failure. */
+    protected abstract fun failed(cause: Exception): FileError.WriteFileError
+
+    /** Undoes the write, the temp removed or the file put back as it was; why it could not be put back, or null. */
+    protected abstract fun abandoned(): FileError.RestoreFailed?
+
+    fun finish(): Result<Written, FileError.WriteFileError> {
+        ended = true
+        return placed()
+    }
+
+    fun fail(cause: Exception): FileError.WriteFileError {
+        ended = true
+        return failed(cause)
+    }
+
+    fun abandon(): FileError.RestoreFailed? {
+        if (ended) return null
+        ended = true
+        return abandoned()
+    }
+
+    /** Puts what [content] writes into [sink] and finishes, or undoes it all when [content] fails. */
+    fun put(content: (Sink) -> Unit): Result<Written, FileError.WriteFileError> {
+        try {
+            content(sink)
+            sink.flush()
+        } catch (e: Exception) {
+            return Err(fail(e))
+        }
+        return finish()
     }
 }
 

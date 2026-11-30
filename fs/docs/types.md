@@ -28,8 +28,9 @@ Part of [`fs`](../README.md).
 - A lookup and a whole-file read or write fail with a narrower group, so a `when` names only what can happen:
   - `LookupError`, from `info()`, `realPath()` and `canonicalPath()`, is `NotFound`, `Inaccessible`, `NameTooLong` or
     `InvalidName`.
-  - `ReadFileError`, from `readText` and `readBytes`, is a `LookupError`, `NotRegularFile`, `TooLarge` or `Refused`.
-  - `WriteFileError`, from `writeText` and `writeBytes`, is a `LookupError`, `NotRegularFile`, `NotADirectory`,
+  - `ReadFileError`, from `readText`, `readBytes`, `readPrefix` and `openRead`, is a `LookupError`, `NotRegularFile`,
+    `TooLarge` or `Refused`.
+  - `WriteFileError`, from `writeText`, `writeBytes` and `writeStreamed`, is a `LookupError`, `NotRegularFile`, `NotADirectory`,
     `AtomicRefused`, `PendingBackup`, `ChangedSince`, `WriteFailed` or `RestoreFailed`.
 - A `FileType` of `Symlink` comes only from a call that looks at a link itself: `fileType(followLinks = false)`,
   `AlreadyExists` and `moveTo`'s `NotADirectory`.
@@ -126,7 +127,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `RunTempClaimed(path, holderPid: Long?)` | `withRunTemp` found the run temp folder at the path already claimed |
 | `LockFailed(path, cause: IoCause, exception: Throwable?)` | the lock could not be attempted |
 | `LockLost(path)` | `check()` of a lock still held found it no longer on the file at the path |
-| `Closed(path)` | an `AppendFile` was used after `close()`: `append` or `lastByte` |
+| `Closed(path)` | an `AppendFile` or `ReadFile` was used after `close()`, or a `FileOut` after its `writeStreamed` block |
 | `FolderReplaced(path)` | the root of a [`Writer`](writer.md) is gone or replaced, so the writer did nothing |
 | `InvalidRelativePath(folder: Path, entry: String, problem: RelativePathProblem)` | the name a `Writer` was given is no relative path below its root |
 | `PendingBackup(path, backup: Leftover.Backup)` | a write found the backup of a killed in-place write, and wrote nothing |
@@ -382,13 +383,16 @@ The other types the calls take or hand back:
 - `AppendFile`, from `openAppend()`: `path`, `append(bytes): EmptyResult<FileError>`,
   `state(): Result<AppendState, FileError>`, `lastByte(): Result<Byte?, FileError>` and `close()`. The extension
   `appendLine(text): EmptyResult<FileError>` goes with it.
+- `ReadFile`, from `openRead()`: `path`, `read(into): Result<Int, FileError>`, `0` at the end,
+  `lines(maxLineBytes: Int? = null): Sequence<Result<String, FileError>>` and `close()`, as
+  [Reading](reading.md#read-a-large-file-line-by-line) describes.
 - `AppendState`, an enum: `Same`, `Moved`, `Deleted`, `Unknown` or `Closed`, as
   [Appending](appending.md#reference) describes.
 - `Reopen`, for `openAppend`: `Never`, the default, or `WhenMoved(checkEvery: Duration = Duration.ZERO,
   onReopen: (opened: AppendFile, replaced: AppendState) -> Unit = { _, _ -> })`, as
   [Appending](appending.md#append-to-a-log-another-tool-rotates) describes.
 - `Reader`, from `reader()`, `privateReader()` and `Writer.reader`. Every `Writer` is one too. It has `root`,
-  `readText`, `readBytes`, `readPrefix`, `readSymlink`, `realName`, `info` and `list`, as
+  `readText`, `readBytes`, `readPrefix`, `openRead`, `readSymlink`, `realName`, `info` and `list`, as
   [Read without making anything](writer.md#read-without-making-anything) describes.
 - `FailedAt`, the `at` of `WriteFailed` and `RestoreFailed`, as [Which path failed](#which-path-failed) lists it.
 - `FileLock`, from `tryLock()`. It has its `path`, `close()` to release it, which never throws, and `check()`,

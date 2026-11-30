@@ -7,6 +7,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.result.map
 import kotlin.native.concurrent.ObsoleteWorkersApi
 import kotlin.native.concurrent.TransferMode
 import kotlin.native.concurrent.Worker
@@ -99,6 +100,31 @@ class StreamReadsLinuxTest {
         val block = firstBlockDevice() ?: return println("skipped: no block device in /dev")
 
         assertEquals(Err(FileError.NotRegularFile(block, FileType.BlockDevice)), block.readBytes(streams = true))
+    }
+
+    @Test
+    fun `a FIFO opened with streams hands out its lines as they come`() {
+        val read = readWhileWriting("one\r\ntwo\nlast".encodeToByteArray()) {
+            fifo.openRead(streams = true).map { file -> file.use { it.lines().toList() } }
+        }
+
+        assertEquals(Ok(listOf(Ok("one"), Ok("two"), Ok("last"))), read)
+    }
+
+    @Test
+    fun `a writer opens a FIFO with streams and reads its prefix`() {
+        val writer = dir.writer().assertSuccess()
+
+        val read = readWhileWriting("abcdef".encodeToByteArray()) { writer.readPrefix("pipe", 4, streams = true) }
+
+        assertEquals("abcd", read.assertSuccess().decodeToString())
+    }
+
+    @Test
+    fun `a FIFO and a device are NotRegularFile to openRead and readPrefix without streams`() {
+        assertEquals(Err(FileError.NotRegularFile(fifo, FileType.Fifo)), fifo.openRead())
+        assertEquals(Err(FileError.NotRegularFile(device, FileType.CharacterDevice)), device.readPrefix(4))
+        assertEquals(Ok(0), device.openRead(streams = true).assertSuccess().use { it.read(ByteArray(4)) })
     }
 
     @Test
