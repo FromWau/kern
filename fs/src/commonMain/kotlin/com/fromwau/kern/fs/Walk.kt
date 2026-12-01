@@ -153,6 +153,12 @@ internal interface WalkLookups {
     /** One spelling of [path], as [oneName] gives it. */
     fun oneName(path: Path): Path
 
+    /** The folder at [real], which the walk reached as [walked], held open for one step where the platform can. */
+    fun hold(
+        real: Path,
+        walked: Path,
+    ): WalkHold = WalkHold.ByPath
+
     /** Where [link], a symlink in [folder], resolves to, as [resolvedFrom] works it out; null if it cannot tell. */
     fun resolvedFrom(
         folder: RealFolder,
@@ -189,6 +195,11 @@ internal object SystemLookups : WalkLookups {
         folder: RealFolder,
         link: Path,
     ): Resolved? = com.fromwau.kern.fs.resolvedFrom(folder, link)
+
+    override fun hold(
+        real: Path,
+        walked: Path,
+    ): WalkHold = openWalkFolder(real)
 
     override fun realPath(path: Path): Result<Path, FileError.LookupError> = path.realPath()
 
@@ -380,21 +391,50 @@ private fun entriesUnder(
                 yield(Err(WalkFailure(folder?.path ?: root, folder?.relative ?: Path(""), listed.error)))
             }
             listed is Result.Success -> {
-                if (folder != null) yield(Ok(folder))
-                val throughLink = current?.throughLink ?: false
-                val above = currentReal.takeIf { entered == null }
-                val listedIn = RealFolder(currentReal)
-                val subdirectories = mutableListOf<Judged>()
-                for (child in listed.value) {
-                    val childRelative = folder?.let { it.relative / child.name } ?: Path(child.name)
-                    val step = child.walkStep(childRelative, entered, linksStayIn, rules, inFolder = listedIn)
-                    when (step) {
-                        is WalkStep.Folder -> subdirectories += step.judged(throughLink, above)
-                        is WalkStep.LinkedFolder -> linkedFolders += step.entry
-                        is WalkStep.Yielded -> yield(step.yielded(child, childRelative))
+                val hold = lookups.hold(currentReal, folder?.path ?: root)
+                if (folder != null && hold == WalkHold.Moved) {
+                    current?.real?.let { entered?.remove(it) }
+                    yield(Ok(WalkEntry.Skipped(folder.path, folder.relative, WalkSkip.Changed)))
+                } else {
+                    val held = (hold as? WalkHold.Held)?.folder
+                    val throughLink = current?.throughLink ?: false
+                    val above = currentReal.takeIf { entered == null }
+                    val listedIn = RealFolder(currentReal)
+                    val heldIn = currentReal.takeIf { held != null }
+                    val subdirectories = mutableListOf<Judged>()
+                    val yielded = mutableListOf<Result<WalkEntry, WalkFailure>>()
+                    // Held only until every entry is judged, and closed before anything is yielded, since a caller may
+                    // stop iterating at any yield and a sequence it stops never closes what it holds.
+                    val thrown = try {
+                        held.use {
+                            for (child in listed.value) {
+                                val childRelative = folder?.let { it.relative / child.name } ?: Path(child.name)
+                                val step = child.walkStep(
+                                    childRelative,
+                                    entered,
+                                    linksStayIn,
+                                    rules,
+                                    inFolder = listedIn,
+                                    own = held?.ownInfo(child),
+                                    heldIn = heldIn,
+                                )
+                                when (step) {
+                                    is WalkStep.Folder -> subdirectories += step.judged(throughLink, above)
+                                    is WalkStep.LinkedFolder -> linkedFolders += step.entry
+                                    is WalkStep.Yielded -> yielded += step.yielded(child, childRelative)
+                                }
+                            }
+                        }
+                        null
+                    } catch (e: Throwable) {
+                        e
                     }
+                    if (folder != null) yield(Ok(folder))
+                    yieldAll(yielded)
+                    // What enter threw ends the walk only after what was judged before it, as it always has.
+                    if (thrown != null) throw thrown
+                    pending.addAll(0, subdirectories)
                 }
-                pending.addAll(0, subdirectories)
             }
         }
         current = null
@@ -528,7 +568,7 @@ private sealed interface WalkStep {
  * when they are not. With [linksStayIn], a symlink is followed only to a place in that folder or below it. With
  * [deferLinks], a link to a folder that [WalkRules.excludesFolder] keeps is a [WalkStep.LinkedFolder], judged when
  * the walk comes back to it. [inFolder] is the real path of the folder the entry was listed in, which a link is
- * resolved from.
+ * resolved from. [own] is the entry's own lookup where the walk made it through that folder held at [heldIn].
  *
  * What the entry is and whether it is a symlink come from one lookup of the entry itself, and its real path is asked
  * once and reused. A folder that is no link, and a file that is no link but has the name of an excluded path, is
@@ -542,13 +582,18 @@ private fun Path.walkStep(
     rules: WalkRules,
     deferLinks: Boolean = true,
     inFolder: RealFolder? = null,
+    own: Result<FileInfo, FileError.LookupError>? = null,
+    heldIn: Path? = null,
 ): WalkStep {
     val lookups = rules.lookups
-    val (found, isLink, linkReal) = when (val looked = firstLook(rules, inFolder)) {
+    val (found, isLink, linkReal) = when (val looked = firstLook(rules, inFolder, own)) {
         is Look.Found -> looked
         is Look.Done -> return looked.step
     }
-    val real = lazy(LazyThreadSafetyMode.NONE) { linkReal ?: lookups.oneName(this) }
+    // An entry that is no link, looked at in a folder held at its real path, is at that path joined with its name.
+    val real = lazy(LazyThreadSafetyMode.NONE) {
+        linkReal ?: if (heldIn != null && !isLink) Path(heldIn, name) else lookups.oneName(this)
+    }
     if (linksStayIn != null && isLink && !real.value.isAtOrBelow(linksStayIn)) {
         return WalkStep.Skip(WalkSkip.LeadsOutside)
     }
@@ -573,7 +618,7 @@ private fun Path.walkStep(
     val folder = WalkEntry.Folder(this, relative)
     val realFolder = if (isLink || entered != null || rules.excluded.isNotEmpty()) real.value else null
     // Resolved after the look, so a folder swapped for a link since was resolved through it.
-    if (realFolder != null && !isLink && lookups.isLink(this)) return WalkStep.Skip(WalkSkip.Changed)
+    if (realFolder != null && !isLink && heldIn == null && lookups.isLink(this)) return WalkStep.Skip(WalkSkip.Changed)
     if (entered == null) {
         return rules.refusal(folder, real)?.let { WalkStep.Skip(it) } ?: WalkStep.Folder(folder, real = null, isLink)
     }
@@ -597,7 +642,8 @@ private fun Path.walkStep(
 private fun Path.firstLook(
     rules: WalkRules,
     inFolder: RealFolder?,
-): Look = if (rules.symlinks.followsLinks()) followingLook(rules.lookups, inFolder) else ownLook(rules)
+    own: Result<FileInfo, FileError.LookupError>?,
+): Look = if (rules.symlinks.followsLinks()) followingLook(rules.lookups, inFolder, own) else ownLook(rules, own)
 
 /**
  * The look at this entry of a walk that follows links: what it is itself, and when it is a link, where it resolves to
@@ -606,8 +652,9 @@ private fun Path.firstLook(
 private fun Path.followingLook(
     lookups: WalkLookups,
     inFolder: RealFolder?,
+    ownLooked: Result<FileInfo, FileError.LookupError>?,
 ): Look {
-    val own = when (val looked = lookups.ownInfo(this)) {
+    val own = when (val looked = ownLooked ?: lookups.ownInfo(this)) {
         is Result.Success -> looked.value
         is Result.Error -> return Look.Done(looked.error.failedLookupStep())
     }
@@ -644,9 +691,12 @@ private sealed interface Look {
  * The look at this entry of a walk that follows no link, from one lookup of the entry itself: a symlink is passed over
  * or read as one, and anything else is what that lookup found.
  */
-private fun Path.ownLook(rules: WalkRules): Look {
+private fun Path.ownLook(
+    rules: WalkRules,
+    ownLooked: Result<FileInfo, FileError.LookupError>?,
+): Look {
     val lookups = rules.lookups
-    val own = when (val looked = lookups.ownInfo(this)) {
+    val own = when (val looked = ownLooked ?: lookups.ownInfo(this)) {
         is Result.Success -> looked.value
         is Result.Error -> return Look.Done(looked.error.failedLookupStep())
     }

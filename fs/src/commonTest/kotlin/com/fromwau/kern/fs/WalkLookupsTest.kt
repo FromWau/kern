@@ -378,13 +378,15 @@ class WalkLookupsTest {
     }
 
     @Test
-    fun `under Anywhere a folder resolved through a link and a link again before its listing is Changed`() {
+    fun `under Anywhere a folder swapped for a link once looked at and back before its listing is Changed`() {
         (outside / "z").writeRaw("z")
         val folder = dir / "b"
         createDirectoriesRaw(folder)
-        // Resolved through the link, the folder again when asked whether it is a link, then the link for good.
+        // A link once looked at through its held folder, which told where it is; the folder again just before its
+        // turn resolves it, so it is asked whether it is a link; and a link again once asked, which the check after
+        // its listing finds.
         lookups.after(Lookup.OwnInfo, folder) { folder.becomeLink(outside) }
-        lookups.after(Lookup.OneName, folder) { folder.becomeEmptyFolder() }
+        lookups.before(Lookup.OneName, folder) { folder.becomeEmptyFolder() }
         lookups.after(Lookup.IsLink, folder) { folder.becomeLink(outside) }
 
         assertEquals(changedAt(folder), walk(Symlinks.Anywhere))
@@ -701,14 +703,15 @@ class WalkLookupsTest {
 
     /**
      * What a walk in [symlinks] mode yields at `a`, a file named as the excluded `c/a`, swapped for a link to the file
-     * `t` once the walk resolved it, and swapped back for a file just after the walk saw that link by its own look.
+     * `t` once the walk looked at it, and swapped back for a file just after the walk saw that link by its own look.
      */
     private fun namesakeSwappedForALinkAndBack(symlinks: Symlinks): List<Result<WalkEntry, WalkFailure>> {
         createDirectoriesRaw(dir / "c")
         val excluded = (dir / "c" / "a").writeRaw("abcd")
         val target = (dir / "t").writeRaw("abc")
         val file = (dir / "a").writeRaw("x")
-        lookups.after(Lookup.OneName, file) { file.becomeLink(target) }
+        // Looked at through its held folder, which tells where it is, so its own look is the last before the check.
+        lookups.after(Lookup.OwnInfo, file) { file.becomeLink(target) }
         var swappedBack = false
         val through = object : WalkLookups by lookups {
             override fun ownInfo(path: Path) = lookups.ownInfo(path).also { own ->
@@ -901,23 +904,30 @@ class WalkLookupsTest {
     }
 
     /**
-     * Before and after its listing, a folder is resolved again and asked whether it is still no link; a walk that
-     * follows no link resolves the root's folder again too, once for each of its folders.
+     * Before and after its listing, a folder is resolved again and asked whether it is still no link, then held while
+     * its entries are looked up; a walk that follows no link resolves the root's folder again too, once for each of
+     * its folders.
      */
     private val askedAroundTheListing =
-        listOf(Lookup.OneName, Lookup.IsLink, Lookup.List, Lookup.OneName, Lookup.IsLink)
-
-    /** A folder no link is asked whether it is one when resolved, and again around its listing. */
-    private val folderAskedAgain = listOf(Lookup.OwnInfo, Lookup.OneName, Lookup.IsLink) + askedAroundTheListing
+        listOf(Lookup.OneName, Lookup.IsLink, Lookup.List, Lookup.OneName, Lookup.IsLink, Lookup.Hold)
 
     /**
-     * The root of a walk that follows no link, resolved once, then again before and after each of its [folders] is
-     * listed, [between] those.
+     * A folder no link, looked at through the folder it is in, which tells where it is with no lookup of its own, and
+     * asked again around its listing.
+     */
+    private val folderAskedAgain = listOf(Lookup.OwnInfo) + askedAroundTheListing
+
+    /** The root, looked up and listed when the walk is made, resolved, and held while its entries are looked up. */
+    private val rootHeld = listOf(Lookup.Info, Lookup.List, Lookup.OneName, Lookup.Hold)
+
+    /**
+     * The root of a walk that follows no link, held as [rootHeld], then resolved again before and after each of its
+     * [folders] is listed, [between] those.
      */
     private fun rootFollowingNoLink(
         folders: Int,
         between: List<Lookup> = emptyList(),
-    ) = listOf(Lookup.Info, Lookup.List, Lookup.OneName) + between + List(2 * folders) { Lookup.OneName }
+    ) = rootHeld + between + List(2 * folders) { Lookup.OneName }
 
     @Test
     fun `under AsLinks each entry is looked at once and a link's target read once`() {
@@ -939,8 +949,8 @@ class WalkLookupsTest {
             "." to rootFollowingNoLink(folders = 1, between = listOf(Lookup.RealPath, Lookup.RealPath)),
             "real" to folderAskedAgain,
             // Asked whether it is a link, which exclude names by its own place.
-            "real/x" to listOf(Lookup.IsLink, Lookup.RealPath, Lookup.OwnInfo, Lookup.OneName, Lookup.IsLink),
-            "x" to listOf(Lookup.OwnInfo, Lookup.OneName, Lookup.IsLink),
+            "real/x" to listOf(Lookup.IsLink, Lookup.RealPath, Lookup.OwnInfo, Lookup.IsLink),
+            "x" to listOf(Lookup.OwnInfo, Lookup.IsLink),
             "file" to listOf(Lookup.OwnInfo, Lookup.LinkTarget),
             "folder" to listOf(Lookup.OwnInfo, Lookup.LinkTarget),
         )
@@ -953,8 +963,8 @@ class WalkLookupsTest {
             "." to rootFollowingNoLink(folders = 1, between = listOf(Lookup.RealPath, Lookup.RealPath)),
             "real" to folderAskedAgain,
             // Asked whether it is a link, which exclude names by its own place.
-            "real/x" to listOf(Lookup.IsLink, Lookup.RealPath, Lookup.OwnInfo, Lookup.OneName, Lookup.IsLink),
-            "x" to listOf(Lookup.OwnInfo, Lookup.OneName, Lookup.IsLink),
+            "real/x" to listOf(Lookup.IsLink, Lookup.RealPath, Lookup.OwnInfo, Lookup.IsLink),
+            "x" to listOf(Lookup.OwnInfo, Lookup.IsLink),
             "file" to listOf(Lookup.OwnInfo),
             "folder" to listOf(Lookup.OwnInfo),
         )
@@ -973,11 +983,11 @@ class WalkLookupsTest {
     @Test
     fun `under Inside with something excluded an excluded file is resolved once and a namesake asked if a link`() {
         val expected = mapOf(
-            "." to listOf(Lookup.Info, Lookup.List, Lookup.OneName),
+            "." to rootHeld,
             "real" to realFolderAndItsLink,
             // Read at its real path for `file`.
-            "real/x" to listOf(Lookup.RealPath, Lookup.Info, Lookup.OwnInfo, Lookup.OneName),
-            "x" to listOf(Lookup.OwnInfo, Lookup.OneName, Lookup.IsLink),
+            "real/x" to listOf(Lookup.RealPath, Lookup.Info, Lookup.OwnInfo),
+            "x" to listOf(Lookup.OwnInfo, Lookup.IsLink),
             "file" to linkFollowed,
             "folder" to linkFollowed + linkFollowed,
         )
@@ -987,10 +997,10 @@ class WalkLookupsTest {
     @Test
     fun `under Anywhere with something excluded an excluded file is resolved once and a namesake asked if a link`() {
         val expected = mapOf(
-            "." to listOf(Lookup.Info, Lookup.List, Lookup.OneName),
+            "." to rootHeld,
             "real" to realFolderAndItsLink,
-            "real/x" to listOf(Lookup.RealPath, Lookup.Info, Lookup.OwnInfo, Lookup.OneName),
-            "x" to listOf(Lookup.OwnInfo, Lookup.OneName, Lookup.IsLink),
+            "real/x" to listOf(Lookup.RealPath, Lookup.Info, Lookup.OwnInfo),
+            "x" to listOf(Lookup.OwnInfo, Lookup.IsLink),
             "file" to linkFollowed,
             "folder" to linkFollowed + linkFollowed,
         )
@@ -1013,7 +1023,7 @@ class WalkLookupsTest {
     @Test
     fun `under Inside each entry is looked at itself once and a link resolved and asked again once followed`() {
         val expected = mapOf(
-            "." to listOf(Lookup.Info, Lookup.List, Lookup.OneName),
+            "." to rootHeld,
             "real" to realFolderAndItsLink,
             "real/x" to listOf(Lookup.Info, Lookup.OwnInfo),
             "x" to listOf(Lookup.OwnInfo),
@@ -1026,7 +1036,7 @@ class WalkLookupsTest {
     @Test
     fun `under Anywhere each entry is looked at itself once and a link resolved and asked again once followed`() {
         val expected = mapOf(
-            "." to listOf(Lookup.Info, Lookup.List, Lookup.OneName),
+            "." to rootHeld,
             "real" to realFolderAndItsLink,
             "real/x" to listOf(Lookup.Info, Lookup.OwnInfo),
             "x" to listOf(Lookup.OwnInfo),
@@ -1035,10 +1045,61 @@ class WalkLookupsTest {
         )
         assertEquals(expected, lookupsOfEach(Symlinks.Anywhere))
     }
+
+    /** The size of the file the walk yielded at [path], or null when it yielded none there. */
+    private fun List<Result<WalkEntry, WalkFailure>>.sizeAt(path: Path): Long? =
+        firstNotNullOfOrNull { ((it as? Result.Success)?.value as? WalkEntry.File)?.takeIf { e -> e.path == path } }
+            ?.size
+
+    @Test
+    fun `a folder swapped for a link while its entries are looked up has them looked up in the folder listed`() {
+        val sub = dir / "sub"
+        createDirectoriesRaw(sub)
+        (sub / "x").writeRaw("abc")
+        (outside / "x").writeRaw("longer")
+        lookups.before(Lookup.OwnInfo, sub / "x") {
+            SystemFileSystem.atomicMove(sub, dir / "sub.old")
+            createLink(sub, outside)?.let { throw it }
+        }
+
+        val walked = walk(Symlinks.AsLinks)
+
+        assertEquals(3, walked.sizeAt(sub / "x"))
+    }
+
+    @Test
+    fun `under Anywhere a link retargeted while its entries are looked up has them looked up where it led`() {
+        createDirectoriesRaw(outside / "a")
+        createDirectoriesRaw(outside / "b")
+        (outside / "a" / "x").writeRaw("abc")
+        (outside / "b" / "x").writeRaw("longer")
+        val link = (dir / "l").linkTo(outside / "a")
+        lookups.before(Lookup.OwnInfo, link / "x") { link.retarget(outside / "b") }
+
+        val walked = walk(Symlinks.Anywhere)
+
+        assertEquals(3, walked.sizeAt(link / "x"))
+    }
+
+    @Test
+    fun `under Anywhere a folder below a link retargeted while its entries are looked up is Changed`() {
+        createDirectoriesRaw(outside / "a" / "sub")
+        createDirectoriesRaw(outside / "b" / "sub")
+        (outside / "a" / "sub" / "x").writeRaw("abc")
+        (outside / "b" / "sub" / "x").writeRaw("longer")
+        val link = (dir / "l").linkTo(outside / "a")
+        lookups.before(Lookup.OwnInfo, link / "sub") { link.retarget(outside / "b") }
+
+        val walked = walk(Symlinks.Anywhere)
+
+        // Reached by its path at its turn, where the link leads elsewhere by now, so nothing of the new target is read.
+        val changed = WalkEntry.Skipped(link / "sub", Path("l/sub"), WalkSkip.Changed)
+        assertEquals(listOf(Ok(changed)), at(link / "sub", walked))
+    }
 }
 
 /** A lookup [RecordingLookups] records. */
-internal enum class Lookup { IsLink, Info, OwnInfo, LinkTarget, OneName, RealPath, List }
+internal enum class Lookup { IsLink, Info, OwnInfo, LinkTarget, OneName, RealPath, List, Hold }
 
 /**
  * The file system's own lookups, each recorded with its path, with a change made once before or after the first
@@ -1116,4 +1177,20 @@ internal class RecordingLookups : WalkLookups {
 
     override fun list(path: Path): Result<List<Path>, FileError> =
         record(Lookup.List, path) { SystemLookups.list(path) }
+
+    override fun hold(
+        real: Path,
+        walked: Path,
+    ): WalkHold = when (val held = record(Lookup.Hold, walked) { SystemLookups.hold(real, walked) }) {
+        is WalkHold.Held -> WalkHold.Held(RecordingFolder(held.folder))
+        else -> held
+    }
+
+    /** [folder], each lookup through it recorded as the same lookup by path would be. */
+    private inner class RecordingFolder(
+        private val folder: WalkFolder,
+    ) : WalkFolder by folder {
+        override fun ownInfo(entry: Path): Result<FileInfo, FileError.LookupError> =
+            record(Lookup.OwnInfo, entry) { folder.ownInfo(entry) }
+    }
 }
