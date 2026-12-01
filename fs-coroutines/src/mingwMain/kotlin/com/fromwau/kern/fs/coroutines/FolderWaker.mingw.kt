@@ -71,7 +71,10 @@ private const val NAME_AT = 12
  * [FolderWatch.Refused] when Windows refuses one.
  */
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch {
+internal actual fun openFolderWaker(
+    folders: Map<Path, Set<String>>,
+    above: Map<Path, Set<String>>?,
+): FolderWatch {
     val reads = mutableListOf<FolderChanges>()
     for ((folder, names) in folders) {
         val directory = CreateFileW(

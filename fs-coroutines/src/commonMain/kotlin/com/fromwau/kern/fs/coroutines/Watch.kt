@@ -28,8 +28,9 @@ public sealed interface TextWatch {
 public sealed interface Watch : TextWatch {
     /**
      * The operating system says when the file changed, and the file is looked up every [fallback] where it will not:
-     * after the system refused to watch or a root such as a drive was missing, and on the JVM on macOS. The one to use
-     * unless it misses changes.
+     * after the system refused to watch or a root such as a drive was missing, and on the JVM on macOS. A watch answers
+     * [com.fromwau.kern.fs.FileError.WatchRefused] once when it starts to look up. The one to use unless it misses
+     * changes.
      *
      * @throws IllegalArgumentException when [fallback] is not positive.
      */

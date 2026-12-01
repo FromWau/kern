@@ -20,7 +20,7 @@ class MissingDriveMingwTest {
         val drive = ('D'..'Z').first { !SystemFileSystem.exists(Path("$it:/")) }
         val file = Path("$drive:/config/app.toml")
         val asked = mutableListOf<Map<Path, Set<String>>>()
-        val answers = file.changes(1.seconds, StandardTestDispatcher(testScheduler)) { folders ->
+        val answers = file.changes(1.seconds, StandardTestDispatcher(testScheduler)) { folders, _ ->
             asked += folders
             if (folders.keys.all { it.toString().startsWith("$drive:") }) FolderWatch.Missing else FakeWaker()
         }.produceIn(backgroundScope)

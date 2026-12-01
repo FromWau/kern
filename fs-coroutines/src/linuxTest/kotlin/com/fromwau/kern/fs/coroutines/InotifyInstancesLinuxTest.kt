@@ -52,24 +52,28 @@ class InotifyInstancesLinuxTest {
         }
 
     @Test
-    fun `a chain of 40 links over 41 folders is one inotify instance on each folder and the file`() = runBlocking {
-        (dir / "dotfiles" / "app.toml").writeText("a = 1").assertSuccess()
-        repeat(40) { index ->
-            val next = if (index == 39) "../dotfiles/app.toml" else "../f${index + 1}/app.toml"
-            (dir / "f$index").createDirectories().assertSuccess()
-            (dir / "f$index" / "app.toml").createSymlink(Path(next)).assertSuccess()
-        }
-        val before = inotifyWatches().keys
-        val watching = CompletableDeferred<Map<String, Int>>()
+    fun `a chain of 40 links over 41 folders is one inotify instance on each folder the file and each folder above`() =
+        runBlocking {
+            (dir / "dotfiles" / "app.toml").writeText("a = 1").assertSuccess()
+            repeat(40) { index ->
+                val next = if (index == 39) "../dotfiles/app.toml" else "../f${index + 1}/app.toml"
+                (dir / "f$index").createDirectories().assertSuccess()
+                (dir / "f$index" / "app.toml").createSymlink(Path(next)).assertSuccess()
+            }
+            val before = inotifyWatches().keys
+            val watching = CompletableDeferred<Map<String, Int>>()
 
-        val collector = launch(Dispatchers.Default) {
-            (dir / "f0" / "app.toml").changes(Watch.System()).collect { watching.complete(inotifyWatches() - before) }
-        }
-        val opened = withTimeout(10.seconds) { watching.await() }
-        collector.cancelAndJoin()
+            val collector = launch(Dispatchers.Default) {
+                (dir / "f0" / "app.toml").changes(Watch.System()).collect {
+                    watching.complete(inotifyWatches() - before)
+                }
+            }
+            val opened = withTimeout(10.seconds) { watching.await() }
+            collector.cancelAndJoin()
 
-        assertEquals(listOf(42), opened.values.toList())
-    }
+            // The folders above the 41 are the test folder and each one up to the root.
+            assertEquals(listOf(42 + generateSequence(dir) { it.parent }.count()), opened.values.toList())
+        }
 
     @Test
     fun `200 watchers in 200 folders share one inotify instance that closes with the last of them`() = runBlocking {
@@ -86,7 +90,10 @@ class InotifyInstancesLinuxTest {
         val opened = inotifyWatches() - before
         collectors.forEach { it.cancelAndJoin() }
 
-        assertEquals(listOf(400), opened.values.toList(), "one instance watching each folder and each file")
+        // Each folder above the 200 is watched once for all of them: the test folder and each one up to the root.
+        val above = generateSequence(dir) { it.parent }.count()
+        val each = "one instance watching each folder, each file and each folder above"
+        assertEquals(listOf(400 + above), opened.values.toList(), each)
         assertEquals(before, inotifyWatches().keys, "the instance closes with the last watcher")
     }
 

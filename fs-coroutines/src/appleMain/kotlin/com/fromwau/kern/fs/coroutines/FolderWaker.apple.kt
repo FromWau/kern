@@ -49,7 +49,10 @@ private const val FOLDER_GONE = NOTE_DELETE or NOTE_RENAME or NOTE_REVOKE
  * Apple hardware.
  */
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch {
+internal actual fun openFolderWaker(
+    folders: Map<Path, Set<String>>,
+    above: Map<Path, Set<String>>?,
+): FolderWatch {
     val queue = kqueue()
     if (queue < 0) return FolderWatch.Refused(failed("kqueue"))
     val folderFds = mutableListOf<Int>()

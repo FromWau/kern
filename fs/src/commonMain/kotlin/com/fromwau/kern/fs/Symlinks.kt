@@ -227,6 +227,8 @@ public fun Path.linkChain(): List<Path>? {
     val chain = mutableListOf(this)
     repeat(LINKS_FOLLOWED + 1) {
         val current = chain.last()
+        // Checked first, since reading a plain file as a link throws, and a watch walks the chain four times a second.
+        if (!isSymlink(current)) return chain
         val next = try {
             readLink(current)
         } catch (_: Exception) {
@@ -373,6 +375,71 @@ internal fun realPathOrNull(path: Path): Path? = try {
 
 /** One spelling of this path, so the same file reached through a link and named directly compare equal. */
 internal fun Path.oneName(): Path = realPathOrNull(this) ?: this
+
+/** A folder's real path, its names split once for every link resolved from it. */
+internal class RealFolder(
+    val path: Path,
+) {
+    val names: List<String> by lazy(LazyThreadSafetyMode.NONE) { path.segments() }
+}
+
+/** Where a link resolved to, [path], and what is there, [info], read without following anything. */
+internal class Resolved(
+    val path: Path,
+    val info: FileInfo,
+)
+
+/**
+ * Where [link], a symlink in [folder], resolves to, worked out from [folder]'s real path, which holds no link, one name
+ * of its target at a time, as [realPath] resolves it but without resolving the folder again; null wherever it cannot
+ * tell, such as a name that is not there, which [realPath] answers instead.
+ */
+internal fun resolvedFrom(
+    folder: RealFolder,
+    link: Path,
+): Resolved? {
+    // Windows spells real paths with drives and shares, which a name at a time does not rebuild.
+    if (windowsHost || folder.names.firstOrNull() != "/") return null
+    val names = folder.names.toMutableList()
+    val pending = ArrayDeque<String>()
+    var followed = 0
+    fun pathOf(names: List<String>) = Path(Path(names.first()), *names.drop(1).toTypedArray())
+    fun follow(at: Path): Boolean {
+        if (++followed > LINKS_FOLLOWED) return false
+        val parts = readLink(at).segments()
+        if (parts.firstOrNull() == "/") names.subList(1, names.size).clear()
+        pending.addAll(0, parts.filter { it != "/" })
+        return true
+    }
+    // The last name's lookup, kept so what is there is not looked up again.
+    var last: FileInfo? = null
+    return try {
+        if (!follow(link)) return null
+        while (pending.isNotEmpty()) {
+            val name = pending.removeFirst()
+            if (name == "." || name == "..") {
+                if (name == ".." && names.size > 1) names.removeAt(names.lastIndex)
+                last = null
+                continue
+            }
+            val at = pathOf(names + name)
+            val found = if (pending.isEmpty()) ownFileInfoAt(at) else null
+            last = null
+            when (found?.type ?: ownFileTypeAt(at)) {
+                FileType.Symlink -> if (!follow(at)) return null
+                null -> return null
+                FileType.Directory -> names += name
+                // Only the last name may be no folder, as realPath refuses one with names after it.
+                else -> if (pending.isEmpty()) names += name else return null
+            }
+            if (found?.type != FileType.Symlink) last = found
+        }
+        val path = pathOf(names)
+        Resolved(path, last ?: ownFileInfoAt(path))
+    } catch (_: Exception) {
+        null
+    }
+}
 
 /** Whether this path is [folder] or below it, by name alone, as two resolved paths compare. */
 internal fun Path.isAtOrBelow(folder: Path): Boolean {

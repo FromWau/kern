@@ -130,6 +130,71 @@ class SharedInotifyTest {
         watch.close()
     }
 
+    /** A watcher of /w/x for `a`, with /w above it watched for `x`. */
+    private fun watchWithAbove(): FolderWaker = assertIs<FolderWaker>(
+        inotify.subscribe(mapOf(Path("/w/x") to setOf("a")), above = mapOf(Path("/w") to setOf("x"))),
+    )
+
+    @Test
+    fun `the folder on the way moved away in a folder above wakes its watcher to look`() = runBlocking {
+        val watch = watchWithAbove()
+
+        kernel.deliver(InotifyRecord(kernel.wdOf("/w"), InotifyEvent.MOVED_FROM.bit, "x"))
+
+        assertEquals(Wake.Look, watch.nextNews())
+        watch.close()
+    }
+
+    @Test
+    fun `another name or a write in a folder above is no news`() = runBlocking {
+        val watch = watchWithAbove()
+        val above = kernel.wdOf("/w")
+
+        kernel.deliver(InotifyRecord(above, InotifyEvent.CREATE.bit, "other"))
+        kernel.deliver(InotifyRecord(above, InotifyEvent.MODIFY.bit, "x"))
+
+        assertEquals(null, withTimeoutOrNull(WAIT_SLICE_MILLIS.milliseconds * 3) { watch.next(WatchWaits) })
+        watch.close()
+    }
+
+    @Test
+    fun `a folder above moved itself wakes its watcher to look`() = runBlocking {
+        val watch = watchWithAbove()
+
+        kernel.deliver(InotifyRecord(kernel.wdOf("/w"), InotifyEvent.MOVE_SELF.bit, null))
+
+        assertEquals(Wake.Look, watch.nextNews())
+        watch.close()
+    }
+
+    @Test
+    fun `a watcher whose folders above are all watched waits past a quiet slice for news`() = runBlocking {
+        val watch = watchWithAbove()
+
+        assertEquals(null, withTimeoutOrNull(WAIT_SLICE_MILLIS.milliseconds * 3) { watch.next(WatchWaits) })
+        watch.close()
+    }
+
+    @Test
+    fun `a watcher with a folder above refused wakes quiet each slice to look again`() = runBlocking {
+        val kernel = FakeInotifyCalls(existing = setOf("/w", "/w/x"), forbidden = setOf("/w"))
+        val watch = assertIs<FolderWaker>(
+            SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")), above = mapOf(Path("/w") to setOf("x"))),
+        )
+
+        assertEquals(Wake.Quiet, withTimeout(10.seconds) { watch.next(WatchWaits) })
+        watch.close()
+    }
+
+    @Test
+    fun `closing a watcher removes its watches above`() {
+        val watch = watchWithAbove()
+
+        watch.close()
+
+        assertEquals(emptySet(), kernel.watched())
+    }
+
     private suspend fun FolderWaker.nextNews(): Wake = withTimeout(10.seconds) {
         var wake = next(WatchWaits)
         while (wake == Wake.Quiet) wake = next(WatchWaits)

@@ -34,7 +34,8 @@ import kotlinx.io.files.Path
  * gives no answer, and a deleted file is one [FileError.NotFound], then its text once it is back. A
  * [FileError.Refused] holds the [FileInfo] it found, so a file that changes while it is refused is refused again. An
  * error never ends the flow, but for [FileError.Unwatchable]: under a [Watch], a file on procfs or sysfs answers that
- * once, unread, and the flow ends, since only [TextWatch.Read] can follow such a file.
+ * once, unread, and the flow ends, since only [TextWatch.Read] can follow such a file. Under [Watch.System], a watch
+ * the system refuses answers [FileError.WatchRefused] once, as [changes] does, then the text again.
  *
  * Under [TextWatch.Read] the next read comes [TextWatch.Read.every] after a read ends and you have handled its answer,
  * if it gave one, so a slow read or a slow collector stretches the time between two. [TextWatch.Read.every] is not
@@ -58,10 +59,7 @@ public fun Path.textChanges(
     watch: TextWatch,
     dispatcher: CoroutineDispatcher = WatchWaits,
 ): Flow<Result<String, FileError>> = when (watch) {
-    is Watch -> everyChange(watch, dispatcher).map { answer ->
-        val unwatchable = (answer as? Result.Error)?.error as? FileError.Unwatchable
-        if (unwatchable == null) withContext(dispatcher) { readText(maxBytes, trusted) } else Err(unwatchable)
-    }
+    is Watch -> everyChange(watch, dispatcher).readOnEach(this, maxBytes, trusted, dispatcher)
     is TextWatch.Read -> flow {
         while (true) {
             emit(withContext(dispatcher) { readText(maxBytes, trusted) })
@@ -69,3 +67,16 @@ public fun Path.textChanges(
         }
     }
 }.distinctUntilChanged()
+
+/** The text of [file] read for each of these answers, but for an answer about the watch itself, which is passed on. */
+internal fun Flow<Result<FileInfo, FileError>>.readOnEach(
+    file: Path,
+    maxBytes: Long,
+    trusted: Boolean,
+    dispatcher: CoroutineDispatcher,
+): Flow<Result<String, FileError>> = map { answer ->
+    when (val about = (answer as? Result.Error)?.error) {
+        is FileError.Unwatchable, is FileError.WatchRefused -> Err(about)
+        else -> withContext(dispatcher) { file.readText(maxBytes, trusted) }
+    }
+}

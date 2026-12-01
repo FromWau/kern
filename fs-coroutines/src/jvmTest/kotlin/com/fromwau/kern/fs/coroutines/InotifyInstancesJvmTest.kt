@@ -55,7 +55,10 @@ class InotifyInstancesJvmTest {
         val opened = inotifyWatches() - before
         collectors.forEach { it.cancelAndJoin() }
 
-        assertEquals(listOf(400), opened.values.toList(), "one instance watching each folder and each file")
+        // Each folder above the 200 is watched once for all of them: the test folder and each one up to the root.
+        val above = generateSequence(dir) { it.parent }.count()
+        val each = "one instance watching each folder, each file and each folder above"
+        assertEquals(listOf(400 + above), opened.values.toList(), each)
         assertEquals(before, inotifyWatches().keys, "the instance closes with the last watcher")
     }
 }

@@ -44,7 +44,10 @@ private const val BUFFER_BYTES = 64 * 1024
 private val inotify = SharedInotify(NativeInotifyCalls)
 
 /** A watch on each of [folders] and on each file of its names in it, in the process's one inotify instance. */
-internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch = inotify.subscribe(folders)
+internal actual fun openFolderWaker(
+    folders: Map<Path, Set<String>>,
+    above: Map<Path, Set<String>>?,
+): FolderWatch = inotify.subscribe(folders, above)
 
 @OptIn(ExperimentalForeignApi::class)
 private object NativeInotifyCalls : InotifyCalls {

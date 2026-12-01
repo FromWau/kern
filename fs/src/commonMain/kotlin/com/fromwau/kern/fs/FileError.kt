@@ -295,6 +295,16 @@ public sealed interface FileError : ResultError {
     ) : FileError
 
     /**
+     * The operating system refused to watch the file at [path], for the reason [why], such as its limit on watches
+     * being reached. A watch answers this once and goes on looking the file up on its fallback timer, so changes still
+     * come, only later than the system would have told of them.
+     */
+    public data class WatchRefused(
+        override val path: Path,
+        val why: String,
+    ) : FileError
+
+    /**
      * [entry], the name a [Writer] was given, is no relative path below its root [folder], for the [problem] given.
      * Nothing was looked up or done. [path] is [folder]. Printed, a NUL in [entry] shows as `\0`, and an [entry] over
      * 64 characters is cut there and followed by its length in bytes.

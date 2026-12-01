@@ -40,6 +40,19 @@ internal val FOLDER_WATCH_MASK: Int = maskOf(
 )
 
 /**
+ * What a watch on a folder above a watched one asks for: its entries appearing, going or being swapped, and itself
+ * going or moving, so a folder or link on the way that moves is told, and a write there is not.
+ */
+internal val ABOVE_WATCH_MASK: Int = maskOf(
+    InotifyEvent.CREATE,
+    InotifyEvent.DELETE,
+    InotifyEvent.MOVED_FROM,
+    InotifyEvent.MOVED_TO,
+    InotifyEvent.DELETE_SELF,
+    InotifyEvent.MOVE_SELF,
+)
+
+/**
  * What a watch on a watched file itself asks for, so a write through a hard link in a folder not watched is seen, and
  * so are the entries of a watched path that is a folder; MASK_ADD keeps a folder's mask when the file is that folder.
  */

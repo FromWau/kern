@@ -14,13 +14,16 @@ import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.launch
@@ -30,6 +33,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -74,12 +78,15 @@ class ChangesFallbackTest {
     private class Opener(
         vararg watches: FolderWatch,
         private val onCall: (Int) -> Unit = {},
-    ) : (Map<Path, Set<String>>) -> FolderWatch {
+    ) : (Map<Path, Set<String>>, Map<Path, Set<String>>?) -> FolderWatch {
         private val left = ArrayDeque(watches.toList())
         var calls = 0
         val asked = mutableListOf<Map<Path, Set<String>>>()
 
-        override fun invoke(folders: Map<Path, Set<String>>): FolderWatch {
+        override fun invoke(
+            folders: Map<Path, Set<String>>,
+            above: Map<Path, Set<String>>?,
+        ): FolderWatch {
             calls++
             asked += folders
             onCall(calls)
@@ -98,6 +105,10 @@ class ChangesFallbackTest {
 
     private fun ReceiveChannel<Result<FileInfo, FileError>>.size(): Long? =
         (tryReceive().getOrNull() as? Result.Success)?.value?.size
+
+    /** Takes the one [FileError.WatchRefused] a watch answers when it falls back to lookups, for [path] and [why]. */
+    private fun ReceiveChannel<Result<FileInfo, FileError>>.takeRefusal(path: Path = file, why: String = REFUSED.why) =
+        assertEquals(Err(FileError.WatchRefused(path, why)), tryReceive().getOrNull())
 
     private fun TestScope.wait(time: Duration) {
         advanceTimeBy(time)
@@ -311,6 +322,7 @@ class ChangesFallbackTest {
         val target = linkToDotfiles()
         val opener = Opener(REFUSED)
         val answers = answers(opener)
+        answers.takeRefusal()
         assertEquals(5, answers.size())
 
         target.writeText("a = 10").assertSuccess()
@@ -338,6 +350,7 @@ class ChangesFallbackTest {
         file.writeText("a = 1").assertSuccess()
         val opener = Opener(REFUSED)
         val answers = answers(opener)
+        answers.takeRefusal()
         assertEquals(5, answers.size())
 
         file.writeText("a = 10").assertSuccess()
@@ -355,6 +368,7 @@ class ChangesFallbackTest {
         val config = dir / "config" / "app.toml"
         val opener = Opener(REFUSED, FakeWaker())
         val answers = answers(opener, config)
+        answers.takeRefusal(config)
         assertEquals(Err(FileError.NotFound(config)), answers.tryReceive().getOrNull())
 
         wait(pollEvery * 5)
@@ -601,6 +615,7 @@ class ChangesFallbackTest {
     fun `a lookup on the timer answers only what differs`() = runTest {
         file.writeText("a = 1").assertSuccess()
         val answers = answers(Opener(REFUSED))
+        answers.takeRefusal()
         assertEquals(5, answers.size())
 
         wait(pollEvery * 3)
@@ -677,6 +692,8 @@ class ChangesFallbackTest {
         waker.wakes.send(Wake.Refused)
         runCurrent()
         assertTrue(waker.closed)
+        answers.takeRefusal(why = SYSTEM_ENDED_WATCH)
+        assertEquals(5, answers.size())
 
         file.writeText("a = 10").assertSuccess()
         wait(pollEvery)
@@ -727,6 +744,78 @@ class ChangesFallbackTest {
         launch { ran = true }.join()
 
         assertTrue(ran)
+    }
+
+    @Test
+    fun `a refused watch answers WatchRefused with why once and then the info`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        val answers = answers(Opener(REFUSED))
+
+        answers.takeRefusal()
+        assertEquals(5, answers.size())
+        wait(pollEvery * 5)
+        assertNull(answers.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `a watch the system ends later answers WatchRefused and then the same info again`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        val waker = FakeWaker()
+        val answers = answers(Opener(waker))
+        val first = answers.tryReceive().getOrNull()
+
+        waker.wakes.send(Wake.Refused)
+        runCurrent()
+
+        answers.takeRefusal(why = SYSTEM_ENDED_WATCH)
+        assertEquals(first, answers.tryReceive().getOrNull())
+        wait(pollEvery * 5)
+        assertNull(answers.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `text read on each answer passes a WatchRefused on and the text again after it`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val texts = file
+            .changes(pollEvery, dispatcher, Opener(REFUSED))
+            .readOnEach(file, maxBytes = 1_024, trusted = false, dispatcher)
+            .distinctUntilChanged()
+            .produceIn(backgroundScope)
+        runCurrent()
+
+        assertEquals(Err(FileError.WatchRefused(file, REFUSED.why)), texts.tryReceive().getOrNull())
+        assertEquals(Ok("a = 1"), texts.tryReceive().getOrNull())
+    }
+
+    /** Runs what it is handed on [inner], counting each hand-over. */
+    private class Counting(private val inner: CoroutineDispatcher) : CoroutineDispatcher() {
+        var handed = 0
+
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean = inner.isDispatchNeeded(context)
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            handed++
+            inner.dispatch(context, block)
+        }
+    }
+
+    @Test
+    fun `quiet wakes of an idle watch hand nothing to the collector's thread`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        val waker = FakeWaker()
+        val collector = Counting(StandardTestDispatcher(testScheduler))
+        val watching = Counting(StandardTestDispatcher(testScheduler))
+        val _ = backgroundScope.launch(collector) { file.changes(pollEvery, watching, Opener(waker)).collect {} }
+        runCurrent()
+        val before = collector.handed
+
+        repeat(10) {
+            waker.wakes.send(Wake.Quiet)
+            runCurrent()
+        }
+
+        assertEquals(0, collector.handed - before)
     }
 
     @Test

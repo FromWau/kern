@@ -29,8 +29,11 @@ private val SLICE = 250.milliseconds
  * each of [folders] registered on it. [FolderWatch.Refused] on macOS, whose `WatchService` polls every few seconds, or
  * when a folder cannot be registered.
  */
-internal actual fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch {
-    inotify?.let { return it.subscribe(folders) }
+internal actual fun openFolderWaker(
+    folders: Map<Path, Set<String>>,
+    above: Map<Path, Set<String>>?,
+): FolderWatch {
+    inotify?.let { return it.subscribe(folders, above) }
     if (hostOs == HostOs.MacOs) return FolderWatch.Refused("the macOS WatchService only polls")
     val service = try {
         FileSystems.getDefault().newWatchService()

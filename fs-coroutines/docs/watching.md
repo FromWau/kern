@@ -41,7 +41,7 @@ How it watches:
   folder may have moved away unseen.
 - Stopping the collection releases what it watched with.
 
-Under `Watch.System` it looks every `fallback` instead, without saying so:
+Under `Watch.System` it looks every `fallback` instead, after one `WatchRefused` answer that says why:
 
 - on the JVM on macOS, whose `WatchService` itself polls at a pace you cannot set
 - after the system refused to watch the folder, as when the inotify watch limit is reached
@@ -56,9 +56,12 @@ Symlinks:
   user's instances (often 128 at most) rather than one each. Elsewhere each collector has a system watch of its own.
 - The chain is found again after each answer, so any link in it pointed elsewhere moves the watch. A folder it no
   longer passes through is no longer watched.
-- When the system refuses any of the folders, it looks every `fallback` instead.
+- When the system refuses any of the folders, it answers `WatchRefused` once and looks every `fallback` instead.
 - A link to a folder on the way, such as `app/current -> releases/v1`, is followed too. The watched folders' real paths
-  are checked after each change and each quarter second.
+  are checked after each change.
+- With inotify, on Linux and on the JVM on Linux from Java 22 on, each folder above is watched for the name on the way
+  down, so a link or folder on the way that moves is told as it happens, and an idle watch wakes for nothing else.
+  Elsewhere, and where a folder above cannot be watched, the real paths are also checked each quarter second.
 - So pointing that link at `releases/v2` moves the watch there. You get an answer when the file's `info()` differs.
 
 ## Sharp edges of `changes()`

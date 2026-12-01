@@ -1,0 +1,93 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.result.assertSuccess
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlinx.io.files.Path
+
+/**
+ * A link resolved from the real path of its folder lands where [realPath] says it does, with the info [info] gives
+ * through the link, for every shape of target a link can hold; where it cannot tell, it answers null and [realPath] is
+ * asked instead.
+ */
+class LinkResolvedFromTest {
+    private val dir = newTempDir()
+    private val links = TestLinks()
+    private val themes = dir / "icons" / "hicolor"
+    private val apps = themes / "48x48" / "apps"
+    private val places = themes / "48x48" / "places"
+    private val real = (apps / "app.png").also { createDirectoriesRaw(apps) }.writeRaw("png")
+
+    init {
+        createDirectoriesRaw(places)
+        createDirectoriesRaw(dir / "other")
+        (dir / "other" / "file.txt").writeRaw("x")
+    }
+
+    @AfterTest
+    fun cleanUp() {
+        links.removeAll()
+        dir.deleteTree()
+    }
+
+    /** What [resolvedFrom] answers for [link], given its folder's real path. */
+    private fun resolved(link: Path): Resolved? =
+        resolvedFrom(RealFolder(checkNotNull(link.parent).realPath().assertSuccess()), link)
+
+    private fun assertAsRealPath(link: Path) {
+        val resolved = resolved(link)
+        val about = "for $link -> ${link.readSymlink()}"
+        assertEquals(link.realPath().assertSuccess(), resolved?.path, about)
+        assertEquals(link.info().assertSuccess(), resolved?.info, about)
+    }
+
+    @Test
+    fun `a link to a name beside it resolves as realPath resolves it`() {
+        assertAsRealPath(links.make(apps / "beside.png", Path("app.png")))
+    }
+
+    @Test
+    fun `a link up and down the tree resolves as realPath resolves it`() {
+        assertAsRealPath(links.make(places / "up.png", Path("../apps/app.png")))
+        assertAsRealPath(links.make(places / "dots.png", Path("./.././apps/./app.png")))
+    }
+
+    @Test
+    fun `a link to a link resolves as realPath resolves it`() {
+        val first = links.make(apps / "first.png", Path("app.png"))
+        assertAsRealPath(links.make(places / "second.png", Path("../apps/${first.name}")))
+    }
+
+    @Test
+    fun `a link through a link to a folder resolves as realPath resolves it`() {
+        links.make(themes / "current", Path("48x48"))
+        assertAsRealPath(links.make(places / "through.png", Path("../../current/apps/app.png")))
+        assertAsRealPath(links.make(places / "back.png", Path("../../current/../48x48/apps/app.png")))
+    }
+
+    @Test
+    fun `a link to a folder resolves as realPath resolves it`() {
+        assertAsRealPath(links.make(places / "folder", Path("../apps")))
+    }
+
+    @Test
+    fun `a link to an absolute path resolves as realPath resolves it`() {
+        assertAsRealPath(links.make(places / "absolute.png", real))
+    }
+
+    @Test
+    fun `a link above the root of the file system stays at the root`() {
+        val depth = places.realPath().assertSuccess().segments().size
+        assertAsRealPath(links.make(places / "high", Path(List(depth + 2) { ".." }.joinToString("/"))))
+    }
+
+    @Test
+    fun `a dangling link a loop and a name through a file answer null`() {
+        assertNull(resolved(links.make(places / "dangling.png", Path("missing.png"))))
+        links.make(places / "ping", Path("pong"))
+        assertNull(resolved(links.make(places / "pong", Path("ping"))))
+        assertNull(resolved(links.make(places / "through-file", Path("../../../../other/file.txt/x"))))
+    }
+}

@@ -83,7 +83,7 @@ class DispatcherTest {
         val waker = OnceChanged()
         val openedThere = mutableListOf<Boolean>()
 
-        val answers = file.changes(1.seconds, dispatcher) { _ ->
+        val answers = file.changes(1.seconds, dispatcher) { _, _ ->
             openedThere += dispatcher.isRunning
             waker
         }.take(2).toList()
@@ -208,7 +208,7 @@ class DispatcherTest {
         val cancelled = AtomicBoolean(false)
         val waker = OnceChanged()
         val collector = launch {
-            file.changes(1.seconds, dispatcher) { _ ->
+            file.changes(1.seconds, dispatcher) { _, _ ->
                 opening.complete(Unit)
                 while (!cancelled.load()) {
                     // the collector is cancelled while its watch opens

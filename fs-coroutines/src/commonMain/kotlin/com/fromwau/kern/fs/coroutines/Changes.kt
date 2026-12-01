@@ -13,11 +13,13 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlinx.io.files.Path
@@ -48,8 +50,9 @@ import kotlin.time.Duration
  * and kqueue the file itself is watched too, so a write through a hard link elsewhere is seen. A missing folder, or one
  * deleted or moved away while watched, is waited for through a watch on the nearest folder above it that is there. It
  * looks every [Watch.System.fallback] instead only after the system refused to watch or a root such as a drive was
- * missing, and on the JVM on macOS, whose `WatchService` polls at a pace you cannot set. Where the system watch
- * misses changes, as on a network file system, use [Watch.Poll].
+ * missing, and on the JVM on macOS, whose `WatchService` polls at a pace you cannot set. It then answers
+ * [FileError.WatchRefused] once, saying why, and the same info again after it. Where the system watch misses changes,
+ * as on a network file system, use [Watch.Poll].
  *
  * A symlink is watched in the folder of every link in its chain and in the folder of the file the chain ends at, up
  * to the 40 links Linux follows, each folder once however the chain spells it. On Linux every watch in the process
@@ -58,9 +61,11 @@ import kotlin.time.Duration
  * elsewhere moves the watch, and a folder the chain no longer passes through is no longer watched.
  *
  * A link to a folder on the way, such as `current -> releases/v1`, is followed too. The watched folders are checked
- * again after each change and each quarter second, both where their real paths lead and whether another folder was put
- * at a path, as `mv top top.old; mv new top` does. Either moves the watch, with an answer when that changes what [info]
- * answers. When the system refuses to watch any of these folders, it looks every [Watch.System.fallback] instead.
+ * again after each change, both where their real paths lead and whether another folder was put at a path, as
+ * `mv top top.old; mv new top` does. Either moves the watch, with an answer when that changes what [info] answers. With
+ * inotify each folder above is watched too, for the name on the way down, so such a move is told as it happens;
+ * elsewhere, and where a folder above cannot be watched, they are also checked each quarter second. When the system
+ * refuses to watch any of these folders, it falls back to these lookups too.
  *
  * A file on procfs or sysfs keeps its size and times while its text moves, so neither watch could ever tell it changed:
  * there the only answer is [FileError.Unwatchable], and the flow ends. Read such a file with [textChanges] and
@@ -87,8 +92,7 @@ internal fun Path.everyChange(
 ): Flow<Result<FileInfo, FileError>> {
     val watched = when (watch) {
         is Watch.System -> changes(watch.fallback, dispatcher, ::openFolderWaker)
-        // After a refusal no watch is asked for again, so every answer comes from a lookup.
-        is Watch.Poll -> changes(watch.every, dispatcher, openWaker = { FolderWatch.Refused("polling was asked for") })
+        is Watch.Poll -> changes(watch.every, dispatcher, openWaker = { _, _ -> FolderWatch.NotAsked })
     }
     return flow {
         // A path no call can take never changes into one that can, so its error is the one answer.
@@ -101,12 +105,18 @@ internal fun Path.everyChange(
     }
 }
 
-/** [changes] watching through what [openWaker] opens for the folders to watch, each with the file names in it. */
+/** Why a watch the system ended after it began is [FileError.WatchRefused]; the system gives no reason then. */
+internal const val SYSTEM_ENDED_WATCH = "the system ended the watch"
+
+/**
+ * [changes] watching through what [openWaker] opens for the folders to watch, each with the file names in it, and
+ * answering [FileError.WatchRefused] once when the system refuses and it falls back to lookups.
+ */
 @OptIn(InternalKernApi::class)
 internal fun Path.changes(
     pollEvery: Duration,
     dispatcher: CoroutineDispatcher,
-    openWaker: (folders: Map<Path, Set<String>>) -> FolderWatch,
+    openWaker: (folders: Map<Path, Set<String>>, above: Map<Path, Set<String>>?) -> FolderWatch,
 ): Flow<Result<FileInfo, FileError>> {
     require(pollEvery.isPositive()) { "pollEvery must be positive, was $pollEvery" }
     return flow {
@@ -128,33 +138,41 @@ internal fun Path.changes(
             }
         }
 
+        // Taken as the last answer, so the next look answers the info again after it.
+        suspend fun fallBack(why: String) {
+            val refusal = Err(FileError.WatchRefused(this@changes, why))
+            last = refusal
+            emit(refusal)
+        }
+
         var refused = false
         while (true) {
             val (chain, folders, identities) = withContext(dispatcher) {
                 val chain = linkChain()
-                val folders = watchedFolders(chain)
                 // Read before the watch is set, so a folder put at its path while it is set up is told apart.
-                Triple(chain, folders, folders.keys.map { it.folderIdentity() })
+                Triple(chain, watchedFolders(chain), folderIdentities(chain))
             }
+            val above = foldersAbove(chain)
 
             // A link on the way to a watched folder, such as `current -> releases/v1`, tells its folder nothing when
             // pointed elsewhere, nor does a folder further up moved away, so both are checked after every wake.
             suspend fun unmoved() = withContext(dispatcher) {
-                linkChain() == chain &&
-                    watchedFolders(chain) == folders &&
-                    folders.keys.map { it.folderIdentity() } == identities
+                linkChain() == chain && folderIdentities(chain) == identities
             }
 
             val watch = when {
                 refused -> FolderWatch.Refused("an earlier watch was refused")
-                else -> runToEnd(dispatcher) { openWaker(folders) }
+                else -> runToEnd(dispatcher) { openWaker(folders, above) }
             }
             if (watch == FolderWatch.Missing) {
                 look(folders.keys)
-                refused = awaitMissingFolder(folders.keys, dispatcher, openWaker) { unmoved() }
+                val why = awaitMissingFolder(folders.keys, dispatcher, openWaker) { unmoved() }
+                if (why != null) fallBack(why)
+                refused = why != null
                 continue
             }
             if (watch !is FolderWaker) {
+                if (!refused && watch is FolderWatch.Refused) fallBack(watch.why)
                 look(folders.keys)
                 refused = true
                 delay(pollEvery)
@@ -177,24 +195,28 @@ internal fun Path.changes(
             }
             // A watch that fails because its folder went away, as on Windows, is no refusal.
             refused = lost == Wake.Refused && unmoved()
+            if (refused) fallBack(SYSTEM_ENDED_WATCH)
         }
     }
+        // On the dispatcher throughout, so a quiet wake costs no thread hop; Unconfined already runs in place, and its
+        // yield would no longer let the collector's thread do other work.
+        .let { if (dispatcher == Dispatchers.Unconfined) it else it.flowOn(dispatcher) }
 }
 
 /**
  * Waits until the first of [folders] that is missing may be there, or until the path is not [unmoved], watching the
- * nearest folder above it that is there for the name on the way down; true when the system refused that watch.
+ * nearest folder above it that is there for the name on the way down; why the system would not watch it, or null.
  */
 private suspend fun awaitMissingFolder(
     folders: Set<Path>,
     dispatcher: CoroutineDispatcher,
-    openWaker: (folders: Map<Path, Set<String>>) -> FolderWatch,
+    openWaker: (folders: Map<Path, Set<String>>, above: Map<Path, Set<String>>?) -> FolderWatch,
     unmoved: suspend () -> Boolean,
-): Boolean {
-    val spot = withContext(dispatcher) { missingSpot(folders) } ?: return false
-    val watched = spot.watched ?: return true
-    val watch = runToEnd(dispatcher) { openWaker(mapOf(watched to setOf(spot.below.name))) }
-    if (watch !is FolderWaker) return watch is FolderWatch.Refused
+): String? {
+    val spot = withContext(dispatcher) { missingSpot(folders) } ?: return null
+    val watched = spot.watched ?: return "no folder above ${spot.below} is there to watch"
+    val watch = runToEnd(dispatcher) { openWaker(mapOf(watched to setOf(spot.below.name)), null) }
+    if (watch !is FolderWaker) return (watch as? FolderWatch.Refused)?.why
     return watch.useOn(dispatcher) { waker ->
         // A folder made while the watch was set up, a link on the way pointed elsewhere, or the folder above swapped
         // tells this watch nothing, so each is looked for after every wake. A look names nothing on the way down.
@@ -202,7 +224,7 @@ private suspend fun awaitMissingFolder(
         while (wake in AWAIT_GOES_ON && withContext(dispatcher) { spot.isStillMissing() } && unmoved()) {
             wake = waker.nextThenYield(dispatcher)
         }
-        wake == Wake.Refused
+        SYSTEM_ENDED_WATCH.takeIf { wake == Wake.Refused }
     }
 }
 
@@ -252,6 +274,30 @@ private fun Path.isFolder(): Boolean = info().getOrNull()?.type == FileType.Dire
 
 /** The folder this path is in, the working folder for a relative name, or null above a root, such as a drive's. */
 private fun Path.above(): Path? = parent ?: Path(".").takeIf { !isAbsolute && it != this }
+
+/**
+ * The identity of the folder each path in [chain] is in, looked up through any link on the way, so a link above
+ * pointed elsewhere or a folder put at its path answers another identity.
+ */
+private fun Path.folderIdentities(chain: List<Path>?): List<Any?> =
+    (chain ?: listOf(this)).map { stop -> (stop.above() ?: stop).folderIdentity() }
+
+/**
+ * Each folder above the folder of every path in [chain], as that path spells it, up to the root, with the name below
+ * it on the way down, so a folder or link on the way that moves is told by the folder it moves in.
+ */
+internal fun Path.foldersAbove(chain: List<Path>?): Map<Path, Set<String>> {
+    val namesByFolder = LinkedHashMap<Path, MutableSet<String>>()
+    for (stop in chain ?: listOf(this)) {
+        var below = stop.above() ?: continue
+        while (true) {
+            val folder = below.above() ?: break
+            namesByFolder.getOrPut(folder) { linkedSetOf() } += below.name
+            below = folder
+        }
+    }
+    return namesByFolder
+}
 
 /**
  * The folders to watch for this path, each with the names in it to watch for: every folder its [chain] of links passes
@@ -313,6 +359,9 @@ internal sealed interface FolderWatch {
 
     /** The system will not watch the folder, [why] naming the call that refused and how. */
     data class Refused(val why: String) : FolderWatch
+
+    /** No system watch was asked for, as under [Watch.Poll], so the file is looked up on the timer from the start. */
+    data object NotAsked : FolderWatch
 }
 
 /** The system's watch on some folders, for some file names in each. */
@@ -326,6 +375,10 @@ internal interface FolderWaker : FolderWatch, AutoCloseable {
 
 /**
  * One watch on all of [folders], each for the file names it maps to, or why the system has none: the first folder
- * missing or refused answers for all of them.
+ * missing or refused answers for all of them. With [above], each folder above them for the next name down too, so a
+ * move on the way is told where the system can, and the watch then waits for news alone.
  */
-internal expect fun openFolderWaker(folders: Map<Path, Set<String>>): FolderWatch
+internal expect fun openFolderWaker(
+    folders: Map<Path, Set<String>>,
+    above: Map<Path, Set<String>>? = null,
+): FolderWatch
