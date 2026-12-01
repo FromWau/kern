@@ -4,6 +4,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.result.fold
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
@@ -186,8 +187,10 @@ internal fun Path.refusalOf(
     val info = try {
         opened.info()
     } catch (e: Exception) {
-        return inaccessible(this, e)
+        return if (e.causeAt(this) == IoCause.NotFound) FileError.NotFound(this) else inaccessible(this, e)
     }
+    // A deleted file the open still holds has no links, and for a moment its name still leads to it.
+    if (info.links == 0 && info().fold({ it.links == 0 }, { it is FileError.NotFound })) return FileError.NotFound(this)
     val judged = when {
         private -> info.unprivateAt(file, asked = this)
         trusted -> info.untrustedAt(file, asked = this)

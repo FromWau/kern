@@ -368,6 +368,24 @@ class FileReadsTest {
     }
 
     @Test
+    fun `a file deleted once it is open is NotFound to a read that judges it`() {
+        val file = (dir / "a.txt").writeRaw("abc")
+        var asked = false
+
+        val read = file.readWhole(
+            maxBytes = null,
+            accept = {
+                asked = true
+                true
+            },
+            onOpened = { SystemFileSystem.delete(file) },
+        )
+
+        assertEquals(Err(FileError.NotFound(file)), read)
+        assertFalse(asked)
+    }
+
+    @Test
     fun `copyTo from a file this user may not read is Inaccessible for Denied and creates nothing`() {
         val file = (dir / "a.toml").writeRaw("old")
         val copy = dir / "copy.toml"

@@ -18,6 +18,7 @@ import java.nio.file.AccessMode
 import java.nio.file.Files
 import java.nio.file.AccessDeniedException
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileAttribute
@@ -77,7 +78,11 @@ private class PathSource(
     RawSource by source {
     override fun info(): FileInfo {
         val info = fileInfoAt(path)
-        if (keyAt(path) != keyBeforeOpen) throw IOException("$path no longer names the file that was opened")
+        when (keyAt(path)) {
+            keyBeforeOpen -> {}
+            NoFile -> throw NoSuchFileException(path.toString())
+            else -> throw IOException("$path no longer names the file that was opened")
+        }
         return info
     }
 }

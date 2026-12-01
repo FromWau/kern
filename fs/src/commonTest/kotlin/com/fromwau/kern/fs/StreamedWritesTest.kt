@@ -12,6 +12,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
@@ -226,7 +227,7 @@ class StreamedWritesTest {
             },
         )
 
-        plan.beginByRename(existed = true).assertSuccess().abandon()
+        assertNull(plan.beginByRename(existed = true).assertSuccess().abandon())
 
         assertTrue(closed)
         assertEquals("old", file.readRaw())
