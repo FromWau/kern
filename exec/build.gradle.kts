@@ -18,7 +18,7 @@ kotlin {
     // Starting a child is C, from src/nativeInterop/cinterop/spawn.def: only async-signal-safe calls may run between
     // fork and exec, and Kotlin is not one.
     targets.withType<KotlinNativeTarget>().configureEach {
-        compilations.getByName("main").cinterops.create("spawn")
+        compilations.getByName("main").cinterops.create("spawn") { includeDirs("src/nativeInterop/cinterop") }
         // ForkSignalTest's signal handler, which has to be C as well.
         compilations.getByName("test").cinterops.create("forkProbe")
     }
@@ -41,9 +41,56 @@ kotlin {
             implementation(project(":env"))
         }
 
+        jvmMain.dependencies {
+            // The per-user cache folder kern's spawn helper is written to.
+            implementation(project(":dirs"))
+        }
+
         commonTest.dependencies {
             implementation(project(":test-support"))
             implementation(project(":result-test"))
         }
     }
 }
+
+// The JVM starts every child through this helper, which opens the child's pidfd from inside it: C over the child code
+// spawn.def shares, built with Kotlin/Native's own clang against the linuxX64 sysroot, so its glibc floor is the same.
+val buildSpawnHelper by tasks.registering(Exec::class) {
+    val sources = layout.projectDirectory.dir("src/nativeInterop")
+    val output = layout.buildDirectory.file("spawnHelper/spawn-helper")
+    inputs.dir(sources)
+    outputs.file(output)
+    dependsOn("cinteropSpawnLinuxX64")
+    val konanData = providers.environmentVariable("KONAN_DATA_DIR")
+        .orElse(providers.systemProperty("user.home").map { "$it/.konan" })
+    doFirst {
+        val dependencies = File(konanData.get(), "dependencies")
+        val llvm = dependencies.listFiles().orEmpty()
+            .single { it.name.startsWith("llvm-") && "x86_64-linux" in it.name }
+        val gcc = dependencies.listFiles().orEmpty().single { it.name.startsWith("x86_64-unknown-linux-gnu-gcc-") }
+        output.get().asFile.parentFile.mkdirs()
+        commandLine(
+            llvm.resolve("bin/clang").path,
+            "-target", "x86_64-unknown-linux-gnu",
+            "--sysroot=${gcc.resolve("x86_64-unknown-linux-gnu/sysroot").path}",
+            "--gcc-toolchain=${gcc.path}",
+            "-fuse-ld=lld",
+            "-O2",
+            "-Wall",
+            "-Wno-unused-function",
+            "-I", sources.dir("cinterop").asFile.path,
+            sources.file("helper/spawn_helper.c").asFile.path,
+            "-o", output.get().asFile.path,
+        )
+    }
+}
+
+val packSpawnHelper by tasks.registering(Sync::class) {
+    from(buildSpawnHelper) {
+        into("kern/exec/linux-x86_64")
+        rename { "spawn-helper" }
+    }
+    into(layout.buildDirectory.dir("generated/spawnHelper"))
+}
+
+kotlin.sourceSets.named("jvmMain") { resources.srcDir(packSpawnHelper) }

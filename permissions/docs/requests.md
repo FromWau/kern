@@ -56,6 +56,7 @@ Part of [`permissions`](../README.md).
 Verified on a phone (API level 37, GrapheneOS): the dialogs, `Denied` and then `OnlyInSettings` after two denials,
 `Partly` after "select photos", and asking again with `Partly` held, whose "Don't select more" answers
 `Ok(Granted.Partly)`; a rotation with a dialog open, a request made in the background or in `onCreate`, the settings
-page and `grants` on return, and five concurrent requests sharing one dialog. Not yet run on a device: a dialog open
-while Android ends your app's process, and multi-window. kern's tests run the rules behind all of these on the host
-JVM.
+page and `grants` on return, and five concurrent requests sharing one dialog. Also verified there: a permission the
+manifest does not declare (`Denied`, then `OnlyInSettings`, with no dialog); a dialog open while split screen recreates
+the asking Activity, whose successor gets the answer; and a dialog open while the app's process is killed, after which
+the next denial is `OnlyInSettings`. kern's tests run the rules behind all of these on the host JVM.

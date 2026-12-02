@@ -6,7 +6,6 @@ import com.fromwau.kern.exec.spawn.KERN_EXEC_STEP_CHDIR
 import com.fromwau.kern.exec.spawn.KERN_EXEC_STEP_EXEC
 import com.fromwau.kern.exec.spawn.kern_exec_eventfd
 import com.fromwau.kern.exec.spawn.kern_exec_pending
-import com.fromwau.kern.exec.spawn.kern_exec_pidfd_open
 import com.fromwau.kern.exec.spawn.kern_exec_pipe
 import com.fromwau.kern.exec.spawn.kern_exec_spawn
 import com.fromwau.kern.exec.spawn.kern_exec_start_thread
@@ -221,9 +220,9 @@ private fun spawnAndRead(
             events.startFailed(spawned)
         }
         is Ok -> {
-            val pid = spawned.value
+            val (pid, pidfd) = spawned.value
             events.started(pid)
-            Reader(pid, kern_exec_pidfd_open(pid), fds.stdoutRead, fds.stderrRead, fds.wake, events).run()
+            Reader(pid, pidfd, fds.stdoutRead, fds.stderrRead, fds.wake, events).run()
         }
     }
 }
@@ -234,8 +233,9 @@ private fun spawn(
     program: String,
     environment: List<ByteArray>,
     fds: StartFds,
-): Result<Int, ExecError.StartError> = memScoped {
+): Result<Spawned, ExecError.StartError> = memScoped {
     val error = alloc<IntVar>()
+    val pidfd = alloc<IntVar>()
     val result = kern_exec_spawn(
         program,
         cStrings(command.argv.map { it.encodeUtf8() }),
@@ -246,8 +246,9 @@ private fun spawn(
         fds.stderrChild,
         if (command.newSession) 1 else 0,
         error.ptr,
+        pidfd.ptr,
     )
-    if (result > 0) return Ok(result)
+    if (result > 0) return Ok(Spawned(result, pidfd.value))
     val step = when (-result) {
         KERN_EXEC_STEP_CHDIR -> StartStep.WorkingDirectory
         KERN_EXEC_STEP_EXEC -> StartStep.Program
@@ -255,6 +256,12 @@ private fun spawn(
     }
     Err(command.startFailure(step, error.value, name, program, ::reason))
 }
+
+/** A started child's [pid], and the [pidfd] it opened on itself before running its program, or -1 where none. */
+private data class Spawned(
+    val pid: Int,
+    val pidfd: Int,
+)
 
 /** A null-terminated C array of [strings], each NUL-terminated, freed with this scope. */
 private fun MemScope.cStrings(strings: List<ByteArray>): CPointer<CPointerVar<ByteVar>> {

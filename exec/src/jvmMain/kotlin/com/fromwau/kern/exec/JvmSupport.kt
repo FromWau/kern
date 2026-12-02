@@ -16,10 +16,13 @@ internal val unableToStart: String? by lazy {
 internal fun unsupportedSystem(osName: String?, osArch: String?): String? =
     when (linuxFfmProblem(HostOs.of(osName), osArch)) {
         LinuxFfmProblem.NotLinux -> "starting a child on the JVM needs Linux, and this JVM runs on $osName"
-        LinuxFfmProblem.UnsupportedCpu ->
-            "starting a child on the JVM needs an x86_64 or aarch64 CPU, and this JVM runs on $osArch"
-        null -> null
+        LinuxFfmProblem.UnsupportedCpu -> cpuRefusal(osArch)
+        // kern's spawn helper is built for x86_64 alone.
+        null -> if (osArch == "amd64" || osArch == "x86_64") null else cpuRefusal(osArch)
     }
+
+private fun cpuRefusal(osArch: String?): String =
+    "starting a child on the JVM needs an x86_64 CPU, and this JVM runs on $osArch"
 
 /** [NATIVE_ACCESS_DENIED] when [load], which loads the libc calls, is refused native access, else null. */
 internal fun nativeAccessRefusal(load: () -> Unit = ::loadLibc): String? = try {

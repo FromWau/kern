@@ -5,7 +5,8 @@ Run a program from Kotlin, a native Linux binary as much as a JVM app: `git log`
 you how it ended, and stops it or lets go of it when you decide to. Nothing is stopped behind your back: not when you
 drop the child, not when this process exits.
 
-**Targets:** JVM (Java 22 and later, on x86_64 and aarch64 Linux), linuxX64.
+**Targets:** JVM (Java 22 and later, on x86_64 Linux), linuxX64. Not Android, whose runtime has no foreign
+function API to start a child through.
 
 ## Quick start
 
@@ -229,16 +230,20 @@ fun openInBrowser(url: String) {
 
 ## Platforms
 
-The JVM starts children as Linux native does, through `posix_spawn` called by the JDK's foreign function API, which
-is why `exec` needs Java 22 or later where every other kern module needs 17.
+The JVM starts children through kern's spawn helper, a small program it writes once to your cache folder and starts
+with `posix_spawn` through the JDK's foreign function API, which is why `exec` needs Java 22 or later where every other
+kern module needs 17. The helper then becomes your program, keeping its pid, and starts it exactly as Linux native does.
 
 - **Grant native access.** Run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access:
   ALL-UNNAMED` in an executable jar's manifest. Without it the JDK prints a warning the first time a child starts,
   and a JDK that denies native access (`--illegal-native-access=deny`) starts nothing: every `start` is `Unsupported`
   saying so.
-- **Only on x86_64 and aarch64 Linux.** A JVM on another system or CPU starts nothing: every `start` is `Unsupported`
-  naming what it runs on. The constants and struct layouts the JVM side uses are those of glibc there; it is tested
-  on x86_64 glibc.
+- **Only on x86_64 Linux.** A JVM on another system or CPU starts nothing: every `start` is `Unsupported` naming what it
+  runs on. The constants and struct layouts the JVM side uses are those of x86_64 glibc.
+- **A cache folder the helper can run from.** It is written to `kern/exec` in your cache folder (`~/.cache`, or
+  `$XDG_CACHE_HOME`), readable and runnable by you alone, and used only while it holds the helper's own bytes. Where
+  it cannot be written, another file holds its name, or the folder is on a `noexec` mount, every `start` is
+  `Unsupported` saying why.
 
 ## Errors
 
@@ -255,7 +260,7 @@ cases alone. `stop` returns `Result<Unit, ExecError>`, and a `Failed` event carr
 | `InterpreterMissing(program)` | the program exists and may be run, but the interpreter its `#!` line names, or the dynamic loader it needs, is missing |
 | `WorkingDirectoryMissing(path)` | the working folder does not exist or is not a folder |
 | `OutputFileFailed(path, stream, reason)` | the file `Output.File` names for `stream` could not be opened |
-| `Unsupported(reason)` | this JVM cannot start children (see [Platforms](#platforms)), or the C library is too old for what the command asks |
+| `Unsupported(reason)` | this JVM cannot start children, or kern's spawn helper cannot be used there (see [Platforms](#platforms)) |
 | `StartFailed(argv, reason)` | the system refused, such as at a process or memory limit; `reason` is its message |
 
 | `ExecError` | from | when |
@@ -281,12 +286,9 @@ cases alone. `stop` returns `Result<Unit, ExecError>`, and a `Failed` event carr
   you write to its input after it started.
 - **Linux before 5.3 reports `Exited` late.** There the exit is waited for only once the output has closed, so a
   background job that keeps it open holds `Exited` back until it closes.
-- **On the JVM with glibc before 2.34, the child inherits stray descriptors.** Everywhere else the child gets only its
-  stdin, stdout and stderr. There, a file or socket this process opened without close-on-exec stays open in the child,
-  so closing it here does not end it until the child exits too.
 - **A signal sent to this process's group while a child starts.** Natively, one this process handles or ignores is
-  dropped in the child. On the JVM, glibc's `posix_spawn` sets a handled one, and SIGPIPE, SIGXFSZ and SIGCHLD, to
-  their default first, so such a signal in that moment, a Ctrl-C for one, can end the child before its program runs.
+  dropped in the child. On the JVM the helper starts with a handled one at its default until it has its own process
+  group, so such a signal in that moment, a Ctrl-C for one, can end the start before its program runs.
 - **A program that ignores SIGCHLD gets `WaitFailed` instead of exit codes.** The system then reaps each child
   itself, so there is no exit code left to read. `stop` still signals the child's group and reaches a job the child
   left running in it; once that group is empty, its id may be another process's. The children still start with

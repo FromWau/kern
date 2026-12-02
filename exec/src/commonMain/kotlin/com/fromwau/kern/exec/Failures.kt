@@ -13,6 +13,7 @@ internal enum class Errno(val number: Int) {
     ENOENT(2),
     ESRCH(3),
     EINTR(4),
+    ECHILD(10),
     EAGAIN(11),
     EACCES(13),
     ENOTDIR(20),

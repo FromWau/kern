@@ -1,5 +1,6 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.dirs.BaseDirsFactory
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -7,7 +8,6 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.Utf8Stream
 import com.fromwau.kern.text.encodeUtf8
-import java.io.File
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -42,26 +42,43 @@ private const val F_SETFL = 4
 private const val EFD_NONBLOCK = 0x800
 private const val EFD_CLOEXEC = 0x80000
 private const val FIONREAD = 0x541BL
-private const val POSIX_SPAWN_SETPGROUP = 0x02
-private const val POSIX_SPAWN_SETSIGDEF = 0x04
-private const val POSIX_SPAWN_SETSIGMASK = 0x08
-private const val POSIX_SPAWN_SETSID = 0x80
-private const val SIGPIPE = 13
-private const val SIGCHLD = 17
-private const val SIGXFSZ = 25
+
 private const val P_PID = 1
 private const val P_PIDFD = 3
 private const val WEXITED = 4
 private const val WNOWAIT = 0x01000000
 private const val CLD_EXITED = 1
-private const val SYS_PIDFD_OPEN = 434L
 private const val POLLIN: Short = 1
 
 // glibc's sizes are 80 for the file actions, 336 for the attributes, 128 for a sigset_t and a siginfo_t; the room
 // beyond costs nothing.
 private const val FILE_ACTIONS_BYTES = 256L
-private const val SPAWN_ATTRIBUTES_BYTES = 1024L
-private const val SIGSET_BYTES = 128L
+private const val AF_UNIX = 1
+private const val SOCK_SEQPACKET = 5
+private const val SOCK_CLOEXEC = 0x80000
+private const val MSG_CMSG_CLOEXEC = 0x40000000
+private const val SOL_SOCKET = 1
+private const val SCM_RIGHTS = 1
+
+// x86_64's struct msghdr, iovec and the cmsghdr holding one descriptor.
+private const val MSGHDR_BYTES = 56L
+private const val MSGHDR_IOV = 16L
+private const val MSGHDR_IOVLEN = 24L
+private const val MSGHDR_CONTROL = 32L
+private const val MSGHDR_CONTROLLEN = 40L
+private const val IOVEC_BYTES = 16L
+private const val CMSG_SPACE_INT = 24L
+private const val CMSG_LEN_INT = 20L
+private const val CMSG_LEVEL = 8L
+private const val CMSG_TYPE = 12L
+private const val CMSG_DATA = 16L
+
+// Where the helper finds its socket, how big a message of the start may be, and how it reports a failed step.
+private const val HELPER_SOCKET = 3
+private const val HELPER_MESSAGE_BYTES = 65_536
+private const val HELPER_REPORT_BYTES = 8L
+private const val HELPER_STEP_DIRECTORY = 2
+private const val HELPER_STEP_PROGRAM = 3
 private const val SIGINFO_BYTES = 128L
 private const val SIGINFO_CODE = 8L
 private const val SIGINFO_STATUS = 24L
@@ -113,22 +130,21 @@ private object Libc {
         errnoState,
         variadicFrom(2),
     )
-    val syscall = handle(
-        "syscall",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG),
-        errnoState,
-        variadicFrom(1),
-    )
     val waitid = handle("waitid", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT), errnoState)
     val kill = handle("kill", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
+    val socketpair = handle(
+        "socketpair",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS),
+        errnoState,
+    )
+    val recvmsg = handle("recvmsg", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_INT), errnoState)
     val strerror = handle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
-    val sigemptyset = handle("sigemptyset", FunctionDescriptor.of(JAVA_INT, ADDRESS))
-    val sigaddset = handle("sigaddset", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT))
 
     val posixSpawn = handle(
         "posix_spawn",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS),
     )
+
     val fileActionsInit = handle("posix_spawn_file_actions_init", FunctionDescriptor.of(JAVA_INT, ADDRESS))
     val fileActionsDestroy = handle("posix_spawn_file_actions_destroy", FunctionDescriptor.of(JAVA_INT, ADDRESS))
     val addDup2 = handle(
@@ -137,19 +153,11 @@ private object Libc {
     )
 
     // glibc 2.29 and 2.34 on: without the first a working folder cannot be set, without the second an inherited
-    // descriptor that is not close-on-exec stays open in the child.
-    val addChdir = optional("posix_spawn_file_actions_addchdir_np", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS))
     val addCloseFrom = optional(
         "posix_spawn_file_actions_addclosefrom_np",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT),
     )
 
-    val attributesInit = handle("posix_spawnattr_init", FunctionDescriptor.of(JAVA_INT, ADDRESS))
-    val attributesDestroy = handle("posix_spawnattr_destroy", FunctionDescriptor.of(JAVA_INT, ADDRESS))
-    val setFlags = handle("posix_spawnattr_setflags", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_SHORT))
-    val setPgroup = handle("posix_spawnattr_setpgroup", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT))
-    val setSigDefault = handle("posix_spawnattr_setsigdefault", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS))
-    val setSigMask = handle("posix_spawnattr_setsigmask", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS))
 }
 
 /** Loads every libc call, which throws when the JDK refuses this library native access. */
@@ -391,11 +399,13 @@ private fun spawnAndRead(
                 events.startFailed(spawned)
             }
             is Ok -> {
-                pid = spawned.value
+                pid = spawned.value.pid
                 events.started(pid)
                 events.reached(FfmStep.Started)
                 Arena.ofConfined().use { arena ->
-                    Reader(arena, pid, fds.stdoutRead, fds.stderrRead, fds.wake, events).also { reader = it }.run()
+                    Reader(arena, pid, spawned.value.pidfd, fds.stdoutRead, fds.stderrRead, fds.wake, events)
+                        .also { reader = it }
+                        .run()
                 }
             }
         }
@@ -450,101 +460,222 @@ private fun reapWhenEnded(pid: Int, events: FfmEvents, probed: Boolean = true) =
     }
 }
 
-/** Starts [program] in a process group of its own with the child ends of [fds] as its stdin, stdout and stderr. */
+/**
+ * Starts [program] through kern's spawn helper with the child ends of [fds] as its stdin, stdout and stderr. The helper
+ * opens its own pidfd and sends it back, then becomes [program] in a process group of its own, keeping its pid, so the
+ * pidfd can never name another process.
+ */
 private fun spawn(
     command: Command,
     program: String,
     environment: List<ByteArray>,
     fds: StartFds,
-): Result<Int, ExecError.StartError> =
-    Arena.ofConfined().use { arena ->
-        val workingDirectory = command.workingDirectory
-        val addChdir = Libc.addChdir
-        if (workingDirectory != null && addChdir == null) {
-            return Err(
-                ExecError.Unsupported(
-                    "this system's C library cannot start a child in another folder; glibc 2.29 and later can",
-                ),
-            )
+): Result<Spawned, ExecError.StartError> {
+    val helper = when (val located = spawnHelper) {
+        is Ok -> located.value
+        is Err -> return located
+    }
+    return Arena.ofConfined().use { arena ->
+        val state = arena.allocate(Libc.stateLayout)
+        val pair = arena.allocate(JAVA_INT, 2)
+        if (Libc.socketpair.invokeWithArguments(state, AF_UNIX, SOCK_SEQPACKET or SOCK_CLOEXEC, 0, pair) as Int != 0) {
+            return@use Err(ExecError.StartFailed(command.argv, reason(Libc.errno(state))))
         }
-        val actions = arena.allocate(FILE_ACTIONS_BYTES, 16)
-        val attributes = arena.allocate(SPAWN_ATTRIBUTES_BYTES, 16)
-        var failure = Libc.fileActionsInit.invokeWithArguments(actions) as Int
-        if (failure != 0) return Err(ExecError.StartFailed(command.argv, reason(failure)))
+        val parentEnd = pair.getAtIndex(JAVA_INT, 0)
+        val childEnd = pair.getAtIndex(JAVA_INT, 1)
+        val started = startHelper(arena, helper, fds, childEnd)
+        closeFd(childEnd)
         try {
-            failure = Libc.attributesInit.invokeWithArguments(attributes) as Int
-            if (failure != 0) return Err(ExecError.StartFailed(command.argv, reason(failure)))
-            try {
-                val directory = workingDirectory?.toString()
-                failure = configure(arena, actions, attributes, fds, directory, addChdir, command.newSession)
-                if (failure != 0) return Err(ExecError.StartFailed(command.argv, reason(failure)))
-                val pid = arena.allocate(JAVA_INT)
-                failure = Libc.posixSpawn.invokeWithArguments(
-                    pid,
-                    cString(arena, program),
-                    actions,
-                    attributes,
-                    cStrings(arena, command.argv.map { it.encodeUtf8() }),
-                    cStrings(arena, environment),
-                ) as Int
-                if (failure == 0) return Ok(pid.get(JAVA_INT, 0))
-            } finally {
-                val _ = Libc.attributesDestroy.invokeWithArguments(attributes)
+            when (started) {
+                is Err -> started
+                is Ok -> handOver(arena, command, program, environment, started.value, parentEnd)
             }
         } finally {
-            val _ = Libc.fileActionsDestroy.invokeWithArguments(actions)
+            closeFd(parentEnd)
         }
-        val name = command.argv.firstOrNull().orEmpty()
-        Err(command.startFailure(failedStep(workingDirectory?.toString(), failure), failure, name, program, ::reason))
     }
+}
+
+/** Starts [helper] with [fds] as its stdin, stdout and stderr and [socket] at [HELPER_SOCKET]: its pid, or why not. */
+private fun startHelper(
+    arena: Arena,
+    helper: java.nio.file.Path,
+    fds: StartFds,
+    socket: Int,
+): Result<Int, ExecError.StartError> {
+    val actions = arena.allocate(FILE_ACTIONS_BYTES, 16)
+    var failure = Libc.fileActionsInit.invokeWithArguments(actions) as Int
+    if (failure != 0) return Err(ExecError.Unsupported("kern's spawn helper could not be started: ${reason(failure)}"))
+    try {
+        val moves = listOf(fds.stdinChild to 0, fds.stdoutChild to 1, fds.stderrChild to 2, socket to HELPER_SOCKET)
+        for ((from, to) in moves) {
+            failure = Libc.addDup2.invokeWithArguments(actions, from, to) as Int
+            if (failure != 0) return Err(ExecError.StartFailed(listOf(helper.toString()), reason(failure)))
+        }
+        Libc.addCloseFrom?.let { addCloseFrom ->
+            failure = addCloseFrom.invokeWithArguments(actions, HELPER_SOCKET + 1) as Int
+            if (failure != 0) return Err(ExecError.StartFailed(listOf(helper.toString()), reason(failure)))
+        }
+        val pid = arena.allocate(JAVA_INT)
+        val path = helper.toString()
+        failure = Libc.posixSpawn.invokeWithArguments(
+            pid,
+            cString(arena, path),
+            actions,
+            MemorySegment.NULL,
+            cStrings(arena, listOf(path, "$SPAWN_HELPER_PROTOCOL", "$HELPER_SOCKET").map { it.encodeUtf8() }),
+            cStrings(arena, emptyList()),
+        ) as Int
+        if (failure != 0) {
+            return Err(ExecError.Unsupported("kern's spawn helper at $path cannot run: ${reason(failure)}"))
+        }
+        return Ok(pid.get(JAVA_INT, 0))
+    } finally {
+        val _ = Libc.fileActionsDestroy.invokeWithArguments(actions)
+    }
+}
 
 /**
- * Sets the child's three standard descriptors, closes every other one this process did not mark close-on-exec, moves it
- * to [workingDirectory], puts it in a process group of its own, or a session of its own with [newSession], gives it an
- * empty signal mask and the default action for SIGPIPE, SIGXFSZ and SIGCHLD. Returns 0 or the error of the step that
- * failed.
+ * Sends the start to the helper [pid] on [socket], then takes its pidfd and waits for it to become [program]: the
+ * child with its pidfd, or why it did not start, the helper reaped.
  */
-private fun configure(
+private fun handOver(
     arena: Arena,
-    actions: MemorySegment,
-    attributes: MemorySegment,
-    fds: StartFds,
-    workingDirectory: String?,
-    addChdir: MethodHandle?,
-    newSession: Boolean,
+    command: Command,
+    program: String,
+    environment: List<ByteArray>,
+    pid: Int,
+    socket: Int,
+): Result<Spawned, ExecError.StartError> {
+    val state = arena.allocate(Libc.stateLayout)
+    val sent = send(arena, state, socket, startRequest(command, program, environment))
+    val greeting = if (sent) receive(arena, state, socket) else null
+    if (greeting == null) {
+        val code = reapHelper(arena, pid)
+        return Err(ExecError.Unsupported("kern's spawn helper refused the start and exited with $code"))
+    }
+    val report = receive(arena, state, socket)
+    if (report == null) return Ok(Spawned(pid, greeting.fd))
+    if (greeting.fd >= 0) closeFd(greeting.fd)
+    val _ = reapHelper(arena, pid)
+    val step = when (report.int(0)) {
+        HELPER_STEP_DIRECTORY -> StartStep.WorkingDirectory
+        HELPER_STEP_PROGRAM -> StartStep.Program
+        else -> null
+    }
+    val name = command.argv.firstOrNull().orEmpty()
+    return Err(command.startFailure(step, report.int(4), name, program, ::reason))
+}
+
+/** The start the helper reads: flags, the program, the working directory if any, the arguments and the environment. */
+private fun startRequest(
+    command: Command,
+    program: String,
+    environment: List<ByteArray>,
+): ByteArray {
+    val body = java.io.ByteArrayOutputStream()
+    fun int(value: Int) = (0 until 4).forEach { body.write(value ushr (8 * it) and 0xff) }
+    fun field(bytes: ByteArray) {
+        int(bytes.size)
+        body.write(bytes)
+    }
+    val directory = command.workingDirectory?.toString()
+    int((if (command.newSession) SPAWN_NEW_SESSION else 0) or (if (directory != null) SPAWN_HAS_DIRECTORY else 0))
+    field(program.encodeUtf8())
+    directory?.let { field(it.encodeUtf8()) }
+    int(command.argv.size)
+    command.argv.forEach { field(it.encodeUtf8()) }
+    int(environment.size)
+    environment.forEach(::field)
+    val size = body.size()
+    return ByteArray(4) { (size ushr (8 * it) and 0xff).toByte() } + body.toByteArray()
+}
+
+/** Sends [request] on [socket] in messages the helper reads whole; false when the helper is gone. */
+private fun send(
+    arena: Arena,
+    state: MemorySegment,
+    socket: Int,
+    request: ByteArray,
+): Boolean {
+    var at = 0
+    while (at < request.size) {
+        val size = minOf(HELPER_MESSAGE_BYTES, request.size - at)
+        val chunk = arena.allocate(size.toLong()).copyFrom(MemorySegment.ofArray(request.copyOfRange(at, at + size)))
+        val written = Libc.write.invokeWithArguments(state, socket, chunk, size.toLong()) as Long
+        if (written < 0) {
+            if (Libc.errno(state) == Errno.EINTR.number) continue
+            return false
+        }
+        at += size
+    }
+    return true
+}
+
+/** One message the helper sent: its bytes and a descriptor it passed, or -1. */
+private class HelperMessage(
+    private val bytes: MemorySegment,
+    val fd: Int,
+) {
+    fun int(at: Long): Int = bytes.get(JAVA_INT, at)
+}
+
+/** The next message on [socket], a passed descriptor made close-on-exec; null once the helper closed its end. */
+private fun receive(
+    arena: Arena,
+    state: MemorySegment,
+    socket: Int,
+): HelperMessage? {
+    val data = arena.allocate(HELPER_REPORT_BYTES, 8)
+    val vector = arena.allocate(IOVEC_BYTES, 8)
+    vector.set(ADDRESS, 0, data)
+    vector.set(JAVA_LONG, 8, HELPER_REPORT_BYTES)
+    val control = arena.allocate(CMSG_SPACE_INT, 8)
+    val header = arena.allocate(MSGHDR_BYTES, 8)
+    header.set(ADDRESS, MSGHDR_IOV, vector)
+    header.set(JAVA_LONG, MSGHDR_IOVLEN, 1L)
+    header.set(ADDRESS, MSGHDR_CONTROL, control)
+    header.set(JAVA_LONG, MSGHDR_CONTROLLEN, CMSG_SPACE_INT)
+    var received: Long
+    do {
+        received = Libc.recvmsg.invokeWithArguments(state, socket, header, MSG_CMSG_CLOEXEC) as Long
+    } while (received < 0 && Libc.errno(state) == Errno.EINTR.number)
+    if (received <= 0) return null
+    val passed = header.get(JAVA_LONG, MSGHDR_CONTROLLEN) >= CMSG_LEN_INT &&
+        control.get(JAVA_INT, CMSG_LEVEL) == SOL_SOCKET &&
+        control.get(JAVA_INT, CMSG_TYPE) == SCM_RIGHTS
+    return HelperMessage(data, if (passed) control.get(JAVA_INT, CMSG_DATA) else -1)
+}
+
+/** Waits for the helper [pid] that never became the program to end, and reaps it: its exit code, or -1. */
+private fun reapHelper(
+    arena: Arena,
+    pid: Int,
 ): Int {
-    for ((index, fd) in listOf(fds.stdinChild, fds.stdoutChild, fds.stderrChild).withIndex()) {
-        val failure = Libc.addDup2.invokeWithArguments(actions, fd, index) as Int
-        if (failure != 0) return failure
+    val state = arena.allocate(Libc.stateLayout)
+    val siginfo = arena.allocate(SIGINFO_BYTES, 8)
+    while (Libc.waitid.invokeWithArguments(state, P_PID, pid, siginfo, WEXITED) as Int != 0) {
+        if (Libc.errno(state) != Errno.EINTR.number) return -1
     }
-    Libc.addCloseFrom?.let { addCloseFrom ->
-        val failure = addCloseFrom.invokeWithArguments(actions, 3) as Int
-        if (failure != 0) return failure
+    return siginfo.get(JAVA_INT, SIGINFO_STATUS)
+}
+
+/** A started child's [pid], and the [pidfd] it opened on itself before running its program, or -1 where none. */
+private data class Spawned(
+    val pid: Int,
+    val pidfd: Int,
+)
+
+/** kern's spawn helper for this user, written once to the cache folder, or why it cannot be used. */
+private val spawnHelper: Result<java.nio.file.Path, ExecError.Unsupported> by lazy {
+    val cache = when (val dirs = BaseDirsFactory().create()) {
+        is Ok -> dirs.value.cacheHome
+        is Err -> {
+            return@lazy Err(ExecError.Unsupported("the cache folder for kern's spawn helper is unknown: ${dirs.error}"))
+        }
     }
-    if (workingDirectory != null && addChdir != null) {
-        val failure = addChdir.invokeWithArguments(actions, cString(arena, workingDirectory)) as Int
-        if (failure != 0) return failure
-    }
-    val noSignals = arena.allocate(SIGSET_BYTES, 8)
-    val defaulted = arena.allocate(SIGSET_BYTES, 8)
-    val _ = Libc.sigemptyset.invokeWithArguments(noSignals)
-    val _ = Libc.sigemptyset.invokeWithArguments(defaulted)
-    val _ = Libc.sigaddset.invokeWithArguments(defaulted, SIGPIPE)
-    val _ = Libc.sigaddset.invokeWithArguments(defaulted, SIGXFSZ)
-    val _ = Libc.sigaddset.invokeWithArguments(defaulted, SIGCHLD)
-    // A new session's leader leads its process group too, and may not call setpgid, which SETPGROUP would.
-    val group = if (newSession) POSIX_SPAWN_SETSID else POSIX_SPAWN_SETPGROUP
-    val flags = (group or POSIX_SPAWN_SETSIGDEF or POSIX_SPAWN_SETSIGMASK).toShort()
-    for (step in listOf(
-        { Libc.setFlags.invokeWithArguments(attributes, flags) },
-        { Libc.setPgroup.invokeWithArguments(attributes, 0) },
-        { Libc.setSigDefault.invokeWithArguments(attributes, defaulted) },
-        { Libc.setSigMask.invokeWithArguments(attributes, noSignals) },
-    )) {
-        val failure = step() as Int
-        if (failure != 0) return failure
-    }
-    return 0
+    val helper = Libc::class.java.classLoader.getResourceAsStream(SPAWN_HELPER_RESOURCE)?.use { it.readBytes() }
+    spawnHelperIn(Paths.get(cache.toString()), helper)
 }
 
 /** What a working directory is, as far as this process can see. */
@@ -566,20 +697,6 @@ internal fun folderState(path: String): FolderState {
         Files.exists(folder) || Files.notExists(folder) -> FolderState.Missing
         else -> FolderState.Unreachable
     }
-}
-
-/**
- * The step a `posix_spawn` that failed with [errno] failed at, which it does not tell: the working directory when it is
- * gone or cannot be entered, as the native start's own chdir would report, else running the program.
- */
-private fun failedStep(workingDirectory: String?, errno: Int): StartStep {
-    val folder = workingDirectory ?: return StartStep.Program
-    val state = folderState(folder)
-    val known = Errno.fromOrNull(errno)
-    val missing = (known == Errno.ENOENT || known == Errno.ENOTDIR) && state == FolderState.Missing
-    val shut = known == Errno.EACCES &&
-        (state == FolderState.Unreachable || state == FolderState.Folder && !Files.isExecutable(Paths.get(folder)))
-    return if (missing || shut) StartStep.WorkingDirectory else StartStep.Program
 }
 
 /** [text] as a NUL-terminated UTF-8 C string in [arena], each unpaired surrogate as U+FFFD, as native passes it. */
@@ -667,6 +784,7 @@ private class OutputPipe(var fd: Int, val stream: ChildStream) {
 private class Reader(
     arena: Arena,
     private val pid: Int,
+    private val spawnedPidfd: Int,
     stdout: Int,
     stderr: Int,
     private val wake: Int,
@@ -691,7 +809,7 @@ private class Reader(
      */
     fun run() {
         try {
-            pidfd = pidfdOpen()
+            pidfd = spawnedPidfd
             while (!exited || !outputClosed) {
                 if (!outputClosed && pipes.none { it.isOpen }) {
                     events.post(ChildEvent.OutputClosed)
@@ -734,10 +852,6 @@ private class Reader(
             }
         }
     }
-
-    /** The child's pidfd, or -1 on a kernel without them, before Linux 5.3. */
-    private fun pidfdOpen(): Int = (Libc.syscall.invokeWithArguments(state, SYS_PIDFD_OPEN, pid.toLong(), 0L) as Long)
-        .toInt()
 
     private fun awaitReady() {
         val open = pipes.filter { it.isOpen }

@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
 
 Declare in your manifest every Android permission you ask for ([The permissions](docs/permissions.md) names them).
 Android does not grant one your manifest does not declare, and shows no dialog for it: the answer is then `Denied`
-the first time and `OnlyInSettings` from then on (unverified on a device).
+the first time and `OnlyInSettings` from then on.
 
 ## Watch a grant
 
