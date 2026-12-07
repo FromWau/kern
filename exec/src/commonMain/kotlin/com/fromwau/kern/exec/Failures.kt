@@ -5,20 +5,22 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 
 /**
- * The few errno values exec decides on, by their Linux numbers: the same on x86_64 and aarch64, the only systems exec
- * starts children on, natively or on the JVM. Not every errno: any other is a failure exec reports with its message,
- * so [fromOrNull] answers null for it.
+ * The few errno values exec decides on, by their numbers on x86_64 Linux, the only system exec starts children on,
+ * natively or on the JVM. Not every errno: any other is a failure exec reports with its message, so [fromOrNull]
+ * answers null for it.
  */
 internal enum class Errno(val number: Int) {
+    EPERM(1),
     ENOENT(2),
     ESRCH(3),
     EINTR(4),
-    ECHILD(10),
+    ENOEXEC(8),
     EAGAIN(11),
     EACCES(13),
     ENOTDIR(20),
     EINVAL(22),
     EPIPE(32),
+    ECONNRESET(104),
     ;
 
     companion object {
@@ -37,6 +39,17 @@ internal enum class StartStep {
 
     /** Running the program. */
     Program,
+}
+
+/** The step a start reported as [reported], where [directory] and [program] number those two; null for any other. */
+internal fun startStepOf(
+    reported: Int,
+    directory: Int,
+    program: Int,
+): StartStep? = when (reported) {
+    directory -> StartStep.WorkingDirectory
+    program -> StartStep.Program
+    else -> null
 }
 
 /**

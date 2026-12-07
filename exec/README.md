@@ -230,8 +230,8 @@ fun openInBrowser(url: String) {
 
 ## Platforms
 
-The JVM starts children through kern's spawn helper, a small program it writes once to your cache folder and starts
-with `posix_spawn` through the JDK's foreign function API, which is why `exec` needs Java 22 or later where every other
+The JVM starts children through kern's spawn helper, a small program it copies once per JVM into a sealed memfd and
+starts from memory with `posix_spawn` through the JDK's foreign function API, which is why `exec` needs Java 22 or later where every other
 kern module needs 17. The helper then becomes your program, keeping its pid, and starts it exactly as Linux native does.
 
 - **Grant native access.** Run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access:
@@ -240,10 +240,13 @@ kern module needs 17. The helper then becomes your program, keeping its pid, and
   saying so.
 - **Only on x86_64 Linux.** A JVM on another system or CPU starts nothing: every `start` is `Unsupported` naming what it
   runs on. The constants and struct layouts the JVM side uses are those of x86_64 glibc.
-- **A cache folder the helper can run from.** It is written to `kern/exec` in your cache folder (`~/.cache`, or
-  `$XDG_CACHE_HOME`), readable and runnable by you alone, and used only while it holds the helper's own bytes. Where
-  it cannot be written, another file holds its name, or the folder is on a `noexec` mount, every `start` is
-  `Unsupported` saying why.
+- **A cache folder only where no memfd may run.** The helper leaves no file behind. Where the system refuses an
+  executable memfd (`vm.memfd_noexec = 2`), it is written instead to `kern/exec` in your cache folder (`~/.cache`, or
+  `$XDG_CACHE_HOME`), readable and runnable by you alone, then opened and run from the descriptor its bytes were
+  checked from. That folder, `kern` and the cache folder itself must be yours and not writable by group or others.
+  Where one is not, it cannot be written, another file holds the helper's name, or the folder is on a `noexec` mount,
+  every `start` is `Unsupported` saying why. Deleting the file while the JVM runs, as a cache cleaner does, changes
+  nothing: the JVM keeps it open.
 
 ## Errors
 

@@ -274,7 +274,8 @@ export.writeStreamed { out ->
 whole. It takes the same `mode` and gives the same answers.
 
 - By rename, the parts go into the temp, and the file is replaced only once the block returns.
-- In place, readers may see the file partial while the block runs. A failure copies the backup back.
+- In place, readers may see the file partial while the block runs. A failure copies the backup back, and when that
+  fails too the call is `RestoreFailed`.
 - The first `out.write` that fails sticks. Every later write answers that same error, and so does the call, with
   nothing placed, even when the block returns normally. So a loop can leave each write's answer unread, as above.
 - A throw out of the block, or a `return` out of the function around it, removes the temp, or puts the file back in

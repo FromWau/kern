@@ -4,8 +4,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
-import com.fromwau.kern.text.hasUnpairedSurrogate
-import com.fromwau.kern.text.utf8Size
+import com.fromwau.kern.text.oneNameProblem
 import kotlin.uuid.Uuid
 import kotlinx.io.files.Path
 
@@ -224,19 +223,7 @@ public fun IgnoredVariable.toError(): DirsError = when (reason) {
 }
 
 /** Whether this names exactly one folder below a root, rather than none, the root's parent or several. */
-private fun String.isOneFolderName(): Boolean =
-    // kern:fs's nameProblem, which this module cannot depend on.
-    isNotBlank() &&
-        this != "." &&
-        this != ".." &&
-        '/' !in this &&
-        '\\' !in this &&
-        '\u0000' !in this &&
-        !hasUnpairedSurrogate() &&
-        utf8Size() <= LONGEST_NAME_BYTES
-
-/** The longest name a folder may take, in UTF-8 bytes, as kern:fs's `LONGEST_NAME_BYTES` allows. */
-private const val LONGEST_NAME_BYTES = 255
+private fun String.isOneFolderName(): Boolean = oneNameProblem() == null
 
 /**
  * One app's directories. Outside the XDG layout (Linux, or macOS under [DirLayout.Xdg]), config and data are the
@@ -293,7 +280,7 @@ public sealed interface DirsError : ResultError {
 
     /**
      * The name given to [BaseDirs.forApp], or a folder an [AppId] makes, is not one folder name: it is blank, `.`,
-     * `..`, holds a separator or a NUL, or is longer than 255 bytes in UTF-8.
+     * `..`, holds a separator, a NUL or half of a surrogate pair standing alone, or is longer than 255 bytes in UTF-8.
      */
     public data class InvalidAppName(val name: String) : DirsError
 

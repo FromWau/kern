@@ -1,10 +1,12 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
+import com.fromwau.kern.text.utf8Size
 import kotlinx.io.files.Path
 import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
@@ -531,8 +533,68 @@ internal const val STAGE_SUFFIX = ".dir"
 
 internal const val STAGED_LINK_SUFFIX = ".link"
 
+/** As long as [STAGED_LINK_SUFFIX], so [MAX_STAGED_NAME_BYTES] fits a stage's claim as it fits a staged link. */
+internal const val CLAIM_SUFFIX = ".lock"
+
 private val LEFTOVER_SUFFIXES =
     listOf(PARTIAL_BACKUP_SUFFIX, BACKUP_SUFFIX, TEMP_SUFFIX, STAGE_SUFFIX, STAGED_LINK_SUFFIX)
+
+/** The length of a write id spelled the way [Uuid.toString] spells it. */
+internal const val WRITE_ID_LENGTH = 36
+
+/**
+ * The longest name, in bytes of UTF-8, that a link switch or a stage takes: [switchSymlinkTo], [Writer.switchSymlink],
+ * [createDirectoryAtomically] and [Writer.createDirectoryAtomically] make a name 43 bytes longer beside it,
+ * `.<name>.<id>.link` or the claim `.<name>.<id>.lock`, which must fit in the 255 a name may take. A longer one is
+ * [FileError.NameTooLong].
+ */
+public const val MAX_STAGED_NAME_BYTES: Int =
+    LONGEST_NAME_BYTES - "..".length - WRITE_ID_LENGTH - STAGED_LINK_SUFFIX.length
+
+/** A name beside this file ending in [suffix], carrying [id], the id of the write that made it. */
+internal fun Path.besideWith(
+    suffix: String,
+    id: Uuid = newWriteId(),
+): Path = sibling(".$name.$id$suffix")
+
+/**
+ * The temp a rename write of this file makes beside it, `.<name>.<id>.tmp`, or `.<id>.tmp` when the name is too long
+ * for that.
+ */
+internal fun Path.tempBeside(): Path {
+    val id = newWriteId()
+    val named = besideWith(TEMP_SUFFIX, id)
+    if (named.name.utf8Size() <= LONGEST_NAME_BYTES) return named
+    return unnamedTempBeside(id)
+}
+
+/** The temp `.<id>.tmp` beside this file, which names no file, for a write whose name is too long to name it. */
+internal fun Path.unnamedTempBeside(id: Uuid): Path = sibling(".$id$TEMP_SUFFIX")
+
+/**
+ * The entry ending in [suffix] that a link switch or a stage makes beside this path, `.<name>.<id><suffix>`; or
+ * [FileError.NameTooLong] naming [named] and [longName] when its name is longer than [MAX_STAGED_NAME_BYTES], counting
+ * the bytes of the link, or of a stage's claim, made beside it.
+ */
+internal fun Path.stagedBeside(
+    suffix: String,
+    longName: LongName,
+    named: Path = this,
+): Result<Path, FileError.NameTooLong> {
+    val staged = besideWith(suffix)
+    if (!named.name.isTooLongToStage()) return Ok(staged)
+    val counted = if (suffix == STAGE_SUFFIX) staged.stageClaim() else staged
+    return Err(FileError.NameTooLong(named, longName, counted.name.utf8Size()))
+}
+
+/**
+ * [FileError.NameTooLong] naming this path when the partial backup an in-place write makes beside [target] takes more
+ * bytes in UTF-8 than a name may; null when it fits.
+ */
+internal fun Path.partialBackupTooLong(target: Path): Err<FileError.NameTooLong>? {
+    val bytes = target.besideWith(PARTIAL_BACKUP_SUFFIX).name.utf8Size()
+    return if (bytes <= LONGEST_NAME_BYTES) null else Err(FileError.NameTooLong(this, LongName.PartialBackup, bytes))
+}
 
 /**
  * Where each kind of [Leftover] beside a file is put, named as kern's own writes, folder builds and link switches name
@@ -559,9 +621,6 @@ public object LeftoverNames {
     /** `.<name>.<id>.link` beside [file], a [Leftover.StagedLink]. */
     public fun stagedLink(file: Path): Path = file.besideWith(STAGED_LINK_SUFFIX)
 }
-
-/** The length of a write id spelled the way [Uuid.toString] spells it. */
-internal const val WRITE_ID_LENGTH = 36
 
 /** Where the id can start at the earliest: after the leading dot, a one-character file name and a dot. */
 private const val MIN_ID_START = 3

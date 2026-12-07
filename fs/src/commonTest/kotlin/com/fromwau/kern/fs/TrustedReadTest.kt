@@ -64,6 +64,21 @@ class TrustedReadTest {
     }
 
     @Test
+    fun `a trusted read of a file too large that others may write is Refused as a writer's read is`() {
+        real.chmod(0b110_110_110).assertSuccess()
+        if (!hasPermissions()) return
+        val reader = dir.writer().assertSuccess()
+
+        val byPath = link.readBytes(maxBytes = 2, trusted = true).assertError<FileError.Refused>()
+        val byWriter = reader.readBytes("config/app.toml", maxBytes = 2, trusted = true)
+            .assertError<FileError.Refused>()
+
+        val target = real.realPath().assertSuccess()
+        assertEquals(RefusedBecause.OthersMayWrite to target, byPath.why to byPath.path)
+        assertEquals(RefusedBecause.OthersMayWrite to target, byWriter.why to byWriter.path)
+    }
+
+    @Test
     fun `openRead and readPrefix with trusted refuse what readBytes with trusted refuses`() {
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return

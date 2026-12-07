@@ -59,10 +59,11 @@ import kotlin.time.Duration
  * @param symlinks which links in this folder the walk follows, as [walkTopDown] takes it. By default,
  *   [Symlinks.AsLinks], none is: each link is made again under its own name with [Writer.switchSymlink], its target
  *   as written. A link already there with that target is left alone, and a file or folder in its way is removed as
- *   for any entry; with that removal declined, the link is [FileError.AlreadyExists]. A link whose target leads out of
- *   this folder by its names at any step, an absolute one included, is not made: it is in [MirrorReport.passedOver]
- *   as [WalkSkip.LeadsOutside], and the run is not clean. Under a mode that follows links, a link followed to a file
- *   is copied as the file it leads to, and one to a folder is copied as that folder.
+ *   for any entry; with that removal declined, the link is what [Writer.switchSymlink] answers:
+ *   [FileError.NotRegularFile] for a folder, [FileError.AlreadyExists] for anything else. A link whose target leads
+ *   out of this folder by its names at any step, an absolute one included, is not made: it is in
+ *   [MirrorReport.passedOver] as [WalkSkip.LeadsOutside], and the run is not clean. Under a mode that follows links, a
+ *   link followed to a file is copied as the file it leads to, and one to a folder is copied as that folder.
  * @param exclude folders and files the walk leaves out, as [walkTopDown] takes them, beside [dst] itself.
  * @param enter asked about each folder before the walk enters it, as [walkTopDown] asks; a folder it refuses holds
  *   what [dst] has at its place. A throw from this block is not caught, and ends the mirror.
@@ -426,9 +427,7 @@ private class MirrorRun(
             is WalkEntry.Folder -> found?.takeIf { it != FileType.Directory }?.let {
                 FileError.NotADirectory(target, it)
             }
-            is WalkEntry.Link -> found?.takeIf { it != FileType.Symlink }?.let {
-                FileError.AlreadyExists(target, it)
-            }
+            is WalkEntry.Link -> found.linkSwitchRefusal(target)
             // A link goes as what stands in the way, so the copy finds nothing there whatever writes it.
             else -> found?.takeIf { it != FileType.Regular }?.let {
                 FileError.NotRegularFile(target, it)

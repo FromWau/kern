@@ -91,6 +91,29 @@ class ChunkedLinesTest {
     }
 
     @Test
+    fun `a line that fits ending in a chunk the rest of which does not still comes and the rest is kept`() {
+        val input = chunked(Pieces("abc", "\nxy")::read, held = Lines(mostBytes = 4))
+
+        assertEquals(listOf(Ok("abc"), Ok("xy")), input.lines(maxLineBytes = null).toList())
+    }
+
+    @Test
+    fun `a read after a line too long to hold gets every byte not handed out`() {
+        val input = chunked(Pieces("abc", "def")::read, held = Lines(mostBytes = 4))
+        val _ = input.lines(maxLineBytes = null).toList()
+        val into = ByteArray(16)
+        val read = mutableListOf<Byte>()
+
+        while (true) {
+            val count = (input.read(into) as Result.Success).value
+            if (count == 0) break
+            read += into.copyOf(count).toList()
+        }
+
+        assertEquals("abcdef", read.toByteArray().decodeToString())
+    }
+
+    @Test
     fun `a failed read is the last item after the lines before it`() {
         val pieces = Pieces("one\npart")
         val input = chunked({ buffer -> if (pieces.reads == 0) pieces.read(buffer) else Err(PieceError.Failed) })

@@ -128,7 +128,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `LockFailed(path, cause: IoCause, exception: Throwable?)` | the lock could not be attempted |
 | `LockLost(path)` | `check()` of a lock still held found it no longer on the file at the path |
 | `Closed(path)` | an `AppendFile` or `ReadFile` was used after `close()`, or a `FileOut` after its `writeStreamed` block |
-| `FolderReplaced(path)` | the root of a [`Writer`](writer.md) is gone or replaced, so the writer did nothing |
+| `FolderReplaced(path)` | the root of a [`Writer`](writer.md) is gone or replaced, so the writer did nothing, or stopped a write under way |
 | `InvalidRelativePath(folder: Path, entry: String, problem: RelativePathProblem)` | the name a `Writer` was given is no relative path below its root |
 | `PendingBackup(path, backup: Leftover.Backup)` | a write found the backup of a killed in-place write, and wrote nothing |
 | `ChangedSince(path)` | a write given `unchangedSince` found the file changed since its stamp, and wrote nothing |
@@ -211,12 +211,14 @@ The table gives the short meaning of each case. Details, below the table, has th
 - `LockLost`: the file at the path was deleted, or replaced by another, so a new holder can lock a file there.
 - `FolderReplaced`: the root of the `Writer`, at its real path, was moved or deleted, or another folder or a link
   stands there now. What a build whose folder is replaced leaves is in
-  [Build a folder whole](writer.md#build-a-folder-whole).
+  [Build a folder whole](writer.md#build-a-folder-whole), and what a write under way leaves is in
+  [Write a large file a piece at a time](writer.md#write-a-large-file-a-piece-at-a-time).
 - `Unwatchable`: the file is on procfs or sysfs, `PseudoFileSystem.Proc` or `Sys`, whose files keep their size and
   times while their text moves. `changes()` and `textChanges()` under a `Watch` answer it once and end. Read such a
   file with `TextWatch.Read` instead.
 - `WatchRefused`: the system would not watch the file, as when the inotify watch limit is reached, and `why` says
-  which call refused. `changes()` answers it once and goes on, looking the file up every `fallback`.
+  which call refused, or that the system ended a watch it had begun. `changes()` answers it once and goes on,
+  looking the file up every `fallback`.
 - `InvalidRelativePath`: the name is no relative path below `folder`, as `relativePathProblem()` says. It is also
   what a call that makes an entry answers for a name shaped like a leftover, `LeftoverName`.
 - The `path` of `InvalidRelativePath` is `folder`. Nothing was looked up or done.

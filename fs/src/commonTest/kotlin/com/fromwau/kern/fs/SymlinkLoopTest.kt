@@ -135,4 +135,23 @@ class SymlinkLoopTest {
     fun `a lookup through one link more than Linux follows goes round`() {
         assertEquals(true, chainOf(41).linksGoRound())
     }
+
+    @Test
+    fun `the links on the way are each spelled from folders that are no links in the order they are followed`() {
+        val real = dir.realPath().assertSuccess()
+        (real / "b").also { createDirectoriesRaw(it) }
+        (real / "b" / "f").writeRaw("x")
+        createDirectoriesRaw(real / "a" / "sub")
+        links.make(real / "a" / "sub" / "inner", Path("../../b"))
+        links.make(real / "a" / "l", Path("sub/inner"))
+
+        val followed = (real / "a" / "l" / "f").linksOnTheWay()
+
+        assertEquals(listOf(real / "a" / "l", real / "a" / "sub" / "inner"), followed)
+    }
+
+    @Test
+    fun `a lookup through no link follows none`() {
+        assertEquals(emptyList(), (dir / "file").writeRaw("x").linksOnTheWay())
+    }
 }

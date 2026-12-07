@@ -12,6 +12,23 @@ public enum class LinuxFfmProblem {
     UnsupportedCpu,
 }
 
+/** A CPU whose Linux constants and struct layouts kern holds, with the name a JVM's `os.arch` gives it. */
+@InternalKernApi
+public enum class LinuxCpu(public val osArch: String) {
+    X86_64("amd64"),
+    Aarch64("aarch64"),
+    ;
+
+    public companion object {
+        /** The CPU a JVM's `os.arch` of [osArch] names, or null for any other. */
+        public fun fromOrNull(osArch: String?): LinuxCpu? = entries.firstOrNull { it.osArch == osArch }
+    }
+}
+
+/** The CPU this JVM runs on, or null for one kern holds no layouts for. */
+@InternalKernApi
+public val currentLinuxCpu: LinuxCpu? by lazy { LinuxCpu.fromOrNull(System.getProperty("os.arch")) }
+
 /** Why a JVM on [os] with the CPU [osArch], as `os.arch` names it, cannot call Linux's libc as kern does, or null. */
 @InternalKernApi
 public fun linuxFfmProblem(
@@ -19,7 +36,7 @@ public fun linuxFfmProblem(
     osArch: String?,
 ): LinuxFfmProblem? = when {
     os != HostOs.Linux -> LinuxFfmProblem.NotLinux
-    osArch != "amd64" && osArch != "aarch64" -> LinuxFfmProblem.UnsupportedCpu
+    LinuxCpu.fromOrNull(osArch) == null -> LinuxFfmProblem.UnsupportedCpu
     else -> null
 }
 

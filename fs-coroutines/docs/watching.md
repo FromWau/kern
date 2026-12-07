@@ -28,8 +28,8 @@ How it watches:
   With inotify, a watched path that is a folder answers when an entry in it is made, removed or renamed.
 - A missing folder, or one deleted or moved away while watched, is waited for through a watch on the nearest folder
   above it that is there.
-- A folder on the way replaced by another at its path, as `mv top top.old; mv new top` does, is found within a quarter
-  second, and the watch moves to the new one.
+- A folder on the way replaced by another at its path, as `mv top top.old; mv new top` does, is found as it happens
+  with inotify and within a quarter second elsewhere, and the watch moves to the new one.
 - The system's watch is inotify on Linux, and a `WatchService` on Android and other JVMs.
 - On the JVM on Linux from Java 22 on, it is inotify too, reached through FFM. The JDK then prints its warning about a
   restricted method once, unless your app grants native access with `--enable-native-access=ALL-UNNAMED`, or
@@ -60,8 +60,11 @@ Symlinks:
 - A link to a folder on the way, such as `app/current -> releases/v1`, is followed too. The watched folders' real paths
   are checked after each change.
 - With inotify, on Linux and on the JVM on Linux from Java 22 on, each folder above is watched for the name on the way
-  down, so a link or folder on the way that moves is told as it happens, and an idle watch wakes for nothing else.
-  Elsewhere, and where a folder above cannot be watched, the real paths are also checked each quarter second.
+  down: above the path as you spell it, above where each link leads, and above every link on the way, one inside
+  another link's target included. So a link or folder on the way that moves is told as it happens. An idle watch then
+  looks again only every five seconds, for what no event tells, as a mount. Elsewhere, and where a folder above cannot
+  be watched, the real paths are also checked each quarter second. Near the inotify watch limit every watch in the
+  process gives up its folders above, and checks each quarter second instead, before a folder or file is refused.
 - So pointing that link at `releases/v2` moves the watch there. You get an answer when the file's `info()` differs.
 
 ## Sharp edges of `changes()`

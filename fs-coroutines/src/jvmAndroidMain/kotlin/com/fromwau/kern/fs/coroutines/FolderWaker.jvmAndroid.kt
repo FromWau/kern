@@ -21,9 +21,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
 import kotlinx.io.files.Path
 
-// How long a wait goes at most before it wakes for a lookup.
-private val SLICE = 250.milliseconds
-
 /**
  * Linux's inotify reached through FFM where the JDK has it, as native Linux watches; elsewhere one `WatchService` with
  * each of [folders] registered on it. [FolderWatch.Refused] on macOS, whose `WatchService` polls every few seconds, or
@@ -84,9 +81,9 @@ private class WatchServiceWaker(
 ) : FolderWaker {
     override suspend fun next(dispatcher: CoroutineDispatcher): Wake = runInterruptible(dispatcher) { awaitSlice() }
 
-    /** Blocks until an event about a watched file, or at most one [SLICE]. */
+    /** Blocks until an event about a watched file, or at most one [WAIT_SLICE_MILLIS]. */
     private fun awaitSlice(): Wake {
-        val sliceEnd = TimeSource.Monotonic.markNow() + SLICE
+        val sliceEnd = TimeSource.Monotonic.markNow() + WAIT_SLICE_MILLIS.milliseconds
         while (true) {
             val left = -sliceEnd.elapsedNow()
             val key = if (left.isPositive()) service.poll(left.inWholeMilliseconds, TimeUnit.MILLISECONDS) else null

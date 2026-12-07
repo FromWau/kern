@@ -11,9 +11,7 @@ import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.encodeUtf8
-import com.fromwau.kern.text.utf8Size
 import kotlin.time.Instant
-import kotlin.uuid.Uuid
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
 import kotlinx.io.Sink
@@ -271,7 +269,7 @@ internal fun Path.beginWrite(
         name = target.name,
         mode = mode,
         ownerOnly = ownerOnly,
-        permissions = if (ownerOnly) OWNER_READ_WRITE else kept?.permissions,
+        keptPermissions = kept?.permissions,
         executable = executable,
         modified = modifiedTimeFor(modifiedAt, kept),
         carryAttributes = carryAttributes,
@@ -339,7 +337,7 @@ private fun Path.sidecarTooLong(
     existed: Boolean,
 ): Err<FileError.NameTooLong>? {
     if (way != Replacement.InPlace || !existed) return null
-    return tooLongBeside(target.besideWith(PARTIAL_BACKUP_SUFFIX), LongName.PartialBackup)
+    return partialBackupTooLong(target)
 }
 
 /** How one write replaces its target, decided from its [WriteMode] and what is at the target. */
@@ -384,11 +382,11 @@ private fun whyRenameLoses(identity: FileIdentity): AtomicRefusal? = when {
 
 /**
  * One write of [path] into the file [name] in [folder], the file it lands in, as a write worked it out: the
- * [permissions] and [modified] time the file gets, where it has them, whether it is made [executable], whether its
+ * [permissions] and [modified] time the file gets, where it has them, whether it is made [executable], whether it, its
  * temp and backup are made for the owner alone, [ownerOnly], and which [mode] decides a group that cannot be kept.
- * A new file without [permissions] asks for [newFileMode], which the umask narrows. With [unchangedSince], a file
- * changed since is refused right before the rename or the emptying. An in-place write is undone only while
- * [canUndo] says [folder] is still the folder it began in.
+ * The file gets `600` with [ownerOnly], else [keptPermissions]; a new file without either asks for [newFileMode],
+ * which the umask narrows. With [unchangedSince], a file changed since is refused right before the rename or the
+ * emptying. An in-place write is undone only while [canUndo] says [folder] is still the folder it began in.
  */
 internal class WritePlan(
     val path: Path,
@@ -396,7 +394,7 @@ internal class WritePlan(
     val name: String,
     val mode: WriteMode,
     val ownerOnly: Boolean,
-    val permissions: Int?,
+    keptPermissions: Int?,
     val executable: Boolean,
     val modified: Instant?,
     val newFileMode: Int = NEW_FILE_MODE,
@@ -404,6 +402,8 @@ internal class WritePlan(
     val unchangedSince: FileStamp? = null,
     val canUndo: () -> Boolean = { true },
 ) {
+    val permissions: Int? = ownerOnlyFileMode(ownerOnly) ?: keptPermissions
+
     private val target: Path = folder.pathOf(name)
 
     /**
@@ -423,7 +423,7 @@ internal class WritePlan(
             }
             // Empty until it has the file's group and permissions.
             val copy = failingAt(FailedAt.Temp(temp)) {
-                folder.createHeldFile(temp.name, OWNER_READ_WRITE.takeIf { ownerOnly }, newFileMode)
+                folder.createHeldFile(temp.name, ownerOnlyFileMode(ownerOnly), newFileMode)
             }
             made = copy
             keptOnto(copy, temp, existed) ?: return Ok(failingAt(FailedAt.Temp(temp)) { RenameWrite(copy, temp) })
@@ -436,7 +436,7 @@ internal class WritePlan(
         copy.closeQuietly()
         folder.deleteQuietly(temp.name)
         if (mode == WriteMode.Atomic) return Err(FileError.AtomicRefused(path, lost))
-        path.sidecarTooLong(target, Replacement.InPlace, existed = true)?.let { return it }
+        path.partialBackupTooLong(target)?.let { return it }
         return beginInPlace(existed = true)
     }
 
@@ -1033,59 +1033,6 @@ internal fun Path.writeTarget(): Path = try {
 } catch (_: Exception) {
     this
 }
-
-/**
- * The longest name, in bytes of UTF-8, that a link switch or a stage takes: [switchSymlinkTo], [Writer.switchSymlink],
- * [createDirectoryAtomically] and [Writer.createDirectoryAtomically] make a name 43 bytes longer beside it,
- * `.<name>.<id>.link` or the claim `.<name>.<id>.lock`, which must fit in the 255 a name may take. A longer one is
- * [FileError.NameTooLong].
- */
-public const val MAX_STAGED_NAME_BYTES: Int =
-    LONGEST_NAME_BYTES - "..".length - WRITE_ID_LENGTH - STAGED_LINK_SUFFIX.length
-
-/**
- * [FileError.NameTooLong] naming this path and [name], counting the bytes of [staged], the link or claim made beside
- * it, when this path's name is longer than [MAX_STAGED_NAME_BYTES]; null when it fits.
- */
-internal fun Path.tooLongToStage(
-    staged: Path,
-    name: LongName,
-): Err<FileError.NameTooLong>? {
-    if (!this.name.isTooLongToStage()) return null
-    return Err(FileError.NameTooLong(this, name, staged.name.utf8Size()))
-}
-
-/**
- * [FileError.NameTooLong] naming this path and [name], when [sibling], a name made beside a file, takes more bytes in
- * UTF-8 than a name may; null when it fits.
- */
-internal fun Path.tooLongBeside(
-    sibling: Path,
-    name: LongName,
-): Err<FileError.NameTooLong>? {
-    val bytes = sibling.name.utf8Size()
-    return if (bytes <= LONGEST_NAME_BYTES) null else Err(FileError.NameTooLong(this, name, bytes))
-}
-
-/** A name beside this file ending in [suffix], carrying [id], the id of the write that made it. */
-internal fun Path.besideWith(
-    suffix: String,
-    id: Uuid = newWriteId(),
-): Path = sibling(".$name.$id$suffix")
-
-/**
- * The temp a rename write of this file makes beside it, `.<name>.<id>.tmp`, or `.<id>.tmp` when the name is too long
- * for that.
- */
-private fun Path.tempBeside(): Path {
-    val id = newWriteId()
-    val named = besideWith(TEMP_SUFFIX, id)
-    if (named.name.utf8Size() <= LONGEST_NAME_BYTES) return named
-    return unnamedTempBeside(id)
-}
-
-/** The temp `.<id>.tmp` beside this file, which names no file, for a write whose name is too long to name it. */
-internal fun Path.unnamedTempBeside(id: Uuid): Path = sibling(".$id$TEMP_SUFFIX")
 
 /**
  * Whether nothing is at this path, links followed, so a symlink whose target is missing is gone; as against a lookup

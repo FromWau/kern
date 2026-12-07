@@ -8,6 +8,10 @@ description = "Unix domain sockets for Kotlin Multiplatform on the JVM and Linux
     "bytes, write, and pass file descriptors, with every failure a typed error."
 
 kotlin {
+    compilerOptions {
+        optIn.add("com.fromwau.kern.text.InternalKernApi")
+    }
+
     // What Kotlin/Native's posix bindings lack, from src/nativeInterop/cinterop/socket.def: accept4 and the
     // non-blocking and close-on-exec flags glibc declares only with _GNU_SOURCE.
     targets.withType<KotlinNativeTarget>().configureEach {
@@ -22,6 +26,8 @@ kotlin {
             api(libs.kotlinx.coroutines.core)
             // api: a folder listenPrivately cannot make is fs's FileError, and paths are kotlinx-io's Path.
             api(project(":fs"))
+            // Socket paths and lines follow kern's one UTF-8 rule.
+            implementation(project(":text"))
             // The locks around each socket's queue and the shared epoll.
             implementation(libs.kotlinx.atomicfu)
         }

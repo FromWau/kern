@@ -9,6 +9,7 @@ import com.fromwau.kern.socket.libc.kern_socket_open
 import com.fromwau.kern.socket.libc.kern_socket_pair
 import com.fromwau.kern.socket.libc.kern_socket_receive
 import com.fromwau.kern.socket.libc.kern_socket_send
+import com.fromwau.kern.text.encodeUtf8
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.MemScope
@@ -104,7 +105,7 @@ internal actual fun duplicateDescriptor(number: Int): Result<Int, SocketError> {
 /** A `sockaddr_un` naming [path], or null where [path] does not fit in one. */
 @OptIn(ExperimentalForeignApi::class)
 internal fun MemScope.socketAddress(path: String): sockaddr_un? {
-    val bytes = path.encodeToByteArray()
+    val bytes = path.encodeUtf8()
     val address = alloc<sockaddr_un>()
     if (bytes.size >= sizeOf<sockaddr_un>() - SUN_PATH_OFFSET) return null
     address.sun_family = AF_UNIX.convert()

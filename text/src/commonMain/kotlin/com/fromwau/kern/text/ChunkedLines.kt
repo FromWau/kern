@@ -12,7 +12,7 @@ import com.fromwau.kern.result.ResultError
  * @param chunkBytes how many bytes one [readChunk] for [lines] asks for.
  * @param readChunk reads the input's next bytes into the buffer it is given: how many, 0 at the end.
  * @param tooLong the error for a line longer than its limit: the limit, and at least how many bytes it holds.
- * @param held where the bytes read past a line wait; a test passes one that holds fewer.
+ * @param held where the bytes read past a line wait, and how many it may hold.
  */
 @InternalKernApi
 public class ChunkedLines<E : ResultError>(
@@ -24,8 +24,19 @@ public class ChunkedLines<E : ResultError>(
     // Made on the first line read, so an input only ever read as raw bytes holds none.
     private val buffer by lazy(LazyThreadSafetyMode.NONE) { ByteArray(chunkBytes) }
 
+    // The part of the last chunk read that [held] had no room for yet: buffer from pendingAt up to pendingEnd.
+    private var pendingAt = 0
+    private var pendingEnd = 0
+
     /** Up to `into.size` bytes, those held first: how many, 0 at the end. */
-    public fun read(into: ByteArray): Result<Int, E> = if (held.isEmpty) readChunk(into) else Ok(held.take(into))
+    public fun read(into: ByteArray): Result<Int, E> {
+        if (!held.isEmpty) return Ok(held.take(into))
+        if (pendingAt == pendingEnd) return readChunk(into)
+        val count = minOf(into.size, pendingEnd - pendingAt)
+        buffer.copyInto(into, 0, pendingAt, pendingAt + count)
+        pendingAt += count
+        return Ok(count)
+    }
 
     /**
      * Each line as it is read, up to the end or the first error, which is the last item. Each step runs inside
@@ -50,20 +61,29 @@ public class ChunkedLines<E : ResultError>(
                 is NextLine.TooLong -> return next.asError()
                 NextLine.Incomplete -> {}
             }
-            val count = when (val read = readChunk(buffer)) {
-                is Result.Success -> read.value
-                is Result.Error -> return read
-            }
-            if (count == 0) {
-                return when (val last = held.finish(maxLineBytes)) {
-                    is NextLine.Line -> Ok(last.text)
-                    is NextLine.TooLong -> last.asError()
-                    NextLine.Incomplete, null -> null
+            if (pendingAt == pendingEnd) {
+                val count = when (val read = readChunk(buffer)) {
+                    is Result.Success -> read.value
+                    is Result.Error -> return read
                 }
+                if (count == 0) {
+                    return when (val last = held.finish(maxLineBytes)) {
+                        is NextLine.Line -> Ok(last.text)
+                        is NextLine.TooLong -> last.asError()
+                        NextLine.Incomplete, null -> null
+                    }
+                }
+                pendingAt = 0
+                pendingEnd = count
             }
-            if (!held.add(buffer, count)) {
-                return Err(tooLong(held.mostBytes.toLong(), held.heldBytes.toLong() + count))
+            // As much as there is room for, so a line ending in it comes out before the rest of the chunk is held.
+            val room = minOf(pendingEnd - pendingAt, held.mostBytes - held.heldBytes)
+            if (room == 0) {
+                return Err(tooLong(held.mostBytes.toLong(), held.heldBytes.toLong() + pendingEnd - pendingAt))
             }
+            val piece = if (pendingAt == 0) buffer else buffer.copyOfRange(pendingAt, pendingAt + room)
+            val _ = held.add(piece, room)
+            pendingAt += room
         }
     }
 

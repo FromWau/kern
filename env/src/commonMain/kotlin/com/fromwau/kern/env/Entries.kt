@@ -74,10 +74,19 @@ internal fun MutableMap<String, String>.putEntry(entry: String) {
  * UTF-8 is skipped: no `String` could name it to `getenv`, so `get` could never read it.
  */
 internal fun MutableMap<String, String>.putEntry(entry: ByteArray) {
-    val split = splitEntry(entry) ?: return
-    val name = split.name.decodeUtf8()
-    if (!name.encodeToByteArray().contentEquals(split.name)) return
-    if (name !in this) this[name] = split.value.decodeUtf8()
+    putEntry(splitEntry(entry) ?: return)
+}
+
+/** [putEntry] for an entry already split by [splitEntry]. */
+internal fun MutableMap<String, String>.putEntry(entry: EnvironmentEntry) {
+    val name = entry.utf8Name() ?: return
+    if (name !in this) this[name] = entry.value.decodeUtf8()
+}
+
+/** This entry's name as UTF-8, or null when its bytes are not UTF-8. */
+internal fun EnvironmentEntry.utf8Name(): String? {
+    val decoded = name.decodeUtf8()
+    return decoded.takeIf { it.encodeToByteArray().contentEquals(name) }
 }
 
 /** Whether [name] can name a variable, by [nameProblemOf]'s rule. */

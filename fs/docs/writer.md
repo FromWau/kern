@@ -167,10 +167,12 @@ data.writeStreamed("exports/events.log") { out ->
 ```
 
 The parts go into the temp, and the file is replaced once the block returns, as
-[Writing](writing.md#write-a-large-file-a-piece-at-a-time) describes for a path. A root replaced while the block runs
-is `FolderReplaced`, with nothing placed in the new root. On Linux and iOS the write is undone in the folder the root
-went to. On the JVM, Android, macOS and Windows, which reach a writer's folders by path, it stays there: the temp as a
-`Leftover.Temp`, and an `inPlace` file as written, with its backup a `Leftover.Backup` that `restore` puts back.
+[Writing](writing.md#write-a-large-file-a-piece-at-a-time) describes for a path. A root replaced while the block runs is
+`FolderReplaced`, or `RestoreFailed` when an `inPlace` file could not be put back, with nothing placed in the new root.
+A private or trusted writer whose root no longer passes its check by then answers `Refused`, with nothing placed. On
+Linux and iOS a replaced root's write is undone in the folder the root went to. On the JVM, Android, macOS and Windows,
+which reach a writer's folders by path, it stays there: the temp as a `Leftover.Temp`, and an `inPlace` file as written,
+with its backup a `Leftover.Backup` that `restore` puts back.
 
 ### Append to a log another tool rotates
 
@@ -355,9 +357,9 @@ when each one comes.
 | `writeText`, `writeBytes` | replaces the file by rename, or in place with `inPlace` | `NotRegularFile`, `PendingBackup`, `NameTooLong` |
 | `copyFrom(source, name)` | copies a file from anywhere into the folder, as a write | `NotFound`, `NotRegularFile`, `Inaccessible`, then what a write answers |
 | `writeStreamed(name) { out -> }` | writes a file a piece at a time, as `writeBytes` writes it | what a write answers, and the first failed `out.write` |
-| `readText`, `readBytes` | reads a file | `NotFound`, `NotRegularFile`, `TooLarge`, `Refused` |
-| `readPrefix(name, maxBytes)` | reads up to `maxBytes` from the start of a file | `NotFound`, `NotRegularFile`, `Refused` |
-| `openRead(name)` | opens a file to read in lines or chunks, as [Reading](reading.md#read-a-large-file-line-by-line) does | `NotFound`, `NotRegularFile`, `Refused` |
+| `readText`, `readBytes` | reads a file | `NotFound`, `NotRegularFile`, `TooLarge`, `Refused`, `Inaccessible` |
+| `readPrefix(name, maxBytes)` | reads up to `maxBytes` from the start of a file | `NotFound`, `NotRegularFile`, `Refused`, `Inaccessible` |
+| `openRead(name)` | opens a file to read in lines or chunks, as [Reading](reading.md#read-a-large-file-line-by-line) does | `NotFound`, `NotRegularFile`, `Refused`, `Inaccessible` |
 | `info(name, followLinks = true)` | what is at the name | `NotFound` |
 | `readSymlink(name)` | the target a link holds, as written | `NotASymlink`, `NotFound` |
 | `realName(name)` | the name below the root of what is really at `name` | `Escapes`, `NotFound` |

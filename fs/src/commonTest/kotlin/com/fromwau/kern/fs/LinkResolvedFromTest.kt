@@ -9,8 +9,8 @@ import kotlinx.io.files.Path
 
 /**
  * A link resolved from the real path of its folder lands where [realPath] says it does, with the info [info] gives
- * through the link, for every shape of target a link can hold; where it cannot tell, it answers null and [realPath] is
- * asked instead.
+ * through the link, for each shape of target below; where it cannot tell, it answers null and [realPath] is asked
+ * instead.
  */
 class LinkResolvedFromTest {
     private val dir = newTempDir()
@@ -81,6 +81,24 @@ class LinkResolvedFromTest {
     fun `a link above the root of the file system stays at the root`() {
         val depth = places.realPath().assertSuccess().segments().size
         assertAsRealPath(links.make(places / "high", Path(List(depth + 2) { ".." }.joinToString("/"))))
+    }
+
+    @Test
+    fun `a link reached through a folder link pointed elsewhere is read in the folder it was listed in`() {
+        val a = dir / "out" / "a"
+        val b = dir / "out" / "b"
+        createDirectoriesRaw(a)
+        createDirectoriesRaw(b)
+        (a / "y").writeRaw("listed")
+        (a / "z").writeRaw("neither")
+        links.make(a / "x", Path("y"))
+        links.make(b / "x", Path("z"))
+        // The walk held out/a and listed x there; l has since been pointed at out/b.
+        val l = links.make(dir / "l", b)
+
+        val resolved = resolvedFrom(RealFolder(a.realPath().assertSuccess()), l / "x")
+
+        assertEquals((a / "y").realPath().assertSuccess(), resolved?.path)
     }
 
     @Test

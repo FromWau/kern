@@ -138,7 +138,7 @@ class FileWritesTest {
             name = file.name,
             mode = WriteMode.Replace,
             ownerOnly = false,
-            permissions = 0b010_000_000,
+            keptPermissions = 0b010_000_000,
             executable = false,
             modified = null,
         )

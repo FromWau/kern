@@ -82,3 +82,57 @@ internal data class InotifyRecord(
     val mask: Int,
     val name: String?,
 )
+
+// Room for many events at once; one event is at most its header and a name of NAME_MAX + 1 bytes.
+internal const val INOTIFY_BUFFER_BYTES = 64 * 1024
+
+/**
+ * The errno values the inotify calls are judged by, by their Linux x86_64 numbers: one table for the native binding
+ * and the JVM's FFM one, so the two cannot judge a failure differently.
+ */
+internal enum class InotifyErrno(val number: Int) {
+    ENOENT(2),
+    EINTR(4),
+    EAGAIN(11),
+    ENOTDIR(20),
+    ENOSPC(28),
+    ;
+
+    companion object {
+        fun fromOrNull(number: Int): InotifyErrno? = entries.firstOrNull { it.number == number }
+    }
+}
+
+/** What an `inotify_add_watch` answering [wd] with [errno] left means, [why] naming the call and its errno. */
+internal fun addedWatch(
+    wd: Int,
+    errno: Int,
+    why: () -> String,
+): AddedWatch = when {
+    wd >= 0 -> AddedWatch.Added(wd)
+    else -> when (InotifyErrno.fromOrNull(errno)) {
+        InotifyErrno.ENOENT, InotifyErrno.ENOTDIR -> AddedWatch.Missing
+        InotifyErrno.ENOSPC -> AddedWatch.LimitReached(why())
+        else -> AddedWatch.Refused(why())
+    }
+}
+
+/**
+ * What a `poll` on the inotify descriptor and the wake descriptor answering [ready] with [errno] left means,
+ * [wakeRevents] being the wake descriptor's revents.
+ */
+internal fun inotifyWait(
+    ready: Int,
+    wakeRevents: Int,
+    errno: Int,
+): InotifyWait = when {
+    ready > 0 && wakeRevents == 0 -> InotifyWait.Ready
+    ready >= 0 || errno == InotifyErrno.EINTR.number -> InotifyWait.Quiet
+    else -> InotifyWait.Failed
+}
+
+/** What a failed `read` of the inotify descriptor with [errno] answers: no events yet, or null when it failed. */
+internal fun failedRead(errno: Int): List<InotifyRecord>? = when (InotifyErrno.fromOrNull(errno)) {
+    InotifyErrno.EAGAIN, InotifyErrno.EINTR -> emptyList()
+    else -> null
+}

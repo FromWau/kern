@@ -63,6 +63,16 @@ class UnixSocketTest {
     }
 
     @Test
+    fun `a line decodes each bad byte sequence as kern's UTF-8 rule does`() = runBlocking<Unit> {
+        val (socket, peer) = connected()
+
+        // E0 needs A0 to BF next, so E0, 80 and 80 are three bad parts.
+        peer.send(byteArrayOf(0xE0.toByte(), 0x80.toByte(), 0x80.toByte(), '\n'.code.toByte()))
+
+        assertEquals(Ok("\uFFFD\uFFFD\uFFFD"), withTimeout(SETTLE) { socket.readLine() })
+    }
+
+    @Test
     fun `what arrives after a line is kept for the next read`() = runBlocking<Unit> {
         val (socket, peer) = connected()
 

@@ -42,8 +42,6 @@ class WriterContractTest {
     private val writeBytes = { w: Writer, name: String -> w.writeBytes(name, "new".encodeToByteArray()) }
     private val copyFrom = { w: Writer, name: String -> w.copyFrom(source, name) }
     private val writeStreamed = { w: Writer, name: String -> w.writeStreamed(name) { it.writeNew() } }
-
-    private fun FileOut.writeNew() = writeText("new").assertSuccess()
     private val readText = { w: Writer, name: String -> w.readText(name) }
     private val readBytes = { w: Writer, name: String -> w.readBytes(name) }
     private val readPrefix = { w: Writer, name: String -> w.readPrefix(name, maxBytes = 3) }
@@ -67,6 +65,8 @@ class WriterContractTest {
     private val withLock = { w: Writer, name: String -> w.withLock(name) { "held" } }
     private val childWriter = { w: Writer, name: String -> w.writer(name) }
     private val childPrivateWriter = { w: Writer, name: String -> w.privateWriter(name) }
+
+    private fun FileOut.writeNew() = writeText("new").assertSuccess()
 
     /** Runs [op] with a name that climbs out of the root, and checks it answers so with nothing touched. */
     private fun assertBadNameTouchesNothing(op: (Writer, String) -> Result<Any?, FileError>) {

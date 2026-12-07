@@ -1035,6 +1035,33 @@ class WriterTest {
     }
 
     @Test
+    fun `readSymlink of a link swapped for a file before it is read is NotASymlink`() {
+        writer.switchSymlink("current", Path("releases", "43")).assertSuccess()
+
+        val read = writer.readSymlinkWith("current") { level, entry ->
+            deleteLink(rootPath / "current")?.let { throw it }
+            (rootPath / "current").writeRaw("x")
+            level.readLink(entry)
+        }
+
+        assertEquals(Err(FileError.NotASymlink(root / "current", FileType.Regular)), read)
+    }
+
+    @Test
+    fun `a folder above the root swapped for a link loop or a file is FolderReplaced`() {
+        for (swap in listOf("loop", "file")) {
+            val above = dir / "above-$swap"
+            createDirectoriesRaw(above / "root")
+            val inner = (above / "root").writer().assertSuccess()
+            val innerRoot = (above / "root").realPath().assertSuccess()
+            SystemFileSystem.atomicMove(above, dir / "moved-$swap")
+            if (swap == "loop") above.createSymlink(Path(above.name)).assertSuccess() else above.writeRaw("x")
+
+            assertEquals(Err(FileError.FolderReplaced(innerRoot)), inner.writeText("a.txt", "1"), swap)
+        }
+    }
+
+    @Test
     fun `readSymlink of nothing is NotFound`() {
         assertEquals(Err(FileError.NotFound(root / "gone")), writer.readSymlink("gone"))
     }

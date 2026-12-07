@@ -63,9 +63,7 @@ static int kern_exec_spawn(const char *path, char *const argv[], char *const env
                            int stdin_fd, int stdout_fd, int stderr_fd, int new_session, int *error_out,
                            int *pidfd_out) {
     *pidfd_out = -1;
-    // Taken before the fork: sysconf is not async-signal-safe.
-    long fd_limit = sysconf(_SC_OPEN_MAX);
-    if (fd_limit < 0) fd_limit = 1024;
+    long fd_limit = kern_exec_fd_limit();
     int report[2];
     if (pipe2(report, O_CLOEXEC) != 0) {
         *error_out = errno;
@@ -147,9 +145,12 @@ static int kern_exec_wait(int pidfd, int pid, int keep, int *exit_status, int *s
     return 0;
 }
 
+// What kern_exec_write_all returns for a write that took none of the bytes left, which no errno is.
+#define KERN_EXEC_WRITE_TOOK_NONE (-1)
+
 // Writes all of bytes to fd and closes it. A reader that went away ends the write without a SIGPIPE reaching this
 // process: SIGPIPE is blocked on this thread and one it raised is taken back. Returns 0, the errno of a failure, or
-// -1 for a write that took none of the bytes left, which asked again would take none forever.
+// KERN_EXEC_WRITE_TOOK_NONE for a write that took none of the bytes left, which asked again would take none forever.
 static int kern_exec_write_all(int fd, const void *data, size_t size) {
     const char *bytes = data;
     sigset_t pipe_only, previous;
@@ -162,7 +163,7 @@ static int kern_exec_write_all(int fd, const void *data, size_t size) {
         ssize_t count = write(fd, bytes + written, size - written);
         if (count > 0) written += (size_t) count;
         else if (count == 0) {
-            failure = -1;
+            failure = KERN_EXEC_WRITE_TOOK_NONE;
             break;
         } else if (errno != EINTR) {
             failure = errno;

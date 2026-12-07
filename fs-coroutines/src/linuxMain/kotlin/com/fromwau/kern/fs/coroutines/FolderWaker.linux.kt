@@ -25,11 +25,6 @@ import platform.linux.inotify_add_watch
 import platform.linux.inotify_event
 import platform.linux.inotify_init1
 import platform.linux.inotify_rm_watch
-import platform.posix.EAGAIN
-import platform.posix.EINTR
-import platform.posix.ENOENT
-import platform.posix.ENOSPC
-import platform.posix.ENOTDIR
 import platform.posix.POLLIN
 import platform.posix.errno
 import platform.posix.poll
@@ -37,9 +32,6 @@ import platform.posix.pollfd
 import platform.posix.read
 import platform.posix.strerror
 import platform.posix.write
-
-// Room for many events at once; one event is at most its header and a name of NAME_MAX + 1 bytes.
-private const val BUFFER_BYTES = 64 * 1024
 
 private val inotify = SharedInotify(NativeInotifyCalls)
 
@@ -69,16 +61,15 @@ private object NativeInotifyCalls : InotifyCalls {
         mask: Int,
     ): AddedWatch {
         val wd = inotify_add_watch(fd, path, mask.convert())
-        return when {
-            wd >= 0 -> AddedWatch.Added(wd)
-            errno == ENOENT || errno == ENOTDIR -> AddedWatch.Missing
-            errno == ENOSPC -> AddedWatch.LimitReached(failed("inotify_add_watch $path"))
-            else -> AddedWatch.Refused(failed("inotify_add_watch $path"))
-        }
+        val failure = errno
+        return addedWatch(wd, failure) { failed("inotify_add_watch $path", failure) }
     }
 
-    /** Why [call] failed, by the errno it left and the system's text for it. */
-    private fun failed(call: String): String = callFailed(call, errno, strerror(errno)?.toKString())
+    /** Why [call] failed, by the errno it left, [failure], and the system's text for it. */
+    private fun failed(
+        call: String,
+        failure: Int = errno,
+    ): String = callFailed(call, failure, strerror(failure)?.toKString())
 
     override fun removeWatch(
         fd: Int,
@@ -97,17 +88,13 @@ private object NativeInotifyCalls : InotifyCalls {
         requests[1].fd = fds.wake
         requests[1].events = POLLIN.convert()
         val ready = poll(requests, 2u, millis)
-        when {
-            ready > 0 && requests[1].revents.toInt() == 0 -> InotifyWait.Ready
-            ready >= 0 || errno == EINTR -> InotifyWait.Quiet
-            else -> InotifyWait.Failed
-        }
+        inotifyWait(ready, requests[1].revents.toInt(), errno)
     }
 
     override fun read(fd: Int): List<InotifyRecord>? = memScoped {
-        val buffer = allocArray<ByteVar>(BUFFER_BYTES)
-        val length = read(fd, buffer, BUFFER_BYTES.convert())
-        if (length < 0) return if (errno == EAGAIN || errno == EINTR) emptyList() else null
+        val buffer = allocArray<ByteVar>(INOTIFY_BUFFER_BYTES)
+        val length = read(fd, buffer, INOTIFY_BUFFER_BYTES.convert())
+        if (length < 0) return failedRead(errno)
         val records = mutableListOf<InotifyRecord>()
         val header = sizeOf<inotify_event>()
         var offset = 0L

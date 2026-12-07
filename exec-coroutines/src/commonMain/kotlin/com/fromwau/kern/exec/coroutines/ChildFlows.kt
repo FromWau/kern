@@ -3,6 +3,7 @@ package com.fromwau.kern.exec.coroutines
 import com.fromwau.kern.exec.Child
 import com.fromwau.kern.exec.ChildEvent
 import com.fromwau.kern.exec.ExecError
+import com.fromwau.kern.host.reportUncaught
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -128,6 +129,3 @@ private class DetachOnce(private val child: Child) {
         }
     }
 }
-
-/** Reports [e] as an exception no code caught, without ending the process. */
-internal expect fun reportUncaught(e: Throwable)

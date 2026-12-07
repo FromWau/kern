@@ -5,12 +5,12 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /** Which symlinks below the root [walkTopDown] follows. */
 public enum class Symlinks {
@@ -145,8 +145,7 @@ internal fun Path.switchSymlinkWith(
 ): EmptyResult<FileError> {
     refusedPath()?.let { return it }
     target.refusedLinkTarget()?.let { return it }
-    val staged = besideWith(STAGED_LINK_SUFFIX)
-    tooLongToStage(staged, LongName.StagedLink)?.let { return it }
+    val staged = stagedBeside(STAGED_LINK_SUFFIX, LongName.StagedLink).getOrElse { return Err(it) }
     notALinkHere()?.let { return it }
     val created = parent?.let { makeFolders(it) }
     if (created is Result.Error) return created
@@ -169,14 +168,20 @@ internal fun Path.refusedLinkTarget(): Err<FileError.LookupError>? {
 }
 
 /**
- * What [switchSymlinkTo] answers for something at this path that is no link: [FileError.NotRegularFile] for a folder,
- * which a link is never moved onto, and [FileError.AlreadyExists] for anything else. Null for a link, for nothing, and
- * for a path that cannot be looked up, which the switch's next steps then answer for.
+ * [linkSwitchRefusal] for what is at this path, read without following a link. Null for a path that cannot be looked
+ * up, which the switch's next steps then answer for.
  */
-private fun Path.notALinkHere(): Err<FileError>? = when (val there = fileType(followLinks = false).getOrNull()) {
+private fun Path.notALinkHere(): Err<FileError>? =
+    fileType(followLinks = false).getOrNull().linkSwitchRefusal(this)?.let(::Err)
+
+/**
+ * What a link switch answers for this, found at [path], when it is no link: [FileError.NotRegularFile] for a folder,
+ * which a link is never moved onto, and [FileError.AlreadyExists] for anything else. Null for a link and for nothing.
+ */
+internal fun FileType?.linkSwitchRefusal(path: Path): FileError? = when (this) {
     null, FileType.Symlink -> null
-    FileType.Directory -> Err(FileError.NotRegularFile(this, FileType.Directory))
-    else -> Err(FileError.AlreadyExists(this, there))
+    FileType.Directory -> FileError.NotRegularFile(path, FileType.Directory)
+    else -> FileError.AlreadyExists(path, this)
 }
 
 /**
@@ -227,7 +232,7 @@ public fun Path.linkChain(): List<Path>? {
     val chain = mutableListOf(this)
     repeat(LINKS_FOLLOWED + 1) {
         val current = chain.last()
-        // Checked first, since reading a plain file as a link throws, and a watch walks the chain four times a second.
+        // Checked first: reading a plain file as a link throws, and an idle watch walks this chain on every check.
         if (!isSymlink(current)) return chain
         val next = try {
             readLink(current)
@@ -243,15 +248,23 @@ public fun Path.linkChain(): List<Path>? {
  * Whether looking this path up follows more than [LINKS_FOLLOWED] symlinks, at its last name and in the folders above
  * it, as a loop does. Each link is read and followed here, so the answer needs no cause from the platform.
  */
-internal fun Path.linksGoRound(): Boolean {
+internal fun Path.linksGoRound(): Boolean = linksOnTheWay() == null
+
+/**
+ * Every symlink looking this path up follows, at its last name and in the folders above it, in order, each spelled from
+ * folders that are no links. Null when they go round, past [LINKS_FOLLOWED] links, and empty for a relative path when
+ * the working directory cannot be had. For kern's modules that watch where a path leads.
+ */
+@InternalKernApi
+public fun Path.linksOnTheWay(): List<Path>? {
     val start = try {
         fromWorkingDirectory()
     } catch (_: Exception) {
-        return false
+        return emptyList()
     }
     val names = ArrayDeque(start.names())
     var current = start.root()
-    var followed = 0
+    val links = mutableListOf<Path>()
     while (names.isNotEmpty()) {
         val next = Path(current, names.removeFirst())
         // Nothing in current is a link, so a read of next that fails means next is no link, or not there.
@@ -261,11 +274,12 @@ internal fun Path.linksGoRound(): Boolean {
             current = next
             continue
         }
-        if (++followed > LINKS_FOLLOWED) return true
+        links += next
+        if (links.size > LINKS_FOLLOWED) return null
         names.addAll(0, target.names())
         if (target.isAbsolute) current = target.root()
     }
-    return false
+    return links
 }
 
 /** The names this path is made of, from its root or its first name on. */
@@ -390,9 +404,9 @@ internal class Resolved(
 )
 
 /**
- * Where [link], a symlink in [folder], resolves to, worked out from [folder]'s real path, which holds no link, one name
- * of its target at a time, as [realPath] resolves it but without resolving the folder again; null wherever it cannot
- * tell, such as a name that is not there, which [realPath] answers instead.
+ * Where [link], a symlink in [folder], resolves to, as [realPath] resolves it but without resolving the folder again.
+ * It is worked out one name of the target at a time from [folder]'s real path, which holds no link. Null wherever it
+ * cannot tell, such as a name that is not there, which [realPath] answers instead.
  */
 internal fun resolvedFrom(
     folder: RealFolder,
@@ -414,7 +428,8 @@ internal fun resolvedFrom(
     // The last name's lookup, kept so what is there is not looked up again.
     var last: FileInfo? = null
     return try {
-        if (!follow(link)) return null
+        // Read where the folder really is, not through the walked path, which a link on the way may have left.
+        if (!follow(pathOf(names + link.name))) return null
         while (pending.isNotEmpty()) {
             val name = pending.removeFirst()
             if (name == "." || name == "..") {
@@ -439,13 +454,6 @@ internal fun resolvedFrom(
     } catch (_: Exception) {
         null
     }
-}
-
-/** Whether this path is [folder] or below it, by name alone, as two resolved paths compare. */
-internal fun Path.isAtOrBelow(folder: Path): Boolean {
-    val names = segments()
-    val folderNames = folder.segments()
-    return names.size >= folderNames.size && names.subList(0, folderNames.size) == folderNames
 }
 
 /**

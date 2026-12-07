@@ -84,7 +84,7 @@ internal fun WriteFolder.copyFile(
     from: String,
     to: String,
     ownerOnly: Boolean,
-): HeldFile = createHeldFile(to, OWNER_READ_WRITE.takeIf { ownerOnly }).filledFrom(
+): HeldFile = createHeldFile(to, ownerOnlyFileMode(ownerOnly)).filledFrom(
     permissions = { if (ownerOnly) null else permissionBits(from) },
     open = { failingAt(FailedAt.LinkTarget(pathOf(from))) { openSource(from) } },
 )

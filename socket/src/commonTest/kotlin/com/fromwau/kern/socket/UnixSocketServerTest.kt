@@ -59,6 +59,13 @@ class UnixSocketServerTest {
     }
 
     @Test
+    fun `a socket path with half a surrogate pair names the file fs spells for it`() = runBlocking<Unit> {
+        UnixSocketServer.listen(Path(scratch, "a\uD800").toString()).assertSuccess().also(opened::add)
+
+        assertEquals(listOf("a\uFFFD"), SystemFileSystem.list(scratch).map { it.name })
+    }
+
+    @Test
     fun `a second server on a path one answers at is refused`() = runBlocking<Unit> {
         UnixSocketServer.listen(path).assertSuccess().also(opened::add)
 

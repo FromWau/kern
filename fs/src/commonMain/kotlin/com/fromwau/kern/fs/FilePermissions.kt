@@ -190,3 +190,9 @@ internal const val LOCK_FILE_MODE = 0b110_100_100
 
 /** The mode a folder is made with: [OWNER_ONLY_FOLDER] with [ownerOnly], otherwise [FOLDER_MODE]. */
 internal fun pathFolderMode(ownerOnly: Boolean): Int = if (ownerOnly) OWNER_ONLY_FOLDER else FOLDER_MODE
+
+/**
+ * The mode a file is made or narrowed to: [OWNER_READ_WRITE] with [ownerOnly], otherwise null for the one the call
+ * asks for by default.
+ */
+internal fun ownerOnlyFileMode(ownerOnly: Boolean): Int? = if (ownerOnly) OWNER_READ_WRITE else null

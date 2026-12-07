@@ -4,6 +4,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Duration
@@ -90,9 +91,8 @@ internal class Stage(
 internal fun Path.makeStage(osLock: (lockFile: Path) -> OsLock = { tryOsLock(it) }): Result<Stage, FileError> {
     refusedPath()?.let { return it }
     existingOrUnknown()?.let { return it }
-    val stage = besideWith(STAGE_SUFFIX)
+    val stage = stagedBeside(STAGE_SUFFIX, LongName.Stage).getOrElse { return Err(it) }
     val claimFile = stage.stageClaim()
-    tooLongToStage(claimFile, LongName.Stage)?.let { return it }
     val created = parent?.createDirectories()
     if (created is Result.Error) return created
     val unopened = { lockFile: Path, failure: Exception -> writeFailed(this, failure, at = FailedAt.Claim(lockFile)) }
@@ -111,9 +111,6 @@ internal fun Path.makeStage(osLock: (lockFile: Path) -> OsLock = { tryOsLock(it)
 
 /** The claim file `.<name>.<id>.lock` beside this stage `.<name>.<id>.dir`, held while its build runs. */
 internal fun Path.stageClaim(): Path = sibling(name.removeSuffix(STAGE_SUFFIX) + CLAIM_SUFFIX)
-
-/** As long as [STAGED_LINK_SUFFIX], so [MAX_STAGED_NAME_BYTES] fits a stage's claim as it fits a staged link. */
-private const val CLAIM_SUFFIX = ".lock"
 
 /** Renames [stage] to this path, unless something is there by now; [afterCheck] runs between the two, for tests. */
 @OptIn(InternalKernApi::class)

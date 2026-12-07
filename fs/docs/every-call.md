@@ -99,6 +99,14 @@ fun Path.copyTo(
     keepAttributes: Boolean = false,
     modifiedAt: Instant? = null,
 ): Result<Copied, FileError>
+inline fun Path.writeStreamed(
+    mode: WriteMode = WriteMode.Auto,
+    ownerOnly: Boolean = false,
+    executable: Boolean = false,
+    modifiedAt: Instant? = null,
+    unchangedSince: FileStamp? = null,
+    fill: (out: FileOut) -> Unit,
+): Result<Written, FileError.WriteFileError>
 fun Path.stamp(): Result<FileStamp, FileError.LookupError>
 fun Path.openAppend(
     reopen: Reopen = Reopen.Never,
@@ -207,10 +215,18 @@ class Writer : Reader {
     fun privateWriter(name: String): Result<Writer, FileError>
 }
 inline fun <T> Writer.createDirectoryAtomically(name: String, build: (stage: Writer) -> T): Result<T, FileError>
+inline fun Writer.writeStreamed(
+    name: String,
+    inPlace: Boolean = false,
+    executable: Boolean = false,
+    replaceLink: Boolean = false,
+    modifiedAt: Instant? = null,
+    fill: (out: FileOut) -> Unit,
+): Result<Written, FileError>
 fun Writer.leftovers(depth: Int = 0): Result<LeftoverScan, FileError>
 fun Writer.discard(leftover: Leftover, throughLinks: Boolean = false): EmptyResult<FileError>
 fun Writer.restore(backup: Leftover.Backup, throughLinks: Boolean = false): EmptyResult<FileError>
 ```
 
-The four `Writer.` calls after the class are extensions. Each needs its import, such as
+The five `Writer.` calls after the class are extensions. Each needs its import, such as
 `com.fromwau.kern.fs.restore`, or the star import `com.fromwau.kern.fs.*`.

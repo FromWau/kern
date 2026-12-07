@@ -8,6 +8,8 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
+import com.fromwau.kern.text.decodeUtf8
+import com.fromwau.kern.text.encodeUtf8
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineDispatcher
@@ -23,7 +25,6 @@ import kotlinx.io.Buffer
 import kotlinx.io.files.Path
 import kotlinx.io.indexOf
 import kotlinx.io.readByteArray
-import kotlinx.io.readString
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.cancellation.CancellationException
@@ -142,7 +143,7 @@ public class UnixSocket internal constructor(private val connection: Connection)
      *   socket fails.
      */
     public suspend fun readLine(terminator: String = "\n"): Result<String, SocketError> {
-        val end = terminator.encodeToByteArray()
+        val end = terminator.encodeUtf8()
         return reading { nextLine(end) }
     }
 
@@ -181,7 +182,7 @@ public class UnixSocket internal constructor(private val connection: Connection)
         while (true) {
             val at = unread.positionOf(end, from)
             if (at >= 0) {
-                val line = unread.readString(at)
+                val line = unread.readByteArray(at.toInt()).decodeUtf8()
                 unread.skip(end.size.toLong())
                 return Ok(line)
             }

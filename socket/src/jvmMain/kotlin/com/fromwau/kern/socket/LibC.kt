@@ -1,5 +1,8 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.host.LinuxCpu
+import com.fromwau.kern.host.currentLinuxCpu
+import com.fromwau.kern.text.encodeUtf8
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -75,7 +78,7 @@ internal object LibC {
         arena: Arena,
         path: String,
     ): MemorySegment? {
-        val bytes = path.encodeToByteArray()
+        val bytes = path.encodeUtf8()
         if (bytes.size >= SUN_PATH_BYTES) return null
         val address = arena.allocate(SOCKADDR_UN_BYTES)
         address.set(JAVA_SHORT, 0, AF_UNIX.toShort())
@@ -187,7 +190,7 @@ internal object LibC {
         val IOV_LEN: Long = IOVEC.offsetOf("iov_len")
 
         // x86-64 packs epoll_event, so its 64-bit data follows the 32-bit events directly; every other ABI aligns it.
-        private val packed = System.getProperty("os.arch") in setOf("amd64", "x86_64")
+        private val packed = currentLinuxCpu == LinuxCpu.X86_64
         val EPOLL_EVENT_BYTES: Long = if (packed) 12 else 16
         val EPOLL_DATA: Long = if (packed) 4 else 8
 

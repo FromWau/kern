@@ -8,6 +8,7 @@ import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import java.io.File
+import java.io.FileInputStream
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.ServerSocketChannel
@@ -265,6 +266,22 @@ class FileReadsJvmTest {
 
         assertEquals(file, read.assertError<FileError.Inaccessible>().path)
         assertFalse(asked)
+    }
+
+    @Test
+    fun `a deleted file read through its proc fd link is read by a judged read`() {
+        val file = (dir / "a.txt").writeRaw("abc")
+
+        FileInputStream(file.toString()).use {
+            val held = checkNotNull(File("/proc/self/fd").listFiles()).first { fd ->
+                runCatching { Files.readSymbolicLink(fd.toPath()).toString() }.getOrNull() == file.toString()
+            }
+            SystemFileSystem.delete(file)
+            val link = Path(held.path)
+
+            assertEquals("abc", link.readBytes(accept = { true }).assertSuccess().decodeToString())
+            assertEquals("abc", link.readWhole(maxBytes = null, trusted = true).assertSuccess().decodeToString())
+        }
     }
 }
 

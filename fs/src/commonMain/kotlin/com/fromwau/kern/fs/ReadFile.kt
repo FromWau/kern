@@ -93,7 +93,7 @@ public interface ReadFile : AutoCloseable {
     public fun lines(maxLineBytes: Int? = null): Sequence<Result<String, FileError>>
 }
 
-// A few system calls for a large file, and little memory held for a small one.
+// What one read for lines asks for, held once lines are read; the file itself hands over at most 8 KiB a call.
 private const val CHUNK_BYTES = 64 * 1024
 
 /** A [ReadFile] on [source], the file opened at [path], whose own reads fail as [FileError.ReadFileError]. */
@@ -130,8 +130,11 @@ internal class SourceReadFile(
 
     /** Reads the file's next bytes into [into], up to its size: how many, 0 at the end. */
     private fun readSource(into: ByteArray): Result<Int, FileError.ReadFileError> = try {
-        val read = source.readAtMostTo(staged, into.size.toLong())
-        if (read <= 0) Ok(0) else Ok(staged.readAtMostTo(into, 0, read.toInt()))
+        val read = source.readAtMostTo(staged, into.size.toLong()).toInt()
+        var copied = 0
+        // One copy takes a single segment of the buffer, and a read may have filled several.
+        while (copied < read) copied += staged.readAtMostTo(into, copied, read)
+        Ok(copied)
     } catch (e: Exception) {
         Err(inaccessible(path, e))
     }

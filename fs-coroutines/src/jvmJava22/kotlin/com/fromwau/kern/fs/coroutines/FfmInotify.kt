@@ -13,20 +13,6 @@ import java.lang.foreign.ValueLayout.JAVA_SHORT
 import java.lang.invoke.MethodHandle
 import java.lang.invoke.VarHandle
 
-/** The errno values the calls below decide on, by their Linux numbers, the same on x86_64 and aarch64. */
-private enum class Errno(val number: Int) {
-    ENOENT(2),
-    EINTR(4),
-    EAGAIN(11),
-    ENOTDIR(20),
-    ENOSPC(28),
-    ;
-
-    companion object {
-        fun fromOrNull(number: Int): Errno? = entries.firstOrNull { it.number == number }
-    }
-}
-
 /** The `inotify_init1` and `eventfd` flags, which share their values, the same on x86_64 and aarch64. */
 private enum class InitFlag(val bit: Int) {
     NONBLOCK(0x800),
@@ -34,7 +20,6 @@ private enum class InitFlag(val bit: Int) {
 }
 
 private const val POLLIN: Short = 1
-private const val BUFFER_BYTES = 64L * 1024
 private const val EVENT_HEADER = 16L
 
 /**
@@ -65,9 +50,10 @@ internal class FfmInotifyCalls : InotifyCalls {
 
     private fun MemorySegment.errnoNumber(): Int = errnoHandle.get(this, 0L) as Int
 
-    private fun MemorySegment.errno(): Errno? = Errno.fromOrNull(errnoNumber())
-
-    private fun MemorySegment.failed(call: String): String = callFailed(call, errnoNumber(), errno()?.name)
+    private fun MemorySegment.failed(call: String): String {
+        val errno = errnoNumber()
+        return callFailed(call, errno, InotifyErrno.fromOrNull(errno)?.name)
+    }
 
     override fun open(): OpenedInotify = Arena.ofConfined().use { arena ->
         val state = arena.allocate(stateLayout)
@@ -90,14 +76,7 @@ internal class FfmInotifyCalls : InotifyCalls {
     ): AddedWatch = Arena.ofConfined().use { arena ->
         val state = arena.allocate(stateLayout)
         val wd = inotifyAddWatch.invokeWithArguments(state, fd, cString(arena, path), mask) as Int
-        when {
-            wd >= 0 -> AddedWatch.Added(wd)
-            else -> when (state.errno()) {
-                Errno.ENOENT, Errno.ENOTDIR -> AddedWatch.Missing
-                Errno.ENOSPC -> AddedWatch.LimitReached(state.failed("inotify_add_watch $path"))
-                else -> AddedWatch.Refused(state.failed("inotify_add_watch $path"))
-            }
-        }
+        addedWatch(wd, state.errnoNumber()) { state.failed("inotify_add_watch $path") }
     }
 
     override fun removeWatch(
@@ -119,21 +98,14 @@ internal class FfmInotifyCalls : InotifyCalls {
         requests.set(JAVA_INT, 8, fds.wake)
         requests.set(JAVA_SHORT, 12, POLLIN)
         val ready = pollCall.invokeWithArguments(state, requests, 2L, millis) as Int
-        when {
-            ready > 0 && requests.get(JAVA_SHORT, 14) == 0.toShort() -> InotifyWait.Ready
-            ready >= 0 || state.errno() == Errno.EINTR -> InotifyWait.Quiet
-            else -> InotifyWait.Failed
-        }
+        inotifyWait(ready, requests.get(JAVA_SHORT, 14).toInt(), state.errnoNumber())
     }
 
     override fun read(fd: Int): List<InotifyRecord>? = Arena.ofConfined().use { arena ->
         val state = arena.allocate(stateLayout)
-        val buffer = arena.allocate(BUFFER_BYTES, 8)
-        val length = readCall.invokeWithArguments(state, fd, buffer, BUFFER_BYTES) as Long
-        if (length < 0) {
-            val errno = state.errno()
-            return if (errno == Errno.EAGAIN || errno == Errno.EINTR) emptyList() else null
-        }
+        val buffer = arena.allocate(INOTIFY_BUFFER_BYTES.toLong(), 8)
+        val length = readCall.invokeWithArguments(state, fd, buffer, INOTIFY_BUFFER_BYTES.toLong()) as Long
+        if (length < 0) return failedRead(state.errnoNumber())
         val records = mutableListOf<InotifyRecord>()
         var offset = 0L
         while (offset < length) {

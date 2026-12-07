@@ -25,8 +25,9 @@ internal class SharedInotify(private val calls: InotifyCalls) {
     private val readers = CoroutineScope(WatchWaits)
 
     /**
-     * A watch on each of [folders] and on each file of its names in it; [FolderWatch.Refused] when inotify refuses a
-     * folder or a new instance, and [FolderWatch.Missing] when a folder is not there.
+     * A watch on each of [folders] and on each file of its names in it, and on each folder [above] where inotify
+     * allows; [FolderWatch.Refused] when inotify refuses a folder or a new instance, and [FolderWatch.Missing] when a
+     * folder is not there.
      */
     fun subscribe(
         folders: Map<Path, Set<String>>,
@@ -40,21 +41,23 @@ internal class SharedInotify(private val calls: InotifyCalls) {
         val subscription = Subscription(instance, files)
         instance.subscriptions += subscription
         for ((folder, names) in folders) {
-            when (val added = instance.hold(subscription, folder.toString(), FOLDER_WATCH_MASK)) {
+            when (val added = instance.holdNeeded(subscription, folder.toString(), FOLDER_WATCH_MASK)) {
                 is AddedWatch.Added -> subscription.watchFolder(added.wd, names)
                 AddedWatch.Missing -> return subscription.closeWith(FolderWatch.Missing)
                 is AddedWatch.LimitReached -> return subscription.closeWith(FolderWatch.Refused(added.why))
                 is AddedWatch.Refused -> return subscription.closeWith(FolderWatch.Refused(added.why))
             }
         }
+        // Before the folders above, which a watch can do without, so near the watch limit they are what gives way.
+        subscription.watchFiles()
+        var allAboveWatched = above != null
         for ((folder, names) in above.orEmpty()) {
             when (val added = instance.hold(subscription, folder.toString(), ABOVE_WATCH_MASK)) {
                 is AddedWatch.Added -> subscription.watchAbove(added.wd, names)
-                else -> subscription.aboveUnwatched()
+                else -> allAboveWatched = false
             }
         }
-        subscription.waitsForNews = above != null && subscription.allAboveWatched
-        subscription.watchFiles()
+        subscription.waitsForNews = allAboveWatched
         subscription
     }
 
@@ -92,6 +95,21 @@ internal class SharedInotify(private val calls: InotifyCalls) {
                 counts[subscription] = (counts[subscription] ?: 0) + 1
             }
             return added
+        }
+
+        /**
+         * [hold] for a watch [subscription] cannot do without: near the watch limit every watch's folders above give
+         * way first, as each can do without them.
+         */
+        fun holdNeeded(
+            subscription: Subscription,
+            path: String,
+            mask: Int,
+        ): AddedWatch {
+            val added = hold(subscription, path, mask)
+            if (added !is AddedWatch.LimitReached || subscriptions.none { it.holdsAbove }) return added
+            subscriptions.forEach { it.giveUpAbove() }
+            return hold(subscription, path, mask)
         }
 
         /** Drops one of [subscription]'s holds on [wd], and the watch itself with its last holder. */
@@ -181,15 +199,14 @@ internal class SharedInotify(private val calls: InotifyCalls) {
         private val fileWatches = mutableMapOf<Path, Int>()
         private val namesAboveByWatch = mutableMapOf<Int, Set<String>>()
 
-        /** Whether every folder above was watched, so a move on the way is told and needs no lookup on a timer. */
-        var allAboveWatched = true
-            private set
+        // One entry per hold taken, as two spellings of one folder above are one watch held twice.
+        private val aboveHolds = mutableListOf<Int>()
 
-        /** Whether [next] waits for news alone, with no quiet slice to look again on: every folder above watched. */
+        /** Whether [next] waits [IDLE_RECHECK_MILLIS] for news, not a quiet slice: every folder above is watched. */
         var waitsForNews = false
 
         // A file there but not watched because the watch limit is reached would lose writes through its other names.
-        private var refused = false
+        private var refusal: String? = null
         private var pending: Wake? = null
         private var rewatch = false
         private val news = Channel<Unit>(Channel.CONFLATED)
@@ -207,28 +224,39 @@ internal class SharedInotify(private val calls: InotifyCalls) {
             wd: Int,
             names: Set<String>,
         ) {
+            aboveHolds += wd
             namesAboveByWatch[wd] = namesAboveByWatch[wd].orEmpty() + names
-        }
-
-        fun aboveUnwatched() {
-            allAboveWatched = false
         }
 
         /** Watches whatever file is at each of [files] now, following a link, and drops a watch on one replaced. */
         fun watchFiles() {
             for (file in files) {
-                val added = instance.hold(this, file.toString(), FILE_WATCH_MASK)
-                if (added is AddedWatch.LimitReached) refused = true
+                val added = instance.holdNeeded(this, file.toString(), FILE_WATCH_MASK)
+                if (added is AddedWatch.LimitReached) refuse(added.why)
                 val old = if (added is AddedWatch.Added) fileWatches.put(file, added.wd) else fileWatches.remove(file)
                 if (old != null) instance.release(this, old)
             }
+        }
+
+        val holdsAbove: Boolean get() = aboveHolds.isNotEmpty()
+
+        fun giveUpAbove() {
+            if (aboveHolds.isEmpty()) return
+            aboveHolds.forEach { instance.release(this, it) }
+            aboveHolds.clear()
+            namesAboveByWatch.clear()
+            waitsForNews = false
+            // What they would have told, unread events included, is told no more, so a waiting watch looks now.
+            pending = strongest(setOfNotNull(pending, Wake.Look))
+            val _ = news.trySend(Unit)
         }
 
         /** Adds what [record] says to the wake waiting for [next], when it is about something this watch asked for. */
         fun deliver(record: InotifyRecord) {
             namesAboveByWatch[record.wd]?.let { names ->
                 // A name with no record is the folder above itself going or moving.
-                if (record.mask and ABOVE_WATCH_MASK != 0 && (record.name == null || record.name in names)) {
+                val told = record.mask and (ABOVE_WATCH_MASK or ALWAYS_TOLD) != 0
+                if (told && (record.name == null || record.name in names)) {
                     pending = strongest(setOfNotNull(pending, Wake.Look))
                     val _ = news.trySend(Unit)
                 }
@@ -236,6 +264,8 @@ internal class SharedInotify(private val calls: InotifyCalls) {
             val onFolderWatch = record.wd in namesByWatch
             val asked = (if (onFolderWatch) FOLDER_WATCH_MASK else 0) or
                 (if (record.wd in fileWatches.values) FILE_WATCH_MASK else 0)
+            // A watch held only for a folder above tells of a move on the way, never of a change to the file.
+            if (asked == 0 && record.wd in namesAboveByWatch) return
             // Another holder's events on a shared watch are not this one's news.
             if (record.mask and (asked or ALWAYS_TOLD) == 0) return
             val wake = wakeFor(record.mask, onFolderWatch, hasName = record.name != null) {
@@ -246,20 +276,23 @@ internal class SharedInotify(private val calls: InotifyCalls) {
             val _ = news.trySend(Unit)
         }
 
-        fun refuse() {
-            refused = true
+        fun refuse(why: String = SYSTEM_ENDED_WATCH) {
+            if (refusal == null) refusal = why
             val _ = news.trySend(Unit)
         }
+
+        override val refusedWhy: String get() = lock.withLock { refusal } ?: SYSTEM_ENDED_WATCH
 
         // Taking the news may wait for the reader's lock and add watches; only waiting for it suspends.
         override suspend fun next(dispatcher: CoroutineDispatcher): Wake {
             withContext(dispatcher) { take() }?.let { return it }
-            if (waitsForNews) news.receive() else withTimeoutOrNull(WAIT_SLICE_MILLIS.milliseconds) { news.receive() }
+            val slice = if (lock.withLock { waitsForNews }) IDLE_RECHECK_MILLIS else WAIT_SLICE_MILLIS
+            withTimeoutOrNull(slice.milliseconds) { news.receive() }
             return withContext(dispatcher) { take() } ?: Wake.Quiet
         }
 
         private fun take(): Wake? = lock.withLock {
-            if (refused) return Wake.Refused
+            if (refusal != null) return Wake.Refused
             val wake = pending
             pending = null
             if (rewatch) {
@@ -278,7 +311,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
             if (this !in instance.subscriptions) return
             folderWatches.forEach { instance.release(this, it) }
             fileWatches.values.forEach { instance.release(this, it) }
-            namesAboveByWatch.keys.forEach { instance.release(this, it) }
+            aboveHolds.forEach { instance.release(this, it) }
             instance.leave(this)
         }
     }

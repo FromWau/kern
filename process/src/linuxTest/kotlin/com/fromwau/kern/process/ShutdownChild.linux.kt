@@ -2,38 +2,38 @@
 
 package com.fromwau.kern.process
 
+import com.fromwau.kern.host.reportUncaught
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.isSuccess
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.experimental.ExperimentalNativeApi
-import kotlin.native.getUnhandledExceptionHook
 import kotlin.native.setUnhandledExceptionHook
 import kotlin.system.exitProcess
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.staticCFunction
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
-import kotlinx.cinterop.addressOf
 import platform.posix.SIGHUP
 import platform.posix.SIGINT
 import platform.posix.SIGPIPE
 import platform.posix.SIGTERM
 import platform.posix.SIG_BLOCK
 import platform.posix.SIG_DFL
-import platform.posix.signal
 import platform.posix.atexit
 import platform.posix.pause
-import platform.posix.sleep
-import platform.posix.usleep
 import platform.posix.pthread_self
 import platform.posix.pthread_sigmask
 import platform.posix.sigismember
+import platform.posix.signal
 import platform.posix.sigset_t
+import platform.posix.sleep
+import platform.posix.usleep
 import platform.posix.write
 
 private val mainThread = pthread_self()
@@ -67,12 +67,12 @@ fun shutdownChildMain(args: Array<String>) {
             say("main throws")
             error("main failed")
         }
-        // A kern module reports a bug of its own it can hand to no caller as kern:exec-coroutines does.
+        // A kern module reports a bug of its own it can hand to no caller through kern:host's reportUncaught.
         "app hook, kern bug during the handler" -> {
             setUnhandledExceptionHook { say("app hook saw ${it.message}") }
             install {
                 val bug = IllegalStateException("a reader bug")
-                getUnhandledExceptionHook()?.invoke(bug) ?: bug.printStackTrace()
+                reportUncaught(bug)
                 say("handler finished")
             }
         }

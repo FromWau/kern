@@ -3,6 +3,8 @@ package com.fromwau.kern.fs.coroutines
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -127,6 +129,7 @@ class SharedInotifyTest {
         val watch = assertIs<FolderWaker>(SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"))))
 
         assertEquals(Wake.Refused, watch.next(WatchWaits))
+        assertEquals(callFailed("inotify_add_watch /w/x/a", 28, "ENOSPC"), watch.refusedWhy)
         watch.close()
     }
 
@@ -158,6 +161,16 @@ class SharedInotifyTest {
     }
 
     @Test
+    fun `a folder above unmounted wakes its watcher to look and tells no change`() = runBlocking {
+        val watch = watchWithAbove()
+
+        kernel.deliver(InotifyRecord(kernel.wdOf("/w"), InotifyEvent.UNMOUNT.bit, null))
+
+        assertEquals(Wake.Look, watch.nextNews())
+        watch.close()
+    }
+
+    @Test
     fun `a folder above moved itself wakes its watcher to look`() = runBlocking {
         val watch = watchWithAbove()
 
@@ -176,14 +189,99 @@ class SharedInotifyTest {
     }
 
     @Test
+    fun `a watcher whose folders above are all watched still wakes quiet to look again now and then`() = runBlocking {
+        val watch = watchWithAbove()
+
+        assertEquals(Wake.Quiet, withTimeout(IDLE_RECHECK_MILLIS.milliseconds * 2) { watch.next(WatchWaits) })
+        watch.close()
+    }
+
+    @Test
     fun `a watcher with a folder above refused wakes quiet each slice to look again`() = runBlocking {
         val kernel = FakeInotifyCalls(existing = setOf("/w", "/w/x"), forbidden = setOf("/w"))
         val watch = assertIs<FolderWaker>(
             SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")), above = mapOf(Path("/w") to setOf("x"))),
         )
 
-        assertEquals(Wake.Quiet, withTimeout(10.seconds) { watch.next(WatchWaits) })
+        assertEquals(Wake.Quiet, withTimeout(WAIT_SLICE_MILLIS.milliseconds * 3) { watch.next(WatchWaits) })
         watch.close()
+    }
+
+    @Test
+    fun `near the watch limit the folders above give way to the file watches`() = runBlocking {
+        // Room for the folder and its file, but not for the folder above them.
+        val kernel = FakeInotifyCalls(existing = setOf("/w", "/w/x", "/w/x/a"), watchLimit = 2)
+        val above = mapOf(Path("/w") to setOf("x"))
+        val watch = assertIs<FolderWaker>(SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")), above))
+
+        assertEquals(Wake.Quiet, withTimeout(WAIT_SLICE_MILLIS.milliseconds * 3) { watch.next(WatchWaits) })
+        assertEquals(setOf("/w/x", "/w/x/a"), kernel.watched())
+        watch.close()
+    }
+
+    @Test
+    fun `a file made later past the watch limit takes the place of the folders above`() = runBlocking {
+        // Room for the folder and the folder above it, so the file made later finds the limit reached.
+        val kernel = FakeInotifyCalls(existing = setOf("/w", "/w/x"), watchLimit = 2)
+        val above = mapOf(Path("/w") to setOf("x"))
+        val watch = assertIs<FolderWaker>(SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")), above))
+
+        kernel.create("/w/x/a")
+        kernel.deliver(InotifyRecord(kernel.wdOf("/w/x"), InotifyEvent.CREATE.bit, "a"))
+
+        assertEquals(Wake.Changed, watch.nextNews())
+        assertEquals(Wake.Look, watch.nextNews())
+        assertEquals(Wake.Quiet, withTimeout(WAIT_SLICE_MILLIS.milliseconds * 3) { watch.next(WatchWaits) })
+        assertEquals(setOf("/w/x", "/w/x/a"), kernel.watched())
+        watch.close()
+    }
+
+    @Test
+    fun `a watch past the limit takes the place of another watch's folders above`() = runBlocking {
+        // Room for one watch's folder, file and folder above, and the other's folder, but not its file.
+        val kernel = FakeInotifyCalls(existing = setOf("/w", "/w/x", "/w/x/a", "/w/y", "/w/y/b"), watchLimit = 4)
+        val inotify = SharedInotify(kernel)
+        val first = assertIs<FolderWaker>(
+            inotify.subscribe(mapOf(Path("/w/x") to setOf("a")), above = mapOf(Path("/w") to setOf("x"))),
+        )
+
+        val second = assertIs<FolderWaker>(inotify.subscribe(mapOf(Path("/w/y") to setOf("b"))))
+
+        assertEquals(Wake.Quiet, withTimeout(WAIT_SLICE_MILLIS.milliseconds * 3) { second.next(WatchWaits) })
+        assertEquals(Wake.Look, withTimeout(WAIT_SLICE_MILLIS.milliseconds * 3) { first.next(WatchWaits) })
+        assertEquals(Wake.Quiet, withTimeout(WAIT_SLICE_MILLIS.milliseconds * 3) { first.next(WatchWaits) })
+        assertEquals(setOf("/w/x", "/w/x/a", "/w/y", "/w/y/b"), kernel.watched())
+        first.close()
+        second.close()
+    }
+
+    @Test
+    fun `a watch waiting for news wakes to look once its folders above are given up`() = runBlocking {
+        val kernel = FakeInotifyCalls(existing = setOf("/w", "/w/x", "/w/x/a", "/w/y", "/w/y/b"), watchLimit = 4)
+        val inotify = SharedInotify(kernel)
+        val first = assertIs<FolderWaker>(
+            inotify.subscribe(mapOf(Path("/w/x") to setOf("a")), above = mapOf(Path("/w") to setOf("x"))),
+        )
+        val waiting = async { first.next(WatchWaits) }
+        delay(WAIT_SLICE_MILLIS.milliseconds)
+
+        val second = assertIs<FolderWaker>(inotify.subscribe(mapOf(Path("/w/y") to setOf("b"))))
+
+        // What the folders above would have told is no longer told, so it has to look.
+        assertEquals(Wake.Look, withTimeout(WAIT_SLICE_MILLIS.milliseconds * 3) { waiting.await() })
+        first.close()
+        second.close()
+    }
+
+    @Test
+    fun `closing a watcher removes a watch above it held under two spellings`() {
+        val kernel = FakeInotifyCalls(existing = setOf("/w", "/w/x"), sameAs = mapOf("/w/x/.." to "/w"))
+        val above = mapOf(Path("/w") to setOf("x"), Path("/w/x/..") to setOf("x"))
+        val watch = assertIs<FolderWaker>(SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")), above))
+
+        watch.close()
+
+        assertEquals(emptySet(), kernel.watched())
     }
 
     @Test
@@ -205,15 +303,18 @@ class SharedInotifyTest {
 /**
  * inotify as the kernel keeps it, in memory: one watch per path given the lowest number free, at most [watchLimit] of
  * them as `max_user_watches` allows, an IN_IGNORED queued for each removed watch, and events readable only once
- * delivered. A [forbidden] path is refused as EACCES, and no instance opens unless it [opens], as with EMFILE.
+ * delivered. A [forbidden] path is refused as EACCES, and no instance opens unless it [opens], as with EMFILE. A path
+ * in [sameAs] is another spelling of the folder it maps to, so both get that folder's one watch.
  */
 private class FakeInotifyCalls(
-    private val existing: Set<String>,
+    existing: Set<String>,
     private val watchLimit: Int = Int.MAX_VALUE,
     private val forbidden: Set<String> = emptySet(),
     private val opens: Boolean = true,
+    private val sameAs: Map<String, String> = emptyMap(),
 ) : InotifyCalls {
     private val lock = reentrantLock()
+    private val existing = existing.toMutableSet()
     private var nextFd = 3
     private val fds = mutableSetOf<Int>()
     private val watches = mutableMapOf<String, Int>()
@@ -226,6 +327,8 @@ private class FakeInotifyCalls(
     fun watched(): Set<String> = lock.withLock { watches.keys.toSet() }
 
     fun openFds(): Set<Int> = lock.withLock { fds.toSet() }
+
+    fun create(path: String): Unit = lock.withLock { existing += path }
 
     fun queue(record: InotifyRecord): Unit = lock.withLock { queued += record }
 
@@ -249,6 +352,7 @@ private class FakeInotifyCalls(
         path: String,
         mask: Int,
     ): AddedWatch = lock.withLock {
+        val path = sameAs[path] ?: path
         if (path !in existing) return AddedWatch.Missing
         if (path in forbidden) return AddedWatch.Refused(callFailed("inotify_add_watch $path", 13, null))
         if (path !in watches && watches.size >= watchLimit) {

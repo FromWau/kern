@@ -62,8 +62,8 @@ public sealed interface ExecError : ResultError {
     public data class InterpreterMissing(val program: String) : StartError
 
     /**
-     * This platform cannot start children: a JVM other than one on x86_64 or aarch64 Linux, a JVM that denies this
-     * library native access, or a C library too old for what the command asks.
+     * This platform cannot start children: a JVM other than one on x86_64 Linux, a JVM that denies this library
+     * native access, or a JVM where kern's spawn helper cannot be written or run.
      *
      * @property reason what is missing and how to get it, where there is a way.
      */

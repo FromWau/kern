@@ -22,6 +22,7 @@ import kotlin.uuid.Uuid
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.writeString
+import platform.posix.O_RDONLY
 import platform.posix.S_IRGRP
 import platform.posix.S_IROTH
 import platform.posix.S_IRUSR
@@ -31,6 +32,8 @@ import platform.posix.S_IWUSR
 import platform.posix.S_IXGRP
 import platform.posix.S_IXOTH
 import platform.posix.S_IXUSR
+import platform.posix.close
+import platform.posix.open
 
 class FilesLinuxTest {
     private val dir = newTempDir()
@@ -1861,6 +1864,22 @@ class FilesLinuxTest {
             assertEquals(Ok(Path(dir.realPath().assertSuccess(), "sub", "a.txt")), Path("sub/a.txt").canonicalPath())
         } finally {
             changeDirectory(previous)
+        }
+    }
+
+    @Test
+    fun `a deleted file read through its proc fd link is read by a judged read`() {
+        val file = (dir / "a.txt").writeRaw("abc")
+        val fd = open(file.toString(), O_RDONLY)
+        check(fd >= 0)
+        try {
+            SystemFileSystem.delete(file)
+            val link = Path("/proc/self/fd/$fd")
+
+            assertEquals("abc", link.readBytes(accept = { true }).assertSuccess().decodeToString())
+            assertEquals("abc", link.readWhole(maxBytes = null, trusted = true).assertSuccess().decodeToString())
+        } finally {
+            close(fd)
         }
     }
 }

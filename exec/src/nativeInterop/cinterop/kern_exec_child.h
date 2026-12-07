@@ -34,7 +34,7 @@
 #define CLOSE_RANGE_CLOEXEC (1U << 2)
 #endif
 
-// The step of a start that failed; kern_exec_spawn returns it negated.
+// The step of a start that failed; kern_exec_spawn returns it negated. SpawnHelperProtocol.kt holds the JVM copy.
 #define KERN_EXEC_STEP_START 1
 #define KERN_EXEC_STEP_CHDIR 2
 #define KERN_EXEC_STEP_EXEC 3
@@ -47,6 +47,12 @@ struct kern_exec_dirent {
     unsigned char type;
     char name[];
 };
+
+// The open-file limit, 1024 where the system cannot say; taken before a fork, as sysconf is not async-signal-safe.
+static long kern_exec_fd_limit(void) {
+    long limit = sysconf(_SC_OPEN_MAX);
+    return limit > 0 ? limit : 1024;
+}
 
 // Marks every descriptor from first on close-on-exec, for kernels without CLOSE_RANGE_CLOEXEC. Async-signal-safe:
 // it lists /proc/self/fd with raw getdents64, since counting up to the open-file limit takes minutes where a container
@@ -144,9 +150,10 @@ static void kern_exec_child(const char *path, char *const argv[], char *const en
     }
     // Every descriptor opened without close-on-exec would reach the program; CLOSE_RANGE_CLOEXEC needs Linux 5.11.
     if (syscall(SYS_close_range, 3, ~0U, CLOSE_RANGE_CLOEXEC) != 0) kern_exec_cloexec_from(3, fd_limit);
-    // Signals stay blocked from the fork until the mask below: a handler of this process would run its code here. A
-    // handled one that arrived meanwhile is dropped, since this process handled it and the child has left its group.
-    // Only one sent to the child's pid between the helper's ignore and its default still acts. An ignore stays.
+    // After a fork, signals stay blocked until the mask below, since a handler of this process would run its code here;
+    // the JVM's helper runs with no handler, its exec having reset them. A handled one that arrived meanwhile is
+    // dropped, since the parent handled it and the child has left its group. Only one sent to the child's pid between
+    // the ignore and the default of kern_exec_drop_then_default still acts. An ignore stays.
     for (int signal = 1; signal < NSIG; signal++) {
         struct sigaction current;
         if (sigaction(signal, 0, &current) != 0) continue;
@@ -157,7 +164,7 @@ static void kern_exec_child(const char *path, char *const argv[], char *const en
     // These even when ignored: an inherited ignore would hide a failed write and have the system reap the program's
     // children. One left at its default acts in the child as it would have here.
     const int defaulted[] = { SIGPIPE, SIGXFSZ, SIGCHLD };
-    for (int i = 0; i < 3; i++) {
+    for (size_t i = 0; i < sizeof defaulted / sizeof defaulted[0]; i++) {
         struct sigaction current;
         if (sigaction(defaulted[i], 0, &current) != 0) goto failed;
         if (current.sa_handler == SIG_DFL) continue;

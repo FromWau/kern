@@ -1,0 +1,40 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.result.assertSuccess
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+
+/** Which folders a walk keeps open, counted as this process's open descriptors. */
+class WalkHoldsTest {
+    private val dir = newTempDir()
+
+    @AfterTest
+    fun cleanUp() {
+        dir.deleteTree()
+    }
+
+    private fun openDescriptors(): Int = SystemFileSystem.list(Path("/proc/self/fd")).size
+
+    @Test
+    fun `a walk paused at an entry holds no folder open`() {
+        createDirectoriesRaw(dir / "sub" / "inner")
+        (dir / "sub" / "a").writeRaw("a")
+        // A first walk loads what it needs, such as a class from a jar the JVM then keeps open, before the count.
+        val _ = dir.walkTopDown().assertSuccess().toList()
+        val before = openDescriptors()
+        var whileListing = 0
+
+        val entries = dir.walkTopDown(enter = { whileListing = maxOf(whileListing, openDescriptors()); true })
+            .assertSuccess()
+            .iterator()
+        while (entries.next().assertSuccess().path != dir / "sub" / "a") continue
+
+        // The folder being listed is open while enter is asked, so the count sees a held folder.
+        assertTrue(whileListing > before, "while listing $whileListing, before $before")
+        assertEquals(before, openDescriptors())
+    }
+}

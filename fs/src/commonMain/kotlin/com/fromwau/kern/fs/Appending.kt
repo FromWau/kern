@@ -104,7 +104,7 @@ private fun Path.openOnce(ownerOnly: Boolean): Result<AppendFile, FileError> {
         }
         is Result.Error -> if (found.error !is FileError.NotFound) return found
     }
-    return openAppendFile(this, OWNER_READ_WRITE.takeIf { ownerOnly })
+    return openAppendFile(this, ownerOnlyFileMode(ownerOnly))
 }
 
 /**

@@ -73,6 +73,21 @@ class ChangesAboveTest {
     }
 
     @Test
+    fun `a folder above a folder link's target moved away is answered at once`() {
+        (dir / "releases" / "v1" / "app.toml").writeText("a = 1").assertSuccess()
+        (dir / "app").createDirectories().assertSuccess()
+        val current = dir / "app" / "current"
+        current.createSymlink(Path("../releases/v1")).assertSuccess()
+
+        watching(current / "app.toml") {
+            assertEquals(5, receive())
+            (dir / "releases").moveTo(dir / "old").assertSuccess()
+            // Well inside the safety re-check, so only an event can answer it.
+            assertEquals(null, withTimeout(2.seconds) { receive() })
+        }
+    }
+
+    @Test
     fun `a folder link on the way pointed elsewhere is answered`() {
         (dir / "releases" / "v1" / "app.toml").writeText("a = 1").assertSuccess()
         (dir / "releases" / "v2" / "app.toml").writeText("a = 10").assertSuccess()
@@ -85,6 +100,27 @@ class ChangesAboveTest {
             current.switchSymlinkTo(Path("../releases/v2")).assertSuccess()
             var size = receive()
             while (size != 6L) size = receive()
+        }
+    }
+
+    @Test
+    fun `a link inside a folder link's target pointed elsewhere is answered at once`() {
+        (dir / "releases" / "v1" / "app.toml").writeText("a = 1").assertSuccess()
+        (dir / "releases" / "v2" / "app.toml").writeText("a = 10").assertSuccess()
+        (dir / "channels").createDirectories().assertSuccess()
+        val stable = dir / "channels" / "stable"
+        stable.createSymlink(Path("../releases/v1")).assertSuccess()
+        (dir / "app").createDirectories().assertSuccess()
+        (dir / "app" / "current").createSymlink(Path("../channels/stable")).assertSuccess()
+
+        watching(dir / "app" / "current" / "app.toml") {
+            assertEquals(5, receive())
+            stable.switchSymlinkTo(Path("../releases/v2")).assertSuccess()
+            // Well inside the safety re-check, so only an event can answer it.
+            withTimeout(2.seconds) {
+                var size = receive()
+                while (size != 6L) size = receive()
+            }
         }
     }
 }

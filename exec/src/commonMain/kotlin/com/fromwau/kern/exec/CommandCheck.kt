@@ -2,6 +2,10 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.env.NameProblem
 import com.fromwau.kern.env.nameProblemOf
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.text.decodeUtf8
 
 private const val NUL = '\u0000'
 
@@ -41,3 +45,23 @@ internal const val NEW_FILE_MODE: Int = 0b110_110_110
 /** The file [output] names, as this process opens it: a relative one from the child's working folder. */
 internal fun Command.fileOf(output: Output.File): String =
     fromWorkingDirectory(output.path.toString(), workingDirectory).toString()
+
+/**
+ * Checks [command] the way every [SystemStarter] does before starting it: not empty, nothing [unstartableReason] finds,
+ * no [unsupported] reason, then its environment made from [inherited] and its program looked up on that `PATH`. Hands
+ * [start] the name the command gives, the path it was found at, and the environment as `NAME=value` entries.
+ */
+internal fun startChecked(
+    command: Command,
+    inherited: () -> List<ByteArray>,
+    unsupported: () -> String? = { null },
+    start: (name: String, program: String, environment: List<ByteArray>) -> Result<Child, ExecError.StartError>,
+): Result<Child, ExecError.StartError> {
+    val name = command.argv.firstOrNull() ?: return Err(ExecError.EmptyCommand)
+    command.unstartableReason()?.let { return Err(ExecError.InvalidCommand(command.argv, it)) }
+    unsupported()?.let { return Err(ExecError.Unsupported(it)) }
+    val environment = childEnvironment(command.environment, inherited)
+    return lookUp(name, environment.valueOf("PATH")?.decodeUtf8(), command.workingDirectory).flatMap { program ->
+        start(name, program, environmentEntries(environment))
+    }
+}

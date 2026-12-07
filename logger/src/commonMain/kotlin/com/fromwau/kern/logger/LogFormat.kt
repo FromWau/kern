@@ -15,9 +15,8 @@ public enum class LogFormat {
 /** Whether a console line is wrapped in ANSI colour. A [LogFormat.JSON] line never is. */
 public enum class ColorMode {
     /**
-     * Colour only when the stream is a terminal. A non-empty `NO_COLOR` turns it off. Otherwise a `FORCE_COLOR` or
-     * `CLICOLOR_FORCE` set to anything but empty, `0` or `false` turns it on, even into a pipe or under `TERM=dumb`.
-     * Without those, `CLICOLOR=0` or `TERM=dumb` turns it off.
+     * Colour when the stream is a terminal, unless the environment's colour variables say otherwise, as
+     * [com.fromwau.kern.terminal.ansiEnabled] decides.
      */
     AUTO,
 

@@ -110,6 +110,7 @@ private class DescriptorAppendFile(
         if (fstat(descriptor, info.ptr) != 0) return@memScoped Err(inaccessible(path, errnoFailure(about = path)))
         Ok(
             when {
+                // Gone from every name, whatever name reached it: unlike a read, a magic link changes nothing here.
                 info.st_nlink.convert<Long>() == 0L -> AppendState.Deleted
                 atPath == opened -> AppendState.Same
                 else -> AppendState.Moved

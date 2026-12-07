@@ -20,9 +20,6 @@ import platform.posix.EAGAIN
 import platform.posix.EMFILE
 import platform.posix.ENFILE
 import platform.posix.ENOMEM
-import platform.posix.SIGHUP
-import platform.posix.SIGINT
-import platform.posix.SIGTERM
 
 private val handler = AtomicReference<((ShutdownRequest) -> Int)?>(null)
 
@@ -46,12 +43,8 @@ private fun installed(failure: Int): EmptyResult<ShutdownError> = when (failure)
     else -> Err(ShutdownError.System(failure))
 }
 
-private fun requestFor(signal: Int): ShutdownRequest? = when (signal) {
-    SIGINT -> ShutdownRequest.Interrupt
-    SIGTERM -> ShutdownRequest.Terminate
-    SIGHUP -> ShutdownRequest.Hangup
-    else -> null
-}
+/** The request whose signal is numbered [signal], or null for any other. */
+internal fun requestFor(signal: Int): ShutdownRequest? = ShutdownRequest.entries.firstOrNull { it.signal == signal }
 
 /** Runs on the C reader thread, outside any signal handler, for the first request only. */
 private fun onSignal(signal: Int) {

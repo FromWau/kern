@@ -2,7 +2,6 @@ package com.fromwau.kern.env
 
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.hostOs
-import com.fromwau.kern.text.decodeUtf8
 import java.io.IOException
 import java.nio.charset.Charset
 import java.nio.file.Files
@@ -68,35 +67,24 @@ internal fun redecoded(fromJdk: Map<String, String>, environ: ByteArray, charset
 }
 
 /** The `NAME=value` entries of [environ], each ending in a NUL, that have a name. */
-private fun entriesOf(environ: ByteArray): List<ByteArray> {
-    val entries = ArrayList<ByteArray>()
+private fun entriesOf(environ: ByteArray): List<EnvironmentEntry> {
+    val entries = ArrayList<EnvironmentEntry>()
     var start = 0
     for (end in environ.indices) {
         if (environ[end] != 0.toByte()) continue
-        if (end > start && environ[start] != '='.code.toByte()) entries += environ.copyOfRange(start, end)
+        splitEntry(environ.copyOfRange(start, end))?.let { entries += it }
         start = end + 1
     }
-    return entries.filter { it.indexOf('='.code.toByte()) > 0 }
+    return entries
 }
 
 /** This entry's name as each of [charsets] reads it. */
-private fun ByteArray.jdkNames(charsets: List<Charset>): List<String> {
-    val separator = indexOf('='.code.toByte())
-    return charsets.map { String(this, 0, separator, it) }.distinct()
-}
+private fun EnvironmentEntry.jdkNames(charsets: List<Charset>): List<String> =
+    charsets.map { String(name, it) }.distinct()
 
 /** Whether this entry's value, decoded with one of [charsets], is [text]. */
-private fun ByteArray.valueReadsAs(text: String, charsets: List<Charset>): Boolean {
-    val start = indexOf('='.code.toByte()) + 1
-    return charsets.any { String(this, start, size - start, it) == text }
-}
-
-/** This entry's name as UTF-8, or null when its bytes are not UTF-8. */
-private fun ByteArray.utf8Name(): String? {
-    val bytes = copyOfRange(0, indexOf('='.code.toByte()))
-    val name = bytes.decodeUtf8()
-    return name.takeIf { it.encodeToByteArray().contentEquals(bytes) }
-}
+private fun EnvironmentEntry.valueReadsAs(text: String, charsets: List<Charset>): Boolean =
+    charsets.any { String(value, it) == text }
 
 /** The charsets a JDK may have decoded the environment with: its locale's from 19 on, its default before. */
 private fun jdkCharsets(): List<Charset> {

@@ -431,7 +431,7 @@ private fun entriesUnder(
                     }
                     if (folder != null) yield(Ok(folder))
                     yieldAll(yielded)
-                    // What enter threw ends the walk only after what was judged before it, as it always has.
+                    // What enter threw ends the walk only once what was judged before it is yielded.
                     if (thrown != null) throw thrown
                     pending.addAll(0, subdirectories)
                 }
@@ -617,7 +617,7 @@ private fun Path.walkStep(
     if (found.type != FileType.Directory) return WalkStep.Skip(WalkSkip.NotFileOrFolder(found.type))
     val folder = WalkEntry.Folder(this, relative)
     val realFolder = if (isLink || entered != null || rules.excluded.isNotEmpty()) real.value else null
-    // Resolved after the look, so a folder swapped for a link since was resolved through it.
+    // Resolved by path after the look, so a folder swapped for a link since was resolved through it; a held one is not.
     if (realFolder != null && !isLink && heldIn == null && lookups.isLink(this)) return WalkStep.Skip(WalkSkip.Changed)
     if (entered == null) {
         return rules.refusal(folder, real)?.let { WalkStep.Skip(it) } ?: WalkStep.Folder(folder, real = null, isLink)

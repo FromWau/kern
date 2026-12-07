@@ -351,20 +351,29 @@ class FileReadsTest {
 
     @Test
     fun `accept is not asked about a file refused before it is opened`() {
-        val file = (dir / "a.txt").writeRaw("abcdef")
         var asked = false
 
-        val asking = { _: FileInfo ->
+        val folder = dir.readText(accept = { _: FileInfo ->
             asked = true
             true
-        }
+        })
 
-        val tooLarge = file.readBytes(maxBytes = 3, accept = asking)
-        val folder = dir.readText(accept = asking)
-
-        assertEquals(Err(FileError.TooLarge(file, 3, 6)), tooLarge)
         assertEquals(Err(FileError.NotRegularFile(dir, FileType.Directory)), folder)
         assertFalse(asked)
+    }
+
+    @Test
+    fun `accept is asked about the opened file before its size refuses it`() {
+        val file = (dir / "a.txt").writeRaw("abcdef")
+        var asked: FileInfo? = null
+
+        val tooLarge = file.readBytes(maxBytes = 3, accept = { info: FileInfo ->
+            asked = info
+            true
+        })
+
+        assertEquals(Err(FileError.TooLarge(file, 3, 6)), tooLarge)
+        assertEquals(6L, asked?.size)
     }
 
     @Test

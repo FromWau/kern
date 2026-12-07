@@ -72,9 +72,11 @@ internal fun Writer.makeStage(name: String): Result<WriterStage, FileError> = na
     val path = root / name
     spot.level.typeOrError(spot.name, path).getOrElse { return@named Err(it) }
         ?.let { return@named Err(FileError.AlreadyExists(path, it)) }
-    val stage = spot.level.pathOf(spot.name).besideWith(STAGE_SUFFIX)
+    val stage = spot.level
+        .pathOf(spot.name)
+        .stagedBeside(STAGE_SUFFIX, LongName.Stage, named = path)
+        .getOrElse { return@named Err(it) }
     val claim = stage.stageClaim()
-    path.tooLongToStage(claim, LongName.Stage)?.let { return@named it }
     val folderNames = name.substringBeforeLast('/', missingDelimiterValue = "")
     val beside = { entry: String -> if (folderNames.isEmpty()) entry else "$folderNames/$entry" }
     val unopened = { lockFile: Path, failure: Exception -> writeFailed(path, failure, at = FailedAt.Claim(lockFile)) }
@@ -96,11 +98,12 @@ internal fun Writer.makeStage(name: String): Result<WriterStage, FileError> = na
     Ok(WriterStage(stageWriter, beside(stage.name), beside(claim.name), held))
 }
 
-/** Renames [stage] to [name], unless something is there by now. */
+/** Renames [stage] to [name], unless something is there by now; [afterCheck] runs between the two, for tests. */
 @PublishedApi
 internal fun Writer.placeStage(
     name: String,
     stage: WriterStage,
+    afterCheck: () -> Unit = {},
 ): EmptyResult<FileError> = named(name) { session ->
     val spot = session.walk(name, LastName.Entry, makeFolders = true, folderMode = folderMode)
         .getOrElse { return@named Err(it) }
@@ -110,6 +113,7 @@ internal fun Writer.placeStage(
     }
     spot.level.typeOrError(spot.name, path).getOrElse { return@named Err(it) }
         ?.let { return@named Err(alreadyThere()) }
+    afterCheck()
     val staged = stage.writer.root.name
     val failure = when (val renamed = spot.level.renameNoReplace(staged, spot.name)) {
         NoReplaceRename.Renamed -> null
@@ -122,7 +126,11 @@ internal fun Writer.placeStage(
         }
         is NoReplaceRename.Failed -> renamed.failure
     }
-    if (failure != null) return@named Err(writeFailed(path, failure, at = FailedAt.Temp(stage.writer.root)))
+    if (failure != null) {
+        // A rename that replaces fails on a folder with files that appeared there after the check.
+        if (spot.level.typeOrError(spot.name, path).getOrNull() != null) return@named Err(alreadyThere())
+        return@named Err(writeFailed(path, failure, at = FailedAt.Temp(stage.writer.root)))
+    }
     val _ = spot.level.sync()
     Ok(Unit)
 }

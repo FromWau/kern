@@ -75,6 +75,28 @@ class StagedFoldersTest {
     }
 
     @Test
+    fun `a folder with files made between a writer's check and its rename is AlreadyExists and kept`() {
+        val writer = dir.writer().assertSuccess()
+        val target = dir / "pkg"
+        val stage = writer.makeStage("pkg").assertSuccess()
+        (stage.writer.root / "a.txt").writeRaw("mine")
+
+        val theirs = {
+            createDirectoriesRaw(target)
+            (target / "b.txt").writeRaw("theirs")
+        }
+
+        val placed = try {
+            writer.placeStage("pkg", stage, afterCheck = { theirs() })
+        } finally {
+            writer.removeStage(stage)
+        }
+
+        assertEquals(Err(FileError.AlreadyExists(dir.realPath().assertSuccess() / "pkg", FileType.Directory)), placed)
+        assertEquals(mapOf("b.txt" to "theirs"), target.tree())
+    }
+
+    @Test
     fun `what build throws is rethrown and the stage is removed`() {
         val target = dir / "pkg"
 

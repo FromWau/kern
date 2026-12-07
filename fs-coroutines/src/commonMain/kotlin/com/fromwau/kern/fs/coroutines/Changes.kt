@@ -7,6 +7,7 @@ import com.fromwau.kern.fs.Permissions
 import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.linkChain
+import com.fromwau.kern.fs.linksOnTheWay
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
@@ -55,7 +56,7 @@ import kotlin.time.Duration
  * as on a network file system, use [Watch.Poll].
  *
  * A symlink is watched in the folder of every link in its chain and in the folder of the file the chain ends at, up
- * to the 40 links Linux follows, each folder once however the chain spells it. On Linux every watch in the process
+ * to as many links as Linux follows, each folder once however the chain spells it. On Linux every watch in the process
  * shares one inotify instance, so thousands of watched folders hold one of the user's few instances; elsewhere each
  * collector has a system watch of its own. The chain is found again after each answer, so any link in it pointed
  * elsewhere moves the watch, and a folder the chain no longer passes through is no longer watched.
@@ -63,9 +64,10 @@ import kotlin.time.Duration
  * A link to a folder on the way, such as `current -> releases/v1`, is followed too. The watched folders are checked
  * again after each change, both where their real paths lead and whether another folder was put at a path, as
  * `mv top top.old; mv new top` does. Either moves the watch, with an answer when that changes what [info] answers. With
- * inotify each folder above is watched too, for the name on the way down, so such a move is told as it happens;
- * elsewhere, and where a folder above cannot be watched, they are also checked each quarter second. When the system
- * refuses to watch any of these folders, it falls back to these lookups too.
+ * inotify each folder above is watched too, above the path as spelled and above where each link leads, so such a move
+ * is told as it happens, and they are checked again every five seconds for what no event tells, as a mount; elsewhere,
+ * and where a folder above cannot be watched, they are also checked each quarter second. When the system
+ * refuses to watch any of these folders, it looks every [Watch.System.fallback] instead.
  *
  * A file on procfs or sysfs keeps its size and times while its text moves, so neither watch could ever tell it changed:
  * there the only answer is [FileError.Unwatchable], and the flow ends. Read such a file with [textChanges] and
@@ -105,7 +107,7 @@ internal fun Path.everyChange(
     }
 }
 
-/** Why a watch the system ended after it began is [FileError.WatchRefused]; the system gives no reason then. */
+/** The why of the [FileError.WatchRefused] for a watch the system ended after it began, which gives no reason. */
 internal const val SYSTEM_ENDED_WATCH = "the system ended the watch"
 
 /**
@@ -152,7 +154,8 @@ internal fun Path.changes(
                 // Read before the watch is set, so a folder put at its path while it is set up is told apart.
                 Triple(chain, watchedFolders(chain), folderIdentities(chain))
             }
-            val above = foldersAbove(chain)
+            // Each link on the way is read to find them, so only for a watch that will be opened.
+            val above = if (refused) null else withContext(dispatcher) { foldersAbove(chain, folders.keys) }
 
             // A link on the way to a watched folder, such as `current -> releases/v1`, tells its folder nothing when
             // pointed elsewhere, nor does a folder further up moved away, so both are checked after every wake.
@@ -195,7 +198,7 @@ internal fun Path.changes(
             }
             // A watch that fails because its folder went away, as on Windows, is no refusal.
             refused = lost == Wake.Refused && unmoved()
-            if (refused) fallBack(SYSTEM_ENDED_WATCH)
+            if (refused) fallBack(watch.refusedWhy)
         }
     }
         // On the dispatcher throughout, so a quiet wake costs no thread hop; Unconfined already runs in place, and its
@@ -224,7 +227,7 @@ private suspend fun awaitMissingFolder(
         while (wake in AWAIT_GOES_ON && withContext(dispatcher) { spot.isStillMissing() } && unmoved()) {
             wake = waker.nextThenYield(dispatcher)
         }
-        SYSTEM_ENDED_WATCH.takeIf { wake == Wake.Refused }
+        watch.refusedWhy.takeIf { wake == Wake.Refused }
     }
 }
 
@@ -283,13 +286,19 @@ private fun Path.folderIdentities(chain: List<Path>?): List<Any?> =
     (chain ?: listOf(this)).map { stop -> (stop.above() ?: stop).folderIdentity() }
 
 /**
- * Each folder above the folder of every path in [chain], as that path spells it, up to the root, with the name below
- * it on the way down, so a folder or link on the way that moves is told by the folder it moves in.
+ * Each folder above the folder of every path in [chain], as that path spells it, above each [watched] folder's real
+ * path, and above every link the lookup follows, up to the root, with the name below it on the way down, so a folder or
+ * link on the way that moves is told by the folder it moves in.
  */
-internal fun Path.foldersAbove(chain: List<Path>?): Map<Path, Set<String>> {
+@OptIn(InternalKernApi::class)
+private fun Path.foldersAbove(
+    chain: List<Path>?,
+    watched: Set<Path>,
+): Map<Path, Set<String>> {
     val namesByFolder = LinkedHashMap<Path, MutableSet<String>>()
-    for (stop in chain ?: listOf(this)) {
-        var below = stop.above() ?: continue
+    val links = linksOnTheWay().orEmpty()
+    for (start in (chain ?: listOf(this)).mapNotNull { it.above() } + watched + links) {
+        var below = start
         while (true) {
             val folder = below.above() ?: break
             namesByFolder.getOrPut(folder) { linkedSetOf() } += below.name
@@ -371,6 +380,9 @@ internal interface FolderWaker : FolderWatch, AutoCloseable {
      * waiting on [dispatcher].
      */
     suspend fun next(dispatcher: CoroutineDispatcher): Wake
+
+    /** Why the system ended this watch, once [next] answered [Wake.Refused]. */
+    val refusedWhy: String get() = SYSTEM_ENDED_WATCH
 }
 
 /**

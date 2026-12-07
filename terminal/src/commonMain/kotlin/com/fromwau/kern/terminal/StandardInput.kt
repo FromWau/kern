@@ -7,8 +7,8 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 
 /**
- * Standard input, read through one buffer: what [lines] read past the line it handed out stays for the next read of
- * either kind, so nothing is lost between them. [readChunk] reads the system's next bytes: how many, 0 at the end.
+ * Standard input, read through one [ChunkedLines] under a lock, so [readAll] and [lines] share what was read ahead and
+ * calls from several threads take turns. [readChunk] reads the system's next bytes: how many, 0 at the end.
  */
 @InternalKernApi
 public class StandardInput(readChunk: (buffer: ByteArray) -> Result<Int, ReadError>) {

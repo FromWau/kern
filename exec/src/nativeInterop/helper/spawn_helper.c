@@ -2,19 +2,39 @@
 // argument names, then becomes the program through the same child code as kern's Linux start, sending its own pidfd
 // back first. A program of its own, so the async-signal-safe rule of a forked child does not bind its reading.
 #include "kern_exec_child.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-// SpawnHelperProtocol.kt holds the same values for the JVM side.
-#define KERN_EXEC_HELPER_PROTOCOL "1"
+// SpawnHelperProtocol.kt holds the same values for the JVM side, and SpawnHelperProtocolJvmTest checks they agree.
+#define KERN_EXEC_HELPER_PROTOCOL "2"
 #define KERN_EXEC_HELPER_REFUSED 2
 #define KERN_EXEC_NEW_SESSION 1
 #define KERN_EXEC_HAS_DIRECTORY 2
 #define KERN_EXEC_MESSAGE_BYTES 65536
+#define KERN_EXEC_REFUSAL_BYTES 512
+#define QUOTED(x) #x
+#define TEXT_OF(x) QUOTED(x)
 
+// The socket the start comes on, once known; -1 before.
+static int request_socket = -1;
+
+// Sends why on the socket, as KERN_EXEC_HELPER_REFUSED and then the reason, so it never lands on the child's stderr;
+// only a helper run without kern's socket says it on stderr.
 static void refuse(const char *why, const char *asked) {
-    fprintf(stderr, "kern spawn helper: %s%s\n", why, asked != NULL ? asked : "null");
+    char message[KERN_EXEC_REFUSAL_BYTES];
+    message[0] = KERN_EXEC_HELPER_REFUSED;
+    int length = snprintf(message + 1, sizeof message - 1, "%s%s", why, asked != NULL ? asked : "null");
+    if (length < 0) length = 0;
+    if ((size_t) length > sizeof message - 2) length = (int) sizeof message - 2;
+    ssize_t sent = -1;
+    if (request_socket >= 0) {
+        do {
+            sent = send(request_socket, message, (size_t) length + 1, MSG_NOSIGNAL);
+        } while (sent < 0 && errno == EINTR);
+    }
+    if (sent < 0) fprintf(stderr, "kern spawn helper: %s\n", message + 1);
     exit(KERN_EXEC_HELPER_REFUSED);
 }
 
@@ -25,9 +45,17 @@ static unsigned char *read_request(int socket, size_t *size) {
     size_t expected = SIZE_MAX;
     unsigned char chunk[KERN_EXEC_MESSAGE_BYTES];
     while (expected == SIZE_MAX || have < expected + 4) {
-        ssize_t got = recv(socket, chunk, sizeof chunk, 0);
+        struct iovec vector = { chunk, sizeof chunk };
+        struct msghdr message = { 0 };
+        message.msg_iov = &vector;
+        message.msg_iovlen = 1;
+        ssize_t got = recvmsg(socket, &message, 0);
         if (got < 0 && errno == EINTR) continue;
         if (got <= 0) refuse("the request broke off", "");
+        // A longer message is cut to the buffer without an error, and its rest is lost.
+        if (message.msg_flags & MSG_TRUNC) {
+            refuse("a message of the request is longer than " TEXT_OF(KERN_EXEC_MESSAGE_BYTES) " bytes", "");
+        }
         bytes = realloc(bytes, have + (size_t) got);
         if (bytes == NULL) refuse("no memory for the request", "");
         memcpy(bytes + have, chunk, (size_t) got);
@@ -76,23 +104,23 @@ static char **read_fields(struct reading *reading) {
 }
 
 int main(int argc, char **argv) {
+    char *end = NULL;
+    long socket = argc == 3 ? strtol(argv[2], &end, 10) : -1;
+    if (argc == 3 && end != argv[2] && *end == 0 && socket >= 0 && socket <= INT_MAX) request_socket = (int) socket;
     if (argc != 3 || strcmp(argv[1], KERN_EXEC_HELPER_PROTOCOL) != 0) {
         refuse("speaks protocol " KERN_EXEC_HELPER_PROTOCOL ", asked for ", argc > 1 ? argv[1] : NULL);
     }
-    char *end = NULL;
-    long socket = strtol(argv[2], &end, 10);
-    if (end == argv[2] || *end != 0 || socket < 0) refuse("no socket in ", argv[2]);
+    if (request_socket < 0) refuse("no socket in ", argv[2]);
     size_t size = 0;
-    struct reading reading = { read_request((int) socket, &size), size, 4 };
+    struct reading reading = { read_request(request_socket, &size), size, 4 };
     unsigned int flags = read_int(&reading);
     char *program = read_field(&reading);
     char *directory = flags & KERN_EXEC_HAS_DIRECTORY ? read_field(&reading) : NULL;
     char **arguments = read_fields(&reading);
     char **environment = read_fields(&reading);
     // Kept open until the program runs, for the pidfd and a failure; closed by the exec itself.
-    fcntl((int) socket, F_SETFD, FD_CLOEXEC);
-    long limit = sysconf(_SC_OPEN_MAX);
-    kern_exec_child(program, arguments, environment, directory, 0, 1, 2, (int) socket, (int) socket,
-                    limit > 0 ? limit : 1024, flags & KERN_EXEC_NEW_SESSION ? 1 : 0);
+    fcntl(request_socket, F_SETFD, FD_CLOEXEC);
+    kern_exec_child(program, arguments, environment, directory, 0, 1, 2, request_socket, request_socket,
+                    kern_exec_fd_limit(), flags & KERN_EXEC_NEW_SESSION ? 1 : 0);
     return 127;
 }

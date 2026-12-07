@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.utf8Size
 import kotlinx.io.files.Path
 
 /**
@@ -25,3 +27,21 @@ internal sealed interface WalkHold {
 
 /** The folder at [real], a real path, opened without following a link where this platform can hold one. */
 internal expect fun openWalkFolder(real: Path): WalkHold
+
+/**
+ * What is at this entry of a held folder itself, read there by [lookUp], which throws why it could not. An entry whose
+ * path reaches [PATH_MAX_BYTES] is looked up by that path instead, so one the system cannot name by path fails as its
+ * lookup by path does.
+ */
+internal inline fun Path.ownInfoInHeld(lookUp: (name: String) -> FileInfo): Result<FileInfo, FileError.LookupError> {
+    if (toString().utf8Size() >= PATH_MAX_BYTES) return SystemLookups.ownInfo(this)
+    refusedPath()?.let { return it }
+    return try {
+        Ok(lookUp(name))
+    } catch (e: Exception) {
+        inaccessibleUnlessGone(e)
+    }
+}
+
+/** Linux's limit on a path handed to the system, in bytes: a walk holds a folder only on Linux. */
+internal const val PATH_MAX_BYTES = 4096

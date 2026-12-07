@@ -9,6 +9,8 @@ import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.text.encodeUtf8
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Instant
 import kotlinx.io.files.Path
 
@@ -46,10 +48,10 @@ public fun FileOut.writeLine(text: String): EmptyResult<FileError> = write("$tex
  * back to it, [fill] writes into the file itself, so readers may see it partial while [fill] runs, and a failure
  * copies the backup back.
  *
- * Every way out of [fill] but a normal return, a throw or a `return` out of the enclosing function, removes the temp,
- * or puts the file back as it was in place, and places nothing. What [fill] throws is not caught: it is rethrown once
- * that is done. When an in-place file could not be put back, its backup stays beside it, where [leftoversIn] finds it
- * as a [Leftover.Backup], and a rethrown exception carries why as a suppressed one.
+ * A throw out of [fill], or a `return` out of the enclosing function, removes the temp, or puts the file back as it
+ * was in place, and places nothing. What [fill] throws is not caught: it is rethrown once that is done. When an
+ * in-place file could not be put back, its backup stays beside it, where [leftoversIn] finds it as a
+ * [Leftover.Backup], and a rethrown exception carries why as a suppressed one.
  *
  * ```kotlin
  * report.writeStreamed { out ->
@@ -94,14 +96,15 @@ public inline fun Path.writeStreamed(
  * [Path.writeStreamed] writes a path and under the rules of [writeBytes]: renamed over the file once [fill] returns,
  * or written into the file itself with [inPlace], where readers may see it partial while [fill] runs.
  *
- * Every way out of [fill] but a normal return, a throw or a `return` out of the enclosing function, removes the temp,
- * or puts the file back as it was in place, and places nothing. What [fill] throws is rethrown once that is done.
- * When an in-place file could not be put back, its backup stays beside it, where [leftoversIn] finds it as a
- * [Leftover.Backup], and a rethrown exception carries why as a suppressed one. Before the new file takes the name, the
- * root is checked once more, so a root replaced while [fill] ran is [FileError.FolderReplaced] with nothing placed. On
- * Linux and iOS the write is undone in the folder the root went to. On the JVM, Android, macOS and Windows, which
- * reach a writer's folders by path, it stays there: the temp as a [Leftover.Temp] that [leftoversIn] finds, and an
- * [inPlace] file as written, with its backup a [Leftover.Backup].
+ * A throw out of [fill], or a `return` out of the enclosing function, removes the temp, or puts the file back as it
+ * was in place, and places nothing. What [fill] throws is rethrown once that is done. When an in-place file could
+ * not be put back, its backup stays beside it, where [leftoversIn] finds it as a [Leftover.Backup], and a rethrown
+ * exception carries why as a suppressed one. Before the new file takes the name, the root is checked once more, so a
+ * root replaced while [fill] ran is [FileError.FolderReplaced], and one a private or trusted writer may no longer keep
+ * to is [FileError.Refused], each with nothing placed. On Linux and iOS a write whose root was replaced is undone in
+ * the folder the root went to. On the JVM, Android, macOS and Windows, which reach a writer's folders by
+ * path, it stays there: the temp as a [Leftover.Temp] that [leftoversIn] finds, and an [inPlace] file as written,
+ * with its backup a [Leftover.Backup].
  *
  * ```kotlin
  * data.writeStreamed("exports/log.txt") { out ->
@@ -118,8 +121,9 @@ public inline fun Path.writeStreamed(
  * @param fill writes the content through the [FileOut] it is handed, and must not keep it: once [fill] ends, a write is
  *   [FileError.Closed].
  * @return the [Written] way with the info of the file written; the first failed [FileOut.write], with nothing placed;
- *   [FileError.FolderReplaced] when the root was replaced before or while [fill] ran; [FileError.RestoreFailed] when
- *   it was replaced and an in-place file could not be put back; otherwise what [writeBytes] answers.
+ *   [FileError.FolderReplaced] when the root was replaced before or while [fill] ran; [FileError.Refused] when a
+ *   private or trusted writer's root may no longer be kept to; [FileError.RestoreFailed] when an in-place file could
+ *   not be put back, ahead of either; otherwise what [writeBytes] answers.
  */
 public inline fun Writer.writeStreamed(
     name: String,
@@ -145,11 +149,16 @@ internal fun Path.beginStreamed(
     beginWrite(mode, ownerOnly, executable = executable, modifiedAt = modifiedAt, unchangedSince = unchangedSince)
         .map { StreamedWrite(it) }
 
+/** Called by each [Writer.beginStreamed] while it is set, once its session is open and before the write begins. */
+@OptIn(ExperimentalAtomicApi::class)
+internal val testBeforeBegin = AtomicReference<(() -> Unit)?>(null)
+
 /**
  * Begins [Writer.writeStreamed] in a session held open until the write ends, since a held temp is renamed through its
  * folder; or answers why it could not, with the session closed.
  */
 @PublishedApi
+@OptIn(ExperimentalAtomicApi::class)
 internal fun Writer.beginStreamed(
     name: String,
     inPlace: Boolean,
@@ -157,13 +166,14 @@ internal fun Writer.beginStreamed(
     replaceLink: Boolean,
     modifiedAt: Instant?,
 ): Result<StreamedWrite, FileError> {
-    refusedToMake(name)?.let { return it }
-    val session = openSession(root / name).getOrElse { return Err(shown(it)) }
+    val session = openNamedSession(name, makes = true).getOrElse { return Err(it) }
+    testBeforeBegin.load()?.invoke()
     return when (val begun = beginWrite(session, name, inPlace, executable, replaceLink, kept = null, modifiedAt)) {
         is Result.Success -> Ok(StreamedWrite(begun.value, held = session, shown = ::shown))
         is Result.Error -> {
+            val failure = failedWrite(begun.error)
             session.close()
-            Err(shown(begun.error))
+            Err(shown(failure))
         }
     }
 }
@@ -171,10 +181,7 @@ internal fun Writer.beginStreamed(
 /** Finishes [write] once the root proved to be the folder this writer was made for, as every call checks it. */
 @PublishedApi
 internal fun Writer.finishStreamed(write: StreamedWrite): Result<Written, FileError> {
-    checkRoot().onError { replaced ->
-        // A file that could not be put back is damaged, which outweighs the root having moved.
-        return Err(write.abandon()?.let(::shown) ?: replaced)
-    }
+    checkRoot().onError { replaced -> return Err(restoreFailedOr(write.abandon()?.let(::shown)) { replaced }) }
     return write.finish().mapError(::shown)
 }
 

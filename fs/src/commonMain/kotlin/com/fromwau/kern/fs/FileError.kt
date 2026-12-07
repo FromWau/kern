@@ -191,8 +191,8 @@ public sealed interface FileError : ResultError {
     }
 
     /**
-     * A write in place, by [writeText], [writeBytes] or [copyTo], failed after emptying [path], and undoing it
-     * failed too, so [path] is damaged; or [Writer.restore] failed after emptying it.
+     * A write in place, by [writeText], [writeBytes], [writeStreamed] or [copyTo], failed or was abandoned after
+     * emptying [path], and undoing it failed too, so [path] is damaged; or [Writer.restore] failed after emptying it.
      *
      * [backup] is the copy holding the old content, or null when there is none to put back: the file was new,
      * or the copy is no longer there. [cause] and [exception] are why putting the old content back failed, which is
@@ -280,7 +280,8 @@ public sealed interface FileError : ResultError {
 
     /**
      * The folder a [Writer] was made for is no longer at [path], its real path: it was moved or deleted, or another
-     * folder or a link stands there now. Nothing was done.
+     * folder or a link stands there now. Nothing was done, unless a write was under way: what it leaves is in the
+     * folder the root went to, as [Writer.writeStreamed] describes.
      */
     public data class FolderReplaced(override val path: Path) : FileError
 
@@ -295,9 +296,9 @@ public sealed interface FileError : ResultError {
     ) : FileError
 
     /**
-     * The operating system refused to watch the file at [path], for the reason [why], such as its limit on watches
-     * being reached. A watch answers this once and goes on looking the file up on its fallback timer, so changes still
-     * come, only later than the system would have told of them.
+     * The operating system refused to watch the file at [path], or ended a watch it had begun, for the reason [why],
+     * such as its limit on watches being reached. A watch answers this once and goes on looking the file up on its
+     * fallback timer, so changes still come, only later than the system would have told of them.
      */
     public data class WatchRefused(
         override val path: Path,

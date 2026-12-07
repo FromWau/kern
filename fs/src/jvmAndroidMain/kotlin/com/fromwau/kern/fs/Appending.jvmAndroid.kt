@@ -113,6 +113,7 @@ private class StreamAppendFile(
         val links = linkCount(opened)
         return Ok(
             when {
+                // Gone from every name, whatever name reached it: unlike a read, a magic link changes nothing here.
                 links == 0 -> AppendState.Deleted
                 now == opened -> AppendState.Same
                 links == null -> AppendState.Unknown

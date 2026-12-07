@@ -10,8 +10,11 @@ package = com.fromwau.kern.process.signals
 #include <stdlib.h>
 #include <unistd.h>
 
+// The number of elements of array, an int for the loops over it.
+#define KERN_PROCESS_LENGTH(array) ((int) (sizeof(array) / sizeof((array)[0])))
+
 static const int kern_process_signals[] = { SIGINT, SIGTERM, SIGHUP };
-#define KERN_PROCESS_SIGNAL_COUNT 3
+#define KERN_PROCESS_SIGNAL_COUNT KERN_PROCESS_LENGTH(kern_process_signals)
 
 static volatile int kern_process_requested = 0;
 static int kern_process_pipe_write = -1;
@@ -182,7 +185,7 @@ static int kern_process_install_stop(int exit_code) {
 }
 
 static const int kern_process_write_signals[] = { SIGPIPE, SIGXFSZ };
-#define KERN_PROCESS_WRITE_SIGNAL_COUNT 2
+#define KERN_PROCESS_WRITE_SIGNAL_COUNT KERN_PROCESS_LENGTH(kern_process_write_signals)
 
 // Does nothing, so the write the signal came from fails with EPIPE or EFBIG. Unlike SIG_IGN, exec resets a handler to
 // the default, so the programs this process starts still die by the signal as usual.

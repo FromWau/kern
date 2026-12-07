@@ -1,5 +1,7 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.text.encodeUtf8
+
 /**
  * Whether this code point prints, as glibc's `iswprint` answers in a UTF-8 locale and so as GNU coreutils decides what
  * to escape: C0 and C1 controls, DEL, the line and paragraph separators, surrogates, noncharacters and unassigned
@@ -32,12 +34,11 @@ internal fun Int.escapeInto(out: StringBuilder) {
         out.append('\\').append(letter)
         return
     }
-    // A lone surrogate has no UTF-8 of its own; it is written as the replacement character an encoder gives it.
-    val bytes = if (this in 0xD800..0xDFFF) byteArrayOf(0xEF.toByte(), 0xBF.toByte(), 0xBD.toByte()) else utf8()
-    for (byte in bytes) out.append('\\').append((byte.toInt() and 0xFF).toString(8).padStart(3, '0'))
+    for (byte in utf8()) out.append('\\').append((byte.toInt() and 0xFF).toString(8).padStart(3, '0'))
 }
 
-private fun Int.utf8(): ByteArray = buildString { appendPoint(this@utf8) }.encodeToByteArray()
+// A lone surrogate has no UTF-8 of its own; encodeUtf8 writes U+FFFD's bytes for it, as on every platform.
+private fun Int.utf8(): ByteArray = buildString { appendPoint(this@utf8) }.encodeUtf8()
 
 /** This text's code points; a lone surrogate stands for itself. */
 internal fun String.codePointList(): List<Int> {

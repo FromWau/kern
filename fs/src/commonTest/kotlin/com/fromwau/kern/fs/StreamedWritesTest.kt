@@ -273,7 +273,7 @@ class StreamedWritesTest {
         name = file.name,
         mode = WriteMode.Replace,
         ownerOnly = false,
-        permissions = null,
+        keptPermissions = null,
         executable = false,
         modified = null,
     )

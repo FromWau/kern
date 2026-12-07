@@ -2,6 +2,8 @@
 
 package com.fromwau.kern.process
 
+import com.fromwau.kern.host.reportUncaught
+import com.fromwau.kern.host.signalExitCode
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
@@ -10,15 +12,22 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** A request from outside for the process to stop, and the exit code the process ends with after handling it. */
-public enum class ShutdownRequest(public val exitCode: Int) {
+public enum class ShutdownRequest(
+    /** The number of its signal, the same on every architecture Linux runs on. */
+    internal val signal: Int,
+) {
     /** Ctrl-C: SIGINT, or a console's Ctrl-C or Ctrl-Break on Windows. */
-    Interrupt(130),
+    Interrupt(2),
 
     /** SIGTERM, as sent by `kill`, a service manager or a container runtime. */
-    Terminate(143),
+    Terminate(15),
 
     /** SIGHUP, as when the terminal closes, or a console window closing on Windows. */
-    Hangup(129),
+    Hangup(1),
+    ;
+
+    /** The shell's code for a process this request's signal ended: 128 plus its number. */
+    public val exitCode: Int get() = signalExitCode(signal)
 }
 
 /** Why [onShutdownRequest] or [stopOnShutdownRequest] installed nothing. */
@@ -225,10 +234,3 @@ internal expect fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int):
 
 /** Installs every request handler or none, recording the first request and exiting with [exitCode] or its code. */
 internal expect fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, ShutdownError>
-
-/**
- * Reports [e] the way this platform reports an exception no code caught, without ending the process: on the JVM to the
- * current thread's uncaught exception handler, which falls back to the default one; natively to the app's unhandled
- * exception hook, or printed without one; elsewhere printed.
- */
-internal expect fun reportUncaught(e: Throwable)

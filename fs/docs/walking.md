@@ -471,7 +471,8 @@ and types, never what a file holds.
 - What `dst` has at that link's place is a removal `AtPassedOver(LeadsOutside, place)`. `place` is the link's path
   relative to the source.
 - A file or folder where a link goes stands in its way and is removed first. With that removal declined, the link is a
-  failure `AlreadyExists(output, type)`.
+  failure as `switchSymlink` answers it: `NotRegularFile(output, Directory)` for a folder, `AlreadyExists(output, type)`
+  for anything else.
 - A link, FIFO, socket or device at a file's output is removed within `dst`, as an entry of the other type is. The
   file is copied in its place, whatever `copy` does.
 

@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.text.hasUnpairedSurrogate
+import com.fromwau.kern.text.OneNameProblem
+import com.fromwau.kern.text.oneNameProblem
 import com.fromwau.kern.text.utf8Size
 import kotlinx.io.files.Path
 
@@ -40,10 +41,11 @@ public val Path.nameWithoutExtension: String
 /**
  * What keeps this string from being one name in a folder, such as a file name a user typed, or null when it can be
  * one. `/` and `\` are both [NameProblem.Separator] on every platform, so a name that passes is one name on Windows
- * too. Half of a surrogate pair on its own is [NameProblem.UnpairedSurrogate]. A name longer than 255 bytes in UTF-8
- * is [NameProblem.TooLong], once every other check has passed. Last, a name
- * shaped like a copy a write leaves beside its file, such as `.notes.md.<id>.tmp`, is [NameProblem.LeftoverName]. Only
- * the string is inspected: nothing is looked up.
+ * too. Half of a surrogate pair on its own is [NameProblem.UnpairedSurrogate], and a name the JVM's file name encoding
+ * cannot spell, as under a C locale, is [NameProblem.Unencodable]. A name longer than 255 bytes in UTF-8 is
+ * [NameProblem.TooLong], once every other check has passed. Last, a name shaped like a copy a write leaves beside its
+ * file, such as `.notes.md.<id>.tmp`, is [NameProblem.LeftoverName]. Only the string is inspected: nothing is looked
+ * up.
  *
  * ```kotlin
  * name.nameProblem()?.let { return println("not a file name: $it") }
@@ -61,15 +63,21 @@ public fun String.nameProblem(staged: Boolean = false): NameProblem? = plainName
 internal fun String.isTooLongToStage(): Boolean = utf8Size() > MAX_STAGED_NAME_BYTES
 
 /** [nameProblem] without [NameProblem.LeftoverName], for a name that is looked at or removed rather than made. */
-internal fun String.plainNameProblem(): NameProblem? = when {
-    NUL in this -> NameProblem.Nul
-    isBlank() -> NameProblem.Blank
-    this == "." -> NameProblem.Dot
-    this == ".." -> NameProblem.DotDot
-    '/' in this || '\\' in this -> NameProblem.Separator
-    hasUnpairedSurrogate() -> NameProblem.UnpairedSurrogate
-    utf8Size() > LONGEST_NAME_BYTES -> NameProblem.TooLong
-    else -> null
+internal fun String.plainNameProblem(): NameProblem? {
+    val problem = oneNameProblem()
+    // TooLong is answered once every other check has passed, this platform's spelling included.
+    if ((problem == null || problem == OneNameProblem.TooLong) && isUnencodablePath()) return NameProblem.Unencodable
+    return problem?.toNameProblem()
+}
+
+private fun OneNameProblem.toNameProblem(): NameProblem = when (this) {
+    OneNameProblem.Nul -> NameProblem.Nul
+    OneNameProblem.Blank -> NameProblem.Blank
+    OneNameProblem.Dot -> NameProblem.Dot
+    OneNameProblem.DotDot -> NameProblem.DotDot
+    OneNameProblem.Separator -> NameProblem.Separator
+    OneNameProblem.UnpairedSurrogate -> NameProblem.UnpairedSurrogate
+    OneNameProblem.TooLong -> NameProblem.TooLong
 }
 
 /**
@@ -176,10 +184,7 @@ public fun Path.expandTilde(home: Path): Path {
  */
 public fun Path.relativeTo(base: Path): Path? {
     if (isAbsolute != base.isAbsolute) return null
-    val segments = segments()
-    val baseSegments = base.segments()
-    if (segments.size < baseSegments.size || segments.subList(0, baseSegments.size) != baseSegments) return null
-    val rest = segments.drop(baseSegments.size)
+    val rest = segments().belowOrNull(base.segments()) ?: return null
     if (".." in rest) return null
     return if (rest.isEmpty()) Path("") else Path(rest.first(), *rest.drop(1).toTypedArray())
 }
@@ -244,6 +249,13 @@ internal fun Path.segments(): List<String> = generateSequence(this) { it.parent 
     .filter { it.isNotEmpty() }
     .toList()
     .asReversed()
+
+/** These segments after [prefix], when they start with it, whole name against whole name, or null. */
+internal fun List<String>.belowOrNull(prefix: List<String>): List<String>? =
+    if (size >= prefix.size && subList(0, prefix.size) == prefix) drop(prefix.size) else null
+
+/** Whether this path is [folder] or below it, by name alone, as two resolved paths compare. */
+internal fun Path.isAtOrBelow(folder: Path): Boolean = segments().belowOrNull(folder.segments()) != null
 
 // kotlinx-io reports `/` as mingw's SystemPathSeparator, so the separator cannot tell Windows apart. A drive
 // path is absolute only on a Windows host, JVM or mingw.

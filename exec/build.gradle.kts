@@ -1,4 +1,6 @@
+import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import java.util.Properties
 
 plugins {
     id("kern-module")
@@ -42,7 +44,7 @@ kotlin {
         }
 
         jvmMain.dependencies {
-            // The per-user cache folder kern's spawn helper is written to.
+            // The per-user cache folder kern's spawn helper falls back to where no memfd may run it.
             implementation(project(":dirs"))
         }
 
@@ -63,11 +65,14 @@ val buildSpawnHelper by tasks.registering(Exec::class) {
     dependsOn("cinteropSpawnLinuxX64")
     val konanData = providers.environmentVariable("KONAN_DATA_DIR")
         .orElse(providers.systemProperty("user.home").map { "$it/.konan" })
+    val kotlinVersion = getKotlinPluginVersion()
     doFirst {
+        // The toolchain this Kotlin/Native builds linuxX64 with, as older ones stay beside it after an upgrade.
+        val konan = File(konanData.get(), "kotlin-native-prebuilt-linux-x86_64-$kotlinVersion/konan/konan.properties")
+        val names = Properties().apply { konan.reader().use { load(it) } }
         val dependencies = File(konanData.get(), "dependencies")
-        val llvm = dependencies.listFiles().orEmpty()
-            .single { it.name.startsWith("llvm-") && "x86_64-linux" in it.name }
-        val gcc = dependencies.listFiles().orEmpty().single { it.name.startsWith("x86_64-unknown-linux-gnu-gcc-") }
+        val llvm = dependencies.resolve(names.getProperty("llvm.linux_x64.user"))
+        val gcc = dependencies.resolve(names.getProperty("toolchainDependency.linux_x64"))
         output.get().asFile.parentFile.mkdirs()
         commandLine(
             llvm.resolve("bin/clang").path,
@@ -94,3 +99,8 @@ val packSpawnHelper by tasks.registering(Sync::class) {
 }
 
 kotlin.sourceSets.named("jvmMain") { resources.srcDir(packSpawnHelper) }
+
+// The protocol test checks the JVM's values against the C sources the helper is built from.
+tasks.withType<Test>().configureEach {
+    systemProperty("kern.exec.nativeSources", layout.projectDirectory.dir("src/nativeInterop").asFile.path)
+}

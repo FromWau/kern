@@ -25,6 +25,12 @@ class HostJvmTest {
     )
 
     @Test
+    fun `os arch names the CPUs kern holds layouts for`() = assertEquals(
+        listOf(LinuxCpu.X86_64, LinuxCpu.Aarch64, null, null),
+        listOf("amd64", "aarch64", "riscv64", null).map(LinuxCpu::fromOrNull),
+    )
+
+    @Test
     fun `the effective user id is the one id -u answers`() {
         if (hostOs != HostOs.Linux) return
         val process = ProcessBuilder("id", "-u").start()

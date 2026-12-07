@@ -8,6 +8,7 @@ import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
+import com.fromwau.kern.result.mapError
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.decodeUtf8
@@ -65,6 +66,9 @@ internal enum class RootRule {
     Trusted,
 }
 
+/** Whether a writer under this rule is private: any rule makes it so, and only a shared writer has none. */
+internal val RootRule?.isPrivate: Boolean get() = this != null
+
 /**
  * A [Writer] on this folder, private under [rootRule] unless that is null, making the missing levels when [create]
  * says so.
@@ -79,7 +83,7 @@ internal fun Path.newWriter(
         val end = if (isSymlink(this)) linkChainEnd() else null
         end?.fileAbove()?.let { return Err(it) }
         val folder = if (end != null && isGone()) end else this
-        val folderMode = writerFolderMode(isPrivate = rootRule != null)
+        val folderMode = writerFolderMode(rootRule.isPrivate)
         makeFolders(folder, SHARED_FOLDER_MODE, folderMode).onError { return Err(it) }
     } else {
         val type = fileType().getOrElse { return Err(it) }
@@ -174,7 +178,7 @@ public class Writer internal constructor(
      * [clearStaleTempRuns] work through take a root others may only read. On Windows, which keeps no such permissions,
      * it is the same as a shared one.
      */
-    public val isPrivate: Boolean get() = rootRule != null
+    public val isPrivate: Boolean get() = rootRule.isPrivate
 
     override fun toString(): String = "Writer(root=$root, isPrivate=$isPrivate)"
 
@@ -276,16 +280,7 @@ public class Writer internal constructor(
         maxBytes: Long?,
         trusted: Boolean,
         streams: Boolean,
-    ): Result<ByteArray, FileError> = read(name, trusted, streams) { path, opened ->
-        // Asked of the open file first, so a file far too large is refused by its size, not read up to the limit.
-        val size = if (maxBytes == null) null else opened.sizeOrNull()
-        if (maxBytes != null && size != null && size > maxBytes) {
-            opened.closeQuietly()
-            Err(FileError.TooLarge(path, maxBytes, size))
-        } else {
-            path.readFrom(opened, maxBytes)
-        }
-    }
+    ): Result<ByteArray, FileError> = read(name, trusted, streams) { path, opened -> path.readOpened(opened, maxBytes) }
 
     override fun readPrefix(
         name: String,
@@ -305,7 +300,15 @@ public class Writer internal constructor(
         Ok(if (placedBoundary == null) file else ShownReadFile(file, ::shown))
     }
 
-    override fun readSymlink(name: String): Result<Path, FileError> = named(name) { session ->
+    override fun readSymlink(name: String): Result<Path, FileError> = readSymlinkWith(name) { level, entry ->
+        level.readLink(entry)
+    }
+
+    /** [readSymlink], with the link at a name in a folder read by [read], which throws why it cannot be read. */
+    internal fun readSymlinkWith(
+        name: String,
+        read: (Level, String) -> Path,
+    ): Result<Path, FileError> = named(name) { session ->
         val spot = session.walk(name, LastName.Entry, makeFolders = false).getOrElse { return@named Err(it) }
         val path = root / name
         when (val there = spot.level.typeOrError(spot.name, path).getOrElse { return@named Err(it) }) {
@@ -314,9 +317,16 @@ public class Writer internal constructor(
             else -> return@named Err(FileError.NotASymlink(path, there))
         }
         try {
-            Ok(spot.level.readLink(spot.name))
+            Ok(read(spot.level, spot.name))
         } catch (e: Exception) {
-            Err(e.lookUpError(path))
+            val ownInfo = { _: Path ->
+                try {
+                    Ok(spot.level.infoOf(spot.name))
+                } catch (lookUp: Exception) {
+                    path.inaccessibleUnlessGone(lookUp)
+                }
+            }
+            path.afterFailedLinkRead(e, ownInfo).flatMap { Err(FileError.NotASymlink(path, it.type)) }
         }
     }
 
@@ -397,12 +407,9 @@ public class Writer internal constructor(
         name: String,
         replaceLink: Boolean,
     ): Result<AppendFile, FileError> = named(name) { session ->
-        session.refusedUnlessThere(name)?.let { return@named it }
-        val spot = session.walk(name, LastName.Entry, makeFolders = true, folderMode = folderMode)
-            .getOrElse { return@named Err(it) }
-        replaceableFile(spot, root / name, replaceLink)?.let { return@named Err(it) }
+        val spot = session.fileToOpen(name, replaceLink).getOrElse { return@named Err(it) }
         spot.level
-            .openAppend(spot.name, OWNER_READ_WRITE.takeIf { isPrivate }, SHARED_FILE_MODE)
+            .openAppend(spot.name, ownerOnlyFileMode(isPrivate), SHARED_FILE_MODE)
             .map(::shownAppend)
     }
 
@@ -587,13 +594,12 @@ public class Writer internal constructor(
                 .getOrElse { return@named Err(it) }
             // Judged again where the walk landed, since a folder on the way may have changed after the plan.
             refusedTarget(spot.level.pathOf(spot.name), path, target)?.let { return@named Err(it) }
-            when (val there = spot.level.typeOrError(spot.name, path).getOrElse { return@named Err(it) }) {
-                null, FileType.Symlink -> Unit
-                FileType.Directory -> return@named Err(FileError.NotRegularFile(path, FileType.Directory))
-                else -> return@named Err(FileError.AlreadyExists(path, there))
-            }
-            val staged = spot.level.pathOf(spot.name).besideWith(STAGED_LINK_SUFFIX)
-            path.tooLongToStage(staged, LongName.StagedLink)?.let { return@named it }
+            val there = spot.level.typeOrError(spot.name, path).getOrElse { return@named Err(it) }
+            there.linkSwitchRefusal(path)?.let { return@named Err(it) }
+            val staged = spot.level
+                .pathOf(spot.name)
+                .stagedBeside(STAGED_LINK_SUFFIX, LongName.StagedLink, named = path)
+                .getOrElse { return@named Err(it) }
             try {
                 spot.level.createLink(staged.name, target)
             } catch (e: Exception) {
@@ -620,10 +626,7 @@ public class Writer internal constructor(
      *   it could not be attempted.
      */
     public fun tryLock(name: String): Result<FileLock, FileError> = named(name) { session ->
-        session.refusedUnlessThere(name)?.let { return@named it }
-        val spot = session.walk(name, LastName.Entry, makeFolders = true, folderMode = folderMode)
-            .getOrElse { return@named Err(it) }
-        replaceableFile(spot, root / name, replaceLink = true)?.let { return@named Err(it) }
+        val spot = session.fileToOpen(name, replaceLink = true).getOrElse { return@named Err(it) }
         lockIn(spot, ::lockFailed)
     }
 
@@ -635,7 +638,7 @@ public class Writer internal constructor(
         val lockFile = spot.level.pathOf(spot.name)
         // The real path the lock file has, which is the gate a lock on the same file by its path takes too.
         return lockFile.attemptLock(gate = lockFile.toString(), unopened, ::shown) {
-            spot.level.tryLock(spot.name, OWNER_READ_WRITE.takeIf { isPrivate }, LOCK_FILE_MODE)
+            spot.level.tryLock(spot.name, ownerOnlyFileMode(isPrivate), LOCK_FILE_MODE)
         }
     }
 
@@ -691,7 +694,7 @@ public class Writer internal constructor(
         name: String,
         childRule: RootRule?,
     ): Result<Writer, FileError> = named(name, makes = true) { session ->
-        val rootMode = writerFolderMode(childRule != null || isPrivate)
+        val rootMode = writerFolderMode(childRule.isPrivate || isPrivate)
         val folder = session.folder(name, makeFolders = true, folderMode, rootMode).getOrElse { return@named Err(it) }
         try {
             val writer = Writer(folder.path, boundary, childRule, folder.key(), boundaryKey, placedBoundary)
@@ -707,6 +710,27 @@ public class Writer internal constructor(
 
     /** Whether the root is proved to be another folder by now; a check that cannot tell has not proved it. */
     internal fun rootReplaced(): Boolean = (checkRoot() as? Result.Error)?.error is FileError.FolderReplaced
+
+    /**
+     * What a write that failed with [error] answers: a file it could not put back first, else what it left is in the
+     * folder the root went to, if it moved.
+     */
+    internal fun failedWrite(error: FileError): FileError = restoreFailedOr(error as? FileError.RestoreFailed) {
+        if (rootReplaced()) FileError.FolderReplaced(root) else error
+    }
+
+    /**
+     * Whether the folder at this level's path is proved to be another than the one whose key was [begunIn]: a key read
+     * that differs, or no folder there. A lookup that fails proves nothing.
+     */
+    private fun PathLevel.provedOtherThan(begunIn: Any?): Boolean {
+        if (begunIn != null) key()?.let { return it != begunIn }
+        return try {
+            ownFileTypeAt(path) != FileType.Directory
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     /** What is at [name] itself, a link being [FileType.Symlink], or null when nothing is there or on the way to it. */
     internal fun typeAt(name: String): Result<FileType?, FileError> = named(name) { session ->
@@ -731,8 +755,7 @@ public class Writer internal constructor(
     ): Result<Written, FileError> = named(name, makes = true) { session ->
         val written = beginWrite(session, name, inPlace, executable, replaceLink, kept, modifiedAt)
             .flatMap { it.put(content) }
-        // What a failed write left is in the folder the root went to, not in the one that has its name now.
-        if (written is Result.Error && rootReplaced()) Err(FileError.FolderReplaced(root)) else written
+        if (written is Result.Error) Err(failedWrite(written.error)) else written
     }
 
     /**
@@ -750,6 +773,11 @@ public class Writer internal constructor(
     ): Result<OpenWrite, FileError> {
         val spot = session.walk(name, LastName.Entry, makeFolders = true, folderMode = folderMode)
             .getOrElse { return Err(it) }
+        val folder = spot.level
+        // Reached by path, the walk may have gone into a root swapped in since the session checked it.
+        if (folder is PathLevel && rootReplaced()) return Err(FileError.FolderReplaced(root))
+        // And the folder may be swapped for another by the time a write is undone, which is then left be.
+        val begunIn = if (folder is PathLevel) folder.key() else null
         val path = root / name
         val there = spot.level.typeOrError(spot.name, path).getOrElse { return Err(it) }
         refusedAtName(there, path, replaceLink)?.let { return Err(it) }
@@ -762,29 +790,26 @@ public class Writer internal constructor(
             name = spot.name,
             mode = WriteMode.Replace,
             ownerOnly = isPrivate,
-            permissions = if (isPrivate) OWNER_READ_WRITE else kept?.permissions?.and(SHARED_FOLDER_MODE),
+            keptPermissions = kept?.permissions?.and(SHARED_FOLDER_MODE),
             executable = executable,
             modified = modifiedTimeFor(modifiedAt, kept),
             newFileMode = SHARED_FILE_MODE,
-            canUndo = if (spot.level is PathLevel) ({ !rootReplaced() }) else ({ true }),
+            canUndo = if (folder is PathLevel) ({ !folder.provedOtherThan(begunIn) }) else ({ true }),
         )
         return if (inPlace && there != FileType.Symlink) {
-            if (existed) {
-                val partial = spot.level.pathOf(spot.name).besideWith(PARTIAL_BACKUP_SUFFIX)
-                path.tooLongBeside(partial, LongName.PartialBackup)?.let { return it }
-            }
+            if (existed) path.partialBackupTooLong(spot.level.pathOf(spot.name))?.let { return it }
             plan.beginInPlace(existed)
         } else {
             plan.beginByRename(existed)
         }
     }
 
-    /** Opens the file [name] as [readText] reads it, and hands it to [readOpened] with the path it was asked by. */
+    /** Opens the file [name] as [readText] reads it, and hands it to [use] with the path it was asked by. */
     private fun <T> read(
         name: String,
         trusted: Boolean,
         streams: Boolean = false,
-        readOpened: (path: Path, opened: FileSource) -> Result<T, FileError>,
+        use: (path: Path, opened: FileSource) -> Result<T, FileError>,
     ): Result<T, FileError> = named(name) { session ->
         val checked = trusted || isPrivate
         val spot = session.walk(name, LastName.Followed, makeFolders = false, trusted = checked)
@@ -803,7 +828,7 @@ public class Writer internal constructor(
             opened.closeQuietly()
             return@named Err(refusal)
         }
-        readOpened(path, opened)
+        use(path, opened)
     }
 
     /**
@@ -818,18 +843,23 @@ public class Writer internal constructor(
     internal fun refusedToMake(name: String): Err<FileError>? =
         name.relativePathProblem()?.let { Err(shown(FileError.InvalidRelativePath(root, name, it))) }
 
-    /**
-     * Runs [act] in a [WriterSession] on this writer's folders, once [name] passed [refused], or [refusedToMake] when
-     * the call [makes] an entry there, and the root was found to be the folder this writer was made for, as every call
-     * does first.
-     */
+    /** Runs [act] in the session [openNamedSession] opens for [name], as every call does first. */
     internal inline fun <T> named(
         name: String,
         makes: Boolean = false,
         act: (WriterSession) -> Result<T, FileError>,
-    ): Result<T, FileError> {
+    ): Result<T, FileError> = actIn(openNamedSession(name, makes), act)
+
+    /**
+     * The open [WriterSession] for a call on [name], once [name] passed [refused], or [refusedToMake] when the call
+     * [makes] an entry there, and the root was found to be the folder this writer was made for; why not otherwise.
+     */
+    internal fun openNamedSession(
+        name: String,
+        makes: Boolean,
+    ): Result<WriterSession, FileError> {
         (if (makes) refusedToMake(name) else refused(name))?.let { return it }
-        return inSession(root / name, act)
+        return openSession(root / name).mapError(::shown)
     }
 
     /** [refusedToMake] for [name], unless a regular file is already there, which a call opening it does not make. */
@@ -840,14 +870,34 @@ public class Writer internal constructor(
     }
 
     /**
+     * The spot of the file [name] a call opens, or makes when it is missing, with the missing folders on the way: a
+     * symlink there is removed when [replaceLink] says so, and anything else that is no regular file is refused.
+     */
+    private fun WriterSession.fileToOpen(
+        name: String,
+        replaceLink: Boolean,
+    ): Result<Spot, FileError> {
+        refusedUnlessThere(name)?.let { return it }
+        val spot = walk(name, LastName.Entry, makeFolders = true, folderMode = folderMode).getOrElse { return Err(it) }
+        replaceableFile(spot, root / name, replaceLink)?.let { return Err(it) }
+        return Ok(spot)
+    }
+
+    /**
      * Runs [act] in a [WriterSession] on this writer's folders, once the root proved to be the one it was made for, for
      * a call given [asked].
      */
     internal inline fun <T> inSession(
         asked: Path,
         act: (WriterSession) -> Result<T, FileError>,
+    ): Result<T, FileError> = actIn(openSession(asked).mapError(::shown), act)
+
+    /** Runs [act] in [opened], closed after it, its error as [shown] names it; or why [opened] could not be had. */
+    private inline fun <T> actIn(
+        opened: Result<WriterSession, FileError>,
+        act: (WriterSession) -> Result<T, FileError>,
     ): Result<T, FileError> {
-        val done = openSession(asked).getOrElse { return Err(shown(it)) }.use(act)
+        val done = opened.getOrElse { return Err(it) }.use(act)
         return if (done is Result.Error) Err(shown(done.error)) else done
     }
 
@@ -922,12 +972,14 @@ public class Writer internal constructor(
     }
 }
 
-/** The size of the file open here, or null when it cannot be looked up, which the read then answers for. */
-private fun FileSource.sizeOrNull(): Long? = try {
-    info().size
-} catch (_: Exception) {
-    null
-}
+/**
+ * [restoreFailed], a file a write could not put back, when there is one, ahead of what [otherwise] answers about the
+ * root: a damaged file outweighs the root having moved.
+ */
+internal inline fun restoreFailedOr(
+    restoreFailed: FileError?,
+    otherwise: () -> FileError,
+): FileError = restoreFailed ?: otherwise()
 
 /**
  * Removes the entry at [name] itself, a link to nothing or an empty [folder] included, unlike [deleteQuietly], and

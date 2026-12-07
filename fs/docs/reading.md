@@ -290,5 +290,6 @@ on a platform.
 - The JVM and Android look the path up after the open. They answer `Inaccessible` when its file key says it no
   longer names the file opened.
 - The JVM on Windows has no file keys, so there the path is looked up after the open with no such check.
-- A file refused before it is opened, as `TooLarge`, a folder, or by a trusted read, is never passed to `accept`.
+- A file refused before it is opened, as a folder or by a trusted read, is never passed to `accept`. A file too
+  large is asked about first and then answered `TooLarge`, so a trusted read refuses it before its size.
 - What `accept` throws is thrown from the read.

@@ -173,8 +173,10 @@ internal fun openPathLevel(path: Path): Level {
     val real = try {
         realPath(path)
     } catch (e: Exception) {
-        if (e.ioCause() == IoCause.NotFound) throw LevelMoved(path)
-        throw e
+        // As a held folder's open: nothing there, a link loop or a file on the way means it moved.
+        val cause = e.causeAt(path)
+        val moved = cause == IoCause.NotFound || cause == IoCause.Loop || probePath(path) == PathProbe.Absent
+        throw if (moved) LevelMoved(path) else e
     }
     if (real != path || ownFileTypeAt(path) != FileType.Directory) throw LevelMoved(path)
     return PathLevel(path)

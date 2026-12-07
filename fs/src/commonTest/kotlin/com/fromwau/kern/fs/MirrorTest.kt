@@ -702,6 +702,22 @@ class MirrorTest {
     }
 
     @Test
+    fun `a mirror whose approveRemovals answers no removal fails a link whose place a folder takes as a switch does`() {
+        root.makeFolders()
+        links.make(root / "folder", Path("a.txt"))
+        (dst / "folder").makeFolders()
+
+        val report = root.mirrorTo(
+            out(),
+            symlinks = Symlinks.AsLinks,
+            approveRemovals = { emptyList() },
+        ).assertSuccess()
+
+        val refused = FileError.NotRegularFile(dst / "folder", FileType.Directory)
+        assertEquals(listOf(WalkFailure(root / "folder", Path("folder"), refused)), report.failures)
+    }
+
+    @Test
     fun `a mirror keeps what a source folder it could not read holds in the destination`() {
         val locked = (root / "locked").makeFolders()
         (locked / "a.txt").writeRaw("new")

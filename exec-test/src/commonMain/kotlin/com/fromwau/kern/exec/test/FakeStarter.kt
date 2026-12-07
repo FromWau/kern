@@ -7,12 +7,16 @@ import com.fromwau.kern.exec.ExecError
 import com.fromwau.kern.exec.Signal
 import com.fromwau.kern.exec.Starter
 import com.fromwau.kern.exec.coroutines.SuspendingChild
+import com.fromwau.kern.host.signalExitCode
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Result
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+
+/** The pid a fake child has when the test names none. */
+private const val FAKE_PID = 4242
 
 /** What a [FakeStarter] does with one command. */
 public sealed interface FakeRun {
@@ -22,7 +26,7 @@ public sealed interface FakeRun {
      * @property events what [Child.next] returns, one by one, then null.
      * @property pid the child's [Child.pid].
      */
-    public data class Starts(val events: List<ChildEvent>, val pid: Int = 4242) : FakeRun
+    public data class Starts(val events: List<ChildEvent>, val pid: Int = FAKE_PID) : FakeRun
 
     /**
      * The start fails with [error] and no child exists.
@@ -37,7 +41,7 @@ public sealed interface FakeRun {
      *
      * @property pid the child's [Child.pid].
      */
-    public data class Live(val pid: Int = 4242) : FakeRun
+    public data class Live(val pid: Int = FAKE_PID) : FakeRun
 }
 
 /**
@@ -76,8 +80,8 @@ public class FakeStarter(private val script: (Command) -> FakeRun) : Starter {
 /**
  * The [Child] a [FakeStarter] makes, or a test makes itself. It plays [script], then what [emit] adds, in order. A
  * scripted child never blocks: [next] returns null once the events are played. A [live] one waits in [next], or
- * suspends in [awaitNext], until [emit], [stop] or [detach] gives it something. Either ends after [ChildEvent.Exited] and [ChildEvent.OutputClosed]
- * were both taken, or after [ChildEvent.Failed].
+ * suspends in [awaitNext], until [emit], [stop] or [detach] gives it something. Either ends after [ChildEvent.Exited]
+ * and [ChildEvent.OutputClosed] were both taken, or after [ChildEvent.Failed].
  *
  * [stop] keeps the output not yet taken, as a real child's output written before the signal still comes, and replaces
  * the end not yet taken with the end of a child killed by the signal: [ChildEvent.Exited] with 128 plus the signal's
@@ -90,7 +94,7 @@ public class FakeStarter(private val script: (Command) -> FakeRun) : Starter {
  */
 public class FakeChild(
     script: List<ChildEvent> = emptyList(),
-    override val pid: Int = 4242,
+    override val pid: Int = FAKE_PID,
     private val live: Boolean = false,
 ) : SuspendingChild {
     private val lock = reentrantLock()
@@ -168,7 +172,7 @@ public class FakeChild(
         if (!stopped && !failedTaken) {
             stopped = true
             pending.removeAll { it is ChildEvent.Exited || it == ChildEvent.OutputClosed }
-            if (!exitTaken) pending += ChildEvent.Exited(128 + signal.number)
+            if (!exitTaken) pending += ChildEvent.Exited(signalExitCode(signal.number))
             if (!closeTaken) pending += ChildEvent.OutputClosed
         }
         Result.Success(Unit)

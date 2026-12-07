@@ -102,6 +102,16 @@ class OwnBugTest {
     }
 
     @Test
+    fun `a throw right after the start still closes the child's pidfd and pipes`() {
+        val before = openPipes()
+        val child = probing(throwingOnceAt(FfmStep.Started)) { SystemStarter.start(sh("echo hi")).assertSuccess() }
+        awaitThrower()
+
+        assertEquals(before, openPipes())
+        assertFalse(File("/proc/${child.pid}").exists(), "the child was not reaped")
+    }
+
+    @Test
     fun `a throw after the child was reaped waits on its pid no more`() {
         val steps = CopyOnWriteArrayList<FfmStep>()
         val throwing = throwingOnceAt(FfmStep.Reaped)

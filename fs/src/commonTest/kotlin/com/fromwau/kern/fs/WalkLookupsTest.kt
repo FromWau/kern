@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -1065,6 +1066,23 @@ class WalkLookupsTest {
         val walked = walk(Symlinks.AsLinks)
 
         assertEquals(3, walked.sizeAt(sub / "x"))
+    }
+
+    @Test
+    fun `a folder swapped for a link while a FIFO in it is looked up yields nothing from where the link leads`() {
+        val sub = dir / "sub"
+        createDirectoriesRaw(sub)
+        if ((sub / "x").mkfifo() !is Result.Success) return
+        (outside / "x").writeRaw("longer")
+        lookups.before(Lookup.OwnInfo, sub / "x") {
+            SystemFileSystem.atomicMove(sub, dir / "sub.old")
+            createLink(sub, outside)?.let { throw it }
+        }
+
+        val walked = walk(Symlinks.AsLinks)
+
+        val skipped = walked.firstNotNullOf { (it as? Result.Success)?.value?.takeIf { e -> e.path == sub / "x" } }
+        assertIs<WalkSkip.NotFileOrFolder>(assertIs<WalkEntry.Skipped>(skipped).why)
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
+import com.fromwau.kern.text.MAX_NAME_BYTES
 import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.text.hasUnpairedSurrogate
 import com.fromwau.kern.text.utf8Size
@@ -81,14 +82,11 @@ public fun Path.readBytes(
     trusted: Boolean = false,
     streams: Boolean = false,
     accept: ((FileInfo) -> Boolean)? = null,
-): Result<ByteArray, FileError.ReadFileError> = readableMetadata(streams).flatMap { metadata ->
-    when {
-        // A stream's size is unknown, below zero, until it is read.
-        maxBytes != null && metadata.size >= 0 && metadata.size > maxBytes -> {
-            Err(FileError.TooLarge(this, maxBytes, metadata.size))
-        }
-        trusted -> untrustedFolder()?.let { Err(it) } ?: readWhole(maxBytes, accept, trusted = true, streams)
-        else -> readWhole(maxBytes, accept, streams = streams)
+): Result<ByteArray, FileError.ReadFileError> = readableMetadata(streams).flatMap {
+    if (trusted) {
+        untrustedFolder()?.let { Err(it) } ?: readWhole(maxBytes, accept, trusted = true, streams)
+    } else {
+        readWhole(maxBytes, accept, streams = streams)
     }
 }
 
@@ -132,7 +130,7 @@ public fun Path.readPrefix(
 
 /**
  * Opens this file, or with [streams] the FIFO or character device, and reads it whole, or [FileError.TooLarge] past
- * [maxBytes], once [accept] took the opened file's info. [onOpened] runs right after the open.
+ * [maxBytes], once [trusted] and [accept] took the opened file. [onOpened] runs right after the open.
  */
 internal fun Path.readWhole(
     maxBytes: Long?,
@@ -141,7 +139,7 @@ internal fun Path.readWhole(
     streams: Boolean = false,
     onOpened: () -> Unit = {},
 ): Result<ByteArray, FileError.ReadFileError> =
-    openChecked(accept, trusted, streams, onOpened).flatMap { readFrom(it, maxBytes) }
+    openChecked(accept, trusted, streams, onOpened).flatMap { readOpened(it, maxBytes) }
 
 /**
  * Opens this file, or with [streams] the FIFO or character device, once [trusted] and [accept] took the opened file,
@@ -175,7 +173,8 @@ internal fun Path.openChecked(
 /**
  * [FileError.Refused] when the file [opened] holds is untrusted while [trusted] asks for a trusted one, or one others
  * may read when [private] asks for a private one, or when [accept] refuses it after that, naming that file as [file]
- * and this path as asked; why its info could not be had; or null.
+ * and this path as asked; [FileError.NotFound] when the file was deleted once opened; why its info could not be had;
+ * or null.
  */
 internal fun Path.refusalOf(
     opened: FileSource,
@@ -189,8 +188,11 @@ internal fun Path.refusalOf(
     } catch (e: Exception) {
         return if (e.causeAt(this) == IoCause.NotFound) FileError.NotFound(this) else inaccessible(this, e)
     }
-    // A deleted file the open still holds has no links, and for a moment its name still leads to it.
-    if (info.links == 0 && info().fold({ it.links == 0 }, { it is FileError.NotFound })) return FileError.NotFound(this)
+    // A held file with no links is deleted, its name maybe still leading to it for a moment mid-unlink; a magic link
+    // such as /proc/self/fd/N that reaches it is no deletion.
+    if (info.links == 0 && SystemLookups.ownInfo(this).fold({ it.isDeletedFile() }, { it is FileError.NotFound })) {
+        return FileError.NotFound(this)
+    }
     val judged = when {
         private -> info.unprivateAt(file, asked = this)
         trusted -> info.untrustedAt(file, asked = this)
@@ -199,6 +201,29 @@ internal fun Path.refusalOf(
     if (judged != null) return judged
     if (accept == null || accept(info)) return null
     return FileError.Refused(file, info, RefusedBecause.Accept, this)
+}
+
+private fun FileInfo.isDeletedFile(): Boolean = type == FileType.Regular && links == 0
+
+/** [readFrom], refusing a file whose open size is past [maxBytes] before any of it is read. */
+internal fun Path.readOpened(
+    opened: FileSource,
+    maxBytes: Long?,
+): Result<ByteArray, FileError.ReadFileError> {
+    // Asked of the open file first, so a file far too large is refused by its size, not read up to the limit.
+    val size = if (maxBytes == null) null else opened.sizeOrNull()
+    if (maxBytes != null && size != null && size > maxBytes) {
+        opened.closeQuietly()
+        return Err(FileError.TooLarge(this, maxBytes, size))
+    }
+    return readFrom(opened, maxBytes)
+}
+
+/** The size of the file open here, or null when it cannot be looked up, which the read then answers for. */
+private fun FileSource.sizeOrNull(): Long? = try {
+    info().size
+} catch (_: Exception) {
+    null
 }
 
 /** Reads [opened], this file, whole, or [FileError.TooLarge] once it holds more than [maxBytes], and closes it. */
@@ -354,4 +379,4 @@ internal const val NUL = '\u0000'
 internal expect fun String.isUnencodablePath(): Boolean
 
 /** The longest file or folder name, in UTF-8 bytes, kern accepts; a longer one is [FileError.NameTooLong]. */
-public const val LONGEST_NAME_BYTES: Int = 255
+public const val LONGEST_NAME_BYTES: Int = MAX_NAME_BYTES

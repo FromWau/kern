@@ -169,6 +169,41 @@ class ReadFileTest {
         assertEquals(150_000, file.readPrefix(150_000).assertSuccess().size)
     }
 
+    @Test
+    fun `a source that hands over more than one segment at once loses none of it`() {
+        val content = ByteArray(40_000) { (it % 251).toByte() }
+        val whole = SourceReadFile(file, WholeSource(content))
+
+        val read = mutableListOf<Byte>()
+        val into = ByteArray(64 * 1024)
+        while (true) {
+            val count = whole.read(into).assertSuccess()
+            if (count == 0) break
+            read += into.take(count)
+        }
+
+        assertContentEquals(content, read.toByteArray())
+    }
+
+    /** A source that hands over as much of [content] as it is asked for in one read, many segments of a buffer. */
+    private class WholeSource(private val content: ByteArray) : FileSource {
+        private var at = 0
+
+        override fun readAtMostTo(
+            sink: Buffer,
+            byteCount: Long,
+        ): Long {
+            if (at == content.size) return -1
+            val end = minOf(content.size.toLong(), at + byteCount).toInt()
+            sink.write(content, at, end)
+            return (end - at).toLong().also { at = end }
+        }
+
+        override fun info(): FileInfo = throw IOException("not asked")
+
+        override fun close() = Unit
+    }
+
     /** A source that fails each read as a disk that went away would. */
     private class FailingSource : FileSource {
         override fun readAtMostTo(

@@ -83,7 +83,7 @@ Every call is safe to make from your main thread: each moves its own blocking wo
 - Errors are answers too. They never end the flow, but for `Unwatchable`: a `Watch` of a file on procfs or sysfs
   answers it once and ends, since no watch could follow such a file.
 - When the system will not watch, as at the inotify watch limit, `changes()` and `textChanges()` answer
-  `WatchRefused` with why once, then the same answer as before, and look the file up every `fallback` from then on.
+  `WatchRefused` once with the reason, then go on answering as before, looking the file up every `fallback`.
 - `textChanges()` reads the file on each of those answers, or on a timer under `TextWatch.Read`. It answers only when
   the read differs from its last answer.
 - Lookups, reads and the system's watch run on `dispatcher`, by default `Dispatchers.IO` threads not bound by its

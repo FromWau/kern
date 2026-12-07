@@ -4,6 +4,7 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.exec.spawn.KERN_EXEC_STEP_CHDIR
 import com.fromwau.kern.exec.spawn.KERN_EXEC_STEP_EXEC
+import com.fromwau.kern.exec.spawn.KERN_EXEC_WRITE_TOOK_NONE
 import com.fromwau.kern.exec.spawn.kern_exec_eventfd
 import com.fromwau.kern.exec.spawn.kern_exec_pending
 import com.fromwau.kern.exec.spawn.kern_exec_pipe
@@ -111,6 +112,12 @@ private class LinuxChild(override val pid: Int, private val events: ChildEvents)
     override fun detach() = events.detach()
 }
 
+/** The child's end of a stream, and this process's end of it when piped, else -1. */
+private class StreamEnds(
+    val child: Int,
+    val parent: Int = -1,
+)
+
 /** The descriptors a start opens; each is -1 once closed or handed to the thread that owns it. */
 private class StartFds {
     var stdinChild = -1
@@ -127,55 +134,49 @@ private class StartFds {
      */
     fun open(command: Command): ExecError.StartError? = memScoped {
         val pair = allocArray<IntVar>(2)
-        if (command.stdin is Stdin.Bytes) {
-            val failure = kern_exec_pipe(pair, 0)
-            if (failure != 0) return ExecError.StartFailed(command.argv, reason(failure))
-            stdinChild = pair[0]
-            stdinWriter = pair[1]
-        } else {
-            stdinChild = open("/dev/null", O_RDONLY or O_CLOEXEC)
-            if (stdinChild < 0) return ExecError.StartFailed(command.argv, reason(errno))
-        }
-        stdoutChild = when (val opened = openOutput(command, ChildStream.Stdout, command.stdout, pair)) {
+        val stdin = when (val opened = carryOut(command, command.stdinPlan(), pair)) {
             is Ok -> opened.value
             is Err -> return opened.error
         }
-        stderrChild = when (val opened = openOutput(command, ChildStream.Stderr, command.stderr, pair)) {
+        stdinChild = stdin.child
+        stdinWriter = stdin.parent
+        val stdout = when (val opened = carryOut(command, command.outputPlan(ChildStream.Stdout, -1), pair)) {
             is Ok -> opened.value
             is Err -> return opened.error
         }
+        stdoutChild = stdout.child
+        stdoutRead = stdout.parent
+        val stderr = when (val opened = carryOut(command, command.outputPlan(ChildStream.Stderr, stdoutChild), pair)) {
+            is Ok -> opened.value
+            is Err -> return opened.error
+        }
+        stderrChild = stderr.child
+        stderrRead = stderr.parent
         wake = kern_exec_eventfd()
         if (wake < 0) return ExecError.StartFailed(command.argv, reason(errno))
         null
     }
 
-    /**
-     * The child's end of [stream], opened as [output] says; a pipe's read end goes into [stdoutRead] or [stderrRead].
-     */
-    private fun openOutput(
+    /** Opens what [plan] says, using [pair] for a pipe. */
+    private fun carryOut(
         command: Command,
-        stream: ChildStream,
-        output: Output,
+        plan: StreamPlan,
         pair: CPointer<IntVar>,
-    ): Result<Int, ExecError.StartError> {
-        val fd = when (output) {
-            Output.Pipe -> {
-                val failure = kern_exec_pipe(pair, 1)
-                if (failure != 0) return Err(ExecError.StartFailed(command.argv, reason(failure)))
-                if (stream == ChildStream.Stdout) stdoutRead = pair[0] else stderrRead = pair[0]
-                pair[1]
+    ): Result<StreamEnds, ExecError.StartError> {
+        val fd = when (plan) {
+            is StreamPlan.Pipe -> {
+                val failure = kern_exec_pipe(pair, if (plan.nonblockingRead) 1 else 0)
+                if (failure != 0) return Err(plan.failure(command, reason(failure)))
+                return Ok(if (plan.childReads) StreamEnds(pair[0], pair[1]) else StreamEnds(pair[1], pair[0]))
             }
-            Output.Discard -> open("/dev/null", O_WRONLY or O_CLOEXEC)
-            Output.Inherit -> fcntl(if (stream == ChildStream.Stdout) 1 else 2, F_DUPFD_CLOEXEC, 3)
-            Output.ToStdout -> fcntl(stdoutChild, F_DUPFD_CLOEXEC, 3)
-            is Output.File -> {
-                val flags = O_WRONLY or O_CREAT or O_NOCTTY or O_CLOEXEC or if (output.append) O_APPEND else O_TRUNC
-                val opened = open(command.fileOf(output), flags, NEW_FILE_MODE)
-                if (opened < 0) return Err(ExecError.OutputFileFailed(output.path, stream, reason(errno)))
-                opened
+            is StreamPlan.DevNull -> open("/dev/null", (if (plan.write) O_WRONLY else O_RDONLY) or O_CLOEXEC)
+            is StreamPlan.Dup -> fcntl(plan.fd, F_DUPFD_CLOEXEC, 3)
+            is StreamPlan.File -> {
+                val flags = O_WRONLY or O_CREAT or O_NOCTTY or O_CLOEXEC or if (plan.append) O_APPEND else O_TRUNC
+                open(plan.path, flags, NEW_FILE_MODE)
             }
         }
-        return if (fd < 0) Err(ExecError.StartFailed(command.argv, reason(errno))) else Ok(fd)
+        return if (fd < 0) Err(plan.failure(command, reason(errno))) else Ok(StreamEnds(fd))
     }
 
     fun closeReadEnds() {
@@ -249,11 +250,7 @@ private fun spawn(
         pidfd.ptr,
     )
     if (result > 0) return Ok(Spawned(result, pidfd.value))
-    val step = when (-result) {
-        KERN_EXEC_STEP_CHDIR -> StartStep.WorkingDirectory
-        KERN_EXEC_STEP_EXEC -> StartStep.Program
-        else -> null
-    }
+    val step = startStepOf(-result, directory = KERN_EXEC_STEP_CHDIR, program = KERN_EXEC_STEP_EXEC)
     Err(command.startFailure(step, error.value, name, program, ::reason))
 }
 
@@ -300,13 +297,10 @@ private fun writeAll(fd: Int, bytes: ByteArray): String? {
     }
     return when (failure) {
         0 -> null
-        WRITE_TOOK_NONE -> WROTE_NONE
+        KERN_EXEC_WRITE_TOOK_NONE -> WROTE_NONE
         else -> reason(failure)
     }
 }
-
-/** What `kern_exec_write_all` answers for a write that took none of the bytes left, which no errno is. */
-private const val WRITE_TOOK_NONE = -1
 
 /** One of the child's output pipes, read non-blocking; its fd is -1 once it reached end of file. */
 private class OutputPipe(var fd: Int, val stream: ChildStream) {

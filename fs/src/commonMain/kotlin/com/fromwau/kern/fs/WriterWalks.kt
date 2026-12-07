@@ -249,9 +249,5 @@ internal fun linkedNamesBelow(
     return below
 }
 
-/** These segments after [prefix], when they start with it, or null. */
-internal fun List<String>.belowOrNull(prefix: List<String>): List<String>? =
-    if (size >= prefix.size && subList(0, prefix.size) == prefix) drop(prefix.size) else null
-
 /** How often a walk looks at one name that keeps changing between a folder and something else before giving up. */
 internal const val LOOKS_PER_NAME = 8
