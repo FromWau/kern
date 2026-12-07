@@ -14,9 +14,7 @@ import kotlin.io.path.Path as JavaPath
 import kotlin.io.path.listDirectoryEntries
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -35,11 +33,6 @@ class AwaitLockReleaseJvmTest : AwaitLockReleaseTest() {
         const val EBADF = 9
     }
 
-    @BeforeTest
-    fun needsTheForeignFunctionApi() {
-        assumeTrue(Runtime.version().feature() >= 22, "no foreign function API to close the descriptor before JDK 22")
-    }
-
     override fun closeDescriptorOn(file: Path) {
         val fd = descriptorsOn(file.toString()).single()
         assertEquals(0, libc("close", 1).invokeWithArguments(fd))
@@ -52,8 +45,6 @@ class AwaitLockReleaseJvmTest : AwaitLockReleaseTest() {
     @AfterTest
     fun giveBackTheNumbers() {
         check(devNull.fd.valid())
-        // Before JDK 22 every test is skipped and closed nothing, and there is no foreign function API to ask with.
-        if (closed.isEmpty()) return
         val source = descriptorsOn("/dev/null").first()
         check(!isFree(source))
         val (free, reused) = closed.partition(::isFree)

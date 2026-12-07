@@ -23,8 +23,8 @@ private const val POLLIN: Short = 1
 private const val EVENT_HEADER = 16L
 
 /**
- * The inotify calls reached through FFM, found by name from the JVM's `openFolderWaker`, on Linux from Java 22 on. Its
- * calls are looked up when it is made, so a JDK that denies native access refuses it there, once.
+ * The inotify calls reached through FFM on Linux. Its calls are looked up when it is made, so a JDK that denies native
+ * access refuses it there, once.
  */
 internal class FfmInotifyCalls : InotifyCalls {
     private val linker = Linker.nativeLinker()

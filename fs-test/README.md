@@ -61,7 +61,7 @@ The rest of this page covers what the module gives you, the build setup, the rul
 - Everything here is in the package `com.fromwau.kern.fs.test`.
 - The assertions of `result-test`, such as `assertSuccess()`, are in `com.fromwau.kern.result`, so
   `import com.fromwau.kern.result.*` brings them in.
-- Needs what [every kern module needs](../README.md#requirements).
+- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
 
 ## Rules
 

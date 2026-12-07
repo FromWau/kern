@@ -479,7 +479,7 @@ class FileWritesJvmTest {
     }
 
     @Test
-    fun `a symlink pointing at itself is a Loop carrying the JDK's own exception and a walk passes over it`() {
+    fun `a symlink pointing at itself is a Loop carrying the system's message and a walk passes over it`() {
         val notebook = dir / "linky"
         createDirectoriesRaw(notebook)
         val loop = Paths.get((notebook / "loop").toString())
@@ -491,9 +491,8 @@ class FileWritesJvmTest {
                 .assertSuccess()
                 .single()
 
-            // JDK 17 and 25 raise a bare FileSystemException for the loop, whose type says nothing more.
             assertEquals(IoCause.Loop, failure.cause)
-            assertIs<FileSystemException>(failure.exception)
+            assertEquals("${notebook / "loop"}: Too many levels of symbolic links", failure.exception?.message)
             assertEquals(Ok(WalkEntry.Skipped(notebook / "loop", Path("loop"), WalkSkip.LinkLoop)), walked)
         } finally {
             Files.delete(loop)

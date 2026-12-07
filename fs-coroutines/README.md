@@ -55,7 +55,9 @@ The rest of this page covers what the module gives you, the build setup, the rul
   [maven.frommhund.xyz](https://maven.frommhund.xyz/#/releases/com/fromwau/kern/fs-coroutines). Reading it needs no
   credentials.
 - It brings `kern:fs` and kotlinx-coroutines with it, since `changes()` returns a `Flow`.
-- Needs what [every kern module needs](../README.md#requirements).
+- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
+- On the JVM, grant native access as [`fs`](../fs/README.md#add-to-your-build) says. A JDK that denies it watches
+  through the `WatchService` instead.
 
 ## Rules
 

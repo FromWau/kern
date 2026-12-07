@@ -1878,6 +1878,7 @@ class FilesLinuxTest {
 
             assertEquals("abc", link.readBytes(accept = { true }).assertSuccess().decodeToString())
             assertEquals("abc", link.readWhole(maxBytes = null, trusted = true).assertSuccess().decodeToString())
+            assertEquals("abc", link.readBytes(trusted = true).assertSuccess().decodeToString())
         } finally {
             close(fd)
         }

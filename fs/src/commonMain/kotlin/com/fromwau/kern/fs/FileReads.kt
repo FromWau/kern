@@ -4,7 +4,6 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
-import com.fromwau.kern.result.fold
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
@@ -69,11 +68,11 @@ public fun Path.readText(
  *   typed, and reading a named pipe likely fails, since each lookup connects to it as a client. The JVM on Windows
  *   reads no stream, so there it changes nothing.
  * @param accept asked about the file this call opened, as [info] would describe it, before any of it is read. False
- *   is [FileError.Refused] with that info, and nothing is read. On Linux and Apple the info is the open file's own, so
- *   a file swapped in at the path after the open is never the one described. The JVM and Android look the path up
- *   after the open, and a file whose file key is not that of the file the path named when it was opened is
- *   [FileError.Inaccessible]. The JVM on Windows and Windows native, which have no file keys, look the path up after
- *   the open. A file [trusted] refused is never passed to it. A throw from this block is not caught, and is thrown
+ *   is [FileError.Refused] with that info, and nothing is read. On Linux, native or the JVM, and on Apple the info is
+ *   the open file's own, so a file swapped in at the path after the open is never the one described, and a file
+ *   deleted or replaced after the open is read as it was opened. Android looks the path up after the open, and a file
+ *   whose file key is not that of the file the path named when it was opened is [FileError.Inaccessible]. A file
+ *   [trusted] refused is never passed to it. A throw from this block is not caught, and is thrown
  *   from this call with the file closed.
  */
 public fun Path.readBytes(
@@ -103,8 +102,9 @@ internal fun Path.openJudged(
  * when someone besides this user may change it, since whoever may write a folder can swap the file for their own.
  */
 internal fun Path.untrustedFolder(): FileError.ReadFileError? {
-    val real = canonicalPath().getOrElse { return it }
-    for (folder in listOfNotNull(folderOrDot(), real.parent).distinct()) {
+    // A file still there with no real path, as one deleted and reached through /proc/self/fd/N, sits in no folder.
+    val real = canonicalPath().getOrElse { error -> if (metadata() is Result.Success) null else return error }
+    for (folder in listOfNotNull(folderOrDot(), real?.parent).distinct()) {
         val info = folder.info().getOrElse { return it }
         info.untrustedAt(folder, asked = this)?.let { return it }
     }
@@ -185,8 +185,8 @@ internal fun Path.openChecked(
 /**
  * [FileError.Refused] when the file [opened] holds is untrusted while [trusted] asks for a trusted one, or one others
  * may read when [private] asks for a private one, or when [accept] refuses it after that, naming that file as [named],
- * or where this path really leads when null, and this path as asked; [FileError.NotFound] when the file was deleted
- * once opened; why its info could not be had; or null.
+ * or where this path really leads when null, and this path as asked; why its info could not be had; or null. A file
+ * deleted or replaced once opened is judged, and read, as it was opened.
  */
 internal fun Path.refusalOf(
     opened: FileSource,
@@ -201,11 +201,6 @@ internal fun Path.refusalOf(
     } catch (e: Exception) {
         return if (e.causeAt(this) == IoCause.NotFound) FileError.NotFound(this) else inaccessible(this, e)
     }
-    // A held file with no links is deleted, its name maybe still leading to it for a moment mid-unlink; a magic link
-    // such as /proc/self/fd/N that reaches it is no deletion.
-    if (info.links == 0 && SystemLookups.ownInfo(this).fold({ it.isDeletedFile() }, { it is FileError.NotFound })) {
-        return FileError.NotFound(this)
-    }
     val judged = when {
         private -> info.unprivateAt(file, asked = this)
         trusted -> info.untrustedAt(file, asked = this)
@@ -215,8 +210,6 @@ internal fun Path.refusalOf(
     if (accept == null || accept(info)) return null
     return FileError.Refused(file, info, RefusedBecause.Accept, this)
 }
-
-private fun FileInfo.isDeletedFile(): Boolean = type == FileType.Regular && links == 0
 
 /**
  * Reads [opened], this file, whole and closes it: [FileError.TooLarge] when its open size is past [maxBytes], before

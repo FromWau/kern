@@ -79,7 +79,8 @@ again is one line in `gradle.properties`: `kern.webTargets=true` (tests on Node.
 
 - Kotlin 2.4.20 or newer.
 - The JVM and Android artifacts are Java 17 bytecode, so they need JDK 17 or newer; `exec`, `exec-coroutines`,
-  `exec-test` and `socket` need JDK 22 or newer on the JVM.
+  `exec-test`, `fs`, `fs-coroutines`, `fs-test`, `logger-file`, `permissions`, `permissions-test` and `socket` need JDK
+  22 or newer on the JVM.
 - Android needs `minSdk` 26 and `compileSdk` 37.
 - linuxX64 has no such requirement.
 

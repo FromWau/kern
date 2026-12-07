@@ -12,7 +12,6 @@ import java.io.FileInputStream
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.ServerSocketChannel
-import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Paths
@@ -22,9 +21,7 @@ import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Instant
@@ -56,7 +53,7 @@ class FileReadsJvmTest {
         val error = file.readText().assertError<FileError.Inaccessible>()
         assertEquals(file, error.path)
         assertEquals(IoCause.Denied, error.cause)
-        assertIs<AccessDeniedException>(error.exception)
+        assertEquals("$file: Permission denied", error.exception?.message)
     }
 
     @Test
@@ -210,8 +207,11 @@ class FileReadsJvmTest {
     }
 
     @Test
-    fun `reading the info of a missing file throws what java nio raised`() {
-        assertFailsWith<NoSuchFileException> { fileInfoAt(dir / "missing") }
+    fun `reading the info of a missing file throws NotFound with the system's message`() {
+        val missing = dir / "missing"
+        val failure = assertFailsWith<OsCallFailure> { fileInfoAt(missing) }
+        assertEquals(IoCause.NotFound, failure.ioCause)
+        assertEquals("$missing: No such file or directory", failure.message)
     }
 
     @Test
@@ -228,7 +228,7 @@ class FileReadsJvmTest {
         assertUnreadableRefused { it.readBytes() }
 
     @Test
-    fun `copyTo from a file this user may not read fails with what java nio raised`() =
+    fun `copyTo from a file this user may not read is Inaccessible for Denied`() =
         assertUnreadableRefused { it.copyTo(dir / "copy.toml") }
 
     /** Runs [read] on a file with no permissions at all and checks it is Inaccessible for Denied, naming it. */
@@ -243,29 +243,10 @@ class FileReadsJvmTest {
 
             assertEquals(file, failure.path)
             assertEquals(IoCause.Denied, failure.cause)
-            assertIs<AccessDeniedException>(failure.exception)
+            assertEquals("$file: Permission denied", failure.exception?.message)
         } finally {
             Files.setPosixFilePermissions(nio, PosixFilePermissions.fromString("rw-r--r--"))
         }
-    }
-
-    @Test
-    fun `a file moved over the path after the open fails Inaccessible without asking accept`() {
-        val file = (dir / "a.txt").writeRaw("abc")
-        val swapped = (dir / "b.txt").writeRaw("longer content")
-        var asked = false
-
-        val read = file.readWhole(
-            maxBytes = null,
-            accept = {
-                asked = true
-                true
-            },
-            onOpened = { SystemFileSystem.atomicMove(swapped, file) },
-        )
-
-        assertEquals(file, read.assertError<FileError.Inaccessible>().path)
-        assertFalse(asked)
     }
 
     @Test
@@ -281,6 +262,7 @@ class FileReadsJvmTest {
 
             assertEquals("abc", link.readBytes(accept = { true }).assertSuccess().decodeToString())
             assertEquals("abc", link.readWhole(maxBytes = null, trusted = true).assertSuccess().decodeToString())
+            assertEquals("abc", link.readBytes(trusted = true).assertSuccess().decodeToString())
         }
     }
 }

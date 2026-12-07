@@ -120,14 +120,11 @@ class LinkResolvedFromTest {
 
         val walked = apps.walkTopDown(Symlinks.Anywhere).assertSuccess().toList()
 
-        // What the walk made of the link, without its path: JDK 17 fails such a lookup where later JDKs find nothing.
         fun outcome(link: Path): Any = walked
             .single { step -> step.fold({ it.path }, { it.path }) == link }
-            .fold(
-                { if (it is WalkEntry.Skipped) it.why else it::class },
-                { (it.error as? FileError.Inaccessible)?.cause ?: it.error::class },
-            )
-        assertEquals(outcome(through), outcome(slash))
+            .fold({ if (it is WalkEntry.Skipped) it.why else it }, { it })
+        assertEquals(WalkSkip.DanglingLink, outcome(through))
+        assertEquals(WalkSkip.DanglingLink, outcome(slash))
     }
 
     @Test

@@ -139,7 +139,6 @@ class FolderWakerJvmTest {
     @Test
     fun `a write through a hard link in another folder wakes the watch as a change where inotify is reached by FFM`() =
         runBlocking {
-            if (!inotifyByFfm) return@runBlocking
             val dir = scratchDir()
             try {
                 val file = dir / "app.toml"
@@ -159,7 +158,6 @@ class FolderWakerJvmTest {
     @Test
     fun `an open for writing closed unchanged wakes the watch as a change where inotify is reached by FFM`() =
         runBlocking {
-            if (!inotifyByFfm) return@runBlocking
             val dir = scratchDir()
             try {
                 val file = dir / "app.toml"
@@ -177,7 +175,6 @@ class FolderWakerJvmTest {
     @Test
     fun `an entry made in a watched folder wakes the watch as a change to it where inotify is reached by FFM`() =
         runBlocking {
-            if (!inotifyByFfm) return@runBlocking
             val dir = scratchDir()
             try {
                 val sub = (dir / "sub").also { it.createDirectories().assertSuccess() }
@@ -194,7 +191,7 @@ class FolderWakerJvmTest {
     @Test
     fun `a JDK that denies native access watches through the WatchService`() {
         // --illegal-native-access is there from Java 24 on.
-        if (!inotifyByFfm || Runtime.version().feature() < 24) return
+        if (Runtime.version().feature() < 24) return
         val dir = scratchDir()
         try {
             val denied = listOf("--illegal-native-access=deny")
@@ -206,9 +203,6 @@ class FolderWakerJvmTest {
             SystemFileSystem.delete(dir)
         }
     }
-
-    // Linux on a JDK with FFM, Java 22 on; elsewhere the WatchService is all there is.
-    private val inotifyByFfm = System.getProperty("os.name") == "Linux" && Runtime.version().feature() >= 22
 
     private suspend fun FolderWaker.nextNews(): Wake {
         while (true) {

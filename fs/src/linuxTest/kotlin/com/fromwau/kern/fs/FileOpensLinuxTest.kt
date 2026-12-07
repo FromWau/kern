@@ -156,23 +156,4 @@ class FileOpensLinuxTest {
             close(held)
         }
     }
-
-    @Test
-    fun `accept is given the info of the file the read opened rather than one moved over its path since`() {
-        val file = (dir / "a.txt").writeRaw("abc")
-        val swapped = (dir / "b.txt").writeRaw("longer content")
-        val given = mutableListOf<FileInfo>()
-
-        val read = file.readWhole(
-            maxBytes = null,
-            accept = { info ->
-                given += info
-                true
-            },
-            onOpened = { SystemFileSystem.atomicMove(swapped, file) },
-        )
-
-        assertEquals("abc", read.assertSuccess().decodeToString())
-        assertEquals(listOf(3L), given.map { it.size })
-    }
 }

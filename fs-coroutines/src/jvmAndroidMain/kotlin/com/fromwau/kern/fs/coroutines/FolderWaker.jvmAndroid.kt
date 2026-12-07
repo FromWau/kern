@@ -61,22 +61,12 @@ internal actual fun openFolderWaker(
 /** While set, [openFolderWaker] watches through the `WatchService` where it would use inotify through FFM. */
 internal val testWatchService = AtomicBoolean(false)
 
-// FfmInotifyCalls is compiled for Java 22 into the jar's META-INF/versions/22. Android's java.specification.version
-// is 0.9, so it never looks. A JDK that denies native access refuses it while it is made, as a LinkageError or wrapped.
+/** The inotify calls through FFM, or null where this runtime has none or refuses native access. */
+internal expect fun ffmInotifyCalls(): InotifyCalls?
+
 private val inotify: SharedInotify? by lazy {
-    val feature = System.getProperty("java.specification.version")?.toIntOrNull() ?: 0
-    if (currentLinuxFfmProblem != null || feature < 22) return@lazy null
-    try {
-        val calls = Class
-            .forName("com.fromwau.kern.fs.coroutines.FfmInotifyCalls")
-            .getDeclaredConstructor()
-            .newInstance()
-        SharedInotify(calls as InotifyCalls)
-    } catch (_: ReflectiveOperationException) {
-        null
-    } catch (_: LinkageError) {
-        null
-    }
+    if (currentLinuxFfmProblem != null) return@lazy null
+    ffmInotifyCalls()?.let(::SharedInotify)
 }
 
 private class WatchServiceWaker(

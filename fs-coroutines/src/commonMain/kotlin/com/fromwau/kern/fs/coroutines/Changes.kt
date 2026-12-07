@@ -46,8 +46,7 @@ import kotlin.time.Duration
  * within one tick of a file system that keeps whole seconds does, gives no answer here; to act on every write, collect
  * a [FileWatcher].
  *
- * Under [Watch.System] the operating system says when the file changed: inotify on Linux, also on the JVM from Java 22
- * on, kqueue on Apple, `ReadDirectoryChangesW` on Windows, and `WatchService` on Android and other JVMs. With inotify
+ * Under [Watch.System] the operating system says when the file changed: inotify on Linux, the JVM included, kqueue on Apple, `ReadDirectoryChangesW` on Windows, and `WatchService` on Android and other JVMs. With inotify
  * and kqueue the file itself is watched too, so a write through a hard link elsewhere is seen. A missing folder, or one
  * deleted or moved away while watched, is waited for through a watch on the nearest folder above it that is there. It
  * looks every [Watch.System.fallback] instead only after the system refused to watch or a root such as a drive was

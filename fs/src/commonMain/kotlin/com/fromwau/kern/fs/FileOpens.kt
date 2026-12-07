@@ -24,8 +24,8 @@ internal expect fun openFileSource(
 /** A source on one file, as [openFileSource] opens it, that can also say what that file is. */
 internal interface FileSource : RawSource {
     /**
-     * What the open file is, as [Path.info] describes it: read from the open file itself on Linux and Apple, and from
-     * its path elsewhere. Throws why it could not be read, also when the path no longer names the open file where the
+     * What the open file is, as [Path.info] describes it: read from the open file itself on Linux, the JVM's included,
+     * and Apple, and from its path elsewhere. Throws why it could not be read, also when the path no longer names the open file where the
      * platform can tell.
      */
     fun info(): FileInfo

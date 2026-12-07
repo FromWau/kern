@@ -24,9 +24,12 @@ import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileAttribute
 
-// java.nio rather than the FileInputStream and FileOutputStream kotlinx-io opens, whose refusal is a
-// FileNotFoundException of any cause.
-internal actual fun openFileSource(
+/**
+ * [openFileSource] through java.nio, for a runtime fs cannot open a file on itself: its info is read from the path, so
+ * a file replaced since the open fails it. java.nio rather than the FileInputStream kotlinx-io opens, whose refusal is
+ * a FileNotFoundException of any cause.
+ */
+internal fun openPathSource(
     path: Path,
     followLinks: Boolean,
     streams: Boolean,

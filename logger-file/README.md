@@ -46,7 +46,7 @@ dependencies {
 - `kern:logger` and `kern:fs` come along as `api`, so `Log`, `Path`, `/`, `AppDirs` and `FileError` are on your
   classpath.
 - The class is `com.fromwau.kern.logger.file.FileSink`.
-- Needs what [every kern module needs](../README.md#requirements).
+- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
 
 ## The log file
 

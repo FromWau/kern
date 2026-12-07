@@ -75,7 +75,10 @@ dependencies {
 - KMP consumers put it in `commonMain`.
 - [`dirs`](../dirs/README.md), kern's `result` and kotlinx-io come along as `api`.
 - `Path` is `kotlinx.io.files.Path`. A file that names it imports it from there.
-- Needs what [every kern module needs](../README.md#requirements).
+- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
+- On the JVM, run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in
+  an executable jar's manifest. Without it the JDK prints a warning the first time a walk holds a folder open. A JDK
+  that denies native access walks by path instead.
 - For tests, [`fs-test`](../fs-test/README.md) makes a scratch folder and the links, modes and FIFOs a test sets up.
 
 ## Which do I use?

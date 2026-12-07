@@ -13,7 +13,8 @@ import java.nio.file.attribute.BasicFileAttributes
 
 // java.io.File, which kotlinx-io looks through here, answers false for a refused lookup exactly as it does for a
 // missing file, while java.nio tells them apart by exception. Paths.get, not Path.of: Android has it from API 26.
-internal actual fun probePath(path: Path): PathProbe = try {
+/** [probePath] through java.nio, for a runtime fs cannot call libc on. */
+internal fun probePathByNio(path: Path): PathProbe = try {
     val attributes = Files.readAttributes(Paths.get(path.toString()), BasicFileAttributes::class.java)
     PathProbe.Present(
         FileMetadata(
@@ -43,7 +44,7 @@ internal fun Exception.asProbe(): PathProbe = when (this) {
 }
 
 // A path running through a file is absent, as ENOTDIR is natively. JDK 25 raises it as NoSuchFileException, but JDK
-// 17 as a bare FileSystemException with only the system's message, so the nearest existing ancestor is asked instead.
+// 22 as a bare FileSystemException with only the system's message, so the nearest existing ancestor is asked instead.
 private fun FileSystemException.runsThroughFile(): Boolean {
     var ancestor = file?.let { Paths.get(it).parent }
     while (ancestor != null) {
@@ -59,7 +60,7 @@ internal actual val kotlinxFollowsLinks: Boolean = true
 internal actual fun String.isUnencodablePath(): Boolean = fileNameEncoding?.newEncoder()?.canEncode(this) == false
 
 // The locale's encoding on Unix, ASCII under LANG=C; none on Windows, whose UTF-16 spells all. Android names in UTF-8.
-private val fileNameEncoding: Charset? by lazy {
+internal val fileNameEncoding: Charset? by lazy {
     if (File.separatorChar == '\\') return@lazy null
     val name = System.getProperty("sun.jnu.encoding") ?: return@lazy Charsets.UTF_8
     try {

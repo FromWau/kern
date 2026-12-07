@@ -246,7 +246,8 @@ An `IoCause` turns each platform's failure into one of six cases. This is how ea
 - There, a bare `FileSystemException` and java.io's `FileNotFoundException` are `Other`.
 - On Linux, the `errno` decides, for a call this library makes itself. Those calls are a lookup, making a
   folder, listing, opening a file to read, an append, a write's temp file or backup, opening the file a write
-  replaces, an in-place write, opening a lock file, or a delete that failed.
+  replaces, an in-place write, opening a lock file, or a delete that failed. On the JVM on Linux, a lookup, opening a
+  file to read and a walk's lookup in a folder it holds open are such calls too.
 - There the `exception` carries the system's message led by the path, as the JVM's do:
   `/home/me/.config/app/.app.toml.<id>.tmp: Permission denied`.
 - A failure the platform does not name is `Loop` when the symlinks this library follows on the way run past 40, as

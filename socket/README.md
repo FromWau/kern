@@ -209,8 +209,7 @@ suspend fun takeOver(socket: UnixSocket): Result<OwnedFd?, SocketError> =
 
 ## Platforms
 
-The JVM side calls Linux's libc through the JDK's foreign function API, which is why `socket` needs Java 22 or later
-where most kern modules need 17.
+The JVM side calls Linux's libc through the JDK's foreign function API, which is why `socket` needs Java 22 or later.
 
 - **Grant native access.** Run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access:
   ALL-UNNAMED` in an executable jar's manifest. Without it the JDK prints a warning on first use, and a JDK that

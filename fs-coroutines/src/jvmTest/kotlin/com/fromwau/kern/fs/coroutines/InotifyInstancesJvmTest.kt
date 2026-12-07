@@ -36,12 +36,8 @@ class InotifyInstancesJvmTest {
             }
     }
 
-    // Only where the JVM reaches inotify through FFM; elsewhere it watches through the WatchService.
-    private val inotifyByFfm = System.getProperty("os.name") == "Linux" && Runtime.version().feature() >= 22
-
     @Test
     fun `200 watchers in 200 folders share one inotify instance that closes with the last of them`() = runBlocking {
-        if (!inotifyByFfm) return@runBlocking
         repeat(200) { (dir / "f$it" / "a.txt").writeText("a").assertSuccess() }
         val before = inotifyWatches().keys
         val started = List(200) { CompletableDeferred<Unit>() }

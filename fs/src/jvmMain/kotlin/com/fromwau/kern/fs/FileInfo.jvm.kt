@@ -18,12 +18,23 @@ import kotlinx.io.files.Path
 // java.nio answers `unix:uid` as the uid_t's bits in a signed Int.
 public actual fun currentUserId(): Long? = effectiveUserId?.toUInt()?.toLong()
 
-internal actual fun fileInfoAt(path: Path): FileInfo = fileInfoWith(path, AttributeViews.here)
+internal actual fun fileInfoAt(path: Path): FileInfo =
+    FfmFiles.here?.infoAt(path, followLinks = true) ?: fileInfoWith(path, AttributeViews.here)
 
-internal actual fun ownFileInfoAt(path: Path): FileInfo =
-    fileInfoWith(path, AttributeViews.here, LinkOption.NOFOLLOW_LINKS)
+internal actual fun ownFileInfoAt(path: Path): FileInfo = FfmFiles.here?.infoAt(path, followLinks = false)
+    ?: fileInfoWith(path, AttributeViews.here, LinkOption.NOFOLLOW_LINKS)
 
-internal actual fun ownFileTypeAt(path: Path): FileType? = try {
+internal actual fun ownFileTypeAt(path: Path): FileType? {
+    val calls = FfmFiles.here ?: return ownFileTypeByNio(path)
+    return try {
+        calls.infoAt(path, followLinks = false).type
+    } catch (e: OsCallFailure) {
+        if (e.ioCause == IoCause.NotFound) null else throw e
+    }
+}
+
+/** [ownFileTypeAt] through java.nio, for a JVM fs cannot call libc on. */
+private fun ownFileTypeByNio(path: Path): FileType? = try {
     val file = Paths.get(path.toString())
     if (AttributeViews.here == AttributeViews.Unix) {
         fileTypeOfMode(Files.getAttribute(file, "unix:mode", LinkOption.NOFOLLOW_LINKS) as Int)

@@ -20,9 +20,11 @@ import kotlinx.io.files.SystemFileSystem
 
 class FileReadsTest {
     private val dir = newTempDir()
+    private val links = TestLinks()
 
     @AfterTest
     fun cleanUp() {
+        links.removeAll()
         dir.deleteTree()
     }
 
@@ -377,21 +379,50 @@ class FileReadsTest {
     }
 
     @Test
-    fun `a file deleted once it is open is NotFound to a read that judges it`() {
+    fun `a file deleted once it is open is read as it was opened by a read that judges it`() {
         val file = (dir / "a.txt").writeRaw("abc")
-        var asked = false
+        val given = mutableListOf<FileInfo>()
 
         val read = file.readWhole(
             maxBytes = null,
-            accept = {
-                asked = true
+            accept = { info ->
+                given += info
                 true
             },
             onOpened = { SystemFileSystem.delete(file) },
         )
 
-        assertEquals(Err(FileError.NotFound(file)), read)
-        assertFalse(asked)
+        assertEquals("abc", read.assertSuccess().decodeToString())
+        assertEquals(listOf(3L), given.map { it.size })
+    }
+
+    @Test
+    fun `accept is given the info of the file the read opened rather than one moved over its path since`() {
+        val file = (dir / "a.txt").writeRaw("abc")
+        val swapped = (dir / "b.txt").writeRaw("longer content")
+        val given = mutableListOf<FileInfo>()
+
+        val read = file.readWhole(
+            maxBytes = null,
+            accept = { info ->
+                given += info
+                true
+            },
+            onOpened = { SystemFileSystem.atomicMove(swapped, file) },
+        )
+
+        assertEquals("abc", read.assertSuccess().decodeToString())
+        assertEquals(listOf(3L), given.map { it.size })
+    }
+
+    @Test
+    fun `a read through a link whose target is deleted once it is open reads what it opened`() {
+        val target = (dir / "a.txt").writeRaw("abc")
+        val link = links.make(dir / "link.txt", Path("a.txt"))
+
+        val read = link.readWhole(maxBytes = null, accept = { true }, onOpened = { SystemFileSystem.delete(target) })
+
+        assertEquals("abc", read.assertSuccess().decodeToString())
     }
 
     @Test

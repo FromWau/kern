@@ -74,7 +74,7 @@ dependencies {
 - kern's `result` and kotlinx-coroutines-core come along as `api`. On Android `androidx.activity` does too, and on
   every other target kern's [`dirs`](../dirs/README.md) and [`fs`](../fs/README.md).
 - Everything is in the package `com.fromwau.kern.permissions`.
-- Needs what [every kern module needs](../README.md#requirements).
+- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
 - For tests, [`permissions-test`](../permissions-test/README.md) has `FakePermissions`.
 
 ## Create one per app

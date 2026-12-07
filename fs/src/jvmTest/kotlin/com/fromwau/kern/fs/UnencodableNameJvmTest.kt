@@ -49,7 +49,11 @@ class UnencodableNameJvmTest {
     @Test
     fun `a name the JVM cannot spell under a C locale is Unencodable to every check of a name`() {
         val run = runToEnd(
-            javaCommand(UnencodableNameProgram::class, dir.toString()),
+            javaCommand(
+                UnencodableNameProgram::class,
+                dir.toString(),
+                jvmArgs = listOf("--enable-native-access=ALL-UNNAMED"),
+            ),
             environment = mapOf("LANG" to "C", "LC_ALL" to "C"),
         )
         assertEquals(0, run.code, run.output)

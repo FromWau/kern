@@ -150,8 +150,8 @@ internal interface WalkLookups {
     /** What the symlink [path] holds, as [readLink] reads it, throwing why it cannot be read. */
     fun linkTarget(path: Path): Path
 
-    /** One spelling of [path], as [oneName] gives it. */
-    fun oneName(path: Path): Path
+    /** The real path of [path], or null where the system cannot name one, as [realPathOrNull] answers. */
+    fun realOrNull(path: Path): Path?
 
     /** The folder at [real], which the walk reached as [walked], held open for one step where the platform can. */
     fun hold(
@@ -189,7 +189,7 @@ internal object SystemLookups : WalkLookups {
 
     override fun linkTarget(path: Path): Path = readLink(path)
 
-    override fun oneName(path: Path): Path = path.oneName()
+    override fun realOrNull(path: Path): Path? = realPathOrNull(path)
 
     override fun resolvedFrom(
         folder: RealFolder,
@@ -371,7 +371,8 @@ private fun entriesUnder(
     // path before any link reaches it.
     val linkedFolders = ArrayDeque<WalkEntry.Folder>()
     val symlinks = rules.symlinks
-    val realRoot = lookups.oneName(root)
+    val rootReal = lookups.realOrNull(root)
+    val realRoot = rootReal ?: root
     // Where each folder walked so far really is, and the relative path it was walked under, null for the root, so one
     // reached again through a link is recognised. Only a followed link can reach a folder twice.
     val entered = if (symlinks.followsLinks()) mutableMapOf<Path, Path?>(realRoot to null) else null
@@ -379,6 +380,8 @@ private fun entriesUnder(
     // The folder being walked, null for the root, which is never yielded, and where it resolved once listed.
     var current: Judged? = null
     var currentReal = realRoot
+    // A folder the system cannot name a real path for, as one past PATH_MAX, is listed by its path and not held.
+    var currentResolved = rootReal != null
     var listed: Result<List<Path>, FileError>? = rootListed
     while (listed != null) {
         val folder = current?.entry
@@ -391,7 +394,7 @@ private fun entriesUnder(
                 yield(Err(WalkFailure(folder?.path ?: root, folder?.relative ?: Path(""), listed.error)))
             }
             listed is Result.Success -> {
-                val hold = lookups.hold(currentReal, folder?.path ?: root)
+                val hold = if (currentResolved) lookups.hold(currentReal, folder?.path ?: root) else WalkHold.ByPath
                 if (folder != null && hold == WalkHold.Moved) {
                     current?.real?.let { entered?.remove(it) }
                     yield(Ok(WalkEntry.Skipped(folder.path, folder.relative, WalkSkip.Changed)))
@@ -446,10 +449,11 @@ private fun entriesUnder(
                 // there while it was listed is never listed through.
                 if (next.realIfAsJudged(lookups) != null) {
                     val listing = lookups.list(next.entry.path)
-                    val real = next.realIfAsJudged(lookups)
-                    if (real != null) {
+                    val now = next.realIfAsJudged(lookups)
+                    if (now != null) {
                         current = next
-                        currentReal = real
+                        currentReal = now.path
+                        currentResolved = now.resolved
                         listed = listing
                         continue
                     }
@@ -485,16 +489,26 @@ private class Judged(
      * Where the folder resolves, while it is still as judged: no link, unless reached through one, at [real] where
      * links are followed, and below the folder it was listed in, still at [above], where they are not. Null otherwise.
      */
-    fun realIfAsJudged(lookups: WalkLookups): Path? {
+    fun realIfAsJudged(lookups: WalkLookups): RealNow? {
         val path = entry.path
-        val now = lookups.oneName(path)
+        val resolved = lookups.realOrNull(path)
+        val now = resolved ?: path
         val asJudged = when {
             real != null -> now == real && (throughLink || !lookups.isLink(path))
             else -> !lookups.isLink(path) && lookups.oneName(path.folderOrDot()) == above
         }
-        return now.takeIf { asJudged }
+        return RealNow(now, resolved = resolved != null).takeIf { asJudged }
     }
 }
+
+/** Where a folder resolves now, [path], which is the path walked unless the system [resolved] a real path for it. */
+private class RealNow(
+    val path: Path,
+    val resolved: Boolean,
+)
+
+/** One spelling of [path], as [Path.oneName] gives it. */
+internal fun WalkLookups.oneName(path: Path): Path = realOrNull(path) ?: path
 
 /**
  * This step's folder, waiting for its listing, [throughLink] when the folder it was listed in is reached so, and

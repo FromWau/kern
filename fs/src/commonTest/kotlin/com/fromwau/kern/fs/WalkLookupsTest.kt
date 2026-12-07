@@ -191,7 +191,7 @@ class WalkLookupsTest {
         val excluded = (dir / "t").writeRaw("abc")
         (dir / "u").writeRaw("x")
         val link = (dir / "a").linkTo(Path("t"))
-        lookups.after(Lookup.OneName, link) { link.becomeLink(Path("u")) }
+        lookups.after(Lookup.RealOrNull, link) { link.becomeLink(Path("u")) }
 
         val walked = at(link, walk(Symlinks.Inside, exclude = setOf(excluded)))
 
@@ -305,7 +305,7 @@ class WalkLookupsTest {
         createDirectoriesRaw(folder)
         createDirectoriesRaw(dir / "g")
         val excluded = (dir / "g" / "x").writeRaw("x")
-        lookups.after(Lookup.OneName, folder) { folder.becomeLink(Path("g")) }
+        lookups.after(Lookup.RealOrNull, folder) { folder.becomeLink(Path("g")) }
 
         return at(folder, walk(symlinks, exclude = setOf(excluded)))
     }
@@ -387,7 +387,7 @@ class WalkLookupsTest {
         // turn resolves it, so it is asked whether it is a link; and a link again once asked, which the check after
         // its listing finds.
         lookups.after(Lookup.OwnInfo, folder) { folder.becomeLink(outside) }
-        lookups.before(Lookup.OneName, folder) { folder.becomeEmptyFolder() }
+        lookups.before(Lookup.RealOrNull, folder) { folder.becomeEmptyFolder() }
         lookups.after(Lookup.IsLink, folder) { folder.becomeLink(outside) }
 
         assertEquals(changedAt(folder), walk(Symlinks.Anywhere))
@@ -425,7 +425,7 @@ class WalkLookupsTest {
         (dir / "t").writeRaw("abc")
         (outside / "u").writeRaw("x")
         val link = (dir / "a").linkTo(Path("t"))
-        lookups.after(Lookup.OneName, link) { link.retarget(outside / "u") }
+        lookups.after(Lookup.RealOrNull, link) { link.retarget(outside / "u") }
 
         // The link leads elsewhere by now, so its file's time is left out.
         val walked = at(link, walk(Symlinks.Inside)).timeless()
@@ -475,7 +475,7 @@ class WalkLookupsTest {
         val link = (dir / "a").linkTo(Path("d"))
         var resolved = 0
         val through = object : WalkLookups by lookups {
-            override fun oneName(path: Path) = lookups.oneName(path).also {
+            override fun realOrNull(path: Path) = lookups.realOrNull(path).also {
                 if (path == link && ++resolved == resolvedTimes) link.retarget(outside)
             }
         }
@@ -509,7 +509,7 @@ class WalkLookupsTest {
         createDirectoriesRaw(outside / "s")
         (outside / "s" / "z").writeRaw("z")
         val link = (dir / "a").linkTo(Path("d"))
-        lookups.after(Lookup.OneName, link / "s") { link.retarget(outside) }
+        lookups.after(Lookup.RealOrNull, link / "s") { link.retarget(outside) }
 
         val walk = dir.walkTopDownWith(lookups, Symlinks.Inside, enter = { it.relative != Path("d") })
         val walked = at(link / "s", walk.assertSuccess().toList())
@@ -556,7 +556,7 @@ class WalkLookupsTest {
     @Test
     fun `under Inside a link that goes round removed once the walk resolved it is a loop or Changed`() {
         val link = (dir / "a").linkTo(Path("a"))
-        lookups.after(Lookup.OneName, link) { deleteLink(link)?.let { throw it } }
+        lookups.after(Lookup.RealOrNull, link) { deleteLink(link)?.let { throw it } }
 
         val walked = at(link, walk(Symlinks.Inside))
 
@@ -594,7 +594,7 @@ class WalkLookupsTest {
         val root = dir.fromWorkingDirectoryRelatively()
         val link = root / "a"
         createLink(link, Path("d"))?.let { throw it }
-        lookups.after(Lookup.OneName, link / "s") { (dir / "d" / "s").deleteTree() }
+        lookups.after(Lookup.RealOrNull, link / "s") { (dir / "d" / "s").deleteTree() }
 
         val walk = root.walkTopDownWith(lookups, Symlinks.Inside, enter = { it.relative != Path("d") })
 
@@ -744,7 +744,7 @@ class WalkLookupsTest {
      * on Windows, where a real path has backslashes and a join puts `/`.
      */
     private val respelling = object : WalkLookups by SystemLookups {
-        override fun oneName(path: Path) = SystemLookups.oneName(path).respelled()
+        override fun realOrNull(path: Path) = SystemLookups.realOrNull(path)?.respelled()
 
         override fun realPath(path: Path) = SystemLookups.realPath(path).map { it.respelled() }
 
@@ -910,7 +910,7 @@ class WalkLookupsTest {
      * its folders.
      */
     private val askedAroundTheListing =
-        listOf(Lookup.OneName, Lookup.IsLink, Lookup.List, Lookup.OneName, Lookup.IsLink, Lookup.Hold)
+        listOf(Lookup.RealOrNull, Lookup.IsLink, Lookup.List, Lookup.RealOrNull, Lookup.IsLink, Lookup.Hold)
 
     /**
      * A folder no link, looked at through the folder it is in, which tells where it is with no lookup of its own, and
@@ -919,7 +919,7 @@ class WalkLookupsTest {
     private val folderAskedAgain = listOf(Lookup.OwnInfo) + askedAroundTheListing
 
     /** The root, looked up and listed when the walk is made, resolved, and held while its entries are looked up. */
-    private val rootHeld = listOf(Lookup.Info, Lookup.List, Lookup.OneName, Lookup.Hold)
+    private val rootHeld = listOf(Lookup.Info, Lookup.List, Lookup.RealOrNull, Lookup.Hold)
 
     /**
      * The root of a walk that follows no link, held as [rootHeld], then resolved again before and after each of its
@@ -928,7 +928,7 @@ class WalkLookupsTest {
     private fun rootFollowingNoLink(
         folders: Int,
         between: List<Lookup> = emptyList(),
-    ) = rootHeld + between + List(2 * folders) { Lookup.OneName }
+    ) = rootHeld + between + List(2 * folders) { Lookup.RealOrNull }
 
     @Test
     fun `under AsLinks each entry is looked at once and a link's target read once`() {
@@ -973,7 +973,7 @@ class WalkLookupsTest {
     }
 
     /** A link is looked at, resolved, and asked again once what is at its real path is read. */
-    private val linkFollowed = listOf(Lookup.OwnInfo, Lookup.OneName, Lookup.IsLink)
+    private val linkFollowed = listOf(Lookup.OwnInfo, Lookup.RealOrNull, Lookup.IsLink)
 
     /**
      * The folder `real`, read at its real path for `folder -> real` where the walk meets that link and at its turn, and
@@ -1117,7 +1117,7 @@ class WalkLookupsTest {
 }
 
 /** A lookup [RecordingLookups] records. */
-internal enum class Lookup { IsLink, Info, OwnInfo, LinkTarget, OneName, RealPath, List, Hold }
+internal enum class Lookup { IsLink, Info, OwnInfo, LinkTarget, RealOrNull, RealPath, List, Hold }
 
 /**
  * The file system's own lookups, each recorded with its path, with a change made once before or after the first
@@ -1188,7 +1188,7 @@ internal class RecordingLookups : WalkLookups {
         SystemLookups.linkTarget(path)
     }
 
-    override fun oneName(path: Path): Path = record(Lookup.OneName, path) { SystemLookups.oneName(path) }
+    override fun realOrNull(path: Path): Path? = record(Lookup.RealOrNull, path) { SystemLookups.realOrNull(path) }
 
     override fun realPath(path: Path): Result<Path, FileError.LookupError> =
         record(Lookup.RealPath, path) { SystemLookups.realPath(path) }

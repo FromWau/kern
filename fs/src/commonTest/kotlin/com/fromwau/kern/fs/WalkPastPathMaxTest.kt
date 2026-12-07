@@ -1,0 +1,71 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertSuccess
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+
+/** What a walk that follows links makes of a folder whose real path is longer than PATH_MAX, reached by a link. */
+class WalkPastPathMaxTest {
+    private val dir = newTempDir()
+    private val root = dir / "root"
+    private val upper = dir / "upper"
+    private val lower = dir / "lower"
+    private val links = TestLinks()
+    private val name = "d".repeat(200)
+
+    /** Where [lower] is moved to, below [upper]'s own folders, so its real path passes PATH_MAX. */
+    private val lowerMoved = chain(upper) / "lower"
+
+    private fun chain(from: Path): Path = (1..LEVELS).fold(from) { path, _ -> path / name }
+
+    @AfterTest
+    fun cleanUp() {
+        links.removeAll()
+        if (SystemFileSystem.exists(lowerMoved)) SystemFileSystem.atomicMove(lowerMoved, lower)
+        dir.deleteTree()
+    }
+
+    @Test
+    fun `under Anywhere a folder deeper than PATH_MAX reached by a short link is listed with its entries`() {
+        createDirectoriesRaw(chain(upper))
+        val deepest = chain(lower)
+        createDirectoriesRaw(deepest / "inner")
+        (deepest / "f").writeRaw("f")
+        (deepest / "inner" / "g").writeRaw("g")
+        // Each path handed to the system stays short: the move names both ends by paths under PATH_MAX.
+        SystemFileSystem.atomicMove(lower, lowerMoved)
+        val hop = links.make(dir / "hop", chain(upper))
+        createDirectoriesRaw(root)
+        val deep = links.make(root / "deep", Path("..", hop.name, "lower", *Array(LEVELS) { name }))
+        assertTrue((chain(lowerMoved).toString()).encodeToByteArray().size > PATH_MAX_BYTES)
+
+        val walked = root.walkTopDown(Symlinks.Anywhere).assertSuccess().toList()
+
+        val seen = walked.map { step ->
+            when (step) {
+                is Result.Success -> when (val entry = step.value) {
+                    is WalkEntry.Skipped -> "${entry.relative} skipped ${entry.why}"
+                    else -> "${entry.relative} ${entry::class.simpleName}"
+                }
+                is Result.Error -> "${step.error.relative} failed ${step.error.error}"
+            }
+        }
+        assertEquals(
+            listOf("deep Folder", "deep/f File", "deep/inner Folder", "deep/inner/g File"),
+            seen.sorted(),
+            "walked under $deep",
+        )
+    }
+
+    private companion object {
+        /** Folders of 200 bytes each on either side of the move, so their sum passes [PATH_MAX_BYTES]. */
+        const val LEVELS = 12
+
+        const val PATH_MAX_BYTES = 4096
+    }
+}
