@@ -95,7 +95,7 @@ private object FfmPollerCalls : PollerCalls {
     private fun failed(
         name: String,
         call: LibC.Call,
-    ): SocketError = SocketError.Failed("$name: ${LibC.reason(call.errno)}")
+    ): SocketError = callFailed(name, LibC.reason(call.errno))
 
     private const val BATCH = 64
 

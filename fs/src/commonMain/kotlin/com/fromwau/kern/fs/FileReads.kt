@@ -137,19 +137,6 @@ public fun Path.readPrefix(
     openReadFile(trusted, streams, accept).flatMap { opened -> opened.use { it.prefix(maxBytes) } }
 
 /**
- * Opens this file, or with [streams] the FIFO or character device, and reads it whole, or [FileError.TooLarge] past
- * [maxBytes], once [trusted] and [accept] took the opened file. [onOpened] runs right after the open.
- */
-internal fun Path.readWhole(
-    maxBytes: Long?,
-    accept: ((FileInfo) -> Boolean)? = null,
-    trusted: Boolean = false,
-    streams: Boolean = false,
-    onOpened: () -> Unit = {},
-): Result<ByteArray, FileError.ReadFileError> =
-    openChecked(accept, trusted, streams, onOpened).flatMap { readOpened(it, maxBytes) }
-
-/**
  * Opens this file with [open], by default as [openSource] opens it, and hands it on once [trusted], [private] and
  * [accept] took the opened file, as [refusalOf] judges it naming it [named]; a refused file is closed. Every judged
  * read opens here, so the file is judged before its size is. [onOpened] runs right after the open.

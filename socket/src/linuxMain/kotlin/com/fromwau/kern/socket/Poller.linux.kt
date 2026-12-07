@@ -124,7 +124,7 @@ private object PosixPollerCalls : PollerCalls {
         body: () -> Unit,
     ): Result<PollerThread, SocketError> = startPollerThread(name, body)
 
-    private fun failed(name: String): SocketError = SocketError.Failed("$name: ${reason(errno)}")
+    private fun failed(name: String): SocketError = callFailed(name, reason(errno))
 
     private const val BATCH = 64
 }
@@ -163,7 +163,7 @@ internal actual fun startPollerThread(
     val failure = pthread_create(thread.ptr, null, staticCFunction(::runThread), reference.asCPointer())
     if (failure != 0) {
         reference.dispose()
-        return Err(SocketError.Failed("pthread_create: ${reason(failure)}"))
+        return Err(callFailed("pthread_create", reason(failure)))
     }
     Ok(PosixPollerThread(thread.value))
 }

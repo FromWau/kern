@@ -5,6 +5,7 @@ import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.map
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -189,6 +190,19 @@ internal class TestLinks {
         made.forEach { if (it.isSymlink() == Ok(true)) it.delete().assertSuccess() }
     }
 }
+
+/**
+ * Opens and judges this file as a judged read does, without the type check and folder judgement before the open, and
+ * reads it whole; [onOpened] runs right after the open, so a test can change the file in between.
+ */
+internal fun Path.readWhole(
+    maxBytes: Long?,
+    accept: ((FileInfo) -> Boolean)? = null,
+    trusted: Boolean = false,
+    streams: Boolean = false,
+    onOpened: () -> Unit = {},
+): Result<ByteArray, FileError.ReadFileError> =
+    openChecked(accept, trusted, streams, onOpened).flatMap { readOpened(it, maxBytes) }
 
 /** Makes this path a symlink holding [target] byte for byte, a trailing slash kept, which a kotlinx-io Path drops. */
 @IgnorableReturnValue

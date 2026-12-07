@@ -39,6 +39,12 @@ internal sealed interface StreamPlan {
     }
 }
 
+/** The child's end of a stream, and this process's end of it when piped, else -1. */
+internal class StreamEnds(
+    val child: Int,
+    val parent: Int = -1,
+)
+
 /** How a start opens the child's standard input. */
 internal fun Command.stdinPlan(): StreamPlan = when (stdin) {
     is Stdin.Bytes -> StreamPlan.Pipe(childReads = true, nonblockingRead = false)

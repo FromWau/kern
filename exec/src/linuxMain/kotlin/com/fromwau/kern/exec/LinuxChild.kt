@@ -112,12 +112,6 @@ private class LinuxChild(override val pid: Int, private val events: ChildEvents)
     override fun detach() = events.detach()
 }
 
-/** The child's end of a stream, and this process's end of it when piped, else -1. */
-private class StreamEnds(
-    val child: Int,
-    val parent: Int = -1,
-)
-
 /** The descriptors a start opens; each is -1 once closed or handed to the thread that owns it. */
 private class StartFds {
     var stdinChild = -1

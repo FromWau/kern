@@ -100,5 +100,11 @@ internal fun failedPollWait(
     reason: (Int) -> String,
 ): Result<List<PollEvent>, SocketError> = when (Errno.fromOrNull(errno)) {
     Errno.EINTR -> Ok(emptyList())
-    else -> Err(SocketError.Failed("epoll_wait: ${reason(errno)}"))
+    else -> Err(callFailed("epoll_wait", reason(errno)))
 }
+
+/** A failed system [call], with the system's [reason] for it. */
+internal fun callFailed(
+    call: String,
+    reason: String,
+): SocketError.Failed = SocketError.Failed("$call: $reason")
