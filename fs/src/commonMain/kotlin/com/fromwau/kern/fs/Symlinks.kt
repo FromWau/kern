@@ -209,7 +209,16 @@ internal expect fun createLink(
 internal expect fun isSymlink(path: Path): Boolean
 
 /** What the symlink [path] holds, as written, throwing why it cannot be read, such as it being no symlink. */
-internal expect fun readLink(path: Path): Path
+internal expect fun readLinkText(path: Path): String
+
+/** [readLinkText] as a path, which drops a trailing slash. */
+internal fun readLink(path: Path): Path = Path(readLinkText(path))
+
+/**
+ * A last `.` for a link [target], as written, that ends in a slash, which only a folder answers, as it answers
+ * `name/.`; nothing for any other. Resolving a link a name at a time needs it, since a path drops that slash.
+ */
+internal fun folderOnlyEnd(target: String): List<String> = if (target.endsWith('/')) listOf(".") else emptyList()
 
 /** Where [target], as the link at [link] holds it, leads: a relative [target] is read from the link's folder. */
 internal fun linkedPath(
@@ -349,7 +358,7 @@ public fun Path.canonicalPath(): Result<Path, FileError.LookupError> {
         when (val looked = level.metadata()) {
             is Result.Success -> {
                 if (missing.isNotEmpty() && !looked.value.isDirectory) return Err(FileError.NotFound(this))
-                return level.realPath().map { it.withNamesAppended(missing) }
+                return level.realPath().map { real -> Path(real, *missing.toTypedArray()).byNames() }
             }
             is Result.Error -> if (looked.error !is FileError.NotFound) return looked
         }
@@ -362,20 +371,6 @@ public fun Path.canonicalPath(): Result<Path, FileError.LookupError> {
 /** This path, taken from the working directory when relative, throwing why the working directory cannot be had. */
 private fun Path.fromWorkingDirectory(): Path =
     if (isAbsolute) this else Path(realPath(Path(".")), toString())
-
-/** This path with [names] appended, leaving out `.` and taking back the name before each `..`. */
-private fun Path.withNamesAppended(names: List<String>): Path {
-    var base = this
-    val kept = mutableListOf<String>()
-    for (name in names) {
-        when (name) {
-            "", "." -> Unit
-            ".." -> if (kept.isNotEmpty()) kept.removeAt(kept.lastIndex) else base = base.parent ?: base
-            else -> kept += name
-        }
-    }
-    return if (kept.isEmpty()) base else Path(base, *kept.toTypedArray())
-}
 
 /** One absolute name for what [path] reaches with every link on the way followed, throwing why it cannot be had. */
 internal expect fun realPath(path: Path): Path
@@ -420,7 +415,8 @@ internal fun resolvedFrom(
     fun pathOf(names: List<String>) = Path(Path(names.first()), *names.drop(1).toTypedArray())
     fun follow(at: Path): Boolean {
         if (++followed > LINKS_FOLLOWED) return false
-        val parts = readLink(at).segments()
+        val target = readLinkText(at)
+        val parts = Path(target).segments() + folderOnlyEnd(target)
         if (parts.firstOrNull() == "/") names.subList(1, names.size).clear()
         pending.addAll(0, parts.filter { it != "/" })
         return true

@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.fold
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -99,6 +100,34 @@ class LinkResolvedFromTest {
         val resolved = resolvedFrom(RealFolder(a.realPath().assertSuccess()), l / "x")
 
         assertEquals((a / "y").realPath().assertSuccess(), resolved?.path)
+    }
+
+    @Test
+    fun `a link whose target ends in a slash resolves to a folder as realPath resolves it`() {
+        assertAsRealPath(links.makeHolding(places / "apps-slash", "../apps/"))
+    }
+
+    @Test
+    fun `a link to a file whose target ends in a slash answers null as realPath fails for it`() {
+        assertNull(resolved(links.makeHolding(apps / "slash.png", "app.png/")))
+        assertNull(resolved(links.makeHolding(places / "absolute-slash.png", "$real/")))
+    }
+
+    @Test
+    fun `a walk passes over a link to a file whose target ends in a slash as it does a name through a file`() {
+        val slash = links.makeHolding(apps / "slash.png", "app.png/")
+        val through = links.make(apps / "through.png", Path("app.png/x"))
+
+        val walked = apps.walkTopDown(Symlinks.Anywhere).assertSuccess().toList()
+
+        // What the walk made of the link, without its path: JDK 17 fails such a lookup where later JDKs find nothing.
+        fun outcome(link: Path): Any = walked
+            .single { step -> step.fold({ it.path }, { it.path }) == link }
+            .fold(
+                { if (it is WalkEntry.Skipped) it.why else it::class },
+                { (it.error as? FileError.Inaccessible)?.cause ?: it.error::class },
+            )
+        assertEquals(outcome(through), outcome(slash))
     }
 
     @Test

@@ -34,7 +34,6 @@ import platform.linux.epoll_ctl
 import platform.linux.epoll_event
 import platform.linux.epoll_wait
 import platform.linux.eventfd
-import platform.posix.EINTR
 import platform.posix.close as closeFd
 import platform.posix.errno
 import platform.posix.pthread_create
@@ -103,7 +102,7 @@ private object PosixPollerCalls : PollerCalls {
     override fun await(epoll: Int): Result<List<PollEvent>, SocketError> = memScoped {
         val events = allocArray<epoll_event>(BATCH)
         val count = epoll_wait(epoll, events, BATCH, -1)
-        if (count < 0) return if (errno == EINTR) Ok(emptyList()) else Err(failed("epoll_wait"))
+        if (count < 0) return failedPollWait(errno, ::reason)
         Ok(List(count) { index -> pollEvent(events[index].data.u64.toLong(), events[index].events) })
     }
 

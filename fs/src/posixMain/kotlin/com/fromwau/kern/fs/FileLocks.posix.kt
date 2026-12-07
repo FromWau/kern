@@ -51,13 +51,14 @@ internal fun tryOsLockAt(
     val lockFile = opening.path
     // O_NONBLOCK: opening a FIFO put at the path waits for no other end; a regular file ignores it.
     val flags = O_RDWR or O_CREAT or opening.noFollow or O_CLOEXEC or O_NONBLOCK
-    val descriptor = openAt(opening.folder, opening.name, flags, permissions ?: newMode)
-    if (descriptor < 0) return OsLock.NotOpened(errnoFailure(about = lockFile))
-    // Set as well as created with, since the umask can narrow a new file's mode and one already there has its own.
-    if (permissions != null && setDescriptorPermissionBits(descriptor, permissions) != 0) {
-        val failure = errnoFailure(about = lockFile)
-        close(descriptor)
-        return OsLock.NotOpened(failure)
+    val descriptor = try {
+        openWithMode(lockFile, permissions, newMode) { creationMode ->
+            val opened = openAt(opening.folder, opening.name, flags, creationMode)
+            if (opened < 0) throw errnoFailure(about = lockFile)
+            opened
+        }
+    } catch (e: OsCallFailure) {
+        return OsLock.NotOpened(e)
     }
 
     val outcome = memScoped {

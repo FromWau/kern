@@ -109,7 +109,7 @@ class FileOpensLinuxTest {
     fun `an owner-only file opened for writing is created 0600 by its open before any mode is set`() {
         val file = dir / "written.toml"
 
-        val descriptor = withUmask(0) { openForWriting(Opening(file), append = false, permissions = OWNER_READ_WRITE) }
+        val descriptor = withUmask(0) { openForWriting(Opening(file), append = false, creationMode = OWNER_READ_WRITE) }
         close(descriptor)
 
         assertEquals(S_IRUSR or S_IWUSR, file.mode())
@@ -119,7 +119,7 @@ class FileOpensLinuxTest {
     fun `a file opened for writing without ownerOnly is created with the mode the umask leaves`() {
         val file = dir / "written.toml"
 
-        val descriptor = withUmask(0) { openForWriting(Opening(file), append = false, permissions = null) }
+        val descriptor = withUmask(0) { openForWriting(Opening(file), append = false, creationMode = NEW_FILE_MODE) }
         close(descriptor)
 
         assertEquals(S_IRUSR or S_IWUSR or S_IRGRP or S_IWGRP or S_IROTH or S_IWOTH, file.mode())

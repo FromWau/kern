@@ -231,8 +231,9 @@ fun openInBrowser(url: String) {
 ## Platforms
 
 The JVM starts children through kern's spawn helper, a small program it copies once per JVM into a sealed memfd and
-starts from memory with `posix_spawn` through the JDK's foreign function API, which is why `exec` needs Java 22 or later where every other
-kern module needs 17. The helper then becomes your program, keeping its pid, and starts it exactly as Linux native does.
+starts from memory with `posix_spawn` through the JDK's foreign function API, which is why `exec` needs Java 22 or
+later where every other kern module needs 17. The helper then becomes your program, keeping its pid, and starts it
+exactly as Linux native does.
 
 - **Grant native access.** Run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access:
   ALL-UNNAMED` in an executable jar's manifest. Without it the JDK prints a warning the first time a child starts,

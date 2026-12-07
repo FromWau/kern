@@ -581,10 +581,10 @@ internal fun Path.stagedBeside(
     longName: LongName,
     named: Path = this,
 ): Result<Path, FileError.NameTooLong> {
-    val staged = besideWith(suffix)
-    if (!named.name.isTooLongToStage()) return Ok(staged)
-    val counted = if (suffix == STAGE_SUFFIX) staged.stageClaim() else staged
-    return Err(FileError.NameTooLong(named, longName, counted.name.utf8Size()))
+    if (!named.name.isTooLongToStage()) return Ok(besideWith(suffix))
+    // The link, or the claim, adds `..`, the id and a suffix as long as the link's to this name.
+    val counted = name.utf8Size() + LONGEST_NAME_BYTES - MAX_STAGED_NAME_BYTES
+    return Err(FileError.NameTooLong(named, longName, counted))
 }
 
 /**

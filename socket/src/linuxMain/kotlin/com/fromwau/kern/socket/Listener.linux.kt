@@ -14,10 +14,6 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.sizeOf
 import platform.linux.sockaddr_un
-import platform.posix.EADDRINUSE
-import platform.posix.EAGAIN
-import platform.posix.EINTR
-import platform.posix.ENAMETOOLONG
 import platform.posix.bind
 import platform.posix.errno
 import platform.posix.listen
@@ -29,14 +25,14 @@ internal actual fun listenAt(path: String): Result<Listener, ListenError> {
     val fd = kern_socket_open()
     if (fd < 0) return Err(ListenError.Failed(reason(errno)))
     val bound = memScoped {
-        val address = socketAddress(path) ?: return@memScoped ENAMETOOLONG
+        val address = socketAddress(path) ?: return@memScoped Errno.ENAMETOOLONG.number
         val listening = bind(fd, address.ptr.reinterpret<sockaddr>(), sizeOf<sockaddr_un>().convert()) == 0 &&
             listen(fd, LISTEN_BACKLOG) == 0
         if (listening) 0 else errno
     }
     if (bound != 0) {
         closeFd(fd)
-        return Err(if (bound == EADDRINUSE) ListenError.InUse(path) else ListenError.Failed(reason(bound)))
+        return Err(failedListen(bound, path, ::reason))
     }
     val readiness = poller.register(fd).getOrElse {
         closeFd(fd)
@@ -59,10 +55,12 @@ private class PosixListener(
             while (true) {
                 val client = kern_socket_accept(fd)
                 if (client >= 0) return posixConnection(client)
-                when (val failure = errno) {
-                    EINTR -> continue
-                    EAGAIN -> users.awaitUnlessClosed { readiness.awaitReadable() }.onError { return Err(it) }
-                    else -> return Err(SocketError.Failed(reason(failure)))
+                when (val failure = failedAccept(errno, ::reason)) {
+                    FailedAccept.Interrupted -> continue
+                    FailedAccept.NothingYet -> {
+                        users.awaitUnlessClosed { readiness.awaitReadable() }.onError { return Err(it) }
+                    }
+                    is FailedAccept.GaveUp -> return Err(failure.error)
                 }
             }
         } finally {

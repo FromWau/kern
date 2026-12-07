@@ -25,7 +25,7 @@ internal actual fun isSymlink(path: Path): Boolean = memScoped {
     lstat(path.toString(), info.ptr) == 0 && (info.st_mode.toInt() and S_IFMT) == S_IFLNK
 }
 
-internal actual fun readLink(path: Path): Path = readLinkIn(WORKING_DIRECTORY, path.toString(), about = path)
+internal actual fun readLinkText(path: Path): String = readLinkIn(WORKING_DIRECTORY, path.toString(), about = path)
 
 /** What the symlink [name] in the folder open as [folder] holds, as written, [about] naming it in a failure. */
 @OptIn(ExperimentalForeignApi::class)
@@ -33,13 +33,13 @@ internal fun readLinkIn(
     folder: Int,
     name: String,
     about: Path,
-): Path = memScoped {
+): String = memScoped {
     val buffer = allocArray<ByteVar>(PATH_MAX)
     // The target comes without a terminating NUL, and one that fills the buffer may have been cut short.
     val length = readLinkAt(folder, name, buffer, PATH_MAX)
     if (length < 0) throw errnoFailure(about = about)
     if (length >= PATH_MAX) throw OsCallFailure(IoCause.Other, about, "link target longer than $PATH_MAX bytes")
-    Path(buffer.readBytes(length).decodeToString())
+    buffer.readBytes(length).decodeToString()
 }
 
 internal actual fun deleteLink(path: Path): Exception? =

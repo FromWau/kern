@@ -47,7 +47,7 @@ internal actual fun isSymlink(path: Path): Boolean = try {
 // Unverified on Windows. The link's own reparse data is read rather than where it leads, and a relative target stays
 // relative. A write follows a dangling link through this; one whose target exists it writes through in place.
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun readLink(path: Path): Path {
+internal actual fun readLinkText(path: Path): String {
     val handle = openHandle(path, 0u, OPEN_EXISTING, ENTRY_ITSELF.convert())
         ?: throw windowsFailure(lastWindowsError(), path)
     try {
@@ -71,7 +71,7 @@ internal actual fun readLink(path: Path): Path {
         }
         val target = linkTargetOf(data, filled)
             ?: throw OsCallFailure(IoCause.Other, path, "reparse data names no link target")
-        return Path(inKotlinxSpelling(target))
+        return inKotlinxSpelling(target)
     } finally {
         CloseHandle(handle)
     }

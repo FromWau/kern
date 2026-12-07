@@ -103,7 +103,8 @@ internal class WriterSession(
                     }
                 }
                 if (++followed > LINKS_FOLLOWED) return Err(FileError.Inaccessible(asked, IoCause.Loop, null))
-                val target = level.readLink(next)
+                val written = level.readLinkText(next)
+                val target = Path(written)
                 link = FollowedLink(linkedPath(level.pathOf(next), target), toFile = isLast && last != LastName.Folder)
                 val rest = if (target.isAbsolute) {
                     val below = target.segments().belowOrNull(writer.boundary.segments())
@@ -113,7 +114,7 @@ internal class WriterSession(
                 } else {
                     target.names()
                 }
-                names.addAll(0, rest)
+                names.addAll(0, rest + folderOnlyEnd(written))
             }
             Ok(Spot(stack.last(), "."))
         } catch (e: Exception) {

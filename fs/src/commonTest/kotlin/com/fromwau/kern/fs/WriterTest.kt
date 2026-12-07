@@ -401,6 +401,28 @@ class WriterTest {
     }
 
     @Test
+    fun `a link whose target ends in a slash is NotADirectory naming the file it names`() {
+        (rootPath / "f").writeRaw("x")
+        (rootPath / "l").symlinkHolding("f/")
+        (rootPath / "up").symlinkHolding("$root/f/")
+        val notADirectory = Err(FileError.NotADirectory(root / "f", FileType.Regular))
+
+        assertEquals(notADirectory, writer.readText("l"))
+        assertEquals(notADirectory, writer.realName("l"))
+        assertEquals(notADirectory, writer.readText("up"))
+    }
+
+    @Test
+    fun `a link whose target ends in a slash leads into the folder it names`() {
+        createDirectoriesRaw(rootPath / "real")
+        (rootPath / "real" / "f").writeRaw("inside")
+        (rootPath / "l").symlinkHolding("real/")
+
+        assertEquals(Ok("inside"), writer.readText("l/f"))
+        assertEquals(Ok("real/f"), writer.realName("l/f"))
+    }
+
+    @Test
     fun `a link at the name leading inside is read through`() {
         createDirectoriesRaw(rootPath / "real")
         (rootPath / "real" / "f").writeRaw("inside")

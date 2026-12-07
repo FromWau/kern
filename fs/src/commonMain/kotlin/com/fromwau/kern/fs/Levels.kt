@@ -35,7 +35,7 @@ internal interface Level : WriteFolder, AutoCloseable {
     ): Boolean
 
     /** What the symlink at [name] holds, as written. */
-    fun readLink(name: String): Path
+    fun readLinkText(name: String): String
 
     /** Makes [name] a symlink holding [target], without replacing anything. */
     fun createLink(
@@ -77,6 +77,9 @@ internal interface Level : WriteFolder, AutoCloseable {
     ): OsLock
 }
 
+/** [Level.readLinkText] as a path, which drops a trailing slash. */
+internal fun Level.readLink(name: String): Path = Path(readLinkText(name))
+
 /** What a [Level] looked up is not, by now, a folder reached without a link: it was moved, removed or replaced. */
 internal class LevelMoved(path: Path) : Exception("$path is no longer the folder it was")
 
@@ -113,7 +116,7 @@ internal class PathLevel(override val path: Path) :
         mode: Int,
     ): Boolean = makeFolder(pathOf(name), mode)
 
-    override fun readLink(name: String): Path = readLink(pathOf(name))
+    override fun readLinkText(name: String): String = readLinkText(pathOf(name))
 
     override fun createLink(
         name: String,

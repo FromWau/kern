@@ -348,7 +348,7 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
 
 | `WalkSkip` | what was passed over |
 |---|---|
-| `DanglingLink` | a symlink whose target is missing, where links are followed |
+| `DanglingLink` | a symlink whose target is missing or runs through a file, such as `f/`, where links are followed |
 | `LinkLoop` | a symlink whose chain goes round or runs longer than the system follows |
 | `Gone` | an entry gone by the time the walk looks it up, or a folder gone by the time it lists it |
 | `NotFileOrFolder(type)` | a FIFO, device or socket |

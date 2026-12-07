@@ -5,6 +5,14 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.TimeUnit
+
+// java.nio drops a trailing slash from a link target, which it takes only as a Path.
+@IgnorableReturnValue
+internal actual fun Path.symlinkHolding(target: String): Path = also {
+    val made = ProcessBuilder("ln", "-s", "--", target, toString()).inheritIO().start()
+    check(made.waitFor(30, TimeUnit.SECONDS) && made.exitValue() == 0) { "no link $this to $target" }
+}
 
 /** Takes away read and traverse permission, so nothing under [path] can be reached. */
 internal fun shutOut(path: Path) {

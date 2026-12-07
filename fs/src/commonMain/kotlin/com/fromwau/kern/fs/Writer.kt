@@ -815,20 +815,17 @@ public class Writer internal constructor(
         val spot = session.walk(name, LastName.Followed, makeFolders = false, trusted = checked)
             .getOrElse { return@named Err(it) }
         val path = root / name
-        val opened = try {
-            spot.level.openSource(spot.name, streams)
-        } catch (e: NotRegularFileFailure) {
-            return@named Err(FileError.NotRegularFile(path, e.type))
-        } catch (e: Exception) {
-            return@named Err(e.lookUpError(path))
+        val named = spot.level.pathOf(spot.name)
+        val opened = path.openChecked(accept = null, trusted, streams, private = isPrivate, named = named) {
+            try {
+                Ok(spot.level.openSource(spot.name, streams))
+            } catch (e: NotRegularFileFailure) {
+                Err(FileError.NotRegularFile(path, e.type))
+            } catch (e: Exception) {
+                Err(e.lookUpError(path))
+            }
         }
-        val file = spot.level.pathOf(spot.name)
-        val refusal = if (checked) path.refusalOf(opened, trusted, accept = null, isPrivate, file) else null
-        if (refusal != null) {
-            opened.closeQuietly()
-            return@named Err(refusal)
-        }
-        use(path, opened)
+        opened.flatMap { use(path, it) }
     }
 
     /**
@@ -1047,7 +1044,7 @@ private fun refusedAtName(
 }
 
 /** [FileError.NotFound] naming [path] when this failure says nothing is there, otherwise [FileError.Inaccessible]. */
-internal fun Exception.lookUpError(path: Path): FileError =
+internal fun Exception.lookUpError(path: Path): FileError.LookupError =
     if (ioCause() == IoCause.NotFound) FileError.NotFound(path) else inaccessible(path, this)
 
 /** [FileError.NotFound] naming [path] when this failure says nothing was there, otherwise [FileError.WriteFailed]. */

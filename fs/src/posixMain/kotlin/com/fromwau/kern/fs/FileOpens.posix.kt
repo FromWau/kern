@@ -114,14 +114,10 @@ internal fun openSinkAt(
     newMode: Int,
 ): FileSink {
     val path = opening.path
-    val descriptor = openForWriting(opening, append, permissions, newMode)
+    val descriptor = openWithMode(path, permissions, newMode) { openForWriting(opening, append, it) }
     // Emptied only once its mode is set, so a mode that cannot be set leaves the content as it was.
-    val failure = when {
-        permissions != null && setDescriptorPermissionBits(descriptor, permissions) != 0 -> errnoFailure(about = path)
-        !append && ftruncate(descriptor, 0) != 0 -> errnoFailure(about = path)
-        else -> null
-    }
-    if (failure != null) {
+    if (!append && ftruncate(descriptor, 0) != 0) {
+        val failure = errnoFailure(about = path)
         close(descriptor)
         throw failure
     }
@@ -134,34 +130,42 @@ internal fun createHeldFileAt(
     permissions: Int?,
     newMode: Int,
 ): HeldFile {
-    val file = DescriptorFile(opening.path, createRegularFile(opening, permissions, newMode), opening.folder)
-    try {
-        // Set as well as asked for at the open, since the umask can narrow what the open asks for.
-        if (permissions != null) file.setPermissions(permissions)
-    } catch (e: Exception) {
-        file.close()
-        throw e
-    }
-    return file
+    val descriptor = openWithMode(opening.path, permissions, newMode) { createRegularFile(opening, it) }
+    return DescriptorFile(opening.path, descriptor, opening.folder)
 }
 
 /**
- * [openFileSink]'s open of [opening], creating a missing file with [permissions] when given so it is never wider, and
- * with [newMode] otherwise.
+ * Runs [open] with the mode a file it creates gets, [permissions] when given so it is never wider, else [newMode], and
+ * then sets [permissions] on the open descriptor too, since the umask can narrow a new file's mode and one already
+ * there has its own. Throws why the mode could not be set, the descriptor closed; [path] names the file in that.
  */
+internal inline fun openWithMode(
+    path: Path,
+    permissions: Int?,
+    newMode: Int,
+    open: (creationMode: Int) -> Int,
+): Int {
+    val descriptor = open(permissions ?: newMode)
+    if (permissions != null && setDescriptorPermissionBits(descriptor, permissions) != 0) {
+        val failure = errnoFailure(about = path)
+        close(descriptor)
+        throw failure
+    }
+    return descriptor
+}
+
+/** [openFileSink]'s open of [opening], creating a missing file with [creationMode]. */
 internal fun openForWriting(
     opening: Opening,
     append: Boolean,
-    permissions: Int?,
-    newMode: Int = NEW_FILE_MODE,
-): Int = openRegularFile(opening, O_WRONLY or O_CREAT or if (append) O_APPEND else 0, permissions ?: newMode)
+    creationMode: Int,
+): Int = openRegularFile(opening, O_WRONLY or O_CREAT or if (append) O_APPEND else 0, creationMode)
 
-/** [createHeldFile]'s open, creating [opening] with [permissions] when given so it is never wider, else [newMode]. */
+/** [createHeldFile]'s open, creating [opening] with [creationMode]. */
 internal fun createRegularFile(
     opening: Opening,
-    permissions: Int?,
-    newMode: Int = NEW_FILE_MODE,
-): Int = openRegularFile(opening, O_RDWR or O_CREAT or O_EXCL, permissions ?: newMode)
+    creationMode: Int,
+): Int = openRegularFile(opening, O_RDWR or O_CREAT or O_EXCL, creationMode)
 
 /** [openRegularFile] of [path] from the working directory. */
 internal fun openRegularFile(

@@ -17,10 +17,7 @@ internal actual fun listenAt(path: String): Result<Listener, ListenError> {
         if (LibC.bind(call, fd, address) != 0 || LibC.listen(call, fd) != 0) {
             val errno = call.errno
             LibC.close(fd)
-            return when (Errno.fromOrNull(errno)) {
-                Errno.EADDRINUSE -> Err(ListenError.InUse(path))
-                else -> Err(ListenError.Failed(LibC.reason(errno)))
-            }
+            return Err(failedListen(errno, path, LibC::reason))
         }
         val readiness = poller.register(fd).getOrElse {
             LibC.close(fd)
@@ -45,10 +42,12 @@ private class FfmListener(
             while (true) {
                 val client = LibC.accept(call, fd)
                 if (client >= 0) return ffmConnection(client)
-                when (Errno.fromOrNull(call.errno)) {
-                    Errno.EINTR -> continue
-                    Errno.EAGAIN -> users.awaitUnlessClosed { readiness.awaitReadable() }.onError { return Err(it) }
-                    else -> return Err(SocketError.Failed(LibC.reason(call.errno)))
+                when (val failure = failedAccept(call.errno, LibC::reason)) {
+                    FailedAccept.Interrupted -> continue
+                    FailedAccept.NothingYet -> {
+                        users.awaitUnlessClosed { readiness.awaitReadable() }.onError { return Err(it) }
+                    }
+                    is FailedAccept.GaveUp -> return Err(failure.error)
                 }
             }
         } finally {

@@ -225,23 +225,6 @@ internal enum class MessageFlag(val bit: Int) {
     CMSG_CLOEXEC(0x40000000),
 }
 
-/** The errno values the JVM's sockets decide on, by their Linux numbers. */
-internal enum class Errno(val number: Int) {
-    ENOENT(2),
-    EINTR(4),
-    EAGAIN(11),
-    EPIPE(32),
-    ENAMETOOLONG(36),
-    EADDRINUSE(98),
-    ECONNRESET(104),
-    ECONNREFUSED(111),
-    ;
-
-    companion object {
-        fun fromOrNull(number: Int): Errno? = entries.firstOrNull { it.number == number }
-    }
-}
-
 /** What `epoll_ctl` is asked to do. */
 internal enum class EpollControl(val code: Int) {
     ADD(1),

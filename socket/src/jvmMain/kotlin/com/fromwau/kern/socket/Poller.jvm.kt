@@ -64,9 +64,7 @@ private object FfmPollerCalls : PollerCalls {
         val call = LibC.Call(arena)
         val events = arena.allocate(LibC.Layout.EPOLL_EVENT_BYTES * BATCH)
         val count = LibC.epollWait(call, epoll, events, BATCH)
-        if (count < 0) {
-            return if (call.errno == Errno.EINTR.number) Ok(emptyList()) else Err(failed("epoll_wait", call))
-        }
+        if (count < 0) return failedPollWait(call.errno, LibC::reason)
         Ok(
             List(count) { index ->
                 val event = events.asSlice(index * LibC.Layout.EPOLL_EVENT_BYTES)

@@ -90,6 +90,9 @@ import platform.posix.waitpid
 @IgnorableReturnValue
 internal fun Path.rawSymlinkTo(target: Path): Path = also { check(symlink(target.toString(), toString()) == 0) }
 
+@IgnorableReturnValue
+internal actual fun Path.symlinkHolding(target: String): Path = also { check(symlink(target, toString()) == 0) }
+
 /** Makes this path a second name for [target]'s file. */
 internal fun Path.rawHardLinkTo(target: Path): Path = also { check(link(target.toString(), toString()) == 0) }
 

@@ -14,7 +14,8 @@ internal actual fun isSymlink(path: Path): Boolean = try {
     false
 }
 
-internal actual fun readLink(path: Path): Path = Path(Files.readSymbolicLink(Paths.get(path.toString())).toString())
+// A path java.nio reads from the link keeps a trailing slash, which one it parses from a string drops.
+internal actual fun readLinkText(path: Path): String = Files.readSymbolicLink(Paths.get(path.toString())).toString()
 
 internal actual fun deleteLink(path: Path): Exception? = try {
     Files.delete(Paths.get(path.toString()))

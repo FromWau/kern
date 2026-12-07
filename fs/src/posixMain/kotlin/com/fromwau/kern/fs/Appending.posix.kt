@@ -68,22 +68,14 @@ private fun openForAppending(
     opening: Opening,
     permissions: Int?,
     newMode: Int,
-): Int {
-    val creationMode = permissions ?: newMode
-    val descriptor = try {
+): Int = openWithMode(opening.path, permissions, newMode) { creationMode ->
+    try {
         // Read access lets lastByte read the open file; a file this process may only write is still appended to.
         openRegularFile(opening, O_RDWR or O_APPEND or O_CREAT, creationMode)
     } catch (e: OsCallFailure) {
         if (e.ioCause != IoCause.Denied) throw e
         openRegularFile(opening, O_WRONLY or O_APPEND or O_CREAT, creationMode)
     }
-    // Set as well as created with, since the umask can narrow a new file's mode and one already there has its own.
-    if (permissions != null && setDescriptorPermissionBits(descriptor, permissions) != 0) {
-        val failure = errnoFailure(about = opening.path)
-        close(descriptor)
-        throw failure
-    }
-    return descriptor
 }
 
 private class DescriptorAppendFile(

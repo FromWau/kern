@@ -1314,7 +1314,7 @@ internal fun closeFd(fd: Int) {
     }
 }
 
-internal fun reason(errno: Int): String {
+private fun reason(errno: Int): String {
     val message = Libc.strerror.invokeWithArguments(errno) as MemorySegment
     return if (message == MemorySegment.NULL) "errno $errno" else message.reinterpret(Long.MAX_VALUE).getString(0)
 }

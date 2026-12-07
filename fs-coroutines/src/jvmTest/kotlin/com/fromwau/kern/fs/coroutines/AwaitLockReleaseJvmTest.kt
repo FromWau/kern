@@ -30,6 +30,9 @@ class AwaitLockReleaseJvmTest : AwaitLockReleaseTest() {
     private companion object {
         // Open before any number is freed, so it never takes one of them; held for the whole run, never collected.
         val devNull = RandomAccessFile("/dev/null", "r")
+
+        const val F_GETFD = 1
+        const val EBADF = 9
     }
 
     @BeforeTest
@@ -45,12 +48,18 @@ class AwaitLockReleaseJvmTest : AwaitLockReleaseTest() {
 
     // The JDK's close failed on each of these, which leaves a cleaner that closes the number on a later collection,
     // whoever holds it by then; /dev/null put there takes the close instead of a later test's descriptor.
+    // A number the JVM reused meanwhile is someone's open descriptor again, which a dup2 would silently replace.
     @AfterTest
     fun giveBackTheNumbers() {
         check(devNull.fd.valid())
+        // Before JDK 22 every test is skipped and closed nothing, and there is no foreign function API to ask with.
+        if (closed.isEmpty()) return
         val source = descriptorsOn("/dev/null").first()
-        closed.forEach { fd -> assertEquals(fd, libc("dup2", 2).invokeWithArguments(source, fd)) }
+        check(!isFree(source))
+        val (free, reused) = closed.partition(::isFree)
+        free.forEach { fd -> assertEquals(fd, libc("dup2", 2).invokeWithArguments(source, fd)) }
         closed.clear()
+        assertEquals(emptyList(), reused, "descriptors reused before they were given back, left alone")
     }
 
     @Test
@@ -81,26 +90,59 @@ class AwaitLockReleaseJvmTest : AwaitLockReleaseTest() {
         .filter { runCatching { Files.readSymbolicLink(it).toString() }.getOrNull() == target }
         .map { it.fileName.toString().toInt() }
 
-    /** The C library's [name], taking [arity] ints and answering an int. */
+    /** Whether [fd] names no open descriptor: `fcntl(fd, F_GETFD)` answers -1 with `EBADF`. */
+    private fun isFree(fd: Int): Boolean {
+        val state = arenaType
+            .getMethod("allocate", layoutType)
+            .invoke(arenaType.getMethod("ofAuto").invoke(null), stateLayout)
+        val answer = libc("fcntl", 2, captureErrno = true).invokeWithArguments(state, fd, F_GETFD)
+        val errno = segmentType
+            .getMethod("get", intLayoutType, Long::class.javaPrimitiveType)
+            .invoke(state, intLayout, errnoOffset)
+        return answer == -1 && errno == EBADF
+    }
+
+    /**
+     * The C library's [name], taking [arity] ints and answering an int; where [captureErrno], the handle takes a
+     * [stateLayout] segment first, which the call leaves its errno in.
+     */
     private fun libc(
         name: String,
         arity: Int,
+        captureErrno: Boolean = false,
     ): MethodHandle {
-        val linkerType = Class.forName("java.lang.foreign.Linker")
-        val layoutType = Class.forName("java.lang.foreign.MemoryLayout")
         val descriptorType = Class.forName("java.lang.foreign.FunctionDescriptor")
-        val segmentType = Class.forName("java.lang.foreign.MemorySegment")
-        val optionType = Class.forName("java.lang.foreign.Linker\$Option")
-        val int = Class.forName("java.lang.foreign.ValueLayout").getField("JAVA_INT").get(null)
         val linker = linkerType.getMethod("nativeLinker").invoke(null)
         val lookup = linkerType.getMethod("defaultLookup").invoke(linker)
         val find = Class.forName("java.lang.foreign.SymbolLookup").getMethod("find", String::class.java)
         val address = (find.invoke(lookup, name) as Optional<*>).orElseThrow()
         val layouts = java.lang.reflect.Array.newInstance(layoutType, arity)
-        repeat(arity) { java.lang.reflect.Array.set(layouts, it, int) }
-        val descriptor = descriptorType.getMethod("of", layoutType, layouts.javaClass).invoke(null, int, layouts)
-        val options = java.lang.reflect.Array.newInstance(optionType, 0)
+        repeat(arity) { java.lang.reflect.Array.set(layouts, it, intLayout) }
+        val descriptor = descriptorType.getMethod("of", layoutType, layouts.javaClass).invoke(null, intLayout, layouts)
+        val options = java.lang.reflect.Array.newInstance(optionType, if (captureErrno) 1 else 0)
+        if (captureErrno) java.lang.reflect.Array.set(options, 0, captureErrnoOption)
         val downcall = linkerType.getMethod("downcallHandle", segmentType, descriptorType, options.javaClass)
         return downcall.invoke(linker, address, descriptor, options) as MethodHandle
+    }
+
+    private val linkerType by lazy { Class.forName("java.lang.foreign.Linker") }
+    private val layoutType by lazy { Class.forName("java.lang.foreign.MemoryLayout") }
+    private val segmentType by lazy { Class.forName("java.lang.foreign.MemorySegment") }
+    private val arenaType by lazy { Class.forName("java.lang.foreign.Arena") }
+    private val optionType by lazy { Class.forName("java.lang.foreign.Linker\$Option") }
+    private val intLayoutType by lazy { Class.forName("java.lang.foreign.ValueLayout\$OfInt") }
+    private val intLayout by lazy { Class.forName("java.lang.foreign.ValueLayout").getField("JAVA_INT").get(null) }
+    private val captureErrnoOption by lazy {
+        optionType
+            .getMethod("captureCallState", Array<String>::class.java)
+            .invoke(null, arrayOf("errno"))
+    }
+    private val stateLayout by lazy { optionType.getMethod("captureStateLayout").invoke(null) }
+    private val errnoOffset: Long by lazy {
+        val pathElementType = Class.forName("java.lang.foreign.MemoryLayout\$PathElement")
+        val errnoElement = pathElementType.getMethod("groupElement", String::class.java).invoke(null, "errno")
+        val path = java.lang.reflect.Array.newInstance(pathElementType, 1)
+        java.lang.reflect.Array.set(path, 0, errnoElement)
+        layoutType.getMethod("byteOffset", path.javaClass).invoke(stateLayout, path) as Long
     }
 }

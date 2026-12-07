@@ -24,12 +24,9 @@ internal actual suspend fun connectTo(path: String): Result<Connection, SocketEr
     var connected = false
     try {
         while (LibC.connect(call, fd, address) != 0) {
-            when (Errno.fromOrNull(call.errno)) {
-                // The listener's backlog is full, which a Unix socket waits out only by asking again.
-                Errno.EAGAIN -> delay(BACKLOG_FULL_RETRY)
-                Errno.ECONNREFUSED -> return Err(SocketError.Refused(path))
-                Errno.ENOENT -> return Err(SocketError.NotFound(path))
-                else -> return Err(SocketError.Failed(LibC.reason(call.errno)))
+            when (val failure = failedConnect(call.errno, path, LibC::reason)) {
+                FailedConnect.BacklogFull -> delay(BACKLOG_FULL_RETRY)
+                is FailedConnect.GaveUp -> return Err(failure.error)
             }
         }
         connected = true
@@ -114,8 +111,7 @@ private class FfmConnection(
             }
 
             count == 0L -> Received.HungUp
-            incoming.call.errno == Errno.EAGAIN.number -> Received.NothingYet
-            else -> Received.HungUp
+            else -> failedReceive(incoming.call.errno)
         }
     }
 
@@ -139,11 +135,7 @@ private class FfmConnection(
             LibC.sendmsg(call, fd, message)
         }
         if (sent >= 0) return Sent.Bytes(sent.toInt())
-        return when (Errno.fromOrNull(outgoing.call.errno)) {
-            Errno.EAGAIN -> Sent.NothingYet
-            Errno.EPIPE, Errno.ECONNRESET -> Sent.Failed(SocketError.Closed)
-            else -> Sent.Failed(SocketError.Failed(LibC.reason(outgoing.call.errno)))
-        }
+        return failedSend(outgoing.call.errno, LibC::reason)
     }
 
     override suspend fun awaitWritable(): EmptyResult<SocketError> = readiness.awaitWritable()
@@ -194,7 +186,7 @@ private class FfmConnection(
         inline fun uninterrupted(attempt: Side.() -> Long): Long {
             while (true) {
                 val result = attempt()
-                if (result >= 0 || call.errno != Errno.EINTR.number) return result
+                if (result >= 0 || !interrupted(call.errno)) return result
             }
         }
     }

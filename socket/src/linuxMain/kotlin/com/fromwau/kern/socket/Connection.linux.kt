@@ -28,13 +28,6 @@ import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.delay
 import platform.linux.sockaddr_un
 import platform.posix.AF_UNIX
-import platform.posix.EAGAIN
-import platform.posix.ECONNREFUSED
-import platform.posix.ECONNRESET
-import platform.posix.EINTR
-import platform.posix.ENAMETOOLONG
-import platform.posix.ENOENT
-import platform.posix.EPIPE
 import platform.posix.F_DUPFD_CLOEXEC
 import platform.posix.SHUT_WR
 import platform.posix.errno
@@ -55,17 +48,15 @@ internal actual suspend fun connectTo(path: String): Result<Connection, SocketEr
     try {
         while (true) {
             val answer = memScoped {
-                val address = socketAddress(path) ?: return Err(SocketError.Failed(reason(ENAMETOOLONG)))
+                val address = socketAddress(path)
+                    ?: return Err(SocketError.Failed(reason(Errno.ENAMETOOLONG.number)))
                 val connected = connectFd(fd, address.ptr.reinterpret<sockaddr>(), sizeOf<sockaddr_un>().convert())
                 if (connected == 0) 0 else errno
             }
-            when (answer) {
-                0 -> break
-                // The listener's backlog is full, which a Unix socket waits out only by asking again.
-                EAGAIN -> delay(BACKLOG_FULL_RETRY)
-                ECONNREFUSED -> return Err(SocketError.Refused(path))
-                ENOENT -> return Err(SocketError.NotFound(path))
-                else -> return Err(SocketError.Failed(reason(answer)))
+            if (answer == 0) break
+            when (val failure = failedConnect(answer, path, ::reason)) {
+                FailedConnect.BacklogFull -> delay(BACKLOG_FULL_RETRY)
+                is FailedConnect.GaveUp -> return Err(failure.error)
             }
         }
         connected = true
@@ -158,8 +149,7 @@ private class PosixConnection(
                 when {
                     count > 0 -> Received.Bytes(count.toInt())
                     count == 0L -> Received.HungUp
-                    errno == EAGAIN -> Received.NothingYet
-                    else -> Received.HungUp
+                    else -> failedReceive(errno)
                 }
             }
         }
@@ -189,11 +179,7 @@ private class PosixConnection(
                 }
                 val sent = uninterrupted { kern_socket_send(fd, message.ptr) }
                 if (sent >= 0) return Sent.Bytes(sent.toInt())
-                when (val failure = errno) {
-                    EAGAIN -> Sent.NothingYet
-                    EPIPE, ECONNRESET -> Sent.Failed(SocketError.Closed)
-                    else -> Sent.Failed(SocketError.Failed(reason(failure)))
-                }
+                failedSend(errno, ::reason)
             }
         }
     }
@@ -213,7 +199,7 @@ private class PosixConnection(
 private inline fun uninterrupted(call: () -> Long): Long {
     while (true) {
         val result = call()
-        if (result >= 0 || errno != EINTR) return result
+        if (result >= 0 || !interrupted(errno)) return result
     }
 }
 

@@ -25,19 +25,14 @@ internal actual fun tryOsLock(
 ): OsLock {
     val opened = try {
         // NIO, not RandomAccessFile, opens with FILE_SHARE_DELETE on Windows, and the lock file is deleted while held.
-        FileChannel.open(
-            Paths.get(lockFile.toString()),
-            setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE),
-            *creationAttributes(permissions ?: newMode),
-        )
+        openWithMode(lockFile, permissions, newMode) { creation ->
+            FileChannel.open(
+                Paths.get(lockFile.toString()),
+                setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE),
+                *creation,
+            )
+        }
     } catch (e: Exception) {
-        return OsLock.NotOpened(e)
-    }
-    try {
-        // Set as well as created with, since the umask can narrow a new file's mode and one already there has its own.
-        if (permissions != null) setFilePermissions(lockFile, permissions)
-    } catch (e: Exception) {
-        opened.close()
         return OsLock.NotOpened(e)
     }
     val outcome = try {

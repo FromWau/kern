@@ -173,8 +173,23 @@ internal class TestLinks {
         return link
     }
 
+    /** Makes [link] a symlink holding [target] byte for byte, as [symlinkHolding] makes it. */
+    @IgnorableReturnValue
+    fun makeHolding(
+        link: Path,
+        target: String,
+    ): Path {
+        link.symlinkHolding(target)
+        made += link
+        return link
+    }
+
     /** Removes each link that is still one, since a test may have put a file in its place. */
     fun removeAll() {
         made.forEach { if (it.isSymlink() == Ok(true)) it.delete().assertSuccess() }
     }
 }
+
+/** Makes this path a symlink holding [target] byte for byte, a trailing slash kept, which a kotlinx-io Path drops. */
+@IgnorableReturnValue
+internal expect fun Path.symlinkHolding(target: String): Path

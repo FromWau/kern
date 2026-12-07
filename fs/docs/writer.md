@@ -55,6 +55,8 @@ These hold for every call on a writer. The details at the end of this section co
 - With `replaceLink = true`, a write or `openAppend` puts a regular file in the link's place. A lock always does.
 - `delete`, `deleteRecursively`, `move`, `readSymlink` and `info(name, followLinks = false)` act on the link itself.
   A read or `info` follows it under the rule above.
+- A link whose target ends in a slash leads only to a folder, as on Linux: with `l -> f/` and `f` a file, a read of
+  `l` is `NotADirectory` naming `f`.
 
 ### Writes
 

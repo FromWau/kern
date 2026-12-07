@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.text.OneNameProblem
 import com.fromwau.kern.text.oneNameProblem
+import com.fromwau.kern.text.takeWhole
 import com.fromwau.kern.text.utf8Size
 import kotlinx.io.files.Path
 
@@ -139,8 +140,7 @@ public sealed interface RelativePathProblem {
  */
 internal fun String.cutToPrint(): String {
     if (length <= PRINTED_CHARS) return this
-    val kept = take(PRINTED_CHARS).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
-    return "$kept... (${utf8Size()} bytes)"
+    return "${takeWhole(PRINTED_CHARS)}... (${utf8Size()} bytes)"
 }
 
 /** This path as an error prints it: each of its names [cutToPrint], between `/`s, or `/`s and `\`s on Windows. */

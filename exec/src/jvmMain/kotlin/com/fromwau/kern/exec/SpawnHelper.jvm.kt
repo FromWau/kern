@@ -78,11 +78,14 @@ private fun sealedMemfd(helper: ByteArray): Int? = Arena.ofConfined().use { aren
     var written = 0L
     while (written < helper.size) {
         val wrote = Libc.write.invokeWithArguments(state, fd, bytes.asSlice(written), helper.size - written) as Long
-        if (wrote <= 0 && !(wrote < 0 && Libc.errno(state) == Errno.EINTR.number)) {
-            closeFd(fd)
-            return null
+        when {
+            wrote > 0 -> written += wrote
+            wrote < 0 && Libc.errno(state) == Errno.EINTR.number -> continue
+            else -> {
+                closeFd(fd)
+                return null
+            }
         }
-        if (wrote > 0) written += wrote
     }
     val seals = F_SEAL_WRITE or F_SEAL_GROW or F_SEAL_SHRINK or F_SEAL_SEAL
     if (Libc.fcntl.invokeWithArguments(state, fd, F_ADD_SEALS, seals) as Int != 0) {
@@ -208,9 +211,10 @@ internal class SpawnHelperCache(
     fun get(): Result<SpawnHelperFd, ExecError.Unsupported> {
         made.get()?.let { return Ok(it) }
         val answer = make()
-        if (answer !is Ok || made.compareAndSet(null, answer.value)) return answer
+        if (answer !is Ok) return answer
+        val kept = made.compareAndExchange(null, answer.value) ?: return answer
         // Another thread made one first; keeping both would hold a descriptor for nothing.
         answer.value.close()
-        return Ok(made.get() ?: answer.value)
+        return Ok(kept)
     }
 }

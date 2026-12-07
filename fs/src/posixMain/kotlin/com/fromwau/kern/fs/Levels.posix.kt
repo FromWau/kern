@@ -170,7 +170,7 @@ private class DescriptorLevel(
         throw failure
     }
 
-    override fun readLink(name: String): Path = readLinkIn(descriptor, name, about = pathOf(name))
+    override fun readLinkText(name: String): String = readLinkIn(descriptor, name, about = pathOf(name))
 
     override fun createLink(
         name: String,

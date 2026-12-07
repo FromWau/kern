@@ -3,7 +3,6 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
 import com.fromwau.kern.text.ChunkedLines
@@ -47,10 +46,8 @@ internal fun Path.openReadFile(
     trusted: Boolean,
     streams: Boolean,
     accept: ((FileInfo) -> Boolean)?,
-): Result<SourceReadFile, FileError.ReadFileError> = readableMetadata(streams).flatMap {
-    if (trusted) untrustedFolder()?.let { return Err(it) }
-    openChecked(accept, trusted, streams).map { SourceReadFile(this, it) }
-}
+): Result<SourceReadFile, FileError.ReadFileError> =
+    openJudged(trusted, streams, accept).map { SourceReadFile(this, it) }
 
 /**
  * A file [openRead] opened, read from its start in steps. [read] and [lines] draw on one buffer, so they mix: what

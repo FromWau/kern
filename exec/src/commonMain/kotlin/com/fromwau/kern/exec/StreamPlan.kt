@@ -10,7 +10,7 @@ internal sealed interface StreamPlan {
         reason: String,
     ): ExecError.StartError = ExecError.StartFailed(command.argv, reason)
 
-    /** A pipe; the child reads its read end when [childReads], and [nonblockingRead] makes this process's end so. */
+    /** A pipe whose read end is the child's when [childReads], and does not block when [nonblockingRead]. */
     data class Pipe(
         val childReads: Boolean,
         val nonblockingRead: Boolean,

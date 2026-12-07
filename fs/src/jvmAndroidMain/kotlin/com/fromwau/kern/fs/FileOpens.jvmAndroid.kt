@@ -8,6 +8,7 @@ import kotlinx.io.asSource
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.time.Instant
+import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -100,10 +101,11 @@ internal actual fun openFileSink(
         StandardOpenOption.WRITE,
         StandardOpenOption.APPEND.takeIf { append },
     ) + linkOptions(followLinks)
-    val channel = Files.newByteChannel(Paths.get(path.toString()), options, *creationAttributes(permissions ?: newMode))
+    val channel = openWithMode(path, permissions, newMode) { creation ->
+        Files.newByteChannel(Paths.get(path.toString()), options, *creation)
+    }
     try {
         // Emptied only once its mode is set, so a mode that cannot be set leaves the content as it was.
-        if (permissions != null) setFilePermissions(path, permissions)
         if (!append) channel.truncate(0)
     } catch (e: Exception) {
         channel.close()
@@ -147,16 +149,31 @@ internal actual fun createHeldFile(
     newMode: Int,
 ): HeldFile {
     val options = setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)
-    val creation = creationAttributes(permissions ?: newMode)
-    val file = ChannelFile(path, FileChannel.open(Paths.get(path.toString()), options, *creation))
+    val channel = openWithMode(path, permissions, newMode) { creation ->
+        FileChannel.open(Paths.get(path.toString()), options, *creation)
+    }
+    return ChannelFile(path, channel)
+}
+
+/**
+ * Runs [open] with the attributes a file it creates gets, [permissions] when given so it is never wider, else
+ * [newMode], and then sets [permissions] on the file at [path] too, since the umask can narrow a new file's mode and
+ * one already there has its own. Throws why the mode could not be set, the opened channel closed.
+ */
+internal inline fun <T : Closeable> openWithMode(
+    path: Path,
+    permissions: Int?,
+    newMode: Int,
+    open: (creation: Array<FileAttribute<*>>) -> T,
+): T {
+    val opened = open(creationAttributes(permissions ?: newMode))
     try {
-        // Set as well as asked for at the open, since the umask can narrow what the open asks for.
-        if (permissions != null) file.setPermissions(permissions)
+        if (permissions != null) setFilePermissions(path, permissions)
     } catch (e: Exception) {
-        file.close()
+        opened.close()
         throw e
     }
-    return file
+    return opened
 }
 
 // Applied only to a file the open creates.

@@ -11,6 +11,7 @@ import com.fromwau.kern.logger.reportRenderingThrew
 import com.fromwau.kern.logger.typedFieldValue
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.text.InternalKernApi
+import com.fromwau.kern.text.takeWhole
 import io.sentry.kotlin.multiplatform.SentryAttributes
 
 /** Captures [sent] as an event: as its throwable when it has one, otherwise as its message. */
@@ -149,6 +150,5 @@ private const val TAG_VALUE_CHARS = 200
 /** This text as a tag value Sentry keeps: cut to [TAG_VALUE_CHARS] ending in `…` when longer. */
 private fun String.toTagValue(): String {
     if (length <= TAG_VALUE_CHARS) return this
-    val end = TAG_VALUE_CHARS - 1
-    return substring(0, if (this[end - 1].isHighSurrogate()) end - 1 else end) + "…"
+    return takeWhole(TAG_VALUE_CHARS - 1) + "…"
 }

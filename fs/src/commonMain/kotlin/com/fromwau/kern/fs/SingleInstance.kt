@@ -12,6 +12,7 @@ import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.encodeUtf8
+import com.fromwau.kern.text.takeUtf8Bytes
 import com.fromwau.kern.text.utf8Size
 import com.fromwau.kern.text.wellFormed
 import kotlin.time.Duration
@@ -138,20 +139,6 @@ private fun keyedName(
 /** The 64-bit FNV-1a hash of [bytes]. */
 private fun fnv1a64(bytes: ByteArray): ULong = bytes.fold(FNV_OFFSET_BASIS) { hash, byte ->
     (hash xor byte.toUByte().toULong()) * FNV_PRIME
-}
-
-/** The longest start of this string that takes at most [limit] bytes in UTF-8, never cutting a character in two. */
-private fun String.takeUtf8Bytes(limit: Int): String {
-    var bytes = 0
-    var end = 0
-    while (end < length) {
-        val step = if (this[end].isHighSurrogate() && end + 1 < length) 2 else 1
-        val size = substring(end, end + step).utf8Size()
-        if (bytes + size > limit) break
-        bytes += size
-        end += step
-    }
-    return substring(0, end)
 }
 
 private const val FNV_OFFSET_BASIS: ULong = 0xcbf29ce484222325uL

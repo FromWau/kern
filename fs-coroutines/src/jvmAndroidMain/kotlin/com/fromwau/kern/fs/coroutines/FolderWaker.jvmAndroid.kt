@@ -15,6 +15,7 @@ import java.nio.file.StandardWatchEventKinds.OVERFLOW
 import java.nio.file.WatchKey
 import java.nio.file.WatchService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
@@ -30,7 +31,7 @@ internal actual fun openFolderWaker(
     folders: Map<Path, Set<String>>,
     above: Map<Path, Set<String>>?,
 ): FolderWatch {
-    inotify?.let { return it.subscribe(folders, above) }
+    if (!testWatchService.get()) inotify?.let { return it.subscribe(folders, above) }
     if (hostOs == HostOs.MacOs) return FolderWatch.Refused("the macOS WatchService only polls")
     val service = try {
         FileSystems.getDefault().newWatchService()
@@ -56,6 +57,9 @@ internal actual fun openFolderWaker(
         }
     }
 }
+
+/** While set, [openFolderWaker] watches through the `WatchService` where it would use inotify through FFM. */
+internal val testWatchService = AtomicBoolean(false)
 
 // FfmInotifyCalls is compiled for Java 22 into the jar's META-INF/versions/22. Android's java.specification.version
 // is 0.9, so it never looks. A JDK that denies native access refuses it while it is made, as a LinkageError or wrapped.
