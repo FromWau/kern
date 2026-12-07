@@ -2,8 +2,8 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.LinuxCpu
-import com.fromwau.kern.host.LinuxFfmProblem
-import com.fromwau.kern.host.linuxFfmProblem
+import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.host.nativeUnavailable
 import com.fromwau.kern.host.nativeAccessRefused
 
 /** Why this JVM cannot start children, or null when it can; worked out on the first start. */
@@ -16,11 +16,12 @@ internal val unableToStart: String? by lazy {
  * [startFfmChild] uses are those of x86_64 Linux.
  */
 internal fun unsupportedSystem(osName: String?, osArch: String?): String? =
-    when (linuxFfmProblem(HostOs.of(osName), osArch)) {
-        LinuxFfmProblem.NotLinux -> "starting a child on the JVM needs Linux, and this JVM runs on $osName"
-        LinuxFfmProblem.UnsupportedCpu -> cpuRefusal(osArch)
-        // kern's spawn helper is built for x86_64 alone.
-        null -> if (LinuxCpu.fromOrNull(osArch) == LinuxCpu.X86_64) null else cpuRefusal(osArch)
+    when (nativeUnavailable(HostOs.of(osName), osArch)) {
+        NativeUnavailable.NotLinux -> "starting a child on the JVM needs Linux, and this JVM runs on $osName"
+        NativeUnavailable.UnsupportedCpu -> cpuRefusal(osArch)
+        // kern's spawn helper is built for x86_64 alone. The system and CPU check never answers the other two.
+        NativeUnavailable.NativeAccessDenied, NativeUnavailable.OldLibc, null ->
+            if (LinuxCpu.fromOrNull(osArch) == LinuxCpu.X86_64) null else cpuRefusal(osArch)
     }
 
 private fun cpuRefusal(osArch: String?): String =

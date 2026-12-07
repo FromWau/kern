@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -250,7 +251,8 @@ internal fun writeAll(
                 result > 0 -> written += result.toInt()
                 // Asked again, it would take nothing again, forever.
                 result == 0L -> {
-                    return OsCallFailure(IoCause.Other, path, "wrote none of the ${bytes.size - written} bytes left")
+                    val left = bytes.size - written
+                    return OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
                 }
                 errno != EINTR -> return errnoFailure(about = path)
             }

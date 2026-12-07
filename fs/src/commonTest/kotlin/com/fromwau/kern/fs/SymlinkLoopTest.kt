@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
@@ -30,24 +31,24 @@ class SymlinkLoopTest {
         return links.make(dir / "first", Path("second"))
     }
 
-    private fun Result<*, FileError>.inaccessibleCause(): IoCause = assertError<FileError.Inaccessible>().cause
+    private fun Result<*, FileError>.inaccessibleCause(): SystemCause = assertError<FileError.Inaccessible>().cause
 
     @Test
     fun `fileType of a symlink loop is Inaccessible for Loop`() {
-        assertEquals(IoCause.Loop, selfLoop().fileType().inaccessibleCause())
-        assertEquals(IoCause.Loop, twoLinkLoop().fileType().inaccessibleCause())
+        assertEquals(SystemCause.Loop, selfLoop().fileType().inaccessibleCause())
+        assertEquals(SystemCause.Loop, twoLinkLoop().fileType().inaccessibleCause())
     }
 
     @Test
     fun `readText of a symlink loop is Inaccessible for Loop`() {
-        assertEquals(IoCause.Loop, selfLoop().readText().inaccessibleCause())
-        assertEquals(IoCause.Loop, twoLinkLoop().readText().inaccessibleCause())
+        assertEquals(SystemCause.Loop, selfLoop().readText().inaccessibleCause())
+        assertEquals(SystemCause.Loop, twoLinkLoop().readText().inaccessibleCause())
     }
 
     @Test
     fun `leftovers of a symlink loop are Inaccessible for Loop`() {
-        assertEquals(IoCause.Loop, selfLoop().leftovers().inaccessibleCause())
-        assertEquals(IoCause.Loop, twoLinkLoop().leftovers().inaccessibleCause())
+        assertEquals(SystemCause.Loop, selfLoop().leftovers().inaccessibleCause())
+        assertEquals(SystemCause.Loop, twoLinkLoop().leftovers().inaccessibleCause())
     }
 
     @Test
@@ -80,8 +81,8 @@ class SymlinkLoopTest {
 
     @Test
     fun `a lookup below a symlink loop is Inaccessible for Loop`() {
-        assertEquals(IoCause.Loop, (selfLoop() / "x").fileType().inaccessibleCause())
-        assertEquals(IoCause.Loop, (twoLinkLoop() / "x").fileType().inaccessibleCause())
+        assertEquals(SystemCause.Loop, (selfLoop() / "x").fileType().inaccessibleCause())
+        assertEquals(SystemCause.Loop, (twoLinkLoop() / "x").fileType().inaccessibleCause())
     }
 
     @Test
@@ -90,8 +91,8 @@ class SymlinkLoopTest {
         val through = links.make(dir / "through", Path("self/x"))
         val intoItself = links.make(dir / "intoItself", Path("intoItself/x"))
 
-        assertEquals(IoCause.Loop, through.fileType().inaccessibleCause())
-        assertEquals(IoCause.Loop, intoItself.fileType().inaccessibleCause())
+        assertEquals(SystemCause.Loop, through.fileType().inaccessibleCause())
+        assertEquals(SystemCause.Loop, intoItself.fileType().inaccessibleCause())
     }
 
     @Test
@@ -99,7 +100,7 @@ class SymlinkLoopTest {
         val self = (selfLoop() / "link").createSymlink(Path("x")).assertError<FileError.WriteFailed>()
         val two = (twoLinkLoop() / "link").createSymlink(Path("x")).assertError<FileError.WriteFailed>()
 
-        assertEquals(listOf(IoCause.Loop, IoCause.Loop), listOf(self.cause, two.cause))
+        assertEquals(listOf(SystemCause.Loop, SystemCause.Loop), listOf(self.cause, two.cause))
     }
 
     @Test
@@ -107,7 +108,7 @@ class SymlinkLoopTest {
         val self = selfLoop().tryLock().assertError<FileError.LockFailed>()
         val two = twoLinkLoop().tryLock().assertError<FileError.LockFailed>()
 
-        assertEquals(listOf(IoCause.Loop, IoCause.Loop), listOf(self.cause, two.cause))
+        assertEquals(listOf(SystemCause.Loop, SystemCause.Loop), listOf(self.cause, two.cause))
     }
 
     /** A chain of [count] symlinks, each to the next, the last to a file; answers the first. */

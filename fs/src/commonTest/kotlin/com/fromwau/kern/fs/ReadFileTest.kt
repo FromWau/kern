@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -128,8 +129,8 @@ class ReadFileTest {
     fun `a failure mid-read is Inaccessible naming the file and ends the lines`() {
         val failing = SourceReadFile(file, FailingSource())
 
-        assertEquals(Err(FileError.Inaccessible(file, IoCause.Other, null)), failing.read(ByteArray(4)))
-        assertEquals(listOf(Err(FileError.Inaccessible(file, IoCause.Other, null))), failing.lines().toList())
+        assertEquals(Err(FileError.Inaccessible(file, SystemCause.Other, null)), failing.read(ByteArray(4)))
+        assertEquals(listOf(Err(FileError.Inaccessible(file, SystemCause.Other, null))), failing.lines().toList())
     }
 
     @Test

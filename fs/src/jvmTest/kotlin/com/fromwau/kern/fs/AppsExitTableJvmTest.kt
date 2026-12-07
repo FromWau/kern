@@ -4,6 +4,7 @@ import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.dirs.IgnoredBecause
 import com.fromwau.kern.dirs.IgnoredVariable
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import java.io.File
@@ -57,8 +58,8 @@ class AppsExitTableJvmTest {
             "`LockBusy`: another run holds the lock" to tool.exitCode(FileError.LockBusy(path, null, Duration.ZERO)),
             "`Refused` or `RunTempClaimed`: a file or folder others may change, or the run temp taken" to
                 tool.exitCode(refused),
-            "`WriteFailed` with `IoCause.NoSpace`" to
-                tool.exitCode(FileError.WriteFailed(path, IoCause.NoSpace, exception = null)),
+            "`WriteFailed` with `SystemCause.NoSpace`" to
+                tool.exitCode(FileError.WriteFailed(path, SystemCause.NoSpace, exception = null)),
             "`PendingBackup`: the config was put back from a killed write; run again" to
                 tool.exitCode(FileError.PendingBackup(path, backup)),
         )

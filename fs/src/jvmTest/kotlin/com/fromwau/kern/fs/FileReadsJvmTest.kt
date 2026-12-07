@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -52,8 +54,8 @@ class FileReadsJvmTest {
 
         val error = file.readText().assertError<FileError.Inaccessible>()
         assertEquals(file, error.path)
-        assertEquals(IoCause.Denied, error.cause)
-        assertEquals("$file: Permission denied", error.exception?.message)
+        assertEquals(SystemCause.Denied, error.cause)
+        assertEquals("$file: ${systemMessage(Errno.EACCES)}", error.exception?.message)
     }
 
     @Test
@@ -66,7 +68,7 @@ class FileReadsJvmTest {
 
         val error = file.permissions().assertError<FileError.Inaccessible>()
         assertEquals(file, error.path)
-        assertEquals(IoCause.Denied, error.cause)
+        assertEquals(SystemCause.Denied, error.cause)
     }
 
     @Test
@@ -79,7 +81,7 @@ class FileReadsJvmTest {
 
         val error = locked.deleteRecursively().assertError<FileError.Inaccessible>()
         assertEquals(locked, error.path)
-        assertEquals(IoCause.Denied, error.cause)
+        assertEquals(SystemCause.Denied, error.cause)
     }
 
     @Test
@@ -210,8 +212,8 @@ class FileReadsJvmTest {
     fun `reading the info of a missing file throws NotFound with the system's message`() {
         val missing = dir / "missing"
         val failure = assertFailsWith<OsCallFailure> { fileInfoAt(missing) }
-        assertEquals(IoCause.NotFound, failure.ioCause)
-        assertEquals("$missing: No such file or directory", failure.message)
+        assertEquals(SystemCause.NotFound, failure.ioCause)
+        assertEquals("$missing: ${systemMessage(Errno.ENOENT)}", failure.message)
     }
 
     @Test
@@ -242,8 +244,8 @@ class FileReadsJvmTest {
             val failure = read(file).assertError<FileError.Inaccessible>()
 
             assertEquals(file, failure.path)
-            assertEquals(IoCause.Denied, failure.cause)
-            assertEquals("$file: Permission denied", failure.exception?.message)
+            assertEquals(SystemCause.Denied, failure.cause)
+            assertEquals("$file: ${systemMessage(Errno.EACCES)}", failure.exception?.message)
         } finally {
             Files.setPosixFilePermissions(nio, PosixFilePermissions.fromString("rw-r--r--"))
         }

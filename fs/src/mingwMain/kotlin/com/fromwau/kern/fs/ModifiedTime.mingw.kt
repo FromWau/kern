@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
@@ -112,7 +113,7 @@ internal actual fun ownFileTypeAt(path: Path): FileType? = memScoped {
     val data = alloc<WIN32_FILE_ATTRIBUTE_DATA>()
     if (GetFileAttributesExW(path.windowsName(), _GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, data.ptr) == 0) {
         val code = lastWindowsError()
-        if (IoCause.ofWindowsError(code) == IoCause.NotFound) return@memScoped null
+        if (SystemCause.ofWindowsError(code) == SystemCause.NotFound) return@memScoped null
         throw windowsFailure(code, path)
     }
     typeOfAttributes(data.dwFileAttributes, ownType = true) { isNameSurrogateAt(path) }
@@ -201,7 +202,7 @@ public actual fun setLastModified(
     val seconds = time.epochSeconds + TICKS_TO_UNIX_EPOCH / TICKS_PER_SECOND
     val zero = seconds == 0L && time.nanosecondsOfSecond < NANOS_PER_TICK
     if (zero || seconds !in 0..<Long.MAX_VALUE / TICKS_PER_SECOND) {
-        throw OsCallFailure(IoCause.Other, path, "Windows keeps no modification time of $time")
+        throw OsCallFailure(SystemCause.Other, path, "Windows keeps no modification time of $time")
     }
     val ticks = seconds * TICKS_PER_SECOND + time.nanosecondsOfSecond / NANOS_PER_TICK
     val handle = openHandle(path, FILE_WRITE_ATTRIBUTES.convert(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS.convert())

@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 import java.nio.file.Files
@@ -19,6 +20,6 @@ public actual fun setLastModified(
     val kept = Files.getLastModifiedTime(file).toInstant()
     val keptAt = Instant.fromEpochSeconds(kept.epochSecond, kept.nano)
     if ((keptAt - time).absoluteValue >= COARSEST_TIME_STEP) {
-        throw OsCallFailure(IoCause.Other, path, "the file system kept $keptAt, not $time")
+        throw OsCallFailure(SystemCause.Other, path, "the file system kept $keptAt, not $time")
     }
 }

@@ -7,9 +7,6 @@ import java.io.FileDescriptor
 import kotlinx.io.Buffer
 import kotlinx.io.files.Path
 
-// OsConstants names it only from API 27; the value is Linux's own on every CPU Android runs on.
-private const val O_CLOEXEC = 0x80000
-
 private const val READ_CHUNK_BYTES = 8192
 
 /**
@@ -29,7 +26,8 @@ internal actual fun openFileSource(
     val noFollow = if (followLinks) 0 else OsConstants.O_NOFOLLOW
     val waiting = if (streams) 0 else OsConstants.O_NONBLOCK
     val fd = try {
-        Os.open(path.toString(), OsConstants.O_RDONLY or O_CLOEXEC or noFollow or waiting, 0)
+        // OsConstants names O_CLOEXEC only from API 27.
+        Os.open(path.toString(), OsConstants.O_RDONLY or OpenFlag.CLOEXEC.bit or noFollow or waiting, 0)
     } catch (e: ErrnoException) {
         // An open for a device with nothing behind it, such as the terminal of a process that has none.
         if (e.errno == OsConstants.ENXIO) {
@@ -61,7 +59,7 @@ private fun typeOrNull(
     null
 }
 
-private fun closeQuietly(fd: FileDescriptor) {
+internal fun closeQuietly(fd: FileDescriptor) {
     try {
         Os.close(fd)
     } catch (_: ErrnoException) {

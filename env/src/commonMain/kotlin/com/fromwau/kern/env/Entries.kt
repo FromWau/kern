@@ -4,9 +4,9 @@ import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.text.wellFormed
 
-/** Why a name cannot name a variable, as [nameProblemOf] tells it. */
-@InternalKernApi
+/** Why a name cannot name an environment variable. */
 public enum class NameProblem {
+    /** The name is empty. */
     Empty,
 
     /** `=` ends a name in an entry. */

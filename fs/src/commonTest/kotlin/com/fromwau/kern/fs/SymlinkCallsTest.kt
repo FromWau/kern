@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -120,7 +121,7 @@ class SymlinkCallsTest {
 
         val failure = inMissing.createSymlink(Path("a.txt")).assertError<FileError.WriteFailed>()
 
-        assertEquals(IoCause.NotFound, failure.cause)
+        assertEquals(SystemCause.NotFound, failure.cause)
         assertEquals(Err(FileError.NotFound(dir / "missing")), (dir / "missing").fileType())
     }
 
@@ -166,11 +167,11 @@ class SymlinkCallsTest {
     @Test
     fun `a link whose content cannot be read is Inaccessible for the reason the read gave`() {
         val _ = link.createSymlink(Path("a.txt"))
-        val denied = OsCallFailure(IoCause.Denied, link, "denied")
+        val denied = OsCallFailure(SystemCause.Denied, link, "denied")
 
         val failure = link.readSymlinkWith { throw denied }.assertError<FileError.Inaccessible>()
 
-        assertEquals(IoCause.Denied, failure.cause)
+        assertEquals(SystemCause.Denied, failure.cause)
         assertEquals(denied, failure.exception)
     }
 

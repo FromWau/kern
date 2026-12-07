@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import kotlinx.io.files.FileMetadata
 import kotlinx.io.files.Path
 
@@ -14,7 +15,7 @@ internal actual fun probePath(path: Path): PathProbe = try {
         ),
     )
 } catch (e: OsCallFailure) {
-    if (e.ioCause == IoCause.NotFound) PathProbe.Absent else PathProbe.Denied(e)
+    if (e.ioCause == SystemCause.NotFound) PathProbe.Absent else PathProbe.Denied(e)
 }
 
 // The listing throws here when a directory may not be read, so an empty listing is always a real one.

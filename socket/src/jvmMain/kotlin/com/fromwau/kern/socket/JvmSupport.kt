@@ -2,19 +2,20 @@
 
 package com.fromwau.kern.socket
 
-import com.fromwau.kern.host.LinuxFfmProblem
-import com.fromwau.kern.host.currentLinuxFfmProblem
+import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.host.nativeUnavailableHere
 import com.fromwau.kern.host.nativeAccessRefused
 import com.fromwau.kern.text.InternalKernApi
 
 /** Why this JVM cannot reach the system's sockets, or null when it can; worked out on the first use. */
 internal val unableToReach: String? by lazy {
-    when (currentLinuxFfmProblem) {
-        LinuxFfmProblem.NotLinux ->
+    when (nativeUnavailableHere) {
+        NativeUnavailable.NotLinux ->
             "Unix sockets on the JVM need Linux, and this JVM runs on ${System.getProperty("os.name")}"
-        LinuxFfmProblem.UnsupportedCpu -> "Unix sockets on the JVM need an x86_64 or aarch64 CPU, and this JVM " +
+        NativeUnavailable.UnsupportedCpu -> "Unix sockets on the JVM need an x86_64 or aarch64 CPU, and this JVM " +
             "runs on ${System.getProperty("os.arch")}"
-        null -> nativeAccessRefusal()
+        // The system and CPU check never answers these: native access is tried below, and sockets need no statx.
+        NativeUnavailable.NativeAccessDenied, NativeUnavailable.OldLibc, null -> nativeAccessRefusal()
     }
 }
 

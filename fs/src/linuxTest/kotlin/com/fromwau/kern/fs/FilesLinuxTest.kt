@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -412,7 +413,7 @@ class FilesLinuxTest {
             val failure = assertFails { PathFolder(folder).rename("a", "b") }
 
             val error = assertIs<Exception>(failure).writeError(folder / "a")
-            assertEquals(IoCause.Denied, assertIs<FileError.WriteFailed>(error).cause)
+            assertEquals(SystemCause.Denied, assertIs<FileError.WriteFailed>(error).cause)
             assertEquals("${folder / "a"}: Permission denied", failure.message)
         } finally {
             folder.setMode(S_IRWXU)
@@ -474,7 +475,7 @@ class FilesLinuxTest {
 
             val failure = write(file).assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertNull(failure.at)
             assertEquals("$file: Permission denied", failure.exception?.message)
             assertEquals("old", file.readRaw())
@@ -494,7 +495,7 @@ class FilesLinuxTest {
             // A runner that may read it anyway, such as root, leaves nothing to observe.
             if (file.canOpenForReading()) return
 
-            assertEquals(IoCause.Denied, file.writeText("new").assertError<FileError.WriteFailed>().cause)
+            assertEquals(SystemCause.Denied, file.writeText("new").assertError<FileError.WriteFailed>().cause)
             assertEquals(S_IWUSR, file.mode())
             assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
         } finally {
@@ -512,7 +513,7 @@ class FilesLinuxTest {
         val file = (out / "summary.txt").rawSymlinkTo(missing / "zzz")
         val source = (dir / "source.txt").writeRaw("x")
         try {
-            val refused = Err(FileError.WriteFailed(file, IoCause.Denied, null, at = FailedAt.Folder(missing)))
+            val refused = Err(FileError.WriteFailed(file, SystemCause.Denied, null, at = FailedAt.Folder(missing)))
 
             assertEquals(refused, file.writeText("x"))
             assertEquals(refused, file.writeBytes(byteArrayOf(1), WriteMode.InPlace))
@@ -531,11 +532,12 @@ class FilesLinuxTest {
         out.setMode(S_IRUSR or S_IXUSR)
         try {
             if (out.canCreateFileIn()) return
-            val refused = Err(FileError.WriteFailed(file, IoCause.Denied, null, at = FailedAt.Folder(out / "a")))
+            val refused = Err(FileError.WriteFailed(file, SystemCause.Denied, null, at = FailedAt.Folder(out / "a")))
 
             assertEquals(refused, file.writeText("x"))
             assertEquals(refused, source.copyTo(file, WriteMode.InPlace))
-            assertEquals(Err(FileError.WriteFailed(out / "a", IoCause.Denied, null)), (out / "a").createDirectories())
+            val denied = Err(FileError.WriteFailed(out / "a", SystemCause.Denied, null))
+            assertEquals(denied, (out / "a").createDirectories())
         } finally {
             out.setMode(S_IRWXU)
         }
@@ -549,11 +551,11 @@ class FilesLinuxTest {
         try {
             if (out.canCreateFileIn()) return
 
-            val nested = Err(FileError.WriteFailed(out / "a", IoCause.Denied, null))
+            val nested = Err(FileError.WriteFailed(out / "a", SystemCause.Denied, null))
             assertEquals(nested, (out / "a" / "b").createDirectories())
             val staged = (out / "c").createDirectoryAtomically { }.assertError<FileError.WriteFailed>()
             assertEquals(out / "c", staged.path)
-            assertEquals(IoCause.Denied, staged.cause)
+            assertEquals(SystemCause.Denied, staged.cause)
             val claim = assertIs<FailedAt.Claim>(staged.at).path
             assertEquals(out, claim.parent)
             assertTrue(claim.name.startsWith(".c.") && claim.name.endsWith(".lock"))
@@ -573,7 +575,7 @@ class FilesLinuxTest {
             // A runner that may write it anyway, such as root, leaves nothing to observe.
             if (folder.canCreateFileIn()) return
 
-            assertEquals(IoCause.Denied, file.writeText("new").assertError<FileError.WriteFailed>().cause)
+            assertEquals(SystemCause.Denied, file.writeText("new").assertError<FileError.WriteFailed>().cause)
             assertEquals("old", file.readRaw())
             assertEquals(listOf(file), SystemFileSystem.list(folder).toList())
         } finally {
@@ -591,7 +593,7 @@ class FilesLinuxTest {
 
             val failure = (folder / "a.toml").writeText("new").assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             val temp = assertIs<FailedAt.Temp>(failure.at).path
             assertEquals(folder, temp.parent)
             assertTrue(temp.name.startsWith(".a.toml.") && temp.name.endsWith(".tmp"))
@@ -616,7 +618,7 @@ class FilesLinuxTest {
             val failure = link.writeText("new", WriteMode.Atomic).assertError<FileError.WriteFailed>()
 
             assertEquals(link, failure.path)
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             val temp = assertIs<FailedAt.Temp>(failure.at).path
             assertEquals(folder, temp.parent)
             assertTrue(temp.name.startsWith(".theirs.toml.") && temp.name.endsWith(".tmp"))
@@ -637,7 +639,7 @@ class FilesLinuxTest {
 
             val failure = (folder / "a.toml").writeText("new", WriteMode.InPlace).assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertNull(failure.at)
             assertEquals("${folder / "a.toml"}: Permission denied", failure.exception?.message)
         } finally {
@@ -656,7 +658,7 @@ class FilesLinuxTest {
 
             val failure = file.writeText("new", WriteMode.InPlace).assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertEquals("old", file.readRaw())
         } finally {
             folder.setMode(S_IRWXU)
@@ -796,7 +798,7 @@ class FilesLinuxTest {
         createDirectoriesRaw(locked)
         val file = (locked / "a").writeRaw("a")
         locked.withMode(0) {
-            assertEquals(IoCause.Denied, file.permissions().assertError<FileError.Inaccessible>().cause)
+            assertEquals(SystemCause.Denied, file.permissions().assertError<FileError.Inaccessible>().cause)
         }
     }
 
@@ -819,7 +821,7 @@ class FilesLinuxTest {
             .rawSymlinkTo(dir / "missing.toml")
             .also { links += it }
         locked.withMode(0) {
-            assertEquals(IoCause.Denied, link.readSymlink().assertError<FileError.Inaccessible>().cause)
+            assertEquals(SystemCause.Denied, link.readSymlink().assertError<FileError.Inaccessible>().cause)
         }
     }
 
@@ -831,7 +833,7 @@ class FilesLinuxTest {
             .rawSymlinkTo(dir / "missing.toml")
             .also { links += it }
         locked.withMode(0) {
-            assertEquals(IoCause.Denied, runCatching { readLink(link) }.exceptionOrNull()?.ioCause())
+            assertEquals(SystemCause.Denied, runCatching { readLink(link) }.exceptionOrNull()?.ioCause())
         }
     }
 
@@ -947,7 +949,7 @@ class FilesLinuxTest {
                 .walkTopDown()
                 .assertSuccess()
                 .toList()
-            val denied = FileError.Inaccessible(locked, IoCause.Denied, exception = null)
+            val denied = FileError.Inaccessible(locked, SystemCause.Denied, exception = null)
             val failure = WalkFailure(locked, Path("locked"), denied)
             assertEquals(listOf(Ok(WalkEntry.Folder(locked, Path("locked"))), Err(failure)), walked)
         }
@@ -958,7 +960,7 @@ class FilesLinuxTest {
         val locked = dir / "locked"
         createDirectoriesRaw(locked)
         locked.withMode(0) {
-            val denied = FileError.Inaccessible(locked, IoCause.Denied, exception = null)
+            val denied = FileError.Inaccessible(locked, SystemCause.Denied, exception = null)
             assertEquals(denied, locked.walkTopDown().errorOrNull())
         }
     }
@@ -1008,7 +1010,7 @@ class FilesLinuxTest {
         createDirectoriesRaw(locked)
         (locked / "app.toml").writeRaw("port = 1")
         locked.withMode(0) {
-            val denied = FileError.Inaccessible(locked, IoCause.Denied, exception = null)
+            val denied = FileError.Inaccessible(locked, SystemCause.Denied, exception = null)
             assertEquals(denied, locked.deleteRecursively().errorOrNull())
         }
     }
@@ -1018,7 +1020,7 @@ class FilesLinuxTest {
         val locked = dir / "locked"
         createDirectoriesRaw(locked)
         locked.withMode(0) {
-            val denied = FileError.Inaccessible(locked, IoCause.Denied, exception = null)
+            val denied = FileError.Inaccessible(locked, SystemCause.Denied, exception = null)
             assertEquals(denied, locked.list().errorOrNull())
         }
     }
@@ -1040,7 +1042,7 @@ class FilesLinuxTest {
         first.rawSymlinkTo(second)
         second.rawSymlinkTo(first)
 
-        assertEquals(IoCause.Loop, first.readText().assertError<FileError.Inaccessible>().cause)
+        assertEquals(SystemCause.Loop, first.readText().assertError<FileError.Inaccessible>().cause)
     }
 
     @Test
@@ -1049,7 +1051,7 @@ class FilesLinuxTest {
         createDirectoriesRaw(locked)
         val file = (locked / "app.toml").writeRaw("port = 1")
         locked.withMode(0) {
-            assertEquals(IoCause.Denied, file.readText().assertError<FileError.Inaccessible>().cause)
+            assertEquals(SystemCause.Denied, file.readText().assertError<FileError.Inaccessible>().cause)
         }
     }
 
@@ -1426,7 +1428,7 @@ class FilesLinuxTest {
             val failure = read(file).assertError<FileError.Inaccessible>()
 
             assertEquals(file, failure.path)
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertEquals("$file: Permission denied", failure.exception?.message)
         } finally {
             file.setMode(S_IRUSR or S_IWUSR)
@@ -1843,7 +1845,7 @@ class FilesLinuxTest {
         createDirectoriesRaw(locked)
         locked.withMode(0) {
             val failure = (locked / "a" / "b").canonicalPath().assertError<FileError.Inaccessible>()
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
         }
     }
 
@@ -1853,7 +1855,7 @@ class FilesLinuxTest {
             .rawSymlinkTo(Path("loop"))
             .also { links += it }
 
-        assertEquals(IoCause.Loop, (loop / "a").canonicalPath().assertError<FileError.Inaccessible>().cause)
+        assertEquals(SystemCause.Loop, (loop / "a").canonicalPath().assertError<FileError.Inaccessible>().cause)
     }
 
     @Test

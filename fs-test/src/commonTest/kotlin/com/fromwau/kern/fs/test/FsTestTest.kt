@@ -2,7 +2,6 @@ package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileType
-import com.fromwau.kern.fs.IoCause
 import com.fromwau.kern.fs.LongName
 import com.fromwau.kern.fs.NameProblem
 import com.fromwau.kern.fs.Permissions
@@ -16,6 +15,7 @@ import com.fromwau.kern.fs.permissions
 import com.fromwau.kern.fs.readSymlink
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -125,7 +125,7 @@ class FsTestTest {
     fun `hardLinkTo a missing file is WriteFailed with the cause NotFound`() {
         val link = dir / "b.txt"
 
-        assertEquals(IoCause.NotFound, link.hardLinkTo(dir / "missing").assertError<FileError.WriteFailed>().cause)
+        assertEquals(SystemCause.NotFound, link.hardLinkTo(dir / "missing").assertError<FileError.WriteFailed>().cause)
     }
 
     @Test

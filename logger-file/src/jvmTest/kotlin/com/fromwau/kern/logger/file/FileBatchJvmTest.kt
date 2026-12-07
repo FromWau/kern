@@ -2,8 +2,8 @@ package com.fromwau.kern.logger.file
 
 import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.FileError
-import com.fromwau.kern.fs.IoCause
 import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.FlushError
 import com.fromwau.kern.logger.Flushed
 import com.fromwau.kern.logger.Pending
@@ -34,7 +34,7 @@ class FileBatchJvmTest {
     private val dir = newTempDir()
     private val file = Path(dir, "app.log")
     private val appends: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    private val noSpace = FileError.WriteFailed(file, IoCause.NoSpace, IOException("No space left on device"))
+    private val noSpace = FileError.WriteFailed(file, SystemCause.NoSpace, IOException("No space left on device"))
 
     @AfterTest
     fun cleanup() {

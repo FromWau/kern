@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -243,7 +245,7 @@ class FileWritesJvmTest {
 
             val failure = (readOnly / "app").createDirectories().assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertIs<AccessDeniedException>(failure.exception)
         } finally {
             File(readOnly.toString()).setWritable(true)
@@ -264,7 +266,7 @@ class FileWritesJvmTest {
 
             val failure = from.moveTo(readOnly / "b.toml").assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertIs<AccessDeniedException>(failure.exception)
         } finally {
             File(readOnly.toString()).setWritable(true)
@@ -351,7 +353,7 @@ class FileWritesJvmTest {
 
             val failure = (readOnly / "a.toml").writeText("a").assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertIs<AccessDeniedException>(failure.exception)
             val temp = assertIs<FailedAt.Temp>(failure.at).path
             assertEquals(readOnly, temp.parent)
@@ -397,7 +399,7 @@ class FileWritesJvmTest {
             val failure = link.writeText("new", WriteMode.Atomic).assertError<FileError.WriteFailed>()
 
             assertEquals(link, failure.path)
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             val temp = assertIs<FailedAt.Temp>(failure.at).path
             assertEquals(readOnly, temp.parent)
             assertTrue(temp.name.startsWith(".theirs.toml.") && temp.name.endsWith(".tmp"))
@@ -421,7 +423,7 @@ class FileWritesJvmTest {
 
             val failure = (readOnly / "a.toml").writeText("a", WriteMode.InPlace).assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertIs<AccessDeniedException>(failure.exception)
         } finally {
             File(readOnly.toString()).setWritable(true)
@@ -442,7 +444,7 @@ class FileWritesJvmTest {
 
             val failure = file.writeText("new", WriteMode.InPlace).assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertEquals("old", file.readRaw())
         } finally {
             File(readOnly.toString()).setWritable(true)
@@ -451,23 +453,23 @@ class FileWritesJvmTest {
 
     @Test
     fun `a cause is the one the exception's type stands for`() {
-        assertEquals(IoCause.Denied, AccessDeniedException("a").ioCause())
-        assertEquals(IoCause.NotFound, NoSuchFileException("a", "b", null).ioCause())
-        assertEquals(IoCause.Loop, FileSystemLoopException("a").ioCause())
-        assertEquals(IoCause.ReadOnly, ReadOnlyFileSystemException().ioCause())
+        assertEquals(SystemCause.Denied, AccessDeniedException("a").ioCause())
+        assertEquals(SystemCause.NotFound, NoSuchFileException("a", "b", null).ioCause())
+        assertEquals(SystemCause.Loop, FileSystemLoopException("a").ioCause())
+        assertEquals(SystemCause.ReadOnly, ReadOnlyFileSystemException().ioCause())
     }
 
     @Test
     fun `a typed exception kotlinx-io wraps in its own still gives its cause`() {
-        assertEquals(IoCause.ReadOnly, IOException("Move failed", ReadOnlyFileSystemException()).ioCause())
+        assertEquals(SystemCause.ReadOnly, IOException("Move failed", ReadOnlyFileSystemException()).ioCause())
     }
 
     @Test
     fun `a cause is never read from a message`() {
-        assertEquals(IoCause.Other, IOException("Permission denied").ioCause())
-        assertEquals(IoCause.Other, FileSystemException("a", null, "No space left on device").ioCause())
-        assertEquals(IoCause.Other, FileNotFoundException("a (Permission denied)").ioCause())
-        assertEquals(IoCause.Other, DirectoryNotEmptyException("a").ioCause())
+        assertEquals(SystemCause.Other, IOException("Permission denied").ioCause())
+        assertEquals(SystemCause.Other, FileSystemException("a", null, "No space left on device").ioCause())
+        assertEquals(SystemCause.Other, FileNotFoundException("a (Permission denied)").ioCause())
+        assertEquals(SystemCause.Other, DirectoryNotEmptyException("a").ioCause())
     }
 
     @Test
@@ -475,7 +477,7 @@ class FileWritesJvmTest {
         val loop = FileSystemLoopException("/a/loop")
 
         assertEquals(PathProbe.Denied(loop), loop.asProbe())
-        assertEquals(IoCause.Loop, loop.ioCause())
+        assertEquals(SystemCause.Loop, loop.ioCause())
     }
 
     @Test
@@ -491,8 +493,8 @@ class FileWritesJvmTest {
                 .assertSuccess()
                 .single()
 
-            assertEquals(IoCause.Loop, failure.cause)
-            assertEquals("${notebook / "loop"}: Too many levels of symbolic links", failure.exception?.message)
+            assertEquals(SystemCause.Loop, failure.cause)
+            assertEquals("${notebook / "loop"}: ${systemMessage(Errno.ELOOP)}", failure.exception?.message)
             assertEquals(Ok(WalkEntry.Skipped(notebook / "loop", Path("loop"), WalkSkip.LinkLoop)), walked)
         } finally {
             Files.delete(loop)
@@ -544,7 +546,7 @@ class FileWritesJvmTest {
         Files.createSymbolicLink(Paths.get(file.toString()), Paths.get((missing / "zzz").toString()))
         val source = (dir / "source.txt").writeRaw("x")
         try {
-            val refused = Err(FileError.WriteFailed(file, IoCause.Denied, null, at = FailedAt.Folder(missing)))
+            val refused = Err(FileError.WriteFailed(file, SystemCause.Denied, null, at = FailedAt.Folder(missing)))
 
             assertEquals(refused, file.writeText("x"))
             assertEquals(refused, file.writeBytes(byteArrayOf(1), WriteMode.InPlace))
@@ -564,11 +566,12 @@ class FileWritesJvmTest {
         val source = (dir / "source.txt").writeRaw("x")
         try {
             assumeFalse(Files.isWritable(nio), "this user writes folders without write permission")
-            val refused = Err(FileError.WriteFailed(file, IoCause.Denied, null, at = FailedAt.Folder(out / "a")))
+            val refused = Err(FileError.WriteFailed(file, SystemCause.Denied, null, at = FailedAt.Folder(out / "a")))
 
             assertEquals(refused, file.writeText("x"))
             assertEquals(refused, source.copyTo(file, WriteMode.InPlace))
-            assertEquals(Err(FileError.WriteFailed(out / "a", IoCause.Denied, null)), (out / "a").createDirectories())
+            val denied = Err(FileError.WriteFailed(out / "a", SystemCause.Denied, null))
+            assertEquals(denied, (out / "a").createDirectories())
         } finally {
             Files.setPosixFilePermissions(nio, PosixFilePermissions.fromString("rwx------"))
         }
@@ -582,7 +585,7 @@ class FileWritesJvmTest {
         try {
             assumeFalse(Files.isReadable(nio), "this user reads files without read permission")
 
-            assertEquals(IoCause.Denied, file.writeText("new").assertError<FileError.WriteFailed>().cause)
+            assertEquals(SystemCause.Denied, file.writeText("new").assertError<FileError.WriteFailed>().cause)
         } finally {
             Files.setPosixFilePermissions(nio, PosixFilePermissions.fromString("rw-r--r--"))
         }
@@ -604,7 +607,7 @@ class FileWritesJvmTest {
 
             val failure = write(file).assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertIs<AccessDeniedException>(failure.exception)
             assertEquals("old", file.readRaw())
             assertEquals(readOnly, Files.getPosixFilePermissions(nio))

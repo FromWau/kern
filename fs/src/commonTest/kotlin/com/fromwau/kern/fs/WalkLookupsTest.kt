@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -785,12 +786,12 @@ class WalkLookupsTest {
     @Test
     fun `under AsLinks a link whose target cannot be read is a WalkFailure for the reason the read gave`() {
         val link = (dir / "a").linkTo(Path("missing"))
-        lookups.failLinkTarget = OsCallFailure(IoCause.Denied, link, "denied")
+        lookups.failLinkTarget = OsCallFailure(SystemCause.Denied, link, "denied")
 
         val failure = assertIs<Err<WalkFailure>>(walk(Symlinks.AsLinks).single()).error
 
         assertEquals(link, failure.path)
-        assertEquals(IoCause.Denied, assertIs<FileError.Inaccessible>(failure.error).cause)
+        assertEquals(SystemCause.Denied, assertIs<FileError.Inaccessible>(failure.error).cause)
     }
 
     @Test

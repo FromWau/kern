@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -550,7 +551,7 @@ private fun Path.fileEntry(
     viaLink: Boolean,
 ): WalkEntry.File = WalkEntry.File(this, relative, info.size, info.modifiedAt, viaLink)
 
-private fun FileError.isLoop(): Boolean = this is FileError.Inaccessible && cause == IoCause.Loop
+private fun FileError.isLoop(): Boolean = this is FileError.Inaccessible && cause == SystemCause.Loop
 
 /** What a walk does with one entry it listed. */
 private sealed interface WalkStep {

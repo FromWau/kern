@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -38,7 +39,7 @@ class OwnFileTypeTest {
         assertEquals(Ok(FileType.Symlink), dangling.fileType(followLinks = false))
         assertEquals(Ok(FileType.Symlink), loop.fileType(followLinks = false))
         assertEquals(Err(FileError.NotFound(dangling)), dangling.fileType())
-        assertEquals(IoCause.Loop, loop.fileType().assertError<FileError.Inaccessible>().cause)
+        assertEquals(SystemCause.Loop, loop.fileType().assertError<FileError.Inaccessible>().cause)
     }
 
     @Test

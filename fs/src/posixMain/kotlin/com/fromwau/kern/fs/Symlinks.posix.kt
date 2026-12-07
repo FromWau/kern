@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
@@ -38,7 +39,7 @@ internal fun readLinkIn(
     // The target comes without a terminating NUL, and one that fills the buffer may have been cut short.
     val length = readLinkAt(folder, name, buffer, PATH_MAX)
     if (length < 0) throw errnoFailure(about = about)
-    if (length >= PATH_MAX) throw OsCallFailure(IoCause.Other, about, "link target longer than $PATH_MAX bytes")
+    if (length >= PATH_MAX) throw OsCallFailure(SystemCause.Other, about, "link target longer than $PATH_MAX bytes")
     buffer.readBytes(length).decodeToString()
 }
 

@@ -13,12 +13,12 @@ class ReadmeSnippetsTest {
 
     sealed interface CrudError : ResultError {
         data class NotFound(val id: Long) : CrudError
-        data class Invalid(val reason: String) : CrudError
+        data class NotPositive(val id: Long) : CrudError
         data class DbError(val cause: Throwable) : CrudError
     }
 
     fun findUserById(id: Long): Result<User, CrudError> {
-        if (id <= 0) return Err(CrudError.Invalid("id must be positive"))
+        if (id <= 0) return Err(CrudError.NotPositive(id))
         val user = catching(SQLException::class, { CrudError.DbError(it) }) { dao.findById(id) }
             .getOrElse { return Err(it) }
         return user.toResult { CrudError.NotFound(id) }
@@ -110,8 +110,8 @@ class ReadmeSnippetsTest {
     }
 
     @Test
-    fun `finding a user by id is Invalid NotFound or DbError or the user`() {
-        assertEquals(Err(CrudError.Invalid("id must be positive")), findUserById(0))
+    fun `finding a user by id is NotPositive NotFound or DbError or the user`() {
+        assertEquals(Err(CrudError.NotPositive(0)), findUserById(0))
         assertEquals(Err(CrudError.NotFound(2)), findUserById(2))
         assertEquals(Err(CrudError.DbError(dbDown)), findUserById(DB_DOWN_ID))
         assertEquals(Ok(ada), findUserById(1))
@@ -148,13 +148,13 @@ class ReadmeSnippetsTest {
 
         val shown: Result<User, ApiError> = findUserById(id).mapError { crud ->
             when (crud) {
-                is CrudError.NotFound -> ApiError.Missing("no user ${crud.id}")
-                is CrudError.Invalid -> ApiError.Missing(crud.reason)
-                is CrudError.DbError -> ApiError.Unavailable
+                is CrudError.NotFound -> ApiError.NoSuchUser(crud.id)     // 404
+                is CrudError.NotPositive -> ApiError.BadId(crud.id)       // 400
+                is CrudError.DbError -> ApiError.Unavailable              // 503
             }
         }
 
-        assertEquals(Err(ApiError.Missing("no user 2")), shown)
+        assertEquals(Err(ApiError.NoSuchUser(2)), shown)
     }
 
     @Test
@@ -221,7 +221,8 @@ class ReadmeSnippetsTest {
     data class Bad(val what: String) : ResultError
 
     sealed interface ApiError : ResultError {
-        data class Missing(val what: String) : ApiError
+        data class NoSuchUser(val id: Long) : ApiError
+        data class BadId(val id: Long) : ApiError
         data object Unavailable : ApiError
     }
 

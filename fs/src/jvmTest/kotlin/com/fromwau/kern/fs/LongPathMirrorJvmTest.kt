@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.assertSuccess
 import java.io.IOException
 import kotlin.test.AfterTest
@@ -52,7 +53,7 @@ class LongPathMirrorJvmTest {
         val report = src.mirrorTo(dst.writer().assertSuccess()).assertSuccess()
 
         val failure = report.failures.single()
-        assertEquals(IoCause.Other, assertIs<FileError.Inaccessible>(failure.error).cause)
+        assertEquals(SystemCause.Other, assertIs<FileError.Inaccessible>(failure.error).cause)
         assertTrue(failure.path.toString().encodeToByteArray().size >= PATH_MAX_BYTES, failure.path.toString())
         assertTrue(SystemFileSystem.metadataOrNull(dst / checkNotNull(failure.relative.parent))?.isDirectory == true)
     }

@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.FileError
-import com.fromwau.kern.fs.IoCause
 import com.fromwau.kern.fs.Permissions
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.permissions
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -34,7 +34,7 @@ class FsTestPosixTest {
     fun `chmod through a symlink loop is WriteFailed with the cause Loop`() {
         loop.symlinkTo(loop).assertSuccess()
 
-        assertEquals(IoCause.Loop, loop.chmod(0b110_000_000).assertError<FileError.WriteFailed>().cause)
+        assertEquals(SystemCause.Loop, loop.chmod(0b110_000_000).assertError<FileError.WriteFailed>().cause)
     }
 
     @Test
@@ -43,8 +43,8 @@ class FsTestPosixTest {
         val file = dir / "a.txt"
         file.writeText("a").assertSuccess()
 
-        assertEquals(IoCause.Loop, (loop / "b.txt").hardLinkTo(file).assertError<FileError.Inaccessible>().cause)
-        assertEquals(IoCause.Loop, (loop / "pipe").mkfifo().assertError<FileError.Inaccessible>().cause)
+        assertEquals(SystemCause.Loop, (loop / "b.txt").hardLinkTo(file).assertError<FileError.Inaccessible>().cause)
+        assertEquals(SystemCause.Loop, (loop / "pipe").mkfifo().assertError<FileError.Inaccessible>().cause)
     }
 
     @Test
@@ -52,7 +52,7 @@ class FsTestPosixTest {
         if (getuid() == 0u) return
         val passwd = Path("/etc/passwd")
 
-        assertEquals(Err(FileError.WriteFailed(passwd, IoCause.Denied, null)), passwd.chmod(0b110_000_000))
+        assertEquals(Err(FileError.WriteFailed(passwd, SystemCause.Denied, null)), passwd.chmod(0b110_000_000))
     }
 
     @Test

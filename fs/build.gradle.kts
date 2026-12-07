@@ -49,8 +49,8 @@ kotlin {
         whenPresent("appleTest") { dependsOn(posixTest) }
 
         commonMain.dependencies {
-            // Which OS this is, the JVM's user and Node, answered once for every kern module.
-            implementation(project(":host"))
+            // api: FileError carries host's SystemCause, the one meaning of an errno for every kern module.
+            api(project(":host"))
             // Text written, read and its names counted as UTF-8, as every kern module does it.
             implementation(project(":text"))
             // api: AppDirs and Path appear in the public signatures, and FileError is a ResultError.

@@ -25,38 +25,15 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileAttribute
 
 /**
- * [openFileSource] through java.nio, for a runtime fs cannot open a file on itself: its info is read from the path, so
- * a file replaced since the open fails it. java.nio rather than the FileInputStream kotlinx-io opens, whose refusal is
- * a FileNotFoundException of any cause.
- */
-internal fun openPathSource(
-    path: Path,
-    followLinks: Boolean,
-    streams: Boolean,
-): FileSource {
-    refuseNotRegular(path, followLinks, streams)
-    // Java cannot look up an open stream, so its info comes from the path, whose key is read on both sides.
-    val keyBeforeOpen = try {
-        keyAt(path)
-    } catch (_: Exception) {
-        null
-    }
-    val options = linkOptions(followLinks)
-    return PathSource(path, keyBeforeOpen, Files.newInputStream(Paths.get(path.toString()), *options).asSource())
-}
-
-/**
- * Throws [NotRegularFileFailure] for anything at [path] but a regular file, a link the open refuses itself, or with
- * [streams] a FIFO or a character device. Java has no open that refuses a FIFO without waiting for the other end, so
- * the type is looked up first.
+ * Throws [NotRegularFileFailure] for anything at [path] but a regular file or a link the open refuses itself. Java has
+ * no open that refuses a FIFO without waiting for the other end, so the type is looked up first.
  */
 private fun refuseNotRegular(
     path: Path,
     followLinks: Boolean,
-    streams: Boolean = false,
 ) {
     val type = typeOrNull(path, followLinks) ?: return
-    if (type == FileType.Symlink || type.isReadable(streams)) return
+    if (type == FileType.Symlink || type.isReadable(streams = false)) return
     throw NotRegularFileFailure(type)
 }
 
@@ -73,23 +50,6 @@ private fun typeOrNull(
 /** The option that keeps an open from following a link at the last name, when it may not. */
 private fun linkOptions(followLinks: Boolean): Array<LinkOption> =
     if (followLinks) emptyArray() else arrayOf(LinkOption.NOFOLLOW_LINKS)
-
-private class PathSource(
-    private val path: Path,
-    private val keyBeforeOpen: Any?,
-    source: RawSource,
-) : FileSource,
-    RawSource by source {
-    override fun info(): FileInfo {
-        val info = fileInfoAt(path)
-        when (keyAt(path)) {
-            keyBeforeOpen -> {}
-            NoFile -> throw NoSuchFileException(path.toString())
-            else -> throw IOException("$path no longer names the file that was opened")
-        }
-        return info
-    }
-}
 
 internal actual fun openFileSink(
     path: Path,

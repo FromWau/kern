@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -120,7 +121,7 @@ class WalkTest {
 
             assertEquals(locked, failure.path)
             assertEquals(Path("a", "locked"), failure.relative)
-            assertEquals(IoCause.Denied, assertIs<FileError.Inaccessible>(failure.error).cause)
+            assertEquals(SystemCause.Denied, assertIs<FileError.Inaccessible>(failure.error).cause)
             assertEquals(failure.path, dir / failure.relative)
         }
     }

@@ -1,7 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.HostOs
-import com.fromwau.kern.host.currentLinuxFfmProblem
+import com.fromwau.kern.host.nativeUnavailableHere
 import com.fromwau.kern.host.hostOs
 import java.io.File
 import java.nio.file.FileSystems
@@ -65,7 +65,7 @@ internal val testWatchService = AtomicBoolean(false)
 internal expect fun ffmInotifyCalls(): InotifyCalls?
 
 private val inotify: SharedInotify? by lazy {
-    if (currentLinuxFfmProblem != null) return@lazy null
+    if (nativeUnavailableHere != null) return@lazy null
     ffmInotifyCalls()?.let(::SharedInotify)
 }
 

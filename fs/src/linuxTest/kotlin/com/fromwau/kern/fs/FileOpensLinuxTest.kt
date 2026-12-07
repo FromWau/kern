@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -74,7 +75,7 @@ class FileOpensLinuxTest {
         }
 
         assertEquals(1, calls)
-        assertEquals(IoCause.Other, assertNotNull(failure).ioCause())
+        assertEquals(SystemCause.WriteZero, assertNotNull(failure).ioCause())
         assertEquals("$file: wrote none of the 3 bytes left", failure.message)
     }
 

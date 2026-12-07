@@ -15,12 +15,12 @@ class HostJvmTest {
 
     @Test
     fun `only x86_64 and aarch64 Linux call libc as kern does`() = assertEquals(
-        listOf(null, null, LinuxFfmProblem.NotLinux, LinuxFfmProblem.UnsupportedCpu),
+        listOf(null, null, NativeUnavailable.NotLinux, NativeUnavailable.UnsupportedCpu),
         listOf(
-            linuxFfmProblem(HostOs.Linux, "amd64"),
-            linuxFfmProblem(HostOs.Linux, "aarch64"),
-            linuxFfmProblem(HostOs.MacOs, "aarch64"),
-            linuxFfmProblem(HostOs.Linux, "riscv64"),
+            nativeUnavailable(HostOs.Linux, "amd64"),
+            nativeUnavailable(HostOs.Linux, "aarch64"),
+            nativeUnavailable(HostOs.MacOs, "aarch64"),
+            nativeUnavailable(HostOs.Linux, "riscv64"),
         ),
     )
 

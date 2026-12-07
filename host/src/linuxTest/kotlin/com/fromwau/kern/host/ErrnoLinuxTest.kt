@@ -1,0 +1,45 @@
+package com.fromwau.kern.host
+
+import kotlinx.cinterop.ExperimentalForeignApi
+import platform.posix.E2BIG
+import platform.posix.EACCES
+import platform.posix.EAGAIN
+import platform.posix.EBADF
+import platform.posix.ECHILD
+import platform.posix.EDQUOT
+import platform.posix.EEXIST
+import platform.posix.EFBIG
+import platform.posix.EINTR
+import platform.posix.EINVAL
+import platform.posix.EIO
+import platform.posix.ELOOP
+import platform.posix.EMFILE
+import platform.posix.ENFILE
+import platform.posix.ENOBUFS
+import platform.posix.ENOENT
+import platform.posix.ENOMEM
+import platform.posix.ENOSPC
+import platform.posix.ENOTDIR
+import platform.posix.ENXIO
+import platform.posix.EPERM
+import platform.posix.EROFS
+import platform.posix.ETXTBSY
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalForeignApi::class)
+class ErrnoLinuxTest {
+    @Test
+    fun `the Linux numbers kern holds are the system's own`() {
+        val system = mapOf(
+            Errno.EPERM to EPERM, Errno.ENOENT to ENOENT, Errno.EINTR to EINTR, Errno.EIO to EIO,
+            Errno.E2BIG to E2BIG, Errno.EBADF to EBADF, Errno.ECHILD to ECHILD, Errno.EAGAIN to EAGAIN,
+            Errno.ENOMEM to ENOMEM, Errno.EACCES to EACCES, Errno.EEXIST to EEXIST, Errno.EINVAL to EINVAL,
+            Errno.ENFILE to ENFILE, Errno.EMFILE to EMFILE, Errno.ETXTBSY to ETXTBSY, Errno.EFBIG to EFBIG,
+            Errno.ENOSPC to ENOSPC, Errno.EROFS to EROFS, Errno.ELOOP to ELOOP, Errno.ENOBUFS to ENOBUFS,
+            Errno.EDQUOT to EDQUOT, Errno.ENXIO to ENXIO, Errno.ENOTDIR to ENOTDIR,
+        )
+        assertEquals(Errno.entries.toSet(), system.keys)
+        system.forEach { (name, value) -> assertEquals(value, name.linux, "$name") }
+    }
+}

@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -70,7 +71,7 @@ internal actual fun readLinkText(path: Path): String {
             returned.value.toInt()
         }
         val target = linkTargetOf(data, filled)
-            ?: throw OsCallFailure(IoCause.Other, path, "reparse data names no link target")
+            ?: throw OsCallFailure(SystemCause.Other, path, "reparse data names no link target")
         return inKotlinxSpelling(target)
     } finally {
         CloseHandle(handle)

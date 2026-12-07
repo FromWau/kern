@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -1042,7 +1043,7 @@ class MirrorTest {
         (root / "b.txt").writeRaw("b")
         dst.makeFolders()
         (dst / "a.txt").writeRaw("old")
-        val refused = FileError.WriteFailed(dst / "a.txt", IoCause.Denied, null)
+        val refused = FileError.WriteFailed(dst / "a.txt", SystemCause.Denied, null)
 
         val report = root.mirrorTo(
             out(),

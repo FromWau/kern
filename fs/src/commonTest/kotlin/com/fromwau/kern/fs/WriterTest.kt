@@ -5,6 +5,7 @@ import com.fromwau.kern.fs.test.LeftoverKind
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.leaveLeftover
 import com.fromwau.kern.fs.test.setModifiedAt
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -146,7 +147,7 @@ class WriterTest {
         (dir / "gone").createSymlink(Path("nowhere")).assertSuccess()
         val link = (dir / "link").also { it.createSymlink(Path("gone/data")).assertSuccess() }
 
-        assertEquals(Err(FileError.WriteFailed(dir / "gone", IoCause.Other, null)), link.writer())
+        assertEquals(Err(FileError.WriteFailed(dir / "gone", SystemCause.AlreadyExists, null)), link.writer())
         assertFalse(SystemFileSystem.exists(dir / "nowhere"))
     }
 
@@ -155,7 +156,7 @@ class WriterTest {
         val link = (dir / "loop-a").also { it.createSymlink(Path("loop-b")).assertSuccess() }
         (dir / "loop-b").createSymlink(Path("loop-a")).assertSuccess()
 
-        assertEquals(Err(FileError.Inaccessible(link, IoCause.Loop, null)), link.writer())
+        assertEquals(Err(FileError.Inaccessible(link, SystemCause.Loop, null)), link.writer())
     }
 
     @Test
@@ -438,7 +439,7 @@ class WriterTest {
 
         val failed = writer.writeText("a/f", "x").assertError<FileError.Inaccessible>()
         assertEquals(root / "a" / "f", failed.path)
-        assertEquals(IoCause.Loop, failed.cause)
+        assertEquals(SystemCause.Loop, failed.cause)
     }
 
     @Test
@@ -832,7 +833,7 @@ class WriterTest {
         val failed = written.assertSuccess() ?: return
         val failure = assertIs<FileError.WriteFailed>(failed.errorOrNull())
         assertEquals(root / "pkg" / "1.0" / "lib" / "up", failure.path)
-        assertEquals(IoCause.Denied, failure.cause)
+        assertEquals(SystemCause.Denied, failure.cause)
         assertEquals(checkNotNull(lib), assertIs<FailedAt.Temp>(failure.at).path.parent)
     }
 

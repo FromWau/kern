@@ -13,9 +13,9 @@ Part of [`fs`](../README.md).
   without a `when`.
 - Every case takes `path` as its first parameter. The one exception is `InvalidRelativePath`: its `path` is its
   `folder`.
-- `cause` is an `IoCause`: `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loop` or `Other`. It is typed only where the
-  platform says so without its message being read. Otherwise it is `Other`, and the platform's exception is in
-  `exception`.
+- `cause` is a `SystemCause`, such as `Denied`, `NotFound`, `ReadOnly`, `NoSpace` or `Loop`;
+  [SystemCause](#systemcause) lists the ones a file call answers. It is typed only where the platform says so without
+  its message being read. Otherwise it is `Other`, and the platform's exception is in `exception`.
 - `at`, on `WriteFailed` and `RestoreFailed`, is a `FailedAt`. It names the spot the system refused when that spot is
   not `path`, and is null otherwise. Its kind says what the spot is: `Temp`, `Backup`, `LinkTarget`, `Folder` or
   `Claim`.
@@ -26,8 +26,8 @@ Part of [`fs`](../README.md).
   the name or link target a call was given is not one it makes, and nothing was changed. Check
   `is FileError.NameRefused` to skip such a name and fail on the rest.
 - A lookup and a whole-file read or write fail with a narrower group, so a `when` names only what can happen:
-  - `LookupError`, from `info()`, `realPath()` and `canonicalPath()`, is `NotFound`, `Inaccessible`, `NameTooLong` or
-    `InvalidName`.
+  - `LookupError`, from `info()`, `realPath()` and `canonicalPath()`, is `NotFound`, `Inaccessible`, `NameTooLong`,
+    `InvalidName` or `Unsupported`.
   - `ReadFileError`, from `readText`, `readBytes`, `readPrefix` and `openRead`, is a `LookupError`, `NotRegularFile`,
     `TooLarge` or `Refused`.
   - `WriteFileError`, from `writeText`, `writeBytes` and `writeStreamed`, is a `LookupError`, `NotRegularFile`,
@@ -77,13 +77,17 @@ fun whereRefused(failure: FileError.WriteFailed): String = when (val at = failur
 ### Explain a cause
 
 ```kotlin
-fun advice(cause: IoCause): String = when (cause) {
-    IoCause.Denied -> "you may not do that here"
-    IoCause.NotFound -> "a file or folder on the way is missing"
-    IoCause.ReadOnly -> "the disk is mounted read-only"
-    IoCause.NoSpace -> "the disk, or your quota on it, is full"
-    IoCause.Loop -> "a symlink on the way loops, or too many follow in a row"
-    IoCause.Other -> "see the exception for why"
+fun advice(cause: SystemCause): String = when (cause) {
+    SystemCause.Denied -> "you may not do that here"
+    SystemCause.NotFound -> "a file or folder on the way is missing"
+    SystemCause.ReadOnly -> "the disk is mounted read-only"
+    SystemCause.NoSpace -> "the disk, or your quota on it, is full"
+    SystemCause.Loop -> "a symlink on the way loops, or too many follow in a row"
+    SystemCause.TooManyOpenFiles -> "too many files are open"
+    SystemCause.FileTooLarge -> "the file would grow past what the system allows"
+    SystemCause.InputOutput -> "the disk failed to read or write"
+    // The rest of kern's causes are for processes and sockets; see the exception for why.
+    else -> "see the exception for why"
 }
 ```
 
@@ -112,20 +116,21 @@ The table gives the short meaning of each case. Details, below the table, has th
 |---|---|
 | `NotFound(path)` | nothing at the path |
 | `AlreadyExists(path, type: FileType)` | something is in the way of a new link or folder |
-| `Inaccessible(path, cause: IoCause, exception: Throwable?)` | the path could not be read or looked up |
+| `Inaccessible(path, cause: SystemCause, exception: Throwable?)` | the path could not be read or looked up |
+| `Unsupported(path, why: NativeUnavailable)` | on the JVM only: kern cannot call the C library here, so no file call works; `why` is `NotLinux`, `UnsupportedCpu`, `NativeAccessDenied` or `OldLibc` (glibc before 2.28) |
 | `NotRegularFile(path, type: FileType)` | something other than a file where a file was expected |
 | `NotADirectory(path, type: FileType)` | something other than a folder where a folder was expected |
 | `NotASymlink(path, type: FileType)` | `readSymlink()` found no symlink at the path but a `type` |
 | `AtomicRefused(path, why: AtomicRefusal)` | a `WriteMode.Atomic` write would have renamed the file, and wrote nothing |
 | `Refused(path, info: FileInfo, why: RefusedBecause, asked)` | a check refused what is at `path`, and nothing was done |
 | `TooLarge(path, limitBytes: Long, atLeastBytes: Long)` | at least `atLeastBytes` bytes, over the limit |
-| `WriteFailed(path, cause: IoCause, exception: Throwable?, at: FailedAt?)` | writing, deleting or moving the file, or creating a folder, failed |
+| `WriteFailed(path, cause: SystemCause, exception: Throwable?, at: FailedAt?)` | writing, deleting or moving the file, or creating a folder, failed |
 | `Escapes(path, boundary: Path, resolved: Path)` | a [Writer](writer.md) call may not reach the path |
 | `NameTooLong(path, name: LongName, bytes: Int)` | a name of `bytes` in UTF-8, longer than `LONGEST_NAME_BYTES`, the 255 a name may take |
 | `InvalidName(path, reason: NameProblem)` | the path holds what no name may |
 | `LockBusy(path, holderPid: Long?, waited: Duration)` | another holder kept the lock past the wait |
 | `RunTempClaimed(path, holderPid: Long?)` | `withRunTemp` found the run temp folder at the path already claimed |
-| `LockFailed(path, cause: IoCause, exception: Throwable?)` | the lock could not be attempted |
+| `LockFailed(path, cause: SystemCause, exception: Throwable?)` | the lock could not be attempted |
 | `LockLost(path)` | `check()` of a lock still held found it no longer on the file at the path |
 | `Closed(path)` | an `AppendFile` or `ReadFile` was used after `close()`, or a `FileOut` after its `writeStreamed` block |
 | `FolderReplaced(path)` | the root of a [`Writer`](writer.md) is gone or replaced, so the writer did nothing, or stopped a write under way |
@@ -136,7 +141,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `MirrorOverlap(path, dst: Path)` | `mirrorTo` was asked to mirror a folder into itself or into a folder above it |
 | `Unwatchable(path, fileSystem: PseudoFileSystem)` | a watch in `kern:fs-coroutines` was asked of a procfs or sysfs file, which no watch can follow |
 | `WatchRefused(path, why: String)` | the system would not watch the file, so a watch in `kern:fs-coroutines` looks it up on a timer instead |
-| `RestoreFailed(path, cause: IoCause, exception: Throwable?, backup: Path?, at: FailedAt?)` | a write failed and undoing it failed too, so the file is damaged |
+| `RestoreFailed(path, cause: SystemCause, exception: Throwable?, backup: Path?, at: FailedAt?)` | a write failed and undoing it failed too, so the file is damaged |
 
 #### Details
 
@@ -237,9 +242,11 @@ The table gives the short meaning of each case. Details, below the table, has th
 - The `backup` of `RestoreFailed` names the copy to put back. It is null only when there is none: the file was new, or
   the copy is gone.
 
-### IoCause
+### SystemCause
 
-An `IoCause` turns each platform's failure into one of six cases. This is how each platform maps to them.
+`SystemCause` is kern's one meaning of a system refusal, shared with exec and socket and defined in kern's `host`
+module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loop`, `TooManyOpenFiles`,
+`FileTooLarge`, `InputOutput` or `Other`. This is how each platform maps to them.
 
 - On the JVM and Android, the exception's type decides: `AccessDeniedException` is `Denied`, `NoSuchFileException`
   `NotFound`, `FileSystemLoopException` `Loop` and `ReadOnlyFileSystemException` `ReadOnly`.

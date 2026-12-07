@@ -2,13 +2,13 @@ package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.fs.FileError
-import com.fromwau.kern.fs.IoCause
 import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.of
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.fs.setLastModified
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -95,7 +95,7 @@ internal fun Path.parentsMade(): FileError? {
  *   or [FileError.NotFound] for this path or [target] when an fs call would refuse it; [FileError.NotFound] naming
  *   this path's folder when a file or anything else that is no folder stands where a folder on the way belongs;
  *   [FileError.WriteFailed] when the link could not be made otherwise, with the cause an fs call gives, such as
- *   [com.fromwau.kern.fs.IoCause.NotFound] when [target] is missing.
+ *   [com.fromwau.kern.fs.SystemCause.NotFound] when [target] is missing.
  */
 public expect fun Path.hardLinkTo(target: Path): EmptyResult<FileError>
 
@@ -140,7 +140,7 @@ public fun Path.setModifiedAt(at: Instant): EmptyResult<FileError> {
         setLastModified(this, at)
         Ok(Unit)
     } catch (e: Exception) {
-        val cause = IoCause.of(e)
-        Err(if (cause == IoCause.NotFound) FileError.NotFound(this) else FileError.WriteFailed(this, cause, e))
+        val cause = SystemCause.of(e)
+        Err(if (cause == SystemCause.NotFound) FileError.NotFound(this) else FileError.WriteFailed(this, cause, e))
     }
 }

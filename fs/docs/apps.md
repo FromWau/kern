@@ -98,7 +98,7 @@ fun writeConfig(
 fun exitCode(failure: FileError): Int = when (failure) {
     is FileError.LockBusy -> 3
     is FileError.Refused, is FileError.RunTempClaimed -> 4
-    is FileError.WriteFailed -> if (failure.cause == IoCause.NoSpace) 5 else 1
+    is FileError.WriteFailed -> if (failure.cause == SystemCause.NoSpace) 5 else 1
     is FileError.PendingBackup -> 6
     else -> 1
 }
@@ -345,7 +345,7 @@ Each program answers one of these exit codes.
 | 2 | folders not resolved, or a variable to fix | folders not resolved | folders not resolved, or not two arguments |
 | 3 | `LockBusy`: another run holds the lock | `LockBusy` | `LockBusy`: another build of `out` runs |
 | 4 | `Refused` or `RunTempClaimed`: a file or folder others may change, or the run temp taken | `LockLost`: lock file removed | |
-| 5 | `WriteFailed` with `IoCause.NoSpace` | | |
+| 5 | `WriteFailed` with `SystemCause.NoSpace` | | |
 | 6 | `PendingBackup`: the config was put back from a killed write; run again | | |
 
 - Each program writes the error behind a code through `err` before answering it.

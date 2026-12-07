@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import com.fromwau.kern.host.SystemCause
 import kotlinx.io.files.Path
 
 // Android asks the system calls itself rather than sharing the JVM's implementation: `Os.chmod` is there from
@@ -47,14 +48,4 @@ internal inline fun <T> osCall(
 }
 
 internal fun ErrnoException.typed(path: Path): OsCallFailure =
-    OsCallFailure(causeOfErrno(errno, ::androidErrnoValue), path, message ?: "errno $errno")
-
-private fun androidErrnoValue(name: Errno): Int = when (name) {
-    Errno.EACCES -> OsConstants.EACCES
-    Errno.EPERM -> OsConstants.EPERM
-    Errno.ENOENT -> OsConstants.ENOENT
-    Errno.EROFS -> OsConstants.EROFS
-    Errno.ENOSPC -> OsConstants.ENOSPC
-    Errno.EDQUOT -> OsConstants.EDQUOT
-    Errno.ELOOP -> OsConstants.ELOOP
-}
+    OsCallFailure(SystemCause.ofErrno(errno), path, message ?: "errno $errno")

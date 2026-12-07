@@ -4,11 +4,11 @@ import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.AppendState
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileType
-import com.fromwau.kern.fs.IoCause
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.fs.writer
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.CloseError
 import com.fromwau.kern.logger.FlushError
 import com.fromwau.kern.logger.Flushed
@@ -340,7 +340,7 @@ class FileSinkTest {
         val file = tempPath("closed-unwritable.log")
         val time = TestTimeSource()
         var opens = 0
-        val refusal = FileError.WriteFailed(file, IoCause.Denied, IOException("refused"))
+        val refusal = FileError.WriteFailed(file, SystemCause.Denied, IOException("refused"))
         val sink = testFileSink(file, timeSource = time) { path ->
             if (opens++ == 0) path.openAppend() else Err(refusal)
         }
@@ -365,7 +365,7 @@ class FileSinkTest {
         val file = tempPath("logger-closed-unwritable.log")
         val time = TestTimeSource()
         var opens = 0
-        val refusal = FileError.WriteFailed(file, IoCause.Denied, IOException("refused"))
+        val refusal = FileError.WriteFailed(file, SystemCause.Denied, IOException("refused"))
         val sink = testFileSink(file, timeSource = time) { path ->
             if (opens++ == 0) path.openAppend() else Err(refusal)
         }
@@ -596,6 +596,6 @@ private class FailingOnce(private val opened: AppendFile) : AppendFile by opened
     override fun append(bytes: ByteArray): EmptyResult<FileError> {
         if (failed) return opened.append(bytes)
         failed = true
-        return Err(FileError.WriteFailed(path, IoCause.NoSpace, IOException("No space left on device")))
+        return Err(FileError.WriteFailed(path, SystemCause.NoSpace, IOException("No space left on device")))
     }
 }

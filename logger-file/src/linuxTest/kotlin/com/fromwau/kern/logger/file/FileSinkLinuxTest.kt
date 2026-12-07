@@ -4,7 +4,7 @@ package com.fromwau.kern.logger.file
 
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileType
-import com.fromwau.kern.fs.IoCause
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
@@ -41,7 +41,7 @@ class FileSinkLinuxTest {
         val dropped = written.assertError<SinkError.Dropped>()
         val refused = assertIs<FileError.WriteFailed>(dropped.error)
         assertEquals(file, refused.path)
-        assertEquals(IoCause.Other, refused.cause)
+        assertEquals(SystemCause.FileTooLarge, refused.cause)
         assertEquals("$file: File too large", refused.exception?.message)
     }
 

@@ -132,7 +132,7 @@ shows [the recipe](../logger/README.md#console-sinks).
 | `InvalidRelativePath`, `Escapes` | a `NameRefused`: a `name` a sink's `Writer` refuses, or a link out of it |
 | `FolderReplaced`                 | the folder of a sink's `Writer` was moved, deleted or replaced           |
 
-`cause` is an `IoCause` such as `Denied` or `NoSpace`. It is typed only where the platform says so without its
+`cause` is a `SystemCause` such as `Denied` or `NoSpace`. It is typed only where the platform says so without its
 message being read. Otherwise it is `Other`, with the platform's own exception in `exception`.
 
 - A native build types a full disk as `NoSpace` and a refused open as `Denied`.

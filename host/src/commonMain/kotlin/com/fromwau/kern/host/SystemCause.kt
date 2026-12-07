@@ -1,0 +1,77 @@
+package com.fromwau.kern.host
+
+/**
+ * Why the system refused a call kern made, read from the error number the call set, as Rust's `io::ErrorKind` names
+ * it. Every kern error that reports such a refusal carries one, beside the raw number, so a caller matches the cause
+ * with an exhaustive `when` and keeps the number for a log. Each error documents which causes it can carry.
+ */
+public enum class SystemCause {
+    /** This user may not do it: `EACCES`, `EPERM`. */
+    Denied,
+
+    /** Nothing is at the path, or a folder on the way is missing or a file: `ENOENT`, `ENOTDIR`. */
+    NotFound,
+
+    /** Something is already there: `EEXIST`. */
+    AlreadyExists,
+
+    /** The file system is mounted read-only: `EROFS`. */
+    ReadOnly,
+
+    /** The disk or this user's quota is full: `ENOSPC`, `EDQUOT`. */
+    NoSpace,
+
+    /** Too many symlinks on the way, or a symlink was met where none may be: `ELOOP`. */
+    Loop,
+
+    /** This process or the system has as many open files as it may: `EMFILE`, `ENFILE`. */
+    TooManyOpenFiles,
+
+    /** The system is short of memory or buffers: `ENOMEM`, `ENOBUFS`. */
+    NoResources,
+
+    /** The arguments and environment of a new program are too long: `E2BIG`. */
+    ArgumentListTooLong,
+
+    /** The program file is open for writing: `ETXTBSY`. */
+    ExecutableFileBusy,
+
+    /** An argument the call does not accept, usually a bug in the caller: `EINVAL`. */
+    InvalidInput,
+
+    /** A signal cut the call short: `EINTR`. */
+    Interrupted,
+
+    /** The call would have to wait, and was asked not to: `EAGAIN`. */
+    WouldBlock,
+
+    /** The descriptor is not open, or not open for this: `EBADF`. */
+    BadDescriptor,
+
+    /** The file would grow past the size the system or the process allows: `EFBIG`. */
+    FileTooLarge,
+
+    /** The device failed to read or write: `EIO`. */
+    InputOutput,
+
+    /** There is no such child to wait for: `ECHILD`. */
+    NoChild,
+
+    /** A write took none of the bytes, with no error number to say why. */
+    WriteZero,
+
+    /** A refusal kern names no cause for; the raw number beside it says which. */
+    Other,
+
+    ;
+
+    public companion object {
+        /** The cause the error number [errno], as this platform numbers it, stands for. */
+        public fun ofErrno(errno: Int): SystemCause =
+            Errno.entries.firstOrNull { it.valueHere() == errno }?.cause ?: Other
+
+        /** The cause the error name [name] stands for, such as Node's `ENOSPC` in an error's `code`. */
+        public fun ofErrnoName(name: String): SystemCause =
+            Errno.entries.firstOrNull { it.name == name }?.cause ?: Other
+    }
+}

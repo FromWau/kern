@@ -90,13 +90,15 @@ payload:
 ```kotlin
 sealed interface CrudError : ResultError {
     data class NotFound(val id: Long) : CrudError
-    data class Invalid(val reason: String) : CrudError
+    data class NotPositive(val id: Long) : CrudError
     data class DbError(val cause: Throwable) : CrudError
 }
 ```
 
 A `when` over it is exhaustive, so a failure you add later is a compile error wherever a caller has to react.
-Avoid a single case that carries a message string: a caller can only print it, not act on it.
+Give each reason a caller can tell apart its own case, and give it only data the caller can use, such as the id it
+passed. Avoid a case that carries a message string: a caller can only print it, not act on it. Decide the words
+where you show the error.
 
 ## Producing one
 
@@ -104,7 +106,7 @@ Avoid a single case that carries a message string: a caller can only print it, n
 
 ```kotlin
 fun findUserById(id: Long): Result<User, CrudError> {
-    if (id <= 0) return Err(CrudError.Invalid("id must be positive"))
+    if (id <= 0) return Err(CrudError.NotPositive(id))
     val user = catching(SQLException::class, { CrudError.DbError(it) }) { dao.findById(id) }
         .getOrElse { return Err(it) }
     return user.toResult { CrudError.NotFound(id) }
@@ -163,9 +165,9 @@ another hierarchy with `mapError`:
 ```kotlin
 val shown: Result<User, ApiError> = findUserById(id).mapError { crud ->
     when (crud) {
-        is CrudError.NotFound -> ApiError.Missing("no user ${crud.id}")
-        is CrudError.Invalid -> ApiError.Missing(crud.reason)
-        is CrudError.DbError -> ApiError.Unavailable
+        is CrudError.NotFound -> ApiError.NoSuchUser(crud.id)     // 404
+        is CrudError.NotPositive -> ApiError.BadId(crud.id)       // 400
+        is CrudError.DbError -> ApiError.Unavailable              // 503
     }
 }
 ```

@@ -1,7 +1,9 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import kotlinx.io.files.Path
 import java.nio.file.AccessDeniedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystemLoopException
 import java.nio.file.Files
@@ -21,12 +23,13 @@ internal actual fun whyNotDeleted(path: Path, failure: Exception): Exception? = 
 }
 
 // kotlinx-io wraps an exception that is no IOException, such as ReadOnlyFileSystemException, in one of its own.
-internal actual fun Throwable.platformCause(): IoCause = typedCause() ?: cause?.typedCause() ?: IoCause.Other
+internal actual fun Throwable.platformCause(): SystemCause = typedCause() ?: cause?.typedCause() ?: SystemCause.Other
 
-private fun Throwable.typedCause(): IoCause? = when (this) {
-    is AccessDeniedException -> IoCause.Denied
-    is NoSuchFileException -> IoCause.NotFound
-    is FileSystemLoopException -> IoCause.Loop
-    is ReadOnlyFileSystemException -> IoCause.ReadOnly
+private fun Throwable.typedCause(): SystemCause? = when (this) {
+    is AccessDeniedException -> SystemCause.Denied
+    is NoSuchFileException -> SystemCause.NotFound
+    is FileAlreadyExistsException -> SystemCause.AlreadyExists
+    is FileSystemLoopException -> SystemCause.Loop
+    is ReadOnlyFileSystemException -> SystemCause.ReadOnly
     else -> null
 }

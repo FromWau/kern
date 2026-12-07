@@ -1,86 +1,53 @@
 package com.fromwau.kern.fs
 
+import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.result.getOrNull
-import java.nio.file.FileSystemException
-import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
-import java.nio.file.NotDirectoryException
-import java.nio.file.Paths
-import java.nio.file.SecureDirectoryStream
-import java.nio.file.attribute.BasicFileAttributeView
-import java.nio.file.attribute.BasicFileAttributes
-import kotlin.time.Instant
+import java.io.IOException
 import kotlinx.io.files.Path
-import java.nio.file.Path as JavaPath
 
 /**
- * Opens [real] in its parent with no link followed at its name, where the runtime hands out a [SecureDirectoryStream];
- * without one, the walk looks the entries up by path.
+ * Opens [real] as a folder with no link followed at its name, as the JVM does: a file, FIFO or link put there by now
+ * fails the open instead of being opened.
  */
 internal actual fun openWalkFolder(real: Path): WalkHold {
-    val parent = real.parent ?: return WalkHold.ByPath
-    val above = try {
-        Files.newDirectoryStream(Paths.get(parent.toString()))
-    } catch (_: Exception) {
-        return WalkHold.ByPath
+    // OsConstants has no O_DIRECTORY at any API level, so its Linux value comes from OpenFlag.
+    val flags = OsConstants.O_RDONLY or OpenFlag.DIRECTORY.bit or OsConstants.O_NOFOLLOW or OpenFlag.CLOEXEC.bit
+    val fd = try {
+        Os.open(real.toString(), flags, 0)
+    } catch (e: ErrnoException) {
+        return if (e.errno in MOVED_ERRNOS) WalkHold.Moved else WalkHold.ByPath
     }
-    return above.use { stream ->
-        if (stream !is SecureDirectoryStream<JavaPath>) return WalkHold.ByPath
-        try {
-            val opened = stream.newDirectoryStream(Paths.get(real.name), LinkOption.NOFOLLOW_LINKS)
-            WalkHold.Held(StreamWalkFolder(opened))
-        } catch (e: FileSystemException) {
-            // A link at the name answers ELOOP, which the JDK reports with this reason rather than a type of its own.
-            val linkThere = e.reason?.contains("symbolic link") == true
-            if (e is NoSuchFileException || e is NotDirectoryException || linkThere) WalkHold.Moved else WalkHold.ByPath
-        } catch (_: Exception) {
-            WalkHold.ByPath
-        }
+    // The only public way to the descriptor's number below API 30; the copy keeps close-on-exec only from API 29.
+    val numbered = try {
+        ParcelFileDescriptor.dup(fd)
+    } catch (_: IOException) {
+        null
+    } finally {
+        closeQuietly(fd)
     }
+    return if (numbered == null) WalkHold.ByPath else WalkHold.Held(FdWalkFolder(numbered))
 }
 
+private val MOVED_ERRNOS = setOf(OsConstants.ENOENT, OsConstants.ELOOP, OsConstants.ENOTDIR)
+
 /**
- * A [WalkFolder] on a [SecureDirectoryStream], which reads an entry's basic attributes relative to the open folder.
- * Those cannot tell a FIFO, device or socket apart, so such an entry's kind is looked up by its path, and is
- * [FileType.Other] where that path no longer leads to one.
+ * A [WalkFolder] open as [held], whose entries are looked up through its `/proc/self/fd` link, which the kernel
+ * resolves to the open folder itself: Android's [Os] has no fstatat.
  */
-private class StreamWalkFolder(
-    private val stream: SecureDirectoryStream<JavaPath>,
+private class FdWalkFolder(
+    private val held: ParcelFileDescriptor,
 ) : WalkFolder {
     override fun ownInfo(entry: Path): Result<FileInfo, FileError.LookupError> = entry.ownInfoInHeld { name ->
-        stream
-            .getFileAttributeView(Paths.get(name), BasicView, LinkOption.NOFOLLOW_LINKS)
-            .readAttributes()
-            .infoOf(entry)
+        osCall(entry) { Os.lstat("/proc/self/fd/${held.fd}/$name") }.toFileInfo()
     }
 
     override fun close() {
-        stream.close()
+        try {
+            held.close()
+        } catch (_: IOException) {
+        }
     }
 }
-
-/** These attributes of [entry] as its [FileInfo], a kind they cannot tell apart looked up by its path. */
-private fun BasicFileAttributes.infoOf(entry: Path): FileInfo {
-    val type = when {
-        isSymbolicLink -> FileType.Symlink
-        isDirectory -> FileType.Directory
-        isRegularFile -> FileType.Regular
-        else -> SystemLookups.ownInfo(entry).getOrNull()?.type?.takeIf { it in SPECIAL_TYPES } ?: FileType.Other
-    }
-    val modified = lastModifiedTime().toInstant()
-    return FileInfo(
-        type = type,
-        size = size(),
-        modifiedAt = Instant.fromEpochSeconds(modified.epochSecond, modified.nano),
-        changedAt = null,
-        permissions = null,
-        ownedByMe = null,
-        links = null,
-    )
-}
-
-private val BasicView = BasicFileAttributeView::class.java
-
-private val SPECIAL_TYPES = setOf(FileType.Fifo, FileType.CharacterDevice, FileType.BlockDevice, FileType.Socket)

@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -111,8 +112,8 @@ class WriterStreamedTest {
 
     @Test
     fun `a write whose file could not be put back answers RestoreFailed over a replaced root`() {
-        val damaged = FileError.RestoreFailed(root / "notes.txt", IoCause.Denied, null, backup = null)
-        val other = FileError.WriteFailed(root / "notes.txt", IoCause.NoSpace, null)
+        val damaged = FileError.RestoreFailed(root / "notes.txt", SystemCause.Denied, null, backup = null)
+        val other = FileError.WriteFailed(root / "notes.txt", SystemCause.NoSpace, null)
         SystemFileSystem.atomicMove(rootPath, dir / "moved")
         createDirectoriesRaw(rootPath)
 

@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -73,7 +74,7 @@ private fun openForAppending(
         // Read access lets lastByte read the open file; a file this process may only write is still appended to.
         openRegularFile(opening, O_RDWR or O_APPEND or O_CREAT, creationMode)
     } catch (e: OsCallFailure) {
-        if (e.ioCause != IoCause.Denied) throw e
+        if (e.ioCause != SystemCause.Denied) throw e
         openRegularFile(opening, O_WRONLY or O_APPEND or O_CREAT, creationMode)
     }
 }

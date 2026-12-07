@@ -77,8 +77,8 @@ dependencies {
 - `Path` is `kotlinx.io.files.Path`. A file that names it imports it from there.
 - Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
 - On the JVM, run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in
-  an executable jar's manifest. Without it the JDK prints a warning the first time a walk holds a folder open. A JDK
-  that denies native access walks by path instead.
+  an executable jar's manifest. Without it the JDK prints a warning on first use. On a JDK that denies native access,
+  or a glibc older than 2.28, every call answers `FileError.Unsupported` naming why.
 - For tests, [`fs-test`](../fs-test/README.md) makes a scratch folder and the links, modes and FIFOs a test sets up.
 
 ## Which do I use?
@@ -180,7 +180,7 @@ Each page covers one job in depth.
 | [Locking](docs/locking.md) | a lock for a block or a run, a lost lock, per-key locks, one instance of an app | `withLock`, `tryLock`, `singleInstance` |
 | [A run's temp folder](docs/run-temp.md) | this run's scratch folder, clearing what crashed runs left | `withRunTemp`, `clearStaleTempRuns` |
 | [Whole apps](docs/apps.md) | a command-line tool, a daemon and a site builder, each from `main` to its exit code | `forApp`, `singleInstance`, `withRunTemp`, `mirrorTo` |
-| [Types](docs/types.md) | `FileError` and its causes, `FileType`, every other type | `FileError`, `IoCause`, `FileType` |
+| [Types](docs/types.md) | `FileError` and its causes, `FileType`, every other type | `FileError`, `SystemCause`, `FileType` |
 | [Path names](docs/path-names.md) | how `/`, `extension`, `relativeTo`, `canonicalPath()` and the name checks treat edge cases | `div`, `relativeTo`, `canonicalPath` |
 | [Every call](docs/every-call.md) | every public call, by signature | all of them |
 | [Known limits](docs/known-limits.md) | what the library cannot promise: a full disk, durability, concurrent writes, a killed write, Windows | `writeText`, `createDirectoryAtomically`, `Writer` |

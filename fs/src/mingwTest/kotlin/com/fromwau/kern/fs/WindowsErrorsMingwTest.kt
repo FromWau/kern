@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.windows.SetLastError
@@ -20,27 +21,27 @@ class WindowsErrorsMingwTest {
     @Test
     fun `each Win32 error kern types stands for its cause`() {
         val expected = mapOf(
-            5u to IoCause.Denied,
-            65u to IoCause.Denied,
-            1314u to IoCause.Denied,
-            2u to IoCause.NotFound,
-            3u to IoCause.NotFound,
-            15u to IoCause.NotFound,
-            53u to IoCause.NotFound,
-            67u to IoCause.NotFound,
-            19u to IoCause.ReadOnly,
-            39u to IoCause.NoSpace,
-            112u to IoCause.NoSpace,
-            1295u to IoCause.NoSpace,
-            1921u to IoCause.Loop,
+            5u to SystemCause.Denied,
+            65u to SystemCause.Denied,
+            1314u to SystemCause.Denied,
+            2u to SystemCause.NotFound,
+            3u to SystemCause.NotFound,
+            15u to SystemCause.NotFound,
+            53u to SystemCause.NotFound,
+            67u to SystemCause.NotFound,
+            19u to SystemCause.ReadOnly,
+            39u to SystemCause.NoSpace,
+            112u to SystemCause.NoSpace,
+            1295u to SystemCause.NoSpace,
+            1921u to SystemCause.Loop,
         )
-        assertEquals(expected, expected.mapValues { (code, _) -> IoCause.ofWindowsError(code) })
+        assertEquals(expected, expected.mapValues { (code, _) -> SystemCause.ofWindowsError(code) })
     }
 
     @Test
     fun `a Win32 error with no cause of its own is Other`() {
         val untyped = listOf(0u, 21u, 32u, 33u, 123u, 145u, 161u, 183u, 206u, 267u)
-        assertEquals(untyped.map { IoCause.Other }, untyped.map { IoCause.ofWindowsError(it) })
+        assertEquals(untyped.map { SystemCause.Other }, untyped.map { SystemCause.ofWindowsError(it) })
     }
 
     // Kotlin/Native's runtime may set the thread's last error between a call's return and the next Kotlin line.

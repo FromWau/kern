@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.host.SystemCause
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -17,48 +19,48 @@ class FileErrorTest {
     @Test
     fun `Inaccessible compares its path and cause and not its exception`() {
         assertEqualIgnoringException(
-            FileError.Inaccessible(path, IoCause.Denied, one),
-            FileError.Inaccessible(path, IoCause.Denied, another),
+            FileError.Inaccessible(path, SystemCause.Denied, one),
+            FileError.Inaccessible(path, SystemCause.Denied, another),
         )
         assertNotEquals(
-            FileError.Inaccessible(path, IoCause.Denied, one),
-            FileError.Inaccessible(path, IoCause.Other, one),
+            FileError.Inaccessible(path, SystemCause.Denied, one),
+            FileError.Inaccessible(path, SystemCause.Other, one),
         )
     }
 
     @Test
     fun `WriteFailed compares its path and cause and not its exception`() {
         assertEqualIgnoringException(
-            FileError.WriteFailed(path, IoCause.Denied, one),
-            FileError.WriteFailed(path, IoCause.Denied, null),
+            FileError.WriteFailed(path, SystemCause.Denied, one),
+            FileError.WriteFailed(path, SystemCause.Denied, null),
         )
         assertNotEquals(
-            FileError.WriteFailed(path, IoCause.Denied, one),
-            FileError.WriteFailed(path, IoCause.NoSpace, one),
+            FileError.WriteFailed(path, SystemCause.Denied, one),
+            FileError.WriteFailed(path, SystemCause.NoSpace, one),
         )
         assertEqualIgnoringException(
-            FileError.WriteFailed(path, IoCause.Denied, one, at = FailedAt.Temp(elsewhere)),
-            FileError.WriteFailed(path, IoCause.Denied, another, at = FailedAt.Temp(elsewhere)),
+            FileError.WriteFailed(path, SystemCause.Denied, one, at = FailedAt.Temp(elsewhere)),
+            FileError.WriteFailed(path, SystemCause.Denied, another, at = FailedAt.Temp(elsewhere)),
         )
         assertNotEquals(
-            FileError.WriteFailed(path, IoCause.Denied, one),
-            FileError.WriteFailed(path, IoCause.Denied, one, at = FailedAt.Temp(elsewhere)),
+            FileError.WriteFailed(path, SystemCause.Denied, one),
+            FileError.WriteFailed(path, SystemCause.Denied, one, at = FailedAt.Temp(elsewhere)),
         )
         assertNotEquals(
-            FileError.WriteFailed(path, IoCause.Denied, one, at = FailedAt.Temp(elsewhere)),
-            FileError.WriteFailed(path, IoCause.Denied, one, at = FailedAt.Backup(elsewhere)),
+            FileError.WriteFailed(path, SystemCause.Denied, one, at = FailedAt.Temp(elsewhere)),
+            FileError.WriteFailed(path, SystemCause.Denied, one, at = FailedAt.Backup(elsewhere)),
         )
     }
 
     @Test
     fun `LockFailed compares its path and cause and not its exception`() {
         assertEqualIgnoringException(
-            FileError.LockFailed(path, IoCause.Denied, one),
-            FileError.LockFailed(path, IoCause.Denied, another),
+            FileError.LockFailed(path, SystemCause.Denied, one),
+            FileError.LockFailed(path, SystemCause.Denied, another),
         )
         assertNotEquals(
-            FileError.LockFailed(path, IoCause.Denied, one),
-            FileError.LockFailed(path, IoCause.Other, one),
+            FileError.LockFailed(path, SystemCause.Denied, one),
+            FileError.LockFailed(path, SystemCause.Other, one),
         )
     }
 
@@ -66,20 +68,20 @@ class FileErrorTest {
     fun `RestoreFailed compares its backup too and not its exception`() {
         val backup = Path("/a/.b.toml.bak")
         assertEqualIgnoringException(
-            FileError.RestoreFailed(path, IoCause.Denied, one, backup),
-            FileError.RestoreFailed(path, IoCause.Denied, another, backup),
+            FileError.RestoreFailed(path, SystemCause.Denied, one, backup),
+            FileError.RestoreFailed(path, SystemCause.Denied, another, backup),
         )
         assertNotEquals(
-            FileError.RestoreFailed(path, IoCause.Denied, one, backup),
-            FileError.RestoreFailed(path, IoCause.Other, one, backup),
+            FileError.RestoreFailed(path, SystemCause.Denied, one, backup),
+            FileError.RestoreFailed(path, SystemCause.Other, one, backup),
         )
         assertNotEquals(
-            FileError.RestoreFailed(path, IoCause.Denied, one, backup),
-            FileError.RestoreFailed(path, IoCause.Denied, one, backup = null),
+            FileError.RestoreFailed(path, SystemCause.Denied, one, backup),
+            FileError.RestoreFailed(path, SystemCause.Denied, one, backup = null),
         )
         assertNotEquals(
-            FileError.RestoreFailed(path, IoCause.Denied, one, backup),
-            FileError.RestoreFailed(path, IoCause.Denied, one, backup, at = FailedAt.Temp(elsewhere)),
+            FileError.RestoreFailed(path, SystemCause.Denied, one, backup),
+            FileError.RestoreFailed(path, SystemCause.Denied, one, backup, at = FailedAt.Temp(elsewhere)),
         )
     }
 
@@ -87,7 +89,7 @@ class FileErrorTest {
     fun `an error still shows its exception when printed`() {
         assertEquals(
             "WriteFailed(path=$path, cause=Denied, exception=$one, at=null)",
-            FileError.WriteFailed(path, IoCause.Denied, one).toString(),
+            FileError.WriteFailed(path, SystemCause.Denied, one).toString(),
         )
     }
 
@@ -194,16 +196,9 @@ class FileErrorTest {
 
     @Test
     fun `a failed OS call prints as its path and words alone`() {
-        assertEquals("$path: Permission denied", OsCallFailure(IoCause.Denied, path, "Permission denied").toString())
-    }
+        val failure = OsCallFailure(SystemCause.Denied, path, "Permission denied")
 
-    @Test
-    fun `an errno value stands for the cause its name does and one with no typed name is Other`() {
-        val values = mapOf(Errno.EACCES to 13, Errno.ELOOP to 40)
-
-        assertEquals(IoCause.Denied, causeOfErrno(13) { values[it] })
-        assertEquals(IoCause.Loop, causeOfErrno(40) { values[it] })
-        assertEquals(IoCause.Other, causeOfErrno(2) { values[it] })
+        assertEquals("$path: Permission denied", failure.toString())
     }
 
     @Test
@@ -226,8 +221,8 @@ class FileErrorTest {
             FileError.AtomicRefused(path, AtomicRefusal.Symlink),
             FileError.PendingBackup(path, Leftover.Backup(path, elsewhere, null, null)),
             FileError.ChangedSince(path),
-            FileError.WriteFailed(path, IoCause.NoSpace, null),
-            FileError.RestoreFailed(path, IoCause.NoSpace, null, backup = elsewhere),
+            FileError.WriteFailed(path, SystemCause.NoSpace, null),
+            FileError.RestoreFailed(path, SystemCause.NoSpace, null, backup = elsewhere),
         )
         val writes = listOf(
             "NotRegularFile",
@@ -244,15 +239,17 @@ class FileErrorTest {
 
     private val lookups: List<FileError.LookupError> = listOf(
         FileError.NotFound(path),
-        FileError.Inaccessible(path, IoCause.Denied, null),
+        FileError.Inaccessible(path, SystemCause.Denied, null),
         FileError.NameTooLong(path, LongName.Path, 256),
         FileError.InvalidName(path, NameProblem.Nul),
+        FileError.Unsupported(path, NativeUnavailable.NativeAccessDenied),
     )
 
     // No else in either: a case added to a set fails to compile here, so it is added on purpose.
     private fun FileError.ReadFileError.case(): String = when (this) {
         is FileError.NotFound -> "NotFound"
         is FileError.Inaccessible -> "Inaccessible"
+        is FileError.Unsupported -> "Unsupported"
         is FileError.NameTooLong -> "NameTooLong"
         is FileError.InvalidName -> "InvalidName"
         is FileError.NotRegularFile -> "NotRegularFile"
@@ -263,6 +260,7 @@ class FileErrorTest {
     private fun FileError.WriteFileError.case(): String = when (this) {
         is FileError.NotFound -> "NotFound"
         is FileError.Inaccessible -> "Inaccessible"
+        is FileError.Unsupported -> "Unsupported"
         is FileError.NameTooLong -> "NameTooLong"
         is FileError.InvalidName -> "InvalidName"
         is FileError.NotRegularFile -> "NotRegularFile"
@@ -283,6 +281,6 @@ class FileErrorTest {
     }
 
     private companion object {
-        val LOOKUPS = listOf("NotFound", "Inaccessible", "NameTooLong", "InvalidName")
+        val LOOKUPS = listOf("NotFound", "Inaccessible", "NameTooLong", "InvalidName", "Unsupported")
     }
 }

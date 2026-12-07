@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
@@ -46,13 +48,22 @@ public sealed interface FileError : ResultError {
      */
     public data class Inaccessible(
         override val path: Path,
-        val cause: IoCause,
+        val cause: SystemCause,
         val exception: Throwable?,
     ) : LookupError {
         override fun equals(other: Any?): Boolean = other is Inaccessible && path == other.path && cause == other.cause
 
         override fun hashCode(): Int = hashOf(path, cause)
     }
+
+    /**
+     * kern cannot call the system's C library from this runtime, for the reason [why] gives, so no file call works
+     * here; [path] is the one this call was given. Only the JVM answers it: Linux native and Android always can.
+     */
+    public data class Unsupported(
+        override val path: Path,
+        val why: NativeUnavailable,
+    ) : LookupError
 
     /**
      * A directory, FIFO, device or socket stands where a regular file was expected, or a symlink, where the call never
@@ -180,7 +191,7 @@ public sealed interface FileError : ResultError {
      */
     public data class WriteFailed(
         override val path: Path,
-        val cause: IoCause,
+        val cause: SystemCause,
         val exception: Throwable?,
         val at: FailedAt? = null,
     ) : WriteFileError {
@@ -202,7 +213,7 @@ public sealed interface FileError : ResultError {
      */
     public data class RestoreFailed(
         override val path: Path,
-        val cause: IoCause,
+        val cause: SystemCause,
         val exception: Throwable?,
         val backup: Path?,
         val at: FailedAt? = null,
@@ -248,7 +259,7 @@ public sealed interface FileError : ResultError {
      */
     public data class LockFailed(
         override val path: Path,
-        val cause: IoCause,
+        val cause: SystemCause,
         val exception: Throwable?,
     ) : FileError {
         override fun equals(other: Any?): Boolean = other is LockFailed && path == other.path && cause == other.cause
@@ -410,39 +421,9 @@ public fun <S, E : FileError> Result<S, E>.orNullIfNotFound(): Result<S?, E> = o
 
 private fun hashOf(
     path: Path,
-    cause: IoCause,
+    cause: SystemCause,
     at: FailedAt? = null,
 ): Int = 31 * (31 * path.hashCode() + cause.hashCode()) + at.hashCode()
-
-/**
- * What the platform said went wrong. It is typed only where the platform says so without its message being read: on
- * the JVM and Android by the exception's type, and on native targets by the error code of a call kern makes itself.
- * A failure left untyped is [Loop] when kern follows the symlinks on the way to the path itself and they go round.
- * Anything else is [Other], with the platform's exception beside it.
- */
-public enum class IoCause {
-    /** This process may not do it: the permissions refuse it. */
-    Denied,
-
-    /** A file or folder the operation needed is not there. */
-    NotFound,
-
-    /** The file system is mounted read-only. */
-    ReadOnly,
-
-    /** The disk, or this user's quota on it, is full. */
-    NoSpace,
-
-    /** Resolving the path met a symlink loop, or too many links in a row. */
-    Loop,
-
-    /** Anything else, or a failure the platform does not type. */
-    Other,
-    ;
-
-    /** Holds the mappings from a platform's own failures to a cause, for kern's own modules. */
-    public companion object
-}
 
 /** Which name [FileError.NameTooLong] found too long. */
 public enum class LongName {
@@ -637,16 +618,25 @@ private const val MODE_SOCKET = 0xC000
 internal fun inaccessible(
     path: Path,
     failure: Throwable?,
-): FileError.Inaccessible = FileError.Inaccessible(path, failure.causeAt(path), failure)
+): FileError.LookupError = failure.unsupportedAt(path) ?: FileError.Inaccessible(path, failure.causeAt(path), failure)
+
+/** [FileError.Unsupported] when [this] failure is kern finding it cannot call the system's C library here. */
+internal fun Throwable?.unsupportedAt(path: Path): FileError.Unsupported? =
+    (this as? NativeUnavailableFailure)?.let { FileError.Unsupported(path, it.why) }
+
+/** Thrown by a call that needs the system's C library where kern cannot reach it, for the reason [why] gives. */
+internal class NativeUnavailableFailure(
+    val why: NativeUnavailable,
+) : IOException("kern cannot call the system's C library here: $why")
 
 /**
- * What [this] failure at [path] says went wrong, or [IoCause.Loop] where it names no cause and looking [path] up
+ * What [this] failure at [path] says went wrong, or [SystemCause.Loop] where it names no cause and looking [path] up
  * follows symlinks round: the JVM reports a loop at the last name or in a folder above it as a bare
  * FileSystemException.
  */
-internal fun Throwable?.causeAt(path: Path): IoCause {
-    val cause = this?.ioCause() ?: IoCause.Other
-    return if (cause == IoCause.Other && path.linksGoRound()) IoCause.Loop else cause
+internal fun Throwable?.causeAt(path: Path): SystemCause {
+    val cause = this?.ioCause() ?: SystemCause.Other
+    return if (cause == SystemCause.Other && path.linksGoRound()) SystemCause.Loop else cause
 }
 
 /**
@@ -657,8 +647,8 @@ internal fun writeFailed(
     path: Path,
     failure: Throwable?,
     at: FailedAt? = null,
-): FileError.WriteFailed =
-    FileError.WriteFailed(path, failure.causeAt(at?.path ?: path), failure, at.unlessAt(path))
+): FileError.WriteFileError = failure.unsupportedAt(path)
+    ?: FileError.WriteFailed(path, failure.causeAt(at?.path ?: path), failure, at.unlessAt(path))
 
 /**
  * Undoing a failed in-place write of [path] failed, for what [failure] says, refused at the path [failingAt] marked
@@ -710,17 +700,17 @@ internal fun Exception.located(): Pair<Exception, FailedAt?> =
 
 /** The cause [failure] stands for, read from its type alone, as every fs call that reports one types it. */
 @InternalKernApi
-public fun IoCause.Companion.of(failure: Throwable): IoCause = failure.ioCause()
+public fun SystemCause.Companion.of(failure: Throwable): SystemCause = failure.ioCause()
 
 /** What [this] failure says went wrong, read from its type alone. */
-internal fun Throwable.ioCause(): IoCause = (this as? OsCallFailure)?.ioCause ?: platformCause()
+internal fun Throwable.ioCause(): SystemCause = (this as? OsCallFailure)?.ioCause ?: platformCause()
 
-/** The cause the platform's own exception types stand for, [IoCause.Other] where it has none. */
-internal expect fun Throwable.platformCause(): IoCause
+/** The cause the platform's own exception types stand for, [SystemCause.Other] where it has none. */
+internal expect fun Throwable.platformCause(): SystemCause
 
 /** A failed call kern made to the OS itself on [path], typed from the error code that call set, in [words]. */
 internal class OsCallFailure(
-    val ioCause: IoCause,
+    val ioCause: SystemCause,
     path: Path,
     words: String,
 ) : IOException("$path: $words") {
@@ -729,23 +719,3 @@ internal class OsCallFailure(
     // Printed where a caller shows a FileError, which should not name a class internal to this library.
     override fun toString(): String = message
 }
-
-/** The `errno` names kern types, each with the cause it stands for. */
-internal enum class Errno(val cause: IoCause) {
-    EACCES(IoCause.Denied),
-    EPERM(IoCause.Denied),
-    ENOENT(IoCause.NotFound),
-    EROFS(IoCause.ReadOnly),
-    ENOSPC(IoCause.NoSpace),
-    EDQUOT(IoCause.NoSpace),
-    ELOOP(IoCause.Loop),
-}
-
-/**
- * The cause the `errno` value [code] stands for, where [valueOf] gives a platform's value for each name, or null for
- * a name it lacks.
- */
-internal fun causeOfErrno(
-    code: Int,
-    valueOf: (Errno) -> Int?,
-): IoCause = Errno.entries.firstOrNull { valueOf(it) == code }?.cause ?: IoCause.Other

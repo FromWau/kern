@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.BaseDirs
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
@@ -54,7 +55,7 @@ class TempRunsJvmTest {
         val failure = app.withRunTemp { }.assertError<FileError.WriteFailed>()
 
         assertEquals(root, failure.path)
-        assertEquals(IoCause.Denied, failure.cause)
+        assertEquals(SystemCause.Denied, failure.cause)
         assertIs<AccessDeniedException>(failure.exception)
         assertEquals(root, assertIs<FailedAt.Claim>(failure.at).path.parent)
     }
@@ -95,7 +96,7 @@ class TempRunsJvmTest {
         val failure = app.staleTempRuns().assertError<FileError.WriteFailed>()
 
         assertEquals(root, failure.path)
-        assertEquals(IoCause.Denied, failure.cause)
+        assertEquals(SystemCause.Denied, failure.cause)
         assertIs<AccessDeniedException>(failure.exception)
         assertEquals(root, assertIs<FailedAt.Claim>(failure.at).path.parent)
     }

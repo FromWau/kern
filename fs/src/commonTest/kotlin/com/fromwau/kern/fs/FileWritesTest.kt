@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.hardLinkTo
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -225,7 +226,7 @@ class FileWritesTest {
         folder.withMode(0b101_000_000, stillWorks = probe) {
             val failure = file.writeText("new", WriteMode.InPlace).assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             val backup = assertIs<FailedAt.Backup>(failure.at).path
             assertEquals(folder, backup.parent)
             assertTrue(backup.name.startsWith(".a.toml.") && backup.name.endsWith(".bak.part"))
@@ -241,8 +242,9 @@ class FileWritesTest {
         val probe = { runCatching { SystemFileSystem.sink(folder / "probe").close() }.isSuccess }
 
         folder.withMode(0b101_000_000, stillWorks = probe) {
-            assertEquals(Err(FileError.WriteFailed(file, IoCause.Denied, null)), file.delete())
-            assertEquals(Err(FileError.WriteFailed(folder / "sub", IoCause.Denied, null)), (folder / "sub").delete())
+            assertEquals(Err(FileError.WriteFailed(file, SystemCause.Denied, null)), file.delete())
+            val denied = Err(FileError.WriteFailed(folder / "sub", SystemCause.Denied, null))
+            assertEquals(denied, (folder / "sub").delete())
             assertEquals("old", file.readRaw())
         }
     }
@@ -330,7 +332,7 @@ class FileWritesTest {
     @Test
     fun `createDirectories at or below a dangling symlink is WriteFailed naming the link and makes nothing`() {
         val link = links.make(dir / "link", dir / "missing")
-        val refused = Err(FileError.WriteFailed(link, IoCause.Other, null))
+        val refused = Err(FileError.WriteFailed(link, SystemCause.AlreadyExists, null))
 
         assertEquals(refused, link.createDirectories())
         assertEquals(refused, (link / "a").createDirectories())
@@ -523,7 +525,7 @@ class FileWritesTest {
 
         val error = outer.delete().assertError<FileError.WriteFailed>()
         assertEquals(outer, error.path)
-        assertEquals(IoCause.Other, error.cause)
+        assertEquals(SystemCause.Other, error.cause)
         assertNotNull(error.exception)
         assertTrue(inner.exists())
     }

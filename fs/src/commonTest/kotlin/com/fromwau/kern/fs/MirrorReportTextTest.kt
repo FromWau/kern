@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.io.IOException
@@ -32,7 +33,7 @@ class MirrorReportTextTest {
 
     @Test
     fun `a report prints each list that holds anything by relative path`() {
-        val full = FileError.WriteFailed(Path("/dst/d.html"), IoCause.NoSpace, null)
+        val full = FileError.WriteFailed(Path("/dst/d.html"), SystemCause.NoSpace, null)
         val report = empty.copy(
             copied = listOf(Mirrored(Path("a.md"), Path("a.html")), same("b.txt")),
             unchanged = listOf(same("c.txt")),
@@ -40,7 +41,7 @@ class MirrorReportTextTest {
             held = listOf(WalkEntry.Skipped(Path("/src/locked"), Path("locked"), WalkSkip.Refused)),
             passedOver = listOf(WalkEntry.Skipped(Path("/src/photos"), Path("photos"), WalkSkip.LeadsOutside)),
             failures = listOf(WalkFailure(Path("/src/d.md"), Path("d.md"), full)),
-            notRemoved = listOf(FileError.WriteFailed(Path("/dst/stale"), IoCause.Denied, IOException("denied"))),
+            notRemoved = listOf(FileError.WriteFailed(Path("/dst/stale"), SystemCause.Denied, IOException("denied"))),
             removalsDeclined = listOf(Removal(Path("gone.html"), RemovalReason.Stale)),
             unclean = listOf(MirrorReport.Unclean.Kept(Removal(Path("gone.html"), RemovalReason.Stale))),
         )
@@ -71,7 +72,7 @@ class MirrorReportTextTest {
         val report = empty.copy(
             copied = listOf(Mirrored(Path(long), Path("out", long))),
             removed = listOf(Path("sub", long)),
-            notRemoved = listOf(FileError.WriteFailed(Path("/dst", long), IoCause.Denied, IOException("denied"))),
+            notRemoved = listOf(FileError.WriteFailed(Path("/dst", long), SystemCause.Denied, IOException("denied"))),
             removalsDeclined = listOf(Removal(Path(long), RemovalReason.Stale)),
         )
 

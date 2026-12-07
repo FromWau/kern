@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -102,7 +103,7 @@ internal class WriterSession(
                         continue
                     }
                 }
-                if (++followed > LINKS_FOLLOWED) return Err(FileError.Inaccessible(asked, IoCause.Loop, null))
+                if (++followed > LINKS_FOLLOWED) return Err(FileError.Inaccessible(asked, SystemCause.Loop, null))
                 val written = level.readLinkText(next)
                 val target = Path(written)
                 link = FollowedLink(linkedPath(level.pathOf(next), target), toFile = isLast && last != LastName.Folder)
@@ -179,7 +180,7 @@ internal class WriterSession(
                 else -> return Step.Failed(FileError.NotADirectory(level.pathOf(name), there))
             }
         }
-        return Step.Failed(FileError.Inaccessible(asked, IoCause.Other, LevelMoved(level.pathOf(name))))
+        return Step.Failed(FileError.Inaccessible(asked, SystemCause.Other, LevelMoved(level.pathOf(name))))
     }
 
     /**

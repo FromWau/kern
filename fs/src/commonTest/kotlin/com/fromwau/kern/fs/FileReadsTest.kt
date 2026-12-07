@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.hardLinkTo
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -37,7 +38,7 @@ class FileReadsTest {
 
         // Android refuses an app a hard link, so there is no second name to count.
         val refused = (dir / "b.txt").hardLinkTo(file).errorOrNull()
-        if (refused is FileError.WriteFailed && refused.cause == IoCause.Denied) return
+        if (refused is FileError.WriteFailed && refused.cause == SystemCause.Denied) return
         assertEquals(null, refused)
 
         assertEquals(2, file.info().assertSuccess().links)
@@ -439,7 +440,7 @@ class FileReadsTest {
             val failure = file.copyTo(copy).assertError<FileError.Inaccessible>()
 
             assertEquals(file, failure.path)
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
         }
         assertFalse(SystemFileSystem.exists(copy))
     }

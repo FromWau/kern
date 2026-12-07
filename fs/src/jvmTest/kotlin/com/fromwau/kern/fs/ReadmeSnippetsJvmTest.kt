@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.setModifiedAt
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -1147,18 +1148,22 @@ class ReadmeSnippetsJvmTest {
         assertEquals("a symlink", describe(refused.type))
     }
 
-    /** The IoCause advice from docs/types.md, as written there. */
-    private fun advice(cause: IoCause): String = when (cause) {
-        IoCause.Denied -> "you may not do that here"
-        IoCause.NotFound -> "a file or folder on the way is missing"
-        IoCause.ReadOnly -> "the disk is mounted read-only"
-        IoCause.NoSpace -> "the disk, or your quota on it, is full"
-        IoCause.Loop -> "a symlink on the way loops, or too many follow in a row"
-        IoCause.Other -> "see the exception for why"
+    /** The SystemCause advice from docs/types.md, as written there. */
+    private fun advice(cause: SystemCause): String = when (cause) {
+        SystemCause.Denied -> "you may not do that here"
+        SystemCause.NotFound -> "a file or folder on the way is missing"
+        SystemCause.ReadOnly -> "the disk is mounted read-only"
+        SystemCause.NoSpace -> "the disk, or your quota on it, is full"
+        SystemCause.Loop -> "a symlink on the way loops, or too many follow in a row"
+        SystemCause.TooManyOpenFiles -> "too many files are open"
+        SystemCause.FileTooLarge -> "the file would grow past what the system allows"
+        SystemCause.InputOutput -> "the disk failed to read or write"
+        // The rest of kern's causes are for processes and sockets; see the exception for why.
+        else -> "see the exception for why"
     }
 
     @Test
-    fun `the IoCause advice names a folder this process may not write`() {
+    fun `the SystemCause advice names a folder this process may not write`() {
         val folder = (dir / "locked").also { createDirectoriesRaw(it) }
         val probe = folder / "probe.txt"
         folder.withMode(0b101_000_000, stillWorks = { probe.writeText("p") is Result.Success }) {

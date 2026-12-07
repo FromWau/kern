@@ -12,14 +12,25 @@ import kotlin.test.assertTrue
 
 private sealed interface CrudError : ResultError {
     data class NotFound(val id: Long) : CrudError
-    data class Invalid(val reason: String) : CrudError
+    data class NotPositive(val id: Long) : CrudError
+    data object BlankName : CrudError
+    data object NoConnection : CrudError
     data class DbError(val cause: Throwable) : CrudError
 }
 
 /** What the data layer's [CrudError] is mapped to once it crosses the boundary. */
 private sealed interface ApiError : ResultError {
-    data class Missing(val message: String) : ApiError
+    data class NoSuchUser(val id: Long) : ApiError
+    data class BadId(val id: Long) : ApiError
+    data object BadName : ApiError
     data object Unavailable : ApiError
+}
+
+private fun CrudError.toApiError(): ApiError = when (this) {
+    is CrudError.NotFound -> ApiError.NoSuchUser(id)
+    is CrudError.NotPositive -> ApiError.BadId(id)
+    CrudError.BlankName -> ApiError.BadName
+    CrudError.NoConnection, is CrudError.DbError -> ApiError.Unavailable
 }
 
 class ResultTest {
@@ -41,7 +52,7 @@ class ResultTest {
     // if the user is not found or if the id is invalid
     private suspend fun findUserById(id: Long): Result<User, CrudError> {
         return try {
-            if (id <= 0) return Err(CrudError.Invalid("id must be positive"))
+            if (id <= 0) return Err(CrudError.NotPositive(id))
 
             val user = internalFindUserById(id)
             if (user == null) {
@@ -61,17 +72,17 @@ class ResultTest {
     private suspend fun <T> withConnection(
         open: Boolean,
         block: suspend () -> T,
-    ): Result<T, CrudError> = if (open) Ok(block()) else Err(CrudError.Invalid("no connection"))
+    ): Result<T, CrudError> = if (open) Ok(block()) else Err(CrudError.NoConnection)
 
     // a second fallible step, which is the shape flatMap exists to chain onto the first
     private fun renameTo(user: User, name: String): Result<User, CrudError> =
-        if (name.isBlank()) Err(CrudError.Invalid("name must not be blank")) else Ok(user.copy(name = name))
+        if (name.isBlank()) Err(CrudError.BlankName) else Ok(user.copy(name = name))
 
     @Test
     fun `Ok and Err construct a success and a failure`() = runTest {
         assertEquals(Ok(User(1, "John")), findUserById(1))
         assertEquals(Err(CrudError.NotFound(4)), findUserById(4))
-        assertEquals(Err(CrudError.Invalid("id must be positive")), findUserById(0))
+        assertEquals(Err(CrudError.NotPositive(0)), findUserById(0))
     }
 
     @Test
@@ -108,7 +119,7 @@ class ResultTest {
 
         // The second step's failure is the result, even though the first step succeeded.
         assertEquals(
-            Err(CrudError.Invalid("name must not be blank")),
+            Err(CrudError.BlankName),
             findUserById(1).flatMap { renameTo(it, "") },
         )
     }
@@ -131,7 +142,7 @@ class ResultTest {
         assertEquals(Ok(User(1, "John")), withConnection(open = true) { findUserById(1) }.flatten())
         assertEquals(Err(CrudError.NotFound(4)), withConnection(open = true) { findUserById(4) }.flatten())
         assertEquals(
-            Err(CrudError.Invalid("no connection")),
+            Err(CrudError.NoConnection),
             withConnection(open = false) { findUserById(1) }.flatten(),
         )
     }
@@ -145,18 +156,18 @@ class ResultTest {
 
     @Test
     fun `flatten with a mapper keeps an inner error as it is`() {
-        val nested: Result<Result<Int, ApiError>, CrudError> = Ok(Err(ApiError.Missing("inner")))
+        val nested: Result<Result<Int, ApiError>, CrudError> = Ok(Err(ApiError.NoSuchUser(7)))
 
-        assertEquals(Err(ApiError.Missing("inner")), nested.flatten { ApiError.Unavailable })
+        assertEquals(Err(ApiError.NoSuchUser(7)), nested.flatten { ApiError.Unavailable })
     }
 
     @Test
     fun `flatten with a mapper maps an outer error into the inner error type`() {
         val nested: Result<Result<Int, ApiError>, CrudError> = Err(CrudError.NotFound(4))
 
-        val flat = nested.flatten { crud -> ApiError.Missing("outer $crud") }
+        val flat = nested.flatten { it.toApiError() }
 
-        assertEquals(Err(ApiError.Missing("outer ${CrudError.NotFound(4)}")), flat)
+        assertEquals(Err(ApiError.NoSuchUser(4)), flat)
     }
 
     @Test
@@ -174,14 +185,8 @@ class ResultTest {
 
     @Test
     fun `mapError and orElse change the error type`() = runTest {
-        val mapped: Result<User, ApiError> = findUserById(4).mapError { crud ->
-            when (crud) {
-                is CrudError.NotFound -> ApiError.Missing("no user ${crud.id}")
-                is CrudError.Invalid -> ApiError.Missing(crud.reason)
-                is CrudError.DbError -> ApiError.Unavailable
-            }
-        }
-        assertEquals(Err(ApiError.Missing("no user 4")), mapped)
+        val mapped: Result<User, ApiError> = findUserById(4).mapError { it.toApiError() }
+        assertEquals(Err(ApiError.NoSuchUser(4)), mapped)
 
         val recovered: Result<User, ApiError> = findUserById(4).orElse { Ok(User(0, "guest")) }
         assertEquals(Ok(User(0, "guest")), recovered)

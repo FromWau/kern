@@ -7,7 +7,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 
 private sealed interface DbError : ResultError {
-    data class Failed(val reason: String?) : DbError
+    data class Failed(val cause: Exception) : DbError
 }
 
 private class DriverException(message: String) : Exception(message)
@@ -17,25 +17,25 @@ private class PoolClosedException(message: String) : IllegalStateException(messa
 class CatchingTest {
     @Test
     fun `catching gives the value of the block as a success`() {
-        assertEquals(Ok(3), catching(DriverException::class, { DbError.Failed(it.message) }) { 1 + 2 })
+        assertEquals(Ok(3), catching(DriverException::class, { DbError.Failed(it) }) { 1 + 2 })
     }
 
     @Test
     fun `catching turns an exception of the named type into the error you make of it`() {
-        val caught = catching(DriverException::class, { DbError.Failed(it.message) }) {
-            throw DriverException("disk gone")
-        }
+        val thrown = DriverException("disk gone")
 
-        assertEquals(Err(DbError.Failed("disk gone")), caught)
+        val caught = catching(DriverException::class, { DbError.Failed(it) }) { throw thrown }
+
+        assertEquals(Err(DbError.Failed(thrown)), caught)
     }
 
     @Test
     fun `catching turns a subtype of the named type into an error`() {
-        val caught = catching(IllegalStateException::class, { DbError.Failed(it.message) }) {
-            throw PoolClosedException("disk gone")
-        }
+        val thrown = PoolClosedException("pool closed")
 
-        assertEquals(Err(DbError.Failed("disk gone")), caught)
+        val caught = catching(IllegalStateException::class, { DbError.Failed(it) }) { throw thrown }
+
+        assertEquals(Err(DbError.Failed(thrown)), caught)
     }
 
     @Test
@@ -43,7 +43,7 @@ class CatchingTest {
         val thrown = IllegalArgumentException("bad id")
 
         val failure = assertFailsWith<IllegalArgumentException> {
-            val _ = catching(DriverException::class, { DbError.Failed(it.message) }) { throw thrown }
+            val _ = catching(DriverException::class, { DbError.Failed(it) }) { throw thrown }
         }
 
         assertSame(thrown, failure)
@@ -52,7 +52,7 @@ class CatchingTest {
     @Test
     fun `catching lets cancellation through`() {
         assertFailsWith<CancellationException> {
-            val _ = catching(DriverException::class, { DbError.Failed(it.message) }) {
+            val _ = catching(DriverException::class, { DbError.Failed(it) }) {
                 throw CancellationException("stop")
             }
         }
@@ -61,14 +61,14 @@ class CatchingTest {
     @Test
     fun `catching lets cancellation through when the named type is a supertype of it`() {
         assertFailsWith<CancellationException> {
-            val _ = catching(Exception::class, { DbError.Failed(it.message) }) { throw CancellationException("stop") }
+            val _ = catching(Exception::class, { DbError.Failed(it) }) { throw CancellationException("stop") }
         }
     }
 
     @Test
     fun `catching lets an Error through`() {
         assertFailsWith<NotImplementedError> {
-            val _ = catching(Exception::class, { DbError.Failed(it.message) }) { TODO("not yet") }
+            val _ = catching(Exception::class, { DbError.Failed(it) }) { TODO("not yet") }
         }
     }
 }

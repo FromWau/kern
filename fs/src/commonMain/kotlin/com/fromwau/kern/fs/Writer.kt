@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -35,8 +36,8 @@ import kotlinx.io.files.Path
  * @return the writer, its [Writer.root] this folder's real path; [FileError.NotFound] naming this path for a missing
  *   folder or a symlink whose target is missing with `create = false`; [FileError.NotADirectory] when something else
  *   is there, or naming a file the target of a dangling link lies below; [FileError.WriteFailed] naming a dangling
- *   link the target lies below; [FileError.Inaccessible] with [IoCause.Loop] for links that go round; or what making
- *   or resolving the folder answers.
+ *   link the target lies below; [FileError.Inaccessible] with [SystemCause.Loop] for links that go round; or what
+ *   making or resolving the folder answers.
  */
 public fun Path.writer(create: Boolean = true): Result<Writer, FileError> = newWriter(rootRule = null, create)
 
@@ -478,7 +479,7 @@ public class Writer internal constructor(
             } catch (e: LevelMoved) {
                 // Replaced by something else since it was looked at, which is removed as what it is now.
                 if (looks > 1) return removeTree(level, name, path, looks - 1)
-                return Err(FileError.Inaccessible(path, IoCause.Other, e))
+                return Err(FileError.Inaccessible(path, SystemCause.Other, e))
             } catch (e: Exception) {
                 return Err(inaccessible(path, e))
             }
@@ -498,7 +499,7 @@ public class Writer internal constructor(
             level.remove(name, folder = there == FileType.Directory)
             Ok(Unit)
         } catch (e: Exception) {
-            if (e.ioCause() == IoCause.NotFound) Ok(Unit) else Err(e.removalError(path))
+            if (e.ioCause() == SystemCause.NotFound) Ok(Unit) else Err(e.removalError(path))
         }
     }
 
@@ -1045,8 +1046,8 @@ private fun refusedAtName(
 
 /** [FileError.NotFound] naming [path] when this failure says nothing is there, otherwise [FileError.Inaccessible]. */
 internal fun Exception.lookUpError(path: Path): FileError.LookupError =
-    if (ioCause() == IoCause.NotFound) FileError.NotFound(path) else inaccessible(path, this)
+    if (ioCause() == SystemCause.NotFound) FileError.NotFound(path) else inaccessible(path, this)
 
 /** [FileError.NotFound] naming [path] when this failure says nothing was there, otherwise [FileError.WriteFailed]. */
 internal fun Exception.removalError(path: Path): FileError =
-    if (ioCause() == IoCause.NotFound) FileError.NotFound(path) else writeFailed(path, this)
+    if (ioCause() == SystemCause.NotFound) FileError.NotFound(path) else writeFailed(path, this)

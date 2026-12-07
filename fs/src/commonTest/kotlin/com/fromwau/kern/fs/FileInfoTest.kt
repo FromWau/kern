@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
@@ -33,7 +34,7 @@ class FileInfoTest {
     @Test
     fun `a lookup that found nothing is NotFound also when the file is there once it is checked again`() {
         val file = (dir / "a.txt").writeRaw("a")
-        val missing = OsCallFailure(IoCause.NotFound, file, "No such file or directory")
+        val missing = OsCallFailure(SystemCause.NotFound, file, "No such file or directory")
 
         assertEquals(Err(FileError.NotFound(file)), file.inaccessibleUnlessGone(missing))
     }

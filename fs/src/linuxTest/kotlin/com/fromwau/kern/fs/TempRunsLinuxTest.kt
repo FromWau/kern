@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.BaseDirs
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
@@ -112,7 +113,7 @@ class TempRunsLinuxTest {
             assertEquals(listOf(first), runs.failed.map { it.folder })
             val failure = assertIs<FileError.LockFailed>(runs.failed.single().error)
             assertEquals(lockFile, failure.path)
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
         } finally {
             lockFile.setMode(S_IRUSR or S_IWUSR)
         }
@@ -133,7 +134,7 @@ class TempRunsLinuxTest {
             assertEquals(listOf(crashed), cleanup.failed.map { it.folder })
             val failure = assertIs<FileError.LockFailed>(cleanup.failed.single().error)
             assertEquals(lockFile, failure.path)
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertTrue(SystemFileSystem.exists(crashed))
         } finally {
             lockFile.setMode(S_IRUSR or S_IWUSR)
@@ -181,7 +182,7 @@ class TempRunsLinuxTest {
             val failure = claim().assertError<FileError.WriteFailed>()
 
             assertEquals(root, failure.path)
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             val claimFile = assertIs<FailedAt.Claim>(failure.at).path
             assertEquals(root, claimFile.parent)
             assertTrue(claimFile.name.endsWith(".lock"))
@@ -204,7 +205,7 @@ class TempRunsLinuxTest {
             val failure = claim().assertError<FileError.LockFailed>()
 
             assertEquals(lockFile, failure.path)
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertEquals("$lockFile: Permission denied", failure.exception?.message)
         } finally {
             lockFile.setMode(S_IRUSR or S_IWUSR)

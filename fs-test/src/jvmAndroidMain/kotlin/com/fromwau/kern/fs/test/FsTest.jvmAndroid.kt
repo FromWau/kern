@@ -3,11 +3,11 @@
 package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.FileError
-import com.fromwau.kern.fs.IoCause
 import com.fromwau.kern.fs.alreadyExists
 import com.fromwau.kern.fs.isSymlink
 import com.fromwau.kern.fs.of
 import com.fromwau.kern.fs.pathError
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -47,7 +47,7 @@ public actual fun Path.chmod(bits: Int): EmptyResult<FileError> {
     } catch (_: NoSuchFileException) {
         Err(FileError.NotFound(this))
     } catch (e: Exception) {
-        Err(FileError.WriteFailed(this, IoCause.of(e), e))
+        Err(FileError.WriteFailed(this, SystemCause.of(e), e))
     }
 }
 
@@ -74,7 +74,7 @@ internal inline fun made(
 } catch (_: FileAlreadyExistsException) {
     Err(path.alreadyExists())
 } catch (e: IOException) {
-    Err(FileError.WriteFailed(path, IoCause.of(e), e))
+    Err(FileError.WriteFailed(path, SystemCause.of(e), e))
 } catch (e: InterruptedException) {
     // Process.waitFor clears the interrupt as it throws, so it is set again for whoever asked this thread to stop.
     Thread.currentThread().interrupt()

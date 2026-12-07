@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -184,7 +185,7 @@ internal fun Path.refusalOf(
     val info = try {
         opened.info()
     } catch (e: Exception) {
-        return if (e.causeAt(this) == IoCause.NotFound) FileError.NotFound(this) else inaccessible(this, e)
+        return if (e.causeAt(this) == SystemCause.NotFound) FileError.NotFound(this) else inaccessible(this, e)
     }
     val judged = when {
         private -> info.unprivateAt(file, asked = this)
@@ -322,7 +323,7 @@ internal fun Path.metadata(
  */
 internal fun Path.inaccessibleUnlessGone(failure: Exception): Result<Nothing, FileError.LookupError> {
     // Not looked up again: a file renamed into place since would turn this NotFound into Inaccessible.
-    if (failure.ioCause() == IoCause.NotFound) return Err(FileError.NotFound(this))
+    if (failure.ioCause() == SystemCause.NotFound) return Err(FileError.NotFound(this))
     return metadata().flatMap { Err(inaccessible(this, failure)) }
 }
 
@@ -336,9 +337,15 @@ internal fun Path.inaccessibleUnlessGone(failure: Exception): Result<Nothing, Fi
 public fun Path.pathError(): FileError.LookupError? =
     if (toString().isEmpty()) FileError.NotFound(this) else refusedName()?.error
 
-/** [pathError] as the error result every public call returns for it. */
+/**
+ * [pathError] as the error result every public call returns for it, after [FileError.Unsupported] where kern cannot
+ * call the system's C library at all.
+ */
 @OptIn(InternalKernApi::class)
-internal fun Path.refusedPath(): Err<FileError.LookupError>? = pathError()?.let(::Err)
+internal fun Path.refusedPath(): Err<FileError.LookupError>? = (unsupportedHere(this) ?: pathError())?.let(::Err)
+
+/** [FileError.Unsupported] for [path] where kern cannot call the system's C library from this runtime, else null. */
+internal expect fun unsupportedHere(path: Path): FileError.Unsupported?
 
 /**
  * [FileError.InvalidName] for a path holding a NUL, which a native call reads as the end of the path and so would

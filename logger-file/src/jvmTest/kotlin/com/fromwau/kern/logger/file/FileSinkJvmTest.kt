@@ -3,8 +3,8 @@ package com.fromwau.kern.logger.file
 import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileType
-import com.fromwau.kern.fs.IoCause
 import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
@@ -129,7 +129,7 @@ class FileSinkJvmTest {
                     override fun append(bytes: ByteArray): EmptyResult<FileError> {
                         if (!fail) return opened.append(bytes)
                         fail = false
-                        return Err(FileError.WriteFailed(path, IoCause.Other, IOException("refused")))
+                        return Err(FileError.WriteFailed(path, SystemCause.Other, IOException("refused")))
                     }
                 }
             }

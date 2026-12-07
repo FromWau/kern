@@ -1,8 +1,9 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.LinuxCpu
-import com.fromwau.kern.host.currentLinuxCpu
-import com.fromwau.kern.host.currentLinuxFfmProblem
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.nativeUnavailableHere
 import com.fromwau.kern.host.effectiveUserId
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -19,43 +20,6 @@ import java.nio.charset.Charset
 import kotlin.time.Instant
 import kotlinx.io.Buffer
 import kotlinx.io.files.Path
-
-/** The `open` flags fs passes, whose values differ between x86_64 and aarch64 for the last two. */
-internal enum class OpenFlag(
-    val x86: Int,
-    val arm: Int,
-) {
-    RDONLY(0, 0),
-    NONBLOCK(0x800, 0x800),
-    CLOEXEC(0x80000, 0x80000),
-    DIRECTORY(0x10000, 0x4000),
-    NOFOLLOW(0x20000, 0x8000),
-    ;
-
-    val bit: Int get() = if (currentLinuxCpu == LinuxCpu.Aarch64) arm else x86
-}
-
-/** The errno values fs tells apart on Linux, the same on x86_64 and aarch64. */
-internal enum class FsErrno(val number: Int) {
-    EPERM(1),
-    ENOENT(2),
-    EINTR(4),
-    ENXIO(6),
-    EACCES(13),
-    ENOTDIR(20),
-    ENOSPC(28),
-    EROFS(30),
-    ELOOP(40),
-    EDQUOT(122),
-    ;
-
-    companion object {
-        fun fromOrNull(number: Int): FsErrno? = entries.firstOrNull { it.number == number }
-    }
-}
-
-/** Linux's value for the errno [name] kern types. */
-private fun linuxErrnoValue(name: Errno): Int = FsErrno.valueOf(name.name).number
 
 private const val AT_EMPTY_PATH = 0x1000
 private const val AT_SYMLINK_NOFOLLOW = 0x100
@@ -122,7 +86,7 @@ internal class FfmFiles private constructor() {
         var fd: Int
         do {
             fd = openat.invokeWithArguments(state, folder, path, flags, 0) as Int
-        } while (fd < 0 && state.errno() == FsErrno.EINTR.number)
+        } while (fd < 0 && state.errno() == Errno.EINTR.linux)
         if (fd >= 0) Opened.Fd(fd) else Opened.Failed(state.errno())
     }
 
@@ -185,7 +149,7 @@ internal class FfmFiles private constructor() {
             is Opened.Fd -> opened.fd
             is Opened.Failed -> {
                 // An open for a device with nothing behind it, such as the terminal of a process that has none.
-                if (opened.errno == FsErrno.ENXIO.number) {
+                if (opened.errno == Errno.ENXIO.linux) {
                     val type = typeThere(path, followLinks) ?: FileType.Other
                     if (!type.isReadable(streams)) throw NotRegularFileFailure(type)
                 }
@@ -244,20 +208,19 @@ internal class FfmFiles private constructor() {
         var count: Long
         do {
             count = readCall.invokeWithArguments(state, fd, chunk, chunk.byteSize()) as Long
-            if (count < 0 && state.errno() != FsErrno.EINTR.number) throw failure(state.errno(), path)
+            if (count < 0 && state.errno() != Errno.EINTR.linux) throw failure(state.errno(), path)
         } while (count < 0)
         if (count == 0L) return -1L
         sink.write(chunk.asSlice(0, count).toArray(java.lang.foreign.ValueLayout.JAVA_BYTE))
         count
     }
 
-    /** [errno] from a call on [about] as the failure fs types by its cause; a path through a file is not found. */
+    /** [errno] from a call on [about] as the failure fs types by its cause. */
     private fun failure(
         errno: Int,
         about: Path,
     ): OsCallFailure {
-        val cause = if (errno == FsErrno.ENOTDIR.number) IoCause.NotFound else causeOfErrno(errno, ::linuxErrnoValue)
-        return OsCallFailure(cause, about, reason(errno))
+        return OsCallFailure(SystemCause.ofErrno(errno), about, reason(errno))
     }
 
     private fun reason(errno: Int): String {
@@ -266,17 +229,39 @@ internal class FfmFiles private constructor() {
     }
 
     companion object {
-        /** The calls, made once, or null off Linux or where the JVM refuses native access. */
-        val here: FfmFiles? by lazy {
-            if (currentLinuxFfmProblem != null) return@lazy null
-            try {
-                FfmFiles()
+        private val made: Made by lazy { make() }
+
+        /** The calls, made once, or null where kern cannot reach the C library, as [unavailable] says why. */
+        val here: FfmFiles? get() = (made as? Made.Calls)?.calls
+
+        /** Why there are no calls here, or null where there are. */
+        val unavailable: NativeUnavailable? get() = (made as? Made.Refused)?.why
+
+        /** The calls, or throws [NativeUnavailableFailure] for why there are none. */
+        fun calls(): FfmFiles = when (val made = made) {
+            is Made.Calls -> made.calls
+            is Made.Refused -> throw NativeUnavailableFailure(made.why)
+        }
+
+        private fun make(): Made {
+            nativeUnavailableHere?.let { return Made.Refused(it) }
+            return try {
+                Made.Calls(FfmFiles())
+            } catch (_: NoSuchElementException) {
+                // A symbol this C library lacks, as statx before glibc 2.28.
+                Made.Refused(NativeUnavailable.OldLibc)
             } catch (_: Exception) {
-                null
+                Made.Refused(NativeUnavailable.NativeAccessDenied)
             } catch (_: LinkageError) {
-                null
+                Made.Refused(NativeUnavailable.NativeAccessDenied)
             }
         }
+    }
+
+    private sealed interface Made {
+        class Calls(val calls: FfmFiles) : Made
+
+        class Refused(val why: NativeUnavailable) : Made
     }
 }
 

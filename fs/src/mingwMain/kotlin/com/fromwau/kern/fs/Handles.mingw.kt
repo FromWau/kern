@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -103,7 +104,7 @@ internal fun writeFully(
                 }
                 // Asked again, it would take nothing again, forever.
                 if (written.value == 0u) {
-                    return@memScoped OsCallFailure(IoCause.Other, path, "wrote none of the $left bytes left")
+                    return@memScoped OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
                 }
                 offset += written.value.toInt()
             }

@@ -3,10 +3,9 @@
 package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.FileError
-import com.fromwau.kern.fs.IoCause
 import com.fromwau.kern.fs.alreadyExists
-import com.fromwau.kern.fs.ofErrno
 import com.fromwau.kern.fs.pathError
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -63,7 +62,7 @@ private fun Path.made(result: Int): EmptyResult<FileError> {
 
 private fun Path.writeFailed(code: Int): FileError.WriteFailed {
     val words = strerror(code)?.toKString() ?: "errno $code"
-    return FileError.WriteFailed(this, IoCause.ofErrno(code), IOException("$this: $words"))
+    return FileError.WriteFailed(this, SystemCause.ofErrno(code), IOException("$this: $words"))
 }
 
 /** `0666`, which the umask narrows as it does for any new file. */

@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -820,7 +821,7 @@ class LeftoversTest {
             val expected = LeftoverScan(
                 found = listOf(Leftover.Temp(dir / "notes" / "ok" / "a.md", temp, A_WRITE_START)),
                 throughLinks = emptyList(),
-                failed = listOf(ScanFailure(locked, FileError.Inaccessible(locked, IoCause.Denied, null))),
+                failed = listOf(ScanFailure(locked, FileError.Inaccessible(locked, SystemCause.Denied, null))),
                 passedOver = emptyList(),
             )
             assertEquals(Ok(expected), dir.leftoversIn(depth = Int.MAX_VALUE))
@@ -835,7 +836,7 @@ class LeftoversTest {
         (sub / ".a.md.$A_WRITE_ID.tmp").writeRaw("x")
 
         notes.whileUnsearchable(sub) {
-            val failed = listOf(ScanFailure(sub, FileError.Inaccessible(sub, IoCause.Denied, null)))
+            val failed = listOf(ScanFailure(sub, FileError.Inaccessible(sub, SystemCause.Denied, null)))
             val expected = LeftoverScan(emptyList(), emptyList(), failed, emptyList())
             assertEquals(Ok(expected), dir.leftoversIn(depth = Int.MAX_VALUE))
         }
@@ -847,7 +848,7 @@ class LeftoversTest {
         val entry = (notes / "app.toml").also { createDirectoriesRaw(notes) }.writeRaw("a = 1")
 
         notes.whileUnsearchable(entry) {
-            val failed = listOf(ScanFailure(entry, FileError.Inaccessible(entry, IoCause.Denied, null)))
+            val failed = listOf(ScanFailure(entry, FileError.Inaccessible(entry, SystemCause.Denied, null)))
             assertEquals(Ok(LeftoverScan(emptyList(), emptyList(), failed, emptyList())), notes.leftoversIn())
         }
     }
@@ -855,7 +856,8 @@ class LeftoversTest {
     @Test
     fun `leftoversIn of a folder it cannot list is the error of the call`() {
         dir.whileUnlistable {
-            assertEquals(Err(FileError.Inaccessible(dir, IoCause.Denied, null)), dir.leftoversIn(depth = Int.MAX_VALUE))
+            val denied = Err(FileError.Inaccessible(dir, SystemCause.Denied, null))
+            assertEquals(denied, dir.leftoversIn(depth = Int.MAX_VALUE))
         }
     }
 
@@ -871,7 +873,7 @@ class LeftoversTest {
             val expected = LeftoverScan(
                 found = listOf(Leftover.Temp(app.config / "app.toml", temp, A_WRITE_START)),
                 throughLinks = emptyList(),
-                failed = listOf(ScanFailure(locked, FileError.Inaccessible(locked, IoCause.Denied, null))),
+                failed = listOf(ScanFailure(locked, FileError.Inaccessible(locked, SystemCause.Denied, null))),
                 passedOver = emptyList(),
             )
             assertEquals(Ok(expected), app.leftovers())

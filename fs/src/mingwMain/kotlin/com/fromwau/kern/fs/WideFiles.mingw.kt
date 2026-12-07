@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.alloc
@@ -69,7 +70,7 @@ internal object WideFileCalls : FileCalls {
         mustExist: Boolean,
     ) {
         val failure = deleteLink(path) ?: return
-        if (!mustExist && failure.ioCause() == IoCause.NotFound) return
+        if (!mustExist && failure.ioCause() == SystemCause.NotFound) return
         throw failure
     }
 

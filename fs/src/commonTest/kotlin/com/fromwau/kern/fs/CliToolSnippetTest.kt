@@ -7,6 +7,7 @@ import com.fromwau.kern.dirs.IgnoredBecause
 import com.fromwau.kern.dirs.IgnoredVariable
 import com.fromwau.kern.dirs.toError
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -136,7 +137,7 @@ class CliToolSnippetTest {
     fun exitCode(failure: FileError): Int = when (failure) {
         is FileError.LockBusy -> 3
         is FileError.Refused, is FileError.RunTempClaimed -> 4
-        is FileError.WriteFailed -> if (failure.cause == IoCause.NoSpace) 5 else 1
+        is FileError.WriteFailed -> if (failure.cause == SystemCause.NoSpace) 5 else 1
         is FileError.PendingBackup -> 6
         else -> 1
     }
@@ -243,8 +244,8 @@ class CliToolSnippetTest {
         val backup = Leftover.Backup(file = path, copy = dir / ".x.$A_WRITE_ID.bak", startedAt = null)
 
         assertEquals(4, exitCode(FileError.RunTempClaimed(path, holderPid = null)))
-        assertEquals(5, exitCode(FileError.WriteFailed(path, IoCause.NoSpace, exception = null)))
-        assertEquals(1, exitCode(FileError.WriteFailed(path, IoCause.Denied, exception = null)))
+        assertEquals(5, exitCode(FileError.WriteFailed(path, SystemCause.NoSpace, exception = null)))
+        assertEquals(1, exitCode(FileError.WriteFailed(path, SystemCause.Denied, exception = null)))
         assertEquals(6, exitCode(FileError.PendingBackup(path, backup)))
         assertEquals(1, exitCode(FileError.NotFound(Path("x"))))
     }

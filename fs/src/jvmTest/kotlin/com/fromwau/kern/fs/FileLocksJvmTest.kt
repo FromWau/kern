@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -124,7 +125,7 @@ class FileLocksJvmTest {
         File(file.toString()).setWritable(false)
         assumeFalse(File(file.toString()).canWrite(), "this user writes files whatever their mode")
 
-        assertEquals(IoCause.Denied, file.withLock { }.assertError<FileError.LockFailed>().cause)
+        assertEquals(SystemCause.Denied, file.withLock { }.assertError<FileError.LockFailed>().cause)
     }
 
     @Test

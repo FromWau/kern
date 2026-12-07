@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.setModifiedAt
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -425,7 +426,7 @@ class DocsTasksJvmTest {
             if (torn) return file.append(bytes)
             torn = true
             file.append(bytes.copyOf(bytes.size / 2)).assertSuccess()
-            return Err(FileError.WriteFailed(path, IoCause.NoSpace, exception = null))
+            return Err(FileError.WriteFailed(path, SystemCause.NoSpace, exception = null))
         }
     }
 

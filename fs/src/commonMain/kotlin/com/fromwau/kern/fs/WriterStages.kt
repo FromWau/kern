@@ -160,6 +160,7 @@ internal fun FileError.placedAs(
         is FileError.NotFound -> copy(path = moved(path))
         is FileError.AlreadyExists -> copy(path = moved(path))
         is FileError.Inaccessible -> copy(path = moved(path))
+        is FileError.Unsupported -> copy(path = moved(path))
         is FileError.NotRegularFile -> copy(path = moved(path))
         is FileError.NotASymlink -> copy(path = moved(path))
         is FileError.NotADirectory -> copy(path = moved(path))

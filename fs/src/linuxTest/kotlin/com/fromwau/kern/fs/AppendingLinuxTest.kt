@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
@@ -127,14 +128,14 @@ class AppendingLinuxTest {
     }
 
     @Test
-    fun `a write past the file size limit is WriteFailed for Other in the system's words`() {
+    fun `a write past the file size limit is WriteFailed for FileTooLarge in the system's words`() {
         val opened = file.openAppend().assertSuccess()
 
         val refused = withFileSizeLimit(bytes = 4) { opened.append("past the limit\n".encodeToByteArray()) }
         opened.close()
 
         val error = refused.assertError<FileError.WriteFailed>()
-        assertEquals(IoCause.Other, error.cause)
+        assertEquals(SystemCause.FileTooLarge, error.cause)
         assertEquals("$file: File too large", error.exception?.message)
     }
 
@@ -148,7 +149,7 @@ class AppendingLinuxTest {
 
             val failure = file.openAppend().assertError<FileError.WriteFailed>()
 
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
             assertEquals("$file: Permission denied", failure.exception?.message)
         } finally {
             file.setMode(S_IRUSR or S_IWUSR)
@@ -192,7 +193,7 @@ class AppendingLinuxTest {
             folder.withMode(0) {
                 val failure = opened.state().assertError<FileError.Inaccessible>()
                 assertEquals(folder / "app.log", failure.path)
-                assertEquals(IoCause.Denied, failure.cause)
+                assertEquals(SystemCause.Denied, failure.cause)
             }
         } finally {
             opened.close()

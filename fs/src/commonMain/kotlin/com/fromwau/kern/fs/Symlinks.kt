@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -101,7 +102,7 @@ private fun Path.notASymlink(): Result<Nothing, FileError> =
  * @return [FileError.AlreadyExists] for anything already at this path, which is never replaced;
  *   [FileError.InvalidName] with [NameProblem.DriveRelative] for a drive-relative [target] on Windows;
  *   [FileError.WriteFailed] with the platform's cause when the link could not be made otherwise, such as for a missing
- *   folder to make it in, which is not created and is the cause [IoCause.NotFound]. Windows native, which is
+ *   folder to make it in, which is not created and is the cause [SystemCause.NotFound]. Windows native, which is
  *   unverified, needs Developer Mode or the right to make links.
  */
 @OptIn(InternalKernApi::class)

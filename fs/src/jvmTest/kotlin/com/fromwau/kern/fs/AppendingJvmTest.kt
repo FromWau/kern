@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
@@ -182,7 +183,7 @@ class AppendingJvmTest {
         opened.close()
 
         assertEquals(Ok(Unit), appended)
-        assertEquals(IoCause.Denied, last.assertError<FileError.Inaccessible>().cause)
+        assertEquals(SystemCause.Denied, last.assertError<FileError.Inaccessible>().cause)
     }
 
     @Test
@@ -193,7 +194,7 @@ class AppendingJvmTest {
 
         val failure = file.openAppend().assertError<FileError.WriteFailed>()
 
-        assertEquals(IoCause.Denied, failure.cause)
+        assertEquals(SystemCause.Denied, failure.cause)
         assertIs<AccessDeniedException>(failure.exception)
     }
 
@@ -206,7 +207,7 @@ class AppendingJvmTest {
             File(file.toString()).writeText("")
         }.assertError<FileError.WriteFailed>()
 
-        assertEquals(IoCause.Other, failure.cause)
+        assertEquals(SystemCause.Other, failure.cause)
         assertEquals("replaced while it was being opened", failure.exception?.message)
     }
 
@@ -233,7 +234,7 @@ class AppendingJvmTest {
             val failure = opened.state().assertError<FileError.Inaccessible>()
 
             assertEquals(folder / "app.log", failure.path)
-            assertEquals(IoCause.Denied, failure.cause)
+            assertEquals(SystemCause.Denied, failure.cause)
         } finally {
             Files.setPosixFilePermissions(nio, PosixFilePermissions.fromString("rwx------"))
             opened.close()
