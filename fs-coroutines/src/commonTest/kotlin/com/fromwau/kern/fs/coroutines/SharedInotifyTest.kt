@@ -84,7 +84,7 @@ class SharedInotifyTest {
     }
 
     @Test
-    fun `a missing folder after one watched leaves only the other watchers' watches`() {
+    fun `a missing folder after one watched leaves only the watches of the other watchers`() {
         val keeper = watch(mapOf("/w/z" to setOf("a")))
 
         val watch = inotify.subscribe(mapOf(Path("/w/x") to setOf("a"), Path("/w/missing") to setOf("a")))
@@ -237,7 +237,7 @@ class SharedInotifyTest {
     }
 
     @Test
-    fun `a watch past the limit takes the place of another watch's folders above`() = runBlocking {
+    fun `a watch past the limit takes the place of the folders above of another watch`() = runBlocking {
         // Room for one watch's folder, file and folder above, and the other's folder, but not its file.
         val kernel = FakeInotifyCalls(existing = setOf("/w", "/w/x", "/w/x/a", "/w/y", "/w/y/b"), watchLimit = 4)
         val inotify = SharedInotify(kernel)

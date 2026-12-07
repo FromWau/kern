@@ -69,7 +69,7 @@ class ReaderTest {
     }
 
     @Test
-    fun `a writer's reader reads below its root and can not be used as a Writer`() {
+    fun `the reader of a writer reads below its root and can not be used as a Writer`() {
         (rootPath / "a").writeRaw("a")
         val writer = rootPath.writer().assertSuccess()
 

@@ -61,7 +61,7 @@ class ReadmeSnippetsTest {
     }
 
     @Test
-    fun `exec's quick start runs ls to its end and prints what it wrote`() {
+    fun `the exec quick start runs ls to its end and prints what it wrote`() {
         listFilesMain()
 
         val ls = runBlocking { SystemStarter.run(Command(listOf("ls", "-la")), timeout = 10.seconds) }

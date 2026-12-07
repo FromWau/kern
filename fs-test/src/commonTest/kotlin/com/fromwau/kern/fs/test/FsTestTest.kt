@@ -55,7 +55,7 @@ class FsTestTest {
     }
 
     @Test
-    fun `the temp root is TMPDIR when it is an absolute path and the platform's otherwise`() {
+    fun `the temp root is TMPDIR when it is an absolute path and the platform default otherwise`() {
         assertEquals(Path("/scratch"), tempRoot(mapOf("TMPDIR" to "/scratch")::get))
         assertEquals(platformTempRoot(), tempRoot(mapOf("TMPDIR" to "relative")::get))
         assertEquals(platformTempRoot(), tempRoot(emptyMap<String, String>()::get))

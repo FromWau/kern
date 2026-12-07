@@ -43,7 +43,7 @@ class PathPendingBackupTest {
     }
 
     @Test
-    fun `a Path write through a link is PendingBackup for a backup beside the link's target`() {
+    fun `a Path write through a link is PendingBackup for a backup beside the target of the link`() {
         createDirectoriesRaw(dir / "dotfiles")
         val target = dir / "dotfiles" / "l.md"
         target.writeRaw("half")
@@ -64,7 +64,7 @@ class PathPendingBackupTest {
     }
 
     @Test
-    fun `a Path write through a folder link is PendingBackup with that link as the backup's via`() {
+    fun `a Path write through a folder link is PendingBackup with that link as the via of the backup`() {
         leaveBackupInDotfiles()
         val folder = links.make(dir / "config", Path("dotfiles"))
 
@@ -75,7 +75,7 @@ class PathPendingBackupTest {
     }
 
     @Test
-    fun `a Writer write through a folder link is PendingBackup with that link as the backup's via`() {
+    fun `a Writer write through a folder link is PendingBackup with that link as the via of the backup`() {
         createDirectoriesRaw(dir / "elsewhere" / "b")
         createDirectoriesRaw(dir / "a")
         (dir / "elsewhere" / "b" / "x.md").writeRaw("half")

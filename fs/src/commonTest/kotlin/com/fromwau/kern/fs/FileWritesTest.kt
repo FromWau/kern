@@ -155,7 +155,7 @@ class FileWritesTest {
     }
 
     @Test
-    fun `a write without executable keeps an existing file's execute bits`() {
+    fun `a write without executable keeps the execute bits of an existing file`() {
         val file = (dir / "run.sh").writeRaw("old")
         setFilePermissions(file, 0b111_101_101)
         if (file.bits() == null) return
@@ -726,7 +726,7 @@ class FileWritesTest {
     }
 
     @Test
-    fun `a temp file kept under a name of someone's own is not a leftover temp`() {
+    fun `a temp file kept under a name someone chose is not a leftover temp`() {
         val target = (dir / "held.toml").writeRaw("a = 1")
         (dir / ".held.toml.draft.tmp").writeRaw("a = 1")
         (dir / ".held.toml.tmp").writeRaw("a = 1")
@@ -760,7 +760,7 @@ class FileWritesTest {
     }
 
     @Test
-    fun `a copy kept beside the file under a name of someone's own is not a leftover backup`() {
+    fun `a copy kept beside the file under a name someone chose is not a leftover backup`() {
         // Keeping one before an edit is an ordinary habit, and it must not read as a write that died.
         val target = (dir / "held.toml").writeRaw("a = 1")
         (dir / ".held.toml.before-my-edit.bak").writeRaw("a = 1")

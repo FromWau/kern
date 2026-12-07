@@ -13,7 +13,7 @@ class EntriesTest {
     }
 
     @Test
-    fun `an entry without a name is skipped as Windows' hidden drive entries are`() {
+    fun `an entry without a name is skipped as the hidden drive entries of Windows are`() {
         val variables = LinkedHashMap<String, String>()
         listOf("=C:=C:\\work", "=x", "no equals sign", "PATH=/bin").forEach(variables::putEntry)
 
@@ -21,7 +21,7 @@ class EntriesTest {
     }
 
     @Test
-    fun `an encoded surrogate in a value reads as one U+FFFD per byte as every kern module reads it`() {
+    fun `an encoded surrogate in a value reads as one replacement character per byte as every kern module reads it`() {
         val variables = LinkedHashMap<String, String>()
         val surrogate = byteArrayOf(0xED.toByte(), 0xA0.toByte(), 0x80.toByte())
         variables.putEntry("A=".encodeToByteArray() + surrogate + "b".encodeToByteArray())

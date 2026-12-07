@@ -442,7 +442,7 @@ class WriterTest {
     }
 
     @Test
-    fun `a child writer follows a link up to its parent's root`() {
+    fun `a child writer follows a link up to the root of its parent`() {
         val child = writer.writer("c").assertSuccess()
         (rootPath / "c" / "up").createSymlink(Path("..")).assertSuccess()
 
@@ -451,7 +451,7 @@ class WriterTest {
     }
 
     @Test
-    fun `a child writer refuses a link leading out of its parent's root`() {
+    fun `a child writer refuses a link leading out of the root of its parent`() {
         val child = writer.writer("c").assertSuccess()
         (rootPath / "c" / "out").createSymlink(Path("../../outside")).assertSuccess()
 
@@ -481,7 +481,7 @@ class WriterTest {
     }
 
     @Test
-    fun `a shared writer's copy with keepAttributes of a private writer's file stays 600`() {
+    fun `a copy by a shared writer with keepAttributes of a file of a private writer stays 600`() {
         if (!hasPermissions()) return
         val secrets = (dir / "secrets").privateWriter().assertSuccess()
         secrets.writeText("token", "s3cret").assertSuccess()
@@ -1002,7 +1002,7 @@ class WriterTest {
     }
 
     @Test
-    fun `switchSymlink's target check and a walk following a link with that target agree`() {
+    fun `the target check of switchSymlink and a walk following a link with that target agree`() {
         (rootPath / "data.txt").writeRaw("in")
         val outsideFile = (outside / "data.txt").writeRaw("out")
         createDirectoriesRaw(rootPath / "sub")
@@ -1181,7 +1181,7 @@ class WriterTest {
     }
 
     @Test
-    fun `copyFrom keeps the source's modification time with keepAttributes`() {
+    fun `copyFrom keeps the modification time of the source with keepAttributes`() {
         val source = (dir / "source").writeRaw("copied")
         val longAgo = Instant.fromEpochSeconds(1_000_000_000)
         source.setModifiedAt(longAgo).assertSuccess()
@@ -1313,7 +1313,7 @@ class WriterTest {
     }
 
     @Test
-    fun `restore refuses a link at the file's name and keeps the backup`() {
+    fun `restore refuses a link at the name of the file and keeps the backup`() {
         val theirs = (rootPath / "theirs.md").writeRaw("theirs")
         (rootPath / "p.md").createSymlink(theirs).assertSuccess()
         val copy = (rootPath / ".p.md.$A_WRITE_ID.bak").writeRaw("whole")
@@ -1325,7 +1325,7 @@ class WriterTest {
     }
 
     @Test
-    fun `a child writer's discard of a leftover outside its root names its boundary`() {
+    fun `the discard by a child writer of a leftover outside its root names its boundary`() {
         val child = writer.writer("sub").assertSuccess()
         val copy = (rootPath / ".p.md.$A_WRITE_ID.tmp").writeRaw("new")
         val leftover = writer.leftovers().assertSuccess().found.single()

@@ -42,7 +42,7 @@ class DestinationTest {
     )
 
     @Test
-    fun `an inherited stdout is this process's own`() {
+    fun `an inherited stdout is the stdout of this process`() {
         // Read before any redirection: dash points its own fd 1 at the target of a command's >&2 while it runs.
         val script = "child=\$(readlink /proc/\$\$/fd/1); parent=\$(readlink /proc/\$PPID/fd/1); " +
             "echo \"\$child \$parent\" >&2"

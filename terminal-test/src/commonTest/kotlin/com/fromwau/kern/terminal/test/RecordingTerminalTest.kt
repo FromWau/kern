@@ -174,7 +174,7 @@ class RecordingTerminalTest {
     }
 
     @Test
-    fun `standard output's failure comes before standard error's and neither hides the other`() {
+    fun `the standard output failure comes before the standard error one and neither hides the other`() {
         val terminal = RecordingTerminal()
 
         terminal.failWith(WriteError.Refused(Stream.Err, "No space left on device"))

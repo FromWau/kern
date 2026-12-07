@@ -95,7 +95,7 @@ class DispatcherTest {
     }
 
     @Test
-    fun `the system's watch waits on the dispatcher it is given`() = inRealTime {
+    fun `the system watch waits on the dispatcher it is given`() = inRealTime {
         val waker = openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker ?: return@inRealTime
         waker.use { it.next(dispatcher) }
 

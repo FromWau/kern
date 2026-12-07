@@ -160,7 +160,7 @@ class MirrorRemovalReasonTest {
     }
 
     @Test
-    fun `by default a FIFO over a file removes the stale file and keeps what is at the FIFO's place`() {
+    fun `by default a FIFO over a file removes the stale file and keeps what is at the place of the FIFO`() {
         (root / "a.txt").writeRaw("a")
         (root / "b.txt").writeRaw("b")
         (root / "old.txt").writeRaw("old")
@@ -237,7 +237,7 @@ class MirrorRemovalReasonTest {
     }
 
     @Test
-    fun `a folder in a file's way with part of its removals approved stays whole and the file is a failure`() {
+    fun `a folder in the way of a file with part of its removals approved stays whole and the file is a failure`() {
         (root / "x").writeRaw("file")
         createDirectoriesRaw(dst / "x")
         (dst / "x" / "a.txt").writeRaw("old")

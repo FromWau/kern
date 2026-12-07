@@ -64,7 +64,7 @@ class TrustedReadTest {
     }
 
     @Test
-    fun `a trusted read of a file too large that others may write is Refused as a writer's read is`() {
+    fun `a trusted read of a file too large that others may write is Refused as the read of a writer is`() {
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
         val reader = dir.writer().assertSuccess()
@@ -102,7 +102,7 @@ class TrustedReadTest {
     }
 
     @Test
-    fun `a reader's trusted read refuses a file others may write through a link naming the file and the link asked`() {
+    fun `a reader reading trusted refuses a file others may write through a link naming the file and the link asked`() {
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
         val reader = dir.reader().assertSuccess()
@@ -141,7 +141,7 @@ class TrustedReadTest {
     }
 
     @Test
-    fun `a reader's trusted read refuses a link into a folder the group may write naming that folder`() {
+    fun `the trusted read of a reader refuses a link into a folder the group may write naming that folder`() {
         dotfiles.chmod(0b111_111_000).assertSuccess()
         if (!hasPermissions()) return
         val reader = dir.reader().assertSuccess()
@@ -193,7 +193,7 @@ class TrustedReadTest {
     }
 
     @Test
-    fun `a writer's trusted read through a folder link names the real file it refused and the name asked`() {
+    fun `the trusted read of a writer through a folder link names the real file it refused and the name asked`() {
         dir.chmod(0b111_000_000).assertSuccess()
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return

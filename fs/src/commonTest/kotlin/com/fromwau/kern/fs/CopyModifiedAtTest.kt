@@ -35,14 +35,14 @@ class CopyModifiedAtTest {
     }
 
     @Test
-    fun `copyFrom with modifiedAt and keepAttributes gives the copy the time asked for over the source's`() {
+    fun `copyFrom with modifiedAt and keepAttributes gives the copy the time asked for over that of the source`() {
         writer.copyFrom(source, "a.md", keepAttributes = true, modifiedAt = given).assertSuccess()
 
         assertEquals(given, modifiedAt(writer.root / "a.md"))
     }
 
     @Test
-    fun `copyFrom with keepAttributes and no modifiedAt gives the copy the source's time`() {
+    fun `copyFrom with keepAttributes and no modifiedAt gives the copy the time of the source`() {
         writer.copyFrom(source, "a.md", keepAttributes = true).assertSuccess()
 
         assertEquals(sourceTime, modifiedAt(writer.root / "a.md"))
@@ -59,7 +59,7 @@ class CopyModifiedAtTest {
     }
 
     @Test
-    fun `copyTo with modifiedAt and keepAttributes gives the copy the time asked for over the source's`() {
+    fun `copyTo with modifiedAt and keepAttributes gives the copy the time asked for over that of the source`() {
         val target = dir / "b.md"
 
         source.copyTo(target, keepAttributes = true, modifiedAt = given).assertSuccess()

@@ -65,7 +65,7 @@ class PkgInstallSnippetTest {
     }
 
     @Test
-    fun `the install under a lock passes the install's own error on as it is and releases the lock`() = runTest {
+    fun `the install under a lock passes the own error of the install on as it is and releases the lock`() = runTest {
         manifest = " "
 
         assertEquals(Err(PkgError.BadManifest), installLocked())
@@ -73,7 +73,7 @@ class PkgInstallSnippetTest {
     }
 
     @Test
-    fun `the install under a lock wraps a busy lock in the app's File case`() = runTest {
+    fun `the install under a lock wraps a busy lock in the File case of the app`() = runTest {
         cache.tryLock("pkg.lock").assertSuccess().use {
             val failure = assertIs<Result.Error<PkgError>>(installLocked()).error
 

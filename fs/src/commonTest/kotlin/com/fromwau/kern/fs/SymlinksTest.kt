@@ -24,7 +24,7 @@ class SymlinksTest {
     }
 
     @Test
-    fun `a folder's real path joined with a name is that file's real path`() {
+    fun `the real path of a folder joined with a name is the real path of that file`() {
         val dir = newTempDir()
         try {
             val file = Path(dir, "a.txt").writeRaw("a")

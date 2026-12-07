@@ -146,7 +146,7 @@ class SingleInstanceTest {
     }
 
     @Test
-    fun `singleInstance locks a dot lock file in state and leaves this process's pid beside it for you alone`() {
+    fun `singleInstance locks a dot lock file in state and leaves the pid of this process beside it for you alone`() {
         val held = app.singleInstance("mirror").assertSuccess()
 
         held.use {

@@ -76,7 +76,7 @@ class ChangesLinkTest {
         { it is Result.Success && it.value.size == bytes }
 
     @Test
-    fun `an edit of a link's target in another folder is an answer`() {
+    fun `an edit of a link target in another folder is an answer`() {
         val target = dotfiles / "app.toml"
         target.writeText("a = 1").assertSuccess()
         link.createSymlink(Path("../dotfiles/app.toml")).assertSuccess()
@@ -89,7 +89,7 @@ class ChangesLinkTest {
     }
 
     @Test
-    fun `a link pointed elsewhere is an answer and its new target's folder is watched from then on`() {
+    fun `a link pointed elsewhere is an answer and the folder of its new target is watched from then on`() {
         val old = dotfiles / "app.toml"
         val other = (dir / "other").also { it.createDirectories().assertSuccess() }
         val new = other / "app.toml"
@@ -107,7 +107,7 @@ class ChangesLinkTest {
     }
 
     @Test
-    fun `an edit of a link's target in the link's own folder is an answer`() {
+    fun `an edit of a link target in the own folder of the link is an answer`() {
         val target = conf / "app.real.toml"
         target.writeText("a = 1").assertSuccess()
         link.createSymlink(Path("app.real.toml")).assertSuccess()

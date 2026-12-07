@@ -53,7 +53,7 @@ class BaseDirsTest {
     }
 
     @Test
-    fun `forApp appends the app's folder to each system data and config root`() {
+    fun `forApp appends the app folder to each system data and config root`() {
         val system = base.copy(
             dataDirs = listOf(Path("/usr/local/share"), Path("/usr/share")),
             configDirs = listOf(Path("/etc/xdg")),
@@ -68,7 +68,7 @@ class BaseDirsTest {
     }
 
     @Test
-    fun `cache sharing the state root goes in a folder of its own inside the app's state`() {
+    fun `cache sharing the state root goes in a folder of its own inside the app state`() {
         val shared = base.copy(cacheHome = base.stateHome).forApp("myapp").assertSuccess()
 
         assertEquals(Path("/state/myapp"), shared.state)
@@ -103,7 +103,7 @@ class BaseDirsTest {
     }
 
     @Test
-    fun `an app id under the Windows naming is the application's folder inside the organization's`() {
+    fun `an app id under the Windows naming is the application folder inside the organization folder`() {
         val windows = base.copy(naming = AppNaming.Windows, cacheHome = base.stateHome)
         val dirs = windows.forApp(barApp).assertSuccess()
 
@@ -187,7 +187,7 @@ class BaseDirsTest {
     }
 
     @Test
-    fun `roots under a scratch folder give the app's folders under it`() {
+    fun `roots under a scratch folder give the app folders under it`() {
         val scratch = Path("/scratch")
 
         // The README's In a test example, as written there.

@@ -99,7 +99,7 @@ class FileLockReleaseTest {
     }
 
     @Test
-    fun `a throw from a build is rethrown as it is when its stage's claim will not release`() {
+    fun `a throw from a build is rethrown as it is when the claim of its stage will not release`() {
         val boom = Boom()
         val site = dir / "site"
 

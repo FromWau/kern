@@ -101,7 +101,7 @@ class LeftoversTest {
     }
 
     @Test
-    fun `leftoversIn lists the oldest write first and one write's copies in name order`() {
+    fun `leftoversIn lists the oldest write first and the copies of one write in name order`() {
         val earlier = Instant.fromEpochMilliseconds(1_000)
         val later = Instant.fromEpochMilliseconds(2_000)
         val laterTemp = (dir / ".a.toml.${idStartedAt(later)}.tmp").writeRaw("x")
@@ -227,7 +227,7 @@ class LeftoversTest {
     }
 
     @Test
-    fun `a writer restore puts the backup's content back and deletes the backup`() {
+    fun `a writer restore puts the content of the backup back and deletes the backup`() {
         val file = (dir / "app.toml").writeRaw("a = 1\nb =")
         val backup = (dir / ".app.toml.$A_WRITE_ID.bak").writeRaw("a = 1\nb = 2")
 
@@ -249,7 +249,7 @@ class LeftoversTest {
     }
 
     @Test
-    fun `a writer restore gives a missing file the backup's permissions`() {
+    fun `a writer restore gives a missing file the permissions of the backup`() {
         val file = dir / "app.toml"
         val backup = dir / ".app.toml.$A_WRITE_ID.bak"
         backup.writeText("a = 1", ownerOnly = true).assertSuccess()
@@ -261,7 +261,7 @@ class LeftoversTest {
     }
 
     @Test
-    fun `a writer restore into a file that exists keeps that file's permissions`() {
+    fun `a writer restore into a file that exists keeps the permissions of that file`() {
         val file = (dir / "app.toml").writeRaw("a =")
         val mode = file.permissions().assertSuccess()
         val backup = dir / ".app.toml.$A_WRITE_ID.bak"
@@ -484,7 +484,7 @@ class LeftoversTest {
     }
 
     @Test
-    fun `oldestBackups names each file's earliest backup and passes over the other kinds`() {
+    fun `oldestBackups names the earliest backup of each file and passes over the other kinds`() {
         val earlier = Instant.fromEpochMilliseconds(1_000)
         val later = Instant.fromEpochMilliseconds(2_000)
         (dir / ".a.toml.${idStartedAt(later)}.bak").writeRaw("a1")
@@ -544,7 +544,7 @@ class LeftoversTest {
     }
 
     @Test
-    fun `byFile groups each file's leftovers oldest first and leaves out an unnamed temp`() {
+    fun `byFile groups the leftovers of each file oldest first and leaves out an unnamed temp`() {
         val earlier = Instant.fromEpochMilliseconds(1_000)
         val later = Instant.fromEpochMilliseconds(2_000)
         val laterBackup = (dir / ".a.toml.${idStartedAt(later)}.bak").writeRaw("a1")
@@ -576,7 +576,7 @@ class LeftoversTest {
     }
 
     @Test
-    fun `byFile groups a file's copies found directly and through a link only when asked through links`() {
+    fun `byFile groups the copies of a file found directly and through a link only when asked through links`() {
         val earlier = Instant.fromEpochMilliseconds(1_000)
         val later = Instant.fromEpochMilliseconds(2_000)
         val file = (other / "app.toml").writeRaw("a = 1")
@@ -853,7 +853,7 @@ class LeftoversTest {
     }
 
     @Test
-    fun `leftoversIn of a folder it cannot list is the call's error`() {
+    fun `leftoversIn of a folder it cannot list is the error of the call`() {
         dir.whileUnlistable {
             assertEquals(Err(FileError.Inaccessible(dir, IoCause.Denied, null)), dir.leftoversIn(depth = Int.MAX_VALUE))
         }

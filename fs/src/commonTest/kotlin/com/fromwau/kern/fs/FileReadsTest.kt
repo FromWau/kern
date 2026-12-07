@@ -5,6 +5,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.errorOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -34,7 +35,10 @@ class FileReadsTest {
         val links = file.info().assertSuccess().links ?: return
         assertEquals(1, links)
 
-        (dir / "b.txt").hardLinkTo(file).assertSuccess()
+        // Android refuses an app a hard link, so there is no second name to count.
+        val refused = (dir / "b.txt").hardLinkTo(file).errorOrNull()
+        if (refused is FileError.WriteFailed && refused.cause == IoCause.Denied) return
+        assertEquals(null, refused)
 
         assertEquals(2, file.info().assertSuccess().links)
         assertEquals(2, (dir / "b.txt").info().assertSuccess().links)
@@ -91,7 +95,7 @@ class FileReadsTest {
     }
 
     @Test
-    fun `readBytes returns the file's bytes as they are`() {
+    fun `readBytes returns the bytes of the file as they are`() {
         val file = dir / "a.bin"
         val bytes = byteArrayOf(0x68, 0xFF.toByte(), 0x69, 0x00)
         SystemFileSystem
@@ -124,7 +128,7 @@ class FileReadsTest {
     }
 
     @Test
-    fun `fileSize is the file's length and refuses a folder`() {
+    fun `fileSize is the length of the file and refuses a folder`() {
         val file = (dir / "a.txt").writeRaw("héllo")
 
         assertEquals(Ok(6L), file.fileSize())

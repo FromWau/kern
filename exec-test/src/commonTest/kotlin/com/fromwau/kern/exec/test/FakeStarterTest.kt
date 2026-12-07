@@ -37,7 +37,7 @@ class FakeStarterTest {
     }
 
     @Test
-    fun `a scripted failure is the start's error`() {
+    fun `a scripted failure is the error of the start`() {
         val starter = FakeStarter { FakeRun.Fails(ExecError.ProgramNotFound("x")) }
 
         assertEquals(Result.Error(ExecError.ProgramNotFound("x")), starter.start(Command(listOf("x"))))

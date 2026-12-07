@@ -72,7 +72,7 @@ class TempRunsTest {
     }
 
     @Test
-    fun `withRunTemp hands a private writer on the run's temp folder and gives back what the block returned`() {
+    fun `withRunTemp hands a private writer on the run temp folder and gives back what the block returned`() {
         val app = run()
 
         val outcome = app.withRunTemp { temp ->
@@ -172,7 +172,7 @@ class TempRunsTest {
     }
 
     @Test
-    fun `clearStaleTempRuns removes a crashed run's folder and its lock file`() {
+    fun `clearStaleTempRuns removes the folder of a crashed run and its lock file`() {
         val crashed = run().leftBehind()
         (crashed.temp / "a.txt").writeRaw("a")
 
@@ -372,7 +372,7 @@ class TempRunsTest {
     }
 
     @Test
-    fun `a folder at a run's claim path is NotRegularFile and creates no run folder`() {
+    fun `a folder at the claim path of a run is NotRegularFile and creates no run folder`() {
         val app = run()
         createDirectoriesRaw(app.claim)
 
@@ -546,7 +546,7 @@ class TempRunsTest {
     }
 
     @Test
-    fun `a crashed run's temp folder is listed by the real path its next run with that id is rooted at`() {
+    fun `the temp folder of a crashed run is listed by the real path its next run with that id is rooted at`() {
         val linkedBase = linkedTempBase()
         val runId = Uuid.random()
         val crashed = linkedBase.forApp("app", runId).assertSuccess().leftBehind()

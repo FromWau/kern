@@ -53,7 +53,7 @@ class FileWatcherTest {
     private suspend fun <T> Channel<T>.quietFor(): T? = withTimeoutOrNull(500.milliseconds) { receive() }
 
     @Test
-    fun `collect answers the file's info at once and again after a write`() {
+    fun `collect answers the file info at once and again after a write`() {
         file.writeText("a = 1").assertSuccess()
         val sizes = Channel<Long?>(Channel.UNLIMITED)
 
@@ -88,7 +88,7 @@ class FileWatcherTest {
     }
 
     @Test
-    fun `a watched folder's mode changing answers the same info again but not in metadata`() {
+    fun `a mode change of a watched folder answers the same info again but not in metadata`() {
         if (dir.permissions().assertSuccess() == null) return
         file.writeText("a = 1").assertSuccess()
 
@@ -105,7 +105,7 @@ class FileWatcherTest {
     }
 
     @Test
-    fun `text answers the file's text and again only when it differs`() {
+    fun `text answers the file text and again only when it differs`() {
         file.writeText("a = 1").assertSuccess()
 
         answering(watcher.text(maxBytes = 64)) {

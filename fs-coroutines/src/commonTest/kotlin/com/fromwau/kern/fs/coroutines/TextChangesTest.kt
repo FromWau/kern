@@ -72,7 +72,7 @@ class TextChangesTest {
     private fun hasPermissions(): Boolean = dir.permissions().assertSuccess() != null
 
     @Test
-    fun `the first answer is the file's text`() = runTest {
+    fun `the first answer is the file text`() = runTest {
         writeConfig("a = 1")
 
         assertEquals(Ok("a = 1"), texts().tryReceive().getOrNull())
@@ -229,7 +229,7 @@ class TextChangesTest {
 
     // The system's watch wakes it here, so this one runs on Dispatchers.Default in real time.
     @Test
-    fun `the README's reload loads the text and the new text once it changes`() = runTest {
+    fun `the README reload loads the text and the new text once it changes`() = runTest {
         writeConfig("a = 1")
         val loads = Channel<String>(Channel.UNLIMITED)
         val printed = mutableListOf<String>()

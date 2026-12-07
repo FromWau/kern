@@ -49,7 +49,7 @@ class HoldTest {
     }
 
     @Test
-    fun `the replay is filtered by each sink's level at the time of the flush`() = runTest {
+    fun `the replay is filtered by the level of each sink at the time of the flush`() = runTest {
         val debug = TestSink("debug")
         val warn = TestSink("warn")
         val _ = logger.addOrFail(debug, SinkConfig(LogLevel.INFO))
@@ -82,7 +82,7 @@ class HoldTest {
     }
 
     @Test
-    fun `the report of a held message block's throw goes to the sinks configured when the hold ends`() = runTest {
+    fun `the report of a throw from a held message block goes to the sinks configured when the hold ends`() = runTest {
         val thrown = IllegalStateException("no message today")
         val added = TestSink("added")
         logger.holdUntilConfigured()

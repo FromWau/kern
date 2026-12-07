@@ -268,7 +268,7 @@ class FileSinkTest {
     }
 
     @Test
-    fun `past its capacity a deleted file's oldest unwritten lines are counted as dropped`() {
+    fun `past its capacity the oldest unwritten lines of a deleted file are counted as dropped`() {
         val deleted = deletedState() ?: return
         val file = tempPath("bounded.log")
         val time = TestTimeSource()

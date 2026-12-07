@@ -68,11 +68,9 @@ public fun Path.readText(
  *   typed, and reading a named pipe likely fails, since each lookup connects to it as a client. The JVM on Windows
  *   reads no stream, so there it changes nothing.
  * @param accept asked about the file this call opened, as [info] would describe it, before any of it is read. False
- *   is [FileError.Refused] with that info, and nothing is read. On Linux, native or the JVM, and on Apple the info is
- *   the open file's own, so a file swapped in at the path after the open is never the one described, and a file
- *   deleted or replaced after the open is read as it was opened. Android looks the path up after the open, and a file
- *   whose file key is not that of the file the path named when it was opened is [FileError.Inaccessible]. A file
- *   [trusted] refused is never passed to it. A throw from this block is not caught, and is thrown
+ *   is [FileError.Refused] with that info, and nothing is read. The info is the open file's own, so a file swapped in
+ *   at the path after the open is never the one described, and a file deleted or replaced after the open is read as
+ *   it was opened. A file [trusted] refused is never passed to it. A throw from this block is not caught, and is thrown
  *   from this call with the file closed.
  */
 public fun Path.readBytes(

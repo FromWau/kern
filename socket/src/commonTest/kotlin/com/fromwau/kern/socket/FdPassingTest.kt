@@ -25,7 +25,7 @@ class FdPassingTest {
     }
 
     @Test
-    fun `a pipe's end sent beside a byte arrives as a descriptor that writes into the same pipe`() =
+    fun `a pipe end sent beside a byte arrives as a descriptor that writes into the same pipe`() =
         runBlocking<Unit> {
             val (client, peer) = connectedPair()
             val (readEnd, writeEnd) = pipe().also { opened += it.first; opened += it.second }

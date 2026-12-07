@@ -75,7 +75,7 @@ class StagedFoldersTest {
     }
 
     @Test
-    fun `a folder with files made between a writer's check and its rename is AlreadyExists and kept`() {
+    fun `a folder with files made between the check of a writer and its rename is AlreadyExists and kept`() {
         val writer = dir.writer().assertSuccess()
         val target = dir / "pkg"
         val stage = writer.makeStage("pkg").assertSuccess()

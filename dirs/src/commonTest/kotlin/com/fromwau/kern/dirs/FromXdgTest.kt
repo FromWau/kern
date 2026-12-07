@@ -128,7 +128,7 @@ class FromXdgTest {
     }
 
     @Test
-    fun `fromXdg without XDG_DATA_DIRS or XDG_CONFIG_DIRS takes the spec's defaults`() {
+    fun `fromXdg without XDG_DATA_DIRS or XDG_CONFIG_DIRS takes the spec defaults`() {
         val base = BaseDirs.fromXdg(mapOf("HOME" to "/home/me"), accountHome = null).assertSuccess()
 
         assertEquals(listOf(Path("/usr/local/share"), Path("/usr/share")), base.dataDirs)

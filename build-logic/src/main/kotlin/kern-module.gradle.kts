@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.konan.target.KonanTarget
 
 plugins {
     id("org.jetbrains.kotlin.multiplatform")
+    id("kmp-test-names")
 }
 
 // A module only kern's own tests use, such as test-support, sets `kern.publish=false` in its own gradle.properties.

@@ -52,7 +52,7 @@ class PollChangesTest {
     }
 
     @Test
-    fun `the first answer is the file's info at once`() = runTest {
+    fun `the first answer is the file info at once`() = runTest {
         file.writeText("a = 1").assertSuccess()
 
         val answers = answers()

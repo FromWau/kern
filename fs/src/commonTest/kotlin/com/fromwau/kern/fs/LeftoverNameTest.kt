@@ -70,7 +70,7 @@ class LeftoverNameTest {
     }
 
     @Test
-    fun `a leftover's name below a folder is BadName LeftoverName at its index`() {
+    fun `a leftover name below a folder is BadName LeftoverName at its index`() {
         val name = ".2.0.$A_WRITE_ID.dir"
 
         val problem = RelativePathProblem.BadName(1, name, NameProblem.LeftoverName)
@@ -87,50 +87,50 @@ class LeftoverNameTest {
     }
 
     @Test
-    fun `writeBytes refuses a leftover's name`() = assertRefusedToMake { writer.writeBytes(it, byteArrayOf(1)) }
+    fun `writeBytes refuses a leftover name`() = assertRefusedToMake { writer.writeBytes(it, byteArrayOf(1)) }
 
     @Test
-    fun `copyFrom refuses a leftover's name`() = assertRefusedToMake { writer.copyFrom(source, it) }
+    fun `copyFrom refuses a leftover name`() = assertRefusedToMake { writer.copyFrom(source, it) }
 
     @Test
-    fun `openAppend refuses to make a file with a leftover's name`() = assertRefusedToMake { name ->
+    fun `openAppend refuses to make a file with a leftover name`() = assertRefusedToMake { name ->
         writer.openAppend(name).map { it.close() }
     }
 
     @Test
-    fun `tryLock refuses to make a lock file with a leftover's name`() = assertRefusedToMake { name ->
+    fun `tryLock refuses to make a lock file with a leftover name`() = assertRefusedToMake { name ->
         writer.tryLock(name).map { it.close() }
     }
 
     @Test
-    fun `createDirectories refuses a leftover's name`() = assertRefusedToMake(".pkg.$A_WRITE_ID.dir") {
+    fun `createDirectories refuses a leftover name`() = assertRefusedToMake(".pkg.$A_WRITE_ID.dir") {
         writer.createDirectories(it)
     }
 
     @Test
-    fun `createDirectoryAtomically refuses a leftover's name`() = assertRefusedToMake(".pkg.$A_WRITE_ID.dir") {
+    fun `createDirectoryAtomically refuses a leftover name`() = assertRefusedToMake(".pkg.$A_WRITE_ID.dir") {
         writer.createDirectoryAtomically(it) { stage -> stage.writeText("inner", "x") }
     }
 
     @Test
-    fun `move refuses a leftover's name as the new name`() {
+    fun `move refuses a leftover name as the new name`() {
         (rootPath / "present").writeRaw("present")
 
         assertRefusedToMake { writer.move("present", it) }
     }
 
     @Test
-    fun `switchSymlink refuses a leftover's name`() = assertRefusedToMake(".current.$A_WRITE_ID.link") {
+    fun `switchSymlink refuses a leftover name`() = assertRefusedToMake(".current.$A_WRITE_ID.link") {
         writer.switchSymlink(it, Path("release"))
     }
 
     @Test
-    fun `a child writer refuses a leftover's name`() = assertRefusedToMake(".pkg.$A_WRITE_ID.dir") {
+    fun `a child writer refuses a leftover name`() = assertRefusedToMake(".pkg.$A_WRITE_ID.dir") {
         writer.writer(it)
     }
 
     @Test
-    fun `a private child writer refuses a leftover's name`() = assertRefusedToMake(".pkg.$A_WRITE_ID.dir") {
+    fun `a private child writer refuses a leftover name`() = assertRefusedToMake(".pkg.$A_WRITE_ID.dir") {
         writer.privateWriter(it)
     }
 
@@ -155,7 +155,7 @@ class LeftoverNameTest {
     // --- calls on what is there
 
     @Test
-    fun `a file with a leftover's name can be read looked up and appended to`() {
+    fun `a file with a leftover name can be read looked up and appended to`() {
         (rootPath / temp).writeRaw("left")
 
         assertEquals(Ok("left"), writer.readText(temp))
@@ -167,7 +167,7 @@ class LeftoverNameTest {
     }
 
     @Test
-    fun `a file with a leftover's name can be deleted`() {
+    fun `a file with a leftover name can be deleted`() {
         (rootPath / temp).writeRaw("left")
 
         assertEquals(Ok(Unit), writer.delete(temp))
@@ -175,7 +175,7 @@ class LeftoverNameTest {
     }
 
     @Test
-    fun `a folder with a stage's name can be deleted with all it holds`() {
+    fun `a folder with a stage name can be deleted with all it holds`() {
         val stage = ".pkg.$A_WRITE_ID.dir"
         createDirectoriesRaw(rootPath / stage)
         (rootPath / stage / "inner").writeRaw("x")
@@ -185,7 +185,7 @@ class LeftoverNameTest {
     }
 
     @Test
-    fun `a file with a leftover's name can be moved to an ordinary name`() {
+    fun `a file with a leftover name can be moved to an ordinary name`() {
         (rootPath / temp).writeRaw("left")
 
         assertEquals(Ok(Unit), writer.move(temp, "a.md"))

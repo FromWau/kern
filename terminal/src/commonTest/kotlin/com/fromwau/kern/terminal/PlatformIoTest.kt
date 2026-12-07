@@ -87,14 +87,14 @@ class PlatformIoTest {
     }
 
     @Test
-    fun `standard input is read from the platform's reads`() {
+    fun `standard input is read from the platform reads`() {
         val terminal = io(readInChunk = { Err(ReadError.Unavailable) }).toTerminal()
 
         terminal.readIn().assertError<ReadError.Unavailable>()
     }
 
     @Test
-    fun `standard input's lines are read from the platform's reads`() {
+    fun `the lines of standard input are read from the platform reads`() {
         val terminal = io(readInChunk = { Err(ReadError.Unavailable) }).toTerminal()
 
         assertEquals(listOf(Err(ReadError.Unavailable)), terminal.readInLines().toList())
@@ -119,7 +119,7 @@ class PlatformIoTest {
     }
 
     @Test
-    fun `each stream's handle decides whether that stream can render colour`() {
+    fun `the handle of each stream decides whether that stream can render colour`() {
         val outRedirected = io(isTty = true, errIsTty = true, ansiCapable = false, errAnsiCapable = true).toTerminal()
         assertFalse(outRedirected.ansi)
         assertTrue(outRedirected.errAnsi)

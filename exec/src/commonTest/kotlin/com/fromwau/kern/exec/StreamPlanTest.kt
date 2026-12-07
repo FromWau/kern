@@ -35,7 +35,7 @@ class StreamPlanTest {
     }
 
     @Test
-    fun `an inherited output copies this process's stream of that name`() {
+    fun `an inherited output copies the same-named stream of this process`() {
         val command = Command(argv, stdout = Output.Inherit, stderr = Output.Inherit)
 
         assertEquals(StreamPlan.Dup(1), command.outputPlan(ChildStream.Stdout, childStdout = -1))
@@ -43,7 +43,7 @@ class StreamPlanTest {
     }
 
     @Test
-    fun `stderr to stdout copies the child's stdout end`() = assertEquals(
+    fun `stderr to stdout copies the stdout end of the child`() = assertEquals(
         StreamPlan.Dup(7),
         Command(argv, stderr = Output.ToStdout).outputPlan(ChildStream.Stderr, childStdout = 7),
     )

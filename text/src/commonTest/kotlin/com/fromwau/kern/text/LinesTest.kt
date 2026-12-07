@@ -21,7 +21,7 @@ class LinesTest {
     }
 
     @Test
-    fun `bytes that are no UTF-8 become U+FFFD and the line still comes`() = assertEquals(
+    fun `bytes that are no UTF-8 become replacement characters and the line still comes`() = assertEquals(
         listOf("ok", "��bad", "after"),
         linesOf(byteArrayOf(0x6F, 0x6B, 0x0A, 0xFF.toByte(), 0xFE.toByte(), 0x62, 0x61, 0x64, 0x0A) + "after\n".bytes()),
     )

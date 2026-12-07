@@ -13,7 +13,7 @@ class InotifyTest {
     )
 
     @Test
-    fun `an event on a file's own watch is a change unless the watch ended`() = assertEquals(
+    fun `an event on the own watch of a file is a change unless the watch ended`() = assertEquals(
         listOf(Wake.Changed, null),
         listOf(InotifyEvent.MODIFY.bit, InotifyEvent.IGNORED.bit).map {
             wakeFor(it, onFolderWatch = false, hasName = false) { false }

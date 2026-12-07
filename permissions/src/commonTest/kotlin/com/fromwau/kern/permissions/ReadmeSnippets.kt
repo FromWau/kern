@@ -196,7 +196,7 @@ class ReadmeSnippets {
     }
 
     @Test
-    fun `a network failure is the work's own error`() = runTest {
+    fun `a network failure is the error of the work itself`() = runTest {
         val permissions = Answering(Ok(Granted.Fully))
 
         loadFeeds(permissions, Api(Err(HttpError))).assertError { it == FeedError.Network(HttpError) }
@@ -228,7 +228,7 @@ class ReadmeSnippets {
     }
 
     @Test
-    fun `an app's own permission names its id and Android permission`() {
+    fun `a permission the app defines names its id and Android permission`() {
         assertEquals("com.example.contacts", Contacts.id)
         assertEquals(listOf("android.permission.READ_CONTACTS"), Contacts.androidNames(37))
     }

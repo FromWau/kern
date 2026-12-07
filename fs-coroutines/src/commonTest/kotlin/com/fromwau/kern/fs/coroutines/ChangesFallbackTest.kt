@@ -116,7 +116,7 @@ class ChangesFallbackTest {
     }
 
     @Test
-    fun `it watches the file's folder for the file's name`() = runTest {
+    fun `it watches the folder of the file for the file name`() = runTest {
         val opener = Opener(FakeWaker())
 
         val _ = answers(opener)
@@ -318,7 +318,7 @@ class ChangesFallbackTest {
     }
 
     @Test
-    fun `a refused watch on a link's folders looks every pollEvery`() = runTest {
+    fun `a refused watch on the folders of a link looks every pollEvery`() = runTest {
         val target = linkToDotfiles()
         val opener = Opener(REFUSED)
         val answers = answers(opener)
@@ -624,7 +624,7 @@ class ChangesFallbackTest {
     }
 
     @Test
-    fun `a watched folder's mode changing answers again and a file edit answers once`() = runTest {
+    fun `a mode change of a watched folder answers again and a file edit answers once`() = runTest {
         if (dir.permissions().assertSuccess() == null) return@runTest
         file.writeText("a = 1").assertSuccess()
         val waker = FakeWaker()
@@ -723,7 +723,7 @@ class ChangesFallbackTest {
     }
 
     @Test
-    fun `a watch that waits in place still lets other work on the collector's thread run`() = runTest {
+    fun `a watch that waits in place still lets other work on the collector thread run`() = runTest {
         file.writeText("a = 1").assertSuccess()
         var ran = false
         val waker = object : FolderWaker {
@@ -801,7 +801,7 @@ class ChangesFallbackTest {
     }
 
     @Test
-    fun `quiet wakes of an idle watch hand nothing to the collector's thread`() = runTest {
+    fun `quiet wakes of an idle watch hand nothing to the collector thread`() = runTest {
         file.writeText("a = 1").assertSuccess()
         val waker = FakeWaker()
         val collector = Counting(StandardTestDispatcher(testScheduler))

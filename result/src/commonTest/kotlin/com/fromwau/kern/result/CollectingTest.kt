@@ -67,7 +67,7 @@ class CollectingTest {
     }
 
     @Test
-    fun `reading a failed step before collecting the next leaves out the next step's error`() {
+    fun `reading a failed step before collecting the next leaves out the error of the next step`() {
         val endpoint: Result<Endpoint, AllErrors<FieldError>> = resultAll {
             val port by port("x").collect()
             val url = "http://localhost:$port"
@@ -148,7 +148,7 @@ class CollectingTest {
     }
 
     @Test
-    fun `reading an outer block's failed value in a nested block ends the outer block`() {
+    fun `reading the failed value of an outer block in a nested block ends the outer block`() {
         val outer: Result<Int, AllErrors<FieldError>> = resultAll {
             val port by port("x").collect()
             val inner: Result<Int, AllErrors<NameError>> = resultAll { port }

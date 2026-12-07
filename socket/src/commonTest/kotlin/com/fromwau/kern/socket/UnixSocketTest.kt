@@ -63,7 +63,7 @@ class UnixSocketTest {
     }
 
     @Test
-    fun `a line decodes each bad byte sequence as kern's UTF-8 rule does`() = runBlocking<Unit> {
+    fun `a line decodes each bad byte sequence as the kern UTF-8 rule does`() = runBlocking<Unit> {
         val (socket, peer) = connected()
 
         // E0 needs A0 to BF next, so E0, 80 and 80 are three bad parts.

@@ -147,7 +147,7 @@ class LoggerTest {
     }
 
     @Test
-    fun `configure changes a sink's level from the next entry on`() = runTest {
+    fun `configure changes the level of a sink from the next entry on`() = runTest {
         val sink = TestSink("sink")
         val installed = logger.addOrFail(sink, SinkConfig(LogLevel.INFO))
         var built = 0
@@ -176,7 +176,7 @@ class LoggerTest {
     }
 
     @Test
-    fun `raising every sink's level stops building messages`() {
+    fun `raising the level of every sink stops building messages`() {
         val sink = TestSink("sink")
         val _ = logger.addOrFail(sink, SinkConfig(LogLevel.DEBUG))
         logger.configureOrFail(sink) { it.copy(level = LogLevel.ERROR) }

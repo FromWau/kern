@@ -36,7 +36,7 @@ class FuzzyTest {
     }
 
     @Test
-    fun `a word's dashes count toward the start a candidate must share`() {
+    fun `the dashes of a word count toward the start a candidate must share`() {
         assertNull(didYouMean("-o", listOf("--output", "--json")))
     }
 

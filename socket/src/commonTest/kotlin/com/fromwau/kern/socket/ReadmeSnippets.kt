@@ -81,7 +81,7 @@ class ReadmeSnippetsTest {
     }
 
     @Test
-    fun `the quick start sends a line and gets the server's answer`() = runBlocking<Unit> {
+    fun `the quick start sends a line and gets the answer of the server`() = runBlocking<Unit> {
         val path = Path(scratch, "myapp.sock").toString()
         UnixSocketServer.listen(path).assertSuccess().use { server ->
             val serving = async {

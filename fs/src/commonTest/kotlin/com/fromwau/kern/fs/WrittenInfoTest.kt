@@ -89,7 +89,7 @@ class WrittenInfoTest {
     }
 
     @Test
-    fun `a path copy onto itself answers Unchanged with the file's info`() {
+    fun `a path copy onto itself answers Unchanged with the info of the file`() {
         val unchanged = assertIs<Copied.Unchanged>(source.copyTo(source).assertSuccess())
 
         assertEquals(source.info().assertSuccess(), unchanged.info)
@@ -112,7 +112,7 @@ class WrittenInfoTest {
     }
 
     @Test
-    fun `a copy answers its own info and not its source's`() {
+    fun `a copy answers its own info and not that of its source`() {
         setLastModified(source, time)
         val sourceInfo = source.info().assertSuccess()
 

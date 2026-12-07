@@ -394,7 +394,7 @@ class WalkLookupsTest {
     }
 
     @Test
-    fun `under Inside a link retargeted once the walk read what it leads to pairs no file with another's path`() {
+    fun `under Inside a link retargeted once the walk read what it leads to pairs no file with the path of another`() {
         (outside / "t").writeRaw("abc")
         (dir / "u").writeRaw("x")
         val link = (dir / "a").linkTo(outside / "t")
@@ -421,7 +421,7 @@ class WalkLookupsTest {
     }
 
     @Test
-    fun `under Inside a link retargeted outside once the walk resolved it pairs no file with another's path`() {
+    fun `under Inside a link retargeted outside once the walk resolved it pairs no file with the path of another`() {
         (dir / "t").writeRaw("abc")
         (outside / "u").writeRaw("x")
         val link = (dir / "a").linkTo(Path("t"))
@@ -667,14 +667,14 @@ class WalkLookupsTest {
     }
 
     @Test
-    fun `under Inside a file swapped for a link once looked at is the file or the link's file`() {
+    fun `under Inside a file swapped for a link once looked at is the file or the file of the link`() {
         val walked = fileSwappedForALinkOnceLookedAt(Symlinks.Inside)
 
         assertOneOf(listOf(fileA(size = 1, viaLink = false), fileA(size = 3, viaLink = true)), walked)
     }
 
     @Test
-    fun `under Anywhere a file swapped for a link once looked at is the file or the link's file`() {
+    fun `under Anywhere a file swapped for a link once looked at is the file or the file of the link`() {
         val walked = fileSwappedForALinkOnceLookedAt(Symlinks.Anywhere)
 
         assertOneOf(listOf(fileA(size = 1, viaLink = false), fileA(size = 3, viaLink = true)), walked)
@@ -689,14 +689,14 @@ class WalkLookupsTest {
     }
 
     @Test
-    fun `under Inside a link to a file swapped for a file once looked at is the link's file or Changed`() {
+    fun `under Inside a link to a file swapped for a file once looked at is the file of the link or Changed`() {
         val walked = linkSwappedForAFileOnceLookedAt(Symlinks.Inside)
 
         assertOneOf(listOf(fileA(size = 3, viaLink = true), changedAt(dir / "a")), walked)
     }
 
     @Test
-    fun `under Anywhere a link to a file swapped for a file once looked at is the link's file or Changed`() {
+    fun `under Anywhere a link to a file swapped for a file once looked at is the file of the link or Changed`() {
         val walked = linkSwappedForAFileOnceLookedAt(Symlinks.Anywhere)
 
         assertOneOf(listOf(fileA(size = 3, viaLink = true), changedAt(dir / "a")), walked)
@@ -931,7 +931,7 @@ class WalkLookupsTest {
     ) = rootHeld + between + List(2 * folders) { Lookup.RealOrNull }
 
     @Test
-    fun `under AsLinks each entry is looked at once and a link's target read once`() {
+    fun `under AsLinks each entry is looked at once and the target of a link read once`() {
         val expected = mapOf(
             "." to rootFollowingNoLink(folders = 2),
             "real" to listOf(Lookup.OwnInfo) + askedAroundTheListing,

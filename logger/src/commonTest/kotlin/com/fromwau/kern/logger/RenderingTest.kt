@@ -205,7 +205,7 @@ class RenderingTest {
     }
 
     @Test
-    fun `a text field is written as key=value with null spelled out`() {
+    fun `a text field is written as key equals value with null spelled out`() {
         val typed = entry.copy(fields = mapOf("port" to 5001, "tls" to true, "user" to null))
 
         assertContains(typed.toTextLine(TimeZone.UTC.asLocalClock()), "scan complete port=5001 tls=true user=null")

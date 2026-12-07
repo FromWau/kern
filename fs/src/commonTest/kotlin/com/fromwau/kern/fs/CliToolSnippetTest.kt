@@ -216,7 +216,7 @@ class CliToolSnippetTest {
     }
 
     @Test
-    fun `a config linked into a dotfiles folder with a killed write's backup is put back and the run exits 6`() {
+    fun `a config linked into a dotfiles folder with the backup of a killed write is put back and the run exits 6`() {
         createDirectoriesRaw(dotfiles)
         createDirectoriesRaw(config)
         val target = (dotfiles / "tool.toml").writeRaw("runs = 4")

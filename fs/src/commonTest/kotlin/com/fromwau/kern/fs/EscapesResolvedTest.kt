@@ -43,7 +43,7 @@ class EscapesResolvedTest {
     }
 
     @Test
-    fun `a relative link at the name resolves to its target read from the link's folder by name`() {
+    fun `a relative link at the name resolves to its target read from the folder of the link by name`() {
         links.make(rootPath / "host", Path("../outside/./hostname"))
 
         assertEquals(escapes("host", Path(checkNotNull(root.parent), "outside", "hostname")), writer.readText("host"))
@@ -65,7 +65,7 @@ class EscapesResolvedTest {
     }
 
     @Test
-    fun `a switched link whose target leads out resolves to that target read from the link's folder by name`() {
+    fun `a switched link whose target leads out resolves to that target read from the folder of the link by name`() {
         createDirectoriesRaw(rootPath / "lib")
 
         val switched = writer.switchSymlink("lib/up", Path("../.."))

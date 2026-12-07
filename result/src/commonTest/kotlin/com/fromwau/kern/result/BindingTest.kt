@@ -59,7 +59,7 @@ class BindingTest {
     }
 
     @Test
-    fun `a narrower error binds into the block's error type`() {
+    fun `a narrower error binds into the error type of the block`() {
         val saved: Result<Int, StoreError> = result { save("").bind() }
 
         assertEquals(Err(StoreError.Full), saved)
@@ -171,7 +171,7 @@ class BindingTest {
     }
 
     @Test
-    fun `an exception suppressed onto a bind's signal is not carried by the next failing bind`() {
+    fun `an exception suppressed onto the signal of a bind is not carried by the next failing bind`() {
         val closed: Result<String, StoreError> = result {
             AutoCloseable { throw IllegalStateException("close failed") }.use { find(2).bind() }
         }

@@ -140,7 +140,7 @@ class LoudFailureTest {
     }
 
     @Test
-    fun `a message block that throws inside a sink's write is reported to every sink but that one`() = runTest {
+    fun `a message block that throws inside the write of a sink is reported to every sink but that one`() = runTest {
         val other = TestSink("other")
         val chatty = Recorder(
             name = "chatty",

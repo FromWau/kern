@@ -31,7 +31,7 @@ class LiveFakeTest {
     }
 
     @Test
-    fun `a live child's next waits for what the test emits and ends after the exit and the close`() = runBlocking {
+    fun `next on a live child waits for what the test emits and ends after the exit and the close`() = runBlocking {
         val starter = FakeStarter { FakeRun.Live() }
         val child = assertIs<Result.Success<Child>>(starter.start(Command(listOf("ls")))).value
 

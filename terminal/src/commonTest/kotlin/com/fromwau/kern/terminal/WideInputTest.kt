@@ -60,7 +60,7 @@ class WideInputTest {
     }
 
     @Test
-    fun `a failed console read is the read's error`() {
+    fun `a failed console read is the error of the read`() {
         val input = WideInput { Err(ReadError.Refused("gone")) }
 
         assertEquals(Err(ReadError.Refused("gone")), input.read(ByteArray(8)))

@@ -334,7 +334,7 @@ class DaemonSnippetTest {
     }
 
     @Test
-    fun `main exits with the daemon's code`() {
+    fun `main exits with the daemon exit code`() {
         config.writeText("port = 1\n", ownerOnly = true).assertSuccess()
 
         assertEquals(0, assertFailsWith<Exited> { main() }.code)

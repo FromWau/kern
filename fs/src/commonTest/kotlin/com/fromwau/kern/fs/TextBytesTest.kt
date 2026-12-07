@@ -15,7 +15,7 @@ class TextBytesTest {
     fun cleanup() = dir.deleteTree()
 
     @Test
-    fun `a lone surrogate in a file's text is written as the bytes of U+FFFD`() {
+    fun `a lone surrogate in the text of a file is written as the bytes of the replacement character`() {
         val file = dir / "text"
         file.writeText("a${Char(0xD800)}").assertSuccess()
 
@@ -24,7 +24,7 @@ class TextBytesTest {
     }
 
     @Test
-    fun `an encoded surrogate reads as one U+FFFD per byte`() {
+    fun `an encoded surrogate reads as one replacement character per byte`() {
         val file = dir / "bytes"
         file.writeBytes(byteArrayOf(0x61, 0xED.toByte(), 0xA0.toByte(), 0x80.toByte())).assertSuccess()
 

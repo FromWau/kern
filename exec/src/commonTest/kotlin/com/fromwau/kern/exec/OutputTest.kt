@@ -11,7 +11,7 @@ import kotlin.time.TimeSource
 
 class OutputTest {
     @Test
-    fun `the exit code is the child's`() = assertEquals(
+    fun `the exit code is that of the child`() = assertEquals(
         listOf(0, 1, 255),
         listOf("exit 0", "exit 1", "exit 255").map { exitCode(sh(it).events()) },
     )
@@ -111,7 +111,7 @@ class OutputTest {
     }
 
     @Test
-    fun `bad UTF-8 from the child is U+FFFD`() =
+    fun `bad UTF-8 from the child is the replacement character`() =
         assertEquals("a�b", sh("printf 'a\\377b'").events().text(ChildStream.Stdout))
 
     /** [events] are exactly one `Exited(0)` and one `OutputClosed`, which may come in either order. */

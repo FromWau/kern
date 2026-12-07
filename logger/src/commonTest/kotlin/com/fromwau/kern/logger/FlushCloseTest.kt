@@ -174,7 +174,7 @@ class FlushCloseTest {
     }
 
     @Test
-    fun `every close reports the whole loss again including the blocking one and the handle's`() = runTest {
+    fun `every close reports the whole loss again including the blocking one and that of the handle`() = runTest {
         val installed = logger.addOrFail(losingSink())
         logger.tag("app").i { "lost" }
         eventually { installed.health.value.dropped == 1L }
@@ -287,7 +287,7 @@ class FlushCloseTest {
     }
 
     @Test
-    fun `every close after a removed sink's close failed reports that failure and its loss`() = runTest {
+    fun `every close after the close of a removed sink failed reports that failure and its loss`() = runTest {
         val unclosable = SinkError.Dropped(Thrown(IllegalStateException("close refused")))
         val sink = object : LogSink {
             override val name = "unclosable"

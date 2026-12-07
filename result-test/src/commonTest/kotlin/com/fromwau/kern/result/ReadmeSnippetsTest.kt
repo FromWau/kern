@@ -17,7 +17,7 @@ class ReadmeSnippetsTest {
     }
 
     @Test
-    fun `assertError with a check returns the result's error type and with a case returns that case`() {
+    fun `assertError with a check returns the error type of the result and with a case returns that case`() {
         val error: CrudError = findUser(8).assertError { it is CrudError.NotFound }    // E: no .id here
         val missing = findUser(8).assertError<CrudError.NotFound>()                    // F: missing.id is 8
 

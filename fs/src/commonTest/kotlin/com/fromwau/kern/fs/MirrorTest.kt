@@ -247,7 +247,7 @@ class MirrorTest {
     }
 
     @Test
-    fun `a mirror whose own copy writes through the writer replaces a link at a file's output`() {
+    fun `a mirror whose own copy writes through the writer replaces a link at the output of a file`() {
         root.makeFolders()
         (root / "a.txt").writeRaw("new")
         dst.makeFolders()
@@ -266,7 +266,7 @@ class MirrorTest {
     }
 
     @Test
-    fun `a mirror whose approveRemovals answers no removal keeps a link at a file's output and fails that file`() {
+    fun `a mirror whose approveRemovals answers no removal keeps a link at the output of a file and fails that file`() {
         root.makeFolders()
         (root / "a.txt").writeRaw("new")
         dst.makeFolders()
@@ -283,7 +283,7 @@ class MirrorTest {
     }
 
     @Test
-    fun `a mirror whose approveRemovals keeps a link at a folder's output fails each entry below it with that link`() {
+    fun `a mirror whose approveRemovals keeps a link at a folder output fails each entry below it with that link`() {
         (root / "docs").makeFolders()
         (root / "docs" / "a.md").writeRaw("new")
         (dst / "other").makeFolders()
@@ -441,7 +441,7 @@ class MirrorTest {
     }
 
     @Test
-    fun `under Inside a held file keeps what the destination has under its name and its output's`() {
+    fun `under Inside a held file keeps what the destination has under its name and under its output`() {
         root.makeFolders()
         (root / "a.md").writeRaw("a")
         (root / "b.txt").writeRaw("b")
@@ -528,7 +528,7 @@ class MirrorTest {
     }
 
     @Test
-    fun `under NoLinks the renamed output of a link passed over is removed at the link's place once approved`() {
+    fun `under NoLinks the renamed output of a link passed over is removed at the place of the link once approved`() {
         root.makeFolders()
         (root / "a.md").writeRaw("a")
         links.make(root / "b.md", Path("a.md"))
@@ -567,7 +567,7 @@ class MirrorTest {
     }
 
     @Test
-    fun `a mirror under NoLinks removes what the destination has at a link's place once approved`() {
+    fun `a mirror under NoLinks removes what the destination has at the place of a link once approved`() {
         root.makeFolders()
         (root / "a.txt").writeRaw("a")
         links.make(root / "b.txt", Path("a.txt"))
@@ -775,7 +775,7 @@ class MirrorTest {
     }
 
     @Test
-    fun `a FIFO at a file's output is removed and the file copied in its place`() {
+    fun `a FIFO at the output of a file is removed and the file copied in its place`() {
         root.makeFolders()
         (root / "a").writeRaw("a")
         val fifo = dst.makeFolders() / "a"
@@ -1338,7 +1338,7 @@ class MirrorTest {
     }
 
     @Test
-    fun `an output name a writer refuses is that entry's failure and nothing is written for it`() {
+    fun `an output name a writer refuses is the failure of that entry and nothing is written for it`() {
         root.makeFolders()
         (root / "a.txt").writeRaw("a")
 
@@ -1351,7 +1351,7 @@ class MirrorTest {
     }
 
     @Test
-    fun `an output name over 255 bytes is that entry's failure naming the output`() {
+    fun `an output name over 255 bytes is the failure of that entry naming the output`() {
         root.makeFolders()
         (root / "a.txt").writeRaw("a")
         val long = "a".repeat(256)
@@ -1377,7 +1377,7 @@ class MirrorTest {
     }
 
     @Test
-    fun `under Inside a link to a folder walked under its own path holds nothing and that folder's copy stays`() {
+    fun `under Inside a link to a folder walked under its own path holds nothing and the copy of that folder stays`() {
         (root / "sub").makeFolders()
         (root / "sub" / "s.txt").writeRaw("new")
         links.make(root / "a-link", Path("sub"))

@@ -17,7 +17,7 @@ class AndroidNamesTest {
     }
 
     @Test
-    fun `sensors are GrapheneOS's OTHER_SENSORS on every Android`() {
+    fun `sensors are the GrapheneOS OTHER_SENSORS on every Android`() {
         assertEquals(listOf("android.permission.OTHER_SENSORS"), Permission.Sensors.androidNames(26))
         assertEquals(listOf("android.permission.OTHER_SENSORS"), Permission.Sensors.androidNames(37))
     }
@@ -42,7 +42,7 @@ class AndroidNamesTest {
     }
 
     @Test
-    fun `photos and videos add the user's selection from Android 14`() {
+    fun `photos and videos add the user selection from Android 14`() {
         assertEquals(
             listOf(
                 "android.permission.READ_MEDIA_IMAGES",

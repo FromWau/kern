@@ -73,7 +73,7 @@ class ChangesAboveTest {
     }
 
     @Test
-    fun `a folder above a folder link's target moved away is answered at once`() {
+    fun `a folder above the target of a folder link moved away is answered at once`() {
         (dir / "releases" / "v1" / "app.toml").writeText("a = 1").assertSuccess()
         (dir / "app").createDirectories().assertSuccess()
         val current = dir / "app" / "current"
@@ -104,7 +104,7 @@ class ChangesAboveTest {
     }
 
     @Test
-    fun `a link inside a folder link's target pointed elsewhere is answered at once`() {
+    fun `a link inside the target of a folder link pointed elsewhere is answered at once`() {
         (dir / "releases" / "v1" / "app.toml").writeText("a = 1").assertSuccess()
         (dir / "releases" / "v2" / "app.toml").writeText("a = 10").assertSuccess()
         (dir / "channels").createDirectories().assertSuccess()

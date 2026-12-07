@@ -41,7 +41,7 @@ class ResultsByNameTest {
     }
 
     @Test
-    fun `a name's close errors keep one TimedOut and one Lost summed and every other error once in order`() {
+    fun `the close errors of a name keep one TimedOut and one Lost summed and every other error once in order`() {
         val closed = closeResult(
             listOf(
                 "file" to listOf(SinkError.TimedOut(2)),

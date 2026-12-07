@@ -26,7 +26,7 @@ class PairTest {
     }
 
     @Test
-    fun `closing one end of a pair ends the other end's read`() = runBlocking<Unit> {
+    fun `closing one end of a pair ends the read of the other end`() = runBlocking<Unit> {
         val (left, right) = UnixSocket.pair().assertSuccess()
 
         left.close()

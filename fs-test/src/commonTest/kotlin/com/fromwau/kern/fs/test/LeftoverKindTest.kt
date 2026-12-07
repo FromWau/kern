@@ -107,7 +107,7 @@ class LeftoverKindTest {
     }
 
     @Test
-    fun `a Temp left at a link goes beside the file the link leads to as a write's temp does`() {
+    fun `a Temp left at a link goes beside the file the link leads to as the temp of a write does`() {
         linkToTarget()
 
         val copy = link.leaveLeftover(LeftoverKind.Temp)

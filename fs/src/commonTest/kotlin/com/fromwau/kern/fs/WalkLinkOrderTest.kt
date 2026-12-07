@@ -48,7 +48,7 @@ class WalkLinkOrderTest {
     }
 
     @Test
-    fun `under Inside a link sorting before the folder it leads to is AlreadyEntered naming the folder's own path`() {
+    fun `under Inside a link sorting before the folder it leads to is AlreadyEntered naming the folder path`() {
         aliasBeforeAssets()
 
         val expected = listOf(folder("assets"), file("assets/x.css"), alreadyEntered("alias", "assets"))
@@ -56,7 +56,7 @@ class WalkLinkOrderTest {
     }
 
     @Test
-    fun `under Anywhere a link sorting before the folder it leads to is AlreadyEntered naming the folder's own path`() {
+    fun `under Anywhere a link sorting before the folder it leads to is AlreadyEntered naming the folder path`() {
         aliasBeforeAssets()
 
         val expected = listOf(folder("assets"), file("assets/x.css"), alreadyEntered("alias", "assets"))
@@ -75,7 +75,7 @@ class WalkLinkOrderTest {
     }
 
     @Test
-    fun `a link to a folder deeper in another branch is AlreadyEntered naming that folder's own path`() {
+    fun `a link to a folder deeper in another branch is AlreadyEntered naming the path of that folder itself`() {
         createDirectoriesRaw(root / "a")
         createDirectoriesRaw(root / "b" / "c")
         (root / "b" / "c" / "x").writeRaw("x")
@@ -122,7 +122,7 @@ class WalkLinkOrderTest {
     }
 
     @Test
-    fun `a link to a folder the real tree does not reach is walked under the link's name`() {
+    fun `a link to a folder the real tree does not reach is walked under the name of the link`() {
         createDirectoriesRaw(root / "hidden" / "inner")
         (root / "hidden" / "inner" / "x").writeRaw("x")
         (root / "l").linkTo(Path("hidden/inner"))

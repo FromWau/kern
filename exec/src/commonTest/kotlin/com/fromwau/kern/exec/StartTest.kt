@@ -89,7 +89,7 @@ class StartTest {
         }
 
     @Test
-    fun `a bare name is looked up in the child's PATH only`() = withFolder { folder ->
+    fun `a bare name is looked up in the PATH of the child only`() = withFolder { folder ->
         makeTool(folder)
 
         val found = Command(listOf("tool"), environment = Environment.Exactly(mapOf("PATH" to "::$folder")))
@@ -171,7 +171,7 @@ class StartTest {
     }
 
     @Test
-    fun `the working folder is the child's`() = withFolder { folder ->
+    fun `the working folder is that of the child`() = withFolder { folder ->
         assertEquals("$folder\n", sh("pwd -P").copy(workingDirectory = folder).events().text(ChildStream.Stdout))
     }
 

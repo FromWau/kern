@@ -20,7 +20,7 @@ class VirtualTimeTest {
     private val output = ChildEvent.Output("a\n", ChildStream.Stdout)
 
     @Test
-    fun `a live child's events suspend on a test dispatcher until the test emits`() = runTest {
+    fun `the events of a live child suspend on a test dispatcher until the test emits`() = runTest {
         val child = FakeChild(live = true)
         val seen = mutableListOf<ChildEvent>()
         val reading = launch { child.events(StandardTestDispatcher(testScheduler)).collect { seen += it } }

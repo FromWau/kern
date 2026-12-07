@@ -123,7 +123,7 @@ class ReadmeSnippetsTest {
     }
 
     @Test
-    fun `an error type is the case's simple name unless the hierarchy namespaces it or gives a literal`() {
+    fun `an error type is the simple name of the case unless the hierarchy namespaces it or gives a literal`() {
         assertEquals("NotFound", CrudError.NotFound(3).errorType)
         assertEquals("Payment.Declined", PaymentError.Declined.errorType)
         assertEquals("Payment.Declined", Literal.Declined.errorType)
@@ -226,7 +226,7 @@ class ReadmeSnippetsTest {
     }
 
     @Test
-    fun `a result encodes as the README's JSON shows`() {
+    fun `a result encodes as the JSON in the README shows`() {
         assertEquals(
             """{"user":{"error":{"type":"not_found","id":7}}}""",
             Json.encodeToString(Wire.Response(Err(Wire.CrudError.NotFound(7)))),

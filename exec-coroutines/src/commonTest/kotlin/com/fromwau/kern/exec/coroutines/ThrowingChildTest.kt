@@ -105,7 +105,7 @@ class ThrowingChildTest {
     }
 
     @Test
-    fun `a throw from detach after a throw from the child is added to the child's as suppressed`() = runBlocking {
+    fun `a throw from detach after a throw from the child is added to the child throw as suppressed`() = runBlocking {
         val again = IllegalStateException("a bug in detach")
         val child = DetachThrowingChild(again) { throw bug }
 
@@ -139,7 +139,7 @@ class ThrowingChildTest {
     }
 
     @Test
-    fun `a cancelled collection of a blocking child's events detaches it once`() = runBlocking {
+    fun `a cancelled collection of the events of a blocking child detaches it once`() = runBlocking {
         val child = DetachThrowingChild(bug) { null }
         val blocking = object : Child by child {}
 

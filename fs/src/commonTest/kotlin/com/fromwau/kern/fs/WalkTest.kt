@@ -771,7 +771,7 @@ class WalkTest {
     }
 
     @Test
-    fun `an excluded path that cannot be resolved is the walk's error`() {
+    fun `an excluded path that cannot be resolved is the error of the walk`() {
         val invalid = dir / "a\u0000b"
 
         assertEquals(Err(FileError.InvalidName(invalid, NameProblem.Nul)), dir.walkTopDown(exclude = setOf(invalid)))

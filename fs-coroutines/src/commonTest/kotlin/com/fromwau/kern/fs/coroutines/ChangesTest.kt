@@ -93,7 +93,7 @@ class ChangesTest {
         { it is Result.Success && it.value.size == bytes }
 
     @Test
-    fun `the first answer is the file's info at once`() {
+    fun `the first answer is the file info at once`() {
         file.writeText("a = 1").assertSuccess()
 
         watching {
@@ -118,7 +118,7 @@ class ChangesTest {
     }
 
     @Test
-    fun `a watched folder's mode changing gives no answer and a file edit answers its new info`() {
+    fun `a mode change of a watched folder gives no answer and a file edit answers its new info`() {
         if (dir.permissions().assertSuccess() == null) return
         file.writeText("a = 1").assertSuccess()
 

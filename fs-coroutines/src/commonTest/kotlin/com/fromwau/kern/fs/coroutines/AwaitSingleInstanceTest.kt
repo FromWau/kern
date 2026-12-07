@@ -118,7 +118,7 @@ class AwaitSingleInstanceTest {
     }
 
     @Test
-    fun `the pid file holds this process's pid while the block runs`() = runTest {
+    fun `the pid file holds the pid of this process while the block runs`() = runTest {
         val pid = dirs.awaitSingleInstance("app") { (dirs.state / "app.pid").readText() }
 
         assertEquals(Ok(Ok("${currentProcessId()}\n")), pid)
@@ -228,7 +228,7 @@ class AwaitSingleInstanceTest {
     }
 
     @Test
-    fun `the waiting startup runs the work in this run's temp folder and passes its answer on`() = runTest {
+    fun `the waiting startup runs the work in the temp folder of this run and passes its answer on`() = runTest {
         val answer = runWhenFree(dirs, "app", 1.seconds) { temp ->
             temp.writeText("scratch.txt", "x").map { 0 }
         }
@@ -237,7 +237,7 @@ class AwaitSingleInstanceTest {
     }
 
     @Test
-    fun `the waiting startup passes on the work's own error and a busy instance's`() = runTest {
+    fun `the waiting startup passes on the own error of the work and that of a busy instance`() = runTest {
         val missing = dirs.data / "missing.txt"
 
         val failed = runWhenFree(dirs, "app", 1.seconds) { missing.readText().map { 0 } }
@@ -267,7 +267,7 @@ class AwaitSingleInstanceTest {
     }
 
     @Test
-    fun `the waiting startup for the app's own error passes on the work's error and a busy instance's as the app's`() =
+    fun `the waiting startup with an app error type passes on the error of the work and a busy instance as one`() =
         runTest {
             val failed = runAppWhenFree(dirs, "app", 1.seconds) { Err(AppError.BadJob("empty queue")) }
 
@@ -291,7 +291,7 @@ class AwaitSingleInstanceTest {
     }
 
     @Test
-    fun `the README's mirror runs when no other instance does and names the one that does`() = runTest {
+    fun `the README mirror runs when no other instance does and names the one that does`() = runTest {
         val printed = mutableListOf<String>()
         var runs = 0
 
@@ -313,7 +313,7 @@ class AwaitSingleInstanceTest {
     }
 
     @Test
-    fun `the README's long mirror stops once its lock file is deleted`() = runTest {
+    fun `the README long mirror stops once its lock file is deleted`() = runTest {
         val printed = mutableListOf<String>()
         var runs = 0
 

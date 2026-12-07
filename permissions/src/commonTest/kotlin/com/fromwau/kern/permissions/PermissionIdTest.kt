@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 
 class PermissionIdTest {
     @Test
-    fun `kern's permissions have their own ids`() {
+    fun `kern permissions have their own ids`() {
         assertEquals(
             listOf(
                 "camera",

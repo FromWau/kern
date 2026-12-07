@@ -186,8 +186,7 @@ println("loaded ${text.length} characters of $config, written ${loaded?.modified
 You often want to log which file a read loaded, and when it was written. A second look-up after the read could
 find a different file, one put at the path after the read. `accept` avoids that.
 
-`accept` is handed the info of the file the read opened, before any of it is read, so record it there. On Android the
-info is looked up by the path just after the open, as the [Reference](#reference) describes.
+`accept` is handed the info of the file the read opened, before any of it is read, so record it there.
 
 On a refused read whose `Refused.path` is the file, `Refused.info` is the `FileInfo` to record. `Refused.path` is
 always the file for `Accept`. `accept` saw the same info, and a read `trusted` refuses never asks `accept`.
@@ -285,10 +284,8 @@ on a platform.
 
 **`accept`:**
 
-- On Linux, native or the JVM, the `FileInfo` is read from the open file, so a file moved over the path after the
-  open is never the one described. A file deleted or replaced after the open is read as it was opened.
-- Android looks the path up after the open. It answers `Inaccessible` when its file key says it no longer names the
-  file opened.
+- On Linux, native, the JVM or Android, the `FileInfo` is read from the open file, so a file moved over the path
+  after the open is never the one described. A file deleted or replaced after the open is read as it was opened.
 - A file refused before it is opened, as a folder or by a trusted read, is never passed to `accept`. A file too
   large is asked about first and then answered `TooLarge`, so a trusted read refuses it before its size.
 - What `accept` throws is thrown from the read.

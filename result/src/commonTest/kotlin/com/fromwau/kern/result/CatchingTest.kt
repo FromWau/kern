@@ -16,7 +16,7 @@ private class PoolClosedException(message: String) : IllegalStateException(messa
 
 class CatchingTest {
     @Test
-    fun `catching gives the block's value as a success`() {
+    fun `catching gives the value of the block as a success`() {
         assertEquals(Ok(3), catching(DriverException::class, { DbError.Failed(it.message) }) { 1 + 2 })
     }
 

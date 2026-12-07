@@ -257,7 +257,7 @@ class WriterStreamedTest {
     }
 
     @Test
-    fun `a FileOut a stage's writer handed out names the placed path once its block ended`() {
+    fun `a FileOut handed out by the writer of a stage names the placed path once its block ended`() {
         var kept: FileOut? = null
         var late: Any? = null
 

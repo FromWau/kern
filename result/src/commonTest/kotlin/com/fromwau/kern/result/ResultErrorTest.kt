@@ -27,7 +27,7 @@ private sealed interface CardError : ResultError {
 
 class ResultErrorTest {
     @Test
-    fun `an error's type is its class's simple name by default and the same for every instance`() {
+    fun `the type of an error is the simple name of its class by default and the same for every instance`() {
         assertEquals("DiskFull", StorageError.DiskFull(1).errorType)
         assertEquals("DiskFull", StorageError.DiskFull(2).errorType)
         assertEquals("ReadOnly", StorageError.ReadOnly.errorType)
@@ -45,7 +45,7 @@ class ResultErrorTest {
     }
 
     @Test
-    fun `an anonymous error's type is ResultError`() {
+    fun `the type of an anonymous error is ResultError`() {
         assertEquals("ResultError", object : ResultError {}.errorType)
     }
 }

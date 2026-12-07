@@ -8,10 +8,9 @@ import kotlin.time.Instant
 
 /**
  * Opens the file at [path], following symlinks, for reading, throwing what the platform said when it will not open.
- * Kern opens it itself wherever it can, since kotlinx-io's open says why only in its message. On Linux and Apple,
- * anything at [path] but a regular file is refused with [NotRegularFileFailure], without waiting on a FIFO. The JVM,
- * Android and Windows native refuse it the same way by looking it up before the open, so only a FIFO put there in
- * between is waited on. With [followLinks] false, a symlink at [path]'s last name is refused rather than followed,
+ * Kern opens it itself wherever it can, since kotlinx-io's open says why only in its message. Anything at [path] but
+ * a regular file is refused with [NotRegularFileFailure], without waiting on a FIFO. A JVM that denies native access
+ * and Windows native refuse it by looking it up before the open, so only a FIFO put there in between is waited on. With [followLinks] false, a symlink at [path]'s last name is refused rather than followed,
  * except on Windows native. With [streams], a FIFO or a character device is opened too, waiting for a FIFO's writer;
  * on Windows native a named pipe is opened as its client, which does not wait, both by the lookup and by the open.
  */
@@ -24,8 +23,8 @@ internal expect fun openFileSource(
 /** A source on one file, as [openFileSource] opens it, that can also say what that file is. */
 internal interface FileSource : RawSource {
     /**
-     * What the open file is, as [Path.info] describes it: read from the open file itself on Linux, the JVM's included,
-     * and Apple, and from its path elsewhere. Throws why it could not be read, also when the path no longer names the open file where the
+     * What the open file is, as [Path.info] describes it: read from the open file itself, and from its path only on a
+     * JVM that denies native access. Throws why it could not be read, also when the path no longer names the open file where the
      * platform can tell.
      */
     fun info(): FileInfo

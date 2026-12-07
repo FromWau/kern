@@ -13,11 +13,11 @@ class Utf8StreamTest {
     }
 
     @Test
-    fun `a malformed byte is U+FFFD and decoding goes on`() =
+    fun `a malformed byte is a replacement character and decoding goes on`() =
         assertEquals("a�b", Utf8Stream().feed(byteArrayOf(0x61, 0xFF.toByte(), 0x62), 3))
 
     @Test
-    fun `an unfinished sequence at the end is U+FFFD`() {
+    fun `an unfinished sequence at the end is a replacement character`() {
         val stream = Utf8Stream()
         assertEquals("", stream.feed(byteArrayOf(0xE2.toByte()), 1))
         assertEquals("�", stream.end())
@@ -44,44 +44,48 @@ class Utf8StreamTest {
     }
 
     @Test
-    fun `a surrogate prefix is two U+FFFD at once`() {
+    fun `a surrogate prefix is two replacement characters at once`() {
         val stream = Utf8Stream()
         assertEquals("\uFFFD\uFFFD", stream.feed(bytes(0xED, 0xA0), 2))
         assertEquals("", stream.end())
     }
 
     @Test
-    fun `a prefix past U+10FFFF is two U+FFFD at once`() {
+    fun `a prefix past the last code point is two replacement characters at once`() {
         val stream = Utf8Stream()
         assertEquals("\uFFFD\uFFFD", stream.feed(bytes(0xF4, 0x90), 2))
         assertEquals("", stream.end())
     }
 
     @Test
-    fun `a surrogate prefix alone is two U+FFFD however split`() = assertEverySplit("\uFFFD\uFFFD", 0xED, 0xA0)
+    fun `a surrogate prefix alone is two replacement characters however split`() =
+        assertEverySplit("\uFFFD\uFFFD", 0xED, 0xA0)
 
     @Test
-    fun `an encoded surrogate is three U+FFFD however split`() =
+    fun `an encoded surrogate is three replacement characters however split`() =
         assertEverySplit("\uFFFD\uFFFD\uFFFD", 0xED, 0xA0, 0x80)
 
     @Test
-    fun `an overlong three-byte prefix is two U+FFFD however split`() = assertEverySplit("\uFFFD\uFFFD", 0xE0, 0x80)
+    fun `an overlong three-byte prefix is two replacement characters however split`() =
+        assertEverySplit("\uFFFD\uFFFD", 0xE0, 0x80)
 
     @Test
-    fun `a code point past U+10FFFF is four U+FFFD however split`() =
+    fun `a code point past the last one is four replacement characters however split`() =
         assertEverySplit("\uFFFD\uFFFD\uFFFD\uFFFD", 0xF4, 0x90, 0x80, 0x80)
 
     @Test
-    fun `an overlong two-byte NUL is two U+FFFD however split`() = assertEverySplit("\uFFFD\uFFFD", 0xC0, 0x80)
+    fun `an overlong two-byte NUL is two replacement characters however split`() =
+        assertEverySplit("\uFFFD\uFFFD", 0xC0, 0x80)
 
     @Test
-    fun `a lead byte past F4 is one U+FFFD`() = assertEverySplit("\uFFFD", 0xF5)
+    fun `a lead byte past F4 is one replacement character`() = assertEverySplit("\uFFFD", 0xF5)
 
     @Test
-    fun `a lone continuation byte is one U+FFFD`() = assertEverySplit("\uFFFD", 0x80)
+    fun `a lone continuation byte is one replacement character`() = assertEverySplit("\uFFFD", 0x80)
 
     @Test
-    fun `a truncated sequence at the end is one U+FFFD however split`() = assertEverySplit("\uFFFD", 0xE2, 0x82)
+    fun `a truncated sequence at the end is one replacement character however split`() =
+        assertEverySplit("\uFFFD", 0xE2, 0x82)
 
     @Test
     fun `a bad sequence between text keeps the text however split`() =
@@ -92,11 +96,11 @@ class Utf8StreamTest {
         assertEverySplit("\uFFFD€", 0xE2, 0x82, 0xE2, 0x82, 0xAC)
 
     @Test
-    fun `a stray continuation byte is U+FFFD`() =
+    fun `a stray continuation byte is a replacement character`() =
         assertEquals("\uFFFD", Utf8Stream().feed(byteArrayOf(0x80.toByte()), 1))
 
     @Test
-    fun `an always invalid lead byte is U+FFFD at once`() {
+    fun `an always invalid lead byte is a replacement character at once`() {
         val stream = Utf8Stream()
         assertEquals("\uFFFD", stream.feed(byteArrayOf(0xC0.toByte()), 1))
         assertEquals("", stream.end())
@@ -126,7 +130,7 @@ class Utf8StreamTest {
     private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 
     @Test
-    fun `a U+FFFD written as its own bytes stays one beside a byte that is no UTF-8`() {
+    fun `a replacement character written as its own bytes stays one beside a byte that is no UTF-8`() {
         val bytes = byteArrayOf(0x61, 0xEF.toByte(), 0xBF.toByte(), 0xBD.toByte(), 0xFF.toByte(), 0x62)
 
         assertEquals("a\uFFFD\uFFFDb", Utf8Stream().feed(bytes, bytes.size))

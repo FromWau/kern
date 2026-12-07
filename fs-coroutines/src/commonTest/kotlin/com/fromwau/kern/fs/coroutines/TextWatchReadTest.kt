@@ -76,7 +76,7 @@ class TextWatchReadTest {
     }
 
     @Test
-    fun `the first answer is the file's text at once`() = runTest {
+    fun `the first answer is the file text at once`() = runTest {
         writeStill("cpu 1")
 
         assertEquals(Ok("cpu 1"), texts().next())
