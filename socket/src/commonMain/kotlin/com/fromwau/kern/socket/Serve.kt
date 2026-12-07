@@ -18,8 +18,6 @@ import kotlinx.io.files.Path
 
 /** Why [UnixSocketServer.Companion.listenPrivately] could not listen. */
 public sealed interface PrivateListenError : ResultError {
-    override val errorType: String get() = "PrivateListen.${this::class.simpleName}"
-
     /**
      * The socket's folder, or a parent of it, could not be made.
      *

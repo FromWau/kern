@@ -144,27 +144,24 @@ Log.tag("Sync").e("fileId" to id) { "sync of $id failed" }   // one issue per fi
 Log.tag("Sync").e("fileId" to id) { "sync failed" }          // one issue; the id is a field
 ```
 
-`error.type` is the error's `errorType`. That is its class's simple name, or `ResultError` for an anonymous object.
+`error.type` names the error by its class, below its package: `PaymentError.Declined` for
+`com.example.PaymentError.Declined("51")`. So cases of the same name in two hierarchies land in separate issues.
 
-- Under one tag, two hierarchies with a case of the same name share an issue, so
-  [namespace them](../result/README.md#declaring-your-errors).
-- If `errorType` throws, `error.type` and the fingerprint fall back to the class's simple name. That loses a
-  namespace your override adds. The throw is reported with its stack trace on standard error and to the logger's
-  other sinks.
+- The package is the leading names that start with a lowercase letter, as Kotlin's naming conventions have it.
+- A local class is named by its simple name, and an anonymous object is `ResultError`.
+- On JS, where Kotlin keeps no package or enclosing class at run time, the name is the simple name, `Declined`.
+- Renaming a class or moving it into another class renames its issue. Moving it to another package does not.
 
-On Android, R8 renames classes, so without a rule the default `errorType` becomes a name like `a`. These rules keep
-two things:
-
-- the names of every class that implements `ResultError`, directly or through a sealed interface.
-- the attributes a nested class such as `PaymentError.Declined` needs to report `Declined` rather than
-  `PaymentError$Declined`.
+On Android, R8 renames classes, so without a rule `error.type` becomes a name like `c`. This rule keeps the name of
+every class that implements `ResultError`, directly or through a sealed interface:
 
 ```
 -keepnames class * implements com.fromwau.kern.result.ResultError
--keepattributes InnerClasses,EnclosingMethod
 ```
 
-An `errorType` written as a literal needs neither rule.
+R8 may still remove an enclosing class that nothing else uses, `PaymentError` for instance. The nested name stays
+`PaymentError.Declined`. A local class or an anonymous object is then named by where it is declared, such as
+`CheckoutKt.pay.1`.
 
 [Size limits](docs/size-limits.md) says how much of an entry each destination keeps and what is cut first.
 

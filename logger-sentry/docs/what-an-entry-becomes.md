@@ -27,7 +27,8 @@ Each part of an entry lands in a place of its own on each destination:
 
 **Types.**
 
-- `error.type` is the error's `errorType`, as [Grouping into issues](../README.md#grouping-into-issues) explains.
+- `error.type` names the error by its class, such as `PaymentError.Declined`, as
+  [Grouping into issues](../README.md#grouping-into-issues) explains.
 - `exception.type` is the throwable's class name. It is left out when the class has none.
 - `exception.message` is left out when the throwable has no message. It is `<message threw X>` when reading it
   throws, and that throw is reported with its stack trace on standard error and to the logger's other sinks.

@@ -41,6 +41,13 @@ kotlin {
         linuxMain.get().dependsOn(posixMain)
         whenPresent("appleMain") { dependsOn(posixMain) }
 
+        // The tests' own POSIX helpers, such as a raw symlink(2), for Linux and Apple alike.
+        val posixTest = create("posixTest") {
+            dependsOn(nativeTest.get())
+        }
+        linuxTest.get().dependsOn(posixTest)
+        whenPresent("appleTest") { dependsOn(posixTest) }
+
         commonMain.dependencies {
             // Which OS this is, the JVM's user and Node, answered once for every kern module.
             implementation(project(":host"))

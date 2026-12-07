@@ -212,45 +212,13 @@ class SentrySinkRenderingJvmTest {
     }
 
     @Test
-    fun `an error's own errorType names it on all three and groups its event`() = withSentry {
-        SentrySink().writeAll(entry(LogLevel.ERROR, "card declined", tag = "Checkout", error = Declined("51")))
+    fun `a nested error is named by the classes it sits in on all three and groups its event by them`() = withSentry {
+        SentrySink().writeAll(entry(LogLevel.ERROR, "card declined", tag = "Checkout", error = PaymentError.Declined("51")))
 
-        assertEquals("Payment.Declined", events.single().getTag("error.type"))
-        assertEquals(listOf("Checkout", "Payment.Declined"), events.single().fingerprints)
-        assertEquals("Payment.Declined", breadcrumbs.single().getData("error.type"))
-        assertEquals("Payment.Declined", logs.single().attributes?.get("error.type")?.value)
-    }
-
-    @Test
-    fun `an error whose errorType throws still reaches all three as its class's simple name`() = withSentry {
-        val logger = sentryLogger(SentrySink())
-
-        logger.tag("Storage").e(TypeThrows) { "saving failed" }
-        val flushed = logger.flush()
-        val health = logger.sinks.value.single().health.value
-        val _ = logger.close()
-
-        assertEquals(Ok(Flushed.FullyWritten), flushed)
-        assertEquals(0, health.dropped)
-        val event = events.single()
-        assertEquals("TypeThrows", event.getTag("error.type"))
-        assertEquals(listOf("Storage", "TypeThrows"), event.fingerprints)
-        assertEquals("TypeThrows", breadcrumbs.single().getData("error.type"))
-        assertEquals("TypeThrows", logs.single().attributes?.get("error.type")?.value)
-    }
-
-    @Test
-    fun `an error whose errorType throws is reported with its stack trace naming the sink`() = withSentry {
-        val reports = CopyOnWriteArrayList<String>()
-        val logger = sentryLogger(SentrySink(), reports)
-
-        logger.tag("Storage").e(TypeThrows) { "saving failed" }
-        val _ = logger.flush()
-        val _ = logger.close()
-
-        val report = reports.single { "errorType" in it }
-        assertContains(report, "sink \"sentry\"")
-        assertContains(report, "TypeThrows.getErrorType")
+        assertEquals("PaymentError.Declined", events.single().getTag("error.type"))
+        assertEquals(listOf("Checkout", "PaymentError.Declined"), events.single().fingerprints)
+        assertEquals("PaymentError.Declined", breadcrumbs.single().getData("error.type"))
+        assertEquals("PaymentError.Declined", logs.single().attributes?.get("error.type")?.value)
     }
 
     @Test
@@ -456,7 +424,7 @@ class SentrySinkRenderingJvmTest {
         assertEquals(text, events.single().extras.orEmpty().filterKeys { it in text })
         assertEquals(text, breadcrumbs.single().data.filterKeys { it in text })
         assertEquals(text, logs.single().attributes.orEmpty().filterKeys { it in text }.mapValues { it.value.value })
-        assertEquals("ToStringThrows", events.single().getTag("error.type"))
+        assertEquals("SentrySinkRenderingJvmTest.ToStringThrows", events.single().getTag("error.type"))
     }
 
     @Test
@@ -580,14 +548,6 @@ class SentrySinkRenderingJvmTest {
     }
 
     private data class Point(val x: Int, val y: Int)
-
-    private data class Declined(val code: String) : ResultError {
-        override val errorType: String get() = "Payment.Declined"
-    }
-
-    private data object TypeThrows : ResultError {
-        override val errorType: String get() = error("no type")
-    }
 
     private object ToStringThrows : ResultError {
         override fun toString(): String = error("no text")

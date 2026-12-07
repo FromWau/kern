@@ -241,11 +241,11 @@ class ReadmeSnippetsJvmTest {
     fun `the beforeSend recipe groups as the sink does on the JVM`() {
         val beforeSend = SentryOptions().apply { fingerprintLikeKern() }.beforeSend!!
 
-        fun fingerprintOf(errorType: String?, thrown: Boolean = false, tag: String? = "Storage"): List<String> {
+        fun fingerprintOf(typeTag: String?, thrown: Boolean = false, tag: String? = "Storage"): List<String> {
             val event = SentryEvent().apply {
                 message = Message(formatted = "saving failed")
                 tag?.let { setTag("tag", it) }
-                errorType?.let { setTag("error.type", it) }
+                typeTag?.let { setTag("error.type", it) }
                 if (thrown) exceptions = mutableListOf(SentryException(type = "IllegalStateException"))
             }
             return beforeSend(event)!!.fingerprint

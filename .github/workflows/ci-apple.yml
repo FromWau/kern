@@ -1,0 +1,70 @@
+name: CI Apple
+
+on:
+  push:
+    branches: [master]
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-apple-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apple:
+    name: macOS and iOS simulator
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          # The open-source provider: the default one is a commercial preview for private repositories.
+          cache-provider: basic
+
+      - name: Read the Kotlin version
+        id: kotlin
+        run: echo "version=$(sed -nE 's/^kotlin = "(.*)"/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
+
+      # Restore and save apart, so a failing build still keeps the downloaded Kotlin/Native toolchain.
+      - name: Restore the Kotlin/Native toolchain
+        id: konan
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
+
+      # The heap is lowered: the runner has 7 GB, less than the 6 GB daemon plus 3 GB Kotlin daemon gradle.properties asks for.
+      - name: Compile and test the Apple targets
+        run: >
+          ./gradlew "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" -Pkern.appleTargets=true --continue
+          compileNativeMainKotlinMetadata compileAppleMainKotlinMetadata
+          compileKotlinIosArm64
+          macosArm64Test iosSimulatorArm64Test tvosSimulatorArm64Test watchosSimulatorArm64Test
+
+      - name: Save the Kotlin/Native toolchain
+        if: always() && steps.konan.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.konan
+          key: ${{ steps.konan.outputs.cache-primary-key }}
+
+      - name: Upload test reports
+        if: ${{ (failure()) && !env.ACT }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: apple-test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14

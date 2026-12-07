@@ -123,6 +123,10 @@ internal data class DiskFull(val free: Int) : ResultError
 
 internal data class LongText(val text: String) : ResultError
 
+internal sealed interface PaymentError : ResultError {
+    data class Declined(val code: String) : PaymentError
+}
+
 internal const val TRUNCATED = "…(truncated)"
 
 internal const val LEFT_OUT = "…"

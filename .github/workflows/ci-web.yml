@@ -1,0 +1,58 @@
+name: CI web
+
+on:
+  push:
+    branches: [dev, master]
+  pull_request:
+    branches: [master]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-tests:
+    name: JS, Wasm and WASI tests on Node.js
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      # gradle/gradle-daemon-jvm.properties asks for a JDK 25 daemon; installing it here saves the toolchain download.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          # MIT-licensed actions/cache provider; the default "enhanced" one is only a free preview for private repos.
+          cache-provider: basic
+          # Node, Yarn and Binaryen resolve through Gradle's ivy repositories, so the caches dir already holds them.
+          cache-read-only: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/dev' }}
+
+      # The gradle.properties heap (6g plus a 3g Kotlin daemon) exceeds a private repo runner's 7 GB.
+      - name: Run web tests
+        run: >-
+          ./gradlew jsTest wasmJsTest wasmWasiTest
+          -Pkern.webTargets=true
+          --continue
+          -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          -Pkotlin.daemon.jvmargs=-Xmx3g
+          --max-workers=2
+
+      - name: Upload test reports
+        if: ${{ (failure()) && !env.ACT }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14

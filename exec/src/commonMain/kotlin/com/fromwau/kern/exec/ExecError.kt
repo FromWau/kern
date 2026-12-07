@@ -6,8 +6,6 @@ import kotlin.time.Duration
 
 /** Why a child could not be started, signalled or read. */
 public sealed interface ExecError : ResultError {
-    override val errorType: String get() = "Exec.${this::class.simpleName}"
-
     /** Why [Starter.start] started nothing; every other [ExecError] comes from a child that started. */
     public sealed interface StartError : ExecError
 

@@ -98,27 +98,6 @@ sealed interface CrudError : ResultError {
 A `when` over it is exhaustive, so a failure you add later is a compile error wherever a caller has to react.
 Avoid a single case that carries a message string: a caller can only print it, not act on it.
 
-Each error has an `errorType`. That is the name a crash reporter or a search groups it by. By default it is the
-class's simple name, so `CrudError.NotFound(3)` has `NotFound`. Two hierarchies with a case of the same name share
-it. To keep them apart, namespace every case of a hierarchy in one line:
-
-```kotlin
-sealed interface PaymentError : ResultError {
-    override val errorType: String get() = "Payment.${this::class.simpleName}"
-
-    data object Declined : PaymentError
-}
-```
-
-A class's name changes when you rename it. Code shrinking such as R8 also replaces it with a short one like `a`.
-Where the type must survive both, give each case a literal instead:
-
-```kotlin
-data object Declined : PaymentError {
-    override val errorType: String get() = "Payment.Declined"
-}
-```
-
 ## Producing one
 
 `Ok` and `Err` are short for `Result.Success` and `Result.Error`:

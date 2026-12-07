@@ -9,7 +9,6 @@ import com.fromwau.kern.logger.fieldSubject
 import com.fromwau.kern.logger.fieldText
 import com.fromwau.kern.logger.reportRenderingThrew
 import com.fromwau.kern.logger.typedFieldValue
-import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.takeWhole
 import io.sentry.kotlin.multiplatform.SentryAttributes
@@ -37,7 +36,7 @@ internal class SentryEntry(
     private val promotedTags: Set<String>,
     userField: String?,
 ) {
-    val errorType: String? = entry.error?.errorTypeOrClassName()
+    val groupingName: String? = entry.error?.groupingName()
 
     /** The user field's value as text, as logged: an id is never cut, so the event and the log name the same user. */
     val userId: String? = userField?.let { key -> entry.fields[key]?.let { fieldText(it, fieldSubject(key)) } }
@@ -57,7 +56,7 @@ internal class SentryEntry(
     }
 
     private val forBreadcrumb by lazy {
-        val sinkKeys = listOfNotNull(errorType?.let { ERROR_TYPE_KEY to it })
+        val sinkKeys = listOfNotNull(groupingName?.let { ERROR_TYPE_KEY to it })
         fitToEntryBudget(values, sinkTexts = listOfNotNull(error), sinkKeys, Destination.Breadcrumb)
     }
 
@@ -65,7 +64,7 @@ internal class SentryEntry(
         val exceptionMessage = entry.throwable?.messageOrPlaceholder()?.let { "exception.message" to it }
         val sinkKeys = listOfNotNull(
             TAG_KEY to entry.tag,
-            errorType?.let { ERROR_TYPE_KEY to it },
+            groupingName?.let { ERROR_TYPE_KEY to it },
             exceptionType?.let { "exception.type" to it },
             userId?.let { "user.id" to it },
         )
@@ -77,7 +76,7 @@ internal class SentryEntry(
         get() = buildMap {
             promotedTags.forEach { key -> forEvent.fields[key]?.let { put(key, it.toString().toTagValue()) } }
             put(TAG_KEY, entry.tag)
-            errorType?.let { put(ERROR_TYPE_KEY, it) }
+            groupingName?.let { put(ERROR_TYPE_KEY, it) }
         }
 
     /** The fields as text, then the sink's own keys, so a field of the same name gives way. */
@@ -92,7 +91,7 @@ internal class SentryEntry(
      * event carries a thread dump with no frames of the app, so without a fingerprint unrelated ones merge into one.
      */
     val fingerprint: List<String>?
-        get() = if (entry.throwable == null) listOf(entry.tag, errorType ?: entry.message) else null
+        get() = if (entry.throwable == null) listOf(entry.tag, groupingName ?: entry.message) else null
 
     /** The fields, and the sink's own keys after them. */
     val breadcrumbData: Map<String, Any>
@@ -123,18 +122,6 @@ internal class SentryEntry(
 
 private const val TAG_KEY = "tag"
 private const val ERROR_TYPE_KEY = "error.type"
-
-/**
- * The error's `errorType`, or its class's simple name when that getter throws, which is reported, so the entry still
- * goes out.
- */
-internal fun ResultError.errorTypeOrClassName(): String = try {
-    errorType
-} catch (e: Throwable) {
-    reportRenderingThrew("$ERROR_SUBJECT: its errorType threw", e)
-    // ResultError's default, spelled out: the getter that threw is an override, so the default is out of reach.
-    this::class.simpleName ?: "ResultError"
-}
 
 /** The throwable's message, or a placeholder when its getter throws, which is reported, so the entry still goes out. */
 private fun Throwable.messageOrPlaceholder(): String? = try {

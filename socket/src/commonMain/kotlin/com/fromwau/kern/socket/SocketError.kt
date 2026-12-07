@@ -4,8 +4,6 @@ import com.fromwau.kern.result.ResultError
 
 /** Why a socket could not be reached or used, or stopped being usable. */
 public sealed interface SocketError : ResultError {
-    override val errorType: String get() = "Socket.${this::class.simpleName}"
-
     /**
      * There is no socket file at [path], so nothing is listening there.
      *
@@ -61,8 +59,6 @@ public sealed interface SocketError : ResultError {
 
 /** Why [UnixSocketServer.listen] could not listen. */
 public sealed interface ListenError : ResultError {
-    override val errorType: String get() = "Listen.${this::class.simpleName}"
-
     /**
      * Something is at [path] that a server may not replace: a server that answers there, or a file, folder or link
      * that is not a dead socket file.

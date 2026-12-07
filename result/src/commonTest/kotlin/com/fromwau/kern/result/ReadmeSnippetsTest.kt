@@ -17,19 +17,6 @@ class ReadmeSnippetsTest {
         data class DbError(val cause: Throwable) : CrudError
     }
 
-    sealed interface PaymentError : ResultError {
-        override val errorType: String get() = "Payment.${this::class.simpleName}"
-
-        data object Declined : PaymentError
-    }
-
-    // The README's literal type, which replaces the case above there; nested so both can be declared at once.
-    object Literal {
-        data object Declined : PaymentError {
-            override val errorType: String get() = "Payment.Declined"
-        }
-    }
-
     fun findUserById(id: Long): Result<User, CrudError> {
         if (id <= 0) return Err(CrudError.Invalid("id must be positive"))
         val user = catching(SQLException::class, { CrudError.DbError(it) }) { dao.findById(id) }
@@ -120,13 +107,6 @@ class ReadmeSnippetsTest {
         assertEquals(listOf(1, 3), good)
         assertEquals(listOf(Bad("x")), bad)
         assertEquals(Ok(null), catching(SQLException::class, { CrudError.DbError(it) }) { dao.findById(id) })
-    }
-
-    @Test
-    fun `an error type is the simple name of the case unless the hierarchy namespaces it or gives a literal`() {
-        assertEquals("NotFound", CrudError.NotFound(3).errorType)
-        assertEquals("Payment.Declined", PaymentError.Declined.errorType)
-        assertEquals("Payment.Declined", Literal.Declined.errorType)
     }
 
     @Test

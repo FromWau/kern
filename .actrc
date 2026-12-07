@@ -1,0 +1,5 @@
+-P ubuntu-24.04=kern-act
+-P ubuntu-latest=kern-act
+-P ubuntu-24.04-arm=kern-act
+--pull=false
+--artifact-server-path=build/act-artifacts
