@@ -10,6 +10,9 @@ kotlin {
         freeCompilerArgs.add("-Xexpect-actual-classes")
     }
 
+    // exec, which builds linuxArm64 where opted in, depends on dirs.
+    kernLinuxArm64()
+
     // Adding dependsOn edges by hand switches the default hierarchy off, which strands nativeMain and every leaf
     // under it. Re-applying it before the custom set below keeps both.
     applyDefaultHierarchyTemplate()

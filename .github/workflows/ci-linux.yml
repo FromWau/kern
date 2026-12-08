@@ -69,23 +69,30 @@ jobs:
           ./gradlew compileKotlinAndroidNativeArm64 compileKotlinAndroidNativeX64
           compileKotlinAndroidNativeArm32 compileKotlinAndroidNativeX86 --continue
 
-      # The arm64 runner has no Kotlin/Native compiler, so its test binaries are cross-linked here.
+      # The arm64 runner has no Kotlin/Native compiler, so its test binaries are cross-linked here, and each module
+      # lists them with the working directory and environment its test task would give them.
       - name: Link linuxArm64 test binaries
         if: ${{ !cancelled() }}
         run: >-
-          ./gradlew linuxArm64TestBinaries -Pkern.linuxArm64Target=true
+          ./gradlew linuxArm64TestBinaries linuxArm64RemoteTestManifest -Pkern.linuxArm64Target=true
           --continue
 
       # An artifact drops the executable bit, a tar keeps it.
       - name: Pack linuxArm64 test binaries
         if: ${{ !cancelled() }}
-        run: find . -path '*/build/bin/linuxArm64/*' -name '*.kexe' -print0 | tar --null -cf linuxArm64-tests.tar -T -
+        run: |
+          find . -path '*/build/bin/linuxArm64/*' -name '*.kexe' -print0 | tar --null -cf linuxArm64-tests.tar -T -
+          find . -path '*/build/remote-tests/linuxArm64.json' -print0 | sort -z | xargs -0 -r cat \
+            | jq -s '{target: "linuxArm64", root: (.[0].root // ""), tests: (map(.tests) | add // [])}' \
+            > remote-tests.json
 
       - uses: actions/upload-artifact@v7
         if: ${{ (!cancelled()) && !env.ACT }}
         with:
           name: linuxArm64-tests
-          path: linuxArm64-tests.tar
+          path: |
+            linuxArm64-tests.tar
+            remote-tests.json
           retention-days: 3
           if-no-files-found: error
 
@@ -142,30 +149,11 @@ jobs:
         with:
           name: linuxArm64-tests
 
-      # The variables mirror what env, process and terminal's build files hand their KotlinNativeTest tasks.
       - name: linuxArm64 tests
         if: ${{ !cancelled() }}
         run: |
           tar -xf linuxArm64-tests.tar
-          export KERN_ENV_PROBE='kern env probe'
-          export KERN_ENV_EQ='B=c'
-          export KERN_PROCESS_CHILD="$PWD/process/build/bin/linuxArm64/shutdownChildDebugExecutable/shutdownChild.kexe"
-          export KERN_PROCESS_WRITE_CHILD="$PWD/process/build/bin/linuxArm64/writeSignalsChildDebugExecutable/writeSignalsChild.kexe"
-          export KERN_TERMINAL_PIPE_CHILD="$PWD/terminal/build/bin/linuxArm64/pipeChildDebugExecutable/pipeChild.kexe"
-          status=0
-          count=0
-          while IFS= read -r -d '' exe; do
-            module="${exe%%/build/*}"
-            count=$((count + 1))
-            echo "::group::${module#./}"
-            if ! (cd "$module" && timeout 900 "$GITHUB_WORKSPACE/${exe#./}"); then
-              echo "::error::linuxArm64 tests failed in ${module#./}"
-              status=1
-            fi
-            echo "::endgroup::"
-          done < <(find . -path '*/build/bin/linuxArm64/debugTest/test.kexe' -print0 | sort -z)
-          if [[ $count -eq 0 ]]; then echo "::error::no linuxArm64 test binaries"; exit 1; fi
-          exit "$status"
+          .github/scripts/run-remote-tests.sh remote-tests.json remote-test-results 900
 
       - uses: actions/upload-artifact@v7
         if: ${{ (failure()) && !env.ACT }}
@@ -174,6 +162,7 @@ jobs:
           path: |
             **/build/reports/
             **/build/test-results/
+            remote-test-results/
           retention-days: 14
 
   android-device:

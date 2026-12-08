@@ -1,0 +1,133 @@
+# A release is a pushed tag v<kernVersion> on a master commit: every CI workflow and the libc matrix pass, then one
+# macOS job publishes, as only macOS builds the Apple artifacts of the modules that build every target.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+# A release runs to the end: cancelling it could leave some modules published and others not.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: The tag names kernVersion on master
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The whole history, so master's holds the tagged commit or does not.
+          fetch-depth: 0
+
+      - name: The tag equals kernVersion
+        run: |
+          version="$(sed -nE 's/^kernVersion = "(.*)"/\1/p' gradle/libs.versions.toml)"
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME, but gradle/libs.versions.toml has kernVersion $version"
+            exit 1
+          fi
+
+      - name: The tagged commit is on master
+        run: |
+          git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
+          if ! git merge-base --is-ancestor HEAD origin/master; then
+            echo "::error::$GITHUB_REF_NAME tags $(git rev-parse HEAD), which is not on master"
+            exit 1
+          fi
+
+  ci-linux:
+    needs: tag
+    uses: ./.github/workflows/ci-linux.yml
+
+  ci-web:
+    needs: tag
+    uses: ./.github/workflows/ci-web.yml
+
+  ci-apple:
+    needs: tag
+    uses: ./.github/workflows/ci-apple.yml
+
+  ci-windows:
+    needs: tag
+    uses: ./.github/workflows/ci-windows.yml
+
+  libc-matrix:
+    name: libc matrix (glibc 2.41, 2.28, 2.26 and musl)
+    needs: tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          # The open-source provider: the default one is a commercial preview for private repositories.
+          cache-provider: basic
+
+      - name: Read the Kotlin version
+        id: kotlin
+        run: echo "version=$(sed -nE 's/^kotlin = "(.*)"/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@v6
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
+
+      - name: Run the matrix
+        run: .github/libc-matrix/run.sh
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ (failure()) && !env.ACT }}
+        with:
+          name: libc-matrix
+          path: build/libc-matrix/
+          retention-days: 14
+
+  publish:
+    name: Publish to maven.frommhund.xyz
+    needs: [tag, ci-linux, ci-web, ci-apple, ci-windows, libc-matrix]
+    runs-on: macos-26
+    environment: release
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Read the Kotlin version
+        id: kotlin
+        run: echo "version=$(sed -nE 's/^kotlin = "(.*)"/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Kotlin/Native toolchain
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
+
+      # The dotenv plugin reads the environment before .env, so no .env is written. macOS arm64 runners have 7 GB.
+      - name: Publish
+        env:
+          MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME }}
+          MAVEN_TOKEN: ${{ secrets.MAVEN_TOKEN }}
+        run: >-
+          ./gradlew "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8"
+          publishAllPublicationsToVpsRepository
