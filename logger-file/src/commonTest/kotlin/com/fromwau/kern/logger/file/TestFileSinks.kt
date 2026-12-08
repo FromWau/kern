@@ -53,6 +53,18 @@ internal fun Path.lines(): List<String> = readRaw().lines().filter { it.isNotEmp
 /** Each line's message, the part after the tag. */
 internal fun Path.messages(): List<String> = lines().map { it.substringAfter(" - ") }
 
+/** How many bytes [entry] takes as one line of a log file, measured in a probe file in [dir]. */
+internal fun lineBytes(
+    dir: Path,
+    entry: LogEntry,
+): Int {
+    val probe = Path(dir, "probe")
+    val sink = FileSink(probe)
+    sink.write(entry, SinkConfig()).assertSuccess()
+    sink.close().assertSuccess()
+    return probe.readRaw().encodeToByteArray().size
+}
+
 /**
  * A logger with no sink, whose reports of its own failures are dropped rather than printed. Close it, rather than
  * removing its sinks, so nothing writes once a test has cleaned up.

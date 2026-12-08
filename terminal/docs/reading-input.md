@@ -47,3 +47,7 @@ interface Terminal {
   reading `Unavailable`, and any other failure `Refused` with its `cause` and `errno`. A descriptor someone made
   non-blocking, such as a parent sharing it, that has nothing yet is `Refused(WouldBlock)`, as POSIX `read` reports
   it. `inIsTerminal` is `isatty(0)`.
+- **Node** reads descriptor 0 with `fs.readSync`, without turning standard input into a stream. A directory is
+  `IsADirectory`, a closed descriptor `Unavailable`, any other failure `Refused` with its `cause` and `errno`, and one
+  Node reports with no error number `Unknown`. A non-blocking descriptor with nothing yet, which Node itself often
+  leaves behind, is `Refused(WouldBlock)` as on Linux native, not waited on. `inIsTerminal` is `tty.isatty(0)`.

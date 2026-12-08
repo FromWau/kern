@@ -56,8 +56,10 @@ class RelativePathProblemTest {
     }
 
     @Test
-    fun `a backslash inside a name is Separator`() {
-        assertEquals(RelativePathProblem.BadName(1, "b\\c", NameProblem.Separator), "a/b\\c".relativePathProblem())
+    fun `a backslash inside a name is Separator only on Windows`() {
+        val expected = RelativePathProblem.BadName(1, "b\\c", NameProblem.Separator).takeIf { windowsHost }
+
+        assertEquals(expected, "a/b\\c".relativePathProblem())
     }
 
     @Test

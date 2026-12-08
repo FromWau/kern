@@ -71,6 +71,10 @@ that overrides only `writeResult()` reports at most the stream that one names.
 
 - **Linux.** A closed pipe ends the process with `SIGPIPE` first. It is `BrokenPipe` after kern:process's
   `handleWriteSignals()`. `Refused` says why as a `SystemCause`, read from the error number it keeps as `errno`.
+- **A closed handle** is `BadDescriptor` only until the program opens a file: the system gives the next open the
+  lowest free descriptor, so that file becomes standard output or error, and writes go into it with no error.
+- **A write a signal interrupts** before any byte goes out, as a handler installed without `SA_RESTART` does, is
+  written again, the rest of it included. kern reports no failure for it.
 - **A non-blocking stdout.** A process sharing the pipe, such as Node, can make it non-blocking. A write it cannot
   take yet is then `Refused(WouldBlock)`, as POSIX `write` reports it, and the bytes after the ones that fit are not
   written; kern does not wait, as neither Rust nor C's stdio does.

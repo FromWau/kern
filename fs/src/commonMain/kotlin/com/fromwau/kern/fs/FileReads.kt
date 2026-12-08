@@ -66,8 +66,7 @@ public fun Path.readText(
  *   whole disk rather than a stream. [trusted] judges the folder before the open and the FIFO or device itself once
  *   it is open, so after its writer came. Windows native reads a device such as `NUL` or `COM1` and a named pipe
  *   such as `\\.\pipe\name`, unverified on Windows: a device or pipe may be [FileError.NotFound] before it is
- *   typed, and reading a named pipe likely fails, since each lookup connects to it as a client. The JVM on Windows
- *   reads no stream, so there it changes nothing.
+ *   typed, and reading a named pipe likely fails, since each lookup connects to it as a client.
  * @param accept asked about the file this call opened, as [info] would describe it, before any of it is read. False
  *   is [FileError.Refused] with that info, and nothing is read. The info is the open file's own, so a file swapped in
  *   at the path after the open is never the one described, and a file deleted or replaced after the open is read as
@@ -199,7 +198,8 @@ internal fun Path.refusalOf(
 
 /**
  * Reads [opened], this file, whole and closes it: [FileError.TooLarge] when its open size is past [maxBytes], before
- * any of it is read, or once it holds more than that.
+ * any of it is read, or once it holds more than that. A close that fails changes nothing, as with Rust's `fs::read`:
+ * every byte was read by then, and a file open only for reading has no write left for the close to report.
  */
 internal fun Path.readOpened(
     opened: FileSource,
@@ -207,7 +207,7 @@ internal fun Path.readOpened(
 ): Result<ByteArray, FileError.ReadFileError> = try {
     opened
         .buffered()
-        .use { source ->
+        .closingQuietly { source ->
             // Asked of the open file first, so a file far too large is refused by its size, not read up to the limit.
             val size = if (maxBytes == null) null else opened.sizeOrNull()
             // The file can grow or be replaced after the size check, so the limit bounds the read as well. Below zero
@@ -222,6 +222,15 @@ internal fun Path.readOpened(
         }
 } catch (e: Exception) {
     Err(inaccessible(this, e))
+}
+
+/** What [block] answers for this source, which is closed afterwards with a close that throws ignored. */
+private inline fun <S : AutoCloseable, T> S.closingQuietly(block: (S) -> T): T {
+    try {
+        return block(this)
+    } finally {
+        closeQuietly()
+    }
 }
 
 /** The size of the file open here, or null when it cannot be looked up, which the read then answers for. */
@@ -283,16 +292,17 @@ public fun Path.modifiedAt(): Result<Instant, FileError> = info().map { it.modif
  * This directory's entries, as full paths in name order. An entry is listed as it is, so a symlink appears as
  * itself and is not followed. A file, FIFO, device or socket at this path is [FileError.NotADirectory].
  */
-public fun Path.list(): Result<List<Path>, FileError> = metadata().flatMap { metadata ->
+public fun Path.list(): Result<List<Path>, FileError> = listWith(fileCalls)
+
+/** [list] through [calls]. */
+internal fun Path.listWith(calls: FileCalls): Result<List<Path>, FileError> = metadata().flatMap { metadata ->
     if (!metadata.isDirectory) {
         Err(FileError.NotADirectory(this, typeOf(metadata)))
     } else {
         try {
-            val entries = fileCalls.list(this).sortedBy { it.name }
-            val denial = if (entries.isEmpty()) listDenial(this) else null
-            if (denial == null) Ok(entries) else Err(inaccessible(this, denial.failure))
+            Ok(calls.list(this).sortedBy { it.name })
         } catch (e: Exception) {
-            Err(inaccessible(this, listDenial(this)?.failure ?: e))
+            Err(inaccessible(this, e))
         }
     }
 }

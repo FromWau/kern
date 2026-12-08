@@ -10,6 +10,7 @@ import platform.posix.EBADF as EBADF_HERE
 import platform.posix.ECHILD as ECHILD_HERE
 import platform.posix.ECONNREFUSED as ECONNREFUSED_HERE
 import platform.posix.ECONNRESET as ECONNRESET_HERE
+import platform.posix.EBUSY as EBUSY_HERE
 import platform.posix.EDQUOT as EDQUOT_HERE
 import platform.posix.EEXIST as EEXIST_HERE
 import platform.posix.EFBIG as EFBIG_HERE
@@ -60,6 +61,7 @@ public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.ENOSPC -> ENOSPC_HERE
     Errno.EROFS -> EROFS_HERE
     Errno.EPIPE -> EPIPE_HERE
+    Errno.EBUSY -> EBUSY_HERE
     Errno.ENAMETOOLONG -> ENAMETOOLONG_HERE
     Errno.EADDRINUSE -> EADDRINUSE_HERE
     Errno.ECONNRESET -> ECONNRESET_HERE

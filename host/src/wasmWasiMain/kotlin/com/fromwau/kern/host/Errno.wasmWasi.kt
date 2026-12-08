@@ -31,6 +31,7 @@ public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.ENOBUFS -> 42
     Errno.EDQUOT -> 19
     Errno.EPIPE -> 64
+    Errno.EBUSY -> 10
     Errno.ENAMETOOLONG -> 37
     Errno.EADDRINUSE -> 3
     Errno.ECONNRESET -> 15

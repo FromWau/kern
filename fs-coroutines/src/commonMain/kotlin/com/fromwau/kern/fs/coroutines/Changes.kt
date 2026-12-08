@@ -46,13 +46,14 @@ import kotlin.time.Duration
  * within one tick of a file system that keeps whole seconds does, gives no answer here; to act on every write, collect
  * a [FileWatcher].
  *
- * Under [Watch.System] the operating system says when the file changed: inotify on Linux, the JVM included, kqueue on Apple, `ReadDirectoryChangesW` on Windows, and `WatchService` on Android and other JVMs. With inotify
- * and kqueue the file itself is watched too, so a write through a hard link elsewhere is seen. A missing folder, or one
- * deleted or moved away while watched, is waited for through a watch on the nearest folder above it that is there. It
- * looks every [Watch.System.fallback] instead only after the system refused to watch or a root such as a drive was
- * missing, and on the JVM on macOS, whose `WatchService` polls at a pace you cannot set. It then answers
- * [FileError.WatchRefused] once, saying why, and the same info again after it. Where the system watch misses changes,
- * as on a network file system, use [Watch.Poll].
+ * Under [Watch.System] the operating system says when the file changed: inotify on Linux, the JVM included, kqueue on
+ * Apple, `ReadDirectoryChangesW` on Windows, and `WatchService` on Android and other JVMs. With inotify and kqueue the
+ * file itself is watched too, so a write through a hard link elsewhere is seen. A missing folder, one behind links that
+ * go round, or one deleted or moved away while watched, is waited for through a watch on the nearest folder above it
+ * that is there. It looks every [Watch.System.fallback] instead only after the system refused to watch or a root such
+ * as a drive was missing, and on the JVM on macOS, whose `WatchService` polls at a pace you cannot set. It then
+ * answers [FileError.WatchRefused] once, saying why, and the same info again after it. Where the system watch misses
+ * changes, as on a network file system, use [Watch.Poll].
  *
  * A symlink is watched in the folder of every link in its chain and in the folder of the file the chain ends at, up
  * to as many links as Linux follows, each folder once however the chain spells it. On Linux every watch in the process
@@ -73,7 +74,8 @@ import kotlin.time.Duration
  * [TextWatch.Read]. A path no call can take, such as an empty one, one holding a NUL or a name the platform cannot
  * spell, is answered with the error every call gives it, and the flow ends.
  *
- * @param watch how a change is noticed: the system's watch, or a lookup on a timer.
+ * @param watch how a change is noticed: the system's watch, or a lookup on a timer. One given a duration that is not
+ *   positive is answered with [FileError.NotPositive], and the flow ends.
  * @param dispatcher where the lookups and the system's watch run; defaults to `Dispatchers.IO` threads not bound by
  *   its limit of 64, so many watches never starve other work there. `Dispatchers.Unconfined` runs them on the
  *   collector's thread, the waits for a change too, which on the JVM, Android, Apple and Windows hold it up to a
@@ -96,6 +98,10 @@ internal fun Path.everyChange(
         is Watch.Poll -> changes(watch.every, dispatcher, openWaker = { _, _ -> FolderWatch.NotAsked })
     }
     return flow {
+        watch.notPositiveFor(this@everyChange)?.let { error ->
+            emit(Err(error))
+            return@flow
+        }
         // A path no call can take never changes into one that can, so its error is the one answer.
         pathError()?.let { error ->
             emit(Err(error))
@@ -119,7 +125,6 @@ internal fun Path.changes(
     dispatcher: CoroutineDispatcher,
     openWaker: (folders: Map<Path, Set<String>>, above: Map<Path, Set<String>>?) -> FolderWatch,
 ): Flow<Result<FileInfo, FileError>> {
-    require(pollEvery.isPositive()) { "pollEvery must be positive, was $pollEvery" }
     return flow {
         var last: Result<FileInfo, FileError>? = null
         // Each folder's trust as last seen, so a folder that appears or cannot be looked up for a while is no answer.

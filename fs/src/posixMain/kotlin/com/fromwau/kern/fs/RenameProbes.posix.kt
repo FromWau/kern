@@ -42,7 +42,7 @@ internal actual fun syncDirectory(directory: Path): Exception? = sync(directory)
 private fun sync(path: Path): Exception? {
     val descriptor = open(path.toString(), O_RDONLY or O_CLOEXEC)
     if (descriptor < 0) return errnoFailure(about = path)
-    val failure = if (fsync(descriptor) == 0) null else errnoFailure(about = path)
+    val failure = if (retryingInterrupted { fsync(descriptor) } == 0) null else errnoFailure(about = path)
     close(descriptor)
     return failure
 }

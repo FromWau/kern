@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -9,8 +10,10 @@ import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.fold
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
+import com.fromwau.kern.result.onError
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.encodeUtf8
+import com.fromwau.kern.text.utf8Size
 import kotlin.time.Instant
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
@@ -41,13 +44,13 @@ import kotlinx.io.files.Path
  *
  * Either way the write needs write permission on the folder, and a file this process may not read or write is
  * refused before anything changes. Anything at the path that is not a regular file is [FileError.NotRegularFile].
- * A rename takes every name up to 255 bytes: for a name too long for `.<name>.<id>.tmp`, more than 213 bytes, the temp
- * is `.<id>.tmp`, which [leftoversIn] finds as a [Leftover.UnnamedTemp]. The partial backup is 47 bytes longer than
- * the file's name, so an in-place write of an existing file takes names of up to 208 bytes, and a longer one is
- * [FileError.NameTooLong] before anything is created. A [WriteMode.Auto] write that has made its temp and then has to
- * write in place deletes the temp before answering it.
+ * A rename takes every name up to 255 bytes: for a name too long for `.<name>.<id>.tmp`, more than 213 bytes, or one
+ * the file system refuses as too long, the temp is `.<id>.tmp`, which [leftoversIn] finds as a [Leftover.UnnamedTemp].
+ * The partial backup is 47 bytes longer than the file's name, so an in-place write of an existing file takes names of
+ * up to 208 bytes, and a longer one is [FileError.NameTooLong] before anything is created. A [WriteMode.Auto] write
+ * that has made its temp and then has to write in place deletes the temp before answering it.
  *
- * A path ending in `.` or `..` names a folder, as [delete] reads it, so its write is refused before anything is made:
+ * A path ending in `.` or `..` names a folder by name alone, so its write is refused before anything is made:
  * [FileError.NotRegularFile] when that folder is there, [FileError.NotADirectory] naming the entry when a file or
  * anything else is there in its place, and [FileError.NotFound] when nothing is.
  *
@@ -58,14 +61,17 @@ import kotlinx.io.files.Path
  * @param ownerOnly leaves the file readable and writable by its owner alone, `600`, before any content goes in,
  *   instead of what the umask gives a new file or the permissions an existing one had. A rename's temp file is made
  *   `600`, and an in-place write narrows the file, and makes its backup `600`, before emptying it. Written in place,
- *   a file this user does not own cannot be narrowed, which is [FileError.WriteFailed]. Each missing folder the write
- *   makes on the way is `700`, as [createDirectories] makes them with `ownerOnly`. It applies on Linux, Apple,
- *   Android and the JVM on a file system with POSIX permissions, and Windows ignores it.
+ *   a file this user does not own is [FileError.WriteFailed], unless the process may change the mode of any file, as
+ *   root may, which narrows it too. Each missing folder the write makes on the way is `700`, as [createDirectories]
+ *   makes them with `ownerOnly`. It applies on Linux, Apple, Android and the JVM on a file system with POSIX
+ *   permissions, and Windows ignores it.
  * @param executable gives the file an execute bit for each class that may read it, at the moment [ownerOnly] sets its
  *   mode, before any content goes in: a new file is `755` under umask `022`, and `700` with [ownerOnly]. A write by
  *   rename gives them to the new file before it takes the name. An in-place write adds them to the file itself, so
- *   every hard link sees them, and a file this user does not own is then [FileError.WriteFailed]. False leaves the
- *   mode alone, so an existing script stays executable. Where it applies is as for [ownerOnly].
+ *   every hard link sees them, and a file this user does not own is then [FileError.WriteFailed], unless the
+ *   process may change the mode of any file, as root may. False leaves the mode alone, so an existing script stays
+ *   executable. A write by rename gives its new file the mode of the file it replaces, setuid and setgid left out, and
+ *   a write in place clears them before any content goes in. Where it applies is as for [ownerOnly].
  * @param modifiedAt gives the file this modification time, as finely as the platform keeps it: a write by rename sets
  *   it on the new file before it takes the name, and an in-place write once the content is written. Null leaves the
  *   time the write gives it.
@@ -404,6 +410,9 @@ internal class WritePlan(
 ) {
     val permissions: Int? = ownerOnlyFileMode(ownerOnly) ?: keptPermissions
 
+    // A write clears these for a writer without CAP_FSETID, so the ones asked for are set again once it is written.
+    private val setIdGiven: Int? = permissions?.and(SET_ID_BITS)?.takeIf { it != 0 }
+
     private val target: Path = folder.pathOf(name)
 
     /**
@@ -411,7 +420,7 @@ internal class WritePlan(
      * write [mode] falls back to when those cannot be kept; why neither could begin otherwise, with nothing left.
      */
     fun beginByRename(existed: Boolean): Result<OpenWrite, FileError.WriteFileError> {
-        val temp = target.tempBeside()
+        var temp = target.tempBeside()
         var made: HeldFile? = null
         val lost = try {
             if (existed) {
@@ -422,9 +431,8 @@ internal class WritePlan(
                 }
             }
             // Empty until it has the file's group and permissions.
-            val copy = failingAt(FailedAt.Temp(temp)) {
-                folder.createHeldFile(temp.name, ownerOnlyFileMode(ownerOnly), newFileMode)
-            }
+            val (madeAt, copy) = failingAt(FailedAt.Temp(temp)) { createTemp(temp) }
+            temp = madeAt
             made = copy
             keptOnto(copy, temp, existed) ?: return Ok(failingAt(FailedAt.Temp(temp)) { RenameWrite(copy, temp) })
         } catch (e: Exception) {
@@ -438,6 +446,18 @@ internal class WritePlan(
         if (mode == WriteMode.Atomic) return Err(FileError.AtomicRefused(path, lost))
         path.partialBackupTooLong(target)?.let { return it }
         return beginInPlace(existed = true)
+    }
+
+    /**
+     * Creates the temp [named], or the short `.<id>.tmp` beside the file when the file system refuses [named] as too
+     * long, as one that takes fewer bytes in a name than 255 does: where it was made, and the file held open there.
+     */
+    private fun createTemp(named: Path): Pair<Path, HeldFile> = try {
+        named to folder.createHeldFile(named.name, ownerOnlyFileMode(ownerOnly), newFileMode)
+    } catch (e: Exception) {
+        val short = target.unnamedTempBeside(newWriteId())
+        if (e.ioCause() != SystemCause.NameTooLong || short.name.length >= named.name.length) throw e
+        short to folder.createHeldFile(short.name, ownerOnlyFileMode(ownerOnly), newFileMode)
     }
 
     /**
@@ -457,7 +477,7 @@ internal class WritePlan(
             val keep = if (groupKept) PERMISSION_BITS else PERMISSION_BITS and GROUP_BITS.inv()
             when {
                 permissions != null -> copy.setPermissions(permissions and keep)
-                existed -> folder.permissionBits(name)?.let { copy.setPermissions(it and keep) }
+                existed -> folder.permissionBits(name)?.let { copy.setPermissions(it and keep and SET_ID_BITS.inv()) }
             }
             // After the permissions, which would set an ACL's mask, and before the execute bits added to it.
             if (existed && !carryAttributes(target, folder.pathOf(temp.name))) {
@@ -485,7 +505,15 @@ internal class WritePlan(
                 partPath = target.besideWith(PARTIAL_BACKUP_SUFFIX, id)
                 // The mode of a file with an ACL holds its mask, which can let the group into a copy it may not read.
                 val forOwnerAlone = ownerOnly || fileIdentity(target)?.carriesAttributes == true
-                backup = failingAt(FailedAt.Backup(partPath)) { folder.backUp(name, partPath.name, forOwnerAlone) }
+                backup = failingAt(FailedAt.Backup(partPath)) {
+                    try {
+                        folder.backUp(name, partPath.name, forOwnerAlone)
+                    } catch (e: Exception) {
+                        // A file system may take fewer bytes in a name than the 255 the backup's name was checked for.
+                        if (e.ioCause() != SystemCause.NameTooLong) throw e
+                        return Err(FileError.NameTooLong(path, LongName.PartialBackup, partPath.name.utf8Size()))
+                    }
+                }
                 // Only a backup holding all the file had is ever named as one, so a crash during the copy cannot pass
                 // for a backup worth restoring.
                 backupPath = target.besideWith(BACKUP_SUFFIX, id)
@@ -511,6 +539,7 @@ internal class WritePlan(
             return Err(FileError.ChangedSince(path))
         }
         val open = InPlaceWrite(sink, backup, backupPath)
+        if (existed && permissions == null && !executable) sink.dropSetIdBits()
         try {
             // A new file has the mode the umask gave it only once it is made.
             if (executable && permissions == null && !existed) {
@@ -531,8 +560,31 @@ internal class WritePlan(
      */
     private fun inPlaceMode(existed: Boolean): Int? {
         if (!executable) return permissions
-        val base = permissions ?: if (existed) folder.permissionBits(name) else null
+        val base = permissions ?: if (existed) folder.permissionBits(name)?.and(SET_ID_BITS.inv()) else null
         return base?.withExecuteForReaders()
+    }
+
+    /**
+     * Clears the setuid and setgid bits of the file an in-place write empties, as Linux clears them on a write by a
+     * process without the privilege to keep them. A process that may not change the mode is such a process, so a
+     * refusal leaves that to the write.
+     */
+    private fun FileSink.dropSetIdBits() {
+        try {
+            val bits = permissionBits() ?: return
+            if (bits and SET_ID_BITS != 0) setPermissions(bits and SET_ID_BITS.inv())
+        } catch (_: Exception) {
+            // The write that follows clears them for a process that may not.
+        }
+    }
+
+    /** Sets [setIdGiven] again once the content is in, read back through [bits] and set through [set]. */
+    private inline fun restoreSetIdGiven(
+        bits: () -> Int?,
+        set: (Int) -> Unit,
+    ) {
+        val given = setIdGiven ?: return
+        bits()?.let { set(it or given) }
     }
 
     /** A write filling [copy], the held temp at [temp], renamed over the file once finished. */
@@ -545,23 +597,33 @@ internal class WritePlan(
         override fun placed(): Result<Written, FileError.WriteFileError> {
             var written: FileInfo? = null
             var changed = false
+            var inPlace: Result<Written, FileError.WriteFileError>? = null
             val failure = try {
                 copy.use {
                     failingAt(at) { sink.close() }
+                    failingAt(FailedAt.Temp(temp)) {
+                        restoreSetIdGiven({ folder.permissionBits(temp.name) }, copy::setPermissions)
+                    }
                     modified?.let { copy.setModifiedTime(it) }
                     copy.sync()
                     failingAt(FailedAt.Temp(temp)) { copy.keepForReading() }
                     changed = target.changedSince(unchangedSince)
                     if (!changed) {
-                        failingAt(FailedAt.Temp(temp)) { copy.moveTo(target) }
-                        // Read after the rename, which moves the file's changedAt on most file systems.
-                        written = failingAt(FailedAt.LinkTarget(target)) { copy.info() }
+                        if (failingAt(FailedAt.Temp(temp)) { movedUnlessBusy() }) {
+                            // Read after the rename, which moves the file's changedAt on most file systems.
+                            written = failingAt(FailedAt.LinkTarget(target)) { copy.info() }
+                        } else {
+                            // The temp goes first, so nothing is left beside the file whatever the write in place does.
+                            folder.deleteQuietly(temp.name)
+                            inPlace = writtenInPlaceFrom(copy)
+                        }
                     }
                 }
                 null
             } catch (e: Exception) {
                 e
             }
+            inPlace?.let { return it }
             if (failure != null || changed) {
                 folder.deleteQuietly(temp.name)
                 return Err(failure?.writeError(path) ?: FileError.ChangedSince(path))
@@ -569,6 +631,28 @@ internal class WritePlan(
             // The content is in place once renamed, so a folder that will not sync costs durability, not the write.
             val _ = folder.sync()
             return Ok(Written(WriteWay.Renamed, checkNotNull(written)))
+        }
+
+        /**
+         * Renames [copy] over the file, or answers false where [WriteMode.Auto] may write in place instead because the
+         * system refused the rename as busy, as Linux refuses one over a mount point such as a bind-mounted file.
+         */
+        private fun movedUnlessBusy(): Boolean = try {
+            copy.moveTo(target)
+            true
+        } catch (e: Exception) {
+            if (mode != WriteMode.Auto || e.ioCause() != SystemCause.Busy) throw e
+            false
+        }
+
+        /** Writes what [copy] holds into the file in place, as [WriteMode.Auto] does when a rename cannot keep it. */
+        private fun writtenInPlaceFrom(copy: HeldFile): Result<Written, FileError.WriteFileError> {
+            path.partialBackupTooLong(target)?.let { return it }
+            return beginInPlace(existed = true).flatMap { open ->
+                open.put { sink ->
+                    val _ = sink.transferFrom(copy.source())
+                }
+            }
         }
 
         override fun failed(cause: Exception): FileError.WriteFileError {
@@ -600,6 +684,9 @@ internal class WritePlan(
                 sink.use {
                     // Every byte is in before the time is set and the file read, so nothing written later moves either.
                     failingAt(at) { it.flush() }
+                    failingAt(FailedAt.LinkTarget(target)) {
+                        restoreSetIdGiven(file::permissionBits, file::setPermissions)
+                    }
                     if (modified != null) file.setModifiedTime(modified)
                     failingAt(FailedAt.LinkTarget(target)) { file.info() }
                 }
@@ -690,21 +777,26 @@ internal abstract class OpenWrite(
 /**
  * Removes this file, symlink or empty directory. A symlink goes as a link, so what it points at stays, also
  * when that is missing. A directory that still holds entries is [FileError.WriteFailed]; [deleteRecursively]
- * clears a tree. A path ending in `.` or `..` names a folder by name alone, `dir / "."` and `dir / "sub" / ".."` both
- * `dir`, whatever `sub` is, and that folder is removed.
+ * clears a tree. A path whose last name is `.` or `..`, such as `dir / "sub" / ".."`, is [FileError.InvalidName] with
+ * [NameProblem.DotName], as POSIX `rmdir` refuses it, and nothing is removed.
  *
  * @return `Ok` once the entry is gone; [FileError.NotFound] when nothing is there; [FileError.WriteFailed] when it
  *   could not be removed.
  */
 public fun Path.delete(): EmptyResult<FileError> {
-    refusedPath()?.let { return it }
-    val entry = namedEntry()
+    refusedForRemoval()?.let { return it }
     // kotlinx-io looks a path up before removing it, following links, so it cannot remove a dangling one.
-    return if (isSymlink(entry)) {
-        deleteLink(entry)?.let { Err(writeFailed(entry, it)) } ?: Ok(Unit)
+    return if (isSymlink(this)) {
+        deleteLink(this)?.let { Err(writeFailed(this, it)) } ?: Ok(Unit)
     } else {
-        entry.deleteEntry()
+        deleteEntry()
     }
+}
+
+/** Why this path may not be removed or moved: [refusedPath]'s answer, or a last name of `.` or `..`. */
+private fun Path.refusedForRemoval(): Err<FileError>? {
+    refusedPath()?.let { return it }
+    return if (name == "." || name == "..") Err(FileError.InvalidName(this, NameProblem.DotName)) else null
 }
 
 private fun Path.deleteEntry(): EmptyResult<FileError> = try {
@@ -750,39 +842,36 @@ internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.isDi
  * A folder replaces only an empty folder, and only where the OS allows it: one moved onto anything else is
  * [FileError.NotADirectory] naming [target] with what is there, [FileType.Symlink] for a link, whatever it leads to.
  * Nothing at this path is [FileError.NotFound], answered before any folder is created; every other failure is
- * [FileError.WriteFailed] naming [target], since the source is evidently there. This path or [target] ending in `.` or
- * `..` is the folder it names, as [delete] reads it, and the folders a trailing `.` or `..` passes through are not
- * created.
+ * [FileError.WriteFailed] naming [target], since the source is evidently there. This path or [target] with `.` or `..`
+ * as its last name is [FileError.InvalidName] with [NameProblem.DotName], as POSIX `rename` refuses it, and nothing is
+ * moved or created.
  */
 public fun Path.moveTo(target: Path): EmptyResult<FileError> {
-    refusedPath()?.let { return it }
-    val moved = namedEntry()
-    val sourceIsLink = isSymlink(moved)
+    refusedForRemoval()?.let { return it }
+    target.refusedForRemoval()?.let { return it }
+    val sourceIsLink = isSymlink(this)
     // A link moves as itself, never as the folder it may point at, and one whose target is missing is still there.
     val source = if (sourceIsLink) {
         null
     } else {
-        when (val looked = moved.metadata()) {
+        when (val looked = metadata()) {
             is Result.Success -> looked.value
             is Result.Error -> return looked
         }
     }
-    target.refusedPath()?.let { return it }
-    val destination = target.namedEntry()
-    val moving = if (source == null) FileType.Symlink else moved.typeOf(source)
-    val there = if (isSymlink(destination)) FileType.Symlink else destination.fileType().getOrNull()
-    moveRefusal(moving, there, destination)?.let { return Err(it) }
-    // Only above the entry the target names: a trailing dot name's levels are not made.
-    val created = destination.parent?.let { makeFolders(it) }
+    val moving = if (source == null) FileType.Symlink else typeOf(source)
+    val there = if (isSymlink(target)) FileType.Symlink else target.fileType().getOrNull()
+    moveRefusal(moving, there, target)?.let { return Err(it) }
+    val created = target.parent?.let { makeFolders(it) }
     if (created is Result.Error) return created
     // kotlinx-io looks the source up first, following links, so it cannot move a link whose target is missing.
-    if (sourceIsLink) return moveLink(moved, destination)?.let { Err(writeFailed(destination, it)) } ?: Ok(Unit)
+    if (sourceIsLink) return moveLink(this, target)?.let { Err(writeFailed(target, it)) } ?: Ok(Unit)
     return try {
-        fileCalls.move(moved, destination)
+        fileCalls.move(this, target)
         Ok(Unit)
     } catch (e: Exception) {
-        moved.metadata().fold(
-            onSuccess = { Err(writeFailed(destination, e)) },
+        metadata().fold(
+            onSuccess = { Err(writeFailed(target, e)) },
             onError = { Err(it) },
         )
     }
@@ -807,37 +896,88 @@ internal fun moveRefusal(
 
 /**
  * Removes this path and, when it is a directory, everything under it, like `rm -rf`. Every entry goes as it is,
- * so a symlink is removed as a link and its target is untouched. Whatever is already gone, this path included,
+ * so a symlink is removed as a link and its target is untouched. On Linux, iOS and the JVM each folder is held open
+ * while its entries are removed, so a folder swapped for a link meanwhile never leads the removal elsewhere, and a tree
+ * deeper than the system's longest path is removed too. Whatever is already gone, this path included,
  * counts as removed, so a missing path is `Ok`. Any other failure stops the walk and is returned, which can leave
- * part of the tree behind: a folder with entries that may not be listed is [FileError.Inaccessible]. A path ending in
- * `.` or `..` names a folder, as [delete] reads it, and that folder's whole tree is removed.
+ * part of the tree behind: a folder with entries that may not be listed is [FileError.Inaccessible]. A path whose last
+ * name is `.` or `..` is [FileError.InvalidName] with [NameProblem.DotName], as POSIX `rm` refuses it, and nothing is
+ * removed.
  */
-public fun Path.deleteRecursively(): EmptyResult<FileError> {
-    refusedPath()?.let { return it }
-    return namedEntry().deleteTree()
-}
+public fun Path.deleteRecursively(): EmptyResult<FileError> = deleteRecursivelyWith(::holdFolder)
 
-private fun Path.deleteTree(): EmptyResult<FileError> {
+/** [deleteRecursively], each folder held by [hold]. */
+internal fun Path.deleteRecursivelyWith(hold: (Path) -> HeldFolder): EmptyResult<FileError> {
+    refusedForRemoval()?.let { return it }
     // Removing first keeps a symlink a link: the tree below is only entered for a directory that resists.
     val removed = delete()
-    // Listing a link would list what it points at, which is not this path's to remove.
-    if (removed !is Result.Error || isSymlink(this)) return removed
-
-    val children = when (val listed = list()) {
-        is Result.Success -> listed.value
-        // Gone already counts as removed, and no directory leaves the removal's own failure to explain itself.
-        is Result.Error -> return when (listed.error) {
-            is FileError.NotFound -> Ok(Unit)
-            is FileError.NotADirectory -> removed
-            else -> listed
-        }
+    if (removed !is Result.Error) return removed
+    val held = try {
+        hold(this)
+    } catch (_: LevelMoved) {
+        // No folder, or a link now: nothing below is this path's to remove, and the removal's own failure stands.
+        return if (ownTypeOrNull() == null) Ok(Unit) else removed
+    } catch (e: Exception) {
+        return okIfGone(e)
     }
-    for (child in children) {
-        val childRemoved = child.deleteRecursively()
-        if (childRemoved is Result.Error) return childRemoved
-    }
+    held.use { folder -> folder.removeEntries(this) }.onError { return Err(it) }
     val emptied = delete()
     return if (emptied is Result.Error && emptied.error is FileError.NotFound) Ok(Unit) else emptied
+}
+
+/** `Ok` when [failure] at this path means it is gone, otherwise why it could not be reached. */
+private fun Path.okIfGone(failure: Exception): EmptyResult<FileError> =
+    inaccessibleUnlessGone(failure).orIfNotFound<Unit, FileError> { }
+
+/** What is at this path itself, or null when nothing is or it cannot be looked up. */
+private fun Path.ownTypeOrNull(): FileType? = try {
+    ownFileTypeAt(this)
+} catch (_: Exception) {
+    null
+}
+
+/** Removes every entry in this folder, which is at [at], by name in it, each folder below held the same way. */
+private fun HeldFolder.removeEntries(at: Path): EmptyResult<FileError> {
+    val names = try {
+        list()
+    } catch (e: Exception) {
+        return at.okIfGone(e)
+    }
+    for (name in names.sorted()) {
+        removeEntry(name, Path(at, name)).onError { return Err(it) }
+    }
+    return Ok(Unit)
+}
+
+/** Removes the entry [name], which is at [at], and everything below it when it is a folder. */
+private fun HeldFolder.removeEntry(
+    name: String,
+    at: Path,
+): EmptyResult<FileError> {
+    if (removeOrFailure(name, folder = false) == null) return Ok(Unit)
+    // An empty folder goes at once, also one that may not be listed.
+    if (removeOrFailure(name, folder = true) == null) return Ok(Unit)
+    val child = try {
+        child(name)
+    } catch (_: LevelMoved) {
+        // A folder swapped for a file or a link since, which goes as itself, or one that refuses the removal.
+        return removeOrFailure(name, folder = false)?.let { Err(writeFailed(at, it)) } ?: Ok(Unit)
+    } catch (e: Exception) {
+        return at.okIfGone(e)
+    }
+    child.use { it.removeEntries(at) }.onError { return Err(it) }
+    return removeOrFailure(name, folder = true)?.let { Err(writeFailed(at, it)) } ?: Ok(Unit)
+}
+
+/** Removes [name] in this folder, answering why it could not, or null once it is gone, also when it was already. */
+private fun HeldFolder.removeOrFailure(
+    name: String,
+    folder: Boolean,
+): Exception? = try {
+    remove(name, folder)
+    null
+} catch (e: Exception) {
+    e.takeUnless { it.ioCause() == SystemCause.NotFound }
 }
 
 /**

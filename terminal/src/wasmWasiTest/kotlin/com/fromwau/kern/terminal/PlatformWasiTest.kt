@@ -6,6 +6,9 @@ import com.fromwau.kern.result.Ok
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.wasm.unsafe.Pointer
+import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 
 /** Runs under a WASI host, where the test task's output is captured rather than a terminal. */
 class PlatformWasiTest {
@@ -33,6 +36,25 @@ class PlatformWasiTest {
         stream.write("lost\n")
 
         assertEquals(WriteError.Refused(Stream.Out, SystemCause.BadDescriptor, 8), stream.failure)
+    }
+
+    @OptIn(UnsafeWasmMemoryApi::class)
+    @Test
+    fun `a write the host interrupts goes on with every byte`() {
+        val taken = mutableListOf<Int>()
+        // WASI's EINTR first, then three bytes a call.
+        val stream = WasiStream(1, Stream.Out) { _, iovs, _, written ->
+            if (taken.isEmpty() && taken.add(0)) return@WasiStream 27
+            val taking = minOf(Pointer((iovs + 4).toUInt()).loadInt(), 3)
+            taken += taking
+            Pointer(written.toUInt()).storeInt(taking)
+            0
+        }
+
+        stream.write("interrupted\n")
+
+        assertNull(stream.failure)
+        assertEquals(12, taken.sum())
     }
 
     @Test

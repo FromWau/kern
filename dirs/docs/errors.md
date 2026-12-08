@@ -11,11 +11,12 @@ Part of [`dirs`](../README.md).
 | `NotAbsolute(name, value)` | a factory made with `strict = true` read the environment variable `name` as `value`, which is not an absolute path |
 | `NotPrivate(name, value)` | a factory made with `strict = true` read `XDG_RUNTIME_DIR` as `value`, which is not a private folder |
 | `Blank(name, value)` | a factory made with `strict = true` read the environment variable `name` as `value`, which is empty or only whitespace |
+| `HoldsNul(name, value)` | a factory made with `strict = true` read the environment variable `name` as `value`, which holds a NUL character |
 
-- In `UnableToResolve`, `kind` is a `DirKind`: `Home`, `Config`, `Cache` or `Temp`. `ignored` lists the blank or
-  relative variables read on the way, as `BaseDirs.ignored` does.
-- `InvalidAppName` means blank, `.`, `..`, holding `/`, `\` or a NUL, or longer than 255 bytes in UTF-8.
-- `NotPrivate` means the value names no existing folder this user owns with no group or other permission bits.
+- In `UnableToResolve`, `kind` is a `DirKind`: `Home`, `Config`, `Cache` or `Temp`. `ignored` lists the variables
+  read on the way that counted as unset, as `BaseDirs.ignored` does.
+- `InvalidAppName` means empty, `.`, `..`, holding `/` (or `\` on Windows) or a NUL, or longer than 255 bytes in UTF-8.
+- `NotPrivate` means the value names no existing folder this user owns with access mode exactly 0700.
 - To use `DirsError` beside your own errors in one `Result`, your errors implement `ResultError` too. See
   [`result`'s README](../../result/README.md#declaring-your-errors).
 

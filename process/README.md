@@ -76,8 +76,8 @@ fun main() {
 - It runs on a thread of its own.
 - It gets which request it was.
 
-When it returns, the process exits with the `exitCode` you passed. Without one, it exits with that request's
-`ShutdownRequest.exitCode`:
+When it returns, the process exits with the `exitCode` you passed. Without one, it ends as it would have without a
+handler:
 
 | request | `ShutdownRequest` | `exitCode` |
 |---|---|---|
@@ -85,23 +85,25 @@ When it returns, the process exits with the `exitCode` you passed. Without one, 
 | `kill` (`SIGTERM`) | `Terminate` | 143 |
 | the terminal closes (`SIGHUP`) | `Hangup` | 129 |
 
-These are the shell's 128+N codes for a process ended by signal N, so a script sees the same code as when no handler
-was installed. The exit is the platform's normal one: shutdown hooks run on the JVM, and `atexit` handlers natively.
+- On Linux and androidNative the process ends by the request's signal itself, so the program that started it sees a
+  death by that signal. bash then stops a script loop on Ctrl-C, `xargs` stops, and Python's `subprocess` reports
+  `-15` for `SIGTERM`. Most shells, bash and dash among them, show such a death as 128+N, the `exitCode` above.
+- On the JVM, Node and Windows the process exits with the `exitCode` above, as the JVM does without a handler.
+- The exit is the platform's normal one: shutdown hooks run on the JVM, and natively `atexit` handlers registered after
+  the call, then C stdio's buffered output is flushed.
 
 **Your own exit code:** pass it as `exitCode`, as in `onShutdownRequest(exitCode = 0) { server.stop() }`.
 
 - The process exits with it once the handler returns.
 - Shutdown hooks and `atexit` handlers still run.
-- It must be in 0..255. Anything else throws `IllegalArgumentException` and installs nothing.
-- Validate a code read from configuration before starting other threads. That exception ends only the thread that
-  calls `onShutdownRequest`.
+- It must be in 0..255. Anything else answers `ShutdownError.ExitCodeOutOfRange` and installs nothing.
 - A systemd service counts exit 143 as a failure, so either pass `exitCode = 0` or set `SuccessExitStatus=143` in its
   unit (add 129 and 130 as needed).
 
 **A handler that throws** does not stop the exit. kern does not catch the throw: it is reported as an uncaught
 exception, to the thread's uncaught exception handler on the JVM, to your `setUnhandledExceptionHook` natively, or
-printed to standard error without one. The process exits with the request's code, since `exitCode` is used only when
-the handler returns.
+printed to standard error without one. The process then ends as the request would without a handler, since `exitCode`
+is used only when the handler returns.
 
 [While a request is handled](docs/while-a-request-is-handled.md) covers what can happen while your handler runs, and
 [Requests that never reach your code](docs/requests-that-never-reach-your-code.md) what to check when a stop does
@@ -131,7 +133,7 @@ fun main() {
 
 - Before a request, the process ends as usual.
 - After a request, the process ends when `main` returns or anything exits. Any exit counts.
-- It ends with the `exitCode` you passed. Without one, it ends with the request's code.
+- It ends with the `exitCode` you passed. Without one, it ends as the request would without kern, as for a handler.
 - `stop.request` says which request it was.
 - It shares `onShutdownRequest`'s one install per process, its errors and its 0..255 rule.
 - A second request ends the process at once, as for a handler.
@@ -193,11 +195,10 @@ fun main() {
   kern:terminal.
 - A `kill -PIPE` from outside no longer ends the process either, so `timeout -s PIPE` stops working on it. It does
   interrupt a thread waiting in `poll`, `epoll_wait` or a sleep, which then returns early with `EINTR`.
-- `endByBrokenPipe()` does not return on Linux unless the system refuses, which answers
-  `System(code)`. Once a shutdown request has arrived it exits instead, as any exit does then: after an
-  `onShutdownRequest` handler and with its code, or with the stop's. Called from that handler itself, it still raises
-  `SIGPIPE`. Elsewhere it answers `Unsupported`, and the `exitProcess` after it ends the process with 141, the code a
-  shell shows for `SIGPIPE`.
+- `endByBrokenPipe()` does not return on Linux unless the system refuses, which answers `System(code)`. Once a
+  shutdown request has arrived it exits instead, and ends as any exit does then: after an `onShutdownRequest` handler
+  and as it decides, or as the stop decides. Called from that handler itself, it still raises `SIGPIPE`. Elsewhere it
+  answers `Unsupported`, and the `exitProcess` after it ends the process with 141, the code a shell shows for `SIGPIPE`.
 - The sample's `BrokenPipe` branch runs on Linux, where kern:terminal can tell a closed pipe. The JVM reports it as
   `Unknown`, so the sample exits 1 there.
 
@@ -233,7 +234,7 @@ class WithExitCode(private val source: ShutdownSource, private val code: Int) : 
 val server = LibraryServer(WithExitCode(systemShutdownSource(), code = 0))
 ```
 
-A wrapper with a code outside 0..255 makes the library's install call throw `IllegalArgumentException`.
+A wrapper with a code outside 0..255 makes the library's install call answer `ShutdownError.ExitCodeOutOfRange`.
 
 ## Errors
 
@@ -243,6 +244,8 @@ A wrapper with a code outside 0..255 makes the library's install call throw `Ill
 | `ShutdownError` | when |
 |---|---|
 | `AlreadyInstalled` | a handler or a stop is already installed in this process |
+| `ExitCodeOutOfRange(exitCode)` | the `exitCode` you passed is outside 0..255 |
+| `AlreadyShuttingDown` | the JVM is already shutting down |
 | `Unsupported` | no requests reach this platform: an Android app |
 | `Reserved(requests)` | the JVM keeps the requests in `requests` for itself |
 | `OutOfResources` | the system ran out of file descriptors, threads or memory |
@@ -260,6 +263,8 @@ when (val installed = onShutdownRequest { server.stop() }) {
     is Result.Success -> Unit
     is Result.Error -> when (val error = installed.error) {
         ShutdownError.AlreadyInstalled -> println("another part of the program already handles shutdown requests")
+        is ShutdownError.ExitCodeOutOfRange -> println("exit code ${error.exitCode} is outside 0..255")
+        ShutdownError.AlreadyShuttingDown -> println("the JVM is already shutting down")
         ShutdownError.Unsupported -> println("this platform sends no shutdown requests")
         is ShutdownError.MissingModule -> println("add ${error.module} to the JVM image")
         is ShutdownError.Reserved -> println("the JVM keeps ${error.requests} for itself")

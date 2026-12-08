@@ -216,6 +216,19 @@ class PlatformWebTest {
     }
 
     @Test
+    fun `a non-blocking standard input with nothing yet is Refused for WouldBlock`() {
+        // Windows has no FIFO to open without blocking.
+        if (isWindows()) return
+        val fd = openQuietNonBlockingPipe()
+        try {
+            val refused = readAll(maxBytes = null) { nodeReadChunk(fd, it) }.assertError<ReadError.Refused>()
+            assertEquals(ReadError.Refused(SystemCause.WouldBlock, eagain()), refused)
+        } finally {
+            closeQuietPipe()
+        }
+    }
+
+    @Test
     fun `a directory read as standard input is IsADirectory`() {
         val fd = openTempDirectory()
         try {
@@ -248,6 +261,35 @@ private fun openTempDirectory(): Int =
     js("process.getBuiltinModule('fs').openSync(process.getBuiltinModule('os').tmpdir(), 'r')")
 
 private fun closeFd(fd: Int): Unit = js("process.getBuiltinModule('fs').closeSync(fd)")
+
+private fun isWindows(): Boolean = js("process.platform === 'win32'")
+
+private fun eagain(): Int = js("process.getBuiltinModule('os').constants.errno.EAGAIN")
+
+// The read end of a FIFO opened without blocking, with a writer open that writes nothing, so a read finds no input
+// and no end either.
+private fun openQuietNonBlockingPipe(): Int = js(
+    """(() => {
+        const fs = process.getBuiltinModule('fs');
+        const fifo = process.getBuiltinModule('path').join(
+            process.getBuiltinModule('os').tmpdir(), 'kern-terminal-fifo-' + process.pid + '-' + Date.now());
+        process.getBuiltinModule('child_process').execFileSync('mkfifo', [fifo]);
+        const reader = fs.openSync(fifo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+        const writer = fs.openSync(fifo, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
+        globalThis.kernQuietPipe = { fifo, reader, writer };
+        return reader;
+    })()""",
+)
+
+private fun closeQuietPipe(): Unit = js(
+    """{
+        const fs = process.getBuiltinModule('fs');
+        const pipe = globalThis.kernQuietPipe;
+        fs.closeSync(pipe.reader);
+        fs.closeSync(pipe.writer);
+        fs.rmSync(pipe.fifo);
+    }""",
+)
 
 private fun setStdoutIsTty(value: Boolean): Unit = js("{ process.stdout.isTTY = value ? true : undefined; }")
 

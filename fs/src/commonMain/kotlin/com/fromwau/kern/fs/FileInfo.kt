@@ -9,8 +9,7 @@ import kotlinx.io.files.Path
 
 /**
  * What is at this path, following symlinks, read in one lookup: its type, size, times, permissions and whether you own
- * it. [fileType], [fileSize], [modifiedAt] and [permissions] each answer one of these. Android reads the modification
- * time in a second lookup, so a file replaced in between can give the new file's time with the old one's other fields.
+ * it. [fileType], [fileSize], [modifiedAt] and [permissions] each answer one of these.
  *
  * ```kotlin
  * val info = secrets.info().getOrElse { return warn(it) }
@@ -30,11 +29,9 @@ public fun Path.info(): Result<FileInfo, FileError.LookupError> {
 }
 
 /**
- * What [info] read at a path. Fields a platform cannot read are null: on Windows, native or JVM, [permissions] and
- * [ownedByMe] are, on the JVM there [changedAt] and [links] too, and on Windows' FAT [changedAt]. On the JVM, a file
- * system with posix permissions but no unix attributes has no [changedAt] or [links], and its [permissions] lack the
- * setuid, setgid and sticky bits. A Windows native device or pipe whose details Windows does not give has [size] 0,
- * [modifiedAt] 1601-01-01, Windows' zero time, and [links] null.
+ * What [info] read at a path. Fields a platform cannot read are null: on Windows native [permissions] and [ownedByMe]
+ * are, and on Windows' FAT [changedAt]. A Windows native device or pipe whose details Windows does not give has
+ * [size] 0, [modifiedAt] 1601-01-01, Windows' zero time, and [links] null.
  *
  * @property type what is there, as [fileType] says.
  * @property size how many bytes a regular file holds; for anything else, what the platform reports.
@@ -45,7 +42,7 @@ public fun Path.info(): Result<FileInfo, FileError.LookupError> {
  * @property permissions the permission bits, as [permissions] gives them.
  * @property ownedByMe whether the user this process runs as owns the file, the one [currentUserId] names.
  * @property links how many hard links the file has, its names in all folders: `1` for a file with no other name. Null
- *   where the platform does not say, as on the JVM on Windows or without unix attributes.
+ *   where the platform does not say.
  */
 public data class FileInfo(
     val type: FileType,

@@ -65,8 +65,9 @@ dependencies {
 - `forApp` draws a new run id for `temp` on every call. Resolve `AppDirs` once and keep it.
 - Nothing is created. `create()` and `forApp()` only compute paths. Android's own directory getters are the
   exception: they create the app's sandbox directories when missing.
-- A variable that is blank or not an absolute path counts as unset. It is listed in `ignored`, as `Blank` or
-  `NotAbsolute`. An unset variable is not listed. With `strict = true` a listed one is an error instead.
+- A variable that is blank, holds a NUL or is not an absolute path counts as unset. It is listed in `ignored`, as
+  `Blank`, `HoldsNul` or `NotAbsolute`. An unset variable is not listed. With `strict = true` a listed one is an error
+  instead.
 - `runtime` is null unless `$XDG_RUNTIME_DIR` names a private folder on Linux.
 - `dataDirs` and `configDirs` are the system folders to search after `data` and `config`. They are empty on Android.
 - Where a lock goes is in [Locking](../fs/docs/locking.md#reference).

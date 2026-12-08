@@ -1,0 +1,52 @@
+package = com.fromwau.kern.fs.interrupts
+---
+#include <pthread.h>
+#include <signal.h>
+#include <string.h>
+#include <time.h>
+
+// Test-only: a thread that keeps sending SIGUSR2 to the thread that started it, whose handler is installed without
+// SA_RESTART, so each signal cuts short whatever call that thread is waiting in with EINTR.
+static volatile int kern_fs_interrupting = 0;
+static volatile long kern_fs_interrupts_sent = 0;
+static long kern_fs_interrupt_nanos;
+static pthread_t kern_fs_interrupted;
+static pthread_t kern_fs_interrupter;
+
+static void kern_fs_on_interrupt(int signal) {
+    (void) signal;
+}
+
+static void *kern_fs_interrupt(void *unused) {
+    (void) unused;
+    struct timespec pause = {0, kern_fs_interrupt_nanos};
+    while (kern_fs_interrupting) {
+        pthread_kill(kern_fs_interrupted, SIGUSR2);
+        kern_fs_interrupts_sent++;
+        nanosleep(&pause, 0);
+    }
+    return 0;
+}
+
+// Starts interrupting the calling thread every intervalNanos; the handler stays installed after the stop, since a
+// signal still on its way would otherwise end the process.
+static int kern_fs_start_interrupting(long intervalNanos) {
+    struct sigaction action;
+    memset(&action, 0, sizeof action);
+    action.sa_handler = kern_fs_on_interrupt;
+    action.sa_flags = 0;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGUSR2, &action, 0) != 0) return -1;
+    kern_fs_interrupt_nanos = intervalNanos;
+    kern_fs_interrupts_sent = 0;
+    kern_fs_interrupted = pthread_self();
+    kern_fs_interrupting = 1;
+    return pthread_create(&kern_fs_interrupter, 0, kern_fs_interrupt, 0);
+}
+
+// Stops interrupting, answering how many signals were sent.
+static long kern_fs_stop_interrupting(void) {
+    kern_fs_interrupting = 0;
+    pthread_join(kern_fs_interrupter, 0);
+    return kern_fs_interrupts_sent;
+}

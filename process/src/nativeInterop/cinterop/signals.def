@@ -7,6 +7,7 @@ package = com.fromwau.kern.process.signals
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -30,10 +31,35 @@ static volatile int kern_process_stopping = 0;
 static volatile int kern_process_installed = 0;
 static int kern_process_stop_exit_code = -1;
 
+// Ends the process by signal, at its default and unblocked on this thread, so the parent's wait sees a death by it.
+// Only async-signal-safe calls, so the signal handler may call it.
+static void kern_process_die_by(int signal) {
+    struct sigaction default_action;
+    default_action.sa_handler = SIG_DFL;
+    default_action.sa_flags = 0;
+    sigemptyset(&default_action.sa_mask);
+    sigaction(signal, &default_action, 0);
+    sigset_t only;
+    sigemptyset(&only);
+    sigaddset(&only, signal);
+    pthread_sigmask(SIG_UNBLOCK, &only, 0);
+    raise(signal);
+    // Unreachable unless the system breaks raise's promise; the exit a shell shows for the signal is the next best.
+    _exit(128 + signal);
+}
+
+// Flushes C stdio, which _exit and a death by signal skip, then ends the process with exit_code, or by signal when
+// exit_code is negative.
+static void kern_process_end(int exit_code, int signal) {
+    fflush(0);
+    if (exit_code < 0) kern_process_die_by(signal);
+    _exit(exit_code);
+}
+
 // Runs inside the signal handler, so only async-signal-safe calls: the first request wakes the reader thread, or
-// for a stop only records itself, and a later one ends the process without running anything else.
+// for a stop only records itself, and a later one ends the process by its signal without running anything else.
 static void kern_process_on_signal(int signal) {
-    if (__sync_val_compare_and_swap(&kern_process_requested, 0, signal) != 0) _exit(128 + signal);
+    if (__sync_val_compare_and_swap(&kern_process_requested, 0, signal) != 0) kern_process_die_by(signal);
     if (kern_process_stopping) return;
     int saved_errno = errno;
     unsigned char byte = (unsigned char) signal;
@@ -60,24 +86,29 @@ static void *kern_process_read_requests(void *read_end) {
 }
 
 // An exit from any thread but the reader, such as main returning, waits for a running handler and then ends the
-// process with the handler's exit code. The reader's own exit, including exitProcess in the handler, goes ahead.
-// After a stop's request, any exit ends the process with the stop's code.
+// process as the handler's outcome says. The reader's own exit goes ahead, unless the handler is done and asked for
+// the request's signal. After a stop's request, any exit ends the process with the stop's code, or by the request's
+// signal without one.
 static void kern_process_at_exit(void) {
     int signal = kern_process_requested;
     // A signal during a failed install's rollback leaves no handler to wait for; SIGPIPE marks endByBrokenPipe's claim.
     if (signal == 0 || signal == SIGPIPE || !kern_process_installed) return;
-    if (kern_process_stopping) _exit(kern_process_stop_exit_code >= 0 ? kern_process_stop_exit_code : 128 + signal);
-    if (pthread_equal(pthread_self(), kern_process_reader)) return;
+    if (kern_process_stopping) kern_process_end(kern_process_stop_exit_code, signal);
+    if (pthread_equal(pthread_self(), kern_process_reader)) {
+        if (kern_process_handler_done && kern_process_exit_code < 0) kern_process_end(-1, signal);
+        return;
+    }
     pthread_mutex_lock(&kern_process_lock);
     kern_process_exit_waiting = 1;
     while (!kern_process_handler_done) pthread_cond_wait(&kern_process_handler_ended, &kern_process_lock);
     int exit_code = kern_process_exit_code;
     pthread_mutex_unlock(&kern_process_lock);
-    _exit(exit_code);
+    kern_process_end(exit_code, signal);
 }
 
-// Called by the reader once the handler is done, with the code the process exits with. Returns 1 when an exit is
-// already waiting to end the process, in which case the reader must not start a second exit.
+// Called by the reader once the handler is done, with the code the process exits with, or -1 to end it by the
+// request's signal. Returns 1 when an exit is already waiting to end the process, in which case the reader must not
+// start a second exit.
 static int kern_process_handler_returned(int exit_code) {
     pthread_mutex_lock(&kern_process_lock);
     kern_process_exit_code = exit_code;
@@ -167,7 +198,7 @@ static int kern_process_install(void (*on_request)(int)) {
 }
 
 // Installs the same signal handlers for a stop: the first request is only recorded, and any exit after it ends the
-// process with exit_code, or the request's 128+N when exit_code is negative. Returns 0 or the failing step's errno.
+// process with exit_code, or by the request's signal when exit_code is negative. Returns 0 or the failing step's errno.
 static int kern_process_install_stop(int exit_code) {
     int failure = kern_process_register_at_exit();
     if (failure != 0) return failure;

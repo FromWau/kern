@@ -17,6 +17,7 @@ import platform.posix.EINVAL as EINVAL_HERE
 import platform.posix.EIO as EIO_HERE
 import platform.posix.ELOOP as ELOOP_HERE
 import platform.posix.EMFILE as EMFILE_HERE
+import platform.posix.EBUSY as EBUSY_HERE
 import platform.posix.ENAMETOOLONG as ENAMETOOLONG_HERE
 import platform.posix.ENFILE as ENFILE_HERE
 import platform.posix.ENOBUFS as ENOBUFS_HERE
@@ -59,6 +60,7 @@ public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.ENOSPC -> ENOSPC_HERE
     Errno.EROFS -> EROFS_HERE
     Errno.EPIPE -> EPIPE_HERE
+    Errno.EBUSY -> EBUSY_HERE
     Errno.ENAMETOOLONG -> ENAMETOOLONG_HERE
     Errno.EADDRINUSE -> EADDRINUSE_HERE
     Errno.ECONNRESET -> ECONNRESET_HERE

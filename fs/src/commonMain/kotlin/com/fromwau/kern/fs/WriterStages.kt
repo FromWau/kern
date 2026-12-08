@@ -171,6 +171,7 @@ internal fun FileError.placedAs(
         is FileError.InvalidName -> copy(path = moved(path))
         is FileError.Escapes -> copy(path = moved(path), boundary = moved(boundary), resolved = moved(resolved))
         is FileError.WriteFailed -> copy(path = moved(path), at = spot(at))
+        is FileError.PartlyWritten -> copy(path = moved(path))
         is FileError.RestoreFailed -> copy(path = moved(path), backup = backup?.let(moved), at = spot(at))
         is FileError.LockBusy -> copy(path = moved(path))
         is FileError.RunTempClaimed -> copy(path = moved(path))
@@ -185,6 +186,8 @@ internal fun FileError.placedAs(
         is FileError.PendingBackup -> copy(path = moved(path))
         is FileError.ChangedSince -> copy(path = moved(path))
         is FileError.OutputClash -> copy(path = moved(path))
+        is FileError.NegativeDepth -> copy(path = moved(path))
+        is FileError.NotPositive -> copy(path = moved(path))
     }
 }
 

@@ -43,12 +43,12 @@ import platform.posix.unlink
 
 class ShutdownLinuxTest {
     @Test
-    fun sigintRunsTheHandlerOnceOnAnOrdinaryThreadThenExits130() {
+    fun sigintRunsTheHandlerOnceOnAnOrdinaryThreadThenEndsBySigint() {
         val child = NativeChild.start("handle")
         child.signal(SIGINT)
 
         val exit = child.finish()
-        assertEquals(130, exit.code, exit.toString())
+        assertEquals(-SIGINT, exit.code, exit.toString())
         assertEquals(
             listOf("handled Interrupt on other thread, signal unblocked"),
             exit.lines.filter { it.startsWith("handled") },
@@ -57,27 +57,27 @@ class ShutdownLinuxTest {
     }
 
     @Test
-    fun sigtermExits143() {
+    fun sigtermEndsBySigterm() {
         val child = NativeChild.start("handle")
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertTrue(exit.lines.single { it.startsWith("handled") }.startsWith("handled Terminate "), exit.toString())
     }
 
     @Test
-    fun sighupExits129() {
+    fun sighupEndsBySighup() {
         val child = NativeChild.start("handle")
         child.signal(SIGHUP)
 
         val exit = child.finish()
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(-SIGHUP, exit.code, exit.toString())
         assertTrue(exit.lines.single { it.startsWith("handled") }.startsWith("handled Hangup "), exit.toString())
     }
 
     @Test
-    fun aSecondRequestWhileTheHandlerRunsExitsAtOnceWithItsOwnCode() {
+    fun aSecondRequestWhileTheHandlerRunsEndsAtOnceByItsOwnSignal() {
         val child = NativeChild.start("block")
         child.signal(SIGTERM)
         child.awaitLine("handling Terminate")
@@ -85,37 +85,37 @@ class ShutdownLinuxTest {
 
         val exit = child.finish()
         assertTrue("rest of the handler" !in exit.lines, exit.toString())
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(-SIGHUP, exit.code, exit.toString())
     }
 
     @Test
-    fun aHandlerThatThrowsPrintsItsStackTraceAndStillExits143() {
+    fun aHandlerThatThrowsPrintsItsStackTraceAndStillEndsBySigterm() {
         val child = NativeChild.start("throw")
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertTrue("IllegalStateException: the handler failed" in exit.stderr, exit.toString())
         assertTrue("    at " in exit.stderr, exit.toString())
     }
 
     @Test
-    fun aHandlersThrowReachesTheAppsUnhandledExceptionHookAndStillExits143() {
+    fun aHandlersThrowReachesTheAppsUnhandledExceptionHookAndStillEndsBySigterm() {
         val child = NativeChild.start("throw, app hook")
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertTrue("app hook saw the handler failed" in exit.lines, exit.toString())
     }
 
     @Test
-    fun aHandlerThatThrowsExitsWithTheRequestsCodeEvenWithAnExitCodeGivenAtInstall() {
+    fun aHandlerThatThrowsEndsByTheRequestsSignalEvenWithAnExitCodeGivenAtInstall() {
         val child = NativeChild.start("throw exit 0")
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
     }
 
     @Test
@@ -135,7 +135,7 @@ class ShutdownLinuxTest {
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertEquals(listOf("app hook saw a reader bug", "handler finished"), exit.lines.drop(1), exit.toString())
     }
 
@@ -162,7 +162,7 @@ class ShutdownLinuxTest {
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertEquals(
             listOf("handled Terminate"),
             exit.lines.filter { it.startsWith("handled") }.map { it.substringBefore(" on ") },
@@ -177,7 +177,7 @@ class ShutdownLinuxTest {
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertEquals(listOf("handled Terminate"), handled(exit), exit.toString())
     }
 
@@ -188,7 +188,7 @@ class ShutdownLinuxTest {
         child.signal(SIGINT)
 
         val exit = child.finish()
-        assertEquals(130, exit.code, exit.toString())
+        assertEquals(-SIGINT, exit.code, exit.toString())
         assertEquals(listOf("handled Interrupt"), handled(exit), exit.toString())
     }
 
@@ -216,7 +216,7 @@ class ShutdownLinuxTest {
         child.signal(SIGINT)
 
         val exit = child.finish()
-        assertEquals(130, exit.code, exit.toString())
+        assertEquals(-SIGINT, exit.code, exit.toString())
         assertEquals(listOf("job finished after Interrupt"), exit.lines.drop(1), exit.toString())
     }
 
@@ -226,7 +226,7 @@ class ShutdownLinuxTest {
         child.signal(SIGHUP)
 
         val exit = child.finish()
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(-SIGHUP, exit.code, exit.toString())
         assertEquals(listOf("job finished after Hangup"), exit.lines.drop(1), exit.toString())
     }
 
@@ -237,7 +237,7 @@ class ShutdownLinuxTest {
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertEquals(listOf("job finished after Terminate"), exit.lines.drop(1), exit.toString())
     }
 
@@ -245,23 +245,53 @@ class ShutdownLinuxTest {
         exit.lines.filter { it.startsWith("handled") }.map { it.substringBefore(" on ") }
 
     @Test
-    fun mainReturningWhileTheHandlerRunsStillExits143OnceTheHandlerIsDone() {
+    fun mainReturningWhileTheHandlerRunsStillEndsBySigtermOnceTheHandlerIsDone() {
         val child = NativeChild.start("main returns")
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertEquals(listOf("main returned", "handler finished"), exit.lines.drop(1), exit.toString())
     }
 
     @Test
-    fun aRequestThatWakesASleepingMainStillRunsTheHandlerAndExits143() {
+    fun aRequestThatWakesASleepingMainStillRunsTheHandlerAndEndsBySigterm() {
         val child = NativeChild.start("sleep")
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertTrue("handled Terminate" in exit.lines, exit.toString())
+    }
+
+    @Test
+    fun outputAHandlerBufferedInCStdioReachesAPipeBeforeTheProcessEndsBySignal() {
+        val child = NativeChild.start("handle, buffered")
+        child.signal(SIGTERM)
+
+        val exit = child.finish()
+        assertEquals(-SIGTERM, exit.code, exit.toString())
+        assertEquals(listOf("handled Terminate"), exit.lines.drop(1), exit.toString())
+    }
+
+    @Test
+    fun outputBufferedInCStdioAfterAStopReachesAPipeBeforeTheProcessEndsBySignal() {
+        val child = NativeChild.start("stop, buffered")
+        child.signal(SIGTERM)
+
+        val exit = child.finish()
+        assertEquals(-SIGTERM, exit.code, exit.toString())
+        assertEquals(listOf("job finished after Terminate"), exit.lines.drop(1), exit.toString())
+    }
+
+    @Test
+    fun outputBufferedInCStdioAfterAStopWithAnExitCodeReachesAPipeBeforeTheExit() {
+        val child = NativeChild.start("stop exit 0, buffered")
+        child.signal(SIGTERM)
+
+        val exit = child.finish()
+        assertEquals(0, exit.code, exit.toString())
+        assertEquals(listOf("job finished after Terminate"), exit.lines.drop(1), exit.toString())
     }
 
     @Test
@@ -275,14 +305,14 @@ class ShutdownLinuxTest {
     }
 
     @Test
-    fun aSecondRequestExitsWithItsOwnCodeEvenWithAnExitCodeGivenAtInstall() {
+    fun aSecondRequestEndsByItsOwnSignalEvenWithAnExitCodeGivenAtInstall() {
         val child = NativeChild.start("block exit 0")
         child.signal(SIGTERM)
         child.awaitLine("handling Terminate")
         child.signal(SIGHUP)
 
         val exit = child.finish()
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(-SIGHUP, exit.code, exit.toString())
     }
 
     @Test
@@ -296,21 +326,21 @@ class ShutdownLinuxTest {
     }
 
     @Test
-    fun aHandlerWhoseExceptionCannotBePrintedStillExitsWithTheRequestsCode() {
+    fun aHandlerWhoseExceptionCannotBePrintedStillEndsByTheRequestsSignal() {
         val child = NativeChild.start("unprintable")
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
     }
 
     @Test
-    fun aHandlerWhoseExceptionCannotBePrintedStillEndsAWaitingExitWithTheRequestsCode() {
+    fun aHandlerWhoseExceptionCannotBePrintedStillEndsAWaitingExitByTheRequestsSignal() {
         val child = NativeChild.start("unprintable during the exit of main")
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
     }
 
     @Test
@@ -323,12 +353,12 @@ class ShutdownLinuxTest {
     }
 
     @Test
-    fun aStopLetsTheLoopFinishItsJobThenMainReturningExits143() {
+    fun aStopLetsTheLoopFinishItsJobThenMainReturningEndsBySigterm() {
         val child = NativeChild.start("stop")
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertEquals(listOf("job finished after Terminate"), exit.lines.drop(1), exit.toString())
     }
 
@@ -343,12 +373,12 @@ class ShutdownLinuxTest {
     }
 
     @Test
-    fun anExitProcessAfterAStopStillExitsWithTheRequestsCode() {
+    fun anExitProcessAfterAStopStillEndsByTheRequestsSignal() {
         val child = NativeChild.start("stop then exit 7")
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
     }
 
     @Test
@@ -357,12 +387,12 @@ class ShutdownLinuxTest {
         child.signal(SIGTERM)
 
         val exit = child.finish()
-        assertEquals(143, exit.code, exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
         assertEquals(listOf("atexit ran"), exit.lines.drop(1), exit.toString())
     }
 
     @Test
-    fun aSecondRequestAfterAStopExitsAtOnceWithItsOwnCode() {
+    fun aSecondRequestAfterAStopEndsAtOnceByItsOwnSignal() {
         val child = NativeChild.start("stop, slow job")
         child.signal(SIGTERM)
         child.awaitLine("stop requested")
@@ -370,7 +400,7 @@ class ShutdownLinuxTest {
 
         val exit = child.finish()
         assertTrue("rest of the job" !in exit.lines, exit.toString())
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(-SIGHUP, exit.code, exit.toString())
     }
 
     @Test

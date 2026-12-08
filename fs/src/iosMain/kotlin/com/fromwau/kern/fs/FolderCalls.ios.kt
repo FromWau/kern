@@ -7,4 +7,4 @@ internal actual fun openAt(
     name: String,
     flags: Int,
     mode: Int,
-): Int = openat(folder, name, flags, mode)
+): Int = retryingInterrupted { openat(folder, name, flags, mode) }

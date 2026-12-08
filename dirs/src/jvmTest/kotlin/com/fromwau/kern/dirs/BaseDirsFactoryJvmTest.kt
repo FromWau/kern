@@ -265,6 +265,24 @@ class BaseDirsFactoryJvmTest {
     }
 
     @Test
+    fun `a runtime folder whose owner lacks read write or search is not private`() {
+        val scratch = Files.createTempDirectory("kern-dirs")
+        try {
+            for (bits in listOf("r-x------", "-wx------", "rw-------")) {
+                val folder = Files.createDirectory(scratch.resolve(bits))
+                Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString(bits))
+
+                val private = isPrivateFolder(Path("$folder"))
+                // Back to a mode the cleanup can walk.
+                Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwx------"))
+                assertFalse(private, bits)
+            }
+        } finally {
+            Files.walk(scratch).sorted(Comparator.reverseOrder()).forEach(Files::delete)
+        }
+    }
+
+    @Test
     fun `a runtime folder whose path the JDK refuses is not private`() {
         assertFalse(isPrivateFolder(Path("/run/user/1000\u0000")))
     }

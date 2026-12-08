@@ -40,10 +40,3 @@ internal fun followedExists(path: Path): Boolean =
 
 /** Whether kotlinx-io's lookups follow links: not on Windows native, where they go through the C runtime's stat. */
 internal expect val kotlinxFollowsLinks: Boolean
-
-/**
- * Why listing [path] failed or came back empty, asked of the platform directly, or null when nothing refuses it.
- * kotlinx-io's JVM and Android backend lists a directory it may not read as an empty one, and its native one fails
- * with only a message.
- */
-internal expect fun listDenial(path: Path): PathProbe.Denied?

@@ -25,10 +25,12 @@ import platform.darwin.NOTE_WRITE
 import platform.darwin.kevent
 import platform.darwin.kqueue
 import platform.posix.EINTR
+import platform.posix.ELOOP
 import platform.posix.EMFILE
 import platform.posix.ENFILE
 import platform.posix.ENOENT
 import platform.posix.ENOTDIR
+import platform.posix.O_CLOEXEC
 import platform.posix.O_EVTONLY
 import platform.posix.O_NONBLOCK
 import platform.posix.errno
@@ -57,10 +59,10 @@ internal actual fun openFolderWaker(
     if (queue < 0) return FolderWatch.Refused(failed("kqueue"))
     val folderFds = mutableListOf<Int>()
     for (folder in folders.keys) {
-        val folderFd = open(folder.toString(), O_EVTONLY)
+        val folderFd = open(folder.toString(), O_EVTONLY or O_CLOEXEC)
         val refusal = when {
-            // A file where a folder on the way belongs is a folder still to be made.
-            folderFd < 0 && (errno == ENOENT || errno == ENOTDIR) -> FolderWatch.Missing
+            // A file where a folder on the way belongs, or links that go round, can still turn into the folder.
+            folderFd < 0 && (errno == ENOENT || errno == ENOTDIR || errno == ELOOP) -> FolderWatch.Missing
             folderFd < 0 -> FolderWatch.Refused(failed("open $folder"))
             !register(queue, folderFd) -> FolderWatch.Refused(failed("kevent $folder"))
             else -> null
@@ -77,11 +79,11 @@ internal actual fun openFolderWaker(
     return KqueueWaker(queue, folderFds, files)
 }
 
-/** Adds [fd] to [queue] for every change kqueue tells of a file; false when it could not. */
 /** Why [call] failed, by the errno it left and the system's text for it. */
 @OptIn(ExperimentalForeignApi::class)
 private fun failed(call: String): String = callFailed(call, errno, strerror(errno)?.toKString())
 
+/** Adds [fd] to [queue] for every change kqueue tells of a file; false when it could not. */
 @OptIn(ExperimentalForeignApi::class)
 private fun register(queue: Int, fd: Int): Boolean = memScoped {
     val change = alloc<kevent>()
@@ -114,7 +116,7 @@ private class KqueueWaker(
         files.forEachIndexed { index, file ->
             // Opened before the old one closes, so a write between the two still reaches a watch. O_NONBLOCK, since
             // opening a FIFO would otherwise wait for a writer.
-            val fd = open(file.toString(), O_EVTONLY or O_NONBLOCK)
+            val fd = open(file.toString(), O_EVTONLY or O_NONBLOCK or O_CLOEXEC)
             if (fd < 0 && (errno == EMFILE || errno == ENFILE)) refused = true
             if (fileFds[index] >= 0) platform.posix.close(fileFds[index])
             fileFds[index] = if (fd >= 0 && !register(queue, fd)) {

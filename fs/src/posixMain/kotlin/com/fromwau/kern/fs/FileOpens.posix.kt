@@ -20,6 +20,7 @@ import kotlinx.io.files.Path
 import kotlinx.io.readByteArray
 import kotlin.time.Instant
 import platform.posix.EACCES
+import platform.posix.EAGAIN
 import platform.posix.EINTR
 import platform.posix.ENXIO
 import platform.posix.F_GETFL
@@ -117,7 +118,7 @@ internal fun openSinkAt(
     val path = opening.path
     val descriptor = openWithMode(path, permissions, newMode) { openForWriting(opening, append, it) }
     // Emptied only once its mode is set, so a mode that cannot be set leaves the content as it was.
-    if (!append && ftruncate(descriptor, 0) != 0) {
+    if (!append && retryingInterrupted { ftruncate(descriptor, 0) } != 0) {
         val failure = errnoFailure(about = path)
         close(descriptor)
         throw failure
@@ -197,10 +198,15 @@ internal fun openRegularFile(
         if (type != null && !type.isReadable(streams)) throw NotRegularFileFailure(type)
     }
     val allFlags = flags or opening.noFollow or O_CLOEXEC or if (streams) 0 else O_NONBLOCK
-    val descriptor = openAt(opening.folder, opening.name, allFlags, creationMode)
+    // An open that may not wait answers EWOULDBLOCK for a regular file another open holds a lease on.
+    // Its errno is carried as a negative answer, since the lookups between the tries set errno too.
+    val descriptor = waitingOutLeases(leased = { it == -EAGAIN && opening.typeThere() == FileType.Regular }) {
+        val opened = openAt(opening.folder, opening.name, allFlags, creationMode)
+        if (opened < 0) -errno else opened
+    }
     if (descriptor < 0) {
-        val code = errno
-        val failure = errnoFailure(about = path)
+        val code = -descriptor
+        val failure = errnoFailure(about = path, code)
         // A write-only open that does not wait answers this for a FIFO no one reads, and any open for a device with
         // nothing behind it, such as the terminal of a process that has none.
         if (code == ENXIO) {
@@ -230,18 +236,25 @@ internal fun writeFully(
     descriptor: Int,
     bytes: ByteArray,
     path: Path,
-): Exception? = writeAll(bytes, path) { buffer, size -> write(descriptor, buffer, size.convert()).convert() }
+): Exception? = writeCounted(descriptor, bytes, path)?.failure
+
+/** Writes all of [bytes] to [descriptor], open on [path], answering how many went in before it could not, and why. */
+internal fun writeCounted(
+    descriptor: Int,
+    bytes: ByteArray,
+    path: Path,
+): Unwritten? = writeAll(bytes, path) { buffer, size -> write(descriptor, buffer, size.convert()).convert() }
 
 /**
  * Writes all of [bytes] through [writeOnce], which sends up to the asked-for bytes from the buffer where they go and
- * answers how many, or -1 on failure, answering why it could not; [path] names the file in that failure. A regular
- * file takes the whole write at once; the loop only covers an interrupted or short one.
+ * answers how many, or -1 on failure, answering how many it wrote and why it could not go on; [path] names the file in
+ * that failure. A regular file takes the whole write at once; the loop only covers an interrupted or short one.
  */
 internal fun writeAll(
     bytes: ByteArray,
     path: Path,
     writeOnce: (buffer: CPointer<ByteVar>, size: Int) -> Long,
-): Exception? {
+): Unwritten? {
     if (bytes.isEmpty()) return null
     bytes.usePinned { pinned ->
         var written = 0
@@ -252,9 +265,10 @@ internal fun writeAll(
                 // Asked again, it would take nothing again, forever.
                 result == 0L -> {
                     val left = bytes.size - written
-                    return OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
+                    val failure = OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
+                    return Unwritten(written.toLong(), failure)
                 }
-                errno != EINTR -> return errnoFailure(about = path)
+                errno != EINTR -> return Unwritten(written.toLong(), errnoFailure(about = path))
             }
         }
     }
@@ -308,7 +322,7 @@ private class DescriptorFile(
     }
 
     override fun sync() {
-        if (fsync(descriptor) != 0) throw errnoFailure(about = path)
+        if (retryingInterrupted { fsync(descriptor) } != 0) throw errnoFailure(about = path)
     }
 
     override fun keepForReading() {

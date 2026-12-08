@@ -19,7 +19,6 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -94,11 +93,5 @@ class PollChangesTest {
         assertEquals(5, answers.size())
 
         assertEquals(before, openWatchDescriptors())
-    }
-
-    @Test
-    fun `an every that is not positive is refused`() {
-        assertFailsWith<IllegalArgumentException> { val _ = Watch.Poll(Duration.ZERO) }
-        assertFailsWith<IllegalArgumentException> { val _ = Watch.Poll(-every) }
     }
 }

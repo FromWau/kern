@@ -79,26 +79,20 @@ internal fun nodeReadChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
 }
 
 // Latin-1 maps each byte to the character of the same code, so the bytes cross into Kotlin as one string, unchanged.
-// A descriptor Node made non-blocking answers EAGAIN while the writer is quiet, so the read sleeps 10 ms and asks
-// again rather than spin. Windows ends a pipe with the code EOF rather than a read of 0 bytes.
+// A non-blocking descriptor with nothing yet answers EAGAIN, reported as on every other platform. Windows ends a pipe
+// with the code EOF rather than a read of 0 bytes.
 private fun nodeReadLatin1(fd: Int, size: Int): String? = js(
     """(() => {
         const key = Symbol.for('kern.terminal.readError');
         const fs = typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('fs') : require('fs');
         const buffer = Buffer.alloc(size);
-        for (;;) {
-            try {
-                const count = fs.readSync(fd, buffer, 0, size, null);
-                return buffer.toString('latin1', 0, count);
-            } catch (e) {
-                if (e && e.code === 'EAGAIN') {
-                    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-                    continue;
-                }
-                if (e && e.code === 'EOF') return '';
-                globalThis[key] = e;
-                return null;
-            }
+        try {
+            const count = fs.readSync(fd, buffer, 0, size, null);
+            return buffer.toString('latin1', 0, count);
+        } catch (e) {
+            if (e && e.code === 'EOF') return '';
+            globalThis[key] = e;
+            return null;
         }
     })()""",
 )

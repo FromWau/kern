@@ -38,10 +38,10 @@ class ConnectTest {
     }
 
     @Test
-    fun `a path holding a NUL names no socket rather than throwing`() = runBlocking<Unit> {
+    fun `a path holding a NUL is InvalidPath rather than a throw`() = runBlocking<Unit> {
         val invalid = "$path\u0000"
 
-        assertEquals(Err(SocketError.NotFound(invalid)), UnixSocket.connect(invalid))
+        assertEquals(Err(SocketError.InvalidPath(invalid, PathProblem.Nul)), UnixSocket.connect(invalid))
     }
 
     @Test

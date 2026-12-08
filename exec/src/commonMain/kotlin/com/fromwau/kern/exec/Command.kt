@@ -40,11 +40,15 @@ public data class Command(
 
 /** The variables a child starts with. */
 public sealed interface Environment {
-    /** This process's own variables, unchanged: byte for byte, a value that is not UTF-8 too. */
+    /**
+     * This process's own variables, unchanged: byte for byte, a value that is not UTF-8 too, and an entry with no `=`
+     * or an empty name as it is. For a name set twice, the first counts.
+     */
     public data object Inherit : Environment
 
     /**
-     * This process's variables with [set] added or replaced and then [unset] removed.
+     * This process's variables with [set] added or replaced and then [unset] removed. An inherited entry with no `=` or
+     * an empty name is passed on as it is: no name matches it.
      *
      * @property set variables to add, replacing a variable of the same name.
      * @property unset names of variables to remove; a name in both [set] and [unset] is removed.
@@ -88,7 +92,10 @@ public sealed interface Output : ErrorOutput {
     /** Nowhere: the child writes to `/dev/null`, so a child that outlives this process never dies of SIGPIPE. */
     public data object Discard : Output
 
-    /** Wherever this process's own stream of that name goes, such as its terminal. */
+    /**
+     * Wherever this process's own stream of that name goes, such as its terminal, or `/dev/null` when this process
+     * has that stream closed.
+     */
     public data object Inherit : Output
 
     /**

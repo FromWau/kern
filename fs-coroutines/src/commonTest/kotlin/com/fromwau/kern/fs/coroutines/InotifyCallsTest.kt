@@ -17,6 +17,12 @@ class InotifyCallsTest {
     }
 
     @Test
+    fun `a watch on a path whose links go round is Missing as for a dangling link`() {
+        // ELOOP's Linux number on every architecture kern builds for.
+        assertEquals(AddedWatch.Missing, addedWatch(-1, 40, why))
+    }
+
+    @Test
     fun `a wait is Ready for events alone and Quiet when woken or interrupted`() {
         assertEquals(InotifyWait.Ready, inotifyWait(ready = 1, wakeRevents = 0, errno = 0))
         assertEquals(InotifyWait.Quiet, inotifyWait(ready = 1, wakeRevents = 1, errno = 0))

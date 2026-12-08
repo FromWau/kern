@@ -404,50 +404,55 @@ class DocsTasksJvmTest {
     }
 
     /** The retry of a failed append from docs/appending.md, as written there. */
-    private fun AppendFile.appendLineAgain(line: String): EmptyResult<FileError> {
-        val torn = lastByte().getOrElse { return Err(it) }.let { it != null && it != '\n'.code.toByte() }
-        if (torn) append("\n".encodeToByteArray()).onError { return Err(it) }
-        return appendLine(line)
+    private fun AppendFile.appendRest(bytes: ByteArray, failure: FileError): EmptyResult<FileError> = when (failure) {
+        is FileError.PartlyWritten -> append(bytes.copyOfRange(failure.written.toInt(), bytes.size))
+        else -> append(bytes)
     }
 
-    /** The call of [appendLineAgain] from docs/appending.md, as written there. */
+    /** The call of [appendRest] from docs/appending.md, as written there. */
     private fun appendLogged(
         log: AppendFile,
-        line: String,
+        text: String,
     ) {
-        log.appendLine(line).onError { log.appendLineAgain(line).onError(::report) }
+        val line = "$text\n".encodeToByteArray()
+        log.append(line).onError { log.appendRest(line, it).onError(::report) }
     }
 
-    /** Appends half of the first bytes it is given and fails that append, as a full disk may. */
-    private class TearsFirstAppend(private val file: AppendFile) : AppendFile by file {
-        private var torn = false
+    /** Fails the first append it is given after [written] of its bytes went in, as a full disk may. */
+    private class FailsFirstAppend(
+        private val file: AppendFile,
+        private val written: Int,
+    ) : AppendFile by file {
+        private var failed = false
 
         override fun append(bytes: ByteArray): EmptyResult<FileError> {
-            if (torn) return file.append(bytes)
-            torn = true
-            file.append(bytes.copyOf(bytes.size / 2)).assertSuccess()
-            return Err(FileError.WriteFailed(path, SystemCause.NoSpace, exception = null))
+            if (failed) return file.append(bytes)
+            failed = true
+            if (written == 0) return Err(FileError.WriteFailed(path, SystemCause.NoSpace, exception = null))
+            file.append(bytes.copyOf(written)).assertSuccess()
+            return Err(FileError.PartlyWritten(path, written.toLong(), SystemCause.NoSpace, errno = 28))
         }
     }
 
     @Test
-    fun `the retry of a failed append finishes the torn line before appending the line again`() {
+    fun `the retry of a partly written append appends the rest of the line once`() {
         val log = dir / "app.log"
         log.openAppend().assertSuccess().use { it.appendLine("first").assertSuccess() }
 
-        TearsFirstAppend(log.openAppend().assertSuccess()).use { appendLogged(it, "second line") }
+        FailsFirstAppend(log.openAppend().assertSuccess(), written = 6).use { appendLogged(it, "second line") }
 
         assertEquals(emptyList(), reports)
-        assertEquals("first\nsecond\nsecond line\n", log.readRaw())
+        assertEquals("first\nsecond line\n", log.readRaw())
     }
 
     @Test
-    fun `the retry of a failed append adds no line break after a finished line`() {
+    fun `the retry of an append that wrote nothing appends the whole line`() {
         val log = dir / "app.log"
         log.openAppend().assertSuccess().use { it.appendLine("first").assertSuccess() }
 
-        log.openAppend().assertSuccess().use { it.appendLineAgain("second").assertSuccess() }
+        FailsFirstAppend(log.openAppend().assertSuccess(), written = 0).use { appendLogged(it, "second") }
 
+        assertEquals(emptyList(), reports)
         assertEquals("first\nsecond\n", log.readRaw())
     }
 

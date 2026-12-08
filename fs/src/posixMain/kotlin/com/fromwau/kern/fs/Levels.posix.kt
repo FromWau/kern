@@ -7,9 +7,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.toKString
 import kotlinx.io.files.Path
 import platform.posix.EEXIST
 import platform.posix.ELOOP
@@ -27,9 +25,7 @@ import platform.posix.errno
 import platform.posix.fdopendir
 import platform.posix.fstat
 import platform.posix.fsync
-import platform.posix.readdir
 import platform.posix.rewinddir
-import platform.posix.set_posix_errno
 import platform.posix.stat
 
 /** [openLevel] for Linux and iOS: opened name by name with `O_NOFOLLOW` from the root, so no link is on the way. */
@@ -46,6 +42,14 @@ internal fun openDescriptorLevel(path: Path): Level {
         current = next
     }
     return DescriptorLevel(current, path)
+}
+
+/** [holdFolder] for Linux and iOS: [path] opened with the links on the way followed, but not one at its last name. */
+internal fun holdDescriptorFolder(path: Path): HeldFolder {
+    val opened = openAt(WORKING_DIRECTORY, path.toString(), FOLDER_OPEN, 0)
+    if (opened >= 0) return DescriptorLevel(opened, path)
+    if (errno in MOVED_ERRNOS) throw LevelMoved(path)
+    throw errnoFailure(about = path)
 }
 
 /** How a folder below an open one is opened: never through a link, and never handed to a child process. */
@@ -123,7 +127,8 @@ private class DescriptorLevel(
         statusAt(descriptor, name, alloc<stat>().ptr) != 0 && errno == ENOENT
     }
 
-    override fun sync(): Exception? = if (fsync(descriptor) == 0) null else errnoFailure(about = path)
+    override fun sync(): Exception? =
+        if (retryingInterrupted { fsync(descriptor) } == 0) null else errnoFailure(about = path)
 
     override fun info(): FileInfo = fileInfoOf(descriptor, path)
 
@@ -213,19 +218,7 @@ private class DescriptorLevel(
         try {
             // A dup shares the read offset, so a listing before this one would leave the stream at its end.
             rewinddir(stream)
-            val names = mutableListOf<String>()
-            while (true) {
-                // readdir answers null both at the end and on a failure, which only errno tells apart.
-                set_posix_errno(0)
-                val entry = readdir(stream)
-                if (entry == null) {
-                    if (errno != 0) throw errnoFailure(about = path)
-                    break
-                }
-                val name = entry.pointed.d_name.toKString()
-                if (name != "." && name != "..") names += name
-            }
-            return names
+            return readNames(stream, path)
         } finally {
             closedir(stream)
         }

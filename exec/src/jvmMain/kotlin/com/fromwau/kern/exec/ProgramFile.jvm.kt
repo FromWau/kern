@@ -1,13 +1,22 @@
 package com.fromwau.kern.exec
 
 import java.io.File
+import java.lang.foreign.Arena
 import kotlinx.io.files.Path
 
-internal actual fun programFile(path: Path): ProgramFile {
-    val file = File(path.toString())
-    return when {
-        !file.isFile -> ProgramFile.Missing
-        !file.canExecute() -> ProgramFile.NotExecutable
-        else -> ProgramFile.Executable
-    }
+// <fcntl.h> and <unistd.h> on Linux.
+private const val AT_FDCWD = -100
+private const val AT_EACCESS = 0x200
+private const val F_OK = 0
+private const val X_OK = 1
+
+internal actual fun programFile(path: Path): ProgramFile = Arena.ofConfined().use { arena ->
+    val state = arena.allocate(Libc.stateLayout)
+    val name = cString(arena, path.toString())
+    fun access(mode: Int): Int = Libc.faccessat.invokeWithArguments(state, AT_FDCWD, name, mode, AT_EACCESS) as Int
+    programFileOf(
+        errno = if (access(F_OK) == 0) 0 else Libc.errno(state),
+        isRegularFile = { File(path.toString()).isFile },
+        mayExecute = { access(X_OK) == 0 },
+    )
 }

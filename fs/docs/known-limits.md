@@ -13,7 +13,12 @@ a cause.
 - JVM and Android: `Other`, because Java raises a bare `IOException` for `ENOSPC`.
 
 **Long paths.** A walk or a mirror that meets a path past the system's limit reports that entry as a failure.
-[Walk](walking.md#walk) describes it.
+[Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, iOS and the JVM, and fails
+there on Android, macOS and Windows.
+
+**Removing a tree another user can change.** On Android, macOS and Windows `deleteRecursively()` reaches each folder
+by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to is
+removed. Linux, iOS and the JVM hold each folder open instead, so the link's target is left alone.
 
 **Durability.** kotlinx-io forces nothing to disk on its own, so an in-place write survives a crashed process but not a
 power cut. A rename write forces the temp file and then the folder: `fsync` on Linux, `FileChannel.force` on the JVM.
@@ -47,8 +52,7 @@ copy of your own such as `.app.toml.before-my-edit.bak` is never counted.
 - Only an in-place write of a file already there needs the room, for its backup. One without it is `NameTooLong`.
 - Both are created afresh, never over a file at their name. They get the file's permissions, or `600` with
   `ownerOnly`, before any content goes in.
-- The JVM copies only the read, write and execute bits, not setuid, setgid or sticky. The JVM on Windows leaves the
-  copy to the folder.
+- The JVM copies only the read, write and execute bits, not setuid, setgid or sticky.
 
 **A `Writer` on the JVM and Android** can follow a folder swapped for a link just as a call reaches it.
 [Writer](writer.md#reference) says more.

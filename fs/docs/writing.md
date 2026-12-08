@@ -299,13 +299,26 @@ something you did not expect.
   backup.
 - `Auto` with a longer name renames. When it has to fall back to writing in place, it deletes its temp and answers
   that `NameTooLong`. Nothing is left behind.
+- A file system that takes fewer bytes in a name, such as eCryptfs with about 143, can refuse a temp's name as too
+  long. The write then makes its temp `.<id>.tmp` instead. A partial backup it refuses so is the same `NameTooLong`,
+  with nothing created.
 - After an in-place write, done or undone, the write tries to delete the backup. One that cannot be deleted stays.
+
+**Modes:**
+
+- A write by rename gives its new file the mode of the file it replaces, setuid and setgid left out. The sticky bit
+  stays.
+- A write in place clears the file's setuid and setgid bits before any content goes in, as Linux does for a writer
+  that is not root. New content never runs with privileges nobody gave it.
+- `copyTo(target, keepAttributes = true)` asks for the source's bits, so the copy gets its setuid and setgid bits once
+  its content is in. The JVM and Android copy only the read, write and execute bits.
 
 **`ownerOnly`:**
 
 - A rename write's temp file is `600` rather than the old file's mode.
 - An in-place write narrows the file before emptying it, and its backup is `600` too.
-- In place it narrows the file itself, so every hard link to it is narrowed. A file you do not own is `WriteFailed`.
+- In place it narrows the file itself, so every hard link to it is narrowed. A file you do not own is `WriteFailed`,
+  unless the process may change the mode of any file, as root may: then it is narrowed too.
 - A refused write, such as `AtomicRefused` or `NameTooLong`, changes nothing, so the file keeps its mode.
 - For a file that must end up `600`, write with `WriteMode.Replace`. It never answers `AtomicRefused`.
 - It applies on Linux, Android, and the JVM on a file system with POSIX permissions.
@@ -316,20 +329,25 @@ something you did not expect.
 - It is set at the same moment as `ownerOnly`, before any content goes in.
 - A new file is `755` under umask `022`, and `700` with `ownerOnly`.
 - A rename write's temp gets the bits. An in-place write adds them to the file itself, so every hard link sees them.
-  There a file you do not own is `WriteFailed`.
+  There a file you do not own is `WriteFailed`, unless the process may change the mode of any file, as root may.
 - With `copyTo(target, keepAttributes = true)`, the bits are added to the mode carried over from the source.
 
 **`Auto` and `Atomic`:**
 
 - `Auto` renames only a file that has no other hard links, belongs to you, and whose group the new file can be given.
 - Otherwise it writes in place. It also writes in place when it cannot read or keep the file's links, owner or group.
+- Linux refuses a rename over a mount point, such as a file bind-mounted into a container, with `EBUSY`. `Auto` then
+  deletes its temp and writes the file in place. `Atomic` and `Replace` answer `WriteFailed` with `SystemCause.Busy`,
+  the file as it was.
 - `Atomic` refuses with `AtomicRefused` only a file it knows a rename would change. It renames one whose links or
   owner it cannot read.
-- The JVM on Windows reads no link count or uid. There `Auto` writes an existing file in place, and `Atomic` renames
-  it.
 - `Auto` writes a file with other hard links in place, so a crash leaves the content every link shows half-written.
 - Where that matters, use `Atomic`, `Replace` or a [Writer](writer.md), which always renames.
 - A file that cannot be read or written is refused in every mode. So is a folder that cannot be written.
+- A file another program holds a Linux lease on, as Samba or an NFS server does, is written once the holder lets go.
+  An in-place write, an append, and the check a rename makes that it may read and write the file wait for that at
+  most `/proc/sys/fs/lease-break-time` (45 s by default) and a second, by which time Linux has broken the lease
+  itself.
 - `NotRegularFile` keeps a write from opening a FIFO, which waits on a reader that may never come. It also keeps a
   write from replacing a device node with a regular file.
 - [Known limits](known-limits.md) has what the modes cannot promise, such as two writes at once.

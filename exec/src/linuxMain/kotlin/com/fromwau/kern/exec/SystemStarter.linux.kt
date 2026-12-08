@@ -16,8 +16,8 @@ public actual object SystemStarter : Starter {
         }
 }
 
-/** This process's `NAME=value` entries as the bytes it holds, in `environ`'s order. */
-private fun inheritedEnvironment(): List<ByteArray> {
+/** This process's `environ` entries as the bytes it holds, in their order. */
+internal fun inheritedEnvironment(): List<ByteArray> {
     val entries = kern_exec_environment() ?: return emptyList()
     val found = mutableListOf<ByteArray>()
     var index = 0

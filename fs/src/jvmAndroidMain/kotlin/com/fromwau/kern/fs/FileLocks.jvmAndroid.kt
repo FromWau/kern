@@ -23,21 +23,25 @@ internal actual fun tryOsLock(
     permissions: Int?,
     newMode: Int,
 ): OsLock {
+    // Java cannot ask a channel for its file key, so the path's is read before the open: should the file be deleted
+    // between the open and the lock, the path names another key or none once the lock is held. A missing file is made
+    // first, so that there is a key to read.
+    val before: Any?
     val opened = try {
-        // NIO, not RandomAccessFile, opens with FILE_SHARE_DELETE on Windows, and the lock file is deleted while held.
-        openWithMode(lockFile, permissions, newMode) { creation ->
-            FileChannel.open(
-                Paths.get(lockFile.toString()),
-                setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE),
-                *creation,
-            )
-        }
+        if (keyAt(lockFile) == NoFile) openChannel(lockFile, permissions, newMode).close()
+        before = keyAt(lockFile)
+        openChannel(lockFile, permissions, newMode)
     } catch (e: Exception) {
         return OsLock.NotOpened(e)
     }
     val outcome = try {
-        // A null tryLock means another process holds it. java.nio exposes no F_GETLK, so it cannot be named.
-        if (opened.tryLock() != null) null else OsLock.Busy(holderPid = null)
+        when {
+            // Deleted again between the two opens, so another claimant is at work on it.
+            before == NoFile -> OsLock.Busy(holderPid = null)
+            // A null tryLock means another process holds it. java.nio exposes no F_GETLK, so it cannot be named.
+            opened.tryLock() != null -> null
+            else -> OsLock.Busy(holderPid = null)
+        }
     } catch (_: OverlappingFileLockException) {
         // This JVM already holds it, under a spelling of the file that passed the in-process gate.
         OsLock.Busy(holderPid = currentProcessId())
@@ -52,8 +56,20 @@ internal actual fun tryOsLock(
         }
         return outcome
     }
-    // Java cannot ask a channel for its file key, so the path's is read once the lock is held.
-    return OsLock.Held(fileKeyOrNull(lockFile)) { opened.close() }
+    return OsLock.Held(before) { opened.close() }
+}
+
+// NIO, not RandomAccessFile, opens with FILE_SHARE_DELETE on Windows, and the lock file is deleted while held.
+private fun openChannel(
+    lockFile: Path,
+    permissions: Int?,
+    newMode: Int,
+): FileChannel = openWithMode(lockFile, permissions, newMode) { creation ->
+    FileChannel.open(
+        Paths.get(lockFile.toString()),
+        setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE),
+        *creation,
+    )
 }
 
 internal actual fun fileKeyOrNull(path: Path): Any? = try {

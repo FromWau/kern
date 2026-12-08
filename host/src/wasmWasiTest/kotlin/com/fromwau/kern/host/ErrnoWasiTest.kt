@@ -38,6 +38,7 @@ class ErrnoWasiTest {
             Errno.ECONNREFUSED to 14,
             Errno.ESRCH to 71,
             Errno.ENOEXEC to 45,
+            Errno.EBUSY to 10,
         )
         assertEquals(expected, Errno.entries.associateWith { it.valueHere() })
     }

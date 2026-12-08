@@ -37,7 +37,6 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -816,10 +815,5 @@ class ChangesFallbackTest {
         }
 
         assertEquals(0, collector.handed - before)
-    }
-
-    @Test
-    fun `a fallback that is not positive is refused`() {
-        assertFailsWith<IllegalArgumentException> { val _ = Watch.System(Duration.ZERO) }
     }
 }

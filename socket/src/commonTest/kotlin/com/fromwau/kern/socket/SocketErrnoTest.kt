@@ -56,10 +56,17 @@ class SocketErrnoTest {
     }
 
     @Test
-    fun `a receive with nothing yet is NothingYet and any other failure is HungUp`() {
+    fun `a receive with nothing yet is NothingYet a reset is HungUp and any other failure names recvmsg`() {
         assertEquals(Received.NothingYet, failedReceive(Errno.EAGAIN.linux))
         assertEquals(Received.HungUp, failedReceive(Errno.ECONNRESET.linux))
-        assertEquals(Received.HungUp, failedReceive(Errno.EBADF.linux))
+        assertEquals(
+            Received.Failed(SocketError.Failed(SocketCall.Receive, SystemCause.BadDescriptor, Errno.EBADF.linux)),
+            failedReceive(Errno.EBADF.linux),
+        )
+        assertEquals(
+            Received.Failed(SocketError.Failed(SocketCall.Receive, SystemCause.NoResources, Errno.ENOMEM.linux)),
+            failedReceive(Errno.ENOMEM.linux),
+        )
     }
 
     @Test

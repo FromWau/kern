@@ -8,6 +8,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.text.hasUnpairedSurrogate
 import kotlinx.io.files.Path
 
 // Both bindings run on Linux, so an errno is judged by its Linux number on the JVM and natively alike.
@@ -66,9 +67,20 @@ internal fun failedBind(
 /** What is at [path], not following a link, or [FileType.Other] where that cannot be looked up. */
 private fun typeAt(path: String): FileType = Path(path).fileType(followLinks = false).getOrElse { FileType.Other }
 
-/** What a `recvmsg` that failed with [errno] answers: nothing yet, or the peer is gone. */
-internal fun failedReceive(errno: Int): Received =
-    if (errno == Errno.EAGAIN.linux) Received.NothingYet else Received.HungUp
+/** What a `recvmsg` that failed with [errno] answers; an `EINTR` was retried before it got here. */
+internal fun failedReceive(errno: Int): Received = when (errno) {
+    Errno.EAGAIN.linux -> Received.NothingYet
+    Errno.ECONNRESET.linux -> Received.HungUp
+    else -> Received.Failed(SocketCall.Receive.failed(errno))
+}
+
+/** What is wrong with [path] as a socket's, checked before any system call, or null where nothing is. */
+internal fun pathProblemOf(path: String): PathProblem? = when {
+    path.isEmpty() -> PathProblem.Empty
+    '\u0000' in path -> PathProblem.Nul
+    path.hasUnpairedSurrogate() -> PathProblem.Unpaired
+    else -> null
+}
 
 /** What a `sendmsg` that failed with [errno] answers. */
 internal fun failedSend(errno: Int): Sent = when (errno) {

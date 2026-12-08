@@ -112,7 +112,7 @@ fun `a terminate request stops the server`() {
 The fake follows the real rules:
 
 - A second install, of either kind, after a successful one answers `ShutdownError.AlreadyInstalled`.
-- An `exitCode` outside 0..255 throws `IllegalArgumentException`.
+- An `exitCode` outside 0..255 answers `ShutdownError.ExitCodeOutOfRange` and installs nothing.
 
 ## Sharp edges
 

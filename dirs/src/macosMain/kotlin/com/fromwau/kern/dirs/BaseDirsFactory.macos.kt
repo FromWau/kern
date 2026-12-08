@@ -17,8 +17,9 @@ import platform.Foundation.NSUserDomainMask
 
 /**
  * @param layout whether the roots follow the macOS convention or the XDG one many command-line tools use.
- * @param strict whether a blank variable is [DirsError.Blank], and one set to something other than an absolute path
- *   [DirsError.NotAbsolute], rather than listed in [BaseDirs.ignored]; only [DirLayout.Xdg] reads any.
+ * @param strict whether a blank variable is [DirsError.Blank], one holding a NUL [DirsError.HoldsNul], and one set to
+ *   something other than an absolute path [DirsError.NotAbsolute], rather than listed in [BaseDirs.ignored]; only
+ *   [DirLayout.Xdg] reads any.
  */
 public actual class BaseDirsFactory(
     private val layout: DirLayout = DirLayout.Native,

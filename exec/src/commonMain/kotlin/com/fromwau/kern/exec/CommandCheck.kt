@@ -51,7 +51,7 @@ internal fun startChecked(
     command.problem()?.let { return Err(ExecError.InvalidCommand(command.argv, it)) }
     unsupported()?.let { return Err(it) }
     val environment = childEnvironment(command.environment, inherited)
-    return lookUp(name, environment.valueOf("PATH")?.decodeUtf8(), command.workingDirectory).flatMap { program ->
+    return command.lookUp(name, environment.valueOf("PATH")?.decodeUtf8()).flatMap { program ->
         start(name, program, environmentEntries(environment))
     }
 }

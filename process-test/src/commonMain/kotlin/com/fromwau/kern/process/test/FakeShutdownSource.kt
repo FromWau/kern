@@ -64,11 +64,10 @@ public class FakeShutdownSource : ShutdownSource {
         private set
 
     /**
-     * Installs [handler], or answers [ShutdownError.AlreadyInstalled] after a handler or a stop was installed, or else
-     * the error [failWith] set. A throw from [handler] is not caught: [request] sets [exitCode] as for any handler that
-     * throws, then rethrows it unchanged.
-     *
-     * @throws IllegalArgumentException when [exitCode] is outside 0..255, as the real one does.
+     * Installs [handler], or answers as the real one does: [ShutdownError.ExitCodeOutOfRange] for an [exitCode] outside
+     * 0..255, [ShutdownError.AlreadyInstalled] after a handler or a stop was installed, or else the error [failWith] set.
+     * A throw from [handler] is not caught: [request] sets [exitCode] as for any handler that throws, then rethrows it
+     * unchanged.
      */
     override fun onShutdownRequest(
         exitCode: Int?,
@@ -76,10 +75,7 @@ public class FakeShutdownSource : ShutdownSource {
     ): EmptyResult<ShutdownError> = install(exitCode) { this.handler = handler }
 
     /**
-     * Installs a stop that [request] sets, or answers [ShutdownError.AlreadyInstalled] after a handler or a stop was
-     * installed, or else the error [failWith] set.
-     *
-     * @throws IllegalArgumentException when [exitCode] is outside 0..255, as the real one does.
+     * Installs a stop that [request] sets, or answers as [onShutdownRequest] does.
      */
     override fun stopOnShutdownRequest(exitCode: Int?): Result<ShutdownStop, ShutdownError> = install(exitCode) {
         FakeStop().also { stop = it }
@@ -89,7 +85,7 @@ public class FakeShutdownSource : ShutdownSource {
         exitCode: Int?,
         installing: () -> T,
     ): Result<T, ShutdownError> {
-        require(exitCode == null || exitCode in 0..255) { "exitCode must be in 0..255, was $exitCode" }
+        if (exitCode != null && exitCode !in 0..255) return Err(ShutdownError.ExitCodeOutOfRange(exitCode))
         if (installed) return Err(ShutdownError.AlreadyInstalled)
         nextFailure?.let { failure ->
             nextFailure = null

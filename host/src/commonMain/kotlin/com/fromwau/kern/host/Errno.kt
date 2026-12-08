@@ -24,6 +24,7 @@ public enum class Errno(
     EAGAIN(SystemCause.WouldBlock, 11),
     ENOMEM(SystemCause.NoResources, 12),
     EACCES(SystemCause.Denied, 13),
+    EBUSY(SystemCause.Busy, 16),
     EEXIST(SystemCause.AlreadyExists, 17),
 
     /** A folder on the way is a file: the path cannot resolve, so nothing is there. */
@@ -36,7 +37,7 @@ public enum class Errno(
     ENOSPC(SystemCause.NoSpace, 28),
     EROFS(SystemCause.ReadOnly, 30),
     EPIPE(SystemCause.Other, 32),
-    ENAMETOOLONG(SystemCause.Other, 36),
+    ENAMETOOLONG(SystemCause.NameTooLong, 36),
     ELOOP(SystemCause.Loop, 40),
     EADDRINUSE(SystemCause.Other, 98),
     ECONNRESET(SystemCause.Other, 104),

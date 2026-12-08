@@ -24,9 +24,9 @@ import platform.posix.O_RDWR
 import platform.posix.O_WRONLY
 import platform.posix.STDERR_FILENO
 import platform.posix.close
-import platform.posix.errno
 import platform.posix.fcntl
 import platform.posix.fstat
+import platform.posix.fsync
 import platform.posix.pread
 import platform.posix.stat
 
@@ -88,7 +88,18 @@ private class DescriptorAppendFile(
 
     override fun append(bytes: ByteArray): EmptyResult<FileError> {
         if (closed) return Err(FileError.Closed(path))
-        return writeFully(descriptor, bytes, path)?.let { Err(writeFailed(path, it)) } ?: Ok(Unit)
+        val unwritten = writeCounted(descriptor, bytes, path) ?: return Ok(Unit)
+        return Err(appendFailed(path, unwritten.failure, unwritten.written))
+    }
+
+    override fun finish(): EmptyResult<FileError> {
+        if (closed) return Err(FileError.Closed(path))
+        closed = true
+        val syncFailure = if (retryingInterrupted { fsync(descriptor) } != 0) errnoFailure(about = path) else null
+        // Not retried on EINTR: Linux has let go of the descriptor by then, and another thread may have its number.
+        val closeFailure = if (close(descriptor) != 0) errnoFailure(about = path) else null
+        val failure = syncFailure ?: closeFailure ?: return Ok(Unit)
+        return Err(writeFailed(path, failure))
     }
 
     override fun state(): Result<AppendState, FileError> = memScoped {

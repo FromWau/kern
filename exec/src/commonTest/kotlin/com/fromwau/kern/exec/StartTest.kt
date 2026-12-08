@@ -116,6 +116,96 @@ class StartTest {
     }
 
     @Test
+    fun `an empty PATH entry is the working folder of the child wherever it stands`() = withFolder { folder ->
+        makeTool(folder)
+
+        for (path in listOf(":", "/kern-no-such-folder:", ":/kern-no-such-folder", "/kern-no-such-folder::/bin")) {
+            val found = Command(
+                listOf("tool"),
+                environment = Environment.Exactly(mapOf("PATH" to path)),
+                workingDirectory = folder,
+            )
+            assertEquals("tool\n", found.events().text(ChildStream.Stdout), path)
+        }
+    }
+
+    @Test
+    fun `a PATH entry of spaces names a folder of that name`() = withFolder { folder ->
+        val spaces = Path(folder, "  ")
+        assertTrue(ChildEvent.Exited(0) in sh("mkdir \"$1\"", spaces.toString()).events())
+        makeTool(spaces)
+
+        val found = Command(
+            listOf("tool"),
+            environment = Environment.Exactly(mapOf("PATH" to "  ")),
+            workingDirectory = folder,
+        )
+        assertEquals("tool\n", found.events().text(ChildStream.Stdout))
+    }
+
+    @Test
+    fun `a PATH folder this user may not search is NotExecutable when no later folder has the program`() =
+        withFolder { folder ->
+            if (runsAsRoot) return@withFolder
+            val shut = Path(folder, "shut")
+            val open = Path(folder, "open")
+            assertTrue(ChildEvent.Exited(0) in sh("mkdir \"$1\" \"$2\"", shut.toString(), open.toString()).events())
+            makeTool(shut)
+            makeTool(open)
+            assertTrue(ChildEvent.Exited(0) in sh("chmod 600 \"$1\"", shut.toString()).events())
+            try {
+                val alone = Environment.Exactly(mapOf("PATH" to shut.toString()))
+                assertEquals(Err(ExecError.NotExecutable("tool")), SystemStarter.start(Command(listOf("tool"), alone)))
+
+                val later = Environment.Exactly(mapOf("PATH" to "$shut:$open"))
+                assertEquals("tool\n", Command(listOf("tool"), later).events().text(ChildStream.Stdout))
+            } finally {
+                val _ = sh("chmod 700 \"$1\"", shut.toString()).events()
+            }
+        }
+
+    @Test
+    fun `a folder named like the program in PATH is NotExecutable when no later folder has the program`() =
+        withFolder { folder ->
+            assertTrue(ChildEvent.Exited(0) in sh("mkdir \"$1\"", "$folder/tool").events())
+
+            val path = Environment.Exactly(mapOf("PATH" to folder.toString()))
+            assertEquals(Err(ExecError.NotExecutable("tool")), SystemStarter.start(Command(listOf("tool"), path)))
+        }
+
+    @Test
+    fun `a PATH folder in a link loop ends the search with StartFailed Loop`() = withFolder { folder ->
+        val loop = Path(folder, "loop")
+        val open = Path(folder, "open")
+        val made = sh("ln -s loop \"$1\" && mkdir \"$2\"", loop.toString(), open.toString()).events()
+        assertTrue(ChildEvent.Exited(0) in made, "$made")
+        makeTool(open)
+
+        val argv = listOf("tool")
+        assertEquals(
+            Err(ExecError.StartFailed(argv, SystemCause.Loop, Errno.ELOOP.linux)),
+            SystemStarter.start(Command(argv, Environment.Exactly(mapOf("PATH" to "$loop:$open")))),
+        )
+    }
+
+    @Test
+    fun `a PATH folder whose name is too long is passed over as execvp does`() = withFolder { folder ->
+        makeTool(folder)
+
+        val path = Environment.Exactly(mapOf("PATH" to "/${"a".repeat(300)}:$folder"))
+        assertEquals("tool\n", Command(listOf("tool"), path).events().text(ChildStream.Stdout))
+    }
+
+    @Test
+    fun `a bare name longer than a file name may be is StartFailed NameTooLong`() {
+        val argv = listOf("a".repeat(256))
+        assertEquals(
+            Err(ExecError.StartFailed(argv, SystemCause.NameTooLong, Errno.ENAMETOOLONG.linux)),
+            SystemStarter.start(Command(argv)),
+        )
+    }
+
+    @Test
     fun `a relative program is found from the working folder`() = withFolder { folder ->
         makeTool(folder)
 
@@ -140,6 +230,37 @@ class StartTest {
 
         val replaced = Command(listOf("/usr/bin/env"), environment = Environment.Exactly(mapOf("KERN_EXEC_K" to "V")))
         assertEquals("KERN_EXEC_K=V\n", replaced.events().text(ChildStream.Stdout))
+    }
+
+    @Test
+    fun `an inherited entry with no equals sign or no name reaches the child untouched in its place`() {
+        val odd = listOf("KERN_EXEC_NO_EQUALS", "=kern-exec-no-name")
+        withEnviron({ listOf(it.first()) + odd.map(String::encodeToByteArray) + it.drop(1) }) {
+            for (environment in inheritingEnvironments) {
+                val seen = Command(listOf("cat", "/proc/self/environ"), environment)
+                    .events()
+                    .text(ChildStream.Stdout)
+                    .split('\u0000')
+                assertEquals(odd, seen.subList(1, 3), "$environment: $seen")
+            }
+        }
+    }
+
+    @Test
+    fun `an entry with no equals sign is not changed by a name InheritWith sets or unsets`() {
+        withEnviron({ it + "KERN_EXEC_BARE".encodeToByteArray() }) {
+            val changes = listOf(
+                Environment.InheritWith(set = mapOf("KERN_EXEC_BARE" to "1")),
+                Environment.InheritWith(set = emptyMap(), unset = setOf("KERN_EXEC_BARE")),
+            )
+            for (environment in changes) {
+                val seen = Command(listOf("cat", "/proc/self/environ"), environment)
+                    .events()
+                    .text(ChildStream.Stdout)
+                    .split('\u0000')
+                assertTrue("KERN_EXEC_BARE" in seen, "$environment: $seen")
+            }
+        }
     }
 
     @Test

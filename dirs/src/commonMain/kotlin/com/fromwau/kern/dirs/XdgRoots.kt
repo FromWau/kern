@@ -17,7 +17,7 @@ internal class CheckedVariables(private val env: (String) -> String?) : (String)
 
     override fun invoke(name: String): String? {
         val value = valueOf(name) ?: return null
-        return value.asRoot() ?: ignore(name, value, IgnoredBecause.NotAbsolute)
+        return rootOrIgnored(name, value)
     }
 
     /**
@@ -29,7 +29,7 @@ internal class CheckedVariables(private val env: (String) -> String?) : (String)
         isPrivate: (Path) -> Boolean,
     ): String? {
         val value = valueOf(name) ?: return null
-        val root = value.asRoot() ?: return ignore(name, value, IgnoredBecause.NotAbsolute)
+        val root = rootOrIgnored(name, value) ?: return null
         return if (isPrivate(Path(root))) root else ignore(name, value, IgnoredBecause.NotPrivateFolder)
     }
 
@@ -42,9 +42,18 @@ internal class CheckedVariables(private val env: (String) -> String?) : (String)
         val roots = value
             .split(':')
             .filter { it.isNotBlank() }
-            .mapNotNull { entry -> entry.asRoot()?.let(::Path) ?: ignore(name, entry, IgnoredBecause.NotAbsolute) }
+            .mapNotNull { entry -> rootOrIgnored(name, entry)?.let(::Path) }
             .distinct()
         return roots.ifEmpty { null }
+    }
+
+    /** [value] [asRoot], or null with the reason it is none kept in [ignored]. */
+    private fun rootOrIgnored(
+        name: String,
+        value: String,
+    ): String? = when {
+        NUL in value -> ignore(name, value, IgnoredBecause.HoldsNul)
+        else -> value.asRoot() ?: ignore(name, value, IgnoredBecause.NotAbsolute)
     }
 
     /** The variable [name] as set, a blank one read as unset. */
@@ -82,11 +91,13 @@ internal fun Result<BaseDirs, DirsError>.withIgnored(
 }
 
 /**
- * This value as a root, or null when it is not an absolute path, since a relative one would move with the working
- * directory. Trailing separators are dropped, so a root built under it never holds `//`, while `/` or `C:\` keeps its
- * own, the way kotlinx-io spells a [Path].
+ * This value as a root, or null when it holds a NUL, which no path can, or is not an absolute path, since a relative
+ * one would move with the working directory. Trailing separators are dropped, so a root built under it never holds
+ * `//`, while `/` or `C:\` keeps its own, the way kotlinx-io spells a [Path].
  */
-internal fun String.asRoot(): String? = Path(this).takeIf { it.isAbsolute }?.toString()
+internal fun String.asRoot(): String? = takeIf { NUL !in it }?.let(::Path)?.takeIf { it.isAbsolute }?.toString()
+
+private const val NUL = '\u0000'
 
 /**
  * The XDG roots, the one rule every XDG layout resolves by: home from `$HOME`, else [accountHome], the account's own
@@ -133,10 +144,13 @@ internal fun resolveXdg(
 }
 
 /**
- * Whether [path] is a folder this user owns that its group and others may not enter, read through any link, as the
- * XDG Base Directory spec requires of `$XDG_RUNTIME_DIR`. False where the platform cannot tell.
+ * Whether [path] is a folder this user owns with access mode 0700, read through any link, as the XDG Base Directory
+ * spec requires of `$XDG_RUNTIME_DIR`. False where the platform cannot tell.
  */
 internal expect fun isPrivateFolder(path: Path): Boolean
 
-/** The group's and everyone else's permission bits, none of which a private folder may have. */
-internal const val GROUP_AND_OTHER_BITS = 0b000_111_111
+/** The owner's, the group's and everyone else's permission bits. */
+internal const val PERMISSION_BITS = 0b111_111_111
+
+/** The access mode a private folder has: 0700, everything for the owner and nothing for anyone else. */
+internal const val PRIVATE_MODE = 0b111_000_000

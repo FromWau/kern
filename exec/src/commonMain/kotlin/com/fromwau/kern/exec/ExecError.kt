@@ -33,7 +33,8 @@ public sealed interface ExecError : ResultError {
     public data class ProgramNotFound(val program: String) : StartError
 
     /**
-     * The program exists but may not be run.
+     * The program exists but may not be run. For a bare name, nothing in `PATH` could be run, and a folder there could
+     * not be searched or held something of that name this user may not run.
      *
      * @property program the name, as given in argv.
      */
@@ -114,8 +115,9 @@ public sealed interface ExecError : ResultError {
      * memory, [SystemCause.TooManyOpenFiles], [SystemCause.Denied] for a working
      * folder this user may not enter, [SystemCause.ArgumentListTooLong], [SystemCause.ExecutableFileBusy],
      * [SystemCause.NotExecutable] for a file the system cannot run, such as a script with no `#!` line, which no shell
-     * is asked to run instead, [SystemCause.Loop], [SystemCause.InputOutput], [SystemCause.Interrupted] when a signal
-     * ended the start before the program ran, or [SystemCause.Other].
+     * is asked to run instead, [SystemCause.Loop], also for a link loop in a folder of `PATH`,
+     * [SystemCause.NameTooLong] for a bare program name longer than 255 bytes, [SystemCause.InputOutput],
+     * [SystemCause.Interrupted] when a signal ended the start before the program ran, or [SystemCause.Other].
      * @property errno the system's error number behind [cause], or null where it gave none: for a thread the JVM
      * could not start, which is [SystemCause.NoResources], and for a start ended by a signal.
      */

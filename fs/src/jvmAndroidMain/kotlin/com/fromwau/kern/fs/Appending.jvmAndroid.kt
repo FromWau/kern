@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -8,6 +9,7 @@ import kotlinx.io.files.Path
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Paths
@@ -47,8 +49,8 @@ private fun openStream(
     Files.newByteChannel(Paths.get(path.toString()), options, *creationAttributes(permissions ?: newMode)).close()
     repeat(OPEN_ATTEMPTS) {
         val before = keyAt(path)
-        // FileOutputStream.write(ByteArray) hands the whole array to one system write, opened with O_APPEND, and on
-        // Windows it opens without FILE_SHARE_DELETE, so the file cannot be moved or deleted while it is open.
+        // Opened with O_APPEND, and on Windows without FILE_SHARE_DELETE, so the file cannot be moved or deleted while
+        // it is open.
         val out = FileOutputStream(path.toString(), true)
         val after = try {
             onOpened()
@@ -84,14 +86,47 @@ private class StreamAppendFile(
     @Volatile
     private var closed = false
 
+    // A write from a direct buffer is one system write; one from a heap array may be copied out in pieces.
+    private var direct: ByteBuffer = ByteBuffer.allocateDirect(0)
+
+    // The channel counts what each system write took, where the stream's own write loses the count of a failed one.
     override fun append(bytes: ByteArray): EmptyResult<FileError> {
         if (closed) return Err(FileError.Closed(path))
+        if (direct.capacity() < bytes.size) direct = ByteBuffer.allocateDirect(bytes.size)
+        val buffer = direct.clear().put(bytes).flip()
         return try {
-            out.write(bytes)
+            uninterrupted {
+                while (buffer.hasRemaining()) {
+                    if (out.channel.write(buffer) == 0) {
+                        val left = buffer.remaining()
+                        throw OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
+                    }
+                }
+            }
             Ok(Unit)
         } catch (e: Exception) {
-            Err(writeFailed(path, e))
+            Err(appendFailed(path, e, buffer.position().toLong()))
         }
+    }
+
+    override fun finish(): EmptyResult<FileError> {
+        if (closed) return Err(FileError.Closed(path))
+        closed = true
+        // FileDescriptor.sync, unlike the channel's force, does not close the file on an interrupt.
+        val syncFailure = try {
+            out.fd.sync()
+            null
+        } catch (e: Exception) {
+            e
+        }
+        val closeFailure = try {
+            out.close()
+            null
+        } catch (e: Exception) {
+            e
+        }
+        val failure = syncFailure ?: closeFailure ?: return Ok(Unit)
+        return Err(writeFailed(path, failure))
     }
 
     // The descriptor's link under /proc/self/fd, found once, since the number stays this stream's until it closes.
@@ -166,6 +201,19 @@ private class StreamAppendFile(
         } catch (_: Exception) {
             // Nothing is left to do with a stream that will not close.
         }
+    }
+}
+
+/**
+ * Runs [block] with this thread's interrupt put aside and set again after: a channel closes itself on an interrupt, and
+ * an append file closed that way would refuse every later append.
+ */
+private inline fun <T> uninterrupted(block: () -> T): T {
+    val interrupted = Thread.interrupted()
+    try {
+        return block()
+    } finally {
+        if (interrupted) Thread.currentThread().interrupt()
     }
 }
 

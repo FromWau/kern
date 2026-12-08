@@ -41,6 +41,10 @@ object FileLocks {
   locks on it.
 - The lock file and its missing folders are created and stay. Deleting one lets a new holder in beside the one still
   holding it.
+- A lock taken on a file that is no longer at the path, deleted between the open and the lock, is let go and taken
+  again on the file there now. So a holder that deletes its lock file as it lets go, as run temps do, never shares
+  the lock with one that opened the file just before.
+- A signal that interrupts a wait does not shorten it: each pause sleeps out the rest of its time.
 - A new lock file is `644` outside Windows. The umask may narrow that but never widen it, so the group and everyone
   else never get to write it.
 - A [private writer](writer.md#keep-a-secret)'s new lock files are `600`.
@@ -180,14 +184,14 @@ You do not need this part on a first read. Come back when a lock waits, fails or
 - It follows a link at the path, as taking the lock does.
 - A lookup that fails for another reason is that error, such as `Inaccessible`.
 - Once the lock is closed, it answers `Ok`.
-- The JVM on Windows has no file keys, so there it answers `Ok`.
 - It looks only when you call it, so a holder with no other events to check on, such as a server waiting for
   requests, checks on a timer.
 
 **Who holds it:**
 
 - `LockBusy.holderPid` is this process's own pid for a holder in this process.
-- Another process is named on native Linux. It is null on the JVM and Android, except from `singleInstance`.
+- Another process is named on native Linux and Apple, where the system says who holds it. It is null on the JVM,
+  Android and Windows, except from `singleInstance`.
 - To name a holder there yourself, write your pid to a sibling file once you hold the lock, and read it on
   `LockBusy`. Never write it into the lock file.
 - That pid can be stale: a killed holder leaves its pid behind.

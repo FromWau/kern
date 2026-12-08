@@ -21,10 +21,9 @@ import kotlinx.io.files.Path
  * Windows, native or JVM; and `tmp` in the app's cache directory on Android.
  *
  * [runtimeHome] is `$XDG_RUNTIME_DIR` on Linux, a folder only this user may enter that is emptied at logout,
- * for sockets and other per-session files. It is taken only when it names an existing folder this user owns with no
- * group or other permission bits, as the XDG Base Directory spec requires of it. Otherwise, or when unset, or off
- * Linux, it is null; a value that was refused is listed in [ignored]. No other platform has a folder with those
- * guarantees.
+ * for sockets and other per-session files. It is taken only when it names an existing folder this user owns with
+ * access mode 0700, as the XDG Base Directory spec requires of it. Otherwise, or when unset, or off Linux, it is null;
+ * a value that was refused is listed in [ignored]. No other platform has a folder with those guarantees.
  *
  * [dataDirs] and [configDirs] are the system-wide folders to search after [dataHome] and [configHome], most important
  * first, for files installed for every user. On Linux and macOS under [DirLayout.Xdg] they are `$XDG_DATA_DIRS` and
@@ -60,9 +59,9 @@ public data class BaseDirs(
      * the cache and state roots are one folder, as on Windows, cache is a `cache` folder inside the app's state
      * folder. Call this once per run and pass the result around, since every call draws a new [runId] by default.
      *
-     * @param name the app's folder name under each root, which has to be one folder name: a blank name, `.`,
-     *   `..`, a name holding `/`, `\`, a NUL or half of a surrogate pair, or one longer than 255 bytes in UTF-8 is
-     *   [DirsError.InvalidAppName].
+     * @param name the app's folder name under each root, which has to be one folder name: an empty name, `.`,
+     *   `..`, a name holding `/` (or `\` on Windows), a NUL or half of a surrogate pair, or one longer than 255 bytes
+     *   in UTF-8 is [DirsError.InvalidAppName].
      * @param runId the last segment of [AppDirs.temp], so every run gets a scratch folder of its own. Pass a fixed
      *   id to reuse one.
      * @return the app's directories. They are only computed: nothing is created.
@@ -170,9 +169,9 @@ public data class BaseDirs(
          * @param accountHome the account's own home, which the factory reads from the account database on native Linux
          *   and from `user.home` on the JVM, taken when `HOME` is unset, blank or relative. One that is not absolute
          *   counts as missing.
-         * @param strict whether a blank variable is [DirsError.Blank], one set to something other than an absolute
-         *   path [DirsError.NotAbsolute], and an `XDG_RUNTIME_DIR` that names no private folder [DirsError.NotPrivate],
-         *   rather than listed in [BaseDirs.ignored].
+         * @param strict whether a blank variable is [DirsError.Blank], one holding a NUL [DirsError.HoldsNul], one set
+         *   to something other than an absolute path [DirsError.NotAbsolute], and an `XDG_RUNTIME_DIR` that names no
+         *   private folder [DirsError.NotPrivate], rather than listed in [BaseDirs.ignored].
          * @return the roots; [DirsError.UnableToResolve] with [DirKind.Home] when neither `HOME` nor [accountHome]
          *   gives a home; or, when [strict], the error for the first variable it would list in [BaseDirs.ignored].
          */
@@ -197,20 +196,23 @@ public enum class IgnoredBecause {
     NotAbsolute,
 
     /**
-     * `XDG_RUNTIME_DIR` names no folder that this user owns and that its group and others may not enter: it is
-     * missing, not a folder, another user's, or has group or other permission bits.
+     * `XDG_RUNTIME_DIR` names no folder that this user owns with access mode 0700: it is missing, not a folder,
+     * another user's, or has another mode.
      */
     NotPrivateFolder,
 
     /** The variable is set, but empty or only whitespace. */
     Blank,
+
+    /** The value holds a NUL character, which no path can hold. */
+    HoldsNul,
 }
 
 /**
  * The error a factory made with `strict = true` answers for this variable instead of listing it in [BaseDirs.ignored]:
  * [DirsError.NotAbsolute] for [IgnoredBecause.NotAbsolute], [DirsError.NotPrivate] for
- * [IgnoredBecause.NotPrivateFolder], and [DirsError.Blank] for [IgnoredBecause.Blank], each naming the variable and
- * its value.
+ * [IgnoredBecause.NotPrivateFolder], [DirsError.Blank] for [IgnoredBecause.Blank], and [DirsError.HoldsNul] for
+ * [IgnoredBecause.HoldsNul], each naming the variable and its value.
  *
  * ```kotlin
  * val refused = base.ignored.firstOrNull { it.reason != IgnoredBecause.NotPrivateFolder }?.toError()
@@ -220,6 +222,7 @@ public fun IgnoredVariable.toError(): DirsError = when (reason) {
     IgnoredBecause.NotAbsolute -> DirsError.NotAbsolute(name, value)
     IgnoredBecause.NotPrivateFolder -> DirsError.NotPrivate(name, value)
     IgnoredBecause.Blank -> DirsError.Blank(name, value)
+    IgnoredBecause.HoldsNul -> DirsError.HoldsNul(name, value)
 }
 
 /** Whether this names exactly one folder below a root, rather than none, the root's parent or several. */
@@ -279,8 +282,9 @@ public sealed interface DirsError : ResultError {
     ) : DirsError
 
     /**
-     * The name given to [BaseDirs.forApp], or a folder an [AppId] makes, is not one folder name: it is blank, `.`,
-     * `..`, holds a separator, a NUL or half of a surrogate pair standing alone, or is longer than 255 bytes in UTF-8.
+     * The name given to [BaseDirs.forApp], or a folder an [AppId] makes, is not one folder name: it is empty, `.`,
+     * `..`, holds a `/` (or a `\` on Windows), a NUL or half of a surrogate pair standing alone, or is longer than 255
+     * bytes in UTF-8.
      */
     public data class InvalidAppName(val name: String) : DirsError
 
@@ -295,8 +299,8 @@ public sealed interface DirsError : ResultError {
 
     /**
      * A factory made with `strict = true` read `XDG_RUNTIME_DIR`, as [name], as [value], which names no folder this
-     * user owns and its group and others may not enter. A factory that is not strict lists it in [BaseDirs.ignored]
-     * as [IgnoredBecause.NotPrivateFolder] instead and leaves [BaseDirs.runtimeHome] null.
+     * user owns with access mode 0700. A factory that is not strict lists it in [BaseDirs.ignored] as
+     * [IgnoredBecause.NotPrivateFolder] instead and leaves [BaseDirs.runtimeHome] null.
      */
     public data class NotPrivate(
         val name: String,
@@ -309,6 +313,16 @@ public sealed interface DirsError : ResultError {
      * it as unset.
      */
     public data class Blank(
+        val name: String,
+        val value: String,
+    ) : DirsError
+
+    /**
+     * A factory made with `strict = true` read the environment variable [name] as [value], which holds a NUL
+     * character, where one that is not strict would list it in [BaseDirs.ignored] as [IgnoredBecause.HoldsNul] and
+     * count it as unset.
+     */
+    public data class HoldsNul(
         val name: String,
         val value: String,
     ) : DirsError

@@ -579,19 +579,6 @@ class FileWritesTest {
     }
 
     @Test
-    fun `a path ending in a dot names its folder for delete and deleteRecursively`() {
-        val empty = dir / "empty"
-        createDirectoriesRaw(empty)
-        val tree = dir / "tree"
-        createDirectoriesRaw(tree / "inner")
-        (tree / "inner" / "a.txt").writeRaw("a")
-
-        assertEquals(Ok(Unit), (empty / ".").delete())
-        assertEquals(Ok(Unit), (tree / "." / ".").deleteRecursively())
-        assertEquals(emptyList(), SystemFileSystem.list(dir))
-    }
-
-    @Test
     fun `a Replace write creates a new file and leaves nothing beside it`() {
         val file = dir / "a.toml"
 

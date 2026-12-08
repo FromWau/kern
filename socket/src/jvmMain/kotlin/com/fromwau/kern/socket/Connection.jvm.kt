@@ -106,7 +106,7 @@ private class FfmConnection(
         return when {
             count > 0 -> {
                 MemorySegment.copy(inbox, JAVA_BYTE, 0, into, 0, count.toInt())
-                Received.Bytes(count.toInt())
+                Received.Bytes(count.toInt(), descriptorsDropped = incoming.controlCut())
             }
 
             count == 0L -> Received.HungUp
@@ -180,6 +180,9 @@ private class FfmConnection(
             if (length == 0) return emptyList()
             return Rights.decode(control.asSlice(0, length.toLong()).toArray(JAVA_BYTE), length)
         }
+
+        /** Whether the last `recvmsg` discarded control data, as when the system closed descriptors sent. */
+        fun controlCut(): Boolean = message.get(JAVA_INT, LibC.Layout.MSG_FLAGS) and MessageFlag.CTRUNC.bit != 0
 
         /** What [attempt] answered, made again for as long as a signal interrupted it. */
         inline fun uninterrupted(attempt: Side.() -> Long): Long {

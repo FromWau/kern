@@ -10,13 +10,11 @@ import com.fromwau.kern.result.getOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 class FakeShutdownSourceTest {
     @Test
@@ -118,14 +116,13 @@ class FakeShutdownSourceTest {
     }
 
     @Test
-    fun anExitCodeOutside0To255IsRejectedAndInstallsNothing() {
+    fun anExitCodeOutside0To255IsAnsweredExitCodeOutOfRangeAndInstallsNothing() {
         val source = FakeShutdownSource()
 
-        val error = assertFailsWith<IllegalArgumentException> {
-            fail("installed: ${source.onShutdownRequest(exitCode = 256) {}}")
-        }
-
-        assertEquals("exitCode must be in 0..255, was 256", error.message)
+        assertEquals<EmptyResult<ShutdownError>>(
+            Err(ShutdownError.ExitCodeOutOfRange(256)),
+            source.onShutdownRequest(exitCode = 256) {},
+        )
         assertFalse(source.installed)
     }
 
@@ -184,14 +181,10 @@ class FakeShutdownSourceTest {
     }
 
     @Test
-    fun aStopWithAnExitCodeOutside0To255IsRejected() {
+    fun aStopWithAnExitCodeOutside0To255IsAnsweredExitCodeOutOfRange() {
         val source = FakeShutdownSource()
 
-        val error = assertFailsWith<IllegalArgumentException> {
-            fail("installed: ${source.stopOnShutdownRequest(exitCode = 256)}")
-        }
-
-        assertEquals("exitCode must be in 0..255, was 256", error.message)
+        assertEquals(Err(ShutdownError.ExitCodeOutOfRange(-1)), source.stopOnShutdownRequest(exitCode = -1))
         assertFalse(source.installed)
     }
 

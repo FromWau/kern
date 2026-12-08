@@ -11,9 +11,11 @@ import kotlinx.io.files.Path
 class CanonicalPathTest {
     private val dir = newTempDir()
     private val real = dir.realPath().assertSuccess()
+    private val links = TestLinks()
 
     @AfterTest
     fun cleanUp() {
+        links.removeAll()
         dir.deleteTree()
     }
 
@@ -64,5 +66,47 @@ class CanonicalPathTest {
         createDirectoriesRaw(dir / "later")
 
         assertEquals(before, path.canonicalPath())
+    }
+
+    @Test
+    fun `a dangling link is followed to where its target will be`() {
+        links.make(dir / "current", Path("release"))
+
+        assertEquals(Ok(real / "release" / "a.txt"), (dir / "current" / "a.txt").canonicalPath())
+        assertEquals(Ok(real / "release"), (dir / "current").canonicalPath())
+    }
+
+    @Test
+    fun `the answer through a dangling link is the one it gets once the target exists`() {
+        links.make(dir / "current", Path("release"))
+        val path = dir / "current" / "cfg" / "app.toml"
+        val before = path.canonicalPath()
+        createDirectoriesRaw(dir / "release" / "cfg")
+
+        assertEquals(Ok(real / "release" / "cfg" / "app.toml"), before)
+        assertEquals(before, path.canonicalPath())
+    }
+
+    @Test
+    fun `a dangling link to an absolute target is followed there`() {
+        links.make(dir / "abs", real / "elsewhere" / "deep")
+
+        assertEquals(Ok(real / "elsewhere" / "deep" / "x"), (dir / "abs" / "x").canonicalPath())
+    }
+
+    @Test
+    fun `a dot dot after a dangling link is taken from its target`() {
+        createDirectoriesRaw(dir / "sub")
+        links.make(dir / "sub" / "dl", Path("../gone/inner"))
+
+        assertEquals(Ok(real / "gone" / "x"), (dir / "sub" / "dl" / ".." / "x").canonicalPath())
+    }
+
+    @Test
+    fun `a chain of dangling links is followed to its end`() {
+        links.make(dir / "first", Path("second"))
+        links.make(dir / "second", Path("third"))
+
+        assertEquals(Ok(real / "third" / "a.txt"), (dir / "first" / "a.txt").canonicalPath())
     }
 }

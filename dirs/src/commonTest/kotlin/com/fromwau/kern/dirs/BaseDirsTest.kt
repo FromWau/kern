@@ -123,7 +123,6 @@ class BaseDirsTest {
 
     @Test
     fun `an app id that does not make one folder name per level is InvalidAppName`() {
-        assertEquals(Err(DirsError.InvalidAppName(" ")), base.forApp(barApp.copy(application = " ")))
         assertEquals(
             Err(DirsError.InvalidAppName("Foo/Corp")),
             base.copy(naming = AppNaming.Windows).forApp(barApp.copy(organization = "Foo/Corp")),
@@ -137,7 +136,7 @@ class BaseDirsTest {
 
     @Test
     fun `a name that is not one folder name is InvalidAppName`() {
-        for (name in listOf(".", "..", "my/app", "my\\app", "/abs", "my${Char(0xD800)}app")) {
+        for (name in listOf(".", "..", "my/app", "/abs", "my${Char(0xD800)}app")) {
             assertEquals(Err(DirsError.InvalidAppName(name)), base.forApp(name))
         }
         assertEquals(Path(base.configHome, ".myapp"), base.forApp(".myapp").assertSuccess().config)
@@ -161,9 +160,13 @@ class BaseDirsTest {
     }
 
     @Test
-    fun `a blank name is InvalidAppName`() {
+    fun `an empty name is InvalidAppName`() {
         assertEquals(Err(DirsError.InvalidAppName("")), base.forApp(""))
-        assertEquals(Err(DirsError.InvalidAppName("  ")), base.forApp("  "))
+    }
+
+    @Test
+    fun `a name of only spaces is one folder name`() {
+        assertEquals(Path(base.configHome, "  "), base.forApp("  ").assertSuccess().config)
     }
 
     @Test

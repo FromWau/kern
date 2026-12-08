@@ -41,6 +41,8 @@ private fun handlingEveryError(server: Server) {
         is Result.Success -> Unit
         is Result.Error -> when (val error = installed.error) {
             ShutdownError.AlreadyInstalled -> println("another part of the program already handles shutdown requests")
+            is ShutdownError.ExitCodeOutOfRange -> println("exit code ${error.exitCode} is outside 0..255")
+            ShutdownError.AlreadyShuttingDown -> println("the JVM is already shutting down")
             ShutdownError.Unsupported -> println("this platform sends no shutdown requests")
             is ShutdownError.MissingModule -> println("add ${error.module} to the JVM image")
             is ShutdownError.Reserved -> println("the JVM keeps ${error.requests} for itself")

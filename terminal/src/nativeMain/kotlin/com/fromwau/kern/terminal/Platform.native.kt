@@ -16,6 +16,7 @@ import platform.posix.EBADF
 import platform.posix.EINTR
 import platform.posix.EISDIR
 import platform.posix.FILE
+import platform.posix.clearerr
 import platform.posix.fflush
 import platform.posix.fileno
 import platform.posix.fwrite
@@ -89,17 +90,32 @@ internal class StdioSink(
     fun write(text: String) {
         if (failure != null) return
         val bytes = text.encodeUtf8()
-        // Written by length rather than as a C string, which would end the text at its first NUL.
-        val written = if (bytes.isEmpty()) {
-            0
-        } else {
-            // size_t is 32 bits wide on the 32-bit Android targets and 64 on the rest; convert() bridges both.
-            bytes.usePinned { pinned ->
-                fwrite(pinned.addressOf(0), 1.convert(), bytes.size.convert(), file).convert<Int>()
+        var written = 0
+        while (written < bytes.size) {
+            // Written by length rather than as a C string, which would end the text at its first NUL. size_t is 32
+            // bits wide on the 32-bit Android targets and 64 on the rest; convert() bridges both.
+            written += bytes.usePinned { pinned ->
+                fwrite(pinned.addressOf(written), 1.convert(), (bytes.size - written).convert(), file).convert<Int>()
             }
+            if (written < bytes.size && !retriesAfter(posix_errno())) return
         }
         // Flushed per write: text left in the buffer would fail only at exit, after the exit code was chosen.
-        if (written != bytes.size || fflush(file) != 0) failure = errorOf(posix_errno())
+        while (fflush(file) != 0) {
+            if (!retriesAfter(posix_errno())) return
+        }
+    }
+
+    /**
+     * Whether the call that just failed with [errno] is worth repeating: a signal interrupted it before any byte went
+     * out, and the stream's error flag is cleared for the next call. Otherwise records the failure.
+     */
+    private fun retriesAfter(errno: Int): Boolean {
+        if (errno == EINTR) {
+            clearerr(file)
+            return true
+        }
+        failure = errorOf(errno)
+        return false
     }
 
     private fun errorOf(errno: Int): WriteError = if (isClosedPipe(errno)) {

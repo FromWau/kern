@@ -2,6 +2,7 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.WriteMode
 import com.fromwau.kern.fs.createDirectories
+import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.test.chmod
@@ -19,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,6 +48,18 @@ class FolderWakerLinuxTest {
             assertEquals(FolderWatch.Missing, openFolderWaker(mapOf(dir / "missing" to setOf("app.toml"))))
         } finally {
             SystemFileSystem.delete(dir)
+        }
+    }
+
+    @Test
+    fun `a folder behind links that go round is Missing`() {
+        val dir = scratchDir()
+        try {
+            (dir / "loop").createSymlink(Path("loop")).assertSuccess()
+
+            assertEquals(FolderWatch.Missing, openFolderWaker(mapOf(dir / "loop" to setOf("app.toml"))))
+        } finally {
+            dir.deleteRecursively().assertSuccess()
         }
     }
 

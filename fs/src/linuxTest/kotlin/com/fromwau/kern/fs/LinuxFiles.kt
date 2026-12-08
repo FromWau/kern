@@ -136,6 +136,9 @@ internal fun Path.setMode(mode: Int) {
 /** The permission bits alone, such as `S_IRUSR or S_IWUSR` for a `0600` file. */
 internal fun Path.mode(): Int = checkNotNull(status { it.st_mode.toInt() and (S_IRWXU or S_IRWXG or S_IRWXO) })
 
+/** The permission bits with the setuid, setgid and sticky bits above them. */
+internal fun Path.fullMode(): Int = checkNotNull(status { it.st_mode.toInt() and PERMISSION_BITS })
+
 internal fun Path.inode(): ULong = checkNotNull(status { it.st_ino })
 
 /** The group that owns this file. */

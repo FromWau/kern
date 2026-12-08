@@ -21,9 +21,9 @@ import platform.posix.passwd
 import platform.posix.sysconf
 
 /**
- * @param strict whether a blank variable is [DirsError.Blank], one set to something other than an absolute path
- *   [DirsError.NotAbsolute], and an `XDG_RUNTIME_DIR` that names no private folder [DirsError.NotPrivate], rather than
- *   listed in [BaseDirs.ignored].
+ * @param strict whether a blank variable is [DirsError.Blank], one holding a NUL [DirsError.HoldsNul], one set to
+ *   something other than an absolute path [DirsError.NotAbsolute], and an `XDG_RUNTIME_DIR` that names no private
+ *   folder [DirsError.NotPrivate], rather than listed in [BaseDirs.ignored].
  */
 public actual class BaseDirsFactory(private val strict: Boolean = false) {
     public actual fun create(): Result<BaseDirs, DirsError> = linuxBaseDir(SystemVariables::get, ::platformAccountHome, strict)

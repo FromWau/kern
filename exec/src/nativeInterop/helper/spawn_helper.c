@@ -120,7 +120,12 @@ int main(int argc, char **argv) {
     char **environment = read_fields(&reading);
     // Kept open until the program runs, for the pidfd and a failure; closed by the exec itself.
     fcntl(request_socket, F_SETFD, FD_CLOEXEC);
+    // The mask of the JVM thread that started this helper, but for SIGQUIT, which HotSpot blocks in every Java thread
+    // for its own thread dumps: no caller chose that block.
+    sigset_t mask;
+    sigprocmask(SIG_SETMASK, 0, &mask);
+    sigdelset(&mask, SIGQUIT);
     kern_exec_child(program, arguments, environment, directory, 0, 1, 2, request_socket, request_socket,
-                    kern_exec_fd_limit(), flags & KERN_EXEC_NEW_SESSION ? 1 : 0);
+                    kern_exec_fd_limit(), flags & KERN_EXEC_NEW_SESSION ? 1 : 0, &mask);
     return 127;
 }

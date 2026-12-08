@@ -40,8 +40,15 @@ class StreamPlanTest {
     fun `an inherited output copies the same-named stream of this process`() {
         val command = Command(argv, stdout = Output.Inherit, stderr = Output.Inherit)
 
-        assertEquals(StreamPlan.Dup(1), command.stdoutPlan())
-        assertEquals(StreamPlan.Dup(2), command.stderrPlan(childStdout = 7))
+        assertEquals(StreamPlan.Inherited(1), command.stdoutPlan())
+        assertEquals(StreamPlan.Inherited(2), command.stderrPlan(childStdout = 7))
+    }
+
+    @Test
+    fun `an inherited output this process has closed is dev null and no other failure is replaced`() {
+        assertEquals(StreamPlan.DevNull(write = true), StreamPlan.Inherited(1).instead(Errno.EBADF.linux))
+        assertEquals(null, StreamPlan.Inherited(1).instead(Errno.EMFILE.linux))
+        assertEquals(null, StreamPlan.Dup(7).instead(Errno.EBADF.linux))
     }
 
     @Test

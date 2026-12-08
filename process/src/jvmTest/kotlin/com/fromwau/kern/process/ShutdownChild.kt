@@ -212,8 +212,7 @@ object ShutdownChild {
             "install during exit" -> {
                 Runtime.getRuntime().addShutdownHook(
                     Thread {
-                        val failure = runCatching { onShutdownRequest {} }.exceptionOrNull()
-                        println(failure?.javaClass?.simpleName)
+                        println(onShutdownRequest {}.errorOrNull())
                         // Swapping the handler out shows which one is installed: the JVM's, or one of kern's lambdas.
                         val installed = Signal.handle(Signal("TERM"), SignalHandler.SIG_DFL).javaClass.name
                         println(if (installed.startsWith("com.fromwau.kern.")) "TERM replaced" else "TERM untouched")

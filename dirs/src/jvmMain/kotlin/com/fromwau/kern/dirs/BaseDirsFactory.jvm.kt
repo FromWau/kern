@@ -16,9 +16,9 @@ import kotlinx.io.files.Path
 
 /**
  * @param layout which convention macOS uses; Linux and Windows have one each and ignore it.
- * @param strict whether a blank variable is [DirsError.Blank], one set to something other than an absolute path
- *   [DirsError.NotAbsolute], and an `XDG_RUNTIME_DIR` that names no private folder [DirsError.NotPrivate], rather than
- *   listed in [BaseDirs.ignored].
+ * @param strict whether a blank variable is [DirsError.Blank], one holding a NUL [DirsError.HoldsNul], one set to
+ *   something other than an absolute path [DirsError.NotAbsolute], and an `XDG_RUNTIME_DIR` that names no private
+ *   folder [DirsError.NotPrivate], rather than listed in [BaseDirs.ignored].
  */
 public actual class BaseDirsFactory(
     private val layout: DirLayout = DirLayout.Native,
@@ -88,7 +88,7 @@ internal fun appleBaseDir(
 private val SYSTEM_SUPPORT = Path("/Library/Application Support")
 
 /**
- * Whether [path] is a folder this process's user owns that its group and others may not enter, read through any link.
+ * Whether [path] is a folder this process's user owns with access mode 0700, read through any link.
  * The owner's user id is compared with this process's effective one. A folder that cannot be read, a path the JDK
  * refuses, and a system without the unix attribute view or an effective user id to compare with count as not private.
  */
@@ -97,7 +97,7 @@ internal actual fun isPrivateFolder(path: Path): Boolean = try {
     val attributes = Files.readAttributes(folder, PosixFileAttributes::class.java)
     attributes.isDirectory &&
         effectiveUserId?.let { Files.getAttribute(folder, "unix:uid") == it } == true &&
-        attributes.permissions().all { it in OWNER_PERMISSIONS }
+        attributes.permissions() == OWNER_PERMISSIONS
 } catch (_: IOException) {
     false
 } catch (_: UnsupportedOperationException) {
@@ -108,6 +108,7 @@ internal actual fun isPrivateFolder(path: Path): Boolean = try {
     false
 }
 
+/** Mode 0700: everything for the owner and nothing for anyone else. */
 private val OWNER_PERMISSIONS = setOf(
     PosixFilePermission.OWNER_READ,
     PosixFilePermission.OWNER_WRITE,

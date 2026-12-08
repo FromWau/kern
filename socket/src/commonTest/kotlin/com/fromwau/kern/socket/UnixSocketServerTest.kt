@@ -9,6 +9,8 @@ import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.fs.test.scratchDir
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -60,10 +62,40 @@ class UnixSocketServerTest {
     }
 
     @Test
-    fun `a socket path with half a surrogate pair names the file fs spells for it`() = runBlocking<Unit> {
-        UnixSocketServer.listen(Path(scratch, "a\uD800").toString()).assertSuccess().also(opened::add)
+    fun `a socket path with half a surrogate pair is refused on listen and connect and makes no file`() =
+        runBlocking<Unit> {
+            val half = Path(scratch, "a\uD800").toString()
 
-        assertEquals(listOf("a\uFFFD"), SystemFileSystem.list(scratch).map { it.name })
+            assertEquals(Err(ListenError.InvalidPath(half, PathProblem.Unpaired)), UnixSocketServer.listen(half))
+            assertEquals(Err(SocketError.InvalidPath(half, PathProblem.Unpaired)), UnixSocket.connect(half))
+            assertEquals(emptyList(), SystemFileSystem.list(scratch).map { it.name })
+        }
+
+    @Test
+    fun `a socket path holding a NUL is refused on listen and connect and makes no file`() = runBlocking<Unit> {
+        val nul = Path(scratch, "a\u0000b").toString()
+
+        assertEquals(Err(ListenError.InvalidPath(nul, PathProblem.Nul)), UnixSocketServer.listen(nul))
+        assertEquals(Err(SocketError.InvalidPath(nul, PathProblem.Nul)), UnixSocket.connect(nul))
+        assertEquals(emptyList(), SystemFileSystem.list(scratch).map { it.name })
+    }
+
+    @Test
+    fun `an empty socket path is refused on listen and connect`() = runBlocking<Unit> {
+        assertEquals(Err(ListenError.InvalidPath("", PathProblem.Empty)), UnixSocketServer.listen(""))
+        assertEquals(Err(SocketError.InvalidPath("", PathProblem.Empty)), UnixSocket.connect(""))
+    }
+
+    @Test
+    fun `a connect through a link loop is Failed Loop as connect answers`() = runBlocking<Unit> {
+        val loop = Path(scratch, "loop")
+        loop.createSymlink(Path("loop")).assertSuccess()
+        val through = Path(loop, "server").toString()
+
+        assertEquals(
+            Err(SocketError.Failed(SocketCall.Connect, SystemCause.Loop, Errno.ELOOP.linux)),
+            UnixSocket.connect(through),
+        )
     }
 
     @Test

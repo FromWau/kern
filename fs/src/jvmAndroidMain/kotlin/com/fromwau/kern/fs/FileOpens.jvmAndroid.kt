@@ -6,7 +6,6 @@ import kotlinx.io.RawSource
 import kotlinx.io.asSink
 import kotlinx.io.asSource
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 import kotlin.time.Instant
 import java.io.Closeable
 import java.io.IOException
@@ -99,7 +98,12 @@ private class PathSink(
     override fun setModifiedTime(time: Instant) = setLastModified(path, time)
 
     // A channel has no call of its own for these, so they go by the path, which this sink still holds.
-    override fun permissionBits(): Int? = permissionBits(path)
+    // The unix view's mode holds the setuid, setgid and sticky bits that the posix view leaves out.
+    override fun permissionBits(): Int? = if (hasUnixView) {
+        Files.getAttribute(Paths.get(path.toString()), "unix:mode") as Int and PERMISSION_BITS
+    } else {
+        permissionBits(path)
+    }
 
     override fun setPermissions(bits: Int) = setFilePermissions(path, bits)
 
@@ -151,7 +155,7 @@ private class ChannelFile(
     private var channel: FileChannel,
 ) : HeldFile {
     override fun moveTo(target: Path) {
-        SystemFileSystem.atomicMove(path, target)
+        renameOver(path, target)
         path = target
     }
 
@@ -228,8 +232,3 @@ private class ChannelFile(
 
     override fun close() = channel.close()
 }
-
-internal actual fun renameOver(
-    from: Path,
-    to: Path,
-) = SystemFileSystem.atomicMove(from, to)

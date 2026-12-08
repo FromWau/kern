@@ -250,8 +250,8 @@ You do not need this part on a first read. Come back when a folder, move or link
   `Symlink` for any symlink.
 - A failure making `target`'s folders is what `createDirectories()` returns.
 - A missing source is `NotFound` before any folder is made.
-- A source or `target` ending in `.` or `..` is the folder it names, as for a removal. No folder that trailing name
-  passes through is made.
+- A source or `target` whose last name is `.` or `..` is `InvalidName` with `DotName`, as POSIX `rename` refuses it.
+  Nothing is moved and no folder is made.
 
 **Removing and listing:**
 
@@ -260,10 +260,16 @@ You do not need this part on a first read. Come back when a folder, move or link
   still `NotFound`.
 - `deleteRecursively()` stops at the first entry it cannot remove and returns that failure. That can leave part of
   the tree behind.
+- On Linux, iOS and the JVM, `deleteRecursively()` holds each folder open and removes its entries by name in it, as
+  `rm -rf` does. A folder swapped for a symlink meanwhile never leads it into the link's target, and a tree deeper than
+  `PATH_MAX` is removed too. On Android, macOS and Windows it reaches each folder by its path, so neither holds there.
 - A folder with entries that it may not list is `Inaccessible`.
-- A path ending in `.` or `..` names a folder by name alone. `dir / "."` and `dir / "sub" / ".."` both name `dir`,
-  whatever `sub` is, so either removes `dir` itself.
+- A path whose last name is `.` or `..`, such as `dir / "sub" / ".."`, is `InvalidName` with `DotName` for both
+  `delete()` and `deleteRecursively()`, as POSIX `rmdir` and `rm` refuse it. Nothing is removed, so a user-typed `..`
+  never removes the folder above.
 - `list()` of anything that is not a folder is `NotADirectory`.
+- `list()` of a folder whose read fails partway is `Inaccessible` with the cause the system gave, never a shorter
+  list. On Windows that holds as `FindNextFileW` reports it.
 
 **Symlinks:**
 

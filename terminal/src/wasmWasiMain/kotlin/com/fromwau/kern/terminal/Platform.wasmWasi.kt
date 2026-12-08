@@ -57,14 +57,21 @@ internal fun readChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> = wit
     }
 }
 
-/** Writes to [fd] at once, keeps the first write the host refused, and writes nothing after it. */
-internal class WasiStream(private val fd: Int, private val stream: Stream) {
+/**
+ * Writes to [fd] at once, keeps the first write the host refused, and writes nothing after it. [fdWriteCall] stands in
+ * for WASI's `fd_write` in tests.
+ */
+internal class WasiStream(
+    private val fd: Int,
+    private val stream: Stream,
+    private val fdWriteCall: FdWrite = { file, iovs, length, written -> fdWrite(file, iovs, length, written) },
+) {
     var failure: WriteError? = null
         private set
 
     fun write(text: String) {
         if (failure != null) return
-        val errno = writeAll(fd, text.encodeUtf8())
+        val errno = writeAll(fd, text.encodeUtf8(), fdWriteCall)
         failure = when (errno) {
             SUCCESS -> null
             ERRNO_PIPE -> WriteError.BrokenPipe(stream)
@@ -75,10 +82,14 @@ internal class WasiStream(private val fd: Int, private val stream: Stream) {
 }
 
 /**
- * Writes every byte of [bytes], however many calls the host takes. Returns the WASI errno, 0 on success, or
- * [WROTE_NONE] when a call took none of them.
+ * Writes every byte of [bytes] with [fdWriteCall], however many calls the host takes, asking again after an
+ * interrupted one. Returns the WASI errno, 0 on success, or [WROTE_NONE] when a call took none of them.
  */
-private fun writeAll(fd: Int, bytes: ByteArray): Int = withScopedMemoryAllocator { allocator ->
+private fun writeAll(
+    fd: Int,
+    bytes: ByteArray,
+    fdWriteCall: FdWrite,
+): Int = withScopedMemoryAllocator { allocator ->
     val buffer = allocator.copyOf(bytes)
     val iovec = allocator.allocate(8)
     val written = allocator.allocate(4)
@@ -86,7 +97,9 @@ private fun writeAll(fd: Int, bytes: ByteArray): Int = withScopedMemoryAllocator
     while (offset < bytes.size) {
         iovec.storeInt((buffer + offset).address.toInt())
         (iovec + 4).storeInt(bytes.size - offset)
-        val errno = fdWrite(fd, iovec.address.toInt(), 1, written.address.toInt())
+        val errno = fdWriteCall(fd, iovec.address.toInt(), 1, written.address.toInt())
+        // Interrupted before it took any byte, so asking again loses nothing.
+        if (errno == ERRNO_INTR) continue
         if (errno != SUCCESS) return@withScopedMemoryAllocator errno
         // Asked again, it would take nothing again, forever.
         if (written.loadInt() == 0) return@withScopedMemoryAllocator WROTE_NONE
@@ -108,6 +121,9 @@ private fun MemoryAllocator.copyOf(bytes: ByteArray): Pointer {
     bytes.forEachIndexed { index, byte -> (pointer + index).storeByte(byte) }
     return pointer
 }
+
+/** WASI's `fd_write`: writes the [iovs] buffers to [fd], stores the byte count at [written], and returns the errno. */
+internal typealias FdWrite = (fd: Int, iovs: Int, iovsLength: Int, written: Int) -> Int
 
 @WasmImport("wasi_snapshot_preview1", "fd_write")
 private external fun fdWrite(fd: Int, iovs: Int, iovsLength: Int, written: Int): Int

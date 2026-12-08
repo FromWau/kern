@@ -75,8 +75,10 @@ class FileOpensLinuxTest {
         }
 
         assertEquals(1, calls)
-        assertEquals(SystemCause.WriteZero, assertNotNull(failure).ioCause())
-        assertEquals("$file: wrote none of the 3 bytes left", failure.message)
+        val unwritten = assertNotNull(failure)
+        assertEquals(0L, unwritten.written)
+        assertEquals(SystemCause.WriteZero, unwritten.failure.ioCause())
+        assertEquals("$file: wrote none of the 3 bytes left", unwritten.failure.message)
     }
 
     @Test

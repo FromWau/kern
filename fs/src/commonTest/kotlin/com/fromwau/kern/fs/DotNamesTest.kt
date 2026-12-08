@@ -5,6 +5,7 @@ import com.fromwau.kern.result.Ok
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
 class DotNamesTest {
@@ -56,11 +57,49 @@ class DotNamesTest {
     }
 
     @Test
-    fun `a delete of a path ending in dot dot removes the folder above`() {
+    fun `a delete of a path ending in a dot name is InvalidName DotName and removes nothing`() {
+        createDirectoriesRaw(dst / "tree" / "inner")
+        val up = dst / "tree" / "inner" / ".."
+        val here = dst / "tree" / "inner" / "."
+
+        assertEquals(Err(FileError.InvalidName(up, NameProblem.DotName)), up.delete())
+        assertEquals(Err(FileError.InvalidName(here, NameProblem.DotName)), here.delete())
+        assertEquals(Err(FileError.InvalidName(Path("."), NameProblem.DotName)), Path(".").delete())
+        assertEquals(listOf(dst / "tree" / "inner"), SystemFileSystem.list(dst / "tree"))
+    }
+
+    @Test
+    fun `a recursive delete of a path ending in a dot name is InvalidName DotName and removes nothing`() {
         createDirectoriesRaw(dst / "tree" / "inner")
         (dst / "tree" / "inner" / "a.txt").writeRaw("a")
+        val up = dst / "tree" / "inner" / "gone" / ".." / ".."
+        val here = dst / "tree" / "."
 
-        assertEquals(Ok(Unit), (dst / "tree" / "inner" / "gone" / ".." / "..").deleteRecursively())
-        assertEquals(emptyList(), SystemFileSystem.list(dst))
+        assertEquals(Err(FileError.InvalidName(up, NameProblem.DotName)), up.deleteRecursively())
+        assertEquals(Err(FileError.InvalidName(here, NameProblem.DotName)), here.deleteRecursively())
+        assertEquals("a", (dst / "tree" / "inner" / "a.txt").readRaw())
+    }
+
+    @Test
+    fun `a move from or to a path ending in a dot name is InvalidName DotName and moves nothing`() {
+        createDirectoriesRaw(dst / "tree" / "inner")
+        val source = (dir / "source.toml").writeRaw("x")
+        val up = dst / "tree" / "inner" / ".."
+        val here = dst / "tree" / "."
+
+        assertEquals(Err(FileError.InvalidName(up, NameProblem.DotName)), up.moveTo(dir / "moved"))
+        assertEquals(Err(FileError.InvalidName(here, NameProblem.DotName)), source.moveTo(here))
+        assertEquals(Err(FileError.InvalidName(up, NameProblem.DotName)), source.moveTo(up))
+        assertEquals("x", source.readRaw())
+        assertEquals(listOf(dst / "tree" / "inner"), SystemFileSystem.list(dst / "tree"))
+    }
+
+    @Test
+    fun `a dot name before the last name is read by name`() {
+        createDirectoriesRaw(dst / "tree")
+        (dst / "tree" / "a.txt").writeRaw("a")
+
+        assertEquals(Ok(Unit), (dst / "tree" / "." / "a.txt").delete())
+        assertEquals(emptyList(), SystemFileSystem.list(dst / "tree"))
     }
 }

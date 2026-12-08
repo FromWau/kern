@@ -100,8 +100,13 @@ fun gitLog(): Int? {
 - The argv goes to the program exactly as given. No shell reads it, so spaces, quotes, empty strings and `*` mean
   nothing special.
 - A shell line is yours to start: `listOf("/bin/sh", "-c", line)`.
-- A program name without a `/` is looked up in the `PATH` the child gets, not in this process's. A name with a `/` is
-  used as given, a relative one from the child's working folder.
+- A program name without a `/` is looked up in the `PATH` the child gets, not in this process's, as `execvp` does: an
+  empty entry (`::`, or a `:` first or last) is the child's working folder, and a relative entry is taken from it. A
+  name with a `/` is used as given, a relative one from the child's working folder.
+- The search goes past a folder that does not exist or that this user may not search, and past a name there that is
+  not a file it may run. When nothing later is found, one it could not search or run makes the start `NotExecutable`
+  rather than `ProgramNotFound`. Any other failure to look a name up, such as a link loop, ends the search as
+  `StartFailed`, and so does a name longer than 255 bytes.
 - `start` returns every expected failure as an error, an empty argv too; a throw is a bug and propagates unchanged.
 
 The rest of a `Command` is the child's environment, working folder and input:
@@ -128,6 +133,8 @@ val counted = Command(
 
 - Inherited variables reach the child as the bytes this process holds, names and values alike, even where they are not
   UTF-8. For a name set twice, the first counts, as `getenv` reads it.
+- An inherited entry with no `=` or an empty name reaches the child as it is, in its place. A name `InheritWith` sets or
+  unsets never matches it.
 - `workingDirectory` null (the default) is this process's own.
 - `Stdin.Empty` (the default) gives the child the end of its input at once. `Stdin.Bytes` gives it exactly those bytes,
   then the end. A child that exits without reading them all is not an error.
@@ -148,7 +155,7 @@ val build = Command(listOf("make"), stdout = Output.File(Path("build.log")), std
 |---|---|
 | `Pipe` (the default) | to this process, read through `next()` |
 | `Discard` | to `/dev/null` |
-| `Inherit` | wherever this process's own stdout or stderr goes, such as its terminal |
+| `Inherit` | wherever this process's own stdout or stderr goes, such as its terminal; to `/dev/null` when this process has that stream closed |
 | `File(path, append = false)` | into the file, created with mode 0666 less the umask; emptied first unless `append`; a relative path from the child's working folder |
 | `ToStdout` | wherever stdout goes, as `2>&1`; stderr over a piped stdout comes as `Stdout` output |
 
@@ -264,12 +271,12 @@ cases alone. `stop` returns `Result<Unit, ExecError>`, and a `Failed` event carr
 | `EmptyCommand` | the argv is empty |
 | `InvalidCommand(argv, problem)` | the command holds what no process can be given; `problem` is a `CommandProblem` naming it: `ArgumentHoldsNul(index)`, `BadEnvironmentName(name, why)` (empty, holds `=` or NUL, or an unpaired surrogate), `EnvironmentValueHoldsNul(name)`, `WorkingDirectoryHoldsNul` or `OutputFileHoldsNul(stream)` |
 | `ProgramNotFound(program)` | there is no such program, or a bare name is not in the child's `PATH` |
-| `NotExecutable(program)` | the program exists but may not be run |
+| `NotExecutable(program)` | the program exists but may not be run; for a bare name, nothing in `PATH` could be run and a folder there could not be searched or held something of that name this user may not run |
 | `InterpreterMissing(program)` | the program exists and may be run, but the interpreter its `#!` line names, or the dynamic loader it needs, is missing |
 | `WorkingDirectoryMissing(path)` | the working folder does not exist or is not a folder |
 | `OutputFileFailed(path, stream, cause, errno)` | the file `Output.File` names for `stream` could not be opened |
 | `Unsupported` | on the JVM alone, and one of three: `Platform(why)`, this JVM cannot start children; `CacheFolderUnknown(cause)`, the cache folder kern's spawn helper falls back to is unknown; `HelperUnusable(why, path, cause, errno)`, the helper cannot be used, `why` a `HelperProblem` (see [Platforms](#platforms)) |
-| `StartFailed(argv, cause, errno)` | the system refused, such as at a process or memory limit (`NoResources`), or for a file it cannot run, such as a script with no `#!` line (`NotExecutable`; no shell runs it instead) |
+| `StartFailed(argv, cause, errno)` | the system refused, such as at a process or memory limit (`NoResources`), or for a file it cannot run, such as a script with no `#!` line (`NotExecutable`; no shell runs it instead); `NameTooLong` for a bare name longer than 255 bytes, `Loop` for a link loop in a `PATH` folder |
 
 | `ExecError` | from | when |
 |---|---|---|
@@ -303,6 +310,10 @@ can carry. kern holds no English text for an error: decide the words where you s
   itself, so there is no exit code left to read. `stop` still signals the child's group and reaches a job the child
   left running in it; once that group is empty, its id may be another process's. The children still start with
   SIGCHLD, SIGPIPE and SIGXFSZ at their default.
+- **A child starts with the signals the starting thread blocks still blocked**, as `exec` keeps them. A signal you
+  block on a thread to take it with `sigwait` is blocked in the children you start from that thread, as under
+  `execvp`. On the JVM, SIGQUIT is the one exception: every Java thread blocks it for the JVM's thread dumps, so a
+  child starts with it unblocked.
 - **A child leaves a zombie entry until you read it to the end or detach it.** The exited child's pid is held by an
   entry in the process table until `next()` has returned null after the last event, or you `detach`, so that `stop`
   reaches its whole group and never a process that got the same number. A child you start and then neither read to

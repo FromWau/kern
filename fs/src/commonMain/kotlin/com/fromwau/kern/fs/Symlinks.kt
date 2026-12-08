@@ -337,7 +337,8 @@ public fun Path.realPath(): Result<Path, FileError.LookupError> = metadata().fla
  * The absolute path this path names, as [realPath] gives it, also when its last parts do not exist yet: the longest
  * part that exists is resolved, links followed, and the missing rest is appended by name, without `.` and with each
  * `..` taking back the name before it. That `..` is applied by name only, since nothing it follows exists to resolve.
- * A relative path is taken from the working directory. Nothing is created.
+ * A symlink whose target is missing is followed to that target, as `realpath -m` does, so the answer is the same
+ * before and after the target is made. A relative path is taken from the working directory. Nothing is created.
  *
  * ```kotlin
  * Path("~/notes/../todo.txt").expandTilde(home).canonicalPath()   // /home/me/todo.txt, whether or not it exists
@@ -355,6 +356,7 @@ public fun Path.canonicalPath(): Result<Path, FileError.LookupError> {
     }
     val missing = ArrayDeque<String>()
     var level = absolute
+    var followed = 0
     while (true) {
         when (val looked = level.metadata()) {
             is Result.Success -> {
@@ -362,6 +364,18 @@ public fun Path.canonicalPath(): Result<Path, FileError.LookupError> {
                 return level.realPath().map { real -> Path(real, *missing.toTypedArray()).byNames() }
             }
             is Result.Error -> if (looked.error !is FileError.NotFound) return looked
+        }
+        if (isSymlink(level)) {
+            if (++followed > LINKS_FOLLOWED) return Err(FileError.Inaccessible(this, SystemCause.Loop, null))
+            val target = try {
+                readLink(level)
+            } catch (e: Exception) {
+                return level.inaccessibleUnlessGone(e)
+            }
+            val from = if (target.isAbsolute) target else level.folderOrDot() / target
+            level = Path(from, *missing.toTypedArray())
+            missing.clear()
+            continue
         }
         missing.addFirst(level.name)
         // A root that is missing leaves nothing that exists to start from.

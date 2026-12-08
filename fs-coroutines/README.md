@@ -43,7 +43,7 @@ The rest of this page covers what the module gives you, the build setup, the rul
 ## What it gives you
 
 - `awaitLock` and `awaitSingleInstance` wait for another holder by suspending.
-- `FileWatcher(path).collect { }` tells you each time a file may have changed, every write included.
+- `FileWatcher(path).collect { }` tells you each time a file may have changed, every write the system tells of.
 - `changes()` tells you each time a file's info changes.
 - `textChanges()` answers the file's text each time it changes.
 - A `watch`, which every call names, says how a change is noticed: the system's watch, a lookup on a timer for a

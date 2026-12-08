@@ -6,6 +6,11 @@ static char **kern_exec_environment(void) {
     return environ;
 }
 
+// Whether this process may execute path, asked for its effective user and group as execve checks: 0, or -1 and errno.
+static int kern_exec_may_execute(const char *path) {
+    return faccessat(AT_FDCWD, path, X_OK, AT_EACCESS);
+}
+
 // A pipe whose both ends close on exec, the read end non-blocking when asked. Returns 0 or errno.
 static int kern_exec_pipe(int fds[2], int nonblocking_read) {
     if (pipe2(fds, O_CLOEXEC) != 0) return errno;
@@ -76,14 +81,14 @@ static int kern_exec_spawn(const char *path, char *const argv[], char *const env
         close(report[1]);
         return -KERN_EXEC_STEP_START;
     }
-    // Blocked across the fork: the child unblocks them once it has reset this process's handlers.
+    // Blocked across the fork: the child puts back previous once it has reset this process's handlers.
     sigset_t all, previous;
     sigfillset(&all);
     pthread_sigmask(SIG_SETMASK, &all, &previous);
     pid_t pid = fork();
     if (pid == 0) {
         kern_exec_child(path, argv, envp, cwd, stdin_fd, stdout_fd, stderr_fd, report[1], pidfd_socket[1], fd_limit,
-                        new_session);
+                        new_session, &previous);
     }
     int fork_errno = errno;
     pthread_sigmask(SIG_SETMASK, &previous, 0);

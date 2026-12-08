@@ -106,10 +106,15 @@ logger's README describes [both](../logger/README.md#line-formats). A log file i
 - Each write holds only whole lines.
 - A crash keeps everything already written.
 - Two processes or two loggers writing to one local file never tear each other's lines. A network file system does
-  not promise that.
+  not promise that, and neither does a write the system cuts short, as below.
 - After a failed write, such as a full disk, the next entry starts on a line of its own.
-- A write that fails fails for all its lines. `Retry` tries them again together. `Drop` loses them together, and
-  each one is counted in `health.dropped`.
+- A write that fails before any byte goes in fails for all its lines. `Retry` tries them again together. `Drop`
+  loses them together, and each one is counted in `health.dropped`.
+- A write the system cuts short, as on a nearly full disk, is `PartlyWritten` with the bytes that went in. The
+  lines it wrote whole stay in the file, and a retry of that batch leaves them out. What it left of the line it cut
+  goes into the same file first, so no line is in the file twice. The logger still counts the whole batch as
+  failed, so under `Drop` the lines that went in are counted as dropped too.
+- A line cut that way can be torn by a line another process appends between its two writes.
 
 ## Failures
 
@@ -126,6 +131,7 @@ shows [the recipe](../logger/README.md#console-sinks).
 | `FileError`                      | when                                                                     |
 |----------------------------------|--------------------------------------------------------------------------|
 | `WriteFailed(cause, exception)`  | the file would not open or the write was refused, such as on a full disk |
+| `PartlyWritten(written, cause)`  | the write was cut short after `written` bytes, such as on a full disk     |
 | `NotRegularFile(type)`           | a folder, FIFO or device stands at the path                              |
 | `NotADirectory(type)`            | a file stands where a parent folder should be                            |
 | `Inaccessible(cause, exception)` | the path may not be looked up                                            |
@@ -154,6 +160,11 @@ write. It then starts a new file at the path.
 
 - It looks at the path at most once every ~100 ms, so a write within 100 ms of the last look appends to the file it
   has open.
+- A look that fails, such as when a folder above the file may no longer be searched, cannot tell whether the file
+  moved. The sink then goes on writing to the file it has open, as an open file in C or Rust does, and looks again
+  after the next ~100 ms.
+- Before it lets go of a rotated file, and on close, the sink syncs it to disk and closes it. A failure either
+  reports, as a network file system or a disk quota can, fails that write or that close with `WriteFailed`.
 - Lines written to a moved file before the move was noticed stay in it.
 - A `copytruncate` rotation works too, since every write appends at the file's current end.
 - A rotation that leaves another hard link to the file is a move. Its lines stay in the linked file.
@@ -187,8 +198,10 @@ There a rotation succeeds only between a `close()` on its `InstalledSink` and th
 again.
 
 **A file size limit ends a native process.** Under `ulimit -f` or systemd's `LimitFSIZE=`, the write that crosses
-the limit ends the process with `SIGXFSZ`. Ignore `SIGXFSZ` at the start of `main` to avoid that. The write then
-fails like a full disk instead: `WriteFailed` for `Other`, whose exception says `File too large`.
+the limit ends the process with `SIGXFSZ`. Ignore `SIGXFSZ` at the start of `main` to avoid that, with
+[kern:process](../process/README.md)'s `handleWriteSignals()` or a signal call of your own. The write then fails
+like a full disk instead: `PartlyWritten` for `FileTooLarge` when it got some bytes in before the limit, and
+`WriteFailed` for `FileTooLarge` when it got none. The JVM types that cause as `Other`.
 
 ## License
 

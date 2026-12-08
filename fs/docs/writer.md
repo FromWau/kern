@@ -27,6 +27,9 @@ These hold for every call on a writer. The details at the end of this section co
 - A writer holds nothing open and needs no closing. Keep it as long as you like.
 - **The root is checked on every call.** A root moved, removed or replaced by another folder or a link is
   `FolderReplaced(root)`, and nothing is done. Make a new writer to write at the new folder.
+- **On Linux native and iOS, every folder above the root must be readable, not only searchable.** The writer opens
+  each one from `/` for reading, so that no link on the way is followed. A root under a `711` home, which others may
+  enter but not list, is `Inaccessible` there, while the JVM, Android and macOS reach it.
 
 ### Names
 
@@ -80,7 +83,7 @@ These hold for every call on a writer. The details at the end of this section co
 - `keepAttributes` keeps the source's permission bits within `755`. That means no write for the group and everyone
   else, and no setuid, setgid or sticky.
 - A shared writer's write by rename over a file already there gives the new file that file's own mode, so a `664`
-  file stays `664`.
+  file stays `664`. Setuid and setgid are left out, as for every write.
 - A private writer's writes by rename are `600`, whatever mode the file had.
 
 ### Details

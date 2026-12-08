@@ -17,7 +17,8 @@ Part of [`fs-coroutines`](../README.md).
 - To reload a file when its content changes, use `textChanges()`. It reads the file on each answer and answers only
   when the text differs, as
   [Reload a file when its text changes](../README.md#reload-a-file-when-its-text-changes) shows.
-- A `Watch` or `TextWatch` made with a duration that is not positive is `IllegalArgumentException`.
+- A `Watch` or `TextWatch` made with a duration that is not positive makes the flow answer
+  `FileError.NotPositive(path, duration)` once and end.
 - A path on procfs or sysfs is `Unwatchable`, a missing one too, judged by the nearest of it and its folders that
   exists: by `statfs` natively and the file store's type on the JVM and Android.
 
@@ -26,11 +27,12 @@ How it watches:
 - It waits for the system to say the file or its folder changed. Then it looks the path up.
 - With inotify the file itself is watched too, so a write through a hard link in another folder is seen.
   With inotify, a watched path that is a folder answers when an entry in it is made, removed or renamed.
-- A missing folder, or one deleted or moved away while watched, is waited for through a watch on the nearest folder
-  above it that is there.
+- A missing folder, one behind links that go round, or one deleted or moved away while watched, is waited for through
+  a watch on the nearest folder above it that is there.
 - A folder on the way replaced by another at its path, as `mv top top.old; mv new top` does, is found as it happens
   with inotify and within a quarter second elsewhere, and the watch moves to the new one.
-- The system's watch is inotify on Linux, and a `WatchService` on Android and other JVMs.
+- The system's watch is inotify on Linux, kqueue on Apple, `ReadDirectoryChangesW` on Windows, and a `WatchService` on
+  Android and other JVMs.
 - On the JVM on Linux from Java 22 on, it is inotify too, reached through FFM. The JDK then prints its warning about a
   restricted method once, unless your app grants native access with `--enable-native-access=ALL-UNNAMED`, or
   `Enable-Native-Access: ALL-UNNAMED` in an executable jar's manifest. A JDK that refuses the call gets the

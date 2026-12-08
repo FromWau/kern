@@ -11,5 +11,5 @@ internal actual fun openAt(
     mode: Int,
 ): Int {
     check(folder == WORKING_DIRECTORY) { "no openat on macOS" }
-    return open(name, flags, mode)
+    return retryingInterrupted { open(name, flags, mode) }
 }

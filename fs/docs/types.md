@@ -141,6 +141,8 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `MirrorOverlap(path, dst: Path)` | `mirrorTo` was asked to mirror a folder into itself or into a folder above it |
 | `Unwatchable(path, fileSystem: PseudoFileSystem)` | a watch in `kern:fs-coroutines` was asked of a procfs or sysfs file, which no watch can follow |
 | `WatchRefused(path, why: String)` | the system would not watch the file, so a watch in `kern:fs-coroutines` looks it up on a timer instead |
+| `NotPositive(path, duration: Duration)` | a watch in `kern:fs-coroutines` was given a duration that is not positive, and watched nothing |
+| `NegativeDepth(path, depth: Int)` | a leftover scan was asked for a negative depth, and read nothing |
 | `RestoreFailed(path, cause: SystemCause, exception: Throwable?, backup: Path?, at: FailedAt?)` | a write failed and undoing it failed too, so the file is damaged |
 
 #### Details
@@ -246,10 +248,11 @@ The table gives the short meaning of each case. Details, below the table, has th
 
 `SystemCause` is kern's one meaning of a system refusal, shared with exec and socket and defined in kern's `host`
 module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loop`, `TooManyOpenFiles`,
-`FileTooLarge`, `InputOutput` or `Other`. This is how each platform maps to them.
+`FileTooLarge`, `InputOutput`, `NameTooLong` or `Other`. This is how each platform maps to them.
 
-- On the JVM and Android, the exception's type decides: `AccessDeniedException` is `Denied`, `NoSuchFileException`
-  `NotFound`, `FileSystemLoopException` `Loop` and `ReadOnlyFileSystemException` `ReadOnly`.
+- On Android, the `errno` of its `Os` calls decides, for the opens and lookups it makes through them.
+- Elsewhere on the JVM and Android, the exception's type decides: `AccessDeniedException` is `Denied`,
+  `NoSuchFileException` `NotFound`, `FileSystemLoopException` `Loop` and `ReadOnlyFileSystemException` `ReadOnly`.
 - There, a bare `FileSystemException` and java.io's `FileNotFoundException` are `Other`.
 - On Linux, the `errno` decides, for a call this library makes itself. Those calls are a lookup, making a
   folder, listing, opening a file to read, an append, a write's temp file or backup, opening the file a write
@@ -301,8 +304,6 @@ each with the `path` the system refused:
   or partition, such as `/dev/sda`.
 - Linux and the JVM on a file system with unix attributes tell a FIFO, each kind of device and a socket apart.
   Android reads the same attribute, untested on a device.
-- The JVM on Windows calls a device such as `NUL` or `COM1` and a named pipe `Other`, as it does anything it cannot
-  name.
 - `info()` and `fileType()` follow links by default, so they never answer `Symlink`.
 
 ### Other types
@@ -369,8 +370,10 @@ The other types the calls take or hand back:
   for each file. Both are on a `LeftoverScan`.
 - `LongName`, the name `NameTooLong` found too long: `Path`, `PartialBackup`, `Stage` or `StagedLink`.
 - `NameProblem`, what `InvalidName` found, or what `nameProblem()` found in a name:
-  - `Nul`, `Blank`, `Dot`, `DotDot`, `Separator`
+  - `Nul`, `Blank` (the empty name), `Dot`, `DotDot`, `Separator` (a `/`, or a `\` on Windows)
   - `TooLong`, over 255 bytes in UTF-8
+  - `DotName`, which only `InvalidName` from `delete`, `deleteRecursively` and `moveTo` carries: a path whose last
+    name is `.` or `..`.
   - `LeftoverName`, shaped like a copy a write leaves, such as `.notes.md.<id>.tmp`
   - `LinksToItself`, which only `InvalidName` from `Writer.switchSymlink` carries.
   - `DriveRelative`, which only `InvalidName` for a link target on Windows carries.

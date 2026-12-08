@@ -38,7 +38,8 @@ internal actual fun openAt(
     flags: Int,
     mode: Int,
 ): Int = memScoped {
-    syscall(SYS_openat.toLong(), folder.toLong(), name.cstr.ptr, flags.toLong(), mode.toLong()).toInt()
+    val cName = name.cstr.ptr
+    retryingInterrupted { syscall(SYS_openat.toLong(), folder.toLong(), cName, flags.toLong(), mode.toLong()).toInt() }
 }
 
 // faccessat2 came with Linux 5.8, the same number on x86_64 and aarch64, and is the one that takes AT_EACCESS. An older

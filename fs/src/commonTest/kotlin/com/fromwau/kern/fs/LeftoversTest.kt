@@ -763,8 +763,8 @@ class LeftoversTest {
     }
 
     @Test
-    fun `leftoversIn of a negative depth is an IllegalArgumentException`() {
-        assertFailsWith<IllegalArgumentException> { dir.leftoversIn(depth = -1) }
+    fun `leftoversIn of a negative depth is NegativeDepth and reads nothing`() {
+        assertEquals(Err(FileError.NegativeDepth(dir, -1)), dir.leftoversIn(depth = -1))
     }
 
     @Test

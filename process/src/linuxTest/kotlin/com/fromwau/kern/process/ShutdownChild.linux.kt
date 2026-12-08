@@ -26,6 +26,7 @@ import platform.posix.SIGTERM
 import platform.posix.SIG_BLOCK
 import platform.posix.SIG_DFL
 import platform.posix.atexit
+import platform.posix.fputs
 import platform.posix.pause
 import platform.posix.pthread_self
 import platform.posix.pthread_sigmask
@@ -33,6 +34,7 @@ import platform.posix.sigismember
 import platform.posix.signal
 import platform.posix.sigset_t
 import platform.posix.sleep
+import platform.posix.stdout
 import platform.posix.usleep
 import platform.posix.write
 
@@ -113,6 +115,18 @@ fun shutdownChildMain(args: Array<String>) {
         }
         "stop exit 0" -> {
             stopLoop(exitCode = 0)
+            return
+        }
+        // Each writes a line through C stdio's buffer, which only the exit flushes when stdout is a pipe.
+        "handle, buffered" -> install { request -> sayBuffered("handled $request") }
+        "stop, buffered" -> {
+            val stop = awaitStopRequest(exitCode = null)
+            sayBuffered("job finished after ${stop.request}")
+            return
+        }
+        "stop exit 0, buffered" -> {
+            val stop = awaitStopRequest(exitCode = 0)
+            sayBuffered("job finished after ${stop.request}")
             return
         }
         "stop then exit 7" -> {
@@ -242,6 +256,11 @@ private fun threadKind(request: ShutdownRequest): String = memScoped {
     val thread = if (pthread_self() == mainThread) "main" else "other"
     val blocked = if (sigismember(mask.ptr, signal) == 1) "blocked" else "unblocked"
     "$thread thread, signal $blocked"
+}
+
+/** Writes [line] into C stdio's buffer for stdout, without flushing it. */
+private fun sayBuffered(line: String) {
+    check(fputs("$line\n", stdout) >= 0) { "cannot buffer \"$line\"" }
 }
 
 /** Writes [line] to stdout unbuffered, so the parent sees it at once, failing when it cannot. */

@@ -134,6 +134,9 @@ Another coroutine closes the server to stop it, such as on a shutdown request.
   program that may be started twice takes `fs`'s `singleInstance` lock before it listens.
 - Closing the server removes its socket file, so a client then finds `SocketError.NotFound` and not a dead socket.
   Closing it again does nothing.
+- A path that is empty, holds a NUL or holds half of a surrogate pair is refused before any system call, on `listen`
+  and `connect` alike, as `InvalidPath(path, problem)`: the system would make a socket another path names, which no
+  connect could reach and no close could remove.
 - `accept()` takes one connection, for a server that runs its own loop. Accepts asked for at once take one each, in
   turn.
 
@@ -188,6 +191,9 @@ suspend fun takeOver(socket: UnixSocket): Result<OwnedFd?, SocketError> =
 - Sending copies them: yours stay open, so close each once you no longer need it.
 - One that arrives is there once the byte it came with has been read. `takeReceivedFds(count)` hands out the oldest
   ones first, each an `OwnedFd` for you to close; those nobody took are closed with the socket.
+- A process that holds as many descriptors as its limit lets it cannot receive more: the system closes them on the
+  way. The read that reaches the bytes they came with is then `SocketError.DescriptorsDropped`. Those bytes are kept,
+  and the next read returns them.
 - `OwnedFd` closes its descriptor once however often you close it. `dup()` gives a second one on the same file, for a
   part of your program that closes its own.
 - Every descriptor this module makes or receives is closed on exec, so a child process you start does not inherit it.
@@ -223,23 +229,26 @@ The JVM side calls Linux's libc through the JDK's foreign function API, which is
 
 | `SocketError` | when |
 |---|---|
-| `NotFound(path)` | there is no socket file at `path` |
+| `InvalidPath(path, problem)` | `path` names no socket: `problem` is `Empty`, `Nul` or `Unpaired` (half of a surrogate pair); nothing was asked of the system |
+| `NotFound(path)` | nothing is at `path`, or a folder on the way is missing or is a file |
 | `Refused(path)` | a socket file is there but nothing accepts on it, as a server that died leaves behind |
-| `Closed` | the other end hung up, or this socket or server was closed, before the read or write was done |
+| `Closed` | the other end hung up or reset the connection, or this socket or server was closed, before the read or write was done |
+| `DescriptorsDropped` | the system closed descriptors the peer sent with the bytes this read reached, as at this process's descriptor limit; the bytes stay for the next read |
 | `ReadInProgress` | a read was asked for while another read of the same socket ran |
 | `NegativeCount(count)` | `readExactly` was asked for fewer than 0 bytes |
 | `FdsWithoutBytes` | a write gave descriptors and no bytes to carry them; nothing was sent |
 | `TooManyFds(count)` | a write gave more than 253 descriptors; nothing was sent |
 | `Unsupported(why)` | this JVM cannot reach the system's sockets; `why` says why (see [Platforms](#platforms)) |
-| `Denied(path)` | this user may not connect to the socket at `path` |
+| `Denied(path)` | this user may not connect to the socket at `path`, or may not search a folder on the way |
 | `PathTooLong(path)` | `path` is longer than the 107 bytes a socket address holds |
-| `Failed(call, cause, errno)` | the C call `call` failed otherwise; `cause` says why, `errno` is its number |
+| `Failed(call, cause, errno)` | the C call `call` failed otherwise, such as `Connect` with `Loop` for a link loop on the way, or `Receive` where a read fails other than by a hang-up; `cause` says why, `errno` is its number |
 
 | `ListenError` | when |
 |---|---|
 | `InUse(path)` | a server still answers at `path` |
 | `AlreadyExists(path, type)` | something else that is not a dead socket file is at `path`; `type` says what |
 | `Unsupported(why)` | this JVM cannot reach the system's sockets |
+| `InvalidPath(path, problem)` | `path` names no file a socket could be made at, as for `SocketError` |
 | `NotFound(path)` | the folder of `path` is missing, or a folder on the way is a file |
 | `Denied(path)` | this user may not make a socket file in the folder of `path` |
 | `PathTooLong(path)` | `path` is longer than the 107 bytes a socket address holds |

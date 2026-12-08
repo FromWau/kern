@@ -184,9 +184,8 @@ public class FileLock internal constructor(
      * lock.check().onError { failure -> if (failure is FileError.LockLost) return stopServing() }
      * ```
      *
-     * Symlinks at [path] are followed, as taking the lock follows them. The JVM on Windows has no file keys to tell one
-     * file from another, so there it answers `Ok`; on Windows native it compares the file's volume and file id, which
-     * is unverified. Once the lock is closed, it answers `Ok`.
+     * Symlinks at [path] are followed, as taking the lock follows them. On Windows native it compares the file's volume
+     * and file id, which is unverified. Once the lock is closed, it answers `Ok`.
      *
      * @return `Ok` while [path] names the locked file; [FileError.LockLost] when nothing is there or another file is;
      *   or the error looking [path] up gives when it cannot be looked up for another reason, such as
@@ -264,7 +263,7 @@ private fun printReleaseFailed(
 
 /** Deletes this lock's file, then lets go of the lock, for a claim whose file has no use once it is released. */
 internal fun FileLock.deleteFileAndRelease() {
-    // Only the holder deletes a lock file: a claimant that opened it before now finds it held, not free.
+    // Only the holder deletes it: a claimant that opened it before and locks it after sees it gone, and tries again.
     val _ = path.delete()
     close()
 }
@@ -285,7 +284,9 @@ internal fun Path.lockGate(): Result<String, FileError> {
 
 /**
  * One try at the lock on this file, entering this process's [gate] first and leaving it again unless held, the OS lock
- * tried by [osLock].
+ * tried by [osLock]. A lock taken on a file this path no longer names is let go and tried again, since the holder
+ * before may have deleted the file between this open and this lock, and the next claimant locks a new file there;
+ * [FileError.LockBusy] when that keeps happening.
  */
 internal fun Path.attemptLock(
     gate: String,
@@ -294,25 +295,53 @@ internal fun Path.attemptLock(
     osLock: () -> OsLock,
 ): Result<FileLock, FileError> {
     if (!tryEnterGate(gate)) return Err(FileError.LockBusy(this, currentProcessId(), waited = Duration.ZERO))
-    val os = try {
-        osLock()
-    } catch (e: Exception) {
-        OsLock.Failed(e)
+    repeat(LOCK_FILE_SWAPS) {
+        val os = try {
+            osLock()
+        } catch (e: Exception) {
+            OsLock.Failed(e)
+        }
+        if (os is OsLock.Held) {
+            if (os.isAt(this)) {
+                return Ok(
+                    FileLock(this, os.key, os.deleted, shown) {
+                        try {
+                            os.release()
+                        } finally {
+                            leaveGate(gate)
+                        }
+                    },
+                )
+            }
+            os.releaseQuietly()
+            return@repeat
+        }
+        leaveGate(gate)
+        return when (os) {
+            is OsLock.Busy -> Err(FileError.LockBusy(this, os.holderPid, waited = Duration.ZERO))
+            is OsLock.NotOpened -> Err(unopened(this, os.failure))
+            is OsLock.Failed -> Err(lockFailed(this, os.failure))
+        }
     }
-    if (os !is OsLock.Held) leaveGate(gate)
-    return when (os) {
-        is OsLock.Held -> Ok(
-            FileLock(this, os.key, os.deleted, shown) {
-                try {
-                    os.release()
-                } finally {
-                    leaveGate(gate)
-                }
-            },
-        )
-        is OsLock.Busy -> Err(FileError.LockBusy(this, os.holderPid, waited = Duration.ZERO))
-        is OsLock.NotOpened -> Err(unopened(this, os.failure))
-        is OsLock.Failed -> Err(lockFailed(this, os.failure))
+    leaveGate(gate)
+    return Err(FileError.LockBusy(this, holderPid = null, waited = Duration.ZERO))
+}
+
+/** How many locks in a row [attemptLock] takes on a file already gone from its path before it answers busy. */
+private const val LOCK_FILE_SWAPS = 5
+
+/** Whether the file this lock holds is the one at [path] by now, as [FileLock.check] asks; true where none can tell. */
+private fun OsLock.Held.isAt(path: Path): Boolean {
+    if (key == null) return true
+    if (deleted()) return false
+    return (keyNow ?: { fileKeyOrNull(path) }).invoke() == key
+}
+
+private fun OsLock.Held.releaseQuietly() {
+    try {
+        release()
+    } catch (_: Exception) {
+        // A lock on a file no path names keeps out no one.
     }
 }
 
@@ -327,10 +356,13 @@ internal sealed interface OsLock {
      * Taken; [release] closes the descriptor, which is what lets the lock go. [key] tells the locked file from
      * another put at its path later, or is null where the platform cannot tell. [deleted] answers true once the held
      * file is deleted while its name stays until the last close, as on Windows' FAT and some network shares.
+     * [keyNow] reads the key of the file at the lock's path now, as the open reached it; without it, [fileKeyOrNull]
+     * of the path.
      */
     class Held(
         val key: Any?,
         val deleted: () -> Boolean = { false },
+        val keyNow: (() -> Any?)? = null,
         val release: () -> Unit,
     ) : OsLock
 

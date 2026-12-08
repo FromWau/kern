@@ -128,24 +128,23 @@ private class StartFds {
      */
     fun open(command: Command): ExecError.StartError? = memScoped {
         val pair = allocArray<IntVar>(2)
-        val stdin = when (val opened = carryOut(command, command.stdinPlan(), pair)) {
-            is Ok -> opened.value
-            is Err -> return opened.error
+        val failed = command.openStreams({ carryOut(command, it, pair) }) { stream, ends ->
+            when (stream) {
+                StandardStream.Stdin -> {
+                    stdinChild = ends.child
+                    stdinWriter = ends.parent
+                }
+                StandardStream.Stdout -> {
+                    stdoutChild = ends.child
+                    stdoutRead = ends.parent
+                }
+                StandardStream.Stderr -> {
+                    stderrChild = ends.child
+                    stderrRead = ends.parent
+                }
+            }
         }
-        stdinChild = stdin.child
-        stdinWriter = stdin.parent
-        val stdout = when (val opened = carryOut(command, command.stdoutPlan(), pair)) {
-            is Ok -> opened.value
-            is Err -> return opened.error
-        }
-        stdoutChild = stdout.child
-        stdoutRead = stdout.parent
-        val stderr = when (val opened = carryOut(command, command.stderrPlan(stdoutChild), pair)) {
-            is Ok -> opened.value
-            is Err -> return opened.error
-        }
-        stderrChild = stderr.child
-        stderrRead = stderr.parent
+        if (failed != null) return failed
         wake = kern_exec_eventfd()
         if (wake < 0) return command.startFailed(errno)
         null
@@ -165,12 +164,15 @@ private class StartFds {
             }
             is StreamPlan.DevNull -> open("/dev/null", (if (plan.write) O_WRONLY else O_RDONLY) or O_CLOEXEC)
             is StreamPlan.Dup -> fcntl(plan.fd, F_DUPFD_CLOEXEC, 3)
+            is StreamPlan.Inherited -> fcntl(plan.fd, F_DUPFD_CLOEXEC, 3)
             is StreamPlan.File -> {
                 val flags = O_WRONLY or O_CREAT or O_NOCTTY or O_CLOEXEC or if (plan.append) O_APPEND else O_TRUNC
                 open(plan.path, flags, NEW_FILE_MODE)
             }
         }
-        return if (fd < 0) Err(plan.failure(command, errno)) else Ok(StreamEnds(fd))
+        if (fd >= 0) return Ok(StreamEnds(fd))
+        val failure = errno
+        return plan.instead(failure)?.let { carryOut(command, it, pair) } ?: Err(plan.failure(command, failure))
     }
 
     fun closeReadEnds() {

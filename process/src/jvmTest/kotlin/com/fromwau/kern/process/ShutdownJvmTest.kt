@@ -447,10 +447,10 @@ class ShutdownJvmTest {
     }
 
     @Test
-    fun `installing while the JVM shuts down throws and replaces no signal handler`() {
+    fun `installing while the JVM shuts down answers AlreadyShuttingDown and replaces no signal handler`() {
         val exit = Child.start("install during exit", awaitReady = false).finish()
 
-        assertEquals(listOf("IllegalStateException", "TERM untouched"), exit.lines, exit.toString())
+        assertEquals(listOf("AlreadyShuttingDown", "TERM untouched"), exit.lines, exit.toString())
     }
 
     @Test

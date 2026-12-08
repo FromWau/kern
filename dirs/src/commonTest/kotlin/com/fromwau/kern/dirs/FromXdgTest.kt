@@ -56,6 +56,51 @@ class FromXdgTest {
     }
 
     @Test
+    fun `fromXdg lists a variable holding NUL as HoldsNul and keeps the root under HOME`() {
+        val base = BaseDirs.fromXdg(mapOf("HOME" to "/home/me", "XDG_CONFIG_HOME" to "/x\u0000y"), accountHome = null)
+            .assertSuccess()
+
+        assertEquals(Path("/home/me", ".config"), base.configHome)
+        assertEquals(listOf(IgnoredVariable("XDG_CONFIG_HOME", "/x\u0000y", IgnoredBecause.HoldsNul)), base.ignored)
+    }
+
+    @Test
+    fun `fromXdg lists a HOME holding NUL as HoldsNul and takes the account home`() {
+        val base = BaseDirs.fromXdg(mapOf("HOME" to "/home/me\u0000"), accountHome = Path("/home/account"))
+            .assertSuccess()
+
+        assertEquals(Path("/home/account"), base.home)
+        assertEquals(listOf(IgnoredVariable("HOME", "/home/me\u0000", IgnoredBecause.HoldsNul)), base.ignored)
+    }
+
+    @Test
+    fun `fromXdg lists an XDG_RUNTIME_DIR holding NUL as HoldsNul and has no runtime root`() {
+        val runtime = "/run/user/1000\u0000x"
+        val base = BaseDirs.fromXdg(mapOf("HOME" to "/home/me", "XDG_RUNTIME_DIR" to runtime), accountHome = null)
+            .assertSuccess()
+
+        assertNull(base.runtimeHome)
+        assertEquals(listOf(IgnoredVariable("XDG_RUNTIME_DIR", runtime, IgnoredBecause.HoldsNul)), base.ignored)
+    }
+
+    @Test
+    fun `fromXdg drops an entry of a list variable holding NUL and lists it as HoldsNul`() {
+        val env = mapOf("HOME" to "/home/me", "XDG_DATA_DIRS" to "/a\u0000:/b")
+
+        val base = BaseDirs.fromXdg(env, accountHome = null).assertSuccess()
+
+        assertEquals(listOf(Path("/b")), base.dataDirs)
+        assertEquals(listOf(IgnoredVariable("XDG_DATA_DIRS", "/a\u0000", IgnoredBecause.HoldsNul)), base.ignored)
+    }
+
+    @Test
+    fun `fromXdg with strict refuses a variable holding NUL as HoldsNul`() {
+        val env = mapOf("HOME" to "/home/me", "XDG_CACHE_HOME" to "/c\u0000")
+
+        assertEquals(Err(DirsError.HoldsNul("XDG_CACHE_HOME", "/c\u0000")), BaseDirs.fromXdg(env, null, strict = true))
+    }
+
+    @Test
     fun `fromXdg lists no variable that is unset`() {
         val base = BaseDirs.fromXdg(mapOf("HOME" to "/home/me"), accountHome = null).assertSuccess()
 

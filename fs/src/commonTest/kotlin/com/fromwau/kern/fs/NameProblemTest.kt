@@ -19,9 +19,13 @@ class NameProblemTest {
     }
 
     @Test
-    fun `an empty or whitespace name is Blank`() {
+    fun `an empty name is Blank`() {
         assertEquals(NameProblem.Blank, "".nameProblem())
-        assertEquals(NameProblem.Blank, " \t".nameProblem())
+    }
+
+    @Test
+    fun `a name of only whitespace is one name`() {
+        assertNull(" \t".nameProblem())
     }
 
     @Test
@@ -31,10 +35,14 @@ class NameProblemTest {
     }
 
     @Test
-    fun `a slash or a backslash is a Separator on every platform`() {
+    fun `a slash is a Separator on every platform`() {
         assertEquals(NameProblem.Separator, "a/b".nameProblem())
-        assertEquals(NameProblem.Separator, "a\\b".nameProblem())
         assertEquals(NameProblem.Separator, "/".nameProblem())
+    }
+
+    @Test
+    fun `a backslash is a Separator only on Windows`() {
+        assertEquals(NameProblem.Separator.takeIf { windowsHost }, "a\\b".nameProblem())
     }
 
     @Test

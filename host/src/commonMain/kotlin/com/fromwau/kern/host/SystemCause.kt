@@ -63,6 +63,12 @@ public enum class SystemCause {
     /** A write took none of the bytes, with no error number to say why. */
     WriteZero,
 
+    /** The resource is in use, such as a mount point a rename would replace: `EBUSY`. */
+    Busy,
+
+    /** A name, or the whole path, is longer than the file system or the system allows: `ENAMETOOLONG`. */
+    NameTooLong,
+
     /** A refusal kern names no cause for; the raw number beside it says which. */
     Other,
 

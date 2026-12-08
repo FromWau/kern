@@ -91,7 +91,14 @@ internal fun writeFully(
     handle: HANDLE,
     bytes: ByteArray,
     path: Path,
-): Exception? {
+): Exception? = writeCounted(handle, bytes, path)?.failure
+
+/** Writes all of [bytes] through [handle], open on [path], answering how many went in before it could not, and why. */
+internal fun writeCounted(
+    handle: HANDLE,
+    bytes: ByteArray,
+    path: Path,
+): Unwritten? {
     if (bytes.isEmpty()) return null
     return memScoped {
         val written = alloc<DWORDVar>()
@@ -100,11 +107,12 @@ internal fun writeFully(
             while (offset < bytes.size) {
                 val left = bytes.size - offset
                 if (WriteFile(handle, pinned.addressOf(offset), left.convert(), written.ptr, null) == 0) {
-                    return@memScoped windowsFailure(lastWindowsError(), path)
+                    return@memScoped Unwritten(offset.toLong(), windowsFailure(lastWindowsError(), path))
                 }
                 // Asked again, it would take nothing again, forever.
                 if (written.value == 0u) {
-                    return@memScoped OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
+                    val failure = OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
+                    return@memScoped Unwritten(offset.toLong(), failure)
                 }
                 offset += written.value.toInt()
             }

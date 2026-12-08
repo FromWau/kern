@@ -18,7 +18,4 @@ internal actual fun probePath(path: Path): PathProbe = try {
     if (e.ioCause == SystemCause.NotFound) PathProbe.Absent else PathProbe.Denied(e)
 }
 
-// The listing throws here when a directory may not be read, so an empty listing is always a real one.
-internal actual fun listDenial(path: Path): PathProbe.Denied? = null
-
 internal actual val kotlinxFollowsLinks: Boolean = false

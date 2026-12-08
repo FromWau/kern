@@ -31,6 +31,7 @@ import platform.windows.HANDLE
 import platform.windows.LARGE_INTEGER
 import platform.windows.OPEN_ALWAYS
 import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
+import com.fromwau.kern.fs.win32.kern_fs_FlushFileBuffers as FlushFileBuffers
 import com.fromwau.kern.fs.win32.kern_fs_ReadFile as ReadFile
 import com.fromwau.kern.fs.win32.kern_fs_SetFilePointerEx as SetFilePointerEx
 
@@ -71,7 +72,17 @@ private class HandleAppendFile(
     override fun append(bytes: ByteArray): EmptyResult<FileError> {
         if (closed) return Err(FileError.Closed(path))
         if (bytes.isEmpty()) return Ok(Unit)
-        return writeFully(handle, bytes, path)?.let { Err(writeFailed(path, it)) } ?: Ok(Unit)
+        val unwritten = writeCounted(handle, bytes, path) ?: return Ok(Unit)
+        return Err(appendFailed(path, unwritten.failure, unwritten.written))
+    }
+
+    override fun finish(): EmptyResult<FileError> {
+        if (closed) return Err(FileError.Closed(path))
+        closed = true
+        val flushFailure = if (FlushFileBuffers(handle) == 0) windowsFailure(lastWindowsError(), path) else null
+        val closeFailure = if (CloseHandle(handle) == 0) windowsFailure(lastWindowsError(), path) else null
+        val failure = flushFailure ?: closeFailure ?: return Ok(Unit)
+        return Err(writeFailed(path, failure))
     }
 
     // The handle shares delete access, so the file can be deleted while open.

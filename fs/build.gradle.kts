@@ -25,6 +25,12 @@ kotlin {
         .matching { it.konanTarget.family == Family.MINGW }
         .configureEach { compilations.getByName("main").cinterops.create("win32") }
 
+    // The EINTR tests' signal handler and the thread sending the signals, which have to be C: a Kotlin handler cannot
+    // run at any moment a signal lands.
+    targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family == Family.LINUX }
+        .configureEach { compilations.getByName("test").cinterops.create("interrupts") }
+
     sourceSets {
         // JVM and Android look paths up through the same java.nio call, which is the one API here that keeps a
         // missing file apart from one it may not look at.

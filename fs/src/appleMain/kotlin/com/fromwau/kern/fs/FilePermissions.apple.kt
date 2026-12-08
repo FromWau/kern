@@ -16,4 +16,4 @@ internal actual fun setPermissionBits(
 internal actual fun setDescriptorPermissionBits(
     descriptor: Int,
     bits: Int,
-): Int = fchmod(descriptor, bits.convert())
+): Int = retryingInterrupted { fchmod(descriptor, bits.convert()) }

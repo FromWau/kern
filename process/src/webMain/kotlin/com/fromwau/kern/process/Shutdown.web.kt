@@ -13,7 +13,7 @@ import kotlin.js.ExperimentalWasmJsInterop
  * Node's process signal events. A browser has no process to signal. The listener runs to `process.exit` on the event
  * loop, so no second request can arrive while it runs.
  */
-internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int): EmptyResult<ShutdownError> {
+internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError> {
     if (!isNode()) return Err(ShutdownError.Unsupported)
     for (request in ShutdownRequest.entries) {
         onProcessSignal(request.signalName) { exitAfterHandler(request, onRequest, ::processExit) }
@@ -21,15 +21,15 @@ internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int):
     return Ok(Unit)
 }
 
-/** Runs [onRequest] and then [exit]s with its code, or with the request's own when [onRequest] throws. */
+/** Runs [onRequest] and then [exit]s with its code, or with the request's own when it returns null or throws. */
 internal fun exitAfterHandler(
     request: ShutdownRequest,
-    onRequest: (ShutdownRequest) -> Int,
+    onRequest: (ShutdownRequest) -> Int?,
     exit: (Int) -> Unit,
 ) {
     var exitCode = request.exitCode
     try {
-        exitCode = onRequest(request)
+        exitCode = onRequest(request) ?: request.exitCode
     } finally {
         exit(exitCode)
     }

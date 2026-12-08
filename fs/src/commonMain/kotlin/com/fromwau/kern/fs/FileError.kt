@@ -138,8 +138,9 @@ public sealed interface FileError : ResultError {
     public sealed interface NameRefused : FileError
 
     /**
-     * A name of [bytes] in UTF-8, longer than the 255 a name may take: one in [path] itself, or one a write of [path],
-     * [createDirectoryAtomically] or [switchSymlinkTo] would make beside it, as [name] says. Nothing was created.
+     * A name of [bytes] in UTF-8, longer than the 255 a name may take, or than a file system that takes fewer refused:
+     * one in [path] itself, or one a write of [path], [createDirectoryAtomically] or [switchSymlinkTo] would make
+     * beside it, as [name] says. Nothing was created.
      * Printed, each name in [path] over 64 characters is cut there and followed by its length in bytes.
      */
     public data class NameTooLong(
@@ -200,6 +201,23 @@ public sealed interface FileError : ResultError {
 
         override fun hashCode(): Int = hashOf(path, cause, at)
     }
+
+    /**
+     * An [AppendFile.append] put the first [written] bytes it was given at the end of the file at [path], and the
+     * system then refused the rest for [cause], as a disk that fills up or a file size limit refuses them. [errno] is
+     * the C library's error number where the platform gives one: on Linux, Apple and Android, and on the JVM where
+     * kern calls the C library itself; it is null otherwise, and for [SystemCause.WriteZero], a write that took none
+     * of the bytes left without an error.
+     *
+     * An append that wrote none of its bytes is [WriteFailed] instead. To write the rest, append the bytes from
+     * [written] on: none of them is in the file.
+     */
+    public data class PartlyWritten(
+        override val path: Path,
+        val written: Long,
+        val cause: SystemCause,
+        val errno: Int?,
+    ) : FileError
 
     /**
      * A write in place, by [writeText], [writeBytes], [writeStreamed] or [copyTo], failed or was abandoned after
@@ -360,6 +378,21 @@ public sealed interface FileError : ResultError {
         override val path: Path,
         val firstRelative: Path,
     ) : FileError
+
+    /** A scan of the folder at [path] was asked to read a negative [depth] of levels below it. Nothing was read. */
+    public data class NegativeDepth(
+        override val path: Path,
+        val depth: Int,
+    ) : FileError
+
+    /**
+     * A watch of [path] was given [duration] to look or read every so often, which is not positive. Nothing was
+     * watched.
+     */
+    public data class NotPositive(
+        override val path: Path,
+        val duration: Duration,
+    ) : FileError
 }
 
 /**
@@ -448,7 +481,7 @@ public enum class NameProblem {
     /** A NUL character, which a native file system call reads as the end of the path. */
     Nul,
 
-    /** Nothing, or only whitespace. */
+    /** Nothing: the empty string. A name of spaces is one name, as POSIX has it. */
     Blank,
 
     /** `.`, which names the folder it is in. */
@@ -457,7 +490,13 @@ public enum class NameProblem {
     /** `..`, which names the folder above. */
     DotDot,
 
-    /** A `/` or a `\`, which would make it more than one name. */
+    /**
+     * A path whose last name is `.` or `..`, which [delete], [deleteRecursively] and [moveTo] refuse, at either end of
+     * a move, as POSIX `rmdir`, `rename` and `rm` do: removing `dir/sub/..` would remove `dir`.
+     */
+    DotName,
+
+    /** A `/`, or on Windows a `\`, which would make it more than one name; elsewhere `\` is a character in a name. */
     Separator,
 
     /**
@@ -545,8 +584,8 @@ public enum class AtomicRefusal {
  * What is at a path. A FIFO, a device or a socket is told apart where the platform says what it is: Linux, Apple, and
  * the JVM on a file system with unix attributes. Android reads the same attribute, which has not been tested on a
  * device. Windows native, unverified there, calls a device such as `NUL` or `COM1` a [CharacterDevice] and a named
- * pipe a [Fifo], and looking one up opens it, so looking up a named pipe connects to its server. Elsewhere, such as on
- * the JVM on Windows, each of them is [Other].
+ * pipe a [Fifo], and looking one up opens it, so looking up a named pipe connects to its server. Elsewhere each of
+ * them is [Other].
  */
 public enum class FileType {
     Regular,
@@ -651,6 +690,19 @@ internal fun writeFailed(
     ?: FileError.WriteFailed(path, failure.causeAt(at?.path ?: path), failure, at.unlessAt(path))
 
 /**
+ * Appending to [path] failed for what [failure] says after [written] of its bytes went in: [FileError.PartlyWritten]
+ * when any did, else what [writeFailed] answers.
+ */
+internal fun appendFailed(
+    path: Path,
+    failure: Throwable,
+    written: Long,
+): FileError {
+    if (written <= 0L) return writeFailed(path, failure)
+    return FileError.PartlyWritten(path, written, failure.causeAt(path), (failure as? OsCallFailure)?.errno)
+}
+
+/**
  * Undoing a failed in-place write of [path] failed, for what [failure] says, refused at the path [failingAt] marked
  * when that is another path, with [backup] left to restore from.
  */
@@ -708,11 +760,21 @@ internal fun Throwable.ioCause(): SystemCause = (this as? OsCallFailure)?.ioCaus
 /** The cause the platform's own exception types stand for, [SystemCause.Other] where it has none. */
 internal expect fun Throwable.platformCause(): SystemCause
 
-/** A failed call kern made to the OS itself on [path], typed from the error code that call set, in [words]. */
+/** A write that stopped for [failure] once the first [written] bytes had gone in. */
+internal class Unwritten(
+    val written: Long,
+    val failure: Exception,
+)
+
+/**
+ * A failed call kern made to the OS itself on [path], typed from the error code that call set, in [words]; [errno] is
+ * that code where it was the C library's errno.
+ */
 internal class OsCallFailure(
     val ioCause: SystemCause,
     path: Path,
     words: String,
+    val errno: Int? = null,
 ) : IOException("$path: $words") {
     override val message: String get() = super.message.orEmpty()
 

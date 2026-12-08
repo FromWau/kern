@@ -11,6 +11,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
 import platform.posix.EFBIG
 import platform.posix.EPIPE
+import platform.posix.SIGINT
 import platform.posix.SIGPIPE
 import platform.posix.SIGXFSZ
 import platform.posix.getenv
@@ -76,16 +77,16 @@ class WriteSignalsLinuxTest {
     }
 
     @Test
-    fun `ending by a broken pipe after a shutdown request exits with the request's code`() {
+    fun `ending by a broken pipe after a shutdown request ends by the request's signal`() {
         val run = run("stop interrupted then end")
-        assertEquals(130, run.code, run.toString())
+        assertEquals(-SIGINT, run.code, run.toString())
     }
 
     @Test
-    fun `ending by a broken pipe while a shutdown handler runs waits for it and exits with its code`() {
+    fun `ending by a broken pipe while a shutdown handler runs waits for it and ends by the request's signal`() {
         val run = run("handler interrupted then end")
         assertEquals(listOf("install ok", "handler done"), run.after, run.toString())
-        assertEquals(130, run.code, run.toString())
+        assertEquals(-SIGINT, run.code, run.toString())
     }
 
     @Test

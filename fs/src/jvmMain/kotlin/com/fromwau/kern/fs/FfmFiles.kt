@@ -27,6 +27,10 @@ private const val STATX_BASIC_STATS = 0x7ff
 private const val F_GETFL = 3
 private const val F_SETFL = 4
 private const val READ_CHUNK_BYTES = 8192L
+private const val AT_REMOVEDIR = 0x200
+
+// struct dirent's name, the same in glibc and musl on every 64-bit Linux CPU.
+private const val DIRENT_NAME = 19L
 
 // struct statx, the same on every Linux CPU.
 private const val STATX_BYTES = 256L
@@ -70,8 +74,19 @@ internal class FfmFiles private constructor() {
         FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG),
         errnoState,
     )
+    private val renameCall = handle("rename", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
     private val strerror = handle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
     private val closeCall = handle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
+    private val opendirCall = handle("opendir", FunctionDescriptor.of(ADDRESS, ADDRESS), errnoState)
+    private val fdopendirCall = handle("fdopendir", FunctionDescriptor.of(ADDRESS, JAVA_INT), errnoState)
+    private val readdirCall = handle("readdir", FunctionDescriptor.of(ADDRESS, ADDRESS), errnoState)
+    private val closedirCall = handle("closedir", FunctionDescriptor.of(JAVA_INT, ADDRESS))
+    private val unlinkatCall = handle(
+        "unlinkat",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
+        errnoState,
+    )
+    private val errnoLocation = handle("__errno_location", FunctionDescriptor.of(ADDRESS))
 
     private fun MemorySegment.errno(): Int = errnoHandle.get(this, 0L) as Int
 
@@ -90,8 +105,90 @@ internal class FfmFiles private constructor() {
         if (fd >= 0) Opened.Fd(fd) else Opened.Failed(state.errno())
     }
 
+    /** Renames [from] to [to], replacing a file there: null once done, else why not. */
+    fun rename(
+        from: Path,
+        to: Path,
+    ): OsCallFailure? = Arena.ofConfined().use { arena ->
+        val state = arena.allocate(stateLayout)
+        val old = arena.allocateFrom(from.toString(), pathCharset)
+        val new = arena.allocateFrom(to.toString(), pathCharset)
+        if (renameCall.invokeWithArguments(state, old, new) as Int == 0) null else failure(state.errno(), from)
+    }
+
     fun close(fd: Int) {
         val _ = closeCall.invokeWithArguments(fd) as Int
+    }
+
+    /** The folder at [path] opened for reading, a link at it followed, or throws why not. */
+    fun openFolderStream(path: Path): MemorySegment = Arena.ofConfined().use { arena ->
+        val state = arena.allocate(stateLayout)
+        val stream = opendirCall.invokeWithArguments(state, arena.allocateFrom(path.toString(), pathCharset))
+        if (stream as MemorySegment == MemorySegment.NULL) throw failure(state.errno(), path)
+        stream
+    }
+
+    /** The folder open as [fd] as a stream to read, which takes [fd] over, or throws why not. */
+    fun folderStreamOf(
+        fd: Int,
+        about: Path,
+    ): MemorySegment = Arena.ofConfined().use { arena ->
+        val state = arena.allocate(stateLayout)
+        val stream = fdopendirCall.invokeWithArguments(state, fd) as MemorySegment
+        if (stream == MemorySegment.NULL) throw failure(state.errno(), about)
+        stream
+    }
+
+    /** Closes a folder stream, and the descriptor it was made from. */
+    fun closeFolderStream(stream: MemorySegment) {
+        val _ = closedirCall.invokeWithArguments(stream) as Int
+    }
+
+    /** The next entry [stream] reads. */
+    fun readEntry(stream: MemorySegment): FolderRead = Arena.ofConfined().use { arena ->
+        val state = arena.allocate(stateLayout)
+        // readdir answers null both at the end and on a failure, which only errno tells apart, and leaves it as it
+        // was at the end.
+        (errnoLocation.invokeWithArguments() as MemorySegment).reinterpret(Int.SIZE_BYTES.toLong()).set(JAVA_INT, 0, 0)
+        val entry = readdirCall.invokeWithArguments(state, stream) as MemorySegment
+        when {
+            entry != MemorySegment.NULL ->
+                FolderRead.Entry(entry.reinterpret(Long.MAX_VALUE).getString(DIRENT_NAME, pathCharset))
+            state.errno() != 0 -> FolderRead.Failed(state.errno())
+            else -> FolderRead.End
+        }
+    }
+
+    /**
+     * The names [stream] reads, `.` and `..` left out, each read by [read]; throws why a read failed, [about] naming
+     * the folder.
+     */
+    fun readNames(
+        stream: MemorySegment,
+        about: Path,
+        read: (MemorySegment) -> FolderRead = ::readEntry,
+    ): List<String> {
+        val names = mutableListOf<String>()
+        while (true) {
+            when (val next = read(stream)) {
+                is FolderRead.Entry -> if (next.name != "." && next.name != "..") names += next.name
+                FolderRead.End -> return names
+                is FolderRead.Failed -> throw failure(next.errno, about)
+            }
+        }
+    }
+
+    /** Removes [name] itself in the folder open as [folder], an empty folder when [isFolder], or throws why not. */
+    fun removeAt(
+        folder: Int,
+        name: String,
+        isFolder: Boolean,
+        about: Path,
+    ) = Arena.ofConfined().use { arena ->
+        val state = arena.allocate(stateLayout)
+        val flags = if (isFolder) AT_REMOVEDIR else 0
+        val done = unlinkatCall.invokeWithArguments(state, folder, arena.allocateFrom(name, pathCharset), flags) as Int
+        if (done != 0) throw failure(state.errno(), about)
     }
 
     /** What is at [name] in the folder open as [folder], a link there described as the link, or throws why not. */
@@ -145,7 +242,12 @@ internal class FfmFiles private constructor() {
         }
         val waiting = if (streams) 0 else OpenFlag.NONBLOCK.bit
         val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit or noFollow or waiting
-        val fd = when (val opened = openAt(AT_FDCWD, path.toString(), flags)) {
+        // An open that may not wait answers EWOULDBLOCK for a regular file another open holds a lease on.
+        val leased = { opened: Opened ->
+            opened is Opened.Failed && opened.errno == Errno.EAGAIN.linux &&
+                typeThere(path, followLinks) == FileType.Regular
+        }
+        val fd = when (val opened = waitingOutLeases(leased) { openAt(AT_FDCWD, path.toString(), flags) }) {
             is Opened.Fd -> opened.fd
             is Opened.Failed -> {
                 // An open for a device with nothing behind it, such as the terminal of a process that has none.
@@ -216,11 +318,11 @@ internal class FfmFiles private constructor() {
     }
 
     /** [errno] from a call on [about] as the failure fs types by its cause. */
-    private fun failure(
+    fun failure(
         errno: Int,
         about: Path,
     ): OsCallFailure {
-        return OsCallFailure(SystemCause.ofErrno(errno), about, reason(errno))
+        return OsCallFailure(SystemCause.ofErrno(errno), about, reason(errno), errno)
     }
 
     private fun reason(errno: Int): String {
@@ -263,6 +365,15 @@ internal class FfmFiles private constructor() {
 
         class Refused(val why: NativeUnavailable) : Made
     }
+}
+
+/** What one read of a folder stream gave. */
+internal sealed interface FolderRead {
+    data class Entry(val name: String) : FolderRead
+
+    data object End : FolderRead
+
+    data class Failed(val errno: Int) : FolderRead
 }
 
 /** What [FfmFiles.openAt] answered. */

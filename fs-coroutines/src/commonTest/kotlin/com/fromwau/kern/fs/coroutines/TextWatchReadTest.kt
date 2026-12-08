@@ -28,7 +28,6 @@ import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -137,12 +136,6 @@ class TextWatchReadTest {
         wait(interval)
 
         assertEquals(Ok("cpu 1"), texts.next())
-    }
-
-    @Test
-    fun `an interval that is not positive is refused`() {
-        assertFailsWith<IllegalArgumentException> { val _ = TextWatch.Read(Duration.ZERO) }
-        assertFailsWith<IllegalArgumentException> { val _ = TextWatch.Read(-interval) }
     }
 
     // procfs keeps size, modification time and change time still while the text moves, which is what this is for.

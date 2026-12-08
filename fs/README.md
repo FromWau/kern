@@ -138,8 +138,8 @@ name.nameProblem()?.let { problem -> return println("$name is not a file name: $
 `nameProblem()` tells you what keeps a string from being one name in a folder, or null when nothing does. It answers
 the first problem that applies, in this order:
 
-- `Nul`, `Blank`, `Dot`, `DotDot`.
-- `Separator` for a `/` or a `\`, on every platform.
+- `Nul`, `Blank` for the empty name, `Dot`, `DotDot`. A name of spaces is a name, as POSIX has it.
+- `Separator` for a `/`, and on Windows for a `\` too: elsewhere `\` is a character a name may hold.
 - `UnpairedSurrogate` for half of a surrogate pair on its own.
 - `TooLong` past 255 bytes.
 - With `staged = true`, `TooLongToStage` for a name too long to stage, which comes before `LeftoverName`.

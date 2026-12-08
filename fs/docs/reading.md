@@ -65,7 +65,12 @@ These hold for every call on this page.
     `TooLarge`. Give it for an endless device such as `/dev/zero`.
   - A folder, a socket and a `BlockDevice` stay `NotRegularFile`. A block device holds a whole disk, not a stream.
   - `trusted` judges the folder before the open, and the FIFO or device once it is open, so after its writer came.
-  - The JVM on Windows reads no stream, so there `streams` changes nothing.
+  - A signal caught during the open does not end it on native Linux and Apple: the open goes on waiting, as on the
+    JVM.
+- A file another program holds a Linux lease on, as Samba or an NFS server does, is read once the holder lets go. The
+  read waits for that at most `/proc/sys/fs/lease-break-time` (45 s by default) and a second, by which time Linux has
+  broken the lease itself.
+- A read that got every byte answers them even when closing the file fails afterwards, as Rust's `fs::read` does.
 - A file longer than `maxBytes` is `TooLarge`. `readPrefix(maxBytes)` reads at most that much and is never
   `TooLarge`.
 - `readText` decodes UTF-8 and reads bytes that are not valid UTF-8 as U+FFFD. `readBytes` hands back the bytes.
@@ -151,8 +156,7 @@ A cache keyed on `size` and `modifiedAt` can miss a change. A write of the same 
 `modifiedAt` on a write and `keepAttributes` on a copy can. Key the cache on `changedAt` too. kern never sets it, so
 it moves on every write.
 
-`changedAt` is null on the JVM on Windows and on the JVM without unix attributes. There size and time are all
-there is.
+`changedAt` is null only on Windows' FAT. There size and time are all there is.
 
 ### Find a command on PATH
 
@@ -242,6 +246,8 @@ on a platform.
 - `isSymlink()` does not follow the path, so a dangling link is one too, and nothing at all is `NotFound`.
 - Following a link is verified on Linux and the JVM.
 - `realPath()` is the absolute path with every link resolved, for a path that exists.
+- A path of `PATH_MAX` bytes or more, 4096 on Linux, is `Inaccessible` with the cause `NameTooLong`, as the system
+  refuses it. One name over 255 bytes is `NameTooLong` before anything is looked up.
 
 **Permissions:**
 
@@ -261,17 +267,15 @@ on a platform.
   decides what runs.
 - `currentUserId()` is the effective uid, the user `ownedByMe` compares the owner with. It is what D-Bus `EXTERNAL`
   authentication and a polkit `unix-user` subject ask for.
-- `currentUserId()` is `geteuid` on Linux and `Os.geteuid` on Android. The JVM asks the JDK's `UnixSystem`
-  once per process, which reads `getuid`, the same uid unless the JVM was started setuid; it is null on a JVM
-  without the `jdk.security.auth` module.
+- `currentUserId()` is `geteuid` on Linux and `Os.geteuid` on Android. The JVM reads the owner of Linux's
+  `/proc/self`, the effective uid too. Off Linux, as on macOS, it asks the JDK's `UnixSystem`, which reads `getuid`,
+  the same uid unless the JVM was started setuid; there it is null without the `jdk.security.auth` module.
 - `currentUserId()` is null on Windows, where a user is a SID rather than a number.
 
 **`info()` by platform:**
 
-- The JVM on Windows reads no `permissions`, owner, `changedAt` or `links`, so those are null.
-- The JVM on a file system with POSIX permissions but no unix attributes reads no `changedAt` and no setuid, setgid or
-  sticky bits.
-- Android reads the modification time in a second lookup, so a file replaced in between can mix the two.
+- Linux, Android and the JVM read every field from one `stat` of the file, so a file replaced meanwhile never mixes
+  two files' fields.
 - `changedAt` moves on a content or attribute change, such as a `chmod`, or a write that put an old modification
   time back.
 

@@ -47,7 +47,8 @@ import kotlinx.io.files.Path
  * @param maxBytes the largest file read; a larger one is [FileError.TooLarge]. A procfs or sysfs file reports a size
  *   of 0 and is read to its end, so this bounds what it gives.
  * @param trusted reads as [readText] with `trusted` does, refusing a file or folder someone besides you may change.
- * @param watch how a change is noticed: the system's watch, a lookup on a timer, or a read on a timer.
+ * @param watch how a change is noticed: the system's watch, a lookup on a timer, or a read on a timer. One given a
+ *   duration that is not positive is answered with [FileError.NotPositive], and the flow ends.
  * @param dispatcher where the lookups, the reads and the system's watch run; defaults to `Dispatchers.IO` threads not
  *   bound by its limit of 64, so many watches never starve other work there. `Dispatchers.Unconfined` runs them on
  *   the collector's thread, the waits for a change too.
@@ -61,6 +62,10 @@ public fun Path.textChanges(
 ): Flow<Result<String, FileError>> = when (watch) {
     is Watch -> everyChange(watch, dispatcher).readOnEach(this, maxBytes, trusted, dispatcher)
     is TextWatch.Read -> flow {
+        watch.notPositiveFor(this@textChanges)?.let { error ->
+            emit(Err(error))
+            return@flow
+        }
         while (true) {
             emit(withContext(dispatcher) { readText(maxBytes, trusted) })
             delay(watch.every)
@@ -76,7 +81,7 @@ internal fun Flow<Result<FileInfo, FileError>>.readOnEach(
     dispatcher: CoroutineDispatcher,
 ): Flow<Result<String, FileError>> = map { answer ->
     when (val about = (answer as? Result.Error)?.error) {
-        is FileError.Unwatchable, is FileError.WatchRefused -> Err(about)
+        is FileError.Unwatchable, is FileError.WatchRefused, is FileError.NotPositive -> Err(about)
         else -> withContext(dispatcher) { file.readText(maxBytes, trusted) }
     }
 }

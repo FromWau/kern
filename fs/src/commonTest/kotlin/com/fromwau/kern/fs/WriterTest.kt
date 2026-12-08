@@ -19,7 +19,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.io.files.Path
@@ -1290,8 +1289,8 @@ class WriterTest {
     }
 
     @Test
-    fun `leftovers of a negative depth is an IllegalArgumentException`() {
-        assertFailsWith<IllegalArgumentException> { writer.leftovers(depth = -1) }
+    fun `leftovers of a negative depth is NegativeDepth at the root and reads nothing`() {
+        assertEquals(Err(FileError.NegativeDepth(writer.root, -1)), writer.leftovers(depth = -1))
     }
 
     @Test

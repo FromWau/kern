@@ -39,7 +39,10 @@ public interface Terminal {
     /** Writes [text] to standard error; an interrupt is thrown as by [out]. */
     public fun err(text: String)
 
-    /** Usable width in columns, or 0 when unknown, which means "do not wrap". */
+    /**
+     * Usable width in columns, or 0 when unknown, which means "do not wrap". [defaultTerminal] reads it once, when it
+     * makes the terminal, so it does not follow a later resize of the window.
+     */
     public val columns: Int get() = 0
 
     /** Whether ANSI colour is appropriate for standard output right now. */
@@ -200,12 +203,13 @@ public sealed interface WriteError : ResultError {
     /**
      * The system refused the write for [cause], read from the error number [errno] it set. The causes a write can
      * meet: [SystemCause.NoSpace] (`ENOSPC`, `EDQUOT`), [SystemCause.BadDescriptor] (`EBADF`, as after `>&-`),
-     * [SystemCause.FileTooLarge] (`EFBIG`, past `ulimit -f`), [SystemCause.InputOutput] (`EIO`, a failing device or a
-     * terminal that hung up), [SystemCause.WouldBlock] (`EAGAIN`, a non-blocking stream that is full),
-     * [SystemCause.Denied] (`EPERM`, `EACCES`), [SystemCause.InvalidInput] (`EINVAL`), [SystemCause.WriteZero] (a WASI
-     * host that took none of the bytes, with [errno] null) and [SystemCause.Other] for any number kern names no cause
-     * for. [errno] is the platform's own number: the C library's errno on native targets, the preview1 errno under
-     * WASI, and on Node the negated `errno` of its error, the system's own on Linux and macOS.
+     * [SystemCause.FileTooLarge] (`EFBIG`, past `ulimit -f`, once kern:process's `handleWriteSignals()` keeps `SIGXFSZ`
+     * from ending the process first), [SystemCause.InputOutput] (`EIO`, a failing device or a terminal that hung up),
+     * [SystemCause.WouldBlock] (`EAGAIN`, a non-blocking stream that is full), [SystemCause.Denied] (`EPERM`,
+     * `EACCES`), [SystemCause.InvalidInput] (`EINVAL`), [SystemCause.WriteZero] (a WASI host that took none of the
+     * bytes, with [errno] null) and [SystemCause.Other] for any number kern names no cause for. [errno] is the
+     * platform's own number: the C library's errno on native targets, the preview1 errno under WASI, and on Node the
+     * negated `errno` of its error, the system's own on Linux and macOS.
      */
     public data class Refused(
         override val stream: Stream,

@@ -275,7 +275,7 @@ You do not need this part on a first read. Come back when a scan finds something
 - `depth` is how many levels of folders below are read too. They are merged into one scan in the same order.
 - `0`, the default, reads the folder alone. `1` reads it and each folder directly in it. `Int.MAX_VALUE` reads every
   folder below.
-- A negative `depth` throws `IllegalArgumentException`.
+- A negative `depth` answers `FileError.NegativeDepth(path, depth)` and reads nothing.
 - A folder below that cannot be listed goes into `failed`. One gone by then is passed over.
 - A scan lists a staged folder once and never looks inside it.
 - A link to a folder is never entered. If the scan would have entered it were it a folder, it is listed in

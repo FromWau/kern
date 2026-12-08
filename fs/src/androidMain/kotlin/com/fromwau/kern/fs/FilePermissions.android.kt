@@ -48,4 +48,4 @@ internal inline fun <T> osCall(
 }
 
 internal fun ErrnoException.typed(path: Path): OsCallFailure =
-    OsCallFailure(SystemCause.ofErrno(errno), path, message ?: "errno $errno")
+    OsCallFailure(SystemCause.ofErrno(errno), path, message ?: "errno $errno", errno)

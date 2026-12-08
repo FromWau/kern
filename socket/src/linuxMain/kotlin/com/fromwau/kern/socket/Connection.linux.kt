@@ -11,6 +11,7 @@ import com.fromwau.kern.socket.libc.kern_socket_pair
 import com.fromwau.kern.socket.libc.kern_socket_receive
 import com.fromwau.kern.socket.libc.kern_socket_send
 import com.fromwau.kern.text.encodeUtf8
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.MemScope
@@ -29,6 +30,7 @@ import kotlinx.coroutines.delay
 import platform.linux.sockaddr_un
 import platform.posix.AF_UNIX
 import platform.posix.F_DUPFD_CLOEXEC
+import platform.posix.MSG_CTRUNC
 import platform.posix.SHUT_WR
 import platform.posix.errno
 import platform.posix.fcntl
@@ -36,6 +38,7 @@ import platform.posix.iovec
 import platform.posix.msghdr
 import platform.posix.shutdown
 import platform.posix.sockaddr
+import platform.posix.socklen_t
 import platform.posix.close as closeFd
 import platform.posix.connect as connectFd
 
@@ -51,7 +54,7 @@ internal actual suspend fun connectTo(path: String): Result<Connection, SocketEr
             val answer = memScoped {
                 val address = socketAddress(path)
                     ?: return Err(SocketError.PathTooLong(path))
-                val connected = connectFd(fd, address.ptr.reinterpret<sockaddr>(), sizeOf<sockaddr_un>().convert())
+                val connected = connectFd(fd, address.pointer, address.length)
                 if (connected == 0) 0 else errno
             }
             if (answer == 0) break
@@ -94,16 +97,23 @@ internal actual fun duplicateDescriptor(number: Int): Result<Int, SocketError> {
     return if (copy < 0) Err(SocketCall.Duplicate.failed(errno)) else Ok(copy)
 }
 
-/** A `sockaddr_un` naming [path], or null where [path] does not fit in one. */
+/** A socket address for `bind` and `connect`: [pointer], and its [length] in bytes. */
 @OptIn(ExperimentalForeignApi::class)
-internal fun MemScope.socketAddress(path: String): sockaddr_un? {
+internal class SocketAddress(val pointer: CPointer<sockaddr>, val length: socklen_t)
+
+/**
+ * A `sockaddr_un` naming [path], as long as the family, the path and its NUL, or null where [path] does not fit in
+ * one.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun MemScope.socketAddress(path: String): SocketAddress? {
     val bytes = path.encodeUtf8()
     val address = alloc<sockaddr_un>()
     if (bytes.size >= sizeOf<sockaddr_un>() - SUN_PATH_OFFSET) return null
     address.sun_family = AF_UNIX.convert()
     bytes.forEachIndexed { index, byte -> address.sun_path[index] = byte }
     address.sun_path[bytes.size] = 0
-    return address
+    return SocketAddress(address.ptr.reinterpret(), (SUN_PATH_OFFSET + bytes.size + 1).convert())
 }
 
 /** [fd] as a [Connection] waiting on the shared poller, or closed where the poller will not take it. */
@@ -148,7 +158,7 @@ private class PosixConnection(
                 }
                 if (count >= 0) Rights.decode(control, message.msg_controllen.toInt()).mapTo(fds, ::OwnedFd)
                 when {
-                    count > 0 -> Received.Bytes(count.toInt())
+                    count > 0 -> Received.Bytes(count.toInt(), message.msg_flags and MSG_CTRUNC != 0)
                     count == 0L -> Received.HungUp
                     else -> failedReceive(errno)
                 }

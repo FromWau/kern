@@ -24,17 +24,18 @@ import kotlinx.io.files.Path
  * ```
  *
  * Each [AppendFile.append] lands at the file's end in one write, so lines appended by two processes to one local
- * file never tear each other. A symlink is followed and the file it points at is opened. For a log in a folder of your
- * app, [Writer.openAppend] never follows a link at the name.
+ * file never tear each other, unless the system cuts a write short, as on a nearly full disk. A symlink is followed
+ * and the file it points at is opened. For a log in a folder of your app, [Writer.openAppend] never follows a link at
+ * the name.
  *
  * @param reopen whether the [AppendFile] keeps the file it opened, [Reopen.Never], or opens the path again once
  *   another tool has moved or deleted that file, [Reopen.WhenMoved].
  * @param ownerOnly leaves the file readable and writable by its owner alone, `600`, before the first append: a new
  *   file is created so, never wider for a moment, and an existing one is narrowed to it, as is each file a
- *   [Reopen.WhenMoved] reopen opens. A file this user does not own cannot be narrowed, which is
- *   [FileError.WriteFailed], as for a write's `ownerOnly`. Each missing folder made on the way is `700`, as
- *   [createDirectories] makes them with `ownerOnly`. It applies on Linux, Apple, Android and the JVM on a file system
- *   with POSIX permissions, and Windows ignores it.
+ *   [Reopen.WhenMoved] reopen opens. As for a write's `ownerOnly`, a file this user does not own is
+ *   [FileError.WriteFailed], unless the process may change the mode of any file, as root may. Each missing folder made
+ *   on the way is `700`, as [createDirectories] makes them with `ownerOnly`. It applies on Linux, Apple, Android and
+ *   the JVM on a file system with POSIX permissions, and Windows ignores it.
  * @return the open file; [FileError.NotRegularFile] when a directory, FIFO, device or socket is at the path,
  *   [FileError.Inaccessible] when the path may not be looked up, the error creating the parent folders gave, or
  *   [FileError.WriteFailed] with the platform's cause when the file would not open or could not be narrowed. A path
@@ -111,8 +112,9 @@ private fun Path.openOnce(ownerOnly: Boolean): Result<AppendFile, FileError> {
  * A file [openAppend] opened, which every [append] adds to at its end.
  *
  * Nothing here throws, except that an [append] throws what a [Reopen.WhenMoved]'s `onReopen` throws. Use it from one
- * thread at a time, and close it once no call is running: an [append] or [lastByte] after [close] fails with
- * [FileError.Closed]. Closing it again does nothing.
+ * thread at a time, and end it once no call is running, with [finish] where you need to know that what you appended
+ * reached the disk, or [close]: an [append] or [lastByte] after either fails with [FileError.Closed]. Closing it again
+ * does nothing.
  */
 public interface AppendFile : AutoCloseable {
     /** The path the file was opened at, which may name another file or nothing by now: see [state]. */
@@ -120,12 +122,31 @@ public interface AppendFile : AutoCloseable {
 
     /**
      * Appends [bytes] at the end of the file in one write, so another process appending to the same local file
-     * lands before or after them, never inside. A network file system does not promise that.
+     * lands before or after them, never inside. A network file system does not promise that, and neither does a
+     * write the system cuts short, as on a nearly full disk: the rest then goes in a second write, after which a
+     * line another process appended between the two tears this one.
      *
-     * @return [FileError.WriteFailed] with the platform's cause, such as a full disk, when part of [bytes] may have
-     *   been written; [FileError.Closed] after [close].
+     * @return [FileError.PartlyWritten] with how many bytes went in when the system refused the rest, such as on a
+     *   full disk; [FileError.WriteFailed] with the platform's cause when none did; [FileError.Closed] after [close]
+     *   or [finish].
      */
     public fun append(bytes: ByteArray): EmptyResult<FileError>
+
+    /**
+     * Forces what was appended to the disk and closes the file, as `fsync` and then `close` do, so a failure either
+     * reports is yours to see: a network file system or a disk quota can refuse appends only then. The file is closed
+     * whatever the outcome.
+     *
+     * @return [FileError.WriteFailed] with the cause the platform gave for the sync or the close, the first that
+     *   failed; [FileError.Closed] when it was already closed or finished.
+     */
+    public fun finish(): EmptyResult<FileError>
+
+    /**
+     * Closes the file without a word about a failure the system reports only then, so it suits `use {}`. Call [finish]
+     * instead where appends must not be lost without notice.
+     */
+    override fun close()
 
     /**
      * Whether [path] still names this open file, as [AppendState] describes.
@@ -250,6 +271,12 @@ internal class ReopeningAppendFile(
         else -> open.lastByte()
     }
 
+    override fun finish(): EmptyResult<FileError> {
+        if (closed) return Err(FileError.Closed(path))
+        closed = true
+        return if (deletedAndClosed) Ok(Unit) else open.finish()
+    }
+
     override fun close() {
         closed = true
         if (!deletedAndClosed) open.close()
@@ -266,4 +293,6 @@ internal class ShownAppendFile(
     override fun state(): Result<AppendState, FileError> = file.state().mapError(shown)
 
     override fun lastByte(): Result<Byte?, FileError> = file.lastByte().mapError(shown)
+
+    override fun finish(): EmptyResult<FileError> = file.finish().mapError(shown)
 }

@@ -26,7 +26,7 @@ import platform.windows.Sleep
 import platform.windows.TRUE
 import platform.windows.WINBOOL
 
-private val handler = AtomicReference<((ShutdownRequest) -> Int)?>(null)
+private val handler = AtomicReference<((ShutdownRequest) -> Int?)?>(null)
 private val requested = AtomicBoolean(false)
 private val stopRequest = AtomicReference<ShutdownRequest?>(null)
 private val stopExitCode = AtomicReference<Int?>(null)
@@ -36,7 +36,7 @@ private val exitHookAdded = AtomicBoolean(false)
  * Console control events: Ctrl-C and Ctrl-Break are [ShutdownRequest.Interrupt], closing the console
  * [ShutdownRequest.Hangup].
  */
-internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int): EmptyResult<ShutdownError> {
+internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError> {
     handler.store(onRequest)
     if (SetConsoleCtrlHandler(staticCFunction(::onControlEvent), TRUE) == FALSE) {
         return Err(ShutdownError.System(GetLastError().toInt()))
@@ -57,7 +57,7 @@ private fun onControlEvent(event: DWORD): WINBOOL {
     // Only reporting what the handler threw can throw here. Escaping this C callback would abort the process, so the
     // failure ends it with the request's code instead, as a handler that throws does.
     val exitCode = try {
-        checkNotNull(handler.load())(request)
+        checkNotNull(handler.load())(request) ?: request.exitCode
     } catch (_: Throwable) {
         request.exitCode
     }

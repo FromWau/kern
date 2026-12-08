@@ -26,8 +26,11 @@ Part of [`process`](../README.md).
 
 **Linux:**
 
-- `atexit` handlers you registered after the call run first.
+- `atexit` handlers you registered after the call run first, then C stdio's buffered output is flushed. Without an
+  `exitCode` the process then ends by the request's signal, as it would without kern.
 - An exception escaping `main` ends the process as Kotlin/Native does, at once, without the stop's code.
+- A loop blocked in a read or write without a timeout, on a pipe, a terminal or a socket, keeps waiting after a
+  request and never checks `stop.requested`. Wait with a timeout, as `poll` does, and check between waits.
 
 ## On the JVM, with a handler instead
 

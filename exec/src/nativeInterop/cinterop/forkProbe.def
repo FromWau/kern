@@ -1,5 +1,6 @@
 package = com.fromwau.kern.exec.forkprobe
 ---
+#define _GNU_SOURCE
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
@@ -43,4 +44,11 @@ static int kern_probe_start_spam(int signal) {
 static void kern_probe_stop_spam(void) {
     kern_probe_spamming = 0;
     pthread_join(kern_probe_spammer, 0);
+}
+
+// Test-only: swaps this process's environ for entries, which may hold what setenv refuses; returns the one it had.
+static char **kern_probe_swap_environ(char **entries) {
+    char **previous = environ;
+    environ = entries;
+    return previous;
 }

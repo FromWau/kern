@@ -20,6 +20,7 @@ import platform.posix.SOCK_STREAM
 import platform.posix.bind
 import platform.posix.chmod
 import platform.posix.close
+import platform.posix.getuid
 import platform.linux.sockaddr_un
 import platform.posix.socket
 import kotlin.test.AfterTest
@@ -64,6 +65,23 @@ class RefusedTest {
     }
 
     @Test
+    fun `a connect through a folder this user may not search is Denied and not NotFound`() = runBlocking<Unit> {
+        // Root searches any folder, so there is nothing to refuse.
+        if (getuid() == 0u) return@runBlocking
+        val folder = Path(scratch, "shut")
+        folder.createDirectories().assertSuccess()
+        val inFolder = Path(folder, "server").toString()
+        UnixSocketServer.listen(inFolder).assertSuccess().use {
+            assertEquals(0, chmod(folder.toString(), READ_AND_WRITE))
+            try {
+                assertEquals(Err(SocketError.Denied(inFolder)), UnixSocket.connect(inFolder))
+            } finally {
+                chmod(folder.toString(), ALL_FOR_OWNER)
+            }
+        }
+    }
+
+    @Test
     fun `a listen in a folder this user may not write to is Denied`() = runBlocking<Unit> {
         val folder = Path(scratch, "read-only")
         folder.createDirectories().assertSuccess()
@@ -76,5 +94,11 @@ class RefusedTest {
     private companion object {
         // 0555: everyone may list and enter the folder, nobody may add to it.
         const val READ_AND_SEARCH = 0x16du
+
+        // 0600: the owner may list and change the folder, but not reach what is in it.
+        const val READ_AND_WRITE = 0x180u
+
+        // 0700.
+        const val ALL_FOR_OWNER = 0x1c0u
     }
 }

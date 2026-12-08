@@ -1,6 +1,5 @@
 package com.fromwau.kern.socket
 
-import com.fromwau.kern.fs.exists
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -22,7 +21,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.io.Buffer
-import kotlinx.io.files.Path
 import kotlinx.io.indexOf
 import kotlinx.io.readByteArray
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -121,7 +119,8 @@ public class UnixSocket internal constructor(private val connection: Connection)
      *
      * @return the bytes; [SocketError.Closed] where the other end hangs up first or this socket is closed,
      *   [SocketError.ReadInProgress] where another read runs, [SocketError.NegativeCount] where [count] is below 0,
-     *   and [SocketError.Failed] where waiting for the socket fails.
+     *   [SocketError.DescriptorsDropped] where the system closed descriptors sent with the bytes it reached, and
+     *   [SocketError.Failed] where waiting for or reading the socket fails.
      */
     public suspend fun readExactly(count: Int): Result<ByteArray, SocketError> = reading {
         if (count < 0) return@reading Err(SocketError.NegativeCount(count))
@@ -139,8 +138,9 @@ public class UnixSocket internal constructor(private val connection: Connection)
      *
      * @param terminator what ends a line; an empty one ends an empty line at once.
      * @return the line; [SocketError.Closed] where the other end hangs up before one ends or this socket is
-     *   closed, [SocketError.ReadInProgress] where another read runs, and [SocketError.Failed] where waiting for the
-     *   socket fails.
+     *   closed, [SocketError.ReadInProgress] where another read runs, [SocketError.DescriptorsDropped] where the
+     *   system closed descriptors sent with the bytes it reached, and [SocketError.Failed] where waiting for or
+     *   reading the socket fails.
      */
     public suspend fun readLine(terminator: String = "\n"): Result<String, SocketError> {
         val end = terminator.encodeUtf8()
@@ -151,7 +151,8 @@ public class UnixSocket internal constructor(private val connection: Connection)
      * Everything until the other end stops writing.
      *
      * @return the bytes, also once this socket is closed during the read; [SocketError.ReadInProgress] where
-     *   another read runs, and [SocketError.Failed] where waiting for the socket fails.
+     *   another read runs, [SocketError.DescriptorsDropped] where the system closed descriptors sent with the bytes
+     *   it reached, and [SocketError.Failed] where waiting for or reading the socket fails.
      */
     public suspend fun readToEnd(): Result<ByteArray, SocketError> = reading {
         val ended = fillToEnd()
@@ -204,11 +205,12 @@ public class UnixSocket internal constructor(private val connection: Connection)
             when (received) {
                 is Received.Bytes -> {
                     unread.write(chunk, 0, received.count)
-                    return Ok(Unit)
+                    return if (received.descriptorsDropped) Err(SocketError.DescriptorsDropped) else Ok(Unit)
                 }
 
                 Received.NothingYet -> users.awaitUnlessClosed { connection.awaitReadable() }.onError { return Err(it) }
                 Received.HungUp -> return Err(SocketError.Closed)
+                is Received.Failed -> return Err(received.error)
             }
         }
     }
@@ -249,20 +251,21 @@ public class UnixSocket internal constructor(private val connection: Connection)
          *
          * @param path the socket file to connect to.
          * @param dispatcher where the system calls of the connect run; defaults to `Dispatchers.IO`.
-         * @return the socket; [SocketError.NotFound] where there is no socket file at [path],
-         *   [SocketError.Refused] where there is one but nothing accepts on it, as is left behind when its server
-         *   dies, [SocketError.Denied] where this user may not connect, [SocketError.PathTooLong] where [path] does
-         *   not fit in a socket address, [SocketError.Unsupported] on a JVM that cannot reach the system's sockets,
-         *   and [SocketError.Failed] where connecting fails otherwise, such as when the process has as many
-         *   descriptors open as it may.
+         * @return the socket; [SocketError.InvalidPath] where [path] is empty or holds a NUL or half a surrogate
+         *   pair, [SocketError.NotFound] where nothing is at [path] or a folder on the way is missing or a file,
+         *   [SocketError.Refused] where something is there but nothing accepts on it, as is left behind when its
+         *   server dies, [SocketError.Denied] where this user may not connect, also for a folder on the way it may not
+         *   search, [SocketError.PathTooLong] where [path] does not fit in a socket address,
+         *   [SocketError.Unsupported] on a JVM that cannot reach the system's sockets, and [SocketError.Failed] where
+         *   connecting fails otherwise, such as [com.fromwau.kern.host.SystemCause.Loop] for a link loop on the way
+         *   or when the process has as many descriptors open as it may.
          */
         public suspend fun connect(
             path: String,
             dispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): Result<UnixSocket, SocketError> = madeOn(dispatcher) {
-            // Checked first: without native access no path is found, so every connect would be NotFound.
+            pathProblemOf(path)?.let { return@madeOn Err(SocketError.InvalidPath(path, it)) }
             unableToReach?.let { return@madeOn Err(SocketError.Unsupported(it)) }
-            if (!Path(path).exists()) return@madeOn Err(SocketError.NotFound(path))
             connectTo(path).map(::UnixSocket)
         }
 

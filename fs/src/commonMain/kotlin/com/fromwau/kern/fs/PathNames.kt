@@ -41,9 +41,10 @@ public val Path.nameWithoutExtension: String
 
 /**
  * What keeps this string from being one name in a folder, such as a file name a user typed, or null when it can be
- * one. `/` and `\` are both [NameProblem.Separator] on every platform, so a name that passes is one name on Windows
- * too. Half of a surrogate pair on its own is [NameProblem.UnpairedSurrogate], and a name the JVM's file name encoding
- * cannot spell, as under a C locale, is [NameProblem.Unencodable]. A name longer than 255 bytes in UTF-8 is
+ * one. The empty string is [NameProblem.Blank], while a name of spaces is one name, as POSIX has it. `/` is
+ * [NameProblem.Separator] on every platform, and `\` on Windows only, where it separates names. Half of a surrogate
+ * pair on its own is [NameProblem.UnpairedSurrogate], and a name the JVM's file name encoding cannot spell, as under a
+ * C locale, is [NameProblem.Unencodable]. A name longer than 255 bytes in UTF-8 is
  * [NameProblem.TooLong], once every other check has passed. Last, a name shaped like a copy a write leaves beside its
  * file, such as `.notes.md.<id>.tmp`, is [NameProblem.LeftoverName]. Only the string is inspected: nothing is looked
  * up.
@@ -95,8 +96,8 @@ private fun OneNameProblem.toNameProblem(): NameProblem = when (this) {
  * A leading `/` or `\`, or a drive such as `C:` at the start, is [RelativePathProblem.Absolute] on every platform. Any
  * other string is split at each `/`, and the first name [nameProblem] refuses is [RelativePathProblem.BadName], so
  * `a/../b` is `..` as [NameProblem.DotDot], `a//b` and `bin/` hold an empty name, [NameProblem.Blank], and a `\` inside
- * a name is [NameProblem.Separator]. The empty string is one empty name, `BadName(0, "", Blank)`, a name longer
- * than 255 bytes in UTF-8 is [NameProblem.TooLong], and a name shaped like a write's leftover is
+ * a name is [NameProblem.Separator] on Windows. The empty string is one empty name, `BadName(0, "", Blank)`, a name
+ * longer than 255 bytes in UTF-8 is [NameProblem.TooLong], and a name shaped like a write's leftover is
  * [NameProblem.LeftoverName]: [Writer] calls that make an entry refuse it, while those that read or remove one take it.
  *
  * @param staged judges the last name as `nameProblem(staged = true)` does, so a path for one of the calls

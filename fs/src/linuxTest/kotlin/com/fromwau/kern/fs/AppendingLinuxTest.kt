@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
@@ -128,7 +129,19 @@ class AppendingLinuxTest {
     }
 
     @Test
-    fun `a write past the file size limit is WriteFailed for FileTooLarge in the system's words`() {
+    fun `an append the file size limit cuts short is PartlyWritten with the bytes that went in`() {
+        val opened = file.openAppend().assertSuccess()
+
+        val refused = withFileSizeLimit(bytes = 4) { opened.append("past the limit\n".encodeToByteArray()) }
+        opened.close()
+
+        assertEquals(Err(FileError.PartlyWritten(file, written = 4, SystemCause.FileTooLarge, errno = 27)), refused)
+        assertEquals("past", file.readRaw())
+    }
+
+    @Test
+    fun `an append past the file size limit that writes nothing is WriteFailed for FileTooLarge in the system's words`() {
+        file.writeRaw("full")
         val opened = file.openAppend().assertSuccess()
 
         val refused = withFileSizeLimit(bytes = 4) { opened.append("past the limit\n".encodeToByteArray()) }
@@ -137,6 +150,20 @@ class AppendingLinuxTest {
         val error = refused.assertError<FileError.WriteFailed>()
         assertEquals(SystemCause.FileTooLarge, error.cause)
         assertEquals("$file: File too large", error.exception?.message)
+    }
+
+    @Test
+    fun `finish syncs and closes the file and a later call is Closed`() {
+        val opened = file.openAppend().assertSuccess()
+        opened.appendLine("kept").assertSuccess()
+
+        val finished = opened.finish()
+
+        assertEquals(Ok(Unit), finished)
+        assertEquals(Err(FileError.Closed(file)), opened.finish())
+        assertEquals(Err(FileError.Closed(file)), opened.append("late".encodeToByteArray()))
+        assertEquals(Ok(AppendState.Closed), opened.state())
+        assertEquals("kept\n", file.readRaw())
     }
 
     @Test

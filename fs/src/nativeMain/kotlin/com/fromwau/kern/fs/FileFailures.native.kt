@@ -17,11 +17,11 @@ import platform.posix.strerror
 internal actual fun Throwable.platformCause(): SystemCause = SystemCause.Other
 
 /**
- * The failure the last system call reported through `errno`, in the platform's words, led by [about], the file the
- * call was made on. Read it right after the call.
+ * The failure the last system call reported through `errno`, or [code] when given, in the platform's words, led by
+ * [about], the file the call was made on. Read it right after the call.
  */
 @OptIn(ExperimentalForeignApi::class, InternalKernApi::class)
-internal fun errnoFailure(about: Path): OsCallFailure {
-    val code = errno
-    return OsCallFailure(SystemCause.ofErrno(code), about, strerror(code)?.toKString() ?: "errno $code")
-}
+internal fun errnoFailure(
+    about: Path,
+    code: Int = errno,
+): OsCallFailure = OsCallFailure(SystemCause.ofErrno(code), about, strerror(code)?.toKString() ?: "errno $code", code)

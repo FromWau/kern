@@ -25,15 +25,21 @@ fun Writer.openAppend(
 
 - `openAppend()` creates the file and its missing folders. It answers an `AppendFile`, which you `close()` or wrap in
   `use { }`.
+- `finish()` syncs the file to disk and closes it, and answers `WriteFailed` when either fails. A network file system
+  or a disk quota can refuse appends only then, which `close()` passes over in silence.
 - Each `append(bytes)` lands at the end in one write, so lines two processes append to one local file never tear.
+  A write the system cuts short, as on a nearly full disk, is the exception: the rest goes in a second write, and a
+  line another process appends between the two tears it.
 - `appendLine(text)` appends `text` as UTF-8 and a `\n` in that one write. A `\n` inside `text` is written as it is.
 - `ownerOnly = true` leaves the file `600` before the first append. A new one is created so, and one already there is
-  narrowed. One another user owns is `WriteFailed`. Windows ignores it.
+  narrowed. One another user owns is `WriteFailed`, unless the process may change any file's mode, as root may.
+  Windows ignores it.
 - Through a `Writer`, a folder on the way that leads out is `Escapes`.
 - Through a `Writer`, a link at the name is `NotRegularFile(path, Symlink)` and is never appended through.
   `replaceLink = true` puts a new file in its place.
-- A folder, FIFO or device at the path is `NotRegularFile`. A write the system refuses is `WriteFailed`.
-- `append` and `lastByte()` on a closed `AppendFile` are `Closed`.
+- A folder, FIFO or device at the path is `NotRegularFile`. A write the system refuses is `WriteFailed`, or
+  `PartlyWritten(path, written, cause, errno)` when the first `written` bytes went in before it refused the rest.
+- `append`, `lastByte()` and `finish()` on a closed `AppendFile` are `Closed`.
 
 ### Reopen
 
@@ -58,7 +64,7 @@ Keep the default when a link there may be meant, such as one a user points at a 
 refuses such a link as `NotRegularFile`.
 
 A reopen can fail. Then it is that append's error, and the append writes nothing. The next append tries again, so
-keep the line and [append it again](#append-a-line-again-after-a-failed-append) to lose none.
+keep the line and [append it again](#append-the-rest-after-a-failed-append) to lose none.
 
 ### Start each new file with a header
 
@@ -82,20 +88,20 @@ val unfinished = log.lastByte().getOrElse { return report(it) }.let { it != null
 
 `lastByte()` reads only the last byte. It is null for an empty file.
 
-### Append a line again after a failed append
+### Append the rest after a failed append
 
 ```kotlin
-fun AppendFile.appendLineAgain(line: String): EmptyResult<FileError> {
-    val torn = lastByte().getOrElse { return Err(it) }.let { it != null && it != '\n'.code.toByte() }
-    if (torn) append("\n".encodeToByteArray()).onError { return Err(it) }
-    return appendLine(line)
+fun AppendFile.appendRest(bytes: ByteArray, failure: FileError): EmptyResult<FileError> = when (failure) {
+    is FileError.PartlyWritten -> append(bytes.copyOfRange(failure.written.toInt(), bytes.size))
+    else -> append(bytes)
 }
 
-log.appendLine(line).onError { log.appendLineAgain(line).onError(::report) }
+val line = "$text\n".encodeToByteArray()
+log.append(line).onError { log.appendRest(line, it).onError(::report) }
 ```
 
-A `WriteFailed` from the append may have written part of the line. Finishing that part with a `\n` first starts the
-line again on a line of its own. After an append that wrote nothing, the last line is finished, so no `\n` is added.
+A `PartlyWritten` says how many bytes of the append went in, so the retry appends only those that did not, and the
+line ends up in the file once. Any other failure wrote nothing, so the whole line goes again.
 
 ## Reference
 
@@ -133,7 +139,7 @@ makes on the way are `700`, as [Create folders](folders-and-moves.md#create-fold
   could not be looked up.
 - Through a `Writer`, each reopen goes through the writer again, so a link put at the name is that append's
   `NotRegularFile`, and the next append tries again. With `replaceLink = true`, the new file replaces the link instead.
-- A `WriteFailed` from the append itself may have written part of the line. `lastByte()` shows it.
+- A `PartlyWritten` from the append itself says how much of the line it wrote. A `WriteFailed` wrote none of it.
 
 **Rotators:**
 

@@ -16,7 +16,6 @@ import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.readBytes
 import platform.posix.F_SETFL
 import platform.posix.O_NONBLOCK
 import platform.posix.SIGPIPE
@@ -26,7 +25,6 @@ import platform.posix.fcntl
 import platform.posix.getenv
 import platform.posix.pipe
 import platform.posix.read
-import platform.posix.readlink
 import platform.posix.signal
 
 class ForkSignalTest {
@@ -34,13 +32,7 @@ class ForkSignalTest {
     fun `a signal that reaches a child while it starts never runs this process's handler there`() {
         if (getenv(INNER) != null) return stress()
         // Run again in a process group of its own: the stress signals its whole group, which Gradle may share.
-        val self = memScoped {
-            val buffer = allocArray<ByteVar>(4096)
-            val length = readlink("/proc/self/exe", buffer, 4095u).toInt()
-            check(length > 0)
-            buffer.readBytes(length).decodeToString()
-        }
-        val exit = runShell("$INNER=1 exec setsid -w ${self.shellQuoted()} --ktest_filter='*ForkSignalTest*' 2>&1", 120.seconds)
+        val exit = runShell("$INNER=1 exec setsid -w ${thisTestBinary().shellQuoted()} --ktest_filter='*ForkSignalTest*' 2>&1", 120.seconds)
         val output = exit.output
         assertEquals(0, exit.code, output)
         assertTrue(output.lines().any { it == "handler runs in children: 0" }, output)
@@ -96,6 +88,3 @@ class ForkSignalTest {
         const val INNER = "KERN_EXEC_FORK_STRESS"
     }
 }
-
-/** This string as one shell word, whatever it holds. */
-private fun String.shellQuoted(): String = "'" + replace("'", "'\\''") + "'"

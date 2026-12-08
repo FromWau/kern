@@ -18,7 +18,7 @@ import kotlinx.io.files.Path
  * }
  * ```
  *
- * @return the permissions, or null on Windows, native or JVM, where a file's mode says at most whether it is
+ * @return the permissions, or null on Windows native, where a file's mode says at most whether it is
  *   read-only and who may read it comes from its folder's access rules instead; [FileError.NotFound] when nothing
  *   is there, or [FileError.Inaccessible] when it may not be looked up.
  */
@@ -39,10 +39,10 @@ public fun Path.permissions(): Result<Permissions?, FileError> = info().map { it
  *
  * `access(2)` judges as the real user and group, which differ from those [info] judges by only in a setuid or setgid
  * program. Root may run any regular file with an execute bit, as the system lets it. Linux and Apple ask
- * `access`, Android `Os.access`, and the JVM `Files.isExecutable`, which asks `access` on Linux and macOS.
+ * `access`, Android `Os.access`, and the JVM `Files.isExecutable`, which asks `access`.
  *
  * @return true when this process may run the file; false for a regular file it may not run, and for a folder or
- *   anything else that is no regular file, since only a file runs. On Windows, native or JVM, any regular file is
+ *   anything else that is no regular file, since only a file runs. On Windows native any regular file is
  *   true: Windows has no execute bit, and whether a file runs depends on its extension. [FileError.NotFound] when
  *   nothing is there, or [FileError.Inaccessible] when it may not be looked up.
  */
@@ -157,6 +157,9 @@ internal expect fun copyGroup(
 
 /** The bits of a mode that say who may do what: nine for owner, group and other, and the three above them. */
 internal const val PERMISSION_BITS = 0b111_111_111_111
+
+/** `06000`: setuid and setgid, which a write leaves out of the mode it carries from the file it replaces. */
+internal const val SET_ID_BITS = 0b110_000_000_000
 
 /** The bits of a mode that say what the file's group may do. */
 internal const val GROUP_BITS = 0b000_000_111_000

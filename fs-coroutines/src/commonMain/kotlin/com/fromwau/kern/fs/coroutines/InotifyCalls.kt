@@ -52,7 +52,7 @@ internal sealed interface AddedWatch {
     /** Watched as [wd], which is the watch already there when another holds the same file. */
     data class Added(val wd: Int) : AddedWatch
 
-    /** Nothing is there, or a file is where a folder on the way belongs. */
+    /** Nothing is there, a file is where a folder on the way belongs, or the links on the way go round. */
     data object Missing : AddedWatch
 
     /** The user's watch limit is reached, [why] naming the call and its errno. */
@@ -96,6 +96,7 @@ internal enum class InotifyErrno(val number: Int) {
     EAGAIN(11),
     ENOTDIR(20),
     ENOSPC(28),
+    ELOOP(40),
     ;
 
     companion object {
@@ -111,7 +112,8 @@ internal fun addedWatch(
 ): AddedWatch = when {
     wd >= 0 -> AddedWatch.Added(wd)
     else -> when (InotifyErrno.fromOrNull(errno)) {
-        InotifyErrno.ENOENT, InotifyErrno.ENOTDIR -> AddedWatch.Missing
+        // Each says what the path leads to now, which can change: as for a dangling link, wait on the folder above.
+        InotifyErrno.ENOENT, InotifyErrno.ENOTDIR, InotifyErrno.ELOOP -> AddedWatch.Missing
         InotifyErrno.ENOSPC -> AddedWatch.LimitReached(why())
         else -> AddedWatch.Refused(why())
     }

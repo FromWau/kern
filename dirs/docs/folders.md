@@ -85,9 +85,9 @@ when `$XDG_RUNTIME_DIR` names a folder this user owns and nobody else may enter.
   MUST be owned by the user, and they MUST be the only one having read and write access to it. Its Unix access mode
   MUST be 0700."
 - The factory checks what a folder shows when it runs, not later. It takes `$XDG_RUNTIME_DIR` only when it names an
-  existing folder that this user owns and whose group and others have no permission bits. A link is followed.
-- Otherwise `runtime` is null. The variable is listed in `ignored` as `Blank` when blank, `NotAbsolute` when
-  relative, else `NotPrivateFolder`.
+  existing folder that this user owns with access mode exactly 0700. A link is followed.
+- Otherwise `runtime` is null. The variable is listed in `ignored` as `Blank` when blank, `HoldsNul` when it holds a
+  NUL, `NotAbsolute` when relative, else `NotPrivateFolder`.
 - `runtime` is also null when the variable is unset, and on every other platform. A fallback of your own has none of
   these guarantees.
 
@@ -106,9 +106,10 @@ platform name the folder its own way.
   application turns into `-`. Case and every other character stay. An empty part is left out.
 - Windows nests the application's folder inside the organization's, both as given. An empty organization is left
   out.
-- A folder that comes out blank, `.`, `..`, holding `/`, `\` or a NUL, or longer than 255 bytes in UTF-8 is
-  `InvalidAppName`. An `AppId` whose application, as given, is any of these is `InvalidAppName` too, even where
-  naming would trim or drop it.
+- A folder that comes out empty, `.`, `..`, holding `/` (or `\` on Windows) or a NUL, or longer than 255 bytes in
+  UTF-8 is `InvalidAppName`. A name of spaces is a folder name, as POSIX has it.
+- An `AppId` whose application, as given, is any of these is `InvalidAppName` too, even where naming would trim or
+  drop it.
 
 ## Building roots yourself
 

@@ -17,12 +17,11 @@ import kotlinx.io.files.Path
  * The copies writes left below the root, read as [leftoversIn] reads them, [depth] levels of folders below it too.
  * Each one in [LeftoverScan.found] can be dealt with through [discard] and [restore]. Those in
  * [LeftoverScan.throughLinks] lie wherever a symlink in the root leads, which can be outside it, and there
- * [discard] and [restore] take them only with `throughLinks`.
- *
- * @throws IllegalArgumentException when [depth] is negative.
+ * [discard] and [restore] take them only with `throughLinks`. A negative [depth] is [FileError.NegativeDepth] at the
+ * root, with nothing read.
  */
 public fun Writer.leftovers(depth: Int = 0): Result<LeftoverScan, FileError> {
-    requireDepth(depth)
+    root.negativeDepth(depth)?.let { return Err(shown(it)) }
     checkRoot().onError { return Err(it) }
     return root
         .leftoversIn(depth)

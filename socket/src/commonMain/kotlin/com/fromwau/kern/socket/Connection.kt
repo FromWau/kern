@@ -37,13 +37,17 @@ internal interface Connection {
 
 /** What one read off a socket found. */
 internal sealed interface Received {
-    data class Bytes(val count: Int) : Received
+    /** [count] bytes arrived; [descriptorsDropped] where the system closed descriptors sent with them. */
+    data class Bytes(val count: Int, val descriptorsDropped: Boolean = false) : Received
 
     /** Nothing has arrived yet; [Connection.awaitReadable] waits for it. */
     data object NothingYet : Received
 
     /** The other end hung up or reset the connection, after everything it sent had been read. */
     data object HungUp : Received
+
+    /** The read failed otherwise, as [error] says. */
+    data class Failed(val error: SocketError) : Received
 }
 
 /** What one send on a socket did. */
@@ -68,7 +72,7 @@ internal val BACKLOG_FULL_RETRY = 10.milliseconds
 /** Why this runtime cannot reach the system's sockets, or null where it can. */
 internal expect val unableToReach: NativeUnavailable?
 
-/** Connects to the socket at [path], which exists. */
+/** Connects to the socket at [path]. */
 internal expect suspend fun connectTo(path: String): Result<Connection, SocketError>
 
 /** Two sockets connected to each other, as `socketpair` makes them. */

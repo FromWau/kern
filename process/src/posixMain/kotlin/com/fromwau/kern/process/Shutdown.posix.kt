@@ -21,9 +21,9 @@ import platform.posix.EMFILE
 import platform.posix.ENFILE
 import platform.posix.ENOMEM
 
-private val handler = AtomicReference<((ShutdownRequest) -> Int)?>(null)
+private val handler = AtomicReference<((ShutdownRequest) -> Int?)?>(null)
 
-internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int): EmptyResult<ShutdownError> {
+internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError> {
     handler.store(onRequest)
     return installed(kern_process_install(staticCFunction(::onSignal)))
 }
@@ -50,12 +50,13 @@ internal fun requestFor(signal: Int): ShutdownRequest? = ShutdownRequest.entries
 private fun onSignal(signal: Int) {
     val request = requestFor(signal) ?: error("no shutdown request for signal $signal")
     // Only reporting what the handler threw can throw here. Escaping this C callback would abort the process, so the
-    // failure ends it with the request's code instead, as a handler that throws does.
+    // failure ends it by the request's signal instead, as a handler that throws does.
     val exitCode = try {
         checkNotNull(handler.load())(request)
     } catch (_: Throwable) {
-        request.exitCode
+        null
     }
-    // An exit that is already waiting for the handler ends the process itself.
-    if (kern_process_handler_returned(exitCode) == 0) exitProcess(exitCode)
+    // An exit that is already waiting for the handler ends the process itself. Without an exit code, kern's atexit
+    // hook ends this exit by the request's signal once the hooks registered after it have run.
+    if (kern_process_handler_returned(exitCode ?: -1) == 0) exitProcess(exitCode ?: request.exitCode)
 }

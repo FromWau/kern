@@ -6,15 +6,29 @@ import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.io.files.Path
+import platform.posix.EINTR
+import platform.posix.errno
 import platform.posix.stat
 
 // The calls below act on a name in a folder held open as a descriptor. Each answers as the C call does: 0 or a new
 // descriptor, or -1 with errno set. Linux makes them as system calls, since its Kotlin/Native headers declare none.
 
+/**
+ * [call] made again for as long as it fails with EINTR, answering what it last answered, as Rust's `cvt_r` does: a
+ * signal handler installed without SA_RESTART cuts a waiting call short. Never for `close`, which POSIX leaves the
+ * descriptor of unspecified after EINTR and Linux has already closed.
+ */
+internal inline fun retryingInterrupted(call: () -> Int): Int {
+    while (true) {
+        val answer = call()
+        if (answer != -1 || errno != EINTR) return answer
+    }
+}
+
 /** What a folder-relative call takes for "from the working directory", so a whole path can stand for a name. */
 internal expect val WORKING_DIRECTORY: Int
 
-/** `openat` of [name] in [folder] with [flags], a file it creates getting [mode]. */
+/** `openat` of [name] in [folder] with [flags], a file it creates getting [mode], made again after EINTR. */
 internal expect fun openAt(
     folder: Int,
     name: String,

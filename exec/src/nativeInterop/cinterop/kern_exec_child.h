@@ -114,10 +114,11 @@ static void kern_exec_send_own_pidfd(int socket) {
     while (sendmsg(socket, &message, 0) < 0 && errno == EINTR) {}
 }
 
-// Runs between fork and exec, so only async-signal-safe calls. Reports the failing step and errno on report_fd.
+// Runs between fork and exec, so only async-signal-safe calls. Reports the failing step and errno on report_fd. The
+// program starts with mask blocked, as exec keeps the mask of the thread that calls it.
 static void kern_exec_child(const char *path, char *const argv[], char *const envp[], const char *cwd,
                             int stdin_fd, int stdout_fd, int stderr_fd, int report_fd, int pidfd_socket,
-                            long fd_limit, int new_session) {
+                            long fd_limit, int new_session, const sigset_t *mask) {
     int step = KERN_EXEC_STEP_START;
     kern_exec_send_own_pidfd(pidfd_socket);
     // Copies above 2 first: a dup2 onto its own source does nothing and would leave that fd close-on-exec.
@@ -150,8 +151,8 @@ static void kern_exec_child(const char *path, char *const argv[], char *const en
     }
     // Every descriptor opened without close-on-exec would reach the program; CLOSE_RANGE_CLOEXEC needs Linux 5.11.
     if (syscall(SYS_close_range, 3, ~0U, CLOSE_RANGE_CLOEXEC) != 0) kern_exec_cloexec_from(3, fd_limit);
-    // After a fork, signals stay blocked until the mask below, since a handler of this process would run its code here;
-    // the JVM's helper runs with no handler, its exec having reset them. A handled one that arrived meanwhile is
+    // After a fork, signals stay blocked until mask is put back, since a handler of this process would run its code
+    // here; the JVM's helper runs with no handler, its exec having reset them. A handled one that arrived meanwhile is
     // dropped, since the parent handled it and the child has left its group. Only one sent to the child's pid between
     // the ignore and the default of kern_exec_drop_then_default still acts. An ignore stays.
     for (int signal = 1; signal < NSIG; signal++) {
@@ -170,9 +171,7 @@ static void kern_exec_child(const char *path, char *const argv[], char *const en
         if (current.sa_handler == SIG_DFL) continue;
         if (kern_exec_drop_then_default(defaulted[i]) != 0) goto failed;
     }
-    sigset_t none;
-    sigemptyset(&none);
-    if (sigprocmask(SIG_SETMASK, &none, 0) != 0) goto failed;
+    if (sigprocmask(SIG_SETMASK, mask, 0) != 0) goto failed;
     step = KERN_EXEC_STEP_EXEC;
     execve(path, argv, envp);
 failed:;

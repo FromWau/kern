@@ -38,6 +38,22 @@ class FileLocksTest {
     }
 
     @Test
+    fun `a lock taken on a file deleted under it is taken again on the file now at the path`() {
+        var attempts = 0
+        // The holder before deleted the file between this claimant's open and its lock, then let go.
+        val lock = lockFile.acquireLock(Duration.ZERO) { path ->
+            val held = tryOsLock(path)
+            if (++attempts == 1) path.delete().assertSuccess()
+            held
+        }.assertSuccess()
+
+        lock.use {
+            assertEquals(2, attempts)
+            assertEquals(Ok(Unit), it.check())
+        }
+    }
+
+    @Test
     fun `a released lock lets the next holder in`() {
         lockFile.withLock { }.assertSuccess()
 

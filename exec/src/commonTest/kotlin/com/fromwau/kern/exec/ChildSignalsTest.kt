@@ -30,11 +30,11 @@ class ChildSignalsTest {
     }
 
     @Test
-    fun `a child starts with no signal blocked even when the starting thread blocks some`() {
+    fun `a child starts with the signals the starting thread blocks still blocked as exec keeps them`() {
         // Neither is one the JVM unblocks in each new thread, as it does SIGTERM, so both reach the starting thread.
         val blocked = withSignalBlocked(SIGUSR1) { withSignalBlocked(SIGALRM) { childSignals("SigBlk") } }
 
-        assertEquals(0L, blocked, "SigBlk ${blocked.toString(16)}")
+        assertTrue(blocked.has(SIGUSR1) && blocked.has(SIGALRM), "SigBlk ${blocked.toString(16)}")
     }
 
     @Test

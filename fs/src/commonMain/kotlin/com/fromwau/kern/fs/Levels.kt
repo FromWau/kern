@@ -10,7 +10,7 @@ import kotlinx.io.files.Path
  * boundary. Linux and iOS hold the folder open, so a folder on the way swapped for a link after it was opened is never
  * entered; elsewhere it is reached by its path. Every call throws what the platform said.
  */
-internal interface Level : WriteFolder, AutoCloseable {
+internal interface Level : WriteFolder, HeldFolder {
     /** This folder's real path, which no link leads through. */
     val path: Path
 
@@ -26,8 +26,7 @@ internal interface Level : WriteFolder, AutoCloseable {
     /** [info] of what is at [name] itself, a link there described as the link. */
     fun infoOf(name: String): FileInfo
 
-    /** The folder at [name], never through a link; [LevelMoved] when no folder is there by now. */
-    fun child(name: String): Level
+    override fun child(name: String): Level
 
     /** Makes the folder [name] with [mode], as [makeFolder] takes it; false when a folder is already there. */
     fun makeFolder(
@@ -42,12 +41,6 @@ internal interface Level : WriteFolder, AutoCloseable {
     fun createLink(
         name: String,
         target: Path,
-    )
-
-    /** Removes what is at [name] itself: the empty folder there when [folder], otherwise the file or link. */
-    fun remove(
-        name: String,
-        folder: Boolean,
     )
 
     /** Moves what is at [from] itself to [toName] in [to], in one step, replacing a file or link there. */
@@ -76,6 +69,38 @@ internal interface Level : WriteFolder, AutoCloseable {
         permissions: Int?,
         newMode: Int,
     ): OsLock
+}
+
+/**
+ * A folder held for one call to read and remove its entries by name. Linux, iOS and the JVM hold it open, so each name
+ * is read and removed in that folder even after it is moved or swapped for a link; elsewhere it is reached by its path.
+ * Every call throws what the platform said.
+ */
+internal interface HeldFolder : AutoCloseable {
+    /** The names in this folder, `.` and `..` left out. */
+    fun list(): List<String>
+
+    /** The folder at [name], never through a link; [LevelMoved] when no folder is there by now. */
+    fun child(name: String): HeldFolder
+
+    /** Removes what is at [name] itself: the empty folder there when [folder], otherwise the file or link. */
+    fun remove(
+        name: String,
+        folder: Boolean,
+    )
+}
+
+/**
+ * The folder at [path], a link on the way followed but not one at its last name, held as this platform holds one:
+ * open on Linux, iOS and the JVM, by its path elsewhere. Throws [LevelMoved] when no folder is there reached so, or
+ * why it could not be opened.
+ */
+internal expect fun holdFolder(path: Path): HeldFolder
+
+/** [holdFolder] where this platform holds no folder open: reached by [path] for each call. */
+internal fun holdFolderByPath(path: Path): HeldFolder {
+    if (ownFileTypeAt(path) != FileType.Directory) throw LevelMoved(path)
+    return PathLevel(path)
 }
 
 /** [Level.readLinkText] as a path, which drops a trailing slash. */

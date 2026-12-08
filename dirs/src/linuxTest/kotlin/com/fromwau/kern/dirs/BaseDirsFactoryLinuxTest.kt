@@ -180,17 +180,28 @@ class BaseDirsFactoryLinuxTest {
     @Test
     fun `an XDG_RUNTIME_DIR naming a missing or open folder or a file is ignored as NotPrivateFolder`() {
         for (runtime in listOf("$scratch/missing", folder("open", 0b111_101_101), file("file"))) {
-            environment("HOME" to "/home/me", "XDG_RUNTIME_DIR" to runtime)
-
-            val dirs = BaseDirsFactory().create().assertSuccess()
-
-            assertNull(dirs.runtimeHome)
-            assertEquals(
-                listOf(IgnoredVariable("XDG_RUNTIME_DIR", runtime, IgnoredBecause.NotPrivateFolder)),
-                dirs.ignored,
-            )
-            assertEquals(Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", runtime)), BaseDirsFactory(strict = true).create())
+            assertIgnoredAsNotPrivate(runtime)
         }
+    }
+
+    @Test
+    fun `an XDG_RUNTIME_DIR naming a folder whose owner lacks read write or search is ignored as NotPrivateFolder`() {
+        for (runtime in listOf(folder("read and search", 0b101_000_000), folder("write and search", 0b011_000_000))) {
+            assertIgnoredAsNotPrivate(runtime)
+        }
+    }
+
+    private fun assertIgnoredAsNotPrivate(runtime: String) {
+        environment("HOME" to "/home/me", "XDG_RUNTIME_DIR" to runtime)
+
+        val dirs = BaseDirsFactory().create().assertSuccess()
+
+        assertNull(dirs.runtimeHome, runtime)
+        assertEquals(
+            listOf(IgnoredVariable("XDG_RUNTIME_DIR", runtime, IgnoredBecause.NotPrivateFolder)),
+            dirs.ignored,
+        )
+        assertEquals(Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", runtime)), BaseDirsFactory(strict = true).create())
     }
 
     /** The README's check for an app that never uses runtime, as written there. */

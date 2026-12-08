@@ -190,20 +190,19 @@ public sealed interface Leftover {
  *   entered were it a folder goes into [LeftoverScan.passedOver]. A folder found as a [Leftover.StagedFolder] is not
  *   entered either and is listed once with all it holds. A folder below that cannot be listed goes into
  *   [LeftoverScan.failed] and the scan goes on, and one gone by the time it is read is passed over.
- * @return what was found and what could not be checked; [FileError.NotADirectory] when this path is not a folder,
- *   [FileError.NotFound] when nothing is at it, or what listing it answers.
- * @throws IllegalArgumentException when [depth] is negative.
+ * @return what was found and what could not be checked; [FileError.NegativeDepth] for a negative [depth], with
+ *   nothing read; [FileError.NotADirectory] when this path is not a folder, [FileError.NotFound] when nothing is at
+ *   it, or what listing it answers.
  */
 public fun Path.leftoversIn(depth: Int = 0): Result<LeftoverScan, FileError> {
-    requireDepth(depth)
+    negativeDepth(depth)?.let { return Err(it) }
     refusedPath()?.let { return it }
     return listedTree(depth).map { it.scan() }
 }
 
-/** Refuses a negative [depth], which no scan can read. */
-internal fun requireDepth(depth: Int) {
-    require(depth >= 0) { "depth must be 0 or more, not $depth" }
-}
+/** [FileError.NegativeDepth] for a scan of this folder [depth] levels deep, which no scan can read, else null. */
+internal fun Path.negativeDepth(depth: Int): FileError.NegativeDepth? =
+    if (depth < 0) FileError.NegativeDepth(this, depth) else null
 
 /**
  * Every [Leftover] a write left in this app's config, data, state and runtime folders, each read whole as

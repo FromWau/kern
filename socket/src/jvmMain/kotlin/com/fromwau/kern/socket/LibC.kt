@@ -72,14 +72,17 @@ internal object LibC {
         ends: MemorySegment,
     ): Int = socketpair.invoke(call.state, AF_UNIX, STREAM, 0, ends) as Int
 
-    /** A `sockaddr_un` naming [path], or null where [path] does not fit in one. */
+    /**
+     * A `sockaddr_un` naming [path], as long as the family, the path and its NUL, or null where [path] does not fit in
+     * one.
+     */
     fun address(
         arena: Arena,
         path: String,
     ): MemorySegment? {
         val bytes = path.encodeUtf8()
         if (bytes.size >= SUN_PATH_BYTES) return null
-        val address = arena.allocate(SOCKADDR_UN_BYTES)
+        val address = arena.allocate(SUN_PATH_OFFSET + bytes.size + 1)
         address.set(JAVA_SHORT, 0, AF_UNIX.toShort())
         MemorySegment.copy(bytes, 0, address, JAVA_BYTE, SUN_PATH_OFFSET, bytes.size)
         return address
@@ -178,6 +181,7 @@ internal object LibC {
         val MSG_IOVLEN: Long = MSGHDR.offsetOf("msg_iovlen")
         val MSG_CONTROL: Long = MSGHDR.offsetOf("msg_control")
         val MSG_CONTROLLEN: Long = MSGHDR.offsetOf("msg_controllen")
+        val MSG_FLAGS: Long = MSGHDR.offsetOf("msg_flags")
 
         val IOVEC = MemoryLayout.structLayout(ADDRESS.withName("iov_base"), JAVA_LONG.withName("iov_len"))
         val IOV_LEN: Long = IOVEC.offsetOf("iov_len")
@@ -202,7 +206,6 @@ internal object LibC {
     private const val F_DUPFD_CLOEXEC = 1030
     private const val SUN_PATH_OFFSET = 2L
     private const val SUN_PATH_BYTES = 108
-    private const val SOCKADDR_UN_BYTES = SUN_PATH_OFFSET + SUN_PATH_BYTES
 }
 
 /** The flags a new descriptor gets: `SOCK_*`, `EFD_*` and `EPOLL_CLOEXEC` share these values. */
@@ -216,6 +219,9 @@ internal enum class MessageFlag(val bit: Int) {
     DONTWAIT(0x40),
     NOSIGNAL(0x4000),
     CMSG_CLOEXEC(0x40000000),
+
+    /** Set by `recvmsg` where control data, descriptors the system closed among it, was discarded. */
+    CTRUNC(0x8),
 }
 
 /** What `epoll_ctl` is asked to do. */

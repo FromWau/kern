@@ -63,10 +63,10 @@ public fun handleWriteSignals(): EmptyResult<WriteSignalError> = installWriteSig
  * ```
  *
  * On Linux and Android native it does not return: `SIGPIPE` goes back to its default and unblocked, and the process
- * raises it. Once a shutdown request has arrived it exits instead, as any exit does then: after the
- * [onShutdownRequest] handler and with its code, or with [stopOnShutdownRequest]'s. Called from that handler itself,
- * it still raises `SIGPIPE`. Elsewhere it answers [WriteSignalError.Unsupported] and the caller exits with 141 itself,
- * kern:terminal's `BROKEN_PIPE_EXIT`.
+ * raises it. Once a shutdown request has arrived it exits instead, and ends as any exit does then: after the
+ * [onShutdownRequest] handler and as it decides, or as [stopOnShutdownRequest] decides. Called from that handler
+ * itself, it still raises `SIGPIPE`. Elsewhere it answers [WriteSignalError.Unsupported] and the caller exits with 141
+ * itself, kern:terminal's `BROKEN_PIPE_EXIT`.
  *
  * @return only when the process could not be ended this way: [WriteSignalError.Unsupported], or the system's refusal.
  */

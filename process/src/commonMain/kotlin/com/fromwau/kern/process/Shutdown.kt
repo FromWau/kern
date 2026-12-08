@@ -26,7 +26,10 @@ public enum class ShutdownRequest(
     Hangup(1),
     ;
 
-    /** The shell's code for a process this request's signal ended: 128 plus its number. */
+    /**
+     * 128 plus the signal's number: the code bash and dash show for a process this request's signal ended, and the
+     * code the JVM exits with for it. POSIX only asks a shell for a code above 128.
+     */
     public val exitCode: Int get() = signalExitCode(signal)
 }
 
@@ -34,6 +37,12 @@ public enum class ShutdownRequest(
 public sealed interface ShutdownError : ResultError {
     /** A handler or a stop is already installed in this process. */
     public data object AlreadyInstalled : ShutdownError
+
+    /** [exitCode] is outside 0..255, the codes a process can exit with. */
+    public data class ExitCodeOutOfRange(val exitCode: Int) : ShutdownError
+
+    /** The JVM is already shutting down, so it would run no handler and record no request. */
+    public data object AlreadyShuttingDown : ShutdownError
 
     /** No shutdown requests reach a program on this platform: a browser, WASI, or an Android app. */
     public data object Unsupported : ShutdownError
@@ -70,24 +79,28 @@ private val installation = Installation(::installShutdownHandler, ::installShutd
  *
  * A request that was ignored when the program started stays ignored, so a program started with `nohup` keeps
  * running when its terminal closes. Node cannot see this, and Windows does not check it yet; there all requests are
- * handled. A second request of any kind, while [handler] runs or the process is exiting, ends the process at once
- * with that request's [ShutdownRequest.exitCode].
+ * handled. A second request of any kind, while [handler] runs or the process is exiting, ends the process at once, as
+ * that request would without a handler.
  *
- * @param exitCode the code the process exits with when [handler] returns, in place of the request's
- *   [ShutdownRequest.exitCode]. Pass 0 for a service manager that counts 143 as a failure. A handler that throws, and
- *   a second request, still exit with the request's own code.
+ * Without a handler a request ends a native process by its signal, so its parent sees a death by that signal, and the
+ * JVM, Node and Windows exit with its [ShutdownRequest.exitCode]. kern ends the process the same way unless you pass
+ * [exitCode].
+ *
+ * @param exitCode the code the process exits with when [handler] returns, in 0..255. Pass 0 for a service manager
+ *   that counts 143 as a failure. A handler that throws, and a second request, still end the process as the request
+ *   would without a handler.
  * @param handler runs once, for the first request, on a thread of its own (on Node, on its event loop) rather than
- *   inside a signal handler. When it returns, the process exits with [exitCode], or the request's code without one,
- *   running shutdown hooks on the JVM and `atexit` handlers natively. A throw from this block is not caught: it is
- *   reported as an uncaught exception, and the process exits with the request's code. If `main` returns or exits
- *   meanwhile, the process still waits for [handler] and exits with its code, on the JVM, Linux and androidNative. On
- *   the JVM it also waits when `main` throws; natively a throw escaping `main` ends the process as Kotlin/Native
- *   does, at once. Do not call `exitProcess` in [handler]: natively that hangs when `main` has returned or is exiting,
- *   and on the JVM, when `main` is exiting at the same time, that call leaves `main`'s code.
- * @return success once installed, or why nothing was installed. Only a successful call makes later calls answer
+ *   inside a signal handler. When it returns, the process exits with [exitCode], or without one ends as the request
+ *   would, running shutdown hooks on the JVM and natively the `atexit` handlers registered after this call. A throw
+ *   from this block is not caught: it is reported as an uncaught exception, and the process ends as the request would.
+ *   If `main` returns or exits meanwhile, the process still waits for [handler] and then ends as it decides, on the
+ *   JVM, Linux and androidNative. On the JVM it also waits when `main` throws; natively a throw escaping `main` ends
+ *   the process as Kotlin/Native does, at once. Do not call `exitProcess` in [handler]: natively that hangs when
+ *   `main` has returned or is exiting, and on the JVM, when `main` is exiting at the same time, that call leaves
+ *   `main`'s code.
+ * @return success once installed, or why nothing was installed, [ShutdownError.ExitCodeOutOfRange] and on the JVM
+ *   [ShutdownError.AlreadyShuttingDown] among them. Only a successful call makes later calls answer
  *   [ShutdownError.AlreadyInstalled].
- * @throws IllegalArgumentException when [exitCode] is outside 0..255, before anything is installed.
- * @throws IllegalStateException on the JVM when it is already shutting down, before anything is installed.
  */
 public fun onShutdownRequest(
     exitCode: Int? = null,
@@ -108,18 +121,17 @@ public fun onShutdownRequest(
  * Under Node requests arrive on the event loop, so a loop that never yields never sees one: poll from asynchronous
  * code there.
  *
- * The process then ends when `main` returns or anything exits, with [exitCode], or the first request's
- * [ShutdownRequest.exitCode] without one. On the JVM a crash counts as an exit; natively a throw escaping `main` ends
- * the process as Kotlin/Native does, at once. Before a request it ends as it would without this call. A second
- * request ends the process at once with its own code. Requests ignored at startup stay ignored, as for
+ * The process then ends when `main` returns or anything exits, with [exitCode], or without one as the first request
+ * would without kern, as for [onShutdownRequest]. On the JVM a crash counts as an exit; natively a throw escaping
+ * `main` ends the process as Kotlin/Native does, at once. Before a request it ends as it would without this call. A
+ * second request ends the process at once, as it would without kern. Requests ignored at startup stay ignored, as for
  * [onShutdownRequest].
  *
- * @param exitCode the code the process exits with after a request, in place of the request's own. Leave it null when
- *   a crash during cleanup must not look like success.
- * @return the [ShutdownStop] to poll, or why nothing was installed. It shares [onShutdownRequest]'s one install per
- *   process: after either succeeded, both answer [ShutdownError.AlreadyInstalled].
- * @throws IllegalArgumentException when [exitCode] is outside 0..255, before anything is installed.
- * @throws IllegalStateException on the JVM when it is already shutting down, before anything is installed.
+ * @param exitCode the code the process exits with after a request, in 0..255. Leave it null when a crash during
+ *   cleanup must not look like success.
+ * @return the [ShutdownStop] to poll, or why nothing was installed, with the same errors as [onShutdownRequest]. It
+ *   shares [onShutdownRequest]'s one install per process: after either succeeded, both answer
+ *   [ShutdownError.AlreadyInstalled].
  */
 public fun stopOnShutdownRequest(exitCode: Int? = null): Result<ShutdownStop, ShutdownError> =
     installation.stop(exitCode)
@@ -141,7 +153,7 @@ public interface ShutdownStop {
 public interface ShutdownSource {
     /**
      * Installs [handler] as the top-level [com.fromwau.kern.process.onShutdownRequest] does. A throw from [handler] is
-     * not caught: it is reported as an uncaught exception, and the process exits with the request's code.
+     * not caught: it is reported as an uncaught exception, and the process ends as the request would.
      */
     public fun onShutdownRequest(
         exitCode: Int? = null,
@@ -170,7 +182,7 @@ private val systemSource: ShutdownSource = object : ShutdownSource {
  * call is installing.
  */
 internal class Installation(
-    private val installHandler: (onRequest: (ShutdownRequest) -> Int) -> EmptyResult<ShutdownError>,
+    private val installHandler: (onRequest: (ShutdownRequest) -> Int?) -> EmptyResult<ShutdownError>,
     private val installStop: (exitCode: Int?) -> Result<ShutdownStop, ShutdownError>,
     private val onWait: () -> Unit = {},
 ) {
@@ -186,10 +198,7 @@ internal class Installation(
         exitCode: Int?,
         handler: (ShutdownRequest) -> Unit,
     ): EmptyResult<ShutdownError> = guarded(exitCode) {
-        installHandler { request ->
-            val returned = runHandler(handler, request)
-            if (returned) exitCode ?: request.exitCode else request.exitCode
-        }
+        installHandler { request -> if (runHandler(handler, request)) exitCode else null }
     }
 
     fun stop(exitCode: Int?): Result<ShutdownStop, ShutdownError> = guarded(exitCode) { installStop(exitCode) }
@@ -198,7 +207,7 @@ internal class Installation(
         exitCode: Int?,
         installPlatform: () -> Result<T, ShutdownError>,
     ): Result<T, ShutdownError> {
-        require(exitCode == null || exitCode in 0..255) { "exitCode must be in 0..255, was $exitCode" }
+        if (exitCode != null && exitCode !in 0..255) return Err(ShutdownError.ExitCodeOutOfRange(exitCode))
         // An install under way may still fail, which would make AlreadyInstalled a lie, so wait for its outcome.
         while (!state.compareAndSet(expectedValue = State.Idle, newValue = State.Installing)) {
             if (state.load() == State.Installed) return Err(ShutdownError.AlreadyInstalled)
@@ -228,9 +237,13 @@ private fun runHandler(
 
 /**
  * Installs every request handler or none: [onRequest] runs for the first request, and the platform then exits with
- * the code it returns.
+ * the code it returns, or ends as the unhandled request would when it returns null: natively by the request's signal,
+ * elsewhere with its [ShutdownRequest.exitCode].
  */
-internal expect fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int): EmptyResult<ShutdownError>
+internal expect fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError>
 
-/** Installs every request handler or none, recording the first request and exiting with [exitCode] or its code. */
+/**
+ * Installs every request handler or none, recording the first request: a later exit uses [exitCode], or without one
+ * ends as the unhandled request would.
+ */
 internal expect fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, ShutdownError>

@@ -8,15 +8,31 @@ import com.fromwau.kern.result.ResultError
 /** Why a socket could not be reached or used, or stopped being usable. */
 public sealed interface SocketError : ResultError {
     /**
-     * There is no socket file at [path], so nothing is listening there: nothing is at [path], or a folder on the way
-     * is missing or is a file.
+     * Nothing is at [path], or a folder on the way is missing or is a file, so nothing listens there.
      *
      * @property path the path as given.
      */
     public data class NotFound(val path: String) : SocketError
 
-    /** The other end hung up, or this end was closed, before the read or write was done. */
+    /**
+     * [path] names no socket any system call could reach, as [problem] says; nothing was asked of the system.
+     *
+     * @property path the path as given.
+     * @property problem what is wrong with it.
+     */
+    public data class InvalidPath(val path: String, val problem: PathProblem) : SocketError
+
+    /** The other end hung up or reset the connection, or this end was closed, before the read or write was done. */
     public data object Closed : SocketError
+
+    /**
+     * Descriptors the peer sent with the bytes this read reached were closed by the system before this process got
+     * them, as happens when it holds as many descriptors as its limit, `RLIMIT_NOFILE`, lets it.
+     *
+     * The bytes that came with them are kept, and the next read returns them. The descriptors that did arrive are in
+     * [UnixSocket.takeReceivedFds].
+     */
+    public data object DescriptorsDropped : SocketError
 
     /**
      * A socket file is at [path], but nothing accepts on it, as is left behind when its server dies.
@@ -77,7 +93,8 @@ public sealed interface SocketError : ResultError {
      * (`pthread_create`); [SystemCause.NoSpace] where this user watches as many descriptors as
      * `/proc/sys/fs/epoll/max_user_watches` allows (`epoll_ctl`); [SystemCause.Loop] for too many symlinks on the way
      * to a connect's path; [SystemCause.Denied] where a security policy forbids a new socket or an accept;
-     * [SystemCause.BadDescriptor] where a descriptor given to a write was closed before it was sent. Anything else is
+     * [SystemCause.BadDescriptor] where a descriptor given to a write was closed before it was sent;
+     * [SystemCause.NoResources] where a read (`recvmsg`) finds the system short of memory. Anything else is
      * [SystemCause.Other], [errno] saying which, as `ETOOMANYREFS` where the descriptors sent and not yet received
      * pass the process's open file limit.
      *
@@ -116,6 +133,14 @@ public sealed interface ListenError : ResultError {
     public data class NotFound(val path: String) : ListenError
 
     /**
+     * [path] names no file a socket could be made at, as [SocketError.InvalidPath] says.
+     *
+     * @property path the path as given.
+     * @property problem what is wrong with it.
+     */
+    public data class InvalidPath(val path: String, val problem: PathProblem) : ListenError
+
+    /**
      * This user may not make a socket file at [path]: it lacks write permission on the folder, or search permission
      * on a folder on the way.
      *
@@ -149,6 +174,21 @@ public sealed interface ListenError : ResultError {
     public data class Failed(val call: SocketCall, val cause: SystemCause, val errno: Int?) : ListenError
 }
 
+/** Why a path names no socket, which a listen or connect checks before any system call. */
+public enum class PathProblem {
+    /** The path is empty, which names no file; the system would take it for a hidden abstract socket instead. */
+    Empty,
+
+    /** The path holds a NUL, where the system would end it, so it would reach another file. */
+    Nul,
+
+    /**
+     * The path holds half of a surrogate pair standing alone, which UTF-8 has no bytes for, so the file made would
+     * be named otherwise, and kern fs could not remove it.
+     */
+    Unpaired,
+}
+
 /** A C call a socket makes, by its name in [cName]. */
 public enum class SocketCall(public val cName: String) {
     Socket("socket"),
@@ -158,6 +198,7 @@ public enum class SocketCall(public val cName: String) {
     Listen("listen"),
     Accept("accept4"),
     Send("sendmsg"),
+    Receive("recvmsg"),
     Shutdown("shutdown"),
 
     /** The copy [OwnedFd.dup] makes. */

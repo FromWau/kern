@@ -9,6 +9,14 @@ import kotlinx.io.files.Path
 
 private const val READ_CHUNK_BYTES = 8192
 
+// Os.rename says why it failed by errno, where java.nio leaves a rename refused as busy untyped.
+internal actual fun renameOver(
+    from: Path,
+    to: Path,
+) {
+    osCall(from) { Os.rename(from.toString(), to.toString()) }
+}
+
 /**
  * Opens [path] for reading as Linux native does, so [FileSource.info] describes the open file itself. Without
  * [streams] the open never waits on a FIFO; Linux ignores the non-blocking flag that leaves on a regular file.
@@ -25,9 +33,15 @@ internal actual fun openFileSource(
     }
     val noFollow = if (followLinks) 0 else OsConstants.O_NOFOLLOW
     val waiting = if (streams) 0 else OsConstants.O_NONBLOCK
+    // OsConstants names O_CLOEXEC only from API 27.
+    val flags = OsConstants.O_RDONLY or OpenFlag.CLOEXEC.bit or noFollow or waiting
+    // An open that may not wait answers EWOULDBLOCK for a regular file another open holds a lease on.
+    val leased = { opened: Result<FileDescriptor> ->
+        (opened.exceptionOrNull() as? ErrnoException)?.errno == OsConstants.EAGAIN &&
+            typeOrNull(path, followLinks) == FileType.Regular
+    }
     val fd = try {
-        // OsConstants names O_CLOEXEC only from API 27.
-        Os.open(path.toString(), OsConstants.O_RDONLY or OpenFlag.CLOEXEC.bit or noFollow or waiting, 0)
+        waitingOutLeases(leased) { runCatching { Os.open(path.toString(), flags, 0) } }.getOrThrow()
     } catch (e: ErrnoException) {
         // An open for a device with nothing behind it, such as the terminal of a process that has none.
         if (e.errno == OsConstants.ENXIO) {

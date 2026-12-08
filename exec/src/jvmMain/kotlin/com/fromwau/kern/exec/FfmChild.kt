@@ -134,6 +134,11 @@ internal object Libc {
     )
     val waitid = handle("waitid", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT), errnoState)
     val kill = handle("kill", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
+    val faccessat = handle(
+        "faccessat",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
+        errnoState,
+    )
     val socketpair = handle(
         "socketpair",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS),
@@ -168,7 +173,7 @@ internal fun loadLibc() {
     val _ = Libc.close
 }
 
-/** This process's `NAME=value` entries as the bytes libc holds them, read from `environ` in its order. */
+/** This process's `environ` entries as the bytes libc holds them, in their order. */
 internal fun inheritedEnvironment(): List<ByteArray> {
     val entries = Libc.environ.get(ADDRESS, 0).reinterpret(Long.MAX_VALUE)
     val found = mutableListOf<ByteArray>()
@@ -298,24 +303,23 @@ private class StartFds {
     fun open(command: Command): ExecError.StartError? = Arena.ofConfined().use { arena ->
         val state = arena.allocate(Libc.stateLayout)
         val pair = arena.allocate(JAVA_INT, 2)
-        val stdin = when (val opened = carryOut(arena, state, pair, command, command.stdinPlan())) {
-            is Ok -> opened.value
-            is Err -> return opened.error
+        val failed = command.openStreams({ carryOut(arena, state, pair, command, it) }) { stream, ends ->
+            when (stream) {
+                StandardStream.Stdin -> {
+                    stdinChild = ends.child
+                    stdinWriter = ends.parent
+                }
+                StandardStream.Stdout -> {
+                    stdoutChild = ends.child
+                    stdoutRead = ends.parent
+                }
+                StandardStream.Stderr -> {
+                    stderrChild = ends.child
+                    stderrRead = ends.parent
+                }
+            }
         }
-        stdinChild = stdin.child
-        stdinWriter = stdin.parent
-        val stdout = when (val opened = carryOut(arena, state, pair, command, command.stdoutPlan())) {
-            is Ok -> opened.value
-            is Err -> return opened.error
-        }
-        stdoutChild = stdout.child
-        stdoutRead = stdout.parent
-        val stderr = when (val opened = carryOut(arena, state, pair, command, command.stderrPlan(stdoutChild))) {
-            is Ok -> opened.value
-            is Err -> return opened.error
-        }
-        stderrChild = stderr.child
-        stderrRead = stderr.parent
+        if (failed != null) return failed
         wake = Libc.eventfd.invokeWithArguments(state, 0, EFD_CLOEXEC or EFD_NONBLOCK) as Int
         if (wake < 0) return command.startFailed(Libc.errno(state))
         null
@@ -342,12 +346,16 @@ private class StartFds {
                 Libc.open.invokeWithArguments(state, arena.allocateFrom("/dev/null"), flags, 0) as Int
             }
             is StreamPlan.Dup -> Libc.fcntl.invokeWithArguments(state, plan.fd, F_DUPFD_CLOEXEC, 3L) as Int
+            is StreamPlan.Inherited -> Libc.fcntl.invokeWithArguments(state, plan.fd, F_DUPFD_CLOEXEC, 3L) as Int
             is StreamPlan.File -> {
                 val flags = O_WRONLY or O_CREAT or O_NOCTTY or O_CLOEXEC or if (plan.append) O_APPEND else O_TRUNC
                 Libc.open.invokeWithArguments(state, cString(arena, plan.path), flags, NEW_FILE_MODE) as Int
             }
         }
-        return if (fd < 0) Err(plan.failure(command, Libc.errno(state))) else Ok(StreamEnds(fd))
+        if (fd >= 0) return Ok(StreamEnds(fd))
+        val failure = Libc.errno(state)
+        return plan.instead(failure)?.let { carryOut(arena, state, pair, command, it) }
+            ?: Err(plan.failure(command, failure))
     }
 
     /** A pipe into [pair] whose both ends close on exec. Returns 0 or errno. */

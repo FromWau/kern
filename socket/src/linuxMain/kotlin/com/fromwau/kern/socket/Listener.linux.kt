@@ -8,16 +8,10 @@ import com.fromwau.kern.result.onError
 import com.fromwau.kern.socket.libc.kern_socket_accept
 import com.fromwau.kern.socket.libc.kern_socket_open
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
-import kotlinx.cinterop.reinterpret
-import kotlinx.cinterop.sizeOf
-import platform.linux.sockaddr_un
 import platform.posix.bind
 import platform.posix.errno
 import platform.posix.listen
-import platform.posix.sockaddr
 import platform.posix.close as closeFd
 
 @OptIn(ExperimentalForeignApi::class)
@@ -27,7 +21,7 @@ internal actual fun listenAt(path: String): Result<Listener, ListenError> {
     val refusal = memScoped {
         val address = socketAddress(path) ?: return@memScoped ListenError.PathTooLong(path)
         when {
-            bind(fd, address.ptr.reinterpret<sockaddr>(), sizeOf<sockaddr_un>().convert()) != 0 ->
+            bind(fd, address.pointer, address.length) != 0 ->
                 failedBind(errno, path)
             listen(fd, LISTEN_BACKLOG) != 0 -> SocketCall.Listen.listenFailed(errno)
             else -> null

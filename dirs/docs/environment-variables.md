@@ -22,9 +22,11 @@ Part of [`dirs`](../README.md).
 - On Linux the variables are read in this order: `HOME`, `TMPDIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
   `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR`, `XDG_DATA_DIRS`, `XDG_CONFIG_DIRS`.
 - `strict = true` is taken by the JVM and Linux factories.
-- Under `strict`, the first variable that would be listed in `ignored` is the error. That is `Blank(name, value)` or
-  `NotAbsolute(name, value)`, also when it is why a root is missing. For `XDG_RUNTIME_DIR` it can also be
-  `NotPrivate(name, value)`.
+- A value holding a NUL character, which no path can hold, counts as unset and is listed as `HoldsNul`, as is a list
+  entry holding one. Only a map given to `BaseDirs.fromXdg` can hold one; a real environment cannot.
+- Under `strict`, the first variable that would be listed in `ignored` is the error. That is `Blank(name, value)`,
+  `HoldsNul(name, value)` or `NotAbsolute(name, value)`, also when it is why a root is missing. For `XDG_RUNTIME_DIR`
+  it can also be `NotPrivate(name, value)`.
 
 ## Details
 

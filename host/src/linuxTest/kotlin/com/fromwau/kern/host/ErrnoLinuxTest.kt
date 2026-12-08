@@ -9,6 +9,7 @@ import platform.posix.EBADF
 import platform.posix.ECHILD
 import platform.posix.ECONNREFUSED
 import platform.posix.ECONNRESET
+import platform.posix.EBUSY
 import platform.posix.EDQUOT
 import platform.posix.EEXIST
 import platform.posix.EFBIG
@@ -46,7 +47,7 @@ class ErrnoLinuxTest {
             Errno.ENOSPC to ENOSPC, Errno.EROFS to EROFS, Errno.ELOOP to ELOOP, Errno.ENOBUFS to ENOBUFS,
             Errno.EDQUOT to EDQUOT, Errno.ENXIO to ENXIO, Errno.ENOTDIR to ENOTDIR, Errno.EPIPE to EPIPE,
             Errno.ENAMETOOLONG to ENAMETOOLONG, Errno.EADDRINUSE to EADDRINUSE, Errno.ECONNRESET to ECONNRESET,
-            Errno.ECONNREFUSED to ECONNREFUSED,
+            Errno.ECONNREFUSED to ECONNREFUSED, Errno.EBUSY to EBUSY,
             Errno.EDQUOT to EDQUOT, Errno.ENXIO to ENXIO, Errno.ENOTDIR to ENOTDIR, Errno.ESRCH to ESRCH,
             Errno.ENOEXEC to ENOEXEC, Errno.EPIPE to EPIPE, Errno.ECONNRESET to ECONNRESET,
         )

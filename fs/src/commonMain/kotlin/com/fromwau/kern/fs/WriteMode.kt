@@ -4,21 +4,23 @@ package com.fromwau.kern.fs
  * How [writeText], [writeBytes] and [copyTo] replace the content of a file that is already there. A new file is
  * written by rename in every mode but [InPlace], also through a symlink whose target is missing.
  *
- * The JVM on Windows reads no link count and no uid, so there [Auto] writes an existing file in place and
- * [Atomic] renames it. Windows native reads both, and its rename replaces the file in one call, which Windows
- * documents as a replacement but not as a single step.
+ * On Windows native a rename replaces the file in one call, which Windows documents as a replacement but not as a
+ * single step.
  */
 public sealed interface WriteMode {
     /**
      * Renames when the file has no other hard links, belongs to this user, and the new file can be given its
      * group, ACL and extended attributes; writes in place when any of these is not so or cannot be read. The default.
+     * A rename the system refuses as busy, as Linux refuses one over a mount point such as a file bind-mounted into a
+     * container, is not an error here: the temp is deleted and the content written in place.
      */
     public data object Auto : WriteMode
 
     /**
      * Always renames, and refuses with [FileError.AtomicRefused] a file it knows a rename would change: one with
      * other hard links, another owner, or a group, ACL or extended attributes the new file cannot be given. When the
-     * links or the owner cannot be read, it renames.
+     * links or the owner cannot be read, it renames. A rename the system refuses as busy, as over a mount point, is
+     * [FileError.WriteFailed] with [com.fromwau.kern.host.SystemCause.Busy], the file as it was.
      */
     public data object Atomic : WriteMode
 
@@ -26,7 +28,8 @@ public sealed interface WriteMode {
      * Always renames, whatever that cuts off: other hard links keep the old content, another user's file becomes
      * this user's, and the group, ACL and extended attributes are kept when they can be. When it cannot, the new
      * file gets the old one's permissions without the group's, so a `660` file becomes `600`. A file this process may
-     * not read or write, or a folder it may not write, is still refused as by every write.
+     * not read or write, or a folder it may not write, is still refused as by every write. A rename refused as busy is
+     * [FileError.WriteFailed] with [com.fromwau.kern.host.SystemCause.Busy], as for [Atomic].
      */
     public data object Replace : WriteMode
 

@@ -27,14 +27,6 @@ internal fun probePathByNio(path: Path): PathProbe = try {
     e.asProbe()
 }
 
-internal actual fun listDenial(path: Path): PathProbe.Denied? = try {
-    Files.newDirectoryStream(Paths.get(path.toString())).close()
-    null
-} catch (e: Exception) {
-    // Anything but a denial means the directory is gone or unnameable, so the empty listing was honest.
-    e.asProbe() as? PathProbe.Denied
-}
-
 /** What a failed lookup means: [PathProbe.Absent] when the path cannot resolve, [PathProbe.Denied] otherwise. */
 internal fun Exception.asProbe(): PathProbe = when (this) {
     // Nothing is at a missing name, and nothing can be at one the platform refuses to parse at all.

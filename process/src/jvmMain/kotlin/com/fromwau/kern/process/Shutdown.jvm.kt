@@ -41,7 +41,7 @@ private object SignalStop : ShutdownStop {
     override val request: ShutdownRequest? get() = stopRequest.get()
 }
 
-internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int): EmptyResult<ShutdownError> =
+internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError> =
     installSignals(onSignal = { request -> onSignal(request, onRequest) }, hook = ::awaitHandler)
 
 internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, ShutdownError> {
@@ -65,10 +65,14 @@ private fun installSignals(
     hook: () -> Unit,
 ): EmptyResult<ShutdownError> {
     if (!signalsAvailable) return Err(ShutdownError.MissingModule("jdk.unsupported"))
-    // First, so that installing while the JVM shuts down throws before any handler is replaced.
+    // First, so that installing while the JVM shuts down fails before any handler is replaced.
     val hookThread = Thread(hook, "kern shutdown wait")
     lastShutdownHook = hookThread
-    Runtime.getRuntime().addShutdownHook(hookThread)
+    try {
+        Runtime.getRuntime().addShutdownHook(hookThread)
+    } catch (_: IllegalStateException) {
+        return Err(ShutdownError.AlreadyShuttingDown)
+    }
     val replaced = mutableListOf<Pair<Signal, SignalHandler>>()
     val reserved = mutableSetOf<ShutdownRequest>()
     for (request in ShutdownRequest.entries) {
@@ -98,7 +102,7 @@ private fun installSignals(
 
 private fun onSignal(
     request: ShutdownRequest,
-    onRequest: (ShutdownRequest) -> Int,
+    onRequest: (ShutdownRequest) -> Int?,
 ) {
     if (!requested.compareAndSet(false, true)) Runtime.getRuntime().halt(request.exitCode)
     val thread = Thread(
@@ -106,7 +110,7 @@ private fun onSignal(
             handlerExitCode = request.exitCode
             // Even when printing what the handler threw fails, the process must still end with the request's code.
             try {
-                handlerExitCode = onRequest(request)
+                handlerExitCode = onRequest(request) ?: request.exitCode
             } finally {
                 handlerDone.countDown()
                 exitProcess(handlerExitCode)

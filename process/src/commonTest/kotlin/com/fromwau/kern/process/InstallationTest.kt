@@ -6,6 +6,7 @@ import com.fromwau.kern.result.Ok
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.fail
 
@@ -29,8 +30,8 @@ class InstallationTest {
     }
 
     @Test
-    fun withoutAnExitCodeTheProcessExitsWithTheRequestsCode() {
-        assertEquals(143, exitCodeAfterHandling(exitCode = null, ShutdownRequest.Terminate))
+    fun withoutAnExitCodeTheProcessEndsAsTheUnhandledRequestWould() {
+        assertNull(exitCodeAfterHandling(exitCode = null, ShutdownRequest.Terminate))
     }
 
     @Test
@@ -39,26 +40,36 @@ class InstallationTest {
     }
 
     @Test
-    fun aHandlerThatThrowsExitsWithTheRequestsCodeEvenWithAnExitCodeGivenAtInstall() {
-        assertEquals(
-            143,
+    fun aHandlerThatThrowsEndsAsTheUnhandledRequestWouldEvenWithAnExitCodeGivenAtInstall() {
+        assertNull(
             exitCodeAfterHandling(exitCode = 0, ShutdownRequest.Terminate) { throw IllegalStateException("handler") },
         )
     }
 
     @Test
-    fun anExitCodeOutside0To255IsRejectedBeforeAnythingIsInstalled() {
+    fun anExitCodeOutside0To255IsAnsweredExitCodeOutOfRangeBeforeAnythingIsInstalled() {
         val installation = Installation(
             installHandler = { fail("installed despite a bad exitCode") },
             installStop = { fail("installed despite a bad exitCode") },
         )
 
         for (exitCode in listOf(256, -1)) {
-            val error = assertFailsWith<IllegalArgumentException> {
-                fail("installed: ${installation.install(exitCode) {}}")
-            }
-            assertEquals("exitCode must be in 0..255, was $exitCode", error.message)
+            assertEquals<EmptyResult<ShutdownError>>(
+                Err(ShutdownError.ExitCodeOutOfRange(exitCode)),
+                installation.install(exitCode) {},
+            )
         }
+    }
+
+    @Test
+    fun anExitCodeOutOfRangeLeavesTheInstallFreeForALaterCall() {
+        val installation = Installation(installHandler = { Ok(Unit) }, installStop = { fail("installed a stop") })
+
+        assertEquals<EmptyResult<ShutdownError>>(
+            Err(ShutdownError.ExitCodeOutOfRange(256)),
+            installation.install(exitCode = 256) {},
+        )
+        assertEquals<EmptyResult<ShutdownError>>(Ok(Unit), installation.install(exitCode = 0) {})
     }
 
     @Test
@@ -106,16 +117,13 @@ class InstallationTest {
     }
 
     @Test
-    fun aStopWithAnExitCodeOutside0To255IsRejectedBeforeAnythingIsInstalled() {
+    fun aStopWithAnExitCodeOutside0To255IsAnsweredExitCodeOutOfRangeBeforeAnythingIsInstalled() {
         val installation = Installation(
             installHandler = { fail("installed a handler") },
             installStop = { fail("installed despite a bad exitCode") },
         )
 
-        val error = assertFailsWith<IllegalArgumentException> {
-            fail("installed: ${installation.stop(exitCode = 256)}")
-        }
-        assertEquals("exitCode must be in 0..255, was 256", error.message)
+        assertEquals(Err(ShutdownError.ExitCodeOutOfRange(256)), installation.stop(exitCode = 256))
     }
 
     private data class FixedStop(
@@ -127,8 +135,8 @@ class InstallationTest {
         exitCode: Int?,
         request: ShutdownRequest,
         handler: (ShutdownRequest) -> Unit = {},
-    ): Int {
-        var onRequest: ((ShutdownRequest) -> Int)? = null
+    ): Int? {
+        var onRequest: ((ShutdownRequest) -> Int?)? = null
         val installation = Installation(
             installStop = { fail("installed a stop") },
             installHandler = { platformOnRequest ->
