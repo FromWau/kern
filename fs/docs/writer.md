@@ -27,9 +27,9 @@ These hold for every call on a writer. The details at the end of this section co
 - A writer holds nothing open and needs no closing. Keep it as long as you like.
 - **The root is checked on every call.** A root moved, removed or replaced by another folder or a link is
   `FolderReplaced(root)`, and nothing is done. Make a new writer to write at the new folder.
-- **On Linux native and iOS, every folder above the root must be readable, not only searchable.** The writer opens
-  each one from `/` for reading, so that no link on the way is followed. A root under a `711` home, which others may
-  enter but not list, is `Inaccessible` there, while the JVM, Android and macOS reach it.
+- **On Linux native, macOS and iOS, every folder above the root must be readable, not only searchable.** The writer
+  opens each one from `/` for reading, so that no link on the way is followed. A root under a `711` home, which others
+  may enter but not list, is `Inaccessible` there, while the JVM and Android reach it.
 
 ### Names
 
@@ -175,7 +175,7 @@ The parts go into the temp, and the file is replaced once the block returns, as
 [Writing](writing.md#write-a-large-file-a-piece-at-a-time) describes for a path. A root replaced while the block runs is
 `FolderReplaced`, or `RestoreFailed` when an `inPlace` file could not be put back, with nothing placed in the new root.
 A private or trusted writer whose root no longer passes its check by then answers `Refused`, with nothing placed. On
-Linux and iOS a replaced root's write is undone in the folder the root went to. On the JVM, Android, macOS and Windows,
+Linux, macOS and iOS a replaced root's write is undone in the folder the root went to. On the JVM, Android and Windows,
 which reach a writer's folders by path, it stays there: the temp as a `Leftover.Temp`, and an `inPlace` file as written,
 with its backup a `Leftover.Backup` that `restore` puts back.
 

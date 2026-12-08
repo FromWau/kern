@@ -19,8 +19,8 @@ class NameProblemTest {
     }
 
     @Test
-    fun `an empty name is Blank`() {
-        assertEquals(NameProblem.Blank, "".nameProblem())
+    fun `an empty name is Empty`() {
+        assertEquals(NameProblem.Empty, "".nameProblem())
     }
 
     @Test

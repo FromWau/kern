@@ -370,7 +370,7 @@ The other types the calls take or hand back:
   for each file. Both are on a `LeftoverScan`.
 - `LongName`, the name `NameTooLong` found too long: `Path`, `PartialBackup`, `Stage` or `StagedLink`.
 - `NameProblem`, what `InvalidName` found, or what `nameProblem()` found in a name:
-  - `Nul`, `Blank` (the empty name), `Dot`, `DotDot`, `Separator` (a `/`, or a `\` on Windows)
+  - `Nul`, `Empty` (the empty name), `Dot`, `DotDot`, `Separator` (a `/`, or a `\` on Windows)
   - `TooLong`, over 255 bytes in UTF-8
   - `DotName`, which only `InvalidName` from `delete`, `deleteRecursively` and `moveTo` carries: a path whose last
     name is `.` or `..`.

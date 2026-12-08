@@ -138,7 +138,7 @@ name.nameProblem()?.let { problem -> return println("$name is not a file name: $
 `nameProblem()` tells you what keeps a string from being one name in a folder, or null when nothing does. It answers
 the first problem that applies, in this order:
 
-- `Nul`, `Blank` for the empty name, `Dot`, `DotDot`. A name of spaces is a name, as POSIX has it.
+- `Nul`, `Empty` for the empty name, `Dot`, `DotDot`. A name of spaces is a name, as POSIX has it.
 - `Separator` for a `/`, and on Windows for a `\` too: elsewhere `\` is a character a name may hold.
 - `UnpairedSurrogate` for half of a surrogate pair on its own.
 - `TooLong` past 255 bytes.
@@ -158,7 +158,7 @@ for ((entry, bytes) in manifest) {
 
 `relativePathProblem()` answers one of two problems:
 
-- `Absolute` for a path that starts at a root: `/`, `\` or a drive such as `C:`.
+- `Absolute` for a path that starts at a root: `/`, or on Windows also `\` or a drive such as `C:`.
 - `BadName(index, name, problem)` for the first name `nameProblem()` refuses. `index` counts from zero.
 
 It reads only the string, so write through a [Writer](docs/writer.md), which also refuses a link on the way that leads

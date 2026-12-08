@@ -25,6 +25,11 @@ kotlin {
         .matching { it.konanTarget.family == Family.MINGW }
         .configureEach { compilations.getByName("main").cinterops.create("win32") }
 
+    // openat for macOS, whose Kotlin/Native binding leaves it out, from src/nativeInterop/cinterop/openat.def.
+    targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family == Family.OSX }
+        .configureEach { compilations.getByName("main").cinterops.create("openat") }
+
     // The EINTR tests' signal handler and the thread sending the signals, which have to be C: a Kotlin handler cannot
     // run at any moment a signal lands.
     targets.withType<KotlinNativeTarget>()

@@ -42,7 +42,7 @@ import kotlinx.io.files.Path
  * while links above it are followed.
  *
  * A symlink at the run temp's own path is not followed, also one put there while [block] runs, but for what [Writer]
- * says of the JVM, Android, macOS and Windows.
+ * says of the JVM, Android and Windows.
  *
  * Whether [block] returns, throws or is cancelled, the folder is then cleared through that writer, each entry as
  * [Writer.deleteRecursively] removes it, then removed, and the lock file is deleted while the claim is still held.

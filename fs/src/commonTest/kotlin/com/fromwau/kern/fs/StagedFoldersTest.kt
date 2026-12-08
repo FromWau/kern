@@ -87,7 +87,7 @@ class StagedFoldersTest {
         }
 
         val placed = try {
-            writer.placeStage("pkg", stage, afterCheck = { theirs() })
+            writer.placeStage("pkg", stage, afterCheck = { val _ = theirs() })
         } finally {
             writer.removeStage(stage)
         }

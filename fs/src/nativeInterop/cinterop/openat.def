@@ -1,0 +1,9 @@
+package = com.fromwau.kern.fs.openat
+---
+#include <fcntl.h>
+
+// Kotlin/Native's macOS binding leaves out openat, which macOS's libc has had since 10.10. The mode is passed even
+// without O_CREAT, which openat then ignores.
+static inline int kern_fs_openat(int folder, const char *name, int flags, int mode) {
+    return openat(folder, name, flags, mode);
+}

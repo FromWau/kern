@@ -28,8 +28,8 @@ import platform.posix.fsync
 import platform.posix.rewinddir
 import platform.posix.stat
 
-/** [openLevel] for Linux and iOS: opened name by name with `O_NOFOLLOW` from the root, so no link is on the way. */
-internal fun openDescriptorLevel(path: Path): Level {
+/** Opened name by name with `O_NOFOLLOW` from the root, so no link is on the way. */
+internal actual fun openLevel(path: Path): Level {
     var current = openAt(WORKING_DIRECTORY, "/", O_RDONLY or O_DIRECTORY or O_CLOEXEC, 0)
     if (current < 0) throw errnoFailure(about = path)
     for (name in path.names()) {
@@ -44,8 +44,8 @@ internal fun openDescriptorLevel(path: Path): Level {
     return DescriptorLevel(current, path)
 }
 
-/** [holdFolder] for Linux and iOS: [path] opened with the links on the way followed, but not one at its last name. */
-internal fun holdDescriptorFolder(path: Path): HeldFolder {
+/** [path] opened with the links on the way followed, but not one at its last name. */
+internal actual fun holdFolder(path: Path): HeldFolder {
     val opened = openAt(WORKING_DIRECTORY, path.toString(), FOLDER_OPEN, 0)
     if (opened >= 0) return DescriptorLevel(opened, path)
     if (errno in MOVED_ERRNOS) throw LevelMoved(path)

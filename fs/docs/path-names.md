@@ -26,5 +26,5 @@ Part of [`fs`](../README.md).
   `current/app.toml` with `current -> release` gives `.../release/app.toml` before and after `release` is made.
 - `canonicalPath()` takes a relative path from the working directory. It creates nothing. A missing rest below a
   regular file is `NotFound`.
-- In `relativePathProblem()`, `a//b` and `bin/` hold an empty name (`Blank`). A `\` inside a name is `Separator` on
-  Windows and part of the name elsewhere. The empty string is `BadName(0, "", Blank)`.
+- In `relativePathProblem()`, `a//b` and `bin/` hold an empty name (`Empty`). A `\` inside a name is `Separator` on
+  Windows and part of the name elsewhere. The empty string is `BadName(0, "", Empty)`.

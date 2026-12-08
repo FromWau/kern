@@ -41,7 +41,7 @@ public val Path.nameWithoutExtension: String
 
 /**
  * What keeps this string from being one name in a folder, such as a file name a user typed, or null when it can be
- * one. The empty string is [NameProblem.Blank], while a name of spaces is one name, as POSIX has it. `/` is
+ * one. The empty string is [NameProblem.Empty], while a name of spaces is one name, as POSIX has it. `/` is
  * [NameProblem.Separator] on every platform, and `\` on Windows only, where it separates names. Half of a surrogate
  * pair on its own is [NameProblem.UnpairedSurrogate], and a name the JVM's file name encoding cannot spell, as under a
  * C locale, is [NameProblem.Unencodable]. A name longer than 255 bytes in UTF-8 is
@@ -74,7 +74,7 @@ internal fun String.plainNameProblem(): NameProblem? {
 
 private fun OneNameProblem.toNameProblem(): NameProblem = when (this) {
     OneNameProblem.Nul -> NameProblem.Nul
-    OneNameProblem.Blank -> NameProblem.Blank
+    OneNameProblem.Empty -> NameProblem.Empty
     OneNameProblem.Dot -> NameProblem.Dot
     OneNameProblem.DotDot -> NameProblem.DotDot
     OneNameProblem.Separator -> NameProblem.Separator
@@ -93,12 +93,13 @@ private fun OneNameProblem.toNameProblem(): NameProblem = when (this) {
  * }
  * ```
  *
- * A leading `/` or `\`, or a drive such as `C:` at the start, is [RelativePathProblem.Absolute] on every platform. Any
- * other string is split at each `/`, and the first name [nameProblem] refuses is [RelativePathProblem.BadName], so
- * `a/../b` is `..` as [NameProblem.DotDot], `a//b` and `bin/` hold an empty name, [NameProblem.Blank], and a `\` inside
- * a name is [NameProblem.Separator] on Windows. The empty string is one empty name, `BadName(0, "", Blank)`, a name
- * longer than 255 bytes in UTF-8 is [NameProblem.TooLong], and a name shaped like a write's leftover is
- * [NameProblem.LeftoverName]: [Writer] calls that make an entry refuse it, while those that read or remove one take it.
+ * A leading `/` is [RelativePathProblem.Absolute], and on Windows also a leading `\` or a drive such as `C:`; elsewhere
+ * those are part of a name. Any other string is split at each `/`, and the first name [nameProblem] refuses is
+ * [RelativePathProblem.BadName], so `a/../b` is `..` as [NameProblem.DotDot], `a//b` and `bin/` hold an empty name,
+ * [NameProblem.Empty], and a `\` inside a name is [NameProblem.Separator] on Windows. The empty string is one empty
+ * name, `BadName(0, "", Empty)`, a name longer than 255 bytes in UTF-8 is [NameProblem.TooLong], and a name shaped like
+ * a write's leftover is [NameProblem.LeftoverName]: [Writer] calls that make an entry refuse it, while those that read
+ * or remove one take it.
  *
  * @param staged judges the last name as `nameProblem(staged = true)` does, so a path for one of the calls
  *   [MAX_STAGED_NAME_BYTES] lists is [NameProblem.TooLongToStage] when its last name is past it.
@@ -110,7 +111,7 @@ public fun String.relativePathProblem(staged: Boolean = false): RelativePathProb
 
 /** [relativePathProblem], the name at each index judged by [problemOf]. */
 internal fun String.relativePathProblem(problemOf: (index: Int, name: String) -> NameProblem?): RelativePathProblem? {
-    if (startsWith('/') || startsWith('\\') || startsWithDrive()) return RelativePathProblem.Absolute
+    if (startsWith('/') || (windowsHost && (startsWith('\\') || startsWithDrive()))) return RelativePathProblem.Absolute
     split('/').forEachIndexed { index, name ->
         problemOf(index, name)?.let { return RelativePathProblem.BadName(index, name, it) }
     }
@@ -119,7 +120,7 @@ internal fun String.relativePathProblem(problemOf: (index: Int, name: String) ->
 
 /** What [relativePathProblem] found in a string meant as a relative path. */
 public sealed interface RelativePathProblem {
-    /** The path starts at a root: a `/`, a `\`, or a drive such as `C:`. */
+    /** The path starts at a root: a `/`, or on Windows also a `\` or a drive such as `C:`. */
     public data object Absolute : RelativePathProblem
 
     /**

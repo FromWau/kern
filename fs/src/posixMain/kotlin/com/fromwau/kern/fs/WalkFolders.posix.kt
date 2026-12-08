@@ -4,7 +4,7 @@ import com.fromwau.kern.result.Result
 import kotlinx.io.files.Path
 
 internal actual fun openWalkFolder(real: Path): WalkHold = try {
-    WalkHold.Held(LevelWalkFolder(openDescriptorLevel(real)))
+    WalkHold.Held(LevelWalkFolder(openLevel(real)))
 } catch (_: LevelMoved) {
     WalkHold.Moved
 } catch (_: Exception) {

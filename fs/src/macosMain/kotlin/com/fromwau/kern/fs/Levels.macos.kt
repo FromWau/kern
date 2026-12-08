@@ -1,8 +1,0 @@
-package com.fromwau.kern.fs
-
-import kotlinx.io.files.Path
-
-internal actual fun openLevel(path: Path): Level = openPathLevel(path)
-
-// No call here opens a name inside an open folder, so a folder being removed is reached by its path.
-internal actual fun holdFolder(path: Path): HeldFolder = holdFolderByPath(path)

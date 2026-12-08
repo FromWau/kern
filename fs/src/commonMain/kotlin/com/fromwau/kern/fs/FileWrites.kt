@@ -656,7 +656,8 @@ internal class WritePlan(
         }
 
         override fun failed(cause: Exception): FileError.WriteFileError {
-            abandoned()
+            // A rename write restores nothing, so abandoning it never fails.
+            val _ = abandoned()
             return cause.writeError(path)
         }
 
@@ -895,14 +896,13 @@ internal fun moveRefusal(
 }
 
 /**
- * Removes this path and, when it is a directory, everything under it, like `rm -rf`. Every entry goes as it is,
- * so a symlink is removed as a link and its target is untouched. On Linux, iOS and the JVM each folder is held open
+ * Removes this path and, when it is a directory, everything under it, like `rm -rf`. Every entry goes as it is, so a
+ * symlink is removed as a link and its target is untouched. On Linux, macOS, iOS and the JVM each folder is held open
  * while its entries are removed, so a folder swapped for a link meanwhile never leads the removal elsewhere, and a tree
- * deeper than the system's longest path is removed too. Whatever is already gone, this path included,
- * counts as removed, so a missing path is `Ok`. Any other failure stops the walk and is returned, which can leave
- * part of the tree behind: a folder with entries that may not be listed is [FileError.Inaccessible]. A path whose last
- * name is `.` or `..` is [FileError.InvalidName] with [NameProblem.DotName], as POSIX `rm` refuses it, and nothing is
- * removed.
+ * deeper than the system's longest path is removed too. Whatever is already gone, this path included, counts as
+ * removed, so a missing path is `Ok`. Any other failure stops the walk and is returned, which can leave part of the
+ * tree behind: a folder with entries that may not be listed is [FileError.Inaccessible]. A path whose last name is `.`
+ * or `..` is [FileError.InvalidName] with [NameProblem.DotName], as POSIX `rm` refuses it, and nothing is removed.
  */
 public fun Path.deleteRecursively(): EmptyResult<FileError> = deleteRecursivelyWith(::holdFolder)
 

@@ -18,15 +18,17 @@ class RelativePathProblemTest {
     }
 
     @Test
-    fun `a leading backslash is Absolute`() {
-        assertEquals(RelativePathProblem.Absolute, "\\Windows".relativePathProblem())
+    fun `a leading backslash is Absolute on Windows and starts a name elsewhere`() {
+        val expected = if (windowsHost) RelativePathProblem.Absolute else null
+        assertEquals(expected, "\\Windows".relativePathProblem())
     }
 
     @Test
-    fun `a drive at the start is Absolute`() {
-        assertEquals(RelativePathProblem.Absolute, "C:\\x".relativePathProblem())
-        assertEquals(RelativePathProblem.Absolute, "c:x".relativePathProblem())
-        assertEquals(RelativePathProblem.Absolute, "Z:".relativePathProblem())
+    fun `a drive at the start is Absolute on Windows and part of a name elsewhere`() {
+        val expected = if (windowsHost) RelativePathProblem.Absolute else null
+        assertEquals(expected, "C:\\x".relativePathProblem())
+        assertEquals(expected, "c:x".relativePathProblem())
+        assertEquals(expected, "Z:".relativePathProblem())
     }
 
     @Test
@@ -46,13 +48,13 @@ class RelativePathProblemTest {
     }
 
     @Test
-    fun `two slashes in a row are a Blank name between them`() {
-        assertEquals(RelativePathProblem.BadName(1, "", NameProblem.Blank), "a//b".relativePathProblem())
+    fun `two slashes in a row are an Empty name between them`() {
+        assertEquals(RelativePathProblem.BadName(1, "", NameProblem.Empty), "a//b".relativePathProblem())
     }
 
     @Test
-    fun `a trailing slash is a Blank name after it`() {
-        assertEquals(RelativePathProblem.BadName(1, "", NameProblem.Blank), "bin/".relativePathProblem())
+    fun `a trailing slash is an Empty name after it`() {
+        assertEquals(RelativePathProblem.BadName(1, "", NameProblem.Empty), "bin/".relativePathProblem())
     }
 
     @Test
@@ -71,8 +73,8 @@ class RelativePathProblemTest {
     }
 
     @Test
-    fun `the empty string is one Blank name`() {
-        assertEquals(RelativePathProblem.BadName(0, "", NameProblem.Blank), "".relativePathProblem())
+    fun `the empty string is one Empty name`() {
+        assertEquals(RelativePathProblem.BadName(0, "", NameProblem.Empty), "".relativePathProblem())
     }
 
     @Test

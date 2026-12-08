@@ -11,7 +11,7 @@ class NamesTest {
         assertEquals(
             listOf(
                 OneNameProblem.Nul,
-                OneNameProblem.Blank,
+                OneNameProblem.Empty,
                 OneNameProblem.Dot,
                 OneNameProblem.DotDot,
                 OneNameProblem.Separator,

@@ -155,7 +155,7 @@ internal fun writerAt(
  *   with `keepAttributes`, its root, locks and appended files included: the umask may narrow that but never widen it.
  *   A file a write replaces by rename keeps that file's own mode.
  *
- * On the JVM, Android, macOS and Windows a folder swapped for a link just as a call reaches it can be followed, and on
+ * On the JVM, Android and Windows a folder swapped for a link just as a call reaches it can be followed, and on
  * Windows a root replaced by another folder can go unnoticed.
  */
 public class Writer internal constructor(

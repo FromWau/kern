@@ -7,8 +7,8 @@ import kotlinx.io.files.Path
 /**
  * One folder a [Writer] has opened on its way to a name, [path] being its real path. Every name a call takes is one
  * entry in this folder, and a symlink at it is never followed: the writer follows one only where it stays below its
- * boundary. Linux and iOS hold the folder open, so a folder on the way swapped for a link after it was opened is never
- * entered; elsewhere it is reached by its path. Every call throws what the platform said.
+ * boundary. Linux, macOS and iOS hold the folder open, so a folder on the way swapped for a link after it was opened is
+ * never entered; elsewhere it is reached by its path. Every call throws what the platform said.
  */
 internal interface Level : WriteFolder, HeldFolder {
     /** This folder's real path, which no link leads through. */
@@ -72,9 +72,9 @@ internal interface Level : WriteFolder, HeldFolder {
 }
 
 /**
- * A folder held for one call to read and remove its entries by name. Linux, iOS and the JVM hold it open, so each name
- * is read and removed in that folder even after it is moved or swapped for a link; elsewhere it is reached by its path.
- * Every call throws what the platform said.
+ * A folder held for one call to read and remove its entries by name. Linux, macOS, iOS and the JVM hold it open, so
+ * each name is read and removed in that folder even after it is moved or swapped for a link; elsewhere it is reached by
+ * its path. Every call throws what the platform said.
  */
 internal interface HeldFolder : AutoCloseable {
     /** The names in this folder, `.` and `..` left out. */
@@ -91,8 +91,8 @@ internal interface HeldFolder : AutoCloseable {
 }
 
 /**
- * The folder at [path], a link on the way followed but not one at its last name, held as this platform holds one:
- * open on Linux, iOS and the JVM, by its path elsewhere. Throws [LevelMoved] when no folder is there reached so, or
+ * The folder at [path], a link on the way followed but not one at its last name, held as this platform holds one: open
+ * on Linux, macOS, iOS and the JVM, by its path elsewhere. Throws [LevelMoved] when no folder is there reached so, or
  * why it could not be opened.
  */
 internal expect fun holdFolder(path: Path): HeldFolder
@@ -111,14 +111,14 @@ internal class LevelMoved(path: Path) : Exception("$path is no longer the folder
 
 /**
  * The folder at [path], a real path, opened as a [Level] the way this platform opens one: name by name from the root
- * without following a link on Linux and iOS. Throws [LevelMoved] when no folder is at [path] reached without a link
- * by now, or what the platform said.
+ * without following a link on Linux, macOS and iOS. Throws [LevelMoved] when no folder is at [path] reached without a
+ * link by now, or what the platform said.
  */
 internal expect fun openLevel(path: Path): Level
 
 /**
- * A [Level] reached by its [path], where kern has no call that opens a name in an open folder: the JVM, Android,
- * macOS and Windows native. A folder on the way that is swapped for a link between two calls is followed.
+ * A [Level] reached by its [path], where kern has no call that opens a name in an open folder: the JVM, Android and
+ * Windows native. A folder on the way that is swapped for a link between two calls is followed.
  */
 internal class PathLevel(override val path: Path) :
     Level,

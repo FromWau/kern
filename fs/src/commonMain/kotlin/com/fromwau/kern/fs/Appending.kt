@@ -186,8 +186,9 @@ public enum class AppendState {
     Deleted,
 
     /**
-     * The path no longer names the open file, and this platform cannot tell whether it was moved or deleted: the
-     * JVM on macOS and Windows.
+     * The path no longer names the open file, and whether it was moved or deleted could not be told: on the JVM and
+     * Android where `/proc/self/fd` cannot be read, and in [Reopen.WhenMoved]'s `onReopen` when looking the file up
+     * failed.
      */
     Unknown,
 

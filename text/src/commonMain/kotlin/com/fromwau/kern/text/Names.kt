@@ -11,7 +11,7 @@ internal expect val backslashSeparates: Boolean
 @InternalKernApi
 public enum class OneNameProblem {
     Nul,
-    Blank,
+    Empty,
     Dot,
     DotDot,
     Separator,
@@ -21,13 +21,13 @@ public enum class OneNameProblem {
 
 /**
  * What keeps this string from being one name in a folder, in the order listed by [OneNameProblem], or null. As POSIX
- * has a file name, only the empty string is [OneNameProblem.Blank], so a name of spaces is one name; `/` is a separator
+ * has a file name, only the empty string is [OneNameProblem.Empty], so a name of spaces is one name; `/` is a separator
  * everywhere, `\` only on Windows; and a name longer than [MAX_NAME_BYTES] in UTF-8 is too long.
  */
 @InternalKernApi
 public fun String.oneNameProblem(): OneNameProblem? = when {
     '\u0000' in this -> OneNameProblem.Nul
-    isEmpty() -> OneNameProblem.Blank
+    isEmpty() -> OneNameProblem.Empty
     this == "." -> OneNameProblem.Dot
     this == ".." -> OneNameProblem.DotDot
     '/' in this || (backslashSeparates && '\\' in this) -> OneNameProblem.Separator

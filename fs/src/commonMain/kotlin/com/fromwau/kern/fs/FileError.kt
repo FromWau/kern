@@ -482,7 +482,7 @@ public enum class NameProblem {
     Nul,
 
     /** Nothing: the empty string. A name of spaces is one name, as POSIX has it. */
-    Blank,
+    Empty,
 
     /** `.`, which names the folder it is in. */
     Dot,

@@ -397,7 +397,7 @@ private fun entriesUnder(
             listed is Result.Success -> {
                 val hold = if (currentResolved) lookups.hold(currentReal, folder?.path ?: root) else WalkHold.ByPath
                 if (folder != null && hold == WalkHold.Moved) {
-                    current?.real?.let { entered?.remove(it) }
+                    current.real?.let { entered?.remove(it) }
                     yield(Ok(WalkEntry.Skipped(folder.path, folder.relative, WalkSkip.Changed)))
                 } else {
                     val held = (hold as? WalkHold.Held)?.folder
