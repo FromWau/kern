@@ -68,7 +68,7 @@ public suspend fun Starter.run(
     timeout: Duration? = null,
     dispatcher: CoroutineDispatcher = waiting,
 ): Result<Finished, ExecError> {
-    val child = when (val started = startOn(dispatcher, command)) {
+    val child = when (val started = awaitStart(command, dispatcher)) {
         is Result.Success -> started.value
         is Result.Error -> return Err(started.error)
     }
@@ -155,11 +155,28 @@ private fun Child.killAndLetGo() {
     detach()
 }
 
-/** [Starter.start] on [dispatcher], not awaited by a cancelled caller; a child started after that is stopped. */
+/**
+ * Starts [command] as [Starter.start] does, without blocking the caller's thread: the start (a fork and exec, tens of
+ * milliseconds) runs on [dispatcher].
+ *
+ * ```kotlin
+ * when (val started = SystemStarter.awaitStart(Command(listOf("pw-dump", "--monitor")))) {
+ *     is Result.Success -> started.value.events().collect { event -> println(event) }
+ *     is Result.Error -> println("pw-dump did not start: ${started.error}")
+ * }
+ * ```
+ *
+ * Cancelling the call does not wait for the start. A child that starts after the cancellation is stopped as [run]
+ * stops one: SIGTERM to its group, then SIGKILL two seconds later.
+ *
+ * @param dispatcher where the start runs. By default threads of `Dispatchers.IO` not bound by its thread limit, as for
+ *   [events]; a test in virtual time passes its test dispatcher.
+ * @return the started [Child], which you then read and end yourself, or why it did not start.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
-private suspend fun Starter.startOn(
-    dispatcher: CoroutineDispatcher,
+public suspend fun Starter.awaitStart(
     command: Command,
+    dispatcher: CoroutineDispatcher = waiting,
 ): Result<Child, ExecError.StartError> {
     val starting = inBackground.async(dispatcher) { start(command) }
     try {

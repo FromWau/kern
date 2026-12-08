@@ -49,17 +49,28 @@ dependencies {
 
 ## A child's events and its exit
 
-`events()` hands a child's events to you as a `Flow`, and `awaitExit()` suspends until it has exited. Neither blocks
-the thread your coroutine runs on.
+`awaitStart()` starts a child without blocking the thread your coroutine runs on, `events()` hands its events to you
+as a `Flow`, and `awaitExit()` suspends until it has exited.
 
 ```kotlin
 import com.fromwau.kern.exec.Child
 import com.fromwau.kern.exec.ChildEvent
+import com.fromwau.kern.exec.Command
 import com.fromwau.kern.exec.ExecError
+import com.fromwau.kern.exec.SystemStarter
 import com.fromwau.kern.exec.coroutines.awaitExit
+import com.fromwau.kern.exec.coroutines.awaitStart
 import com.fromwau.kern.exec.coroutines.events
 import com.fromwau.kern.result.Result
 import kotlinx.coroutines.flow.takeWhile
+
+suspend fun startServer(): Child? = when (val started = SystemStarter.awaitStart(Command(listOf("./server")))) {
+    is Result.Success -> started.value
+    is Result.Error -> {
+        println("did not start: ${started.error}")
+        null
+    }
+}
 
 suspend fun printUntilReady(child: Child) {
     child.events()
@@ -99,8 +110,11 @@ suspend fun exitCode(child: Child): Int? = when (val exit: Result<Int, ExecError
   ```
 - On the JVM, grant native access as [Platforms](../exec/README.md#platforms) says, or every start fails.
 - The thread waiting for the child is released at once when you cancel.
-- `events()` and `awaitExit()` take an optional `dispatcher` for the blocking reads, the unlimited view of
-  `Dispatchers.IO` by default.
+- `awaitStart()` runs the start, a fork and exec, on its `dispatcher`. Cancelling it does not wait for the start, and a
+  child that starts after the cancellation is stopped as `run()` stops one, so none is left running unseen. Plain
+  `Starter.start()` blocks the caller's thread.
+- `awaitStart()`, `events()` and `awaitExit()` take an optional `dispatcher` for the blocking calls, the unlimited
+  view of `Dispatchers.IO` by default.
 - A child that is a `SuspendingChild`, such as `FakeChild` from [`exec-test`](../exec-test/README.md), is awaited
   instead: its `awaitNext()` suspends on the caller's context and the dispatcher goes unused, so `runTest` drives it
   in virtual time.

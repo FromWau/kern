@@ -18,6 +18,14 @@ import kotlin.time.Duration.Companion.seconds
 // The README's samples, compiled here so they keep compiling without warnings. The tests at the end run the quick
 // starts; nothing calls the rest.
 
+private suspend fun startServer(): Child? = when (val started = SystemStarter.awaitStart(Command(listOf("./server")))) {
+    is Result.Success -> started.value
+    is Result.Error -> {
+        println("did not start: ${started.error}")
+        null
+    }
+}
+
 private suspend fun printUntilReady(child: Child) {
     child.events()
         .takeWhile { event -> !(event is ChildEvent.Output && "ready" in event.text) }

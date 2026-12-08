@@ -74,6 +74,40 @@ class DispatcherTest {
         assertTrue(becomesTrue(2.seconds) { Signal.Terminate in child.stops }, "stops: ${child.stops}")
     }
 
+    @Test
+    fun `awaitStart starts the child on the dispatcher it is given`() = runTest {
+        val dispatcher = CountingDispatcher(StandardTestDispatcher(testScheduler))
+        val child = Scripted(script)
+        var startedOnIt = false
+        val starter = Starter {
+            startedOnIt = dispatcher.isRunning
+            Ok(child)
+        }
+
+        val started = starter.awaitStart(Command(listOf("anything")), dispatcher)
+
+        assertEquals(Ok(child), started)
+        assertTrue(startedOnIt, "the start ran on the caller's thread")
+        assertEquals(emptyList(), child.stops)
+    }
+
+    @Test
+    fun `a child that starts after awaitStart was cancelled is stopped`() = runTest {
+        lateinit var running: Job
+        val child = Scripted(script)
+        val starter = Starter {
+            running.cancel()
+            Ok(child)
+        }
+
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        running = launch { val _ = starter.awaitStart(Command(listOf("anything")), dispatcher) }
+        running.join()
+
+        assertTrue(running.isCancelled)
+        assertTrue(becomesTrue(2.seconds) { Signal.Terminate in child.stops }, "stops: ${child.stops}")
+    }
+
     /** A child whose [next] hands out [events] without blocking, as a test's fake does, calling [onRead] first. */
     private class Scripted(events: List<ChildEvent>, private val onRead: () -> Unit = {}) : Child {
         private val left = ArrayDeque(events)
