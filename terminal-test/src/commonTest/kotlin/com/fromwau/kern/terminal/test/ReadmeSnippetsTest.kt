@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal.test
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.terminal.BROKEN_PIPE_EXIT
@@ -50,15 +51,23 @@ private fun exitCode(terminal: Terminal, written: EmptyResult<WriteError>): Int 
         is Result.Success -> 0
         is Result.Error -> when (val error = written.error) {
             is WriteError.BrokenPipe -> BROKEN_PIPE_EXIT
-            is WriteError.Refused -> cannotWrite(terminal, error.stream, error.detail)
-            is WriteError.Unknown -> cannotWrite(terminal, error.stream, error.detail)
+            is WriteError.Refused -> cannotWrite(terminal, error.stream, describe(error.cause, error.errno))
+            is WriteError.Unknown -> cannotWrite(terminal, error.stream, error.cause?.message ?: "unknown failure")
         }
     }
 
-private fun cannotWrite(terminal: Terminal, stream: Stream, detail: String?): Int {
+private fun cannotWrite(terminal: Terminal, stream: Stream, why: String): Int {
     val name = if (stream == Stream.Out) "standard output" else "standard error"
-    terminal.err("error: cannot write to $name: $detail\n")
+    terminal.err("error: cannot write to $name: $why\n")
     return 1
+}
+
+private fun describe(cause: SystemCause, errno: Int?): String = when (cause) {
+    SystemCause.NoSpace -> "no space left on the device"
+    SystemCause.BadDescriptor -> "it is closed"
+    SystemCause.FileTooLarge -> "the file is too large"
+    SystemCause.InputOutput -> "an input/output error"
+    else -> "the system refused ($cause, errno $errno)"
 }
 
 // The README's snippets, kept here so they compile against the real API and do what the README says.
@@ -98,12 +107,12 @@ class ReadmeSnippetsTest {
     @Test
     fun `a full standard error still exits 1 and tries to say why`() = runTest {
         val terminal = RecordingTerminal()
-        terminal.failWith(WriteError.Refused(Stream.Err, "No space left on device"))
+        terminal.failWith(WriteError.Refused(Stream.Err, SystemCause.NoSpace, errno = 28))
 
         assertEquals(1, finish(terminal))
         assertEquals("", terminal.err)
         assertEquals(
-            listOf(Write(Stream.Err, "error: cannot write to standard error: No space left on device\n")),
+            listOf(Write(Stream.Err, "error: cannot write to standard error: no space left on the device\n")),
             terminal.lostWrites,
         )
     }

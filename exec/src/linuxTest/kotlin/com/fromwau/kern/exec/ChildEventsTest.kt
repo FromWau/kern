@@ -1,6 +1,7 @@
 package com.fromwau.kern.exec
 
 import com.fromwau.kern.exec.spawn.kern_exec_eventfd
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -21,7 +22,7 @@ import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ObsoleteWorkersApi::class, ExperimentalForeignApi::class)
 class ChildEventsTest {
-    private val failed = ChildEvent.Failed(ExecError.StdinFailed("broken"))
+    private val failed = ChildEvent.Failed(ExecError.StdinFailed(SystemCause.InputOutput, 5))
 
     @Test
     fun `next gives null after Failed without waiting for the child`() {
@@ -71,7 +72,7 @@ class ChildEventsTest {
     fun `a start failure after the start keeps the start`() {
         val events = ChildEvents(wake = -1)
         events.started(42)
-        events.startFailed(Err(ExecError.StartFailed(listOf("x"), "late")))
+        events.startFailed(Err(ExecError.StartFailed(listOf("x"), SystemCause.Other, errno = null)))
         assertEquals(Ok(42), events.awaitStart())
     }
 
@@ -86,7 +87,7 @@ class ChildEventsTest {
         close(other)
         try {
             events.end()
-            events.startFailed(Err(ExecError.StartFailed(listOf("x"), "late")))
+            events.startFailed(Err(ExecError.StartFailed(listOf("x"), SystemCause.Other, errno = null)))
             assertTrue(fcntl(wake, F_GETFD) >= 0, "the file now at $wake was closed")
         } finally {
             close(wake)

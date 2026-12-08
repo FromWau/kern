@@ -1,7 +1,9 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.env.NameProblem
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.errorOrNull
 import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,7 +60,7 @@ class StartTest {
     }
 
     @Test
-    fun `a working folder this user may not enter is StartFailed on both back-ends and not NotExecutable`() =
+    fun `a working folder this user may not enter is StartFailed Denied on both back-ends and not NotExecutable`() =
         withFolder { folder ->
             // Root enters any folder, so there is nothing to refuse.
             if (runsAsRoot) return@withFolder
@@ -68,11 +70,12 @@ class StartTest {
 
             val started = SystemStarter.start(Command(listOf("/bin/echo"), workingDirectory = shut))
 
-            assertTrue(started.errorOrNull() is ExecError.StartFailed, "$started")
+            val denied = ExecError.StartFailed(listOf("/bin/echo"), SystemCause.Denied, Errno.EACCES.linux)
+            assertEquals(Err(denied), started)
         }
 
     @Test
-    fun `a working folder inside one this user may not enter is StartFailed on both back-ends`() =
+    fun `a working folder inside one this user may not enter is StartFailed Denied on both back-ends`() =
         withFolder { folder ->
             if (runsAsRoot) return@withFolder
             val inside = Path(folder, "shut", "inside")
@@ -82,7 +85,8 @@ class StartTest {
             try {
                 val started = SystemStarter.start(Command(listOf("/bin/echo"), workingDirectory = inside))
 
-                assertTrue(started.errorOrNull() is ExecError.StartFailed, "$started")
+                val denied = ExecError.StartFailed(listOf("/bin/echo"), SystemCause.Denied, Errno.EACCES.linux)
+                assertEquals(Err(denied), started)
             } finally {
                 val _ = sh("chmod 700 \"$1\"", Path(folder, "shut").toString()).events()
             }
@@ -139,7 +143,7 @@ class StartTest {
     fun `a NUL in an argument is InvalidCommand`() {
         val argv = listOf("/bin/echo", "a\u0000b")
         assertEquals(
-            Err(ExecError.InvalidCommand(argv, "argument 1 holds a NUL character")),
+            Err(ExecError.InvalidCommand(argv, CommandProblem.ArgumentHoldsNul(1))),
             SystemStarter.start(Command(argv)),
         )
     }
@@ -147,15 +151,15 @@ class StartTest {
     @Test
     fun `an environment name that is empty or holds an equals sign or NUL or a lone surrogate is InvalidCommand`() {
         val argv = listOf("/usr/bin/env")
-        val reasons = mapOf(
-            "" to "an environment variable name is empty",
-            "A=B" to "environment variable name \"A=B\" holds '='",
-            "A\u0000B" to "an environment variable name holds a NUL character",
-            "A${Char(0xD800)}" to "an environment variable name holds an unpaired surrogate",
+        val problems = mapOf(
+            "" to NameProblem.Empty,
+            "A=B" to NameProblem.HoldsEquals,
+            "A\u0000B" to NameProblem.HoldsNul,
+            "A${Char(0xD800)}" to NameProblem.UnpairedSurrogate,
         )
-        for ((name, reason) in reasons) {
+        for ((name, why) in problems) {
             assertEquals(
-                Err(ExecError.InvalidCommand(argv, reason)),
+                Err(ExecError.InvalidCommand(argv, CommandProblem.BadEnvironmentName(name, why))),
                 SystemStarter.start(Command(argv, environment = Environment.Exactly(mapOf(name to "v")))),
             )
         }
@@ -165,8 +169,17 @@ class StartTest {
     fun `a NUL in an environment value is InvalidCommand`() {
         val argv = listOf("/usr/bin/env")
         assertEquals(
-            Err(ExecError.InvalidCommand(argv, "environment variable K holds a NUL character")),
+            Err(ExecError.InvalidCommand(argv, CommandProblem.EnvironmentValueHoldsNul("K"))),
             SystemStarter.start(Command(argv, environment = Environment.InheritWith(mapOf("K" to "a\u0000b")))),
+        )
+    }
+
+    @Test
+    fun `a NUL in the working folder is InvalidCommand`() {
+        val argv = listOf("/bin/echo")
+        assertEquals(
+            Err(ExecError.InvalidCommand(argv, CommandProblem.WorkingDirectoryHoldsNul)),
+            SystemStarter.start(Command(argv, workingDirectory = Path("/tmp/a\u0000b"))),
         )
     }
 

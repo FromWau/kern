@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.terminal.test.RecordingTerminal
@@ -207,15 +208,15 @@ class StyledTest {
             override val errIsTerminal = true
 
             override fun writeResult(): EmptyResult<WriteError> =
-                Err(WriteError.Refused(Stream.Out, "from writeResult()"))
+                Err(WriteError.Refused(Stream.Out, SystemCause.NoSpace, 28))
 
             override fun writeResult(stream: Stream): EmptyResult<WriteError> =
-                Err(WriteError.Unknown(stream, "from writeResult(stream)"))
+                Err(WriteError.Unknown(stream))
 
             override suspend fun awaitWriteResult(): EmptyResult<WriteError> = Err(WriteError.BrokenPipe(Stream.Err))
 
             override fun afterWrites(block: (EmptyResult<WriteError>) -> Unit) =
-                block(Err(WriteError.Refused(Stream.Err, "from afterWrites")))
+                block(Err(WriteError.Refused(Stream.Err, SystemCause.InputOutput, 5)))
         }
         val terminal = wrapped.withAnsi(out = true, err = true)
 
@@ -224,11 +225,11 @@ class StyledTest {
         assertEquals(true, terminal.errAnsi)
         assertEquals(true, terminal.outIsTerminal)
         assertEquals(true, terminal.errIsTerminal)
-        assertEquals(Err(WriteError.Refused(Stream.Out, "from writeResult()")), terminal.writeResult())
-        assertEquals(Err(WriteError.Unknown(Stream.Out, "from writeResult(stream)")), terminal.writeResult(Stream.Out))
+        assertEquals(Err(WriteError.Refused(Stream.Out, SystemCause.NoSpace, 28)), terminal.writeResult())
+        assertEquals(Err(WriteError.Unknown(Stream.Out)), terminal.writeResult(Stream.Out))
         assertEquals(Err(WriteError.BrokenPipe(Stream.Err)), terminal.awaitWriteResult())
         var afterWrites: EmptyResult<WriteError>? = null
         terminal.afterWrites { afterWrites = it }
-        assertEquals(Err(WriteError.Refused(Stream.Err, "from afterWrites")), afterWrites)
+        assertEquals(Err(WriteError.Refused(Stream.Err, SystemCause.InputOutput, 5)), afterWrites)
     }
 }

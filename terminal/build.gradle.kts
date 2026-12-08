@@ -42,8 +42,9 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // Which OS this is, the JVM's user and Node, answered once for every kern module.
-            implementation(project(":host"))
+            // api: WriteError and ReadError carry host's SystemCause; host also answers which OS this is, the JVM's
+            // user and Node, once for every kern module.
+            api(project(":host"))
             // api: Terminal.writeResult returns a Result.
             api(project(":result"))
             // api: StandardInput is marked with text's InternalKernApi, so opting in needs text in view.

@@ -4,7 +4,6 @@ import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
-import com.fromwau.kern.result.errorOrNull
 import kotlinx.coroutines.runBlocking
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -15,7 +14,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 
 /** [UnixSocket.connect] against a listening socket of the JDK's own, which a test closes or locks to fail it. */
 class ConnectTest {
@@ -54,10 +52,10 @@ class ConnectTest {
     }
 
     @Test
-    fun `a socket this user may not connect to is a failure apart from a refused one`() = runBlocking<Unit> {
+    fun `a socket this user may not connect to is Denied and not a refused one`() = runBlocking<Unit> {
         Files.setPosixFilePermissions(path, emptySet())
 
-        assertIs<SocketError.Failed>(UnixSocket.connect(path.toString()).errorOrNull())
+        assertEquals(Err(SocketError.Denied(path.toString())), UnixSocket.connect(path.toString()))
     }
 
     @Test

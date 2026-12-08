@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -57,15 +58,23 @@ fun exitCode(terminal: Terminal, written: EmptyResult<WriteError>): Int =
         is Result.Success -> 0
         is Result.Error -> when (val error = written.error) {
             is WriteError.BrokenPipe -> BROKEN_PIPE_EXIT
-            is WriteError.Refused -> cannotWrite(terminal, error.stream, error.detail)
-            is WriteError.Unknown -> cannotWrite(terminal, error.stream, error.detail)
+            is WriteError.Refused -> cannotWrite(terminal, error.stream, describe(error.cause, error.errno))
+            is WriteError.Unknown -> cannotWrite(terminal, error.stream, error.cause?.message ?: "unknown failure")
         }
     }
 
-fun cannotWrite(terminal: Terminal, stream: Stream, detail: String?): Int {
+fun cannotWrite(terminal: Terminal, stream: Stream, why: String): Int {
     val name = if (stream == Stream.Out) "standard output" else "standard error"
-    terminal.err("error: cannot write to $name: $detail\n")
+    terminal.err("error: cannot write to $name: $why\n")
     return 1
+}
+
+fun describe(cause: SystemCause, errno: Int?): String = when (cause) {
+    SystemCause.NoSpace -> "no space left on the device"
+    SystemCause.BadDescriptor -> "it is closed"
+    SystemCause.FileTooLarge -> "the file is too large"
+    SystemCause.InputOutput -> "an input/output error"
+    else -> "the system refused ($cause, errno $errno)"
 }
 
 private fun export(terminal: Terminal, tables: List<String>, render: (String) -> String) {
@@ -83,7 +92,7 @@ private fun streamingMainExitingWith(terminal: Terminal, lines: Sequence<String>
 private fun failingTerminal(): RecordingTerminal {
     val terminal = RecordingTerminal()
     terminal.failWith(WriteError.BrokenPipe(Stream.Out))
-    terminal.failWith(WriteError.Refused(Stream.Err, "disk full"))
+    terminal.failWith(WriteError.Refused(Stream.Err, SystemCause.NoSpace, errno = 28))
     return terminal
 }
 
@@ -113,8 +122,8 @@ fun describe(error: ReadError): String = when (error) {
     ReadError.IsADirectory -> "it is a directory"
     is ReadError.TooLarge -> "it holds more than ${error.limitBytes} bytes"
     ReadError.Unavailable -> "there is none here"
-    is ReadError.Refused -> error.detail ?: "the system refused"
-    is ReadError.Unknown -> error.detail ?: "unknown failure"
+    is ReadError.Refused -> describe(error.cause, error.errno)
+    is ReadError.Unknown -> error.cause?.message ?: "unknown failure"
 }
 
 private fun readingTerminals(): Pair<RecordingTerminal, RecordingTerminal> {
@@ -258,10 +267,24 @@ class ReadmeSnippetsTest {
     @Test
     fun `finish reports a failure it cannot name and exits one`() = runTest {
         val terminal = RecordingTerminal()
-        terminal.failWith(WriteError.Unknown(Stream.Out, "No space left on device"))
+        terminal.failWith(WriteError.Unknown(Stream.Out, Exception("No space left on device")))
 
         assertEquals(1, finish(terminal))
         assertEquals("error: cannot write to standard output: No space left on device\n", terminal.err)
+    }
+
+    @Test
+    fun `finish names the cause of a refused write in its own words`() = runTest {
+        val terminal = RecordingTerminal()
+        terminal.failWith(WriteError.Refused(Stream.Out, SystemCause.NoSpace, errno = 28))
+
+        assertEquals(1, finish(terminal))
+        assertEquals("error: cannot write to standard output: no space left on the device\n", terminal.err)
+    }
+
+    @Test
+    fun `a cause the words do not name is shown with its errno`() {
+        assertEquals("the system refused (InvalidInput, errno 22)", describe(SystemCause.InvalidInput, 22))
     }
 
     @Test
@@ -283,7 +306,7 @@ class ReadmeSnippetsTest {
     @Test
     fun `an export goes on when only standard error failed`() {
         val terminal = RecordingTerminal()
-        terminal.failWith(WriteError.Refused(Stream.Err, "disk full"))
+        terminal.failWith(WriteError.Refused(Stream.Err, SystemCause.NoSpace, errno = 28))
 
         export(terminal, listOf("a", "b")) { table -> "$table\n" }
 
@@ -324,8 +347,8 @@ class ReadmeSnippetsTest {
         val terminal = failingTerminal()
 
         assertEquals(Err(WriteError.BrokenPipe(Stream.Out)), terminal.writeResult(Stream.Out))
-        assertEquals(Err(WriteError.Refused(Stream.Err, "disk full")), terminal.writeResult(Stream.Err))
-        assertEquals(null, WriteError.Unknown(Stream.Out, "No space left on device").cause)
+        assertEquals(Err(WriteError.Refused(Stream.Err, SystemCause.NoSpace, 28)), terminal.writeResult(Stream.Err))
+        assertEquals(null, WriteError.Unknown(Stream.Out).cause)
     }
 
     @Test

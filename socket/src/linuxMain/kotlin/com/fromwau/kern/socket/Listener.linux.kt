@@ -23,16 +23,19 @@ import platform.posix.close as closeFd
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun listenAt(path: String): Result<Listener, ListenError> {
     val fd = kern_socket_open()
-    if (fd < 0) return Err(ListenError.Failed(reason(errno)))
-    val bound = memScoped {
-        val address = socketAddress(path) ?: return@memScoped Errno.ENAMETOOLONG.number
-        val listening = bind(fd, address.ptr.reinterpret<sockaddr>(), sizeOf<sockaddr_un>().convert()) == 0 &&
-            listen(fd, LISTEN_BACKLOG) == 0
-        if (listening) 0 else errno
+    if (fd < 0) return Err(SocketCall.Socket.listenFailed(errno))
+    val refusal = memScoped {
+        val address = socketAddress(path) ?: return@memScoped ListenError.PathTooLong(path)
+        when {
+            bind(fd, address.ptr.reinterpret<sockaddr>(), sizeOf<sockaddr_un>().convert()) != 0 ->
+                failedBind(errno, path)
+            listen(fd, LISTEN_BACKLOG) != 0 -> SocketCall.Listen.listenFailed(errno)
+            else -> null
+        }
     }
-    if (bound != 0) {
+    if (refusal != null) {
         closeFd(fd)
-        return Err(failedListen(bound, path, ::reason))
+        return Err(refusal)
     }
     val readiness = poller.register(fd).getOrElse {
         closeFd(fd)
@@ -55,7 +58,7 @@ private class PosixListener(
             while (true) {
                 val client = kern_socket_accept(fd)
                 if (client >= 0) return posixConnection(client)
-                when (val failure = failedAccept(errno, ::reason)) {
+                when (val failure = failedAccept(errno)) {
                     FailedAccept.Interrupted -> continue
                     FailedAccept.NothingYet -> {
                         users.awaitUnlessClosed { readiness.awaitReadable() }.onError { return Err(it) }

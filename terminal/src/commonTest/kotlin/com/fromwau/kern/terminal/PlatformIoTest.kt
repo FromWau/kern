@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -142,7 +143,7 @@ class PlatformIoTest {
     fun `each stream reports its own failure`() {
         val failures = mapOf(
             Stream.Out to WriteError.BrokenPipe(Stream.Out),
-            Stream.Err to WriteError.Refused(Stream.Err, "No space left on device"),
+            Stream.Err to WriteError.Refused(Stream.Err, SystemCause.NoSpace, 28),
         )
         val both = io(failureOf = { failures[it] }).toTerminal()
         val errOnly = io(failureOf = { if (it == Stream.Err) failures[it] else null }).toTerminal()
@@ -159,13 +160,13 @@ class PlatformIoTest {
         val terminal = io(
             failureOf = { failure },
             afterPendingWrites = { landed ->
-                failure = WriteError.Unknown(Stream.Out, "ENOSPC")
+                failure = WriteError.Unknown(Stream.Out)
                 landed()
             },
         ).toTerminal()
 
         assertEquals(Ok(Unit), terminal.writeResult())
-        assertEquals(Err(WriteError.Unknown(Stream.Out, "ENOSPC")), terminal.awaitWriteResult())
+        assertEquals(Err(WriteError.Unknown(Stream.Out)), terminal.awaitWriteResult())
     }
 
     @Test
@@ -178,8 +179,8 @@ class PlatformIoTest {
         terminal.afterWrites { answer = it }
         assertNull(answer)
 
-        failure = WriteError.Unknown(Stream.Out, "ENOSPC")
+        failure = WriteError.Unknown(Stream.Out)
         landed()
-        assertEquals(Err(WriteError.Unknown(Stream.Out, "ENOSPC")), answer)
+        assertEquals(Err(WriteError.Unknown(Stream.Out)), answer)
     }
 }

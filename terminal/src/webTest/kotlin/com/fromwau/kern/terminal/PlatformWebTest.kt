@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -58,15 +59,15 @@ class PlatformWebTest {
     }
 
     @Test
-    fun `a failure Node reports after the write returns is awaited`() = runTest {
+    fun `a failure Node reports after the write returns is awaited as Refused with its cause`() = runTest {
         val terminal = defaultTerminal()
-        failStdoutWritesLater("ENOSPC", "ENOSPC: no space left on device, write")
+        failStdoutWritesLater("ENOSPC", -28)
         try {
             terminal.out("lost\n")
 
             assertEquals(Ok(Unit), terminal.writeResult())
             assertEquals(
-                Err(WriteError.Unknown(Stream.Out, "ENOSPC: no space left on device, write")),
+                Err(WriteError.Refused(Stream.Out, SystemCause.NoSpace, 28)),
                 terminal.awaitWriteResult(),
             )
         } finally {
@@ -78,13 +79,13 @@ class PlatformWebTest {
     @Test
     fun `the block after writes waits for Node to answer the writes before it`() = runTest {
         val terminal = defaultTerminal()
-        failStdoutWritesLater("EIO", "EIO: i/o error, write")
+        failStdoutWritesLater("EIO", -5)
         try {
             terminal.out("lost\n")
 
             val answer = suspendCoroutine { answered -> terminal.afterWrites { answered.resume(it) } }
 
-            assertEquals(Err(WriteError.Unknown(Stream.Out, "EIO: i/o error, write")), answer)
+            assertEquals(Err(WriteError.Refused(Stream.Out, SystemCause.InputOutput, 5)), answer)
         } finally {
             restoreStdoutWrite()
             forgetStdoutError()
@@ -94,7 +95,7 @@ class PlatformWebTest {
     @Test
     fun `a closed pipe Node reports after the write returns is awaited as a broken pipe`() = runTest {
         val terminal = defaultTerminal()
-        failStdoutWritesLater("EPIPE", "write EPIPE")
+        failStdoutWritesLater("EPIPE", -32)
         try {
             terminal.out("lost\n")
 
@@ -107,13 +108,13 @@ class PlatformWebTest {
     }
 
     @Test
-    fun `a throw from the write that waits for the others is the write result`() = runTest {
+    fun `a throw with no error number from the write that waits for the others is Unknown`() = runTest {
         val terminal = defaultTerminal()
         throwOnEmptyStdoutWrite("write after end")
         try {
             terminal.out("landed\n")
 
-            assertEquals(Err(WriteError.Unknown(Stream.Out, "write after end")), terminal.awaitWriteResult())
+            assertEquals(Err(WriteError.Unknown(Stream.Out)), terminal.awaitWriteResult())
         } finally {
             restoreStdoutWrite()
             forgetStdoutError()
@@ -207,6 +208,14 @@ class PlatformWebTest {
     }
 
     @Test
+    fun `a closed descriptor read as standard input is Unavailable`() {
+        val fd = openTempDirectory()
+        closeFd(fd)
+
+        readAll(maxBytes = null) { nodeReadChunk(fd, it) }.assertError<ReadError.Unavailable>()
+    }
+
+    @Test
     fun `a directory read as standard input is IsADirectory`() {
         val fd = openTempDirectory()
         try {
@@ -246,12 +255,13 @@ private fun setStdoutIsTty(value: Boolean): Unit = js("{ process.stdout.isTTY = 
 private fun emitStdoutError(code: String): Unit =
     js("{ const e = new Error('write ' + code); e.code = code; process.stdout.emit('error', e); }")
 
-// As Node does for a full disk or a closed pipe: the write returns, and the failure comes later, to the callback of
-// every write still waiting and then as the stream's error event. Callbacks run in the order the writes were made.
-// Only text fails, so an empty write learns of the failure only by waiting for the one before it. Nothing reaches
-// the real standard output, and once restoreStdoutWrite puts the double away, its late callbacks do nothing, so a
-// test that ends before them cannot leave a failure for the next one.
-private fun failStdoutWritesLater(code: String, message: String): Unit = js(
+// As Node does for a full disk or a closed pipe: the write returns, and the failure, a system error with its errno
+// name as code and libuv's negated number as errno, comes later, to the callback of every write still waiting and
+// then as the stream's error event. Callbacks run in the order the writes were made. Only text fails, so an empty
+// write learns of the failure only by waiting for the one before it. Nothing reaches the real standard output, and
+// once restoreStdoutWrite puts the double away, its late callbacks do nothing, so a test that ends before them
+// cannot leave a failure for the next one.
+private fun failStdoutWritesLater(code: String, errno: Int): Unit = js(
     """{
         const s = process.stdout;
         s.kernRealWrite = s.write;
@@ -264,8 +274,10 @@ private fun failStdoutWritesLater(code: String, message: String): Unit = js(
             previous = previous.then(() => new Promise(landed => setTimeout(landed, 10))).then(() => {
                 if (putAway) return;
                 if (chunk.length > 0 && failure == null) {
-                    failure = new Error(message);
+                    failure = new Error(code + ': write');
                     failure.code = code;
+                    failure.errno = errno;
+                    failure.syscall = 'write';
                     if (done) done(failure);
                     s.emit('error', failure);
                 } else if (done) {

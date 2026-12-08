@@ -66,7 +66,7 @@ class JvmTerminalTest {
         val terminal = terminal(sink, WorkingStream())
         terminal.out("doomed")
         assertEquals(
-            Err(WriteError.Unknown(Stream.Out, "No space left on device", sink.thrown)),
+            Err(WriteError.Unknown(Stream.Out, sink.thrown)),
             terminal.writeResult(),
         )
     }
@@ -77,7 +77,7 @@ class JvmTerminalTest {
         val broken = terminal(sink, WorkingStream())
         broken.out("doomed")
         assertEquals(
-            Err(WriteError.Unknown(Stream.Out, "No space left on device", sink.thrown)),
+            Err(WriteError.Unknown(Stream.Out, sink.thrown)),
             broken.writeResult(),
         )
 
@@ -93,7 +93,7 @@ class JvmTerminalTest {
         terminal.out("fine")
         terminal.err("doomed")
         assertEquals(
-            Err(WriteError.Unknown(Stream.Err, "No space left on device", sink.thrown)),
+            Err(WriteError.Unknown(Stream.Err, sink.thrown)),
             terminal.writeResult(),
         )
     }
@@ -112,7 +112,7 @@ class JvmTerminalTest {
         val terminal = terminal(sink, WorkingStream())
         terminal.out("doomed")
         assertEquals(
-            Err(WriteError.Unknown(Stream.Out, "No space left on device", sink.thrown)),
+            Err(WriteError.Unknown(Stream.Out, sink.thrown)),
             terminal.awaitWriteResult(),
         )
         assertEquals(terminal.writeResult(), terminal.awaitWriteResult())
@@ -149,7 +149,7 @@ class JvmTerminalTest {
         val input = FailingInput()
 
         assertEquals(
-            Err(ReadError.Unknown("Is a directory", input.thrown)),
+            Err(ReadError.Unknown(input.thrown)),
             reading(input).readIn(),
         )
     }
@@ -171,7 +171,7 @@ class JvmTerminalTest {
     fun `a read of standard input that times out is Unknown`() {
         val thrown = SocketTimeoutException("Read timed out")
 
-        assertEquals(Err(ReadError.Unknown("Read timed out", thrown)), reading(ThrowingInput(thrown)).readIn())
+        assertEquals(Err(ReadError.Unknown(thrown)), reading(ThrowingInput(thrown)).readIn())
         assertFalse(Thread.currentThread().isInterrupted)
     }
 

@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal.coroutines
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -153,7 +154,7 @@ class OutEachTest {
         val terminal = RecordingTerminal()
         val pieces = flow {
             for (number in 1..10_000) {
-                if (number == 100) terminal.failWith(WriteError.Refused(Stream.Err, "closed"))
+                if (number == 100) terminal.failWith(WriteError.Refused(Stream.Err, SystemCause.BadDescriptor, 9))
                 emit(piece(number))
             }
         }
@@ -161,7 +162,7 @@ class OutEachTest {
         val written = terminal.outEach(pieces)
 
         assertEquals(10_000 * 16, terminal.out.length)
-        assertEquals(Err(WriteError.Refused(Stream.Err, "closed")), written)
+        assertEquals(Err(WriteError.Refused(Stream.Err, SystemCause.BadDescriptor, 9)), written)
     }
 
     @Test

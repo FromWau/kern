@@ -1,5 +1,9 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.dirs.DirKind
+import com.fromwau.kern.dirs.DirsError
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -18,7 +22,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
-import kotlin.test.assertIs
 import kotlinx.io.files.Path as IoPath
 import org.junit.jupiter.api.Timeout
 
@@ -101,8 +104,7 @@ class SpawnHelperJvmTest {
 
         val answer = spawnHelperFor({ Ok(cache) }, helper, memfd = false)
 
-        val reason = "kern will not run its spawn helper from $cache: someone besides this user may change it"
-        assertEquals(Err(ExecError.Unsupported(reason)), answer)
+        assertEquals(Err(unusable(HelperProblem.FolderUntrusted, cache)), answer)
         assertEquals(emptyList(), cache.listDirectoryEntries())
     }
 
@@ -113,8 +115,7 @@ class SpawnHelperJvmTest {
 
         val answer = spawnHelperFor({ Ok(cache) }, helper, memfd = false)
 
-        val reason = "kern will not run its spawn helper from $kern: someone besides this user may change it"
-        assertEquals(Err(ExecError.Unsupported(reason)), answer)
+        assertEquals(Err(unusable(HelperProblem.FolderUntrusted, kern)), answer)
     }
 
     @Test
@@ -144,14 +145,13 @@ class SpawnHelperJvmTest {
     }
 
     @Test
-    fun `a start the helper refuses is Unsupported with its reason and writes nothing to the child's stderr`() {
+    fun `a start the helper refuses is HelperUnusable Refused and writes nothing to the child's stderr`() {
         val stderr = Files.createTempFile(cache, "stderr", ".txt")
         val command = Command(listOf("/bin/true"), stderr = Output.File(IoPath(stderr.toString())))
 
         val started = withHelper(HelperOverrides(protocol = 99)) { SystemStarter.start(command) }
 
-        val reason = "kern's spawn helper refused the start: speaks protocol $SPAWN_HELPER_PROTOCOL, asked for 99"
-        assertEquals(Err(ExecError.Unsupported(reason)), started)
+        assertEquals(Err(unusable(HelperProblem.Refused)), started)
         assertEquals("", stderr.readText())
     }
 
@@ -163,8 +163,7 @@ class SpawnHelperJvmTest {
 
         val started = withHelper(HelperOverrides(messageBytes = 70_000)) { SystemStarter.start(command) }
 
-        val reason = "kern's spawn helper refused the start: a message of the request is longer than 65536 bytes"
-        assertEquals(Err(ExecError.Unsupported(reason)), started)
+        assertEquals(Err(unusable(HelperProblem.Refused)), started)
     }
 
     @Test
@@ -175,8 +174,7 @@ class SpawnHelperJvmTest {
 
         val started = withHelper(HelperOverrides(messageBytes = Int.MAX_VALUE)) { SystemStarter.start(command) }
 
-        val failed = assertIs<ExecError.StartFailed>(assertIs<Err<ExecError.StartError>>(started).error)
-        assertEquals("kern could not send the start to its spawn helper: Message too long", failed.reason)
+        assertEquals(Err(ExecError.StartFailed(command.argv, SystemCause.Other, EMSGSIZE)), started)
     }
 
     @Test
@@ -189,7 +187,7 @@ class SpawnHelperJvmTest {
 
         val started = withHelper(HelperOverrides(path = fake)) { SystemStarter.start(Command(listOf("/bin/true"))) }
 
-        assertEquals(Err(ExecError.Unsupported("kern's spawn helper sent a message longer than 512 bytes")), started)
+        assertEquals(Err(unusable(HelperProblem.Refused)), started)
     }
 
     @Test
@@ -202,7 +200,7 @@ class SpawnHelperJvmTest {
 
         val started = withHelper(HelperOverrides(path = fake)) { SystemStarter.start(Command(listOf("/bin/true"))) }
 
-        assertEquals(Err(ExecError.Unsupported("kern's spawn helper sent a message longer than 512 bytes")), started)
+        assertEquals(Err(unusable(HelperProblem.Refused)), started)
     }
 
     @Test
@@ -221,10 +219,11 @@ class SpawnHelperJvmTest {
     @Test
     fun `a helper that could not be made is made again at the next start`() {
         val made = SpawnHelperFd(fd = -1, file = cache)
-        val answers = ArrayDeque(listOf(Err(ExecError.Unsupported("disk full")), Ok(made)))
+        val full = unusable(HelperProblem.NotStored, cache, SystemCause.NoSpace, errno = null)
+        val answers = ArrayDeque(listOf(Err(full), Ok(made)))
         val helpers = SpawnHelperCache { answers.removeFirst() }
 
-        assertEquals(Err(ExecError.Unsupported("disk full")), helpers.get())
+        assertEquals(Err(full), helpers.get())
         assertEquals(Ok(made), helpers.get())
         assertEquals(Ok(made), helpers.get())
     }
@@ -236,9 +235,8 @@ class SpawnHelperJvmTest {
         val killed = helperEnded(argv, HelperEnd(exited = false, value = 2))
         val refused = helperEnded(argv, HelperEnd(exited = true, value = SPAWN_HELPER_REFUSED))
 
-        val reason = "kern's spawn helper was ended by signal 2 before the program ran"
-        assertEquals(ExecError.StartFailed(argv, reason), killed)
-        assertEquals(ExecError.Unsupported("kern's spawn helper refused the start and exited with 2"), refused)
+        assertEquals(ExecError.StartFailed(argv, SystemCause.Interrupted, errno = null), killed)
+        assertEquals(unusable(HelperProblem.Refused), refused)
     }
 
     @Test
@@ -250,51 +248,69 @@ class SpawnHelperJvmTest {
 
         val started = withHelper(HelperOverrides(path = fake)) { SystemStarter.start(command) }
 
-        val reason = "kern's spawn helper was ended by signal 9 before the program ran"
-        assertEquals(Err(ExecError.StartFailed(command.argv, reason)), started)
+        assertEquals(Err(ExecError.StartFailed(command.argv, SystemCause.Interrupted, errno = null)), started)
     }
 
     @Test
     fun `a helper the system will not start for now fails that start alone`() {
         val argv = listOf("true")
 
-        val limited = helperSpawnFailed(argv, "/h", Errno.EAGAIN.number) { "Resource temporarily unavailable" }
-        val denied = helperSpawnFailed(argv, "/h", Errno.EACCES.number) { "Permission denied" }
+        val limited = helperSpawnFailed(argv, Path.of("/h"), Errno.EAGAIN.linux)
+        val denied = helperSpawnFailed(argv, Path.of("/h"), Errno.EACCES.linux)
 
-        assertEquals(ExecError.StartFailed(argv, "Resource temporarily unavailable"), limited)
-        assertEquals(ExecError.Unsupported("kern's spawn helper at /h cannot run: Permission denied"), denied)
+        assertEquals(ExecError.StartFailed(argv, SystemCause.WouldBlock, Errno.EAGAIN.linux), limited)
+        val notRunnable = unusable(HelperProblem.NotRunnable, Path.of("/h"), SystemCause.Denied, Errno.EACCES.linux)
+        assertEquals(notRunnable, denied)
+    }
+
+    @Test
+    fun `an unknown cache folder is CacheFolderUnknown carrying the dirs error`() {
+        val unknown = DirsError.UnableToResolve(DirKind.Home)
+
+        assertEquals(Err(ExecError.Unsupported.CacheFolderUnknown(unknown)), cacheHomeOf(Err(unknown)))
     }
 
     @Test
     fun `a jar without the helper is Unsupported`() {
         val answer = spawnHelperIn(cache, null)
 
-        assertEquals(Err(ExecError.Unsupported("this jar holds no spawn helper for x86_64 Linux")), answer)
+        assertEquals(Err(unusable(HelperProblem.MissingFromJar)), answer)
     }
 
     @Test
-    fun `a cache folder that cannot be written is Unsupported naming it`() {
+    fun `a cache folder that cannot be written is HelperUnusable NotStored naming it`() {
         Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString("r-x------"))
 
         val answer = spawnHelperIn(cache, helper)
 
-        val reason = (answer as Err).error.let { (it as ExecError.Unsupported).reason }
         val folder = cache.resolve("kern/exec")
-        assertEquals(true, reason.startsWith("the spawn helper could not be written to $folder"), reason)
+        assertEquals(Err(unusable(HelperProblem.NotStored, folder, SystemCause.Denied, errno = null)), answer)
     }
 
     @Test
-    fun `a file at the helper's name with other content is Unsupported and left as it is`() {
+    fun `a file at the helper's name with other content is HelperUnusable ForeignContent and left as it is`() {
         val written = spawnHelperIn(cache, helper).assertSuccess().closed().file!!
         Files.setPosixFilePermissions(written, PosixFilePermissions.fromString("rw-------"))
         written.writeBytes("other".encodeToByteArray())
 
         val answer = spawnHelperIn(cache, helper)
 
-        assertEquals(Err(ExecError.Unsupported("$written does not hold this kern's spawn helper")), answer)
+        assertEquals(Err(unusable(HelperProblem.ForeignContent, written)), answer)
         assertContentEquals("other".encodeToByteArray(), written.readBytes())
     }
 }
+
+// The Linux number of the errno a socket answers for a message larger than it takes in one.
+private const val EMSGSIZE = 90
+
+/** The [ExecError.Unsupported.HelperUnusable] for [why] at [path], as a test expects it. */
+private fun unusable(
+    why: HelperProblem,
+    path: Path? = null,
+    cause: SystemCause? = null,
+    errno: Int? = null,
+): ExecError.Unsupported.HelperUnusable =
+    ExecError.Unsupported.HelperUnusable(why, path?.let { IoPath(it.toString()) }, cause, errno)
 
 /** Runs [start] with [overrides] for the spawn helpers it starts. */
 private fun <T> withHelper(overrides: HelperOverrides, start: () -> T): T {

@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -10,6 +11,8 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.usePinned
+import platform.linux.epoll_create1
+import platform.posix.EINVAL
 import platform.posix.F_GETFL
 import platform.posix.F_SETFL
 import platform.posix.O_DIRECTORY
@@ -93,13 +96,24 @@ class StdinTest {
     }
 
     @Test
-    fun `a standard input the system will not read is Refused with its message`() {
+    fun `a standard input not open for reading is Unavailable`() {
         val writeOnly = open("/dev/null", O_WRONLY)
         check(writeOnly >= 0)
 
         withStdin(writeOnly) {
+            defaultTerminal().readIn().assertError<ReadError.Unavailable>()
+        }
+    }
+
+    @Test
+    fun `a standard input the system will not read is Refused with its cause and errno`() {
+        // read(2) refuses an epoll descriptor with EINVAL.
+        val epoll = epoll_create1(0)
+        check(epoll >= 0)
+
+        withStdin(epoll) {
             val error = defaultTerminal().readIn().assertError<ReadError.Refused>()
-            assertEquals(ReadError.Refused("Bad file descriptor"), error)
+            assertEquals(ReadError.Refused(SystemCause.InvalidInput, EINVAL), error)
         }
     }
 

@@ -57,7 +57,6 @@ internal object LibC {
     private val epollCtl = downcall("epoll_ctl", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS))
     private val epollWait =
         downcall("epoll_wait", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT))
-    private val strerror = downcall("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT), options = emptyArray())
 
     /** Room for one call's errno, kept by whoever makes calls one at a time. */
     class Call(arena: Arena) {
@@ -161,12 +160,6 @@ internal object LibC {
         events: MemorySegment,
         capacity: Int,
     ): Int = epollWait.invoke(call.state, epoll, events, capacity, -1) as Int
-
-    /** The system's word for [errno], such as `Permission denied`. */
-    fun reason(errno: Int): String =
-        (strerror.invoke(errno) as MemorySegment).reinterpret(Long.MAX_VALUE).getString(0)
-
-    fun reason(errno: Errno): String = reason(errno.number)
 
     /** `struct msghdr`, `struct iovec` and `struct epoll_event` as 64-bit Linux lays them out. */
     object Layout {

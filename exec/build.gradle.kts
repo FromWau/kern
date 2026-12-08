@@ -31,21 +31,18 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // Which OS this is, the JVM's user and Node, answered once for every kern module.
-            implementation(project(":host"))
+            // api: an error names host's SystemCause and NativeUnavailable, which every kern module shares.
+            api(project(":host"))
             // api: start returns a Result.
             api(project(":result"))
             // api: a Command's working directory is a Path.
             api(libs.kotlinx.io.core)
             // The child's output decoded as every kern module decodes text.
             implementation(project(":text"))
-            // The environment's entries and names by kern's one rule for them.
-            implementation(project(":env"))
-        }
-
-        jvmMain.dependencies {
-            // The per-user cache folder kern's spawn helper falls back to where no memfd may run it.
-            implementation(project(":dirs"))
+            // api: InvalidCommand names env's NameProblem, kern's one rule for a variable's name.
+            api(project(":env"))
+            // api: Unsupported names the DirsError of the cache folder kern's spawn helper falls back to on the JVM.
+            api(project(":dirs"))
         }
 
         commonTest.dependencies {

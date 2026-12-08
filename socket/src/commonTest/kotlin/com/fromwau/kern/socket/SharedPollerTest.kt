@@ -1,5 +1,7 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -98,17 +100,19 @@ class SharedPollerTest {
 
     @Test
     fun `an epoll that will not open is the error and starts no thread`() {
-        kernel.openFailure = SocketError.Failed("Too many open files")
+        val tooMany = SocketError.Failed(SocketCall.EpollCreate, SystemCause.TooManyOpenFiles, Errno.EMFILE.linux)
+        kernel.openFailure = tooMany
 
-        assertEquals(Err(SocketError.Failed("Too many open files")), poller.register(SOCKET).map { })
+        assertEquals(Err(tooMany), poller.register(SOCKET).map { })
         assertEquals(0, kernel.running())
     }
 
     @Test
     fun `a thread that will not start closes the epoll it was for`() {
-        kernel.threadFailure = SocketError.Failed("Resource temporarily unavailable")
+        val noThread = SocketError.Failed(SocketCall.ThreadCreate, SystemCause.NoResources, Errno.EAGAIN.linux)
+        kernel.threadFailure = noThread
 
-        assertEquals(Err(SocketError.Failed("Resource temporarily unavailable")), poller.register(SOCKET).map { })
+        assertEquals(Err(noThread), poller.register(SOCKET).map { })
         assertEquals(emptySet(), kernel.openFds())
     }
 
@@ -119,10 +123,11 @@ class SharedPollerTest {
             val waiting = async(Dispatchers.Default) { readiness.awaitReadable() }
             eventually { SOCKET in kernel.armed() }
 
-            kernel.failWait(SocketError.Failed("Bad file descriptor"))
+            val badFd = SocketError.Failed(SocketCall.EpollWait, SystemCause.BadDescriptor, Errno.EBADF.linux)
+            kernel.failWait(badFd)
 
-            assertEquals(Err(SocketError.Failed("Bad file descriptor")), withTimeout(SETTLE) { waiting.await() })
-            assertEquals(Err(SocketError.Failed("Bad file descriptor")), readiness.awaitWritable())
+            assertEquals(Err(badFd), withTimeout(SETTLE) { waiting.await() })
+            assertEquals(Err(badFd), readiness.awaitWritable())
             val fresh = poller.register(OTHER_SOCKET).assertSuccess()
             assertEquals(2, kernel.opened)
             readiness.forget()
@@ -185,12 +190,12 @@ private class FakePollerCalls : PollerCalls {
     private val fds = mutableSetOf<Int>()
     private val interests = mutableMapOf<Int, PollEvent>()
     private val woken = mutableSetOf<Int>()
-    private val waits = Channel<Result<List<PollEvent>, SocketError>>(Channel.UNLIMITED)
+    private val waits = Channel<Result<List<PollEvent>, SocketError.Failed>>(Channel.UNLIMITED)
     private var threads = 0
     private val ends = mutableListOf<ThreadEnd>()
 
-    var openFailure: SocketError? = null
-    var threadFailure: SocketError? = null
+    var openFailure: SocketError.Failed? = null
+    var threadFailure: SocketError.Failed? = null
     var opened = 0
         private set
 
@@ -218,11 +223,11 @@ private class FakePollerCalls : PollerCalls {
         val _ = waits.trySend(Ok(listOf(event)))
     }
 
-    fun failWait(error: SocketError) {
+    fun failWait(error: SocketError.Failed) {
         val _ = waits.trySend(Err(error))
     }
 
-    override fun open(): Result<PollerFds, SocketError> = lock.withLock {
+    override fun open(): Result<PollerFds, SocketError.Failed> = lock.withLock {
         openFailure?.let { return Err(it) }
         opened++
         PollerFds(nextFd++, nextFd++).also { fds += it.epoll; fds += it.wake }.let(::Ok)
@@ -233,7 +238,7 @@ private class FakePollerCalls : PollerCalls {
         fd: Int,
         event: PollEvent,
         add: Boolean,
-    ): EmptyResult<SocketError> = lock.withLock {
+    ): EmptyResult<SocketError.Failed> = lock.withLock {
         check(epoll in fds) { "armed on closed epoll $epoll" }
         interests[fd] = event
         Ok(Unit)
@@ -247,7 +252,7 @@ private class FakePollerCalls : PollerCalls {
         interests -= fd
     }
 
-    override fun await(epoll: Int): Result<List<PollEvent>, SocketError> {
+    override fun await(epoll: Int): Result<List<PollEvent>, SocketError.Failed> {
         check(lock.withLock { epoll in fds }) { "waited on closed epoll $epoll" }
         if (lock.withLock { epoll in woken }) return Ok(listOf(wakeEvent))
         return runBlocking { waits.receive() }
@@ -266,7 +271,7 @@ private class FakePollerCalls : PollerCalls {
     override fun startThread(
         name: String,
         body: () -> Unit,
-    ): Result<PollerThread, SocketError> {
+    ): Result<PollerThread, SocketError.Failed> {
         threadFailure?.let { return Err(it) }
         lock.withLock { threads++ }
         return startPollerThread(name) {

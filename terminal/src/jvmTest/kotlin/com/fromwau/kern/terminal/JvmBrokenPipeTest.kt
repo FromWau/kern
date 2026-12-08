@@ -18,7 +18,8 @@ object JvmPipeChild {
             when (val failure = terminal.writeResult().errorOrNull()) {
                 null -> Unit
                 is WriteError.Unknown -> {
-                    System.err.println("Unknown ${failure.stream} ${failure.detail} ${failure.cause?.javaClass?.name}")
+                    val cause = failure.cause
+                    System.err.println("Unknown ${failure.stream} ${cause?.message} ${cause?.javaClass?.name}")
                     return
                 }
                 else -> {
@@ -57,7 +58,7 @@ class JvmBrokenPipeTest {
     }
 
     @Test
-    fun `a write to a closed pipe is Unknown with the JDK's message and the process lives on`() {
+    fun `a write to a closed pipe is Unknown with the JDK's exception and the process lives on`() {
         val command = javaCommand(JvmPipeChild::class)
         val stderrFile = File.createTempFile("kern-terminal-child", ".err").apply { deleteOnExit() }
         val builder = ProcessBuilder(command).redirectError(stderrFile)

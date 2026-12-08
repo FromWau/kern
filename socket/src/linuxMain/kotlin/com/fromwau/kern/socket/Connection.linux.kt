@@ -1,5 +1,6 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -23,7 +24,6 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.sizeOf
-import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.delay
 import platform.linux.sockaddr_un
@@ -36,25 +36,26 @@ import platform.posix.iovec
 import platform.posix.msghdr
 import platform.posix.shutdown
 import platform.posix.sockaddr
-import platform.posix.strerror
 import platform.posix.close as closeFd
 import platform.posix.connect as connectFd
+
+internal actual val unableToReach: NativeUnavailable? = null
 
 @OptIn(ExperimentalForeignApi::class)
 internal actual suspend fun connectTo(path: String): Result<Connection, SocketError> {
     val fd = kern_socket_open()
-    if (fd < 0) return Err(SocketError.Failed(reason(errno)))
+    if (fd < 0) return Err(SocketCall.Socket.failed(errno))
     var connected = false
     try {
         while (true) {
             val answer = memScoped {
                 val address = socketAddress(path)
-                    ?: return Err(SocketError.Failed(reason(Errno.ENAMETOOLONG.number)))
+                    ?: return Err(SocketError.PathTooLong(path))
                 val connected = connectFd(fd, address.ptr.reinterpret<sockaddr>(), sizeOf<sockaddr_un>().convert())
                 if (connected == 0) 0 else errno
             }
             if (answer == 0) break
-            when (val failure = failedConnect(answer, path, ::reason)) {
+            when (val failure = failedConnect(answer, path)) {
                 FailedConnect.BacklogFull -> delay(BACKLOG_FULL_RETRY)
                 is FailedConnect.GaveUp -> return Err(failure.error)
             }
@@ -70,7 +71,7 @@ internal actual suspend fun connectTo(path: String): Result<Connection, SocketEr
 internal actual fun connectedPair(): Result<Pair<Connection, Connection>, SocketError> {
     val (first, second) = memScoped {
         val ends = allocArray<IntVar>(2)
-        if (kern_socket_pair(ends) != 0) return Err(SocketError.Failed(reason(errno)))
+        if (kern_socket_pair(ends) != 0) return Err(SocketCall.SocketPair.failed(errno))
         ends[0] to ends[1]
     }
     val one = posixConnection(first).getOrElse {
@@ -90,7 +91,7 @@ internal actual fun closeDescriptor(number: Int) {
 
 internal actual fun duplicateDescriptor(number: Int): Result<Int, SocketError> {
     val copy = fcntl(number, F_DUPFD_CLOEXEC, 0)
-    return if (copy < 0) Err(SocketError.Failed(reason(errno))) else Ok(copy)
+    return if (copy < 0) Err(SocketCall.Duplicate.failed(errno)) else Ok(copy)
 }
 
 /** A `sockaddr_un` naming [path], or null where [path] does not fit in one. */
@@ -179,7 +180,7 @@ private class PosixConnection(
                 }
                 val sent = uninterrupted { kern_socket_send(fd, message.ptr) }
                 if (sent >= 0) return Sent.Bytes(sent.toInt())
-                failedSend(errno, ::reason)
+                failedSend(errno)
             }
         }
     }
@@ -187,7 +188,7 @@ private class PosixConnection(
     override suspend fun awaitWritable(): EmptyResult<SocketError> = readiness.awaitWritable()
 
     override fun finishSending(): EmptyResult<SocketError> =
-        if (shutdown(fd, SHUT_WR) == 0) Ok(Unit) else Err(SocketError.Failed(reason(errno)))
+        if (shutdown(fd, SHUT_WR) == 0) Ok(Unit) else Err(SocketCall.Shutdown.failed(errno))
 
     override fun close() {
         readiness.forget()
@@ -202,10 +203,6 @@ private inline fun uninterrupted(call: () -> Long): Long {
         if (result >= 0 || !interrupted(errno)) return result
     }
 }
-
-/** The system's word for [errno], such as `Permission denied`. */
-@OptIn(ExperimentalForeignApi::class)
-internal fun reason(errno: Int): String = strerror(errno)?.toKString() ?: "errno $errno"
 
 /** Where `sun_path` starts in a `sockaddr_un`, after its `sa_family_t`. */
 private const val SUN_PATH_OFFSET = 2

@@ -155,12 +155,12 @@ message about the failure there, and the message is lost:
 @Test
 fun `a full standard error still exits 1 and tries to say why`() = runTest {
     val terminal = RecordingTerminal()
-    terminal.failWith(WriteError.Refused(Stream.Err, "No space left on device"))
+    terminal.failWith(WriteError.Refused(Stream.Err, SystemCause.NoSpace, errno = 28))
 
     assertEquals(1, finish(terminal))
     assertEquals("", terminal.err)
     assertEquals(
-        listOf(Write(Stream.Err, "error: cannot write to standard error: No space left on device\n")),
+        listOf(Write(Stream.Err, "error: cannot write to standard error: no space left on the device\n")),
         terminal.lostWrites,
     )
 }

@@ -1,5 +1,6 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -13,13 +14,13 @@ internal actual val systemPollerCalls: PollerCalls = FfmPollerCalls
 
 /** epoll and eventfd through the JDK's foreign function API. */
 private object FfmPollerCalls : PollerCalls {
-    override fun open(): Result<PollerFds, SocketError> = Arena.ofConfined().use { arena ->
+    override fun open(): Result<PollerFds, SocketError.Failed> = Arena.ofConfined().use { arena ->
         val call = LibC.Call(arena)
         val epoll = LibC.epollCreate(call)
-        if (epoll < 0) return Err(failed("epoll_create1", call))
+        if (epoll < 0) return Err(SocketCall.EpollCreate.failed(call.errno))
         val wake = LibC.eventfd(call)
         if (wake < 0) {
-            val error = failed("eventfd", call)
+            val error = SocketCall.EventFd.failed(call.errno)
             LibC.close(epoll)
             return Err(error)
         }
@@ -27,7 +28,7 @@ private object FfmPollerCalls : PollerCalls {
         event.set(JAVA_INT, 0, EpollFlag.IN.bit)
         event.set(UNALIGNED_LONG, LibC.Layout.EPOLL_DATA, WAKE_ID)
         if (LibC.epollCtl(call, epoll, EpollControl.ADD, wake, event) < 0) {
-            val error = failed("epoll_ctl", call)
+            val error = SocketCall.EpollCtl.failed(call.errno)
             LibC.close(wake)
             LibC.close(epoll)
             return Err(error)
@@ -40,7 +41,7 @@ private object FfmPollerCalls : PollerCalls {
         fd: Int,
         event: PollEvent,
         add: Boolean,
-    ): EmptyResult<SocketError> = Arena.ofConfined().use { arena ->
+    ): EmptyResult<SocketError.Failed> = Arena.ofConfined().use { arena ->
         val call = LibC.Call(arena)
         val wanted = arena.allocate(LibC.Layout.EPOLL_EVENT_BYTES)
         val readable = if (event.readable) EpollFlag.IN.bit or EpollFlag.RDHUP.bit else 0
@@ -48,7 +49,11 @@ private object FfmPollerCalls : PollerCalls {
         wanted.set(JAVA_INT, 0, readable or writable or EpollFlag.ONESHOT.bit)
         wanted.set(UNALIGNED_LONG, LibC.Layout.EPOLL_DATA, event.id)
         val operation = if (add) EpollControl.ADD else EpollControl.MOD
-        if (LibC.epollCtl(call, epoll, operation, fd, wanted) < 0) Err(failed("epoll_ctl", call)) else Ok(Unit)
+        if (LibC.epollCtl(call, epoll, operation, fd, wanted) < 0) {
+            Err(SocketCall.EpollCtl.failed(call.errno))
+        } else {
+            Ok(Unit)
+        }
     }
 
     override fun disarm(
@@ -60,11 +65,11 @@ private object FfmPollerCalls : PollerCalls {
         }
     }
 
-    override fun await(epoll: Int): Result<List<PollEvent>, SocketError> = Arena.ofConfined().use { arena ->
+    override fun await(epoll: Int): Result<List<PollEvent>, SocketError.Failed> = Arena.ofConfined().use { arena ->
         val call = LibC.Call(arena)
         val events = arena.allocate(LibC.Layout.EPOLL_EVENT_BYTES * BATCH)
         val count = LibC.epollWait(call, epoll, events, BATCH)
-        if (count < 0) return failedPollWait(call.errno, LibC::reason)
+        if (count < 0) return failedPollWait(call.errno)
         Ok(
             List(count) { index ->
                 val event = events.asSlice(index * LibC.Layout.EPOLL_EVENT_BYTES)
@@ -90,12 +95,7 @@ private object FfmPollerCalls : PollerCalls {
     override fun startThread(
         name: String,
         body: () -> Unit,
-    ): Result<PollerThread, SocketError> = startPollerThread(name, body)
-
-    private fun failed(
-        name: String,
-        call: LibC.Call,
-    ): SocketError = callFailed(name, LibC.reason(call.errno))
+    ): Result<PollerThread, SocketError.Failed> = startPollerThread(name, body)
 
     private const val BATCH = 64
 
@@ -119,12 +119,12 @@ private fun pollEvent(
 internal actual fun startPollerThread(
     name: String,
     body: () -> Unit,
-): Result<PollerThread, SocketError> {
+): Result<PollerThread, SocketError.Failed> {
     val thread = try {
         Thread.ofPlatform().name(name).daemon().start(body)
     } catch (refused: OutOfMemoryError) {
-        // The JDK's answer when the system starts no more threads.
-        return Err(SocketError.Failed("no thread: ${refused.message}"))
+        // The JDK's answer when the system starts no more threads, which keeps the errno to itself.
+        return Err(SocketError.Failed(SocketCall.ThreadCreate, SystemCause.NoResources, errno = null))
     }
     return Ok(JvmPollerThread(thread))
 }

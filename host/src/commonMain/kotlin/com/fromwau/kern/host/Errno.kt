@@ -13,10 +13,12 @@ public enum class Errno(
 ) {
     EPERM(SystemCause.Denied, 1),
     ENOENT(SystemCause.NotFound, 2),
+    ESRCH(SystemCause.Other, 3),
     EINTR(SystemCause.Interrupted, 4),
     EIO(SystemCause.InputOutput, 5),
     ENXIO(SystemCause.Other, 6),
     E2BIG(SystemCause.ArgumentListTooLong, 7),
+    ENOEXEC(SystemCause.Other, 8),
     EBADF(SystemCause.BadDescriptor, 9),
     ECHILD(SystemCause.NoChild, 10),
     EAGAIN(SystemCause.WouldBlock, 11),
@@ -33,8 +35,13 @@ public enum class Errno(
     EFBIG(SystemCause.FileTooLarge, 27),
     ENOSPC(SystemCause.NoSpace, 28),
     EROFS(SystemCause.ReadOnly, 30),
+    EPIPE(SystemCause.Other, 32),
+    ENAMETOOLONG(SystemCause.Other, 36),
     ELOOP(SystemCause.Loop, 40),
+    EADDRINUSE(SystemCause.Other, 98),
+    ECONNRESET(SystemCause.Other, 104),
     ENOBUFS(SystemCause.NoResources, 105),
+    ECONNREFUSED(SystemCause.Other, 111),
     EDQUOT(SystemCause.NoSpace, 122),
 }
 

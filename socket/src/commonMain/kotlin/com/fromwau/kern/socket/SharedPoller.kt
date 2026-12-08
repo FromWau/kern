@@ -22,14 +22,14 @@ internal class SharedPoller(private val calls: PollerCalls) {
     private var lastId = WAKE_ID
 
     /** The readiness of [fd], which the caller [Readiness.forget]s before closing [fd]. */
-    fun register(fd: Int): Result<Readiness, SocketError> = lock.withLock {
+    fun register(fd: Int): Result<Readiness, SocketError.Failed> = lock.withLock {
         val instance = current ?: open().getOrElse { return Err(it) }
         val readiness = Readiness(instance, fd, ++lastId)
         instance.watched[readiness.id] = readiness
         Ok(readiness)
     }
 
-    private fun open(): Result<Instance, SocketError> {
+    private fun open(): Result<Instance, SocketError.Failed> {
         val fds = calls.open().getOrElse { return Err(it) }
         val instance = Instance(fds)
         instance.thread = calls.startThread(POLLER_THREAD_NAME, instance::run).getOrElse {
@@ -108,7 +108,7 @@ internal class SharedPoller(private val calls: PollerCalls) {
         private var writer: CancellableContinuation<EmptyResult<SocketError>>? = null
         private var added = false
         private var forgotten = false
-        private var failure: SocketError? = null
+        private var failure: SocketError.Failed? = null
 
         suspend fun awaitReadable(): EmptyResult<SocketError> = await(reading = true)
 
@@ -154,7 +154,7 @@ internal class SharedPoller(private val calls: PollerCalls) {
             woken.forEach { (waiter, answer) -> waiter.resume(answer) }
         }
 
-        fun fail(error: SocketError) {
+        fun fail(error: SocketError.Failed) {
             val woken = synchronized(guard) {
                 failure = error
                 listOfNotNull(reader, writer).also { it.forEach(::forgetWaiter) }
@@ -168,7 +168,7 @@ internal class SharedPoller(private val calls: PollerCalls) {
         }
 
         /** Arms the descriptor for what its waiters wait on; called holding [guard]. */
-        private fun arm(): EmptyResult<SocketError> {
+        private fun arm(): EmptyResult<SocketError.Failed> {
             // From the waiter's own thread: a blocked epoll_wait sees the change at once, so nothing wakes it for this.
             if ((reader == null && writer == null) || forgotten) return Ok(Unit)
             val event = PollEvent(id, readable = reader != null, writable = writer != null)

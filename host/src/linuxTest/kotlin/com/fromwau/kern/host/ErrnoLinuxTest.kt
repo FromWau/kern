@@ -3,9 +3,12 @@ package com.fromwau.kern.host
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.posix.E2BIG
 import platform.posix.EACCES
+import platform.posix.EADDRINUSE
 import platform.posix.EAGAIN
 import platform.posix.EBADF
 import platform.posix.ECHILD
+import platform.posix.ECONNREFUSED
+import platform.posix.ECONNRESET
 import platform.posix.EDQUOT
 import platform.posix.EEXIST
 import platform.posix.EFBIG
@@ -14,15 +17,19 @@ import platform.posix.EINVAL
 import platform.posix.EIO
 import platform.posix.ELOOP
 import platform.posix.EMFILE
+import platform.posix.ENAMETOOLONG
 import platform.posix.ENFILE
 import platform.posix.ENOBUFS
 import platform.posix.ENOENT
+import platform.posix.ENOEXEC
 import platform.posix.ENOMEM
 import platform.posix.ENOSPC
 import platform.posix.ENOTDIR
 import platform.posix.ENXIO
 import platform.posix.EPERM
+import platform.posix.EPIPE
 import platform.posix.EROFS
+import platform.posix.ESRCH
 import platform.posix.ETXTBSY
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,7 +44,11 @@ class ErrnoLinuxTest {
             Errno.ENOMEM to ENOMEM, Errno.EACCES to EACCES, Errno.EEXIST to EEXIST, Errno.EINVAL to EINVAL,
             Errno.ENFILE to ENFILE, Errno.EMFILE to EMFILE, Errno.ETXTBSY to ETXTBSY, Errno.EFBIG to EFBIG,
             Errno.ENOSPC to ENOSPC, Errno.EROFS to EROFS, Errno.ELOOP to ELOOP, Errno.ENOBUFS to ENOBUFS,
-            Errno.EDQUOT to EDQUOT, Errno.ENXIO to ENXIO, Errno.ENOTDIR to ENOTDIR,
+            Errno.EDQUOT to EDQUOT, Errno.ENXIO to ENXIO, Errno.ENOTDIR to ENOTDIR, Errno.EPIPE to EPIPE,
+            Errno.ENAMETOOLONG to ENAMETOOLONG, Errno.EADDRINUSE to EADDRINUSE, Errno.ECONNRESET to ECONNRESET,
+            Errno.ECONNREFUSED to ECONNREFUSED,
+            Errno.EDQUOT to EDQUOT, Errno.ENXIO to ENXIO, Errno.ENOTDIR to ENOTDIR, Errno.ESRCH to ESRCH,
+            Errno.ENOEXEC to ENOEXEC, Errno.EPIPE to EPIPE, Errno.ECONNRESET to ECONNRESET,
         )
         assertEquals(Errno.entries.toSet(), system.keys)
         system.forEach { (name, value) -> assertEquals(value, name.linux, "$name") }

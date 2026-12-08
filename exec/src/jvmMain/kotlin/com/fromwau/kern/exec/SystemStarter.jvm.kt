@@ -4,7 +4,11 @@ import com.fromwau.kern.result.Result
 
 public actual object SystemStarter : Starter {
     actual override fun start(command: Command): Result<Child, ExecError.StartError> =
-        startChecked(command, ::inheritedEnvironment, unsupported = { unableToStart }) { name, program, environment ->
+        startChecked(
+            command,
+            ::inheritedEnvironment,
+            unsupported = { unableToStart?.let(ExecError.Unsupported::Platform) },
+        ) { name, program, environment ->
             startFfmChild(command, name, program, environment)
         }
 }

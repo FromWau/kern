@@ -1,31 +1,29 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.fs.FileType
+import com.fromwau.kern.fs.fileType
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.getOrElse
+import kotlinx.io.files.Path
 
-/**
- * The errno values the socket calls are judged by, by their Linux x86_64 numbers: one table for the native binding
- * and the JVM's FFM one, so the two cannot judge a failure differently.
- */
-internal enum class Errno(val number: Int) {
-    ENOENT(2),
-    EINTR(4),
-    EAGAIN(11),
-    EPIPE(32),
-    ENAMETOOLONG(36),
-    EADDRINUSE(98),
-    ECONNRESET(104),
-    ECONNREFUSED(111),
-    ;
-
-    companion object {
-        fun fromOrNull(number: Int): Errno? = entries.firstOrNull { it.number == number }
-    }
-}
+// Both bindings run on Linux, so an errno is judged by its Linux number on the JVM and natively alike.
 
 /** Whether a call that failed with [errno] was cut short by a signal, and is made again. */
-internal fun interrupted(errno: Int): Boolean = errno == Errno.EINTR.number
+internal fun interrupted(errno: Int): Boolean = errno == Errno.EINTR.linux
+
+/** This call, failed with [errno], with the cause the errno stands for. */
+internal fun SocketCall.failed(errno: Int): SocketError.Failed = SocketError.Failed(this, causeOf(errno), errno)
+
+/** This call, failed with [errno], as a [ListenError]. */
+internal fun SocketCall.listenFailed(errno: Int): ListenError.Failed =
+    ListenError.Failed(this, causeOf(errno), errno)
+
+private fun SocketCall.causeOf(errno: Int): SystemCause =
+    if (this == SocketCall.ThreadCreate) SystemCause.ofStartErrno(errno) else SystemCause.ofErrno(errno)
 
 /** What a failed `connect` means. */
 internal sealed interface FailedConnect {
@@ -35,42 +33,48 @@ internal sealed interface FailedConnect {
     data class GaveUp(val error: SocketError) : FailedConnect
 }
 
-/** What a `connect` to [path] that failed with [errno] means, [reason] naming an errno. */
+/** What a `connect` to [path] that failed with [errno] means. */
 internal fun failedConnect(
     errno: Int,
     path: String,
-    reason: (Int) -> String,
-): FailedConnect = when (Errno.fromOrNull(errno)) {
-    Errno.EAGAIN -> FailedConnect.BacklogFull
-    Errno.ECONNREFUSED -> FailedConnect.GaveUp(SocketError.Refused(path))
-    Errno.ENOENT -> FailedConnect.GaveUp(SocketError.NotFound(path))
-    else -> FailedConnect.GaveUp(SocketError.Failed(reason(errno)))
+): FailedConnect = when {
+    errno == Errno.EAGAIN.linux -> FailedConnect.BacklogFull
+    errno == Errno.ECONNREFUSED.linux -> FailedConnect.GaveUp(SocketError.Refused(path))
+    else -> FailedConnect.GaveUp(
+        when (SystemCause.ofErrno(errno)) {
+            SystemCause.NotFound -> SocketError.NotFound(path)
+            SystemCause.Denied -> SocketError.Denied(path)
+            else -> SocketCall.Connect.failed(errno)
+        },
+    )
 }
 
-/** What a `bind` or `listen` at [path] that failed with [errno] answers, [reason] naming an errno. */
-internal fun failedListen(
+/** What a `bind` at [path] that failed with [errno] answers. */
+internal fun failedBind(
     errno: Int,
     path: String,
-    reason: (Int) -> String,
-): ListenError = when (Errno.fromOrNull(errno)) {
-    Errno.EADDRINUSE -> ListenError.InUse(path)
-    else -> ListenError.Failed(reason(errno))
+): ListenError = when {
+    errno == Errno.EADDRINUSE.linux -> ListenError.AlreadyExists(path, typeAt(path))
+    errno == Errno.ENAMETOOLONG.linux -> ListenError.PathTooLong(path)
+    else -> when (SystemCause.ofErrno(errno)) {
+        SystemCause.NotFound -> ListenError.NotFound(path)
+        SystemCause.Denied -> ListenError.Denied(path)
+        else -> SocketCall.Bind.listenFailed(errno)
+    }
 }
+
+/** What is at [path], not following a link, or [FileType.Other] where that cannot be looked up. */
+private fun typeAt(path: String): FileType = Path(path).fileType(followLinks = false).getOrElse { FileType.Other }
 
 /** What a `recvmsg` that failed with [errno] answers: nothing yet, or the peer is gone. */
-internal fun failedReceive(errno: Int): Received = when (Errno.fromOrNull(errno)) {
-    Errno.EAGAIN -> Received.NothingYet
-    else -> Received.HungUp
-}
+internal fun failedReceive(errno: Int): Received =
+    if (errno == Errno.EAGAIN.linux) Received.NothingYet else Received.HungUp
 
-/** What a `sendmsg` that failed with [errno] answers, [reason] naming an errno. */
-internal fun failedSend(
-    errno: Int,
-    reason: (Int) -> String,
-): Sent = when (Errno.fromOrNull(errno)) {
-    Errno.EAGAIN -> Sent.NothingYet
-    Errno.EPIPE, Errno.ECONNRESET -> Sent.Failed(SocketError.Closed)
-    else -> Sent.Failed(SocketError.Failed(reason(errno)))
+/** What a `sendmsg` that failed with [errno] answers. */
+internal fun failedSend(errno: Int): Sent = when (errno) {
+    Errno.EAGAIN.linux -> Sent.NothingYet
+    Errno.EPIPE.linux, Errno.ECONNRESET.linux -> Sent.Failed(SocketError.Closed)
+    else -> Sent.Failed(SocketCall.Send.failed(errno))
 }
 
 /** What a failed `accept4` means. */
@@ -84,27 +88,13 @@ internal sealed interface FailedAccept {
     data class GaveUp(val error: SocketError) : FailedAccept
 }
 
-/** What an `accept4` that failed with [errno] means, [reason] naming an errno. */
-internal fun failedAccept(
-    errno: Int,
-    reason: (Int) -> String,
-): FailedAccept = when (Errno.fromOrNull(errno)) {
-    Errno.EINTR -> FailedAccept.Interrupted
-    Errno.EAGAIN -> FailedAccept.NothingYet
-    else -> FailedAccept.GaveUp(SocketError.Failed(reason(errno)))
+/** What an `accept4` that failed with [errno] means. */
+internal fun failedAccept(errno: Int): FailedAccept = when (errno) {
+    Errno.EINTR.linux -> FailedAccept.Interrupted
+    Errno.EAGAIN.linux -> FailedAccept.NothingYet
+    else -> FailedAccept.GaveUp(SocketCall.Accept.failed(errno))
 }
 
 /** What an `epoll_wait` that failed with [errno] answers: no events where a signal cut it short. */
-internal fun failedPollWait(
-    errno: Int,
-    reason: (Int) -> String,
-): Result<List<PollEvent>, SocketError> = when (Errno.fromOrNull(errno)) {
-    Errno.EINTR -> Ok(emptyList())
-    else -> Err(callFailed("epoll_wait", reason(errno)))
-}
-
-/** A failed system [call], with the system's [reason] for it. */
-internal fun callFailed(
-    call: String,
-    reason: String,
-): SocketError.Failed = SocketError.Failed("$call: $reason")
+internal fun failedPollWait(errno: Int): Result<List<PollEvent>, SocketError.Failed> =
+    if (interrupted(errno)) Ok(emptyList()) else Err(SocketCall.EpollWait.failed(errno))

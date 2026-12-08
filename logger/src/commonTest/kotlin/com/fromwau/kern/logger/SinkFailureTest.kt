@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -112,7 +113,7 @@ class SinkFailureTest {
 
     @Test
     fun `a console failure in health says which stream refused the line`() = runTest {
-        val full = SinkError.Dropped(WriteError.Refused(Stream.Err, "No space left on device"))
+        val full = SinkError.Dropped(WriteError.Refused(Stream.Err, SystemCause.NoSpace, 28))
         val installed = logger.addOrFail(Recorder(failWith = { _, _ -> full }))
 
         logger.tag("app").i { "lost" }

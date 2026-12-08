@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -114,14 +115,15 @@ class OutEachTest {
     fun `a failed standard error does not stop the output and is reported at the end`() {
         val terminal = RecordingTerminal()
         val pieces = (1..10_000).asSequence().map { number ->
-            if (number == 100) terminal.failWith(WriteError.Refused(Stream.Err, "closed"))
+            if (number == 100) terminal.failWith(WriteError.Refused(Stream.Err, SystemCause.BadDescriptor, 9))
             piece(number)
         }
 
         val finished = terminal.outEachFinishing(pieces)
 
         assertEquals(10_000 * 16, terminal.out.length)
-        assertEquals(listOf<EmptyResult<WriteError>>(Err(WriteError.Refused(Stream.Err, "closed"))), finished)
+        val closed = WriteError.Refused(Stream.Err, SystemCause.BadDescriptor, 9)
+        assertEquals(listOf<EmptyResult<WriteError>>(Err(closed)), finished)
     }
 
     @Test

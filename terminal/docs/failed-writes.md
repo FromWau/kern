@@ -65,19 +65,19 @@ that overrides only `writeResult()` reports at most the stream that one names.
 | failure | Linux | JVM and Android |
 |---|---|---|
 | the reader closed the pipe | `SIGPIPE` ends the process | `Unknown` |
-| a full disk | `Refused` | `Unknown` |
-| a closed handle (`>&-`, `2>&-`) | `Refused` | `Unknown` |
+| a full disk | `Refused`, `NoSpace` | `Unknown` |
+| a closed handle (`>&-`, `2>&-`) | `Refused`, `BadDescriptor` | `Unknown` |
 
 - **Linux.** A closed pipe ends the process with `SIGPIPE` first. It is `BrokenPipe` after kern:process's
-  `handleWriteSignals()`. `Refused` carries the system's message.
-- **JVM and Android.** `Unknown` carries the JDK's message.
+  `handleWriteSignals()`. `Refused` says why as a `SystemCause`, read from the error number it keeps as `errno`.
+- **JVM and Android.** `Unknown` carries the JDK's exception.
 
 The JVM raises every failed write as the same exception, without the system's error code, so it cannot tell a
 closed pipe from a full disk. `yourtool | head -1` reaches the `Unknown` branch there. That is why the README's
 `exitCode` prints the failure and exits 1 rather than guessing.
 
-On the JVM, `detail` is the JDK's message, in the system's language. `cause` is the `IOException` the JDK threw,
-for you to inspect or log. Elsewhere `cause` is null.
+On the JVM, `cause` is the `IOException` the JDK threw, for you to inspect or log; its message is in the system's
+language. Elsewhere `cause` is null.
 
 ## Calling `afterWrites` from a block
 

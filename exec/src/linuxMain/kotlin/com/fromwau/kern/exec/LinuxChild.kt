@@ -14,6 +14,8 @@ import com.fromwau.kern.exec.spawn.kern_exec_take_wake
 import com.fromwau.kern.exec.spawn.kern_exec_wait
 import com.fromwau.kern.exec.spawn.kern_exec_wake
 import com.fromwau.kern.exec.spawn.kern_exec_write_all
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -43,7 +45,6 @@ import kotlinx.cinterop.nativeHeap
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
-import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.posix.F_DUPFD_CLOEXEC
@@ -73,7 +74,6 @@ import platform.posix.pthread_mutex_lock
 import platform.posix.pthread_mutex_t
 import platform.posix.pthread_mutex_unlock
 import platform.posix.read
-import platform.posix.strerror
 
 private const val READ_SIZE = 64 * 1024
 
@@ -96,11 +96,11 @@ internal fun startLinuxChild(
         val writer = fds.stdinWriter
         val write = testStdinWrite
         val started = startThread { writeStdin(writer, stdin.bytes, events, write) }
-        if (started != 0) return fds.failed(ExecError.StartFailed(command.argv, reason(started)))
+        if (started != 0) return fds.failed(command.startFailed(started))
         fds.stdinWriter = -1
     }
     val started = startThread { spawnAndRead(command, name, program, environment, fds, events) }
-    if (started != 0) return fds.failed(ExecError.StartFailed(command.argv, reason(started)))
+    if (started != 0) return fds.failed(command.startFailed(started))
     return events.awaitStart().map { pid -> LinuxChild(pid, events) }
 }
 
@@ -134,20 +134,20 @@ private class StartFds {
         }
         stdinChild = stdin.child
         stdinWriter = stdin.parent
-        val stdout = when (val opened = carryOut(command, command.outputPlan(ChildStream.Stdout, -1), pair)) {
+        val stdout = when (val opened = carryOut(command, command.stdoutPlan(), pair)) {
             is Ok -> opened.value
             is Err -> return opened.error
         }
         stdoutChild = stdout.child
         stdoutRead = stdout.parent
-        val stderr = when (val opened = carryOut(command, command.outputPlan(ChildStream.Stderr, stdoutChild), pair)) {
+        val stderr = when (val opened = carryOut(command, command.stderrPlan(stdoutChild), pair)) {
             is Ok -> opened.value
             is Err -> return opened.error
         }
         stderrChild = stderr.child
         stderrRead = stderr.parent
         wake = kern_exec_eventfd()
-        if (wake < 0) return ExecError.StartFailed(command.argv, reason(errno))
+        if (wake < 0) return command.startFailed(errno)
         null
     }
 
@@ -160,7 +160,7 @@ private class StartFds {
         val fd = when (plan) {
             is StreamPlan.Pipe -> {
                 val failure = kern_exec_pipe(pair, if (plan.nonblockingRead) 1 else 0)
-                if (failure != 0) return Err(plan.failure(command, reason(failure)))
+                if (failure != 0) return Err(plan.failure(command, failure))
                 return Ok(if (plan.childReads) StreamEnds(pair[0], pair[1]) else StreamEnds(pair[1], pair[0]))
             }
             is StreamPlan.DevNull -> open("/dev/null", (if (plan.write) O_WRONLY else O_RDONLY) or O_CLOEXEC)
@@ -170,7 +170,7 @@ private class StartFds {
                 open(plan.path, flags, NEW_FILE_MODE)
             }
         }
-        return if (fd < 0) Err(plan.failure(command, reason(errno))) else Ok(StreamEnds(fd))
+        return if (fd < 0) Err(plan.failure(command, errno)) else Ok(StreamEnds(fd))
     }
 
     fun closeReadEnds() {
@@ -245,7 +245,7 @@ private fun spawn(
     )
     if (result > 0) return Ok(Spawned(result, pidfd.value))
     val step = startStepOf(-result, directory = KERN_EXEC_STEP_CHDIR, program = KERN_EXEC_STEP_EXEC)
-    Err(command.startFailure(step, error.value, name, program, ::reason))
+    Err(command.startFailure(step, error.value, name, program))
 }
 
 /** A started child's [pid], and the [pidfd] it opened on itself before running its program, or -1 where none. */
@@ -269,21 +269,26 @@ private fun MemScope.cStrings(strings: List<ByteArray>): CPointer<CPointerVar<By
 
 /**
  * Writes the stdin of each child started while it is set, in place of the system, on the thread that would. A test
- * fails the write with it: it returns null when done, or the failure's message.
+ * fails the write with it: it returns null when done, or the failure.
  */
-internal var testStdinWrite: ((ByteArray) -> String?)? = null
+internal var testStdinWrite: ((ByteArray) -> ExecError.StdinFailed?)? = null
 
 /**
  * Runs on a thread of its own, so a child that writes before it reads cannot block `start`. Closes [fd]; [write]
  * stands in for the system when set.
  */
-private fun writeStdin(fd: Int, bytes: ByteArray, events: ChildEvents, write: ((ByteArray) -> String?)?) {
+private fun writeStdin(
+    fd: Int,
+    bytes: ByteArray,
+    events: ChildEvents,
+    write: ((ByteArray) -> ExecError.StdinFailed?)?,
+) {
     val failure = if (write != null) write(bytes).also { close(fd) } else writeAll(fd, bytes)
-    if (failure != null) events.stdinFailed(ExecError.StdinFailed(failure))
+    if (failure != null) events.stdinFailed(failure)
 }
 
 /** Writes all of [bytes] to [fd], then closes it. Returns null when done or the child closed its end, else why not. */
-private fun writeAll(fd: Int, bytes: ByteArray): String? {
+private fun writeAll(fd: Int, bytes: ByteArray): ExecError.StdinFailed? {
     val failure = if (bytes.isEmpty()) {
         kern_exec_write_all(fd, null, 0u)
     } else {
@@ -292,7 +297,7 @@ private fun writeAll(fd: Int, bytes: ByteArray): String? {
     return when (failure) {
         0 -> null
         KERN_EXEC_WRITE_TOOK_NONE -> WROTE_NONE
-        else -> reason(failure)
+        else -> ExecError.StdinFailed(SystemCause.ofErrno(failure), failure)
     }
 }
 
@@ -354,7 +359,7 @@ private class Reader(
         }
 
         if (poll(watched, fds.size.convert(), -1) < 0) {
-            if (errno != Errno.EINTR.number) giveUp(reason(errno))
+            if (errno != Errno.EINTR.linux) giveUp(errno)
             return
         }
         if (watched[fds.lastIndex].revents.toInt() != 0) {
@@ -387,7 +392,7 @@ private class Reader(
         exited = true
         readPending()
         if (failure != 0) {
-            fail(ExecError.WaitFailed(pid, reason(failure)))
+            fail(ExecError.WaitFailed(pid, SystemCause.ofErrno(failure), failure))
             return
         }
         held = true
@@ -410,7 +415,7 @@ private class Reader(
                     ReadFailure.Interrupted -> continue
                     ReadFailure.NothingYet -> {}
                     ReadFailure.Failed -> {
-                        fail(ExecError.ReadFailed(pipe.stream, reason(errno)))
+                        fail(ExecError.ReadFailed(pipe.stream, SystemCause.ofErrno(errno), errno))
                         closePipe(pipe)
                     }
                 }
@@ -449,10 +454,10 @@ private class Reader(
         if (text.isNotEmpty()) events.post(ChildEvent.Output(text, stream))
     }
 
-    /** After a failed poll: report it after what the pipes hold, let go of them, and still reap the child. */
-    private fun giveUp(reason: String) {
+    /** After a poll failed with [errno]: report it after what the pipes hold, let go of them, still reap the child. */
+    private fun giveUp(errno: Int) {
         readPending()
-        fail(ExecError.WaitFailed(pid, reason))
+        fail(ExecError.WaitFailed(pid, SystemCause.ofErrno(errno), errno))
         pipes.filter { it.isOpen }.forEach { closePipe(it) }
         if (!exited) awaitExit()
         outputClosed = true
@@ -560,7 +565,7 @@ internal class ChildEvents(private val wake: Int) {
      * lead another process's group.
      */
     fun stop(pid: Int, signal: Signal): EmptyResult<ExecError> = locked {
-        if (released) Ok(Unit) else stopResult(pid, if (kill(-pid, signal.number) == 0) 0 else errno, ::reason)
+        if (released) Ok(Unit) else stopResult(pid, if (kill(-pid, signal.number) == 0) 0 else errno)
     }
 
     /** The child is about to be reaped: [stop] sends nothing from then on. */
@@ -605,5 +610,3 @@ private fun runThread(argument: COpaquePointer?): COpaquePointer? {
     body()
     return null
 }
-
-private fun reason(errno: Int): String = strerror(errno)?.toKString() ?: "errno $errno"

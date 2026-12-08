@@ -70,9 +70,12 @@ public class UnixSocketServer private constructor(
          *
          * @param path where the socket file goes.
          * @param dispatcher where the system calls of the listen run; defaults to `Dispatchers.IO`.
-         * @return the server; [ListenError.InUse] where something other than a dead socket file is at [path],
-         *   [ListenError.Unsupported] on a JVM that cannot reach the system's sockets, and [ListenError.Failed] where
-         *   the socket cannot be made, such as in a folder that does not exist.
+         * @return the server; [ListenError.InUse] where a server answers at [path], [ListenError.AlreadyExists]
+         *   where something else that is not a dead socket file is there, [ListenError.NotFound] where its folder
+         *   does not exist, [ListenError.Denied] where this user may not make a file in it, [ListenError.PathTooLong]
+         *   where [path] does not fit in a socket address, [ListenError.Unsupported] on a JVM that cannot reach the
+         *   system's sockets, and [ListenError.Failed] where the socket cannot be made otherwise, such as when the
+         *   process has as many descriptors open as it may.
          */
         public suspend fun listen(
             path: String,

@@ -236,17 +236,19 @@ later. The helper then becomes your program, keeping its pid, and starts it exac
 
 - **Grant native access.** Run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access:
   ALL-UNNAMED` in an executable jar's manifest. Without it the JDK prints a warning the first time a child starts,
-  and a JDK that denies native access (`--illegal-native-access=deny`) starts nothing: every `start` is `Unsupported`
-  saying so.
-- **Only on x86_64 Linux.** A JVM on another system or CPU starts nothing: every `start` is `Unsupported` naming what it
-  runs on. The constants and struct layouts the JVM side uses are those of x86_64 glibc.
+  and a JDK that denies native access (`--illegal-native-access=deny`) starts nothing: every `start` is
+  `Unsupported.Platform(NativeAccessDenied)`.
+- **Only on x86_64 Linux.** A JVM on another system or CPU starts nothing: every `start` is
+  `Unsupported.Platform(NotLinux)` or `Unsupported.Platform(UnsupportedCpu)`. The constants and struct layouts the
+  JVM side uses are those of x86_64 glibc.
 - **A cache folder only where no memfd may run.** The helper leaves no file behind. Where the system refuses an
   executable memfd (`vm.memfd_noexec = 2`), it is written instead to `kern/exec` in your cache folder (`~/.cache`, or
   `$XDG_CACHE_HOME`), readable and runnable by you alone, then opened and run from the descriptor its bytes were
   checked from. That folder, `kern` and the cache folder itself must be yours and not writable by group or others.
   Where one is not, it cannot be written, another file holds the helper's name, or the folder is on a `noexec` mount,
-  every `start` is `Unsupported` saying why. Deleting the file while the JVM runs, as a cache cleaner does, changes
-  nothing: the JVM keeps it open.
+  every `start` is `Unsupported.HelperUnusable`, whose `why` says which and whose `path` names the folder or file.
+  A cache folder that cannot be found at all (no `HOME`) is `Unsupported.CacheFolderUnknown`. Deleting the file
+  while the JVM runs, as a cache cleaner does, changes nothing: the JVM keeps it open.
 
 ## Errors
 
@@ -257,25 +259,27 @@ cases alone. `stop` returns `Result<Unit, ExecError>`, and a `Failed` event carr
 | `StartError` | when |
 |---|---|
 | `EmptyCommand` | the argv is empty |
-| `InvalidCommand(argv, problem)` | the command holds what no process can be given: a NUL character, an environment name that is empty or holds `=` or an unpaired surrogate, or `Output.ToStdout` as stdout |
+| `InvalidCommand(argv, problem)` | the command holds what no process can be given; `problem` is a `CommandProblem` naming it: `ArgumentHoldsNul(index)`, `BadEnvironmentName(name, why)` (empty, holds `=` or NUL, or an unpaired surrogate), `EnvironmentValueHoldsNul(name)`, `WorkingDirectoryHoldsNul`, `OutputFileHoldsNul(stream)` or `StdoutToStdout` |
 | `ProgramNotFound(program)` | there is no such program, or a bare name is not in the child's `PATH` |
 | `NotExecutable(program)` | the program exists but may not be run |
 | `InterpreterMissing(program)` | the program exists and may be run, but the interpreter its `#!` line names, or the dynamic loader it needs, is missing |
 | `WorkingDirectoryMissing(path)` | the working folder does not exist or is not a folder |
-| `OutputFileFailed(path, stream, reason)` | the file `Output.File` names for `stream` could not be opened |
-| `Unsupported(reason)` | this JVM cannot start children, or kern's spawn helper cannot be used there (see [Platforms](#platforms)) |
-| `StartFailed(argv, reason)` | the system refused, such as at a process or memory limit; `reason` is its message |
+| `OutputFileFailed(path, stream, cause, errno)` | the file `Output.File` names for `stream` could not be opened |
+| `Unsupported` | on the JVM alone, and one of three: `Platform(why)`, this JVM cannot start children; `CacheFolderUnknown(cause)`, the cache folder kern's spawn helper falls back to is unknown; `HelperUnusable(why, path, cause, errno)`, the helper cannot be used, `why` a `HelperProblem` (see [Platforms](#platforms)) |
+| `StartFailed(argv, cause, errno)` | the system refused, such as at a process or memory limit (`WouldBlock`, `NoResources`) |
 
 | `ExecError` | from | when |
 |---|---|---|
-| `StopFailed(pid, reason)` | `stop` | the system refused the signal, such as an unknown number |
-| `ReadFailed(stream, reason)` | `Failed` | reading stdout or stderr failed |
-| `WaitFailed(pid, reason)` | `Failed` | waiting for the child to end failed |
-| `StdinFailed(reason)` | `Failed` | writing `Stdin.Bytes` failed for a reason other than the child closing its input |
+| `StopFailed(pid, cause, errno)` | `stop` | the system refused the signal: `InvalidInput` for an unknown number, `Denied` |
+| `ReadFailed(stream, cause, errno)` | `Failed` | reading stdout or stderr failed |
+| `WaitFailed(pid, cause, errno)` | `Failed` | waiting for the child to end failed: `NoChild` when this process ignores SIGCHLD |
+| `StdinFailed(cause, errno)` | `Failed` | writing `Stdin.Bytes` failed for a reason other than the child closing its input |
 | `TimedOut(after, stdout, stderr)` | `run` in [`exec-coroutines`](../exec-coroutines/README.md) | the command still ran at the timeout; it was stopped, and both streams hold what they had got |
 | `Detached` | `awaitExit` in [`exec-coroutines`](../exec-coroutines/README.md) | no exit is left to read: the child was detached, or its events were read to the end |
 
-`program` is the name as given in the argv.
+`program` is the name as given in the argv. Where the system refused a call, `cause` is kern's `SystemCause` for it
+and `errno` the raw error number beside it, null only where the system gave none; each case's KDoc lists the causes it
+can carry. kern holds no English text for an error: decide the words where you show it, from the type.
 
 ## Sharp edges
 

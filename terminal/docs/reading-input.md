@@ -43,6 +43,6 @@ interface Terminal {
 - **JVM and Android** read `System.in`. Every failure, a directory too, is `Unknown`, with the `IOException` as
   its `cause`. `inIsTerminal` comes from the probe behind `outIsTerminal`, which answers for standard input and
   output together, so a redirected standard output makes it false.
-- **Linux native** reads descriptor 0. A directory is `IsADirectory`, and any other failure is `Refused` with the
-  system's message. While a non-blocking descriptor has nothing yet, it waits 10 ms and asks again. `inIsTerminal` is
-  `isatty(0)`.
+- **Linux native** reads descriptor 0. A directory is `IsADirectory`, a descriptor 0 that is closed or not open for
+  reading `Unavailable`, and any other failure `Refused` with its `cause` and `errno`. While a non-blocking
+  descriptor has nothing yet, it waits 10 ms and asks again. `inIsTerminal` is `isatty(0)`.

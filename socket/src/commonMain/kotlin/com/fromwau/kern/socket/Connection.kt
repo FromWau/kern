@@ -1,5 +1,6 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Result
 import kotlin.time.Duration.Companion.milliseconds
@@ -64,6 +65,9 @@ internal const val SEND_BYTES: Int = 64 * 1024
 /** How long a connect waits before it asks a listener whose backlog is full again. */
 internal val BACKLOG_FULL_RETRY = 10.milliseconds
 
+/** Why this runtime cannot reach the system's sockets, or null where it can. */
+internal expect val unableToReach: NativeUnavailable?
+
 /** Connects to the socket at [path], which exists. */
 internal expect suspend fun connectTo(path: String): Result<Connection, SocketError>
 
@@ -88,8 +92,4 @@ internal const val LISTEN_BACKLOG: Int = 4096
 internal expect fun listenAt(path: String): Result<Listener, ListenError>
 
 /** This error of the shared poller, met while listening, as a [ListenError]. */
-internal fun SocketError.asListenError(): ListenError = when (this) {
-    is SocketError.Unsupported -> ListenError.Unsupported(reason)
-    is SocketError.Failed -> ListenError.Failed(detail)
-    else -> ListenError.Failed(toString())
-}
+internal fun SocketError.Failed.asListenError(): ListenError.Failed = ListenError.Failed(call, cause, errno)

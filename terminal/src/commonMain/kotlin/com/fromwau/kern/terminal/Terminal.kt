@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -196,18 +197,30 @@ public sealed interface WriteError : ResultError {
     /** The reader went away, as when a downstream `| head` stops reading. */
     public data class BrokenPipe(override val stream: Stream) : WriteError
 
-    /** The system refused the write, as on a full disk or a closed handle. [detail] is its own message. */
-    public data class Refused(override val stream: Stream, val detail: String?) : WriteError
+    /**
+     * The system refused the write for [cause], read from the error number [errno] it set. The causes a write can
+     * meet: [SystemCause.NoSpace] (`ENOSPC`, `EDQUOT`), [SystemCause.BadDescriptor] (`EBADF`, as after `>&-`),
+     * [SystemCause.FileTooLarge] (`EFBIG`, past `ulimit -f`), [SystemCause.InputOutput] (`EIO`, a failing device or a
+     * terminal that hung up), [SystemCause.WouldBlock] (`EAGAIN`, a non-blocking stream that is full),
+     * [SystemCause.Denied] (`EPERM`, `EACCES`), [SystemCause.InvalidInput] (`EINVAL`), [SystemCause.WriteZero] (a WASI
+     * host that took none of the bytes, with [errno] null) and [SystemCause.Other] for any number kern names no cause
+     * for. [errno] is the platform's own number: the C library's errno on native targets, the preview1 errno under
+     * WASI, and on Node the negated `errno` of its error, the system's own on Linux and macOS.
+     */
+    public data class Refused(
+        override val stream: Stream,
+        val cause: SystemCause,
+        val errno: Int?,
+    ) : WriteError
 
     /**
      * A write failed for a reason the platform does not report. The JVM and Android raise the same exception for a
-     * closed pipe and a full disk, so there `app | head -1` ends up here too. [detail] is the platform's message, for
-     * showing, not for deciding, and in the system's language. [cause] is the exception the JDK threw, for you to
-     * inspect or log; it is null elsewhere.
+     * closed pipe and a full disk, so there `app | head -1` ends up here too; [cause] is that exception, for you to
+     * inspect or log. Node's own stream errors, such as a write after the stream ended, carry no error number and
+     * also end up here, with [cause] null.
      */
     public data class Unknown(
         override val stream: Stream,
-        val detail: String?,
         val cause: Throwable? = null,
     ) : WriteError
 }
@@ -230,21 +243,30 @@ public sealed interface ReadError : ResultError {
         val atLeastBytes: Long,
     ) : ReadError
 
-    /** This process has no standard input to read, as in a browser. */
+    /**
+     * This process has no standard input to read: a browser has none, and a descriptor 0 that is closed (`<&-`) or not
+     * open for reading is none either, as the system's `EBADF` says.
+     */
     public data object Unavailable : ReadError
 
-    /** The system refused the read, as a failing device does. [detail] is its own message. */
-    public data class Refused(val detail: String?) : ReadError
+    /**
+     * The system refused the read for [cause], read from the error number [errno] it set: [SystemCause.InputOutput]
+     * (`EIO`, a failing device, or a background job reading its terminal), [SystemCause.InvalidInput] (`EINVAL`) and
+     * [SystemCause.Other] for any number kern names no cause for. [errno] is the platform's own number, as
+     * [WriteError.Refused] describes; on Windows' console it is the console's own error code, with
+     * [SystemCause.Other].
+     */
+    public data class Refused(
+        val cause: SystemCause,
+        val errno: Int?,
+    ) : ReadError
 
     /**
      * A read failed for a reason the platform does not report: the JVM and Android raise every failure as the same
-     * exception, and Node gives only its message. [detail] is the platform's message, for showing, not for deciding.
-     * [cause] is the exception the JDK threw, for you to inspect or log; it is null elsewhere.
+     * exception, a directory included. [cause] is that exception, for you to inspect or log; it is null on Node, whose
+     * error it is not.
      */
-    public data class Unknown(
-        val detail: String?,
-        val cause: Throwable? = null,
-    ) : ReadError
+    public data class Unknown(val cause: Throwable? = null) : ReadError
 }
 
 /**

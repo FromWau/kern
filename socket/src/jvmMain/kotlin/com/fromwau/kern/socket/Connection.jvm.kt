@@ -14,17 +14,16 @@ import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 
 internal actual suspend fun connectTo(path: String): Result<Connection, SocketError> {
-    unableToReach?.let { return Err(SocketError.Unsupported(it)) }
     // Not confined: a connect that waits may go on on another thread.
     val arena = Arena.ofAuto()
     val call = LibC.Call(arena)
-    val address = LibC.address(arena, path) ?: return Err(SocketError.Failed(LibC.reason(Errno.ENAMETOOLONG)))
+    val address = LibC.address(arena, path) ?: return Err(SocketError.PathTooLong(path))
     val fd = LibC.socket(call)
-    if (fd < 0) return Err(SocketError.Failed(LibC.reason(call.errno)))
+    if (fd < 0) return Err(SocketCall.Socket.failed(call.errno))
     var connected = false
     try {
         while (LibC.connect(call, fd, address) != 0) {
-            when (val failure = failedConnect(call.errno, path, LibC::reason)) {
+            when (val failure = failedConnect(call.errno, path)) {
                 FailedConnect.BacklogFull -> delay(BACKLOG_FULL_RETRY)
                 is FailedConnect.GaveUp -> return Err(failure.error)
             }
@@ -41,7 +40,7 @@ internal actual fun connectedPair(): Result<Pair<Connection, Connection>, Socket
     val (first, second) = Arena.ofConfined().use { arena ->
         val call = LibC.Call(arena)
         val ends = arena.allocate(JAVA_INT, 2)
-        if (LibC.socketPair(call, ends) != 0) return Err(SocketError.Failed(LibC.reason(call.errno)))
+        if (LibC.socketPair(call, ends) != 0) return Err(SocketCall.SocketPair.failed(call.errno))
         ends.getAtIndex(JAVA_INT, 0) to ends.getAtIndex(JAVA_INT, 1)
     }
     val one = ffmConnection(first).getOrElse {
@@ -65,7 +64,7 @@ internal actual fun duplicateDescriptor(number: Int): Result<Int, SocketError> {
     return Arena.ofConfined().use { arena ->
         val call = LibC.Call(arena)
         val copy = LibC.duplicate(call, number)
-        if (copy < 0) Err(SocketError.Failed(LibC.reason(call.errno))) else Ok(copy)
+        if (copy < 0) Err(SocketCall.Duplicate.failed(call.errno)) else Ok(copy)
     }
 }
 
@@ -135,7 +134,7 @@ private class FfmConnection(
             LibC.sendmsg(call, fd, message)
         }
         if (sent >= 0) return Sent.Bytes(sent.toInt())
-        return failedSend(outgoing.call.errno, LibC::reason)
+        return failedSend(outgoing.call.errno)
     }
 
     override suspend fun awaitWritable(): EmptyResult<SocketError> = readiness.awaitWritable()
@@ -144,7 +143,7 @@ private class FfmConnection(
         if (LibC.shutdownOutput(outgoing.call, fd) == 0) {
             Ok(Unit)
         } else {
-            Err(SocketError.Failed(LibC.reason(outgoing.call.errno)))
+            Err(SocketCall.Shutdown.failed(outgoing.call.errno))
         }
 
     override fun close() {

@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.terminal.Stream
@@ -100,7 +101,7 @@ class StdioRenderingTest {
     fun `a standard error sink reports its own failure even after standard output failed`() {
         val failures = mapOf(
             Stream.Out to WriteError.BrokenPipe(Stream.Out),
-            Stream.Err to WriteError.Refused(Stream.Err, "No space left on device"),
+            Stream.Err to WriteError.Refused(Stream.Err, SystemCause.NoSpace, 28),
         )
         val bothFailed = RecordingTerminal()
         failures.values.forEach { bothFailed.failWith(it) }

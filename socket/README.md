@@ -128,7 +128,8 @@ Another coroutine closes the server to stop it, such as on a shutdown request.
 - `serve` closes each client once your block returns, and returns only after the server is closed and every client
   being served has been, with `SocketError.Closed`.
 - A socket file at the path that nothing answers on any more, as a server that died leaves, is replaced. Anything
-  else there is `ListenError.InUse` and stays as it is: a server that answers, a regular file, a folder or a link.
+  else there stays as it is: a server that answers is `ListenError.InUse`, and a regular file, a folder or a link
+  is `ListenError.AlreadyExists` with its `FileType`.
 - Two servers started at the same moment over one dead socket file can both succeed, the first then out of reach. A
   program that may be started twice takes `fs`'s `singleInstance` lock before it listens.
 - Closing the server removes its socket file, so a client then finds `SocketError.NotFound` and not a dead socket.
@@ -213,8 +214,10 @@ The JVM side calls Linux's libc through the JDK's foreign function API, which is
 
 - **Grant native access.** Run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access:
   ALL-UNNAMED` in an executable jar's manifest. Without it the JDK prints a warning on first use, and a JDK that
-  denies native access (`--illegal-native-access=deny`) answers every connect, listen and pair with `Unsupported`.
-- **Only on x86_64 and aarch64 Linux.** A JVM on another system or CPU answers `Unsupported` naming what it runs on.
+  denies native access (`--illegal-native-access=deny`) answers every connect, listen and pair with
+  `Unsupported(why = NativeAccessDenied)`.
+- **Only on x86_64 and aarch64 Linux.** A JVM on another system or CPU answers `Unsupported` with `why` `NotLinux`
+  or `UnsupportedCpu`.
 
 ## Errors
 
@@ -227,14 +230,20 @@ The JVM side calls Linux's libc through the JDK's foreign function API, which is
 | `NegativeCount(count)` | `readExactly` was asked for fewer than 0 bytes |
 | `FdsWithoutBytes` | a write gave descriptors and no bytes to carry them; nothing was sent |
 | `TooManyFds(count)` | a write gave more than 253 descriptors; nothing was sent |
-| `Unsupported(reason)` | this JVM cannot reach the system's sockets (see [Platforms](#platforms)) |
-| `Failed(detail)` | the system refused for another reason, such as a socket this user may not connect to; `detail` is its message |
+| `Unsupported(why)` | this JVM cannot reach the system's sockets; `why` says why (see [Platforms](#platforms)) |
+| `Denied(path)` | this user may not connect to the socket at `path` |
+| `PathTooLong(path)` | `path` is longer than the 107 bytes a socket address holds |
+| `Failed(call, cause, errno)` | the C call `call` failed otherwise; `cause` says why, `errno` is its number |
 
 | `ListenError` | when |
 |---|---|
-| `InUse(path)` | a server still answers at `path`, or something there is not a dead socket file |
-| `Unsupported(reason)` | this JVM cannot reach the system's sockets |
-| `Failed(detail)` | the socket could not be made, such as in a folder that does not exist |
+| `InUse(path)` | a server still answers at `path` |
+| `AlreadyExists(path, type)` | something else that is not a dead socket file is at `path`; `type` says what |
+| `Unsupported(why)` | this JVM cannot reach the system's sockets |
+| `NotFound(path)` | the folder of `path` is missing, or a folder on the way is a file |
+| `Denied(path)` | this user may not make a socket file in the folder of `path` |
+| `PathTooLong(path)` | `path` is longer than the 107 bytes a socket address holds |
+| `Failed(call, cause, errno)` | the C call `call` failed for another reason, as for `SocketError` |
 
 `listenPrivately` answers `PrivateListenError`: `NoFolder(cause)` with `fs`'s `FileError` when a folder could not be
 made, or `NoListening(cause)` with the `ListenError`.

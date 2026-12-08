@@ -11,13 +11,17 @@ internal actual fun listenAt(path: String): Result<Listener, ListenError> {
     unableToReach?.let { return Err(ListenError.Unsupported(it)) }
     return Arena.ofConfined().use { arena ->
         val call = LibC.Call(arena)
-        val address = LibC.address(arena, path) ?: return Err(ListenError.Failed(LibC.reason(Errno.ENAMETOOLONG)))
+        val address = LibC.address(arena, path) ?: return Err(ListenError.PathTooLong(path))
         val fd = LibC.socket(call)
-        if (fd < 0) return Err(ListenError.Failed(LibC.reason(call.errno)))
-        if (LibC.bind(call, fd, address) != 0 || LibC.listen(call, fd) != 0) {
-            val errno = call.errno
+        if (fd < 0) return Err(SocketCall.Socket.listenFailed(call.errno))
+        val refusal = when {
+            LibC.bind(call, fd, address) != 0 -> failedBind(call.errno, path)
+            LibC.listen(call, fd) != 0 -> SocketCall.Listen.listenFailed(call.errno)
+            else -> null
+        }
+        if (refusal != null) {
             LibC.close(fd)
-            return Err(failedListen(errno, path, LibC::reason))
+            return Err(refusal)
         }
         val readiness = poller.register(fd).getOrElse {
             LibC.close(fd)
@@ -42,7 +46,7 @@ private class FfmListener(
             while (true) {
                 val client = LibC.accept(call, fd)
                 if (client >= 0) return ffmConnection(client)
-                when (val failure = failedAccept(call.errno, LibC::reason)) {
+                when (val failure = failedAccept(call.errno)) {
                     FailedAccept.Interrupted -> continue
                     FailedAccept.NothingYet -> {
                         users.awaitUnlessClosed { readiness.awaitReadable() }.onError { return Err(it) }

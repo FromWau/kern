@@ -1,5 +1,6 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.result.Err
@@ -27,7 +28,7 @@ import kotlin.test.assertEquals
 
 /**
  * Connections the system refuses: a socket file whose server died, made with libc since this module's own server
- * removes its file as it closes, and one this user may not connect to.
+ * removes its file as it closes, and one this user may not connect to; and a listen where this user may not.
  */
 @OptIn(ExperimentalForeignApi::class)
 class RefusedTest {
@@ -54,11 +55,26 @@ class RefusedTest {
     }
 
     @Test
-    fun `a socket this user may not connect to fails with the system's reason`() = runBlocking<Unit> {
+    fun `a socket this user may not connect to is Denied`() = runBlocking<Unit> {
         UnixSocketServer.listen(path).assertSuccess().use {
             assertEquals(0, chmod(path, 0u))
 
-            assertEquals(Err(SocketError.Failed("Permission denied")), UnixSocket.connect(path))
+            assertEquals(Err(SocketError.Denied(path)), UnixSocket.connect(path))
         }
+    }
+
+    @Test
+    fun `a listen in a folder this user may not write to is Denied`() = runBlocking<Unit> {
+        val folder = Path(scratch, "read-only")
+        folder.createDirectories().assertSuccess()
+        assertEquals(0, chmod(folder.toString(), READ_AND_SEARCH))
+        val inFolder = Path(folder, "server").toString()
+
+        assertEquals(Err(ListenError.Denied(inFolder)), UnixSocketServer.listen(inFolder))
+    }
+
+    private companion object {
+        // 0555: everyone may list and enter the folder, nobody may add to it.
+        const val READ_AND_SEARCH = 0x16du
     }
 }

@@ -8,6 +8,7 @@ import com.fromwau.kern.exec.Signal
 import com.fromwau.kern.exec.SystemStarter
 import com.fromwau.kern.exec.test.FakeRun
 import com.fromwau.kern.exec.test.FakeStarter
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.becomesTrue
@@ -107,9 +108,9 @@ class RunTest {
         val starter = FakeStarter { FakeRun.Live() }
         val finished = async(Dispatchers.Default) { starter.run(sh("anything")) }
         while (starter.children.isEmpty()) delay(10.milliseconds)
-        starter.children.single().emit(ChildEvent.Failed(ExecError.StdinFailed("broken")))
+        starter.children.single().emit(ChildEvent.Failed(ExecError.StdinFailed(SystemCause.InputOutput, 5)))
 
-        assertEquals(Err(ExecError.StdinFailed("broken")), finished.await())
+        assertEquals(Err(ExecError.StdinFailed(SystemCause.InputOutput, 5)), finished.await())
         assertTrue(
             becomesTrue(4.seconds) { starter.children.single().stops == listOf(Signal.Terminate, Signal.Kill) },
             "stops: ${starter.children.single().stops}",

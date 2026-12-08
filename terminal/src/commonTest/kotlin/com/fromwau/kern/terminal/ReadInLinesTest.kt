@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -54,9 +55,10 @@ class ReadInLinesTest {
     @Test
     fun `a failed read is the last item after the lines before it`() {
         val pieces = Pieces("one\npart")
-        val input = StandardInput { buffer -> if (pieces.reads == 0) pieces.read(buffer) else Err(ReadError.Refused("x")) }
+        val failure = ReadError.Refused(SystemCause.InputOutput, 5)
+        val input = StandardInput { buffer -> if (pieces.reads == 0) pieces.read(buffer) else Err(failure) }
 
-        assertEquals(listOf(Ok("one"), Err(ReadError.Refused("x"))), input.lines(maxLineBytes = null).toList())
+        assertEquals(listOf(Ok("one"), Err(failure)), input.lines(maxLineBytes = null).toList())
     }
 
     @Test

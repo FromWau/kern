@@ -1,5 +1,6 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.host.NativeUnavailable
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -10,10 +11,10 @@ class JvmSupportTest {
     @Test
     fun `other systems and CPUs say why they start nothing`() = assertEquals(
         listOf(
-            "starting a child on the JVM needs Linux, and this JVM runs on Mac OS X",
-            "starting a child on the JVM needs Linux, and this JVM runs on Windows 11",
-            "starting a child on the JVM needs an x86_64 CPU, and this JVM runs on aarch64",
-            "starting a child on the JVM needs an x86_64 CPU, and this JVM runs on riscv64",
+            NativeUnavailable.NotLinux,
+            NativeUnavailable.NotLinux,
+            NativeUnavailable.UnsupportedCpu,
+            NativeUnavailable.UnsupportedCpu,
         ),
         listOf(
             unsupportedSystem("Mac OS X", "aarch64"),
@@ -24,6 +25,8 @@ class JvmSupportTest {
     )
 
     @Test
-    fun `a refusal of native access says how to allow it`() =
-        assertEquals(NATIVE_ACCESS_DENIED, nativeAccessRefusal { throw IllegalCallerException() })
+    fun `a refusal of native access is NativeAccessDenied`() = assertEquals(
+        NativeUnavailable.NativeAccessDenied,
+        nativeAccessRefusal { throw IllegalCallerException() },
+    )
 }

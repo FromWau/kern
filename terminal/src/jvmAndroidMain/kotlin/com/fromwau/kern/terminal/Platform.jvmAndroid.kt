@@ -44,7 +44,7 @@ private fun readChunk(source: InputStream, buffer: ByteArray): Result<Int, ReadE
 } catch (e: IOException) {
     e.rethrowIfInterrupt()
     // The JDK raises a directory and a failing device alike as a plain IOException, with no errno to tell them apart.
-    Err(ReadError.Unknown(e.message, e))
+    Err(ReadError.Unknown(e))
 }
 
 /**
@@ -77,7 +77,7 @@ internal class StreamSink(
             e.rethrowIfInterrupt()
             // The JDK raises every failed write as a plain IOException, with no errno to tell a closed pipe
             // from a full disk.
-            failure = WriteError.Unknown(stream, e.message, e)
+            failure = WriteError.Unknown(stream, e)
         }
     }
 }

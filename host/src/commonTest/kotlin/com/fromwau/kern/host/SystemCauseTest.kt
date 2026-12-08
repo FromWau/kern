@@ -30,4 +30,12 @@ class SystemCauseTest {
         assertEquals(SystemCause.Denied, SystemCause.ofErrnoName("EPERM"))
         assertEquals(SystemCause.Other, SystemCause.ofErrnoName("ENOTANAME"))
     }
+
+    @Test
+    fun `EAGAIN from a call that starts a process or thread is a limit reached and not a call that would wait`() {
+        val again = Errno.EAGAIN.valueHere() ?: return
+        assertEquals(SystemCause.NoResources, SystemCause.ofStartErrno(again))
+        assertEquals(SystemCause.WouldBlock, SystemCause.ofErrno(again))
+        assertEquals(SystemCause.Denied, SystemCause.ofStartErrno(Errno.EACCES.valueHere() ?: return))
+    }
 }

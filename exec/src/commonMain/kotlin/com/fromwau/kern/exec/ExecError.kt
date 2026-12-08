@@ -1,5 +1,9 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.dirs.DirsError
+import com.fromwau.kern.env.NameProblem
+import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.ResultError
 import kotlinx.io.files.Path
 import kotlin.time.Duration
@@ -19,7 +23,7 @@ public sealed interface ExecError : ResultError {
      * @property argv the command's argv.
      * @property problem what is wrong with it.
      */
-    public data class InvalidCommand(val argv: List<String>, val problem: String) : StartError
+    public data class InvalidCommand(val argv: List<String>, val problem: CommandProblem) : StartError
 
     /**
      * No program of this name was found.
@@ -47,9 +51,18 @@ public sealed interface ExecError : ResultError {
      *
      * @property path the file, a relative one taken from the command's working folder.
      * @property stream the stream that was to go there.
-     * @property reason the system's message.
+     * @property cause what `open` said: [SystemCause.Denied], [SystemCause.NotFound] for a missing folder on the way,
+     * [SystemCause.ReadOnly], [SystemCause.NoSpace], [SystemCause.Loop], [SystemCause.TooManyOpenFiles],
+     * [SystemCause.NoResources], [SystemCause.ExecutableFileBusy], [SystemCause.Interrupted] or [SystemCause.Other],
+     * as for a folder at that path.
+     * @property errno the system's error number behind [cause].
      */
-    public data class OutputFileFailed(val path: Path, val stream: ChildStream, val reason: String) : StartError
+    public data class OutputFileFailed(
+        val path: Path,
+        val stream: ChildStream,
+        val cause: SystemCause,
+        val errno: Int?,
+    ) : StartError
 
     /**
      * The program exists and may be run, but what it needs to run is missing: the interpreter its `#!` line names, or
@@ -60,51 +73,91 @@ public sealed interface ExecError : ResultError {
     public data class InterpreterMissing(val program: String) : StartError
 
     /**
-     * This platform cannot start children: a JVM other than one on x86_64 Linux, a JVM that denies this library
-     * native access, or a JVM where kern's spawn helper cannot be written or run.
-     *
-     * @property reason what is missing and how to get it, where there is a way.
+     * This platform cannot start children, on the JVM alone: which reason is the subcase. Native Linux never answers
+     * it.
      */
-    public data class Unsupported(val reason: String) : StartError
+    public sealed interface Unsupported : StartError {
+        /**
+         * The JVM itself cannot start children: it runs on a system other than Linux or a CPU other than x86_64, or
+         * it denies this library native access, as [why] says.
+         */
+        public data class Platform(val why: NativeUnavailable) : Unsupported
+
+        /**
+         * kern's spawn helper would be kept in this user's cache folder, which [cause] says cannot be found: set
+         * `HOME` or `XDG_CACHE_HOME`.
+         */
+        public data class CacheFolderUnknown(val cause: DirsError) : Unsupported
+
+        /**
+         * kern's spawn helper cannot be used, as [why] says.
+         *
+         * @property why which step refused it.
+         * @property path the folder or file in the cache folder it concerns, or null for the jar, a memfd or the
+         * helper's own answer.
+         * @property cause what the system said, where it was asked and refused; else null.
+         * @property errno the system's error number behind [cause], or null where it gave none.
+         */
+        public data class HelperUnusable(
+            val why: HelperProblem,
+            val path: Path?,
+            val cause: SystemCause?,
+            val errno: Int?,
+        ) : Unsupported
+    }
 
     /**
      * The operating system refused to start the child, such as when a process or memory limit was reached.
      *
      * @property argv the command's argv.
-     * @property reason the system's message.
+     * @property cause what the system said: [SystemCause.NoResources] at a limit on processes or threads or short of
+     * memory, [SystemCause.TooManyOpenFiles], [SystemCause.Denied] for a working
+     * folder this user may not enter, [SystemCause.ArgumentListTooLong], [SystemCause.ExecutableFileBusy],
+     * [SystemCause.Loop], [SystemCause.InputOutput], [SystemCause.Interrupted] when a signal ended the start before
+     * the program ran, or [SystemCause.Other].
+     * @property errno the system's error number behind [cause], or null where it gave none: for a thread the JVM
+     * could not start, which is [SystemCause.NoResources], and for a start ended by a signal.
      */
-    public data class StartFailed(val argv: List<String>, val reason: String) : StartError
+    public data class StartFailed(val argv: List<String>, val cause: SystemCause, val errno: Int?) : StartError
 
     /**
      * Sending a signal failed.
      *
      * @property pid the child.
-     * @property reason the system's message.
+     * @property cause what `kill` said: [SystemCause.InvalidInput] for a signal number the system does not know,
+     * [SystemCause.Denied] when the group holds a process this user may not signal, else [SystemCause.Other].
+     * @property errno the system's error number behind [cause].
      */
-    public data class StopFailed(val pid: Int, val reason: String) : ExecError
+    public data class StopFailed(val pid: Int, val cause: SystemCause, val errno: Int?) : ExecError
 
     /**
-     * Reading a stream of the child failed.
+     * Reading a stream of the child failed. A pipe kern made fails to read only through a bug, so [cause] is mostly
+     * [SystemCause.BadDescriptor], [SystemCause.InvalidInput] or [SystemCause.Other].
      *
      * @property stream the stream.
-     * @property reason the system's message.
+     * @property cause what `read` said.
+     * @property errno the system's error number behind [cause].
      */
-    public data class ReadFailed(val stream: ChildStream, val reason: String) : ExecError
+    public data class ReadFailed(val stream: ChildStream, val cause: SystemCause, val errno: Int?) : ExecError
 
     /**
      * Waiting for the child to end failed.
      *
      * @property pid the child.
-     * @property reason the system's message.
+     * @property cause what the system said: [SystemCause.NoChild] when this process ignores SIGCHLD or something else
+     * in it reaped the child, [SystemCause.NoResources] when `poll` was short of memory, else [SystemCause.Other].
+     * @property errno the system's error number behind [cause].
      */
-    public data class WaitFailed(val pid: Int, val reason: String) : ExecError
+    public data class WaitFailed(val pid: Int, val cause: SystemCause, val errno: Int?) : ExecError
 
     /**
      * Writing the command's stdin failed for a reason other than the child closing it.
      *
-     * @property reason the system's message.
+     * @property cause [SystemCause.WriteZero] for a write that took none of the bytes left, else what `write` said,
+     * which on a pipe kern made happens only through a bug.
+     * @property errno the system's error number behind [cause], or null for [SystemCause.WriteZero].
      */
-    public data class StdinFailed(val reason: String) : ExecError
+    public data class StdinFailed(val cause: SystemCause, val errno: Int?) : ExecError
 
     /**
      * What `run` from `kern:exec-coroutines` answers when the command was still running at its timeout. The command and
@@ -121,4 +174,46 @@ public sealed interface ExecError : ResultError {
      * [Child.detach], or its events were read to the end.
      */
     public data object Detached : ExecError
+}
+
+/** What in a command no process can be given: a C string ends at its first NUL, and an environment entry at its `=`. */
+public sealed interface CommandProblem {
+    /** The argument at [index] in argv holds a NUL character. */
+    public data class ArgumentHoldsNul(val index: Int) : CommandProblem
+
+    /** The environment variable [name] the command sets cannot name a variable, as [why] says. */
+    public data class BadEnvironmentName(val name: String, val why: NameProblem) : CommandProblem
+
+    /** The value the command gives the environment variable [name] holds a NUL character. */
+    public data class EnvironmentValueHoldsNul(val name: String) : CommandProblem
+
+    /** The working directory holds a NUL character. */
+    public data object WorkingDirectoryHoldsNul : CommandProblem
+
+    /** The file [Output.File] names for [stream] holds a NUL character. */
+    public data class OutputFileHoldsNul(val stream: ChildStream) : CommandProblem
+
+    /** [Output.ToStdout] was given as stdout, which it can only copy. */
+    public data object StdoutToStdout : CommandProblem
+}
+
+/** Why kern's spawn helper cannot be used on this JVM. */
+public enum class HelperProblem {
+    /** The jar holds no helper for x86_64 Linux, as when it was repackaged without its resources. */
+    MissingFromJar,
+
+    /** Someone besides this user may change the folder it would be kept in. */
+    FolderUntrusted,
+
+    /** It could not be written to, or opened from, the cache folder. */
+    NotStored,
+
+    /** The file at its name holds something other than this kern's helper. */
+    ForeignContent,
+
+    /** The system will not run it, as from a folder on a `noexec` mount. */
+    NotRunnable,
+
+    /** It ran but refused the start, or answered what kern cannot read: a helper of another kern version, or a bug. */
+    Refused,
 }

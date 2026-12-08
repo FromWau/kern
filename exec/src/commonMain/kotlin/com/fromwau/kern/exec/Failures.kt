@@ -1,36 +1,13 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 
-/**
- * The few errno values exec decides on, by their numbers on x86_64 Linux, the only system exec starts children on,
- * natively or on the JVM. Not every errno: any other is a failure exec reports with its message, so [fromOrNull]
- * answers null for it.
- */
-internal enum class Errno(val number: Int) {
-    EPERM(1),
-    ENOENT(2),
-    ESRCH(3),
-    EINTR(4),
-    ENOEXEC(8),
-    EAGAIN(11),
-    EACCES(13),
-    ENOTDIR(20),
-    EINVAL(22),
-    EPIPE(32),
-    ECONNRESET(104),
-    ;
-
-    companion object {
-        /** The value with [number], or null for one exec does not decide on. */
-        fun fromOrNull(number: Int): Errno? = entries.firstOrNull { it.number == number }
-    }
-}
-
-/** What a write of the child's input answers when a call took none of the bytes left; asked again, it would forever. */
-internal const val WROTE_NONE = "a write took none of the bytes left"
+/** The [Errno] numbered [number] on Linux, the only system exec starts children on, or null for one it lacks. */
+internal fun errnoOrNull(number: Int): Errno? = Errno.entries.firstOrNull { it.linux == number }
 
 /** Which step of a start failed, as far as the start can tell. */
 internal enum class StartStep {
@@ -62,16 +39,15 @@ internal fun Command.startFailure(
     errno: Int,
     name: String,
     program: String,
-    reason: (Int) -> String,
 ): ExecError.StartError {
     val folder = workingDirectory
-    val known = Errno.fromOrNull(errno)
+    val known = errnoOrNull(errno)
     return when {
         step == StartStep.WorkingDirectory && (known == Errno.ENOENT || known == Errno.ENOTDIR) && folder != null ->
             ExecError.WorkingDirectoryMissing(folder)
         step == StartStep.Program && known == Errno.ENOENT -> programMissing(this, name, program)
         step == StartStep.Program && known == Errno.EACCES -> ExecError.NotExecutable(name)
-        else -> ExecError.StartFailed(argv, reason(errno))
+        else -> startFailed(errno)
     }
 }
 
@@ -88,7 +64,7 @@ internal enum class ReadFailure {
 }
 
 /** [ReadFailure] for [errno]. */
-internal fun readFailureOf(errno: Int): ReadFailure = when (Errno.fromOrNull(errno)) {
+internal fun readFailureOf(errno: Int): ReadFailure = when (errnoOrNull(errno)) {
     Errno.EINTR -> ReadFailure.Interrupted
     Errno.EAGAIN -> ReadFailure.NothingYet
     else -> ReadFailure.Failed
@@ -98,9 +74,15 @@ internal fun readFailureOf(errno: Int): ReadFailure = when (Errno.fromOrNull(err
 internal fun stopResult(
     pid: Int,
     errno: Int,
-    reason: (Int) -> String,
-): EmptyResult<ExecError> = if (errno == 0 || Errno.fromOrNull(errno) == Errno.ESRCH) {
+): EmptyResult<ExecError> = if (errno == 0 || errnoOrNull(errno) == Errno.ESRCH) {
     Ok(Unit)
 } else {
-    Err(ExecError.StopFailed(pid, reason(errno)))
+    Err(ExecError.StopFailed(pid, SystemCause.ofStartErrno(errno), errno))
 }
+
+/** The [ExecError.StartFailed] of this command for a call that failed with [errno]. */
+internal fun Command.startFailed(errno: Int): ExecError.StartFailed =
+    ExecError.StartFailed(argv, SystemCause.ofStartErrno(errno), errno)
+
+/** The [ExecError.StdinFailed] a write that took none of the bytes left answers: asked again, it would forever. */
+internal val WROTE_NONE = ExecError.StdinFailed(SystemCause.WriteZero, errno = null)

@@ -1,5 +1,6 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.assertSuccess
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -10,10 +11,10 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Runs [block] with the stdin of each child it starts written by [write] in place of the system. [write] returns null
- * when done, or the failure's message.
+ * when done, or the failure.
  */
 expect fun <T> withStdinWrittenBy(
-    write: (ByteArray) -> String?,
+    write: (ByteArray) -> ExecError.StdinFailed?,
     block: () -> T,
 ): T
 
@@ -24,7 +25,7 @@ class StdinFailureTest {
         val outputSeen = AtomicBoolean(false)
         val failing = { _: ByteArray ->
             val _ = eventually(5.seconds) { outputSeen.load() }
-            "broken"
+            ExecError.StdinFailed(SystemCause.InputOutput, 5)
         }
         val command = sh("printf 'caf\\303'; exec sleep 5").copy(stdin = Stdin.Bytes(byteArrayOf(1)))
         val child = withStdinWrittenBy(failing) { SystemStarter.start(command).assertSuccess() }
@@ -40,7 +41,7 @@ class StdinFailureTest {
             assertEquals(
                 listOf(
                     ChildEvent.Output("�", ChildStream.Stdout),
-                    ChildEvent.Failed(ExecError.StdinFailed("broken")),
+                    ChildEvent.Failed(ExecError.StdinFailed(SystemCause.InputOutput, 5)),
                     null,
                 ),
                 listOf(child.next(), child.next(), child.next()),

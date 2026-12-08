@@ -26,15 +26,12 @@ kotlin {
             api(libs.kotlinx.coroutines.core)
             // api: a folder listenPrivately cannot make is fs's FileError, and paths are kotlinx-io's Path.
             api(project(":fs"))
+            // api: Unsupported says why with host's NativeUnavailable.
+            api(project(":host"))
             // Socket paths and lines follow kern's one UTF-8 rule.
             implementation(project(":text"))
             // The locks around each socket's queue and the shared epoll.
             implementation(libs.kotlinx.atomicfu)
-        }
-
-        jvmMain.dependencies {
-            // Whether this JVM can call Linux's libc, answered once for every kern module.
-            implementation(project(":host"))
         }
 
         commonTest.dependencies {

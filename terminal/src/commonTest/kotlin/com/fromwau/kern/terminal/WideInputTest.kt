@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -61,8 +62,8 @@ class WideInputTest {
 
     @Test
     fun `a failed console read is the error of the read`() {
-        val input = WideInput { Err(ReadError.Refused("gone")) }
+        val input = WideInput { Err(ReadError.Refused(SystemCause.InputOutput, 5)) }
 
-        assertEquals(Err(ReadError.Refused("gone")), input.read(ByteArray(8)))
+        assertEquals(Err(ReadError.Refused(SystemCause.InputOutput, 5)), input.read(ByteArray(8)))
     }
 }

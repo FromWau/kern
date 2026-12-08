@@ -1,14 +1,15 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.host.SystemCause
 import kotlinx.io.files.Path
 
 /** How a start opens the child's end of one standard stream, every descriptor close-on-exec. */
 internal sealed interface StreamPlan {
-    /** What a start that could not carry out this plan fails with, for the system's [reason]. */
+    /** What a start that could not carry out this plan fails with, for the system's [errno]. */
     fun failure(
         command: Command,
-        reason: String,
-    ): ExecError.StartError = ExecError.StartFailed(command.argv, reason)
+        errno: Int,
+    ): ExecError.StartError = command.startFailed(errno)
 
     /** A pipe whose read end is the child's when [childReads], and does not block when [nonblockingRead]. */
     data class Pipe(
@@ -34,8 +35,8 @@ internal sealed interface StreamPlan {
     ) : StreamPlan {
         override fun failure(
             command: Command,
-            reason: String,
-        ): ExecError.StartError = ExecError.OutputFileFailed(requested, stream, reason)
+            errno: Int,
+        ): ExecError.StartError = ExecError.OutputFileFailed(requested, stream, SystemCause.ofErrno(errno), errno)
     }
 }
 
@@ -51,17 +52,20 @@ internal fun Command.stdinPlan(): StreamPlan = when (stdin) {
     Stdin.Empty -> StreamPlan.DevNull(write = false)
 }
 
-/**
- * How a start opens the child's end of [stream]; [childStdout] is the child's stdout end once opened, which stderr
- * copies when it goes to stdout.
- */
-internal fun Command.outputPlan(
-    stream: ChildStream,
-    childStdout: Int,
-): StreamPlan = when (val output = if (stream == ChildStream.Stdout) stdout else stderr) {
+/** How a start opens the child's stdout. */
+internal fun Command.stdoutPlan(): StreamPlan = when (val output = stdout) {
     Output.Pipe -> StreamPlan.Pipe(childReads = false, nonblockingRead = true)
     Output.Discard -> StreamPlan.DevNull(write = true)
-    Output.Inherit -> StreamPlan.Dup(if (stream == ChildStream.Stdout) 1 else 2)
+    // startChecked refuses stdout to stdout as InvalidCommand before any plan is made.
+    Output.Inherit, Output.ToStdout -> StreamPlan.Dup(1)
+    is Output.File -> StreamPlan.File(fileOf(output), output.append, output.path, ChildStream.Stdout)
+}
+
+/** How a start opens the child's stderr; [childStdout] is the child's stdout end, which stderr copies to stdout. */
+internal fun Command.stderrPlan(childStdout: Int): StreamPlan = when (val output = stderr) {
+    Output.Pipe -> StreamPlan.Pipe(childReads = false, nonblockingRead = true)
+    Output.Discard -> StreamPlan.DevNull(write = true)
+    Output.Inherit -> StreamPlan.Dup(2)
     Output.ToStdout -> StreamPlan.Dup(childStdout)
-    is Output.File -> StreamPlan.File(fileOf(output), output.append, output.path, stream)
+    is Output.File -> StreamPlan.File(fileOf(output), output.append, output.path, ChildStream.Stderr)
 }

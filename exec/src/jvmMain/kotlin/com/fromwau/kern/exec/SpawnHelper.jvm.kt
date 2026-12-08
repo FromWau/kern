@@ -1,18 +1,27 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.ResultError
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.JAVA_BYTE
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemLoopException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.NotDirectoryException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.io.files.Path as IoPath
 
 /** Where in the jar kern's spawn helper for x86_64 Linux lies. */
 internal const val SPAWN_HELPER_RESOURCE = "kern/exec/linux-x86_64/spawn-helper"
@@ -35,9 +44,6 @@ internal data class SpawnHelperFd(
     val fd: Int,
     val file: Path?,
 ) {
-    /** How a failure to run it names it. */
-    val shownAs: String get() = file?.toString() ?: "memfd:kern-spawn-helper"
-
     fun close() = closeFd(fd)
 }
 
@@ -69,18 +75,18 @@ private fun sealedMemfd(helper: ByteArray): Int? = Arena.ofConfined().use { aren
     val flags = MFD_CLOEXEC or MFD_ALLOW_SEALING
     var made = create.invokeWithArguments(state, name, flags or MFD_EXEC) as Int
     // Before Linux 6.3 MFD_EXEC is unknown, and every memfd is executable.
-    if (made < 0 && Libc.errno(state) == Errno.EINVAL.number) {
+    if (made < 0 && Libc.errno(state) == Errno.EINVAL.linux) {
         made = create.invokeWithArguments(state, name, flags) as Int
     }
     if (made < 0) return null
-    val fd = aboveHelperSocket(made) ?: return null
+    val fd = aboveHelperSocket(made, state).takeIf { it >= 0 } ?: return null
     val bytes = arena.allocate(helper.size.toLong()).copyFrom(MemorySegment.ofArray(helper))
     var written = 0L
     while (written < helper.size) {
         val wrote = Libc.write.invokeWithArguments(state, fd, bytes.asSlice(written), helper.size - written) as Long
         when {
             wrote > 0 -> written += wrote
-            wrote < 0 && Libc.errno(state) == Errno.EINTR.number -> continue
+            wrote < 0 && Libc.errno(state) == Errno.EINTR.linux -> continue
             else -> {
                 closeFd(fd)
                 return null
@@ -118,57 +124,86 @@ internal fun spawnHelperIn(
         Files.setPosixFilePermissions(folder, OWNER_ONLY_FOLDER)
         (untrusted(kern) ?: untrusted(folder))?.let { return Err(it) }
         if (!Files.exists(file)) write(folder, file, helper)
-        val opened = openHelper(file)
-            ?: return Err(ExecError.Unsupported("the spawn helper at $file could not be opened"))
+        val opened = when (val answer = openHelper(file)) {
+            is Ok -> answer.value
+            is Err -> {
+                val errno = answer.error.errno
+                return Err(unusable(HelperProblem.NotStored, file, SystemCause.ofErrno(errno), errno))
+            }
+        }
         // Another process of this user may have put something else there; only the helper's own bytes run.
         if (opened.second == hash) {
             Ok(SpawnHelperFd(opened.first, file))
         } else {
             closeFd(opened.first)
-            Err(ExecError.Unsupported("$file does not hold this kern's spawn helper"))
+            Err(unusable(HelperProblem.ForeignContent, file))
         }
     } catch (e: Exception) {
-        Err(ExecError.Unsupported("the spawn helper could not be written to $folder: $e"))
+        Err(unusable(HelperProblem.NotStored, folder, causeOf(e)))
     }
 }
+
+/** What the JDK's file API said by the type of [failure], which carries no error number. */
+private fun causeOf(failure: Exception): SystemCause = when (failure) {
+    is AccessDeniedException -> SystemCause.Denied
+    is NoSuchFileException, is NotDirectoryException -> SystemCause.NotFound
+    is FileAlreadyExistsException -> SystemCause.AlreadyExists
+    is FileSystemLoopException -> SystemCause.Loop
+    else -> SystemCause.Other
+}
+
+/** [ExecError.Unsupported.HelperUnusable] for [why] at [path], with what the system said where it was asked. */
+internal fun unusable(
+    why: HelperProblem,
+    path: Path? = null,
+    cause: SystemCause? = null,
+    errno: Int? = null,
+): ExecError.Unsupported.HelperUnusable =
+    ExecError.Unsupported.HelperUnusable(why, path?.let { IoPath(it.toString()) }, cause, errno)
 
 /** Why the spawn helper may not run from [folder]: someone besides this user may change it, or null. */
 private fun untrusted(folder: Path): ExecError.Unsupported? {
     val owner = Files.getAttribute(folder, "unix:uid") as Int
     val mode = Files.getAttribute(folder, "unix:mode") as Int
     if (owner == effectiveUserId && mode and GROUP_OR_OTHERS_WRITE == 0) return null
-    val why = "someone besides this user may change it"
-    return ExecError.Unsupported("kern will not run its spawn helper from $folder: $why")
+    return unusable(HelperProblem.FolderUntrusted, folder)
 }
 
-/** [file] opened close-on-exec above [HELPER_SOCKET] with the hash of the bytes read from that descriptor, or null. */
-private fun openHelper(file: Path): Pair<Int, String>? = Arena.ofConfined().use { arena ->
+/** The [errno] of a call that failed. */
+private class CallFailed(val errno: Int) : ResultError
+
+/** [file] opened close-on-exec above [HELPER_SOCKET] with the hash of the bytes read from that descriptor. */
+private fun openHelper(file: Path): Result<Pair<Int, String>, CallFailed> = Arena.ofConfined().use { arena ->
     val state = arena.allocate(Libc.stateLayout)
     val opened = Libc.open.invokeWithArguments(state, cString(arena, file.toString()), O_RDONLY or O_CLOEXEC, 0) as Int
-    if (opened < 0) return null
-    val fd = aboveHelperSocket(opened) ?: return null
+    if (opened < 0) return Err(CallFailed(Libc.errno(state)))
+    val fd = aboveHelperSocket(opened, state)
+    if (fd < 0) return Err(CallFailed(Libc.errno(state)))
     val digest = MessageDigest.getInstance("SHA-256")
     val buffer = arena.allocate(HASH_READ_BYTES)
     var read: Long
     do {
         read = Libc.read.invokeWithArguments(state, fd, buffer, HASH_READ_BYTES) as Long
         if (read > 0) digest.update(buffer.asSlice(0, read).toArray(JAVA_BYTE))
-        if (read < 0 && Libc.errno(state) != Errno.EINTR.number) {
+        val errno = if (read < 0) Libc.errno(state) else 0
+        if (read < 0 && errno != Errno.EINTR.linux) {
             closeFd(fd)
-            return null
+            return Err(CallFailed(errno))
         }
     } while (read != 0L)
-    fd to digest.digest().hex()
+    Ok(fd to digest.digest().hex())
 }
 
-/** [fd], or a close-on-exec copy of it above [HELPER_SOCKET] with [fd] closed, so the start's moves never touch it. */
-private fun aboveHelperSocket(fd: Int): Int? {
+/**
+ * [fd], or a close-on-exec copy of it above [HELPER_SOCKET] with [fd] closed, so the start's moves never touch it; -1
+ * with the copy's errno left in [state] when it failed.
+ */
+private fun aboveHelperSocket(fd: Int, state: MemorySegment): Int {
     if (fd > HELPER_SOCKET) return fd
-    val copy = Arena.ofConfined().use { arena ->
-        Libc.fcntl.invokeWithArguments(arena.allocate(Libc.stateLayout), fd, F_DUPFD_CLOEXEC, HELPER_SOCKET + 1L) as Int
-    }
+    val copy = Libc.fcntl.invokeWithArguments(state, fd, F_DUPFD_CLOEXEC, HELPER_SOCKET + 1L) as Int
+    // close captures no state, so the copy's errno stays.
     closeFd(fd)
-    return copy.takeIf { it >= 0 }
+    return copy
 }
 
 /** Writes [helper] to a temp file in [folder], readable and runnable by its owner alone, then renames it to [file]. */
@@ -187,7 +222,7 @@ private fun write(
     }
 }
 
-private val noHelper = ExecError.Unsupported("this jar holds no spawn helper for x86_64 Linux")
+private val noHelper = unusable(HelperProblem.MissingFromJar)
 
 private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
 

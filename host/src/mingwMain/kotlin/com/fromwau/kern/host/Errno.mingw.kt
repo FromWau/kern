@@ -4,25 +4,32 @@ import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.posix.E2BIG as E2BIG_HERE
 import platform.posix.EACCES as EACCES_HERE
+import platform.posix.EADDRINUSE as EADDRINUSE_HERE
 import platform.posix.EAGAIN as EAGAIN_HERE
 import platform.posix.EBADF as EBADF_HERE
 import platform.posix.ECHILD as ECHILD_HERE
+import platform.posix.ECONNREFUSED as ECONNREFUSED_HERE
+import platform.posix.ECONNRESET as ECONNRESET_HERE
 import platform.posix.EEXIST as EEXIST_HERE
 import platform.posix.EFBIG as EFBIG_HERE
 import platform.posix.EINTR as EINTR_HERE
 import platform.posix.EINVAL as EINVAL_HERE
 import platform.posix.EIO as EIO_HERE
-import platform.posix.ENOTDIR as ENOTDIR_HERE
-import platform.posix.ENXIO as ENXIO_HERE
 import platform.posix.ELOOP as ELOOP_HERE
 import platform.posix.EMFILE as EMFILE_HERE
+import platform.posix.ENAMETOOLONG as ENAMETOOLONG_HERE
 import platform.posix.ENFILE as ENFILE_HERE
 import platform.posix.ENOBUFS as ENOBUFS_HERE
 import platform.posix.ENOENT as ENOENT_HERE
+import platform.posix.ENOEXEC as ENOEXEC_HERE
 import platform.posix.ENOMEM as ENOMEM_HERE
 import platform.posix.ENOSPC as ENOSPC_HERE
+import platform.posix.ENOTDIR as ENOTDIR_HERE
+import platform.posix.ENXIO as ENXIO_HERE
 import platform.posix.EPERM as EPERM_HERE
+import platform.posix.EPIPE as EPIPE_HERE
 import platform.posix.EROFS as EROFS_HERE
+import platform.posix.ESRCH as ESRCH_HERE
 import platform.posix.ETXTBSY as ETXTBSY_HERE
 
 // The C runtime's errno, which Windows' own error codes are not.
@@ -31,11 +38,13 @@ import platform.posix.ETXTBSY as ETXTBSY_HERE
 public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.EPERM -> EPERM_HERE
     Errno.ENOENT -> ENOENT_HERE
+    Errno.ESRCH -> ESRCH_HERE
     Errno.EINTR -> EINTR_HERE
     Errno.EIO -> EIO_HERE
     Errno.ENXIO -> ENXIO_HERE
     Errno.ENOTDIR -> ENOTDIR_HERE
     Errno.E2BIG -> E2BIG_HERE
+    Errno.ENOEXEC -> ENOEXEC_HERE
     Errno.EBADF -> EBADF_HERE
     Errno.ECHILD -> ECHILD_HERE
     Errno.EAGAIN -> EAGAIN_HERE
@@ -49,6 +58,11 @@ public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.EFBIG -> EFBIG_HERE
     Errno.ENOSPC -> ENOSPC_HERE
     Errno.EROFS -> EROFS_HERE
+    Errno.EPIPE -> EPIPE_HERE
+    Errno.ENAMETOOLONG -> ENAMETOOLONG_HERE
+    Errno.EADDRINUSE -> EADDRINUSE_HERE
+    Errno.ECONNRESET -> ECONNRESET_HERE
+    Errno.ECONNREFUSED -> ECONNREFUSED_HERE
     Errno.ELOOP -> ELOOP_HERE
     Errno.ENOBUFS -> ENOBUFS_HERE
     // The C runtime has no disk quotas.

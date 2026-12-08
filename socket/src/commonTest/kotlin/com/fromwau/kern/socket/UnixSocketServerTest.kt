@@ -2,6 +2,7 @@ package com.fromwau.kern.socket
 
 import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.createDirectories
+import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.exists
 import com.fromwau.kern.fs.fileType
@@ -148,10 +149,27 @@ class UnixSocketServerTest {
     }
 
     @Test
-    fun `listening in a folder that does not exist fails`() = runBlocking<Unit> {
+    fun `listening in a folder that does not exist is NotFound`() = runBlocking<Unit> {
         val inMissingFolder = Path(scratch, "absent", "server").toString()
 
-        assertIs<ListenError.Failed>(UnixSocketServer.listen(inMissingFolder).errorOrNull())
+        assertEquals(Err(ListenError.NotFound(inMissingFolder)), UnixSocketServer.listen(inMissingFolder))
+    }
+
+    @Test
+    fun `listening below a file is NotFound`() = runBlocking<Unit> {
+        Path(scratch, "file").writeText("notes").assertSuccess()
+        val belowFile = Path(scratch, "file", "server").toString()
+
+        assertEquals(Err(ListenError.NotFound(belowFile)), UnixSocketServer.listen(belowFile))
+    }
+
+    @Test
+    fun `a path longer than a socket address holds is PathTooLong for a listen and a connect`() = runBlocking<Unit> {
+        val tooLong = Path(scratch, "s".repeat(SUN_PATH_BYTES)).toString()
+        Path(tooLong).writeText("").assertSuccess()
+
+        assertEquals(Err(ListenError.PathTooLong(tooLong)), UnixSocketServer.listen(tooLong))
+        assertEquals(Err(SocketError.PathTooLong(tooLong)), UnixSocket.connect(tooLong))
     }
 
     @Test
@@ -230,19 +248,27 @@ class UnixSocketServerTest {
     }
 
     @Test
-    fun `a regular file at the path is left in place and the listen is refused`() = runBlocking<Unit> {
+    fun `a regular file at the path is left in place and the listen is AlreadyExists`() = runBlocking<Unit> {
         Path(path).writeText("notes").assertSuccess()
 
-        assertEquals(Err(ListenError.InUse(path)), UnixSocketServer.listen(path))
+        assertEquals(Err(ListenError.AlreadyExists(path, FileType.Regular)), UnixSocketServer.listen(path))
         assertEquals(Ok("notes"), Path(path).readText())
     }
 
     @Test
-    fun `a folder at the path is left in place and the listen is refused`() = runBlocking<Unit> {
+    fun `a folder at the path is left in place and the listen is AlreadyExists`() = runBlocking<Unit> {
         Path(path).createDirectories().assertSuccess()
 
-        assertEquals(Err(ListenError.InUse(path)), UnixSocketServer.listen(path))
+        assertEquals(Err(ListenError.AlreadyExists(path, FileType.Directory)), UnixSocketServer.listen(path))
         assertEquals(Ok(FileType.Directory), Path(path).fileType())
+    }
+
+    @Test
+    fun `a link at the path is left in place even where it leads nowhere`() = runBlocking<Unit> {
+        Path(path).createSymlink(Path(scratch, "absent")).assertSuccess()
+
+        assertEquals(Err(ListenError.AlreadyExists(path, FileType.Symlink)), UnixSocketServer.listen(path))
+        assertEquals(Ok(FileType.Symlink), Path(path).fileType(followLinks = false))
     }
 
     @Test
@@ -313,5 +339,8 @@ class UnixSocketServerTest {
 
         const val FILLER_BYTES = 1024 * 1024
         const val CHUNK_BYTES = 64 * 1024
+
+        // sun_path, NUL included: a path of this many bytes does not fit.
+        const val SUN_PATH_BYTES = 108
     }
 }

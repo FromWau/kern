@@ -1,5 +1,7 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import kotlinx.io.files.Path
 import kotlin.test.Test
@@ -56,7 +58,16 @@ class DestinationTest {
     fun `stdout to stdout is InvalidCommand`() {
         val command = Command(listOf("/bin/true"), stdout = Output.ToStdout)
         assertEquals(
-            Err(ExecError.InvalidCommand(command.argv, "stdout cannot go to stdout")),
+            Err(ExecError.InvalidCommand(command.argv, CommandProblem.StdoutToStdout)),
+            SystemStarter.start(command),
+        )
+    }
+
+    @Test
+    fun `a NUL in an output file is InvalidCommand naming its stream`() {
+        val command = Command(listOf("/bin/true"), stderr = Output.File(Path("err\u0000.log")))
+        assertEquals(
+            Err(ExecError.InvalidCommand(command.argv, CommandProblem.OutputFileHoldsNul(ChildStream.Stderr))),
             SystemStarter.start(command),
         )
     }
@@ -65,7 +76,7 @@ class DestinationTest {
     fun `an output file that cannot be opened is OutputFileFailed and starts nothing`() {
         val missing = Path("/kern-no-such-folder/out.log")
         assertEquals(
-            Err(ExecError.OutputFileFailed(missing, ChildStream.Stderr, "No such file or directory")),
+            Err(ExecError.OutputFileFailed(missing, ChildStream.Stderr, SystemCause.NotFound, Errno.ENOENT.linux)),
             SystemStarter.start(Command(listOf("/bin/true"), stderr = Output.File(missing))),
         )
     }

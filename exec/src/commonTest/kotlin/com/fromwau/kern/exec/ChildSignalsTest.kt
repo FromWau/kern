@@ -1,5 +1,7 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.Test
@@ -65,11 +67,12 @@ class ChildSignalsTest {
 
     // The system reaps the child itself, so the wait has no exit code to give.
     @Test
-    fun `with SIGCHLD ignored in this process a child ends with WaitFailed instead of its exit code`() {
+    fun `with SIGCHLD ignored in this process a child ends with WaitFailed NoChild instead of its exit code`() {
         val events = withSignalIgnored(SIGCHLD) { sh("exit 3").events() }
 
         assertTrue(events.none { it is ChildEvent.Exited }, "$events")
-        assertIs<ExecError.WaitFailed>(events.filterIsInstance<ChildEvent.Failed>().single().error, "$events")
+        val failed = assertIs<ExecError.WaitFailed>(events.filterIsInstance<ChildEvent.Failed>().single().error)
+        assertEquals(SystemCause.NoChild to Errno.ECHILD.linux, failed.cause to failed.errno)
     }
 
     @Test

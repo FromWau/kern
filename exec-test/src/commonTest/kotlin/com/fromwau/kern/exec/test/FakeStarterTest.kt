@@ -6,6 +6,7 @@ import com.fromwau.kern.exec.Command
 import com.fromwau.kern.exec.ExecError
 import com.fromwau.kern.exec.Signal
 import com.fromwau.kern.exec.ChildStream
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Result
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -140,7 +141,7 @@ class FakeStarterTest {
 
     @Test
     fun `a stop after failed ends nothing more`() {
-        val failed = ChildEvent.Failed(ExecError.ReadFailed(ChildStream.Stdout, "boom"))
+        val failed = ChildEvent.Failed(ExecError.ReadFailed(ChildStream.Stdout, SystemCause.InputOutput, 5))
         val child = FakeStarter { FakeRun.Starts(listOf(failed, output)) }.child()
 
         assertEquals(failed, child.next())

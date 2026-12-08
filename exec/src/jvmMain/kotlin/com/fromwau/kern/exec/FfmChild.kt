@@ -1,6 +1,10 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.BaseDirsFactory
+import com.fromwau.kern.dirs.DirsError
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.reportUncaught
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -136,7 +140,6 @@ internal object Libc {
         errnoState,
     )
     val recvmsg = handle("recvmsg", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_INT), errnoState)
-    val strerror = handle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
 
     val posixSpawn = handle(
         "posix_spawn",
@@ -198,9 +201,9 @@ internal val testProbe = AtomicReference<((FfmStep) -> Unit)?>(null)
 
 /**
  * Writes the stdin of each child started while it is set, in place of the system, on the thread that would. A test
- * fails the write with it: it returns null when done, or the failure's message.
+ * fails the write with it: it returns null when done, or the failure.
  */
-internal val testStdinWrite = AtomicReference<((ByteArray) -> String?)?>(null)
+internal val testStdinWrite = AtomicReference<((ByteArray) -> ExecError.StdinFailed?)?>(null)
 
 /**
  * What a test changes about the spawn helpers started while it is set, each null field kept as kern has it: the
@@ -234,13 +237,15 @@ internal fun startFfmChild(
         if (stdin is Stdin.Bytes) {
             val writer = fds.stdinWriter
             val write = testStdinWrite.get()
-            daemon("stdin", events) { writeStdin(writer, stdin.bytes, events, write) }
-                ?.let { return fds.failed(ExecError.StartFailed(command.argv, it)) }
+            if (!daemon("stdin", events) { writeStdin(writer, stdin.bytes, events, write) }) {
+                return fds.failed(command.threadRefused())
+            }
             fds.stdinWriter = -1
         }
         // From here on the reader thread owns every descriptor left.
-        daemon("reader", events) { spawnAndRead(command, name, program, environment, fds, events) }
-            ?.let { return fds.failed(ExecError.StartFailed(command.argv, it)) }
+        if (!daemon("reader", events) { spawnAndRead(command, name, program, environment, fds, events) }) {
+            return fds.failed(command.threadRefused())
+        }
     } catch (bug: Throwable) {
         fds.closeAll()
         throw bug
@@ -257,20 +262,24 @@ private class FfmChild(override val pid: Int, private val events: FfmEvents) : C
 }
 
 /**
- * Runs [body] on a new daemon thread, so a child still running never keeps this process from exiting. Returns null, or
- * why the system started no thread.
+ * Runs [body] on a new daemon thread, so a child still running never keeps this process from exiting. Returns whether
+ * the system started it.
  */
-private fun daemon(role: String, events: FfmEvents, body: () -> Unit): String? {
+private fun daemon(role: String, events: FfmEvents, body: () -> Unit): Boolean {
     val thread = Thread(body, "kern-exec-$role").apply { isDaemon = true }
     return try {
         events.reached(FfmStep.ThreadStart)
         thread.start()
-        null
-    } catch (refused: OutOfMemoryError) {
-        // How the JVM reports the errno of pthread_create: the system's thread limit, or no memory for a stack.
-        refused.message ?: refused.toString()
+        true
+    } catch (_: OutOfMemoryError) {
+        // How the JVM reports any refusal of pthread_create, a thread limit or no memory for a stack, with no errno.
+        false
     }
 }
+
+/** The start failed as the JVM could not start a thread for it. */
+private fun Command.threadRefused(): ExecError.StartFailed =
+    ExecError.StartFailed(argv, SystemCause.NoResources, errno = null)
 
 /** The descriptors a start opens; each is -1 once closed or handed to the thread that owns it. */
 private class StartFds {
@@ -295,22 +304,20 @@ private class StartFds {
         }
         stdinChild = stdin.child
         stdinWriter = stdin.parent
-        val stdoutPlan = command.outputPlan(ChildStream.Stdout, -1)
-        val stdout = when (val opened = carryOut(arena, state, pair, command, stdoutPlan)) {
+        val stdout = when (val opened = carryOut(arena, state, pair, command, command.stdoutPlan())) {
             is Ok -> opened.value
             is Err -> return opened.error
         }
         stdoutChild = stdout.child
         stdoutRead = stdout.parent
-        val stderrPlan = command.outputPlan(ChildStream.Stderr, stdoutChild)
-        val stderr = when (val opened = carryOut(arena, state, pair, command, stderrPlan)) {
+        val stderr = when (val opened = carryOut(arena, state, pair, command, command.stderrPlan(stdoutChild))) {
             is Ok -> opened.value
             is Err -> return opened.error
         }
         stderrChild = stderr.child
         stderrRead = stderr.parent
         wake = Libc.eventfd.invokeWithArguments(state, 0, EFD_CLOEXEC or EFD_NONBLOCK) as Int
-        if (wake < 0) return ExecError.StartFailed(command.argv, reason(Libc.errno(state)))
+        if (wake < 0) return command.startFailed(Libc.errno(state))
         null
     }
 
@@ -325,7 +332,7 @@ private class StartFds {
         val fd = when (plan) {
             is StreamPlan.Pipe -> {
                 val failure = pipe(state, pair, plan.nonblockingRead)
-                if (failure != 0) return Err(plan.failure(command, reason(failure)))
+                if (failure != 0) return Err(plan.failure(command, failure))
                 val read = pair.getAtIndex(JAVA_INT, 0)
                 val write = pair.getAtIndex(JAVA_INT, 1)
                 return Ok(if (plan.childReads) StreamEnds(read, write) else StreamEnds(write, read))
@@ -340,7 +347,7 @@ private class StartFds {
                 Libc.open.invokeWithArguments(state, cString(arena, plan.path), flags, NEW_FILE_MODE) as Int
             }
         }
-        return if (fd < 0) Err(plan.failure(command, reason(Libc.errno(state)))) else Ok(StreamEnds(fd))
+        return if (fd < 0) Err(plan.failure(command, Libc.errno(state))) else Ok(StreamEnds(fd))
     }
 
     /** A pipe into [pair] whose both ends close on exec. Returns 0 or errno. */
@@ -459,7 +466,7 @@ private fun reapWhenEnded(pid: Int, events: FfmEvents, probed: Boolean = true) =
         while (true) {
             if (Libc.waitid.invokeWithArguments(state, P_PID, pid, siginfo, options) as Int == 0) return 0
             val errno = Libc.errno(state)
-            if (errno != Errno.EINTR.number) return errno
+            if (errno != Errno.EINTR.linux) return errno
         }
     }
     val ended = waitFor(WEXITED or WNOWAIT)
@@ -483,7 +490,7 @@ private fun spawn(
     overrides: HelperOverrides? = testHelper.get(),
 ): Result<Spawned, ExecError.StartError> {
     overrides?.path?.let {
-        return spawn(command, name, program, environment, fds, overrides, HelperStart(it.toString()))
+        return spawn(command, name, program, environment, fds, overrides, HelperStart(it.toString(), file = it))
     }
     if (overrides?.cache == null && (overrides?.cacheFolder != null || overrides?.memfd == false)) {
         val made = when (val answer = makeSpawnHelper(overrides.cacheFolder, overrides.memfd)) {
@@ -503,13 +510,16 @@ private fun spawn(
     return spawn(command, name, program, environment, fds, overrides, HelperStart(helper))
 }
 
-/** How the spawn helper is started: by [path], with [fd] moved first to the descriptor that path names, if any. */
+/**
+ * How the spawn helper is started: by [path], with [fd] moved first to the descriptor that path names, if any; [file]
+ * is the file it was read from, null for a memfd.
+ */
 private class HelperStart(
     val path: String,
     val fd: Int = -1,
-    val shownAs: String = path,
+    val file: Path?,
 ) {
-    constructor(helper: SpawnHelperFd) : this("/proc/self/fd/$HELPER_IMAGE", helper.fd, helper.shownAs)
+    constructor(helper: SpawnHelperFd) : this("/proc/self/fd/$HELPER_IMAGE", helper.fd, helper.file)
 }
 
 // Kept below the descriptors the start closes before its exec, which would otherwise close the one being run.
@@ -527,7 +537,7 @@ private fun spawn(
     val state = arena.allocate(Libc.stateLayout)
     val pair = arena.allocate(JAVA_INT, 2)
     if (Libc.socketpair.invokeWithArguments(state, AF_UNIX, SOCK_SEQPACKET or SOCK_CLOEXEC, 0, pair) as Int != 0) {
-        return@use Err(ExecError.StartFailed(command.argv, reason(Libc.errno(state))))
+        return@use Err(command.startFailed(Libc.errno(state)))
     }
     val parentEnd = pair.getAtIndex(JAVA_INT, 0)
     val pairedEnd = pair.getAtIndex(JAVA_INT, 1)
@@ -537,13 +547,13 @@ private fun spawn(
     closeFd(pairedEnd)
     if (childEnd < 0) {
         closeFd(parentEnd)
-        return@use Err(ExecError.StartFailed(command.argv, reason(moveFailure)))
+        return@use Err(command.startFailed(moveFailure))
     }
     val started = startHelper(arena, helper, overrides?.protocol ?: SPAWN_HELPER_PROTOCOL, fds, childEnd)
     closeFd(childEnd)
     try {
         when (started) {
-            is Err -> Err(helperSpawnFailed(command.argv, helper.shownAs, started.error.errno, ::reason))
+            is Err -> Err(helperSpawnFailed(command.argv, helper.file, started.error.errno))
             is Ok -> {
                 val messageBytes = overrides?.messageBytes ?: HELPER_MESSAGE_BYTES
                 handOver(arena, command, name, program, environment, messageBytes, started.value, parentEnd)
@@ -611,12 +621,11 @@ private fun handOver(
     val state = arena.allocate(Libc.stateLayout)
     val unsent = send(arena, state, socket, startRequest(command, program, environment), messageBytes)
     // A helper that refused before reading all of it may have closed its end with its reason still waiting to be read.
-    val gone = unsent == Errno.EPIPE.number || unsent == Errno.ECONNRESET.number
+    val gone = unsent == Errno.EPIPE.linux || unsent == Errno.ECONNRESET.linux
     if (unsent != 0 && !gone) {
         // It still waits for the rest of the start, so waiting for it to end would wait forever.
         endHelper(arena, state, pid)
-        val why = "kern could not send the start to its spawn helper: ${reason(unsent)}"
-        return Err(ExecError.StartFailed(command.argv, why))
+        return Err(command.startFailed(unsent))
     }
     val greeting = when (val reply = receive(arena, state, socket)) {
         is HelperMessage -> reply
@@ -624,8 +633,7 @@ private fun handOver(
         is HelperReply.Failed -> {
             // With the whole start sent it may be running the program, whose end is no answer about the helper.
             endHelper(arena, state, pid)
-            val why = "kern could not read its spawn helper's answer: ${reason(reply.errno)}"
-            return Err(ExecError.StartFailed(command.argv, why))
+            return Err(command.startFailed(reply.errno))
         }
     }
     // A helper that sent something kern cannot use may keep running, so waiting for it alone could wait forever.
@@ -634,13 +642,12 @@ private fun handOver(
         endHelper(arena, state, pid)
         return Err(error)
     }
-    val longer = ExecError.Unsupported("kern's spawn helper sent a message longer than $HELPER_REFUSAL_BYTES bytes")
-    if (greeting.cut) return failed(longer)
-    greeting.refusal()?.let { return failed(ExecError.Unsupported("kern's spawn helper refused the start: $it")) }
+    val refused = unusable(HelperProblem.Refused)
+    if (greeting.cut || greeting.refused()) return failed(refused)
     val report = receive(arena, state, socket) as? HelperMessage ?: return Ok(Spawned(pid, greeting.fd))
-    if (report.cut) return failed(longer)
+    if (report.cut) return failed(refused)
     val step = startStepOf(report.int(0), directory = HELPER_STEP_DIRECTORY, program = HELPER_STEP_PROGRAM)
-    return failed(command.startFailure(step, report.int(4), name, program, ::reason))
+    return failed(command.startFailure(step, report.int(4), name, program))
 }
 
 /** The start the helper reads: flags, the program, the working directory if any, the arguments and the environment. */
@@ -682,7 +689,7 @@ private fun send(
         val written = Libc.write.invokeWithArguments(state, socket, chunk, size.toLong()) as Long
         if (written < 0) {
             val errno = Libc.errno(state)
-            if (errno == Errno.EINTR.number) continue
+            if (errno == Errno.EINTR.linux) continue
             return errno
         }
         at += size
@@ -706,11 +713,8 @@ private class HelperMessage(
 ) : HelperReply {
     fun int(at: Long): Int = bytes.get(JAVA_INT, at)
 
-    /** Why the helper refused the start, when this message says it did; its greeting is a single zero byte. */
-    fun refusal(): String? {
-        if (size < 1 || bytes.get(JAVA_BYTE, 0).toInt() != SPAWN_HELPER_REFUSED) return null
-        return bytes.asSlice(1, size - 1).toArray(JAVA_BYTE).decodeToString()
-    }
+    /** Whether the helper refused the start with this message; its greeting is a single zero byte. */
+    fun refused(): Boolean = size >= 1 && bytes.get(JAVA_BYTE, 0).toInt() == SPAWN_HELPER_REFUSED
 }
 
 /** The next message on [socket], a passed descriptor made close-on-exec. */
@@ -735,9 +739,9 @@ private fun receive(
     while (true) {
         received = Libc.recvmsg.invokeWithArguments(state, socket, header, MSG_CMSG_CLOEXEC) as Long
         errno = if (received < 0) Libc.errno(state) else 0
-        if (errno == Errno.EINTR.number) continue
+        if (errno == Errno.EINTR.linux) continue
         // A helper that closed with part of the start unread resets the socket, reported once ahead of its messages.
-        if (errno == Errno.ECONNRESET.number && !reset) {
+        if (errno == Errno.ECONNRESET.linux && !reset) {
             reset = true
             continue
         }
@@ -770,7 +774,7 @@ private fun reapHelper(
     val state = arena.allocate(Libc.stateLayout)
     val siginfo = arena.allocate(SIGINFO_BYTES, 8)
     while (Libc.waitid.invokeWithArguments(state, P_PID, pid, siginfo, WEXITED) as Int != 0) {
-        if (Libc.errno(state) != Errno.EINTR.number) return null
+        if (Libc.errno(state) != Errno.EINTR.linux) return null
     }
     return HelperEnd(siginfo.get(JAVA_INT, SIGINFO_CODE) == CLD_EXITED, siginfo.get(JAVA_INT, SIGINFO_STATUS))
 }
@@ -786,26 +790,24 @@ internal fun helperEnded(
     argv: List<String>,
     end: HelperEnd?,
 ): ExecError.StartError = when {
-    end == null -> ExecError.Unsupported("kern's spawn helper refused the start and could not be waited for")
-    end.exited -> ExecError.Unsupported("kern's spawn helper refused the start and exited with ${end.value}")
+    end == null || end.exited -> unusable(HelperProblem.Refused)
     // Ended from outside, as by a Ctrl-C at that moment: this start failed, not every start.
-    else -> ExecError.StartFailed(argv, "kern's spawn helper was ended by signal ${end.value} before the program ran")
+    else -> ExecError.StartFailed(argv, SystemCause.Interrupted, errno = null)
 }
 
 /** The [errno] that kept the spawn helper from starting. */
 private class HelperNotStarted(val errno: Int) : ResultError
 
-/** Why the spawn helper at [path] could not be started with [errno], for a start of [argv]. */
+/** Why the spawn helper read from [file], null for a memfd, could not be started with [errno], for [argv]. */
 internal fun helperSpawnFailed(
     argv: List<String>,
-    path: String,
+    file: Path?,
     errno: Int,
-    reason: (Int) -> String,
-): ExecError.StartError = when (Errno.fromOrNull(errno)) {
+): ExecError.StartError = when (errnoOrNull(errno)) {
     // The file itself cannot run, so no start can; anything else, such as a process limit, fails this start alone.
     Errno.ENOENT, Errno.EACCES, Errno.EPERM, Errno.ENOEXEC ->
-        ExecError.Unsupported("kern's spawn helper at $path cannot run: ${reason(errno)}")
-    else -> ExecError.StartFailed(argv, reason(errno))
+        unusable(HelperProblem.NotRunnable, file, SystemCause.ofErrno(errno), errno)
+    else -> ExecError.StartFailed(argv, SystemCause.ofErrno(errno), errno)
 }
 
 /** A started child's [pid], and the [pidfd] it opened on itself before running its program, or -1 where none. */
@@ -826,9 +828,12 @@ private fun makeSpawnHelper(
     return spawnHelperFor(cache = { cacheFolder?.let(::Ok) ?: cacheHome() }, helper, memfd)
 }
 
-private fun cacheHome(): Result<Path, ExecError.Unsupported> = when (val dirs = BaseDirsFactory().create()) {
+private fun cacheHome(): Result<Path, ExecError.Unsupported> = cacheHomeOf(BaseDirsFactory().create())
+
+/** The cache folder [dirs] names, or why it names none. */
+internal fun cacheHomeOf(dirs: Result<BaseDirs, DirsError>): Result<Path, ExecError.Unsupported> = when (dirs) {
     is Ok -> Ok(Paths.get(dirs.value.cacheHome.toString()))
-    is Err -> Err(ExecError.Unsupported("the cache folder for kern's spawn helper is unknown: ${dirs.error}"))
+    is Err -> Err(ExecError.Unsupported.CacheFolderUnknown(dirs.error))
 }
 
 /** [text] as a NUL-terminated UTF-8 C string in [arena], each unpaired surrogate as U+FFFD, as native passes it. */
@@ -855,7 +860,12 @@ private fun cStrings(arena: Arena, strings: List<ByteArray>): MemorySegment {
  * input gives EPIPE, which ends the write and is no error; the JVM keeps SIGPIPE from ending this process. [write]
  * stands in for the system when set.
  */
-private fun writeStdin(fd: Int, bytes: ByteArray, events: FfmEvents, write: ((ByteArray) -> String?)?) {
+private fun writeStdin(
+    fd: Int,
+    bytes: ByteArray,
+    events: FfmEvents,
+    write: ((ByteArray) -> ExecError.StdinFailed?)?,
+) {
     val failure = try {
         events.reached(FfmStep.WriteStdin)
         if (write != null) write(bytes) else Arena.ofConfined().use { arena -> writeAll(arena, fd, bytes) }
@@ -866,11 +876,11 @@ private fun writeStdin(fd: Int, bytes: ByteArray, events: FfmEvents, write: ((By
     } finally {
         closeFd(fd)
     }
-    if (failure != null) events.stdinFailed(ExecError.StdinFailed(failure))
+    if (failure != null) events.stdinFailed(failure)
 }
 
-/** Writes all of [bytes] to [fd]. Returns null when done or the child closed its end, else the error's message. */
-private fun writeAll(arena: Arena, fd: Int, bytes: ByteArray): String? {
+/** Writes all of [bytes] to [fd]. Returns null when done or the child closed its end, else why not. */
+private fun writeAll(arena: Arena, fd: Int, bytes: ByteArray): ExecError.StdinFailed? {
     val state = arena.allocate(Libc.stateLayout)
     val buffer = arena.allocate(minOf(bytes.size, READ_SIZE).coerceAtLeast(1).toLong())
     var written = 0
@@ -887,10 +897,10 @@ private fun writeAll(arena: Arena, fd: Int, bytes: ByteArray): String? {
             }
             if (count == 0L) return WROTE_NONE
             val errno = Libc.errno(state)
-            when (Errno.fromOrNull(errno)) {
+            when (errnoOrNull(errno)) {
                 Errno.EINTR -> continue
                 Errno.EPIPE -> return null
-                else -> return reason(errno)
+                else -> return ExecError.StdinFailed(SystemCause.ofErrno(errno), errno)
             }
         }
         written += size
@@ -997,7 +1007,7 @@ private class Reader(
 
         if ((Libc.poll.invokeWithArguments(state, watched, fds.size.toLong(), -1) as Int) < 0) {
             val errno = Libc.errno(state)
-            if (errno != Errno.EINTR.number) giveUp(reason(errno))
+            if (errno != Errno.EINTR.linux) giveUp(errno)
             return
         }
         if (ready(fds.lastIndex)) {
@@ -1031,7 +1041,7 @@ private class Reader(
         held = failure == 0
         readPending()
         if (!held) {
-            fail(ExecError.WaitFailed(pid, reason(failure)))
+            fail(ExecError.WaitFailed(pid, SystemCause.ofErrno(failure), failure))
             return
         }
         val exitedNormally = siginfo.get(JAVA_INT, SIGINFO_CODE) == CLD_EXITED
@@ -1051,8 +1061,8 @@ private class Reader(
             val errno = Libc.errno(state)
             when {
                 // Linux 5.3 opens pidfds but can wait on one only from 5.4 on.
-                byPidfd && errno == Errno.EINVAL.number -> byPidfd = false
-                errno != Errno.EINTR.number -> return errno
+                byPidfd && errno == Errno.EINVAL.linux -> byPidfd = false
+                errno != Errno.EINTR.linux -> return errno
             }
         }
     }
@@ -1081,7 +1091,7 @@ private class Reader(
                 ReadFailure.Interrupted -> continue
                 ReadFailure.NothingYet -> {}
                 ReadFailure.Failed -> {
-                    fail(ExecError.ReadFailed(pipe.stream, reason(errno)))
+                    fail(ExecError.ReadFailed(pipe.stream, SystemCause.ofErrno(errno), errno))
                     closePipe(pipe)
                 }
             }
@@ -1118,10 +1128,10 @@ private class Reader(
         if (text.isNotEmpty()) events.post(ChildEvent.Output(text, stream))
     }
 
-    /** After a failed poll: report it after what the pipes hold, let go of them, and still reap the child. */
-    private fun giveUp(reason: String) {
+    /** After a poll failed with [errno]: report it after what the pipes hold, let go of them, still reap the child. */
+    private fun giveUp(errno: Int) {
         readPending()
-        fail(ExecError.WaitFailed(pid, reason))
+        fail(ExecError.WaitFailed(pid, SystemCause.ofErrno(errno), errno))
         pipes.filter { it.isOpen }.forEach { closePipe(it) }
         if (!exited) awaitExit()
         outputClosed = true
@@ -1259,7 +1269,7 @@ private class FfmEvents(private val wake: Int, private val probe: ((FfmStep) -> 
             } else {
                 Libc.errno(state)
             }
-            stopResult(pid, errno, ::reason)
+            stopResult(pid, errno)
         }
     }
 
@@ -1306,9 +1316,4 @@ internal fun closeFd(fd: Int) {
     if (fd >= 0) {
         val _ = Libc.close.invokeWithArguments(fd)
     }
-}
-
-private fun reason(errno: Int): String {
-    val message = Libc.strerror.invokeWithArguments(errno) as MemorySegment
-    return if (message == MemorySegment.NULL) "errno $errno" else message.reinterpret(Long.MAX_VALUE).getString(0)
 }

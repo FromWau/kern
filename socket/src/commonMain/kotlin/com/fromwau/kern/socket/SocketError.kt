@@ -1,11 +1,15 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.fs.FileType
+import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.ResultError
 
 /** Why a socket could not be reached or used, or stopped being usable. */
 public sealed interface SocketError : ResultError {
     /**
-     * There is no socket file at [path], so nothing is listening there.
+     * There is no socket file at [path], so nothing is listening there: nothing is at [path], or a folder on the way
+     * is missing or is a file.
      *
      * @property path the path as given.
      */
@@ -20,6 +24,21 @@ public sealed interface SocketError : ResultError {
      * @property path the path as given.
      */
     public data class Refused(val path: String) : SocketError
+
+    /**
+     * This user may not connect to the socket at [path]: it lacks write permission on the socket file, or search
+     * permission on a folder on the way, or a security policy forbids it.
+     *
+     * @property path the path as given.
+     */
+    public data class Denied(val path: String) : SocketError
+
+    /**
+     * [path] is too long for a socket address, which holds 107 bytes of UTF-8; nothing was asked of the system.
+     *
+     * @property path the path as given.
+     */
+    public data class PathTooLong(val path: String) : SocketError
 
     /** A read was asked for while another read of the same socket was still running; the running one goes on. */
     public data object ReadInProgress : SocketError
@@ -45,39 +64,109 @@ public sealed interface SocketError : ResultError {
      * This JVM cannot reach the system's sockets: it runs on a system other than x86_64 or aarch64 Linux, or it
      * denies native access.
      *
-     * @property reason what is missing, and how to grant native access where that is it.
+     * @property why which of those it is, and so what would fix it.
      */
-    public data class Unsupported(val reason: String) : SocketError
+    public data class Unsupported(val why: NativeUnavailable) : SocketError
 
     /**
-     * The socket failed for any other reason, such as a socket this user may not connect to.
+     * The system call [call] failed for a reason none of the other cases names.
      *
-     * @property detail the system's word for it, such as `Permission denied`.
+     * The causes a caller can meet: [SystemCause.TooManyOpenFiles] where the process or the system holds as many
+     * descriptors as it may (`socket`, `socketpair`, `accept4`, `fcntl`, `epoll_create1`, `eventfd`);
+     * [SystemCause.NoResources] where the system is short of memory or buffers, or starts no more threads
+     * (`pthread_create`); [SystemCause.NoSpace] where this user watches as many descriptors as
+     * `/proc/sys/fs/epoll/max_user_watches` allows (`epoll_ctl`); [SystemCause.Loop] for too many symlinks on the way
+     * to a connect's path; [SystemCause.Denied] where a security policy forbids a new socket or an accept;
+     * [SystemCause.BadDescriptor] where a descriptor given to a write was closed before it was sent. Anything else is
+     * [SystemCause.Other], [errno] saying which, as `ETOOMANYREFS` where the descriptors sent and not yet received
+     * pass the process's open file limit.
+     *
+     * @property call the C call that failed.
+     * @property cause what the failure means, read from [errno].
+     * @property errno the error number the call gave, as Linux numbers it; null where the system gave none, as when a
+     *   JVM starts no more threads.
      */
-    public data class Failed(val detail: String) : SocketError
+    public data class Failed(val call: SocketCall, val cause: SystemCause, val errno: Int?) : SocketError
 }
 
 /** Why [UnixSocketServer.listen] could not listen. */
 public sealed interface ListenError : ResultError {
     /**
-     * Something is at [path] that a server may not replace: a server that answers there, or a file, folder or link
-     * that is not a dead socket file.
+     * A server answers at [path].
      *
      * @property path the path as given.
      */
     public data class InUse(val path: String) : ListenError
 
     /**
-     * This JVM cannot reach the system's sockets, as [SocketError.Unsupported] says.
+     * Something a server may not replace is at [path]: a file, folder or link, or a socket file that could not be
+     * told dead or be removed. A server that started at [path] since the listen looked is a [FileType.Socket] here.
      *
-     * @property reason what is missing.
+     * @property path the path as given.
+     * @property type what is there, read without following a link, so any link is [FileType.Symlink]; it is
+     *   [FileType.Other] when it could no longer be looked up.
      */
-    public data class Unsupported(val reason: String) : ListenError
+    public data class AlreadyExists(val path: String, val type: FileType) : ListenError
 
     /**
-     * The socket could not be made at all, such as in a folder that does not exist.
+     * The folder [path] goes in is missing, or a folder on the way is a file.
      *
-     * @property detail the system's word for it.
+     * @property path the path as given.
      */
-    public data class Failed(val detail: String) : ListenError
+    public data class NotFound(val path: String) : ListenError
+
+    /**
+     * This user may not make a socket file at [path]: it lacks write permission on the folder, or search permission
+     * on a folder on the way.
+     *
+     * @property path the path as given.
+     */
+    public data class Denied(val path: String) : ListenError
+
+    /**
+     * [path] is too long for a socket address, as [SocketError.PathTooLong] says.
+     *
+     * @property path the path as given.
+     */
+    public data class PathTooLong(val path: String) : ListenError
+
+    /**
+     * This JVM cannot reach the system's sockets, as [SocketError.Unsupported] says.
+     *
+     * @property why which reason it is.
+     */
+    public data class Unsupported(val why: NativeUnavailable) : ListenError
+
+    /**
+     * The system call [call] failed for a reason none of the other cases names, as [SocketError.Failed] says; a
+     * `bind` adds [SystemCause.ReadOnly] for a folder on a read-only file system, and [SystemCause.Loop] for too many
+     * symlinks on the way.
+     *
+     * @property call the C call that failed.
+     * @property cause what the failure means, read from [errno].
+     * @property errno the error number the call gave, as Linux numbers it; null where the system gave none.
+     */
+    public data class Failed(val call: SocketCall, val cause: SystemCause, val errno: Int?) : ListenError
+}
+
+/** A C call a socket makes, by its name in [cName]. */
+public enum class SocketCall(public val cName: String) {
+    Socket("socket"),
+    SocketPair("socketpair"),
+    Connect("connect"),
+    Bind("bind"),
+    Listen("listen"),
+    Accept("accept4"),
+    Send("sendmsg"),
+    Shutdown("shutdown"),
+
+    /** The copy [OwnedFd.dup] makes. */
+    Duplicate("fcntl"),
+    EpollCreate("epoll_create1"),
+    EpollCtl("epoll_ctl"),
+    EpollWait("epoll_wait"),
+    EventFd("eventfd"),
+
+    /** The thread every socket waits on, which a JVM starts with its own call. */
+    ThreadCreate("pthread_create"),
 }

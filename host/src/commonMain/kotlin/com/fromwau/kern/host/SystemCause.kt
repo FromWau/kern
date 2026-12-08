@@ -70,6 +70,13 @@ public enum class SystemCause {
         public fun ofErrno(errno: Int): SystemCause =
             Errno.entries.firstOrNull { it.valueHere() == errno }?.cause ?: Other
 
+        /**
+         * [ofErrno] for a call that starts a process or thread, as `fork`, `posix_spawn` and `pthread_create`, whose
+         * `EAGAIN` means a limit on processes or threads was reached: [NoResources], not [WouldBlock].
+         */
+        public fun ofStartErrno(errno: Int): SystemCause =
+            if (Errno.EAGAIN.valueHere() == errno) NoResources else ofErrno(errno)
+
         /** The cause the error name [name] stands for, such as Node's `ENOSPC` in an error's `code`. */
         public fun ofErrnoName(name: String): SystemCause =
             Errno.entries.firstOrNull { it.name == name }?.cause ?: Other

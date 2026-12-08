@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import kotlin.test.Test
@@ -25,19 +26,19 @@ class PlatformWasiTest {
     }
 
     @Test
-    fun `a write the host refuses is refused with its errno`() {
+    fun `a write the host refuses is Refused with its cause and WASI errno`() {
         // WASI's EBADF: the host has no descriptor 99.
         val stream = WasiStream(99, Stream.Out)
 
         stream.write("lost\n")
 
-        assertEquals(WriteError.Refused(Stream.Out, "WASI errno 8"), stream.failure)
+        assertEquals(WriteError.Refused(Stream.Out, SystemCause.BadDescriptor, 8), stream.failure)
     }
 
     @Test
-    fun `a read the host refuses is Refused with its errno`() {
+    fun `a read of a descriptor the host does not have is Unavailable`() {
         // WASI's EBADF: the host has no descriptor 99.
-        assertEquals(Err(ReadError.Refused("WASI errno 8")), readChunk(99, ByteArray(16)))
+        assertEquals(Err(ReadError.Unavailable), readChunk(99, ByteArray(16)))
     }
 
     @Test

@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -50,7 +51,9 @@ internal fun readChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> = wit
             Ok(count)
         }
         ERRNO_ISDIR -> Err(ReadError.IsADirectory)
-        else -> Err(ReadError.Refused("WASI errno $errno"))
+        // No such descriptor, or not one to read: there is no standard input to read.
+        ERRNO_BADF -> Err(ReadError.Unavailable)
+        else -> Err(ReadError.Refused(SystemCause.ofErrno(errno), errno))
     }
 }
 
@@ -65,8 +68,8 @@ internal class WasiStream(private val fd: Int, private val stream: Stream) {
         failure = when (errno) {
             SUCCESS -> null
             ERRNO_PIPE -> WriteError.BrokenPipe(stream)
-            WROTE_NONE -> WriteError.Refused(stream, "WASI wrote none of the bytes left")
-            else -> WriteError.Refused(stream, "WASI errno $errno")
+            WROTE_NONE -> WriteError.Refused(stream, SystemCause.WriteZero, null)
+            else -> WriteError.Refused(stream, SystemCause.ofErrno(errno), errno)
         }
     }
 }
@@ -119,6 +122,9 @@ private const val STDIN = 0
 private const val STDOUT = 1
 private const val STDERR = 2
 private const val SUCCESS = 0
+
+// WASI preview1 numbers errno its own way, by the enum in its typenames.witx.
+private const val ERRNO_BADF = 8
 private const val ERRNO_INTR = 27
 private const val ERRNO_ISDIR = 31
 private const val ERRNO_PIPE = 64

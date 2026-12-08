@@ -1,7 +1,7 @@
 package com.fromwau.kern.exec
 
 actual fun <T> withStdinWrittenBy(
-    write: (ByteArray) -> String?,
+    write: (ByteArray) -> ExecError.StdinFailed?,
     block: () -> T,
 ): T {
     testStdinWrite.set(write)

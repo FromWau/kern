@@ -54,12 +54,12 @@ internal actual val systemPollerCalls: PollerCalls = PosixPollerCalls
 /** epoll and eventfd through Kotlin/Native's bindings of libc. */
 @OptIn(ExperimentalForeignApi::class)
 private object PosixPollerCalls : PollerCalls {
-    override fun open(): Result<PollerFds, SocketError> = memScoped {
+    override fun open(): Result<PollerFds, SocketError.Failed> = memScoped {
         val epoll = epoll_create1(EPOLL_CLOEXEC)
-        if (epoll < 0) return Err(failed("epoll_create1"))
+        if (epoll < 0) return Err(SocketCall.EpollCreate.failed(errno))
         val wake = eventfd(0.convert(), EFD_NONBLOCK or EFD_CLOEXEC)
         if (wake < 0) {
-            val error = failed("eventfd")
+            val error = SocketCall.EventFd.failed(errno)
             closeFd(epoll)
             return Err(error)
         }
@@ -68,7 +68,7 @@ private object PosixPollerCalls : PollerCalls {
             data.u64 = WAKE_ID.convert()
         }
         if (epoll_ctl(epoll, EPOLL_CTL_ADD, wake, event.ptr) < 0) {
-            val error = failed("epoll_ctl")
+            val error = SocketCall.EpollCtl.failed(errno)
             closeFd(wake)
             closeFd(epoll)
             return Err(error)
@@ -81,7 +81,7 @@ private object PosixPollerCalls : PollerCalls {
         fd: Int,
         event: PollEvent,
         add: Boolean,
-    ): EmptyResult<SocketError> = memScoped {
+    ): EmptyResult<SocketError.Failed> = memScoped {
         val readable = if (event.readable) EPOLLIN or EPOLLRDHUP else 0u
         val writable = if (event.writable) EPOLLOUT else 0u
         val wanted = alloc<epoll_event> {
@@ -89,7 +89,7 @@ private object PosixPollerCalls : PollerCalls {
             data.u64 = event.id.convert()
         }
         val operation = if (add) EPOLL_CTL_ADD else EPOLL_CTL_MOD
-        if (epoll_ctl(epoll, operation, fd, wanted.ptr) < 0) Err(failed("epoll_ctl")) else Ok(Unit)
+        if (epoll_ctl(epoll, operation, fd, wanted.ptr) < 0) Err(SocketCall.EpollCtl.failed(errno)) else Ok(Unit)
     }
 
     override fun disarm(
@@ -99,10 +99,10 @@ private object PosixPollerCalls : PollerCalls {
         val _ = epoll_ctl(epoll, EPOLL_CTL_DEL, fd, null)
     }
 
-    override fun await(epoll: Int): Result<List<PollEvent>, SocketError> = memScoped {
+    override fun await(epoll: Int): Result<List<PollEvent>, SocketError.Failed> = memScoped {
         val events = allocArray<epoll_event>(BATCH)
         val count = epoll_wait(epoll, events, BATCH, -1)
-        if (count < 0) return failedPollWait(errno, ::reason)
+        if (count < 0) return failedPollWait(errno)
         Ok(List(count) { index -> pollEvent(events[index].data.u64.toLong(), events[index].events) })
     }
 
@@ -122,9 +122,7 @@ private object PosixPollerCalls : PollerCalls {
     override fun startThread(
         name: String,
         body: () -> Unit,
-    ): Result<PollerThread, SocketError> = startPollerThread(name, body)
-
-    private fun failed(name: String): SocketError = callFailed(name, reason(errno))
+    ): Result<PollerThread, SocketError.Failed> = startPollerThread(name, body)
 
     private const val BATCH = 64
 }
@@ -150,7 +148,7 @@ private fun pollEvent(
 internal actual fun startPollerThread(
     name: String,
     body: () -> Unit,
-): Result<PollerThread, SocketError> = memScoped {
+): Result<PollerThread, SocketError.Failed> = memScoped {
     val reference = StableRef.create {
         val _ = runningPollerThreads.incrementAndFetch()
         try {
@@ -163,7 +161,7 @@ internal actual fun startPollerThread(
     val failure = pthread_create(thread.ptr, null, staticCFunction(::runThread), reference.asCPointer())
     if (failure != 0) {
         reference.dispose()
-        return Err(callFailed("pthread_create", reason(failure)))
+        return Err(SocketCall.ThreadCreate.failed(failure))
     }
     Ok(PosixPollerThread(thread.value))
 }

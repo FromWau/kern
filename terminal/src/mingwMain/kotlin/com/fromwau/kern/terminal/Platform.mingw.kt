@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -18,6 +19,7 @@ import platform.windows.CP_UTF8
 import platform.windows.DWORD
 import platform.windows.DWORDVar
 import platform.windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING
+import platform.windows.ERROR_INVALID_HANDLE
 import platform.windows.GetConsoleMode
 import platform.windows.GetConsoleScreenBufferInfo
 import platform.windows.GetLastError
@@ -64,7 +66,9 @@ private fun readConsole(handle: HANDLE, chars: CharArray): Result<Int, ReadError
         ReadConsoleW(handle, pinned.addressOf(0), chars.size.convert(), read.ptr, null)
     }
     if (done == 0) {
-        Err(ReadError.Refused("ReadConsoleW failed with Windows error ${GetLastError()}"))
+        // A Windows error code, not an errno: only a closed handle has a cause of its own.
+        val code = GetLastError().toInt()
+        Err(if (code == ERROR_INVALID_HANDLE) ReadError.Unavailable else ReadError.Refused(SystemCause.Other, code))
     } else {
         Ok(read.value.toInt())
     }

@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -10,9 +11,9 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
-import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import platform.posix.EAGAIN
+import platform.posix.EBADF
 import platform.posix.EINTR
 import platform.posix.EISDIR
 import platform.posix.EWOULDBLOCK
@@ -25,7 +26,6 @@ import platform.posix.posix_errno
 import platform.posix.read
 import platform.posix.stderr
 import platform.posix.stdout
-import platform.posix.strerror
 import platform.posix.usleep
 
 /**
@@ -74,7 +74,14 @@ internal fun readChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
             usleep(NOTHING_YET_WAIT_MICROS)
             continue
         }
-        return Err(if (errno == EISDIR) ReadError.IsADirectory else ReadError.Refused(strerror(errno)?.toKString()))
+        return Err(
+            when (errno) {
+                EISDIR -> ReadError.IsADirectory
+                // Closed, or open only for writing: there is no standard input to read.
+                EBADF -> ReadError.Unavailable
+                else -> ReadError.Refused(SystemCause.ofErrno(errno), errno)
+            },
+        )
     }
 }
 
@@ -108,7 +115,7 @@ internal class StdioSink(
     private fun errorOf(errno: Int): WriteError = if (isClosedPipe(errno)) {
         WriteError.BrokenPipe(stream)
     } else {
-        WriteError.Refused(stream, strerror(errno)?.toKString())
+        WriteError.Refused(stream, SystemCause.ofErrno(errno), errno)
     }
 }
 

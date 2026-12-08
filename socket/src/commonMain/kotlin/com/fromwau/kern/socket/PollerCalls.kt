@@ -6,7 +6,7 @@ import com.fromwau.kern.result.Result
 /** The epoll and eventfd calls and the thread [SharedPoller] runs on, as the JVM's FFM and Kotlin/Native reach them. */
 internal interface PollerCalls {
     /** A new epoll holding an eventfd that [wake] makes readable, reported as [WAKE_ID]. */
-    fun open(): Result<PollerFds, SocketError>
+    fun open(): Result<PollerFds, SocketError.Failed>
 
     /** Arms [fd] one-shot to report [event] once what it asks for holds, adding [fd] to [epoll] where [add]. */
     fun arm(
@@ -14,7 +14,7 @@ internal interface PollerCalls {
         fd: Int,
         event: PollEvent,
         add: Boolean,
-    ): EmptyResult<SocketError>
+    ): EmptyResult<SocketError.Failed>
 
     fun disarm(
         epoll: Int,
@@ -22,7 +22,7 @@ internal interface PollerCalls {
     )
 
     /** Blocks until [epoll] reports something; none where a signal cut the wait short. */
-    fun await(epoll: Int): Result<List<PollEvent>, SocketError>
+    fun await(epoll: Int): Result<List<PollEvent>, SocketError.Failed>
 
     /** Ends the wait [await] is in on [fds], and every later one at once. */
     fun wake(fds: PollerFds)
@@ -32,7 +32,7 @@ internal interface PollerCalls {
     fun startThread(
         name: String,
         body: () -> Unit,
-    ): Result<PollerThread, SocketError>
+    ): Result<PollerThread, SocketError.Failed>
 }
 
 /** An epoll's descriptor and the eventfd beside it that ends its waits. */
@@ -63,7 +63,7 @@ internal interface PollerThread {
 internal expect fun startPollerThread(
     name: String,
     body: () -> Unit,
-): Result<PollerThread, SocketError>
+): Result<PollerThread, SocketError.Failed>
 
 internal expect val systemPollerCalls: PollerCalls
 

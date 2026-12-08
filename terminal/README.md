@@ -182,6 +182,7 @@ So ask at two points:
 end:
 
 ```kotlin
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.terminal.*
@@ -197,20 +198,30 @@ fun exitCode(terminal: Terminal, written: EmptyResult<WriteError>): Int =
         is Result.Success -> 0
         is Result.Error -> when (val error = written.error) {
             is WriteError.BrokenPipe -> BROKEN_PIPE_EXIT
-            is WriteError.Refused -> cannotWrite(terminal, error.stream, error.detail)
-            is WriteError.Unknown -> cannotWrite(terminal, error.stream, error.detail)
+            is WriteError.Refused -> cannotWrite(terminal, error.stream, describe(error.cause, error.errno))
+            is WriteError.Unknown -> cannotWrite(terminal, error.stream, error.cause?.message ?: "unknown failure")
         }
     }
 
-fun cannotWrite(terminal: Terminal, stream: Stream, detail: String?): Int {
+fun cannotWrite(terminal: Terminal, stream: Stream, why: String): Int {
     val name = if (stream == Stream.Out) "standard output" else "standard error"
-    terminal.err("error: cannot write to $name: $detail\n")
+    terminal.err("error: cannot write to $name: $why\n")
     return 1
+}
+
+fun describe(cause: SystemCause, errno: Int?): String = when (cause) {
+    SystemCause.NoSpace -> "no space left on the device"
+    SystemCause.BadDescriptor -> "it is closed"
+    SystemCause.FileTooLarge -> "the file is too large"
+    SystemCause.InputOutput -> "an input/output error"
+    else -> "the system refused ($cause, errno $errno)"
 }
 ```
 
 - `BROKEN_PIPE_EXIT` is the shell's 128+SIGPIPE convention for reporting a pipe the reader closed.
 - Import kern's `Result`. Without it, `Result` is Kotlin's own and the `when` does not compile.
+- `Refused` names its `cause` as kern's one `SystemCause`, read from the error number, which it keeps as `errno`.
+  kern prints nothing: the words are yours, chosen where the error is shown, so they can be translated.
 
 `exit` is yours, since ending the process is outside this module.
 [Ending the process](docs/failed-writes.md#ending-the-process) shows it for each platform.
@@ -285,8 +296,8 @@ fun describe(error: ReadError): String = when (error) {
     ReadError.IsADirectory -> "it is a directory"
     is ReadError.TooLarge -> "it holds more than ${error.limitBytes} bytes"
     ReadError.Unavailable -> "there is none here"
-    is ReadError.Refused -> error.detail ?: "the system refused"
-    is ReadError.Unknown -> error.detail ?: "unknown failure"
+    is ReadError.Refused -> describe(error.cause, error.errno)
+    is ReadError.Unknown -> error.cause?.message ?: "unknown failure"
 }
 ```
 
@@ -320,11 +331,11 @@ import com.fromwau.kern.terminal.test.RecordingTerminal
 
 val terminal = RecordingTerminal()
 terminal.failWith(WriteError.BrokenPipe(Stream.Out))
-terminal.failWith(WriteError.Refused(Stream.Err, "disk full"))
+terminal.failWith(WriteError.Refused(Stream.Err, SystemCause.NoSpace, errno = 28))
 ```
 
-`WriteError.Unknown(Stream.Out, "No space left on device")` builds the third kind. Its `cause` is optional, since it
-is null outside the JVM and Android.
+`WriteError.Unknown(Stream.Out)` builds the third kind. Its `cause` is optional, since it is null outside the JVM and
+Android.
 
 Its standard input holds the bytes you build it with, and its read fails when you tell it to:
 

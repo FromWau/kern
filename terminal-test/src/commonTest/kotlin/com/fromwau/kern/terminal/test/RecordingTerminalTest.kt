@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal.test
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -131,7 +132,7 @@ class RecordingTerminalTest {
         val terminal = RecordingTerminal()
         terminal.err("before")
 
-        terminal.failWith(WriteError.Refused(Stream.Err, "No space left on device"))
+        terminal.failWith(WriteError.Refused(Stream.Err, SystemCause.NoSpace, 28))
         terminal.err("after")
 
         assertEquals(listOf(Write(Stream.Err, "after")), terminal.lostWrites)
@@ -155,10 +156,10 @@ class RecordingTerminalTest {
     fun `a failure is reported for its own stream`() {
         val terminal = RecordingTerminal()
 
-        terminal.failWith(WriteError.Refused(Stream.Err, "No space left on device"))
+        terminal.failWith(WriteError.Refused(Stream.Err, SystemCause.NoSpace, 28))
 
-        assertEquals(Err(WriteError.Refused(Stream.Err, "No space left on device")), terminal.writeResult())
-        assertEquals(Err(WriteError.Refused(Stream.Err, "No space left on device")), terminal.writeResult(Stream.Err))
+        assertEquals(Err(WriteError.Refused(Stream.Err, SystemCause.NoSpace, 28)), terminal.writeResult())
+        assertEquals(Err(WriteError.Refused(Stream.Err, SystemCause.NoSpace, 28)), terminal.writeResult(Stream.Err))
         assertEquals(Ok(Unit), terminal.writeResult(Stream.Out))
     }
 
@@ -167,21 +168,21 @@ class RecordingTerminalTest {
         val terminal = RecordingTerminal()
 
         terminal.failWith(WriteError.BrokenPipe(Stream.Out))
-        terminal.failWith(WriteError.Refused(Stream.Out, "No space left on device"))
+        terminal.failWith(WriteError.Refused(Stream.Out, SystemCause.NoSpace, 28))
 
-        assertEquals(Err(WriteError.Refused(Stream.Out, "No space left on device")), terminal.writeResult(Stream.Out))
-        assertEquals(Err(WriteError.Refused(Stream.Out, "No space left on device")), terminal.writeResult())
+        assertEquals(Err(WriteError.Refused(Stream.Out, SystemCause.NoSpace, 28)), terminal.writeResult(Stream.Out))
+        assertEquals(Err(WriteError.Refused(Stream.Out, SystemCause.NoSpace, 28)), terminal.writeResult())
     }
 
     @Test
     fun `the standard output failure comes before the standard error one and neither hides the other`() {
         val terminal = RecordingTerminal()
 
-        terminal.failWith(WriteError.Refused(Stream.Err, "No space left on device"))
+        terminal.failWith(WriteError.Refused(Stream.Err, SystemCause.NoSpace, 28))
         terminal.failWith(WriteError.BrokenPipe(Stream.Out))
 
         assertEquals(Err(WriteError.BrokenPipe(Stream.Out)), terminal.writeResult())
-        assertEquals(Err(WriteError.Refused(Stream.Err, "No space left on device")), terminal.writeResult(Stream.Err))
+        assertEquals(Err(WriteError.Refused(Stream.Err, SystemCause.NoSpace, 28)), terminal.writeResult(Stream.Err))
     }
 
     @Test
@@ -245,9 +246,9 @@ class RecordingTerminalTest {
     fun `a failed read ends the lines with the error it was told`() {
         val terminal = RecordingTerminal(input = "one\n".encodeToByteArray())
 
-        terminal.failWith(ReadError.Refused("gone"))
+        terminal.failWith(ReadError.Refused(SystemCause.InputOutput, 5))
 
-        assertEquals(listOf(Err(ReadError.Refused("gone"))), terminal.readInLines().toList())
+        assertEquals(listOf(Err(ReadError.Refused(SystemCause.InputOutput, 5))), terminal.readInLines().toList())
     }
 
     @Test

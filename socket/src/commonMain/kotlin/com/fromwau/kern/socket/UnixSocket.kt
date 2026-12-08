@@ -251,13 +251,17 @@ public class UnixSocket internal constructor(private val connection: Connection)
          * @param dispatcher where the system calls of the connect run; defaults to `Dispatchers.IO`.
          * @return the socket; [SocketError.NotFound] where there is no socket file at [path],
          *   [SocketError.Refused] where there is one but nothing accepts on it, as is left behind when its server
-         *   dies, [SocketError.Unsupported] on a JVM that cannot reach the system's sockets, and
-         *   [SocketError.Failed] where connecting fails otherwise, as when this user may not.
+         *   dies, [SocketError.Denied] where this user may not connect, [SocketError.PathTooLong] where [path] does
+         *   not fit in a socket address, [SocketError.Unsupported] on a JVM that cannot reach the system's sockets,
+         *   and [SocketError.Failed] where connecting fails otherwise, such as when the process has as many
+         *   descriptors open as it may.
          */
         public suspend fun connect(
             path: String,
             dispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): Result<UnixSocket, SocketError> = madeOn(dispatcher) {
+            // Checked first: without native access no path is found, so every connect would be NotFound.
+            unableToReach?.let { return@madeOn Err(SocketError.Unsupported(it)) }
             if (!Path(path).exists()) return@madeOn Err(SocketError.NotFound(path))
             connectTo(path).map(::UnixSocket)
         }
