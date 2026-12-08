@@ -18,7 +18,7 @@ public enum class Errno(
     EIO(SystemCause.InputOutput, 5),
     ENXIO(SystemCause.Other, 6),
     E2BIG(SystemCause.ArgumentListTooLong, 7),
-    ENOEXEC(SystemCause.Other, 8),
+    ENOEXEC(SystemCause.NotExecutable, 8),
     EBADF(SystemCause.BadDescriptor, 9),
     ECHILD(SystemCause.NoChild, 10),
     EAGAIN(SystemCause.WouldBlock, 11),

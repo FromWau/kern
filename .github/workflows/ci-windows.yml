@@ -1,7 +1,11 @@
+# kern's repo is public, so standard runners are free: every workflow runs on every push. Were it private, run
+# Apple and Windows on master only and lower Linux's heap, as their runners would cost and have 7 to 8 GB.
 name: CI Windows
 
 on:
   push:
+    branches: [dev, master]
+  pull_request:
     branches: [master]
   workflow_call:
   workflow_dispatch:
@@ -35,10 +39,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      # Heap lowered from gradle.properties' 6g: the private-repo runner has 8 GB in all.
       - name: Run mingwX64 tests
         shell: pwsh
-        run: .\gradlew.bat mingwX64Test -Pkern.mingwTarget=true --continue "-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8"
+        run: .\gradlew.bat mingwX64Test -Pkern.mingwTarget=true --continue
 
       - name: Upload test reports
         if: ${{ (failure()) && !env.ACT }}

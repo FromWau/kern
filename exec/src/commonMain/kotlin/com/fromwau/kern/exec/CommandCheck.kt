@@ -23,7 +23,6 @@ internal fun Command.problem(): CommandProblem? {
         if (NUL in value) return CommandProblem.EnvironmentValueHoldsNul(name)
     }
     if (workingDirectory?.toString()?.contains(NUL) == true) return CommandProblem.WorkingDirectoryHoldsNul
-    if (stdout == Output.ToStdout) return CommandProblem.StdoutToStdout
     for ((stream, output) in listOf(ChildStream.Stdout to stdout, ChildStream.Stderr to stderr)) {
         if (output is Output.File && NUL in output.path.toString()) return CommandProblem.OutputFileHoldsNul(stream)
     }

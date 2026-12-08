@@ -1,7 +1,11 @@
+# kern's repo is public, so standard runners are free: every workflow runs on every push. Were it private, run
+# Apple and Windows on master only and lower Linux's heap, as their runners would cost and have 7 to 8 GB.
 name: CI Apple
 
 on:
   push:
+    branches: [dev, master]
+  pull_request:
     branches: [master]
   workflow_call:
   workflow_dispatch:
@@ -43,7 +47,7 @@ jobs:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
 
-      # The heap is lowered: the runner has 7 GB, less than the 6 GB daemon plus 3 GB Kotlin daemon gradle.properties asks for.
+      # macOS arm64 runners have 7 GB even for a public repo, less than gradle.properties' 6 GB plus 3 GB asks.
       - name: Compile and test the Apple targets
         run: >
           ./gradlew "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" -Pkern.appleTargets=true --continue

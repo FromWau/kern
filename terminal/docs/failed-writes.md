@@ -67,9 +67,13 @@ that overrides only `writeResult()` reports at most the stream that one names.
 | the reader closed the pipe | `SIGPIPE` ends the process | `Unknown` |
 | a full disk | `Refused`, `NoSpace` | `Unknown` |
 | a closed handle (`>&-`, `2>&-`) | `Refused`, `BadDescriptor` | `Unknown` |
+| a full pipe someone made non-blocking | `Refused`, `WouldBlock`, after the bytes that fit | `Unknown` |
 
 - **Linux.** A closed pipe ends the process with `SIGPIPE` first. It is `BrokenPipe` after kern:process's
   `handleWriteSignals()`. `Refused` says why as a `SystemCause`, read from the error number it keeps as `errno`.
+- **A non-blocking stdout.** A process sharing the pipe, such as Node, can make it non-blocking. A write it cannot
+  take yet is then `Refused(WouldBlock)`, as POSIX `write` reports it, and the bytes after the ones that fit are not
+  written; kern does not wait, as neither Rust nor C's stdio does.
 - **JVM and Android.** `Unknown` carries the JDK's exception.
 
 The JVM raises every failed write as the same exception, without the system's error code, so it cannot tell a

@@ -12,11 +12,9 @@ import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
-import platform.posix.EAGAIN
 import platform.posix.EBADF
 import platform.posix.EINTR
 import platform.posix.EISDIR
-import platform.posix.EWOULDBLOCK
 import platform.posix.FILE
 import platform.posix.fflush
 import platform.posix.fileno
@@ -26,7 +24,6 @@ import platform.posix.posix_errno
 import platform.posix.read
 import platform.posix.stderr
 import platform.posix.stdout
-import platform.posix.usleep
 
 /**
  * Stdio shared by every native target; width and each stream's ANSI capability are the only per-family answers. A
@@ -58,8 +55,6 @@ internal fun nativePlatformIo(
 
 internal const val STDIN = 0
 
-private const val NOTHING_YET_WAIT_MICROS = 10_000u
-
 /** Reads the next bytes of [fd] into [buffer]: how many, 0 at its end, or why the read failed. */
 @OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
 internal fun readChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
@@ -69,11 +64,6 @@ internal fun readChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
         val errno = posix_errno()
         // A signal that arrived before any byte did; nothing was read, so asking again loses nothing.
         if (errno == EINTR) continue
-        // A descriptor someone made non-blocking, such as a parent sharing it, has nothing yet: wait as Node does.
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            usleep(NOTHING_YET_WAIT_MICROS)
-            continue
-        }
         return Err(
             when (errno) {
                 EISDIR -> ReadError.IsADirectory

@@ -44,5 +44,6 @@ interface Terminal {
   its `cause`. `inIsTerminal` comes from the probe behind `outIsTerminal`, which answers for standard input and
   output together, so a redirected standard output makes it false.
 - **Linux native** reads descriptor 0. A directory is `IsADirectory`, a descriptor 0 that is closed or not open for
-  reading `Unavailable`, and any other failure `Refused` with its `cause` and `errno`. While a non-blocking
-  descriptor has nothing yet, it waits 10 ms and asks again. `inIsTerminal` is `isatty(0)`.
+  reading `Unavailable`, and any other failure `Refused` with its `cause` and `errno`. A descriptor someone made
+  non-blocking, such as a parent sharing it, that has nothing yet is `Refused(WouldBlock)`, as POSIX `read` reports
+  it. `inIsTerminal` is `isatty(0)`.

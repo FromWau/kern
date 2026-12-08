@@ -150,7 +150,10 @@ val build = Command(listOf("make"), stdout = Output.File(Path("build.log")), std
 | `Discard` | to `/dev/null` |
 | `Inherit` | wherever this process's own stdout or stderr goes, such as its terminal |
 | `File(path, append = false)` | into the file, created with mode 0666 less the umask; emptied first unless `append`; a relative path from the child's working folder |
-| `ToStdout` | stderr only: wherever stdout goes, as `2>&1`; stderr over a piped stdout comes as `Stdout` output |
+| `ToStdout` | wherever stdout goes, as `2>&1`; stderr over a piped stdout comes as `Stdout` output |
+
+`stderr` takes an `ErrorOutput`: any `Output`, or `Output.ToStdout`. `ToStdout` is not an `Output`, so `stdout` cannot
+take it.
 
 - With neither stream piped, `OutputClosed` comes at once and `Exited` when the child ends.
 - A file that cannot be opened is `OutputFileFailed` and starts nothing. The file is opened just before the start, so
@@ -259,14 +262,14 @@ cases alone. `stop` returns `Result<Unit, ExecError>`, and a `Failed` event carr
 | `StartError` | when |
 |---|---|
 | `EmptyCommand` | the argv is empty |
-| `InvalidCommand(argv, problem)` | the command holds what no process can be given; `problem` is a `CommandProblem` naming it: `ArgumentHoldsNul(index)`, `BadEnvironmentName(name, why)` (empty, holds `=` or NUL, or an unpaired surrogate), `EnvironmentValueHoldsNul(name)`, `WorkingDirectoryHoldsNul`, `OutputFileHoldsNul(stream)` or `StdoutToStdout` |
+| `InvalidCommand(argv, problem)` | the command holds what no process can be given; `problem` is a `CommandProblem` naming it: `ArgumentHoldsNul(index)`, `BadEnvironmentName(name, why)` (empty, holds `=` or NUL, or an unpaired surrogate), `EnvironmentValueHoldsNul(name)`, `WorkingDirectoryHoldsNul` or `OutputFileHoldsNul(stream)` |
 | `ProgramNotFound(program)` | there is no such program, or a bare name is not in the child's `PATH` |
 | `NotExecutable(program)` | the program exists but may not be run |
 | `InterpreterMissing(program)` | the program exists and may be run, but the interpreter its `#!` line names, or the dynamic loader it needs, is missing |
 | `WorkingDirectoryMissing(path)` | the working folder does not exist or is not a folder |
 | `OutputFileFailed(path, stream, cause, errno)` | the file `Output.File` names for `stream` could not be opened |
 | `Unsupported` | on the JVM alone, and one of three: `Platform(why)`, this JVM cannot start children; `CacheFolderUnknown(cause)`, the cache folder kern's spawn helper falls back to is unknown; `HelperUnusable(why, path, cause, errno)`, the helper cannot be used, `why` a `HelperProblem` (see [Platforms](#platforms)) |
-| `StartFailed(argv, cause, errno)` | the system refused, such as at a process or memory limit (`WouldBlock`, `NoResources`) |
+| `StartFailed(argv, cause, errno)` | the system refused, such as at a process or memory limit (`NoResources`), or for a file it cannot run, such as a script with no `#!` line (`NotExecutable`; no shell runs it instead) |
 
 | `ExecError` | from | when |
 |---|---|---|

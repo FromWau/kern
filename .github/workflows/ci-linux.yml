@@ -1,3 +1,5 @@
+# kern's repo is public, so standard runners are free: every workflow runs on every push. Were it private, run
+# Apple and Windows on master only and lower Linux's heap, as their runners would cost and have 7 to 8 GB.
 name: CI Linux
 
 on:
@@ -39,16 +41,13 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      # The runner has 8 GB, gradle.properties asks 9; the JDKs are setup-java's, so Gradle downloads none.
-      - name: Fit Gradle to the runner
+      # The JDKs are setup-java's, so Gradle downloads none.
+      - name: Point Gradle at the runner's JDKs
         run: |
           home="${GRADLE_USER_HOME:-$HOME/.gradle}"
           mkdir -p "$home"
           jdks="$(env | grep -oE '^JAVA_HOME_[0-9]+_[A-Z0-9]+' | paste -sd, -)"
           cat >> "$home/gradle.properties" <<EOF
-          org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
-          kotlin.daemon.jvmargs=-Xmx3g
-          org.gradle.workers.max=2
           org.gradle.java.installations.fromEnv=$jdks
           EOF
 
@@ -119,16 +118,13 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      # The runner has 8 GB, gradle.properties asks 9; the JDKs are setup-java's, so Gradle downloads none.
-      - name: Fit Gradle to the runner
+      # The JDKs are setup-java's, so Gradle downloads none.
+      - name: Point Gradle at the runner's JDKs
         run: |
           home="${GRADLE_USER_HOME:-$HOME/.gradle}"
           mkdir -p "$home"
           jdks="$(env | grep -oE '^JAVA_HOME_[0-9]+_[A-Z0-9]+' | paste -sd, -)"
           cat >> "$home/gradle.properties" <<EOF
-          org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
-          kotlin.daemon.jvmargs=-Xmx3g
-          org.gradle.workers.max=2
           org.gradle.java.installations.fromEnv=$jdks
           EOF
 
@@ -198,16 +194,13 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      # The runner has 8 GB, gradle.properties asks 9; the JDKs are setup-java's, so Gradle downloads none.
-      - name: Fit Gradle to the runner
+      # The JDKs are setup-java's, so Gradle downloads none.
+      - name: Point Gradle at the runner's JDKs
         run: |
           home="${GRADLE_USER_HOME:-$HOME/.gradle}"
           mkdir -p "$home"
           jdks="$(env | grep -oE '^JAVA_HOME_[0-9]+_[A-Z0-9]+' | paste -sd, -)"
           cat >> "$home/gradle.properties" <<EOF
-          org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
-          kotlin.daemon.jvmargs=-Xmx3g
-          org.gradle.workers.max=2
           org.gradle.java.installations.fromEnv=$jdks
           EOF
 

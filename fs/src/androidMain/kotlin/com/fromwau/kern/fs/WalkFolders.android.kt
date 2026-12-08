@@ -20,7 +20,8 @@ internal actual fun openWalkFolder(real: Path): WalkHold {
     } catch (e: ErrnoException) {
         return if (e.errno in MOVED_ERRNOS) WalkHold.Moved else WalkHold.ByPath
     }
-    // The only public way to the descriptor's number below API 30; the copy keeps close-on-exec only from API 29.
+    // The only public way to the descriptor's number below API 30. The copy keeps close-on-exec only from API 29;
+    // Android's own process start closes every descriptor above 2 in the child, a native fork and exec would not.
     val numbered = try {
         ParcelFileDescriptor.dup(fd)
     } catch (_: IOException) {

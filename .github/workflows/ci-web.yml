@@ -1,3 +1,5 @@
+# kern's repo is public, so standard runners are free: every workflow runs on every push. Were it private, run
+# Apple and Windows on master only and lower Linux's heap, as their runners would cost and have 7 to 8 GB.
 name: CI web
 
 on:
@@ -36,15 +38,11 @@ jobs:
           # Node, Yarn and Binaryen resolve through Gradle's ivy repositories, so the caches dir already holds them.
           cache-read-only: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/dev' }}
 
-      # The gradle.properties heap (6g plus a 3g Kotlin daemon) exceeds a private repo runner's 7 GB.
       - name: Run web tests
         run: >-
           ./gradlew jsTest wasmJsTest wasmWasiTest
           -Pkern.webTargets=true
           --continue
-          -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
-          -Pkotlin.daemon.jvmargs=-Xmx3g
-          --max-workers=2
 
       - name: Upload test reports
         if: ${{ (failure()) && !env.ACT }}

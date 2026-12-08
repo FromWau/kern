@@ -56,8 +56,7 @@ internal fun Command.stdinPlan(): StreamPlan = when (stdin) {
 internal fun Command.stdoutPlan(): StreamPlan = when (val output = stdout) {
     Output.Pipe -> StreamPlan.Pipe(childReads = false, nonblockingRead = true)
     Output.Discard -> StreamPlan.DevNull(write = true)
-    // startChecked refuses stdout to stdout as InvalidCommand before any plan is made.
-    Output.Inherit, Output.ToStdout -> StreamPlan.Dup(1)
+    Output.Inherit -> StreamPlan.Dup(1)
     is Output.File -> StreamPlan.File(fileOf(output), output.append, output.path, ChildStream.Stdout)
 }
 

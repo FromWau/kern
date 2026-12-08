@@ -34,7 +34,7 @@ public data class Command(
     val workingDirectory: Path? = null,
     val stdin: Stdin = Stdin.Empty,
     val stdout: Output = Output.Pipe,
-    val stderr: Output = Output.Pipe,
+    val stderr: ErrorOutput = Output.Pipe,
     val newSession: Boolean = false,
 )
 
@@ -74,11 +74,14 @@ public sealed interface Stdin {
     public class Bytes(public val bytes: ByteArray) : Stdin
 }
 
+/** Where a child's standard error goes: any [Output], or [Output.ToStdout] for wherever stdout goes. */
+public sealed interface ErrorOutput
+
 /**
  * Where an output stream of a child goes. Only [Pipe] is read through [Child.next]; with neither stream piped,
  * [ChildEvent.OutputClosed] comes at once and [ChildEvent.Exited] when the child ends.
  */
-public sealed interface Output {
+public sealed interface Output : ErrorOutput {
     /** To this process, which reads it through [Child.next]. */
     public data object Pipe : Output
 
@@ -97,6 +100,6 @@ public sealed interface Output {
      */
     public data class File(val path: Path, val append: Boolean = false) : Output
 
-    /** For stderr only: wherever stdout goes, as a shell's `2>&1`. As stdout it is [ExecError.InvalidCommand]. */
-    public data object ToStdout : Output
+    /** For stderr only: wherever stdout goes, as a shell's `2>&1`. Not an [Output], so stdout cannot take it. */
+    public data object ToStdout : ErrorOutput
 }

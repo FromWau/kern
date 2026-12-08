@@ -113,8 +113,9 @@ public sealed interface ExecError : ResultError {
      * @property cause what the system said: [SystemCause.NoResources] at a limit on processes or threads or short of
      * memory, [SystemCause.TooManyOpenFiles], [SystemCause.Denied] for a working
      * folder this user may not enter, [SystemCause.ArgumentListTooLong], [SystemCause.ExecutableFileBusy],
-     * [SystemCause.Loop], [SystemCause.InputOutput], [SystemCause.Interrupted] when a signal ended the start before
-     * the program ran, or [SystemCause.Other].
+     * [SystemCause.NotExecutable] for a file the system cannot run, such as a script with no `#!` line, which no shell
+     * is asked to run instead, [SystemCause.Loop], [SystemCause.InputOutput], [SystemCause.Interrupted] when a signal
+     * ended the start before the program ran, or [SystemCause.Other].
      * @property errno the system's error number behind [cause], or null where it gave none: for a thread the JVM
      * could not start, which is [SystemCause.NoResources], and for a start ended by a signal.
      */
@@ -192,9 +193,6 @@ public sealed interface CommandProblem {
 
     /** The file [Output.File] names for [stream] holds a NUL character. */
     public data class OutputFileHoldsNul(val stream: ChildStream) : CommandProblem
-
-    /** [Output.ToStdout] was given as stdout, which it can only copy. */
-    public data object StdoutToStdout : CommandProblem
 }
 
 /** Why kern's spawn helper cannot be used on this JVM. */

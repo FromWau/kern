@@ -12,6 +12,7 @@ import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.usePinned
 import platform.linux.epoll_create1
+import platform.posix.EAGAIN
 import platform.posix.EINVAL
 import platform.posix.F_GETFL
 import platform.posix.F_SETFL
@@ -118,7 +119,7 @@ class StdinTest {
     }
 
     @Test
-    fun `a non-blocking standard input waits for its writer`() {
+    fun `a non-blocking standard input with nothing yet is Refused for WouldBlock`() {
         val (reader, writer) = memScoped {
             val ends = allocArray<IntVar>(2)
             check(pipe(ends) == 0)
@@ -126,19 +127,19 @@ class StdinTest {
         }
         check(fcntl(reader, F_SETFL, fcntl(reader, F_GETFL) or O_NONBLOCK) == 0)
         val worker = Worker.start()
-        val written = worker.execute(TransferMode.SAFE, { writer }) { fd ->
-            usleep(100_000u)
-            val bytes = "late".encodeToByteArray()
-            val count = bytes.usePinned { write(fd, it.addressOf(0), bytes.size.convert()) }
-            close(fd)
-            count.toInt() == bytes.size
+        // The writer only closes, late: a read that waited would end at that close instead of refusing, and a write
+        // after the read end closed would end the test with SIGPIPE.
+        val closed = worker.execute(TransferMode.SAFE, { writer }) { fd ->
+            usleep(500_000u)
+            close(fd) == 0
         }
         try {
             withStdin(reader) {
-                assertContentEquals("late".encodeToByteArray(), defaultTerminal().readIn().assertSuccess())
+                val refused = defaultTerminal().readIn().assertError<ReadError.Refused>()
+                assertEquals(ReadError.Refused(SystemCause.WouldBlock, EAGAIN), refused)
             }
         } finally {
-            check(written.result)
+            check(closed.result)
             worker.requestTermination().result
         }
     }

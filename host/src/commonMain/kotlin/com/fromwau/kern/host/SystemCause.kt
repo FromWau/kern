@@ -33,6 +33,9 @@ public enum class SystemCause {
     /** The arguments and environment of a new program are too long: `E2BIG`. */
     ArgumentListTooLong,
 
+    /** The file is not a program the system can run, as a script with no `#!` line: `ENOEXEC`. */
+    NotExecutable,
+
     /** The program file is open for writing: `ETXTBSY`. */
     ExecutableFileBusy,
 

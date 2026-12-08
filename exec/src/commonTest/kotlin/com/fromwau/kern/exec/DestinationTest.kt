@@ -55,15 +55,6 @@ class DestinationTest {
     }
 
     @Test
-    fun `stdout to stdout is InvalidCommand`() {
-        val command = Command(listOf("/bin/true"), stdout = Output.ToStdout)
-        assertEquals(
-            Err(ExecError.InvalidCommand(command.argv, CommandProblem.StdoutToStdout)),
-            SystemStarter.start(command),
-        )
-    }
-
-    @Test
     fun `a NUL in an output file is InvalidCommand naming its stream`() {
         val command = Command(listOf("/bin/true"), stderr = Output.File(Path("err\u0000.log")))
         assertEquals(

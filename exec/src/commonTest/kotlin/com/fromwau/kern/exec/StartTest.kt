@@ -51,6 +51,17 @@ class StartTest {
     }
 
     @Test
+    fun `a script with no shebang line is StartFailed NotExecutable and not run by sh`() = withFolder { folder ->
+        val script = "$folder/script"
+        assertTrue(ChildEvent.Exited(0) in sh("printf 'echo hi\\n' > \"$1\" && chmod 755 \"$1\"", script).events())
+
+        assertEquals(
+            Err(ExecError.StartFailed(listOf(script), SystemCause.NotExecutable, Errno.ENOEXEC.linux)),
+            SystemStarter.start(Command(listOf(script))),
+        )
+    }
+
+    @Test
     fun `a missing working folder is WorkingDirectoryMissing`() {
         val missing = Path("/kern-no-such-folder/inside")
         assertEquals(
