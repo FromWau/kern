@@ -1,5 +1,7 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.ffm.MessageFlag
+import com.fromwau.kern.ffm.SocketMessage
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -154,9 +156,9 @@ private class FfmConnection(
     /** One direction's `msghdr`, `iovec`, control buffer and errno. */
     private class Side(arena: Arena) {
         val call = LibC.Call(arena)
-        val message: MemorySegment = arena.allocate(LibC.Layout.MSGHDR)
+        val message: MemorySegment = arena.allocate(SocketMessage.MSGHDR)
         val control: MemorySegment = arena.allocate(Rights.CAPACITY.toLong())
-        private val buffer = arena.allocate(LibC.Layout.IOVEC)
+        private val buffer = arena.allocate(SocketMessage.IOVEC)
 
         /** Fills the message in afresh, since `recvmsg` writes back into it. */
         fun point(
@@ -165,24 +167,24 @@ private class FfmConnection(
             control: MemorySegment,
             controlLength: Long,
         ) {
-            buffer.set(ADDRESS, 0, data)
-            buffer.set(JAVA_LONG, LibC.Layout.IOV_LEN, length)
+            buffer.set(ADDRESS, SocketMessage.IOV_BASE, data)
+            buffer.set(JAVA_LONG, SocketMessage.IOV_LEN, length)
             message.fill(0)
-            message.set(ADDRESS, LibC.Layout.MSG_IOV, buffer)
-            message.set(JAVA_LONG, LibC.Layout.MSG_IOVLEN, 1)
-            message.set(ADDRESS, LibC.Layout.MSG_CONTROL, control)
-            message.set(JAVA_LONG, LibC.Layout.MSG_CONTROLLEN, controlLength)
+            message.set(ADDRESS, SocketMessage.MSG_IOV, buffer)
+            message.set(JAVA_LONG, SocketMessage.MSG_IOVLEN, 1)
+            message.set(ADDRESS, SocketMessage.MSG_CONTROL, control)
+            message.set(JAVA_LONG, SocketMessage.MSG_CONTROLLEN, controlLength)
         }
 
         /** The descriptors the last `recvmsg` brought. */
         fun receivedFds(): List<Int> {
-            val length = message.get(JAVA_LONG, LibC.Layout.MSG_CONTROLLEN).toInt()
+            val length = message.get(JAVA_LONG, SocketMessage.MSG_CONTROLLEN).toInt()
             if (length == 0) return emptyList()
             return Rights.decode(control.asSlice(0, length.toLong()).toArray(JAVA_BYTE), length)
         }
 
         /** Whether the last `recvmsg` discarded control data, as when the system closed descriptors sent. */
-        fun controlCut(): Boolean = message.get(JAVA_INT, LibC.Layout.MSG_FLAGS) and MessageFlag.CTRUNC.bit != 0
+        fun controlCut(): Boolean = message.get(JAVA_INT, SocketMessage.MSG_FLAGS) and MessageFlag.CTRUNC.bit != 0
 
         /** What [attempt] answered, made again for as long as a signal interrupted it. */
         inline fun uninterrupted(attempt: Side.() -> Long): Long {

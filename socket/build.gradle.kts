@@ -34,6 +34,11 @@ kotlin {
             implementation(libs.kotlinx.atomicfu)
         }
 
+        jvmMain.dependencies {
+            // The descriptor and message flags and the msghdr layout the FFM calls hand libc.
+            implementation(project(":ffm"))
+        }
+
         commonTest.dependencies {
             implementation(project(":test-support"))
             implementation(project(":fs-test"))

@@ -45,6 +45,12 @@ kotlin {
             api(project(":dirs"))
         }
 
+        jvmMain.dependencies {
+            // The open, descriptor and message flags, the msghdr and pollfd layouts and C strings the FFM child hands
+            // libc.
+            implementation(project(":ffm"))
+        }
+
         commonTest.dependencies {
             implementation(project(":test-support"))
             implementation(project(":result-test"))

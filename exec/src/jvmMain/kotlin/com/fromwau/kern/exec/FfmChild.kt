@@ -3,6 +3,15 @@ package com.fromwau.kern.exec
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.BaseDirsFactory
 import com.fromwau.kern.dirs.DirsError
+import com.fromwau.kern.ffm.AF_UNIX
+import com.fromwau.kern.ffm.DescriptorFlag
+import com.fromwau.kern.ffm.FcntlCommand
+import com.fromwau.kern.ffm.MessageFlag
+import com.fromwau.kern.ffm.OpenFlag
+import com.fromwau.kern.ffm.POLLIN
+import com.fromwau.kern.ffm.PollFd
+import com.fromwau.kern.ffm.SocketMessage
+import com.fromwau.kern.ffm.cString
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.reportUncaught
@@ -34,19 +43,7 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-// <fcntl.h>, <sys/eventfd.h>, <sys/ioctl.h>, <sys/socket.h>, <signal.h>, <sys/wait.h> and <poll.h> on x86_64 Linux.
-internal const val O_RDONLY = 0
-private const val O_WRONLY = 1
-private const val O_CREAT = 0x40
-private const val O_NOCTTY = 0x100
-private const val O_TRUNC = 0x200
-private const val O_APPEND = 0x400
-internal const val F_DUPFD_CLOEXEC = 1030
-private const val O_NONBLOCK = 0x800L
-internal const val O_CLOEXEC = 0x80000
-private const val F_SETFL = 4
-private const val EFD_NONBLOCK = 0x800
-private const val EFD_CLOEXEC = 0x80000
+// <sys/ioctl.h>, <sys/socket.h>, <signal.h> and <sys/wait.h> on x86_64 Linux.
 private const val FIONREAD = 0x541BL
 
 private const val P_PID = 1
@@ -54,37 +51,17 @@ private const val P_PIDFD = 3
 private const val WEXITED = 4
 private const val WNOWAIT = 0x01000000
 private const val CLD_EXITED = 1
-private const val POLLIN: Short = 1
 
 // glibc's sizes are 80 for the file actions and 128 for a siginfo_t; the room beyond costs nothing.
 private const val FILE_ACTIONS_BYTES = 256L
 
-private const val AF_UNIX = 1
 private const val SOCK_SEQPACKET = 5
-private const val SOCK_CLOEXEC = 0x80000
-private const val MSG_CMSG_CLOEXEC = 0x40000000
-private const val MSG_TRUNC = 0x20
 private const val SOL_SOCKET = 1
 private const val SCM_RIGHTS = 1
-
-// x86_64's struct msghdr, iovec and the cmsghdr holding one descriptor.
-private const val MSGHDR_BYTES = 56L
-private const val MSGHDR_IOV = 16L
-private const val MSGHDR_IOVLEN = 24L
-private const val MSGHDR_CONTROL = 32L
-private const val MSGHDR_CONTROLLEN = 40L
-private const val MSGHDR_FLAGS = 48L
-private const val IOVEC_BYTES = 16L
-private const val CMSG_SPACE_INT = 24L
-private const val CMSG_LEN_INT = 20L
-private const val CMSG_LEVEL = 8L
-private const val CMSG_TYPE = 12L
-private const val CMSG_DATA = 16L
 
 private const val SIGINFO_BYTES = 128L
 private const val SIGINFO_CODE = 8L
 private const val SIGINFO_STATUS = 24L
-private const val POLLFD_BYTES = 8L
 
 private const val READ_SIZE = 64 * 1024
 
@@ -121,6 +98,14 @@ internal object Libc {
         errnoState,
         variadicFrom(2),
     )
+
+    /** A copy of [fd] closed on exec, numbered [lowest] or the lowest free number above it, or -1. */
+    fun duplicate(
+        state: MemorySegment,
+        fd: Int,
+        lowest: Long,
+    ): Int = fcntl.invokeWithArguments(state, fd, FcntlCommand.DUPFD_CLOEXEC.code, lowest) as Int
+
     val eventfd = handle("eventfd", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
     val close = handle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
     val read = handle("read", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG), errnoState)
@@ -320,7 +305,8 @@ private class StartFds {
             }
         }
         if (failed != null) return failed
-        wake = Libc.eventfd.invokeWithArguments(state, 0, EFD_CLOEXEC or EFD_NONBLOCK) as Int
+        val wakeFlags = DescriptorFlag.CLOEXEC.bit or DescriptorFlag.NONBLOCK.bit
+        wake = Libc.eventfd.invokeWithArguments(state, 0, wakeFlags) as Int
         if (wake < 0) return command.startFailed(Libc.errno(state))
         null
     }
@@ -342,13 +328,14 @@ private class StartFds {
                 return Ok(if (plan.childReads) StreamEnds(read, write) else StreamEnds(write, read))
             }
             is StreamPlan.DevNull -> {
-                val flags = (if (plan.write) O_WRONLY else O_RDONLY) or O_CLOEXEC
+                val flags = (if (plan.write) OpenFlag.WRONLY else OpenFlag.RDONLY).bit or OpenFlag.CLOEXEC.bit
                 Libc.open.invokeWithArguments(state, arena.allocateFrom("/dev/null"), flags, 0) as Int
             }
-            is StreamPlan.Dup -> Libc.fcntl.invokeWithArguments(state, plan.fd, F_DUPFD_CLOEXEC, 3L) as Int
-            is StreamPlan.Inherited -> Libc.fcntl.invokeWithArguments(state, plan.fd, F_DUPFD_CLOEXEC, 3L) as Int
+            is StreamPlan.Dup -> Libc.duplicate(state, plan.fd, 3L)
+            is StreamPlan.Inherited -> Libc.duplicate(state, plan.fd, 3L)
             is StreamPlan.File -> {
-                val flags = O_WRONLY or O_CREAT or O_NOCTTY or O_CLOEXEC or if (plan.append) O_APPEND else O_TRUNC
+                val created = OpenFlag.WRONLY.bit or OpenFlag.CREAT.bit or OpenFlag.NOCTTY.bit or OpenFlag.CLOEXEC.bit
+                val flags = created or (if (plan.append) OpenFlag.APPEND else OpenFlag.TRUNC).bit
                 Libc.open.invokeWithArguments(state, cString(arena, plan.path), flags, NEW_FILE_MODE) as Int
             }
         }
@@ -360,8 +347,10 @@ private class StartFds {
 
     /** A pipe into [pair] whose both ends close on exec. Returns 0 or errno. */
     private fun pipe(state: MemorySegment, pair: MemorySegment, nonblockingRead: Boolean): Int {
-        if (Libc.pipe2.invokeWithArguments(state, pair, O_CLOEXEC) as Int != 0) return Libc.errno(state)
-        if (nonblockingRead && Libc.fcntl.invokeWithArguments(state, pair.getAtIndex(JAVA_INT, 0), F_SETFL, O_NONBLOCK)
+        if (Libc.pipe2.invokeWithArguments(state, pair, OpenFlag.CLOEXEC.bit) as Int != 0) return Libc.errno(state)
+        val nonblocking = OpenFlag.NONBLOCK.bit.toLong()
+        if (nonblockingRead &&
+            Libc.fcntl.invokeWithArguments(state, pair.getAtIndex(JAVA_INT, 0), FcntlCommand.SETFL.code, nonblocking)
                 as Int != 0
         ) {
             val failure = Libc.errno(state)
@@ -544,13 +533,14 @@ private fun spawn(
 ): Result<Spawned, ExecError.StartError> = Arena.ofConfined().use { arena ->
     val state = arena.allocate(Libc.stateLayout)
     val pair = arena.allocate(JAVA_INT, 2)
-    if (Libc.socketpair.invokeWithArguments(state, AF_UNIX, SOCK_SEQPACKET or SOCK_CLOEXEC, 0, pair) as Int != 0) {
+    val type = SOCK_SEQPACKET or DescriptorFlag.CLOEXEC.bit
+    if (Libc.socketpair.invokeWithArguments(state, AF_UNIX, type, 0, pair) as Int != 0) {
         return@use Err(command.startFailed(Libc.errno(state)))
     }
     val parentEnd = pair.getAtIndex(JAVA_INT, 0)
     val pairedEnd = pair.getAtIndex(JAVA_INT, 1)
     // Below the helper socket a move overwrites it; on it, dup2 onto itself keeps close-on-exec on older glibc.
-    val childEnd = Libc.fcntl.invokeWithArguments(state, pairedEnd, F_DUPFD_CLOEXEC, HELPER_SOCKET + 1L) as Int
+    val childEnd = Libc.duplicate(state, pairedEnd, HELPER_SOCKET + 1L)
     val moveFailure = if (childEnd < 0) Libc.errno(state) else 0
     closeFd(pairedEnd)
     if (childEnd < 0) {
@@ -732,20 +722,22 @@ private fun receive(
     socket: Int,
 ): HelperReply {
     val data = arena.allocate(HELPER_REFUSAL_BYTES, 8)
-    val vector = arena.allocate(IOVEC_BYTES, 8)
-    vector.set(ADDRESS, 0, data)
-    vector.set(JAVA_LONG, 8, HELPER_REFUSAL_BYTES)
-    val control = arena.allocate(CMSG_SPACE_INT, 8)
-    val header = arena.allocate(MSGHDR_BYTES, 8)
-    header.set(ADDRESS, MSGHDR_IOV, vector)
-    header.set(JAVA_LONG, MSGHDR_IOVLEN, 1L)
-    header.set(ADDRESS, MSGHDR_CONTROL, control)
-    header.set(JAVA_LONG, MSGHDR_CONTROLLEN, CMSG_SPACE_INT)
+    val vector = arena.allocate(SocketMessage.IOVEC)
+    vector.set(ADDRESS, SocketMessage.IOV_BASE, data)
+    vector.set(JAVA_LONG, SocketMessage.IOV_LEN, HELPER_REFUSAL_BYTES)
+    val fdBytes = Int.SIZE_BYTES.toLong()
+    val controlSpace = SocketMessage.cmsgSpace(fdBytes)
+    val control = arena.allocate(controlSpace, SocketMessage.CMSGHDR.byteAlignment())
+    val header = arena.allocate(SocketMessage.MSGHDR)
+    header.set(ADDRESS, SocketMessage.MSG_IOV, vector)
+    header.set(JAVA_LONG, SocketMessage.MSG_IOVLEN, 1L)
+    header.set(ADDRESS, SocketMessage.MSG_CONTROL, control)
+    header.set(JAVA_LONG, SocketMessage.MSG_CONTROLLEN, controlSpace)
     var received: Long
     var errno: Int
     var reset = false
     while (true) {
-        received = Libc.recvmsg.invokeWithArguments(state, socket, header, MSG_CMSG_CLOEXEC) as Long
+        received = Libc.recvmsg.invokeWithArguments(state, socket, header, MessageFlag.CMSG_CLOEXEC.bit) as Long
         errno = if (received < 0) Libc.errno(state) else 0
         if (errno == Errno.EINTR.linux) continue
         // A helper that closed with part of the start unread resets the socket, reported once ahead of its messages.
@@ -757,11 +749,11 @@ private fun receive(
     }
     if (received < 0) return HelperReply.Failed(errno)
     if (received == 0L) return HelperReply.Closed
-    val passed = header.get(JAVA_LONG, MSGHDR_CONTROLLEN) >= CMSG_LEN_INT &&
-        control.get(JAVA_INT, CMSG_LEVEL) == SOL_SOCKET &&
-        control.get(JAVA_INT, CMSG_TYPE) == SCM_RIGHTS
-    val cut = header.get(JAVA_INT, MSGHDR_FLAGS) and MSG_TRUNC != 0
-    return HelperMessage(data, received, if (passed) control.get(JAVA_INT, CMSG_DATA) else -1, cut)
+    val passed = header.get(JAVA_LONG, SocketMessage.MSG_CONTROLLEN) >= SocketMessage.cmsgLen(fdBytes) &&
+        control.get(JAVA_INT, SocketMessage.CMSG_LEVEL) == SOL_SOCKET &&
+        control.get(JAVA_INT, SocketMessage.CMSG_TYPE) == SCM_RIGHTS
+    val cut = header.get(JAVA_INT, SocketMessage.MSG_FLAGS) and MessageFlag.TRUNC.bit != 0
+    return HelperMessage(data, received, if (passed) control.get(JAVA_INT, SocketMessage.CMSG_DATA) else -1, cut)
 }
 
 /** Ends the helper [pid], whether it still waits for the start or already runs the program, and reaps it. */
@@ -811,7 +803,7 @@ internal fun helperSpawnFailed(
     argv: List<String>,
     file: Path?,
     errno: Int,
-): ExecError.StartError = when (errnoOrNull(errno)) {
+): ExecError.StartError = when (Errno.fromLinuxOrNull(errno)) {
     // The file itself cannot run, so no start can; anything else, such as a process limit, fails this start alone.
     Errno.ENOENT, Errno.EACCES, Errno.EPERM, Errno.ENOEXEC ->
         unusable(HelperProblem.NotRunnable, file, SystemCause.ofErrno(errno), errno)
@@ -842,13 +834,6 @@ private fun cacheHome(): Result<Path, ExecError.Unsupported> = cacheHomeOf(BaseD
 internal fun cacheHomeOf(dirs: Result<BaseDirs, DirsError>): Result<Path, ExecError.Unsupported> = when (dirs) {
     is Ok -> Ok(Paths.get(dirs.value.cacheHome.toString()))
     is Err -> Err(ExecError.Unsupported.CacheFolderUnknown(dirs.error))
-}
-
-/** [text] as a NUL-terminated UTF-8 C string in [arena], each unpaired surrogate as U+FFFD, as native passes it. */
-internal fun cString(arena: Arena, text: String): MemorySegment {
-    val bytes = text.encodeUtf8()
-    // Zeroed, so the byte after the copy ends the string.
-    return arena.allocate(bytes.size + 1L).copyFrom(MemorySegment.ofArray(bytes))
 }
 
 /** A null-terminated C array of [strings], freed with [arena]. */
@@ -905,7 +890,7 @@ private fun writeAll(arena: Arena, fd: Int, bytes: ByteArray): ExecError.StdinFa
             }
             if (count == 0L) return WROTE_NONE
             val errno = Libc.errno(state)
-            when (errnoOrNull(errno)) {
+            when (Errno.fromLinuxOrNull(errno)) {
                 Errno.EINTR -> continue
                 Errno.EPIPE -> return null
                 else -> return ExecError.StdinFailed(SystemCause.ofErrno(errno), errno)
@@ -944,7 +929,7 @@ private class Reader(
     private val state = arena.allocate(Libc.stateLayout)
     private val nativeBuffer = arena.allocate(READ_SIZE.toLong())
     private val buffer = ByteArray(READ_SIZE)
-    private val watched = arena.allocate(POLLFD_BYTES * 4, 8)
+    private val watched = arena.allocate(PollFd.LAYOUT, 4)
     private val siginfo = arena.allocate(SIGINFO_BYTES, 8)
     private val count = arena.allocate(JAVA_INT)
     private val wakeValue = arena.allocate(JAVA_LONG)
@@ -1007,10 +992,10 @@ private class Reader(
         val watchesPidfd = !exited && pidfd >= 0
         val fds = open.map { it.fd } + listOfNotNull(pidfd.takeIf { watchesPidfd }) + wake
         fds.forEachIndexed { index, fd ->
-            val offset = index * POLLFD_BYTES
-            watched.set(JAVA_INT, offset, fd)
-            watched.set(JAVA_SHORT, offset + 4, POLLIN)
-            watched.set(JAVA_SHORT, offset + 6, 0.toShort())
+            val offset = index * PollFd.BYTES
+            watched.set(JAVA_INT, offset + PollFd.FD, fd)
+            watched.set(JAVA_SHORT, offset + PollFd.EVENTS, POLLIN)
+            watched.set(JAVA_SHORT, offset + PollFd.REVENTS, 0.toShort())
         }
 
         if ((Libc.poll.invokeWithArguments(state, watched, fds.size.toLong(), -1) as Int) < 0) {
@@ -1037,7 +1022,8 @@ private class Reader(
         }
     }
 
-    private fun ready(index: Int): Boolean = watched.get(JAVA_SHORT, index * POLLFD_BYTES + 6).toInt() != 0
+    private fun ready(index: Int): Boolean =
+        watched.get(JAVA_SHORT, index * PollFd.BYTES + PollFd.REVENTS).toInt() != 0
 
     /**
      * Waits for the exit without reaping the child, then posts what the pipes hold at that moment, then the exit. Only

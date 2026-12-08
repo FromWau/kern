@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.ffm.AT_FDCWD
+import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
 import kotlinx.io.files.Path
 

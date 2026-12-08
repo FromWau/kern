@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.host.Errno
+
 /**
  * The inotify system calls, as Kotlin/Native and the JVM's FFM each reach them; [fd] is an instance's inotify
  * descriptor.
@@ -86,24 +88,6 @@ internal data class InotifyRecord(
 // Room for many events at once; one event is at most its header and a name of NAME_MAX + 1 bytes.
 internal const val INOTIFY_BUFFER_BYTES = 64 * 1024
 
-/**
- * The errno values the inotify calls are judged by, by their Linux x86_64 numbers: one table for the native binding
- * and the JVM's FFM one, so the two cannot judge a failure differently.
- */
-internal enum class InotifyErrno(val number: Int) {
-    ENOENT(2),
-    EINTR(4),
-    EAGAIN(11),
-    ENOTDIR(20),
-    ENOSPC(28),
-    ELOOP(40),
-    ;
-
-    companion object {
-        fun fromOrNull(number: Int): InotifyErrno? = entries.firstOrNull { it.number == number }
-    }
-}
-
 /** What an `inotify_add_watch` answering [wd] with [errno] left means, [why] naming the call and its errno. */
 internal fun addedWatch(
     wd: Int,
@@ -111,10 +95,10 @@ internal fun addedWatch(
     why: () -> String,
 ): AddedWatch = when {
     wd >= 0 -> AddedWatch.Added(wd)
-    else -> when (InotifyErrno.fromOrNull(errno)) {
+    else -> when (Errno.fromLinuxOrNull(errno)) {
         // Each says what the path leads to now, which can change: as for a dangling link, wait on the folder above.
-        InotifyErrno.ENOENT, InotifyErrno.ENOTDIR, InotifyErrno.ELOOP -> AddedWatch.Missing
-        InotifyErrno.ENOSPC -> AddedWatch.LimitReached(why())
+        Errno.ENOENT, Errno.ENOTDIR, Errno.ELOOP -> AddedWatch.Missing
+        Errno.ENOSPC -> AddedWatch.LimitReached(why())
         else -> AddedWatch.Refused(why())
     }
 }
@@ -129,12 +113,12 @@ internal fun inotifyWait(
     errno: Int,
 ): InotifyWait = when {
     ready > 0 && wakeRevents == 0 -> InotifyWait.Ready
-    ready >= 0 || errno == InotifyErrno.EINTR.number -> InotifyWait.Quiet
+    ready >= 0 || errno == Errno.EINTR.linux -> InotifyWait.Quiet
     else -> InotifyWait.Failed
 }
 
 /** What a failed `read` of the inotify descriptor with [errno] answers: no events yet, or null when it failed. */
-internal fun failedRead(errno: Int): List<InotifyRecord>? = when (InotifyErrno.fromOrNull(errno)) {
-    InotifyErrno.EAGAIN, InotifyErrno.EINTR -> emptyList()
+internal fun failedRead(errno: Int): List<InotifyRecord>? = when (Errno.fromLinuxOrNull(errno)) {
+    Errno.EAGAIN, Errno.EINTR -> emptyList()
     else -> null
 }

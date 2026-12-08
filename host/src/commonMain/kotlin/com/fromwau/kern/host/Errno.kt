@@ -44,6 +44,12 @@ public enum class Errno(
     ENOBUFS(SystemCause.NoResources, 105),
     ECONNREFUSED(SystemCause.Other, 111),
     EDQUOT(SystemCause.NoSpace, 122),
+    ;
+
+    public companion object {
+        /** The error Linux numbers [number], or null for one kern does not tell apart. */
+        public fun fromLinuxOrNull(number: Int): Errno? = entries.firstOrNull { it.linux == number }
+    }
 }
 
 /** This error's number on this platform, or null where the platform has none. */

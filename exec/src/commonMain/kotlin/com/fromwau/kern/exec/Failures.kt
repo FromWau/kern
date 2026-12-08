@@ -6,9 +6,6 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 
-/** The [Errno] numbered [number] on Linux, the only system exec starts children on, or null for one it lacks. */
-internal fun errnoOrNull(number: Int): Errno? = Errno.entries.firstOrNull { it.linux == number }
-
 /** Which step of a start failed, as far as the start can tell. */
 internal enum class StartStep {
     /** Changing to the command's working directory. */
@@ -41,7 +38,7 @@ internal fun Command.startFailure(
     program: String,
 ): ExecError.StartError {
     val folder = workingDirectory
-    val known = errnoOrNull(errno)
+    val known = Errno.fromLinuxOrNull(errno)
     return when {
         step == StartStep.WorkingDirectory && (known == Errno.ENOENT || known == Errno.ENOTDIR) && folder != null ->
             ExecError.WorkingDirectoryMissing(folder)
@@ -64,7 +61,7 @@ internal enum class ReadFailure {
 }
 
 /** [ReadFailure] for [errno]. */
-internal fun readFailureOf(errno: Int): ReadFailure = when (errnoOrNull(errno)) {
+internal fun readFailureOf(errno: Int): ReadFailure = when (Errno.fromLinuxOrNull(errno)) {
     Errno.EINTR -> ReadFailure.Interrupted
     Errno.EAGAIN -> ReadFailure.NothingYet
     else -> ReadFailure.Failed
@@ -74,7 +71,7 @@ internal fun readFailureOf(errno: Int): ReadFailure = when (errnoOrNull(errno)) 
 internal fun stopResult(
     pid: Int,
     errno: Int,
-): EmptyResult<ExecError> = if (errno == 0 || errnoOrNull(errno) == Errno.ESRCH) {
+): EmptyResult<ExecError> = if (errno == 0 || Errno.fromLinuxOrNull(errno) == Errno.ESRCH) {
     Ok(Unit)
 } else {
     Err(ExecError.StopFailed(pid, SystemCause.ofStartErrno(errno), errno))

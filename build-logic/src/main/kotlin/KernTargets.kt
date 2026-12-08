@@ -95,8 +95,8 @@ private fun KotlinMultiplatformExtension.kernAndroidNativeTargets() {
 }
 
 /**
- * The targets a module builds beyond those it always builds, each off unless a `gradle.properties` turns it on: kern
- * builds and releases only targets whose tests run on its own machines, and keeps the code for the others.
+ * The targets a module builds beyond those it always builds, each off unless a property turns it on. CI turns on all
+ * but [androidNative] for its tests, and a release publishes what CI tests.
  */
 class KernOptIn(
     /** `kern.appleTargets`: macOS, iOS, tvOS and watchOS. */

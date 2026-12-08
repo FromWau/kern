@@ -93,7 +93,11 @@ private class StreamAppendFile(
     override fun append(bytes: ByteArray): EmptyResult<FileError> {
         if (closed) return Err(FileError.Closed(path))
         if (direct.capacity() < bytes.size) direct = ByteBuffer.allocateDirect(bytes.size)
-        val buffer = direct.clear().put(bytes).flip()
+        // Android's Buffer methods return Buffer, not ByteBuffer, so these do not chain there.
+        val buffer = direct
+        buffer.clear()
+        buffer.put(bytes)
+        buffer.flip()
         return try {
             uninterrupted {
                 while (buffer.hasRemaining()) {

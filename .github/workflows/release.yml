@@ -124,10 +124,12 @@ jobs:
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
 
       # The dotenv plugin reads the environment before .env, so no .env is written. macOS arm64 runners have 7 GB.
+      # Every target the CI workflows above test is published. The NDK targets are only compiled there, so stay off.
       - name: Publish
         env:
           MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME }}
           MAVEN_TOKEN: ${{ secrets.MAVEN_TOKEN }}
         run: >-
           ./gradlew "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8"
+          -Pkern.appleTargets=true -Pkern.mingwTarget=true -Pkern.linuxArm64Target=true -Pkern.webTargets=true
           publishAllPublicationsToVpsRepository

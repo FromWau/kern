@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import com.fromwau.kern.ffm.OpenFlag
 import java.io.FileDescriptor
 import kotlinx.io.Buffer
 import kotlinx.io.files.Path

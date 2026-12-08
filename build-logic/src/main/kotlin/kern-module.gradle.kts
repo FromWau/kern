@@ -49,6 +49,10 @@ val optIn = KernOptIn(
 // A module with no Android implementation sets `kern.androidTarget=false`.
 val androidTarget = findProperty("kern.androidTarget")?.toString()?.toBooleanStrict() ?: true
 
+// A module with code for the JVM and Android alone sets `kern.linuxTarget=false`: an empty linuxX64 target makes no
+// klib, which its publication would still name.
+val linuxTarget = findProperty("kern.linuxTarget")?.toString()?.toBooleanStrict() ?: true
+
 // A module whose code is wrong on iOS sets `kern.iosTargets=false`, and still builds macOS where Apple is opted in.
 val iosTargets = findProperty("kern.iosTargets")?.toString()?.toBooleanStrict() ?: true
 
@@ -96,7 +100,9 @@ kotlin {
         // The Kotlin plugin leaves this attribute unset for a multiplatform jvm() target.
         attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, jvmTargetJdk)
     }
-    linuxX64()
+    if (linuxTarget) {
+        linuxX64()
+    }
     if (optIn.mingw && mingwSupported) {
         mingwX64()
     }
@@ -127,6 +133,11 @@ val jvmTestOnTarget = tasks.register<Test>("jvmTestOnTarget") {
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(jvmTargetJdk) }
 }
 tasks.named("check") { dependsOn(jvmTestOnTarget) }
+
+// No Android test task compiles a module's Android main code, so check would miss an error found only there.
+if (androidTarget) {
+    tasks.named("check") { dependsOn("compileAndroidMain") }
+}
 
 // Kotlin/Native runs no linuxArm64 test on an x86-64 host. With qemu-user-binfmt installed the kernel runs ARM64
 // binaries through qemu, so this is an ordinary native test task, the glibc Kotlin/Native links against loaded from

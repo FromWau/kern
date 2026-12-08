@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.ffm.AT_FDCWD
 import com.fromwau.kern.result.Result
 import kotlinx.io.files.Path
 

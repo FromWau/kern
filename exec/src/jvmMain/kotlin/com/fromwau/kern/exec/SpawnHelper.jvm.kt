@@ -1,5 +1,8 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.ffm.FcntlCommand
+import com.fromwau.kern.ffm.OpenFlag
+import com.fromwau.kern.ffm.cString
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
@@ -30,7 +33,6 @@ internal const val SPAWN_HELPER_RESOURCE = "kern/exec/linux-x86_64/spawn-helper"
 private const val MFD_CLOEXEC = 1
 private const val MFD_ALLOW_SEALING = 2
 private const val MFD_EXEC = 0x10
-private const val F_ADD_SEALS = 1033
 private const val F_SEAL_SEAL = 1L
 private const val F_SEAL_SHRINK = 2L
 private const val F_SEAL_GROW = 4L
@@ -94,7 +96,7 @@ private fun sealedMemfd(helper: ByteArray): Int? = Arena.ofConfined().use { aren
         }
     }
     val seals = F_SEAL_WRITE or F_SEAL_GROW or F_SEAL_SHRINK or F_SEAL_SEAL
-    if (Libc.fcntl.invokeWithArguments(state, fd, F_ADD_SEALS, seals) as Int != 0) {
+    if (Libc.fcntl.invokeWithArguments(state, fd, FcntlCommand.ADD_SEALS.code, seals) as Int != 0) {
         closeFd(fd)
         return null
     }
@@ -175,7 +177,8 @@ private class CallFailed(val errno: Int) : ResultError
 /** [file] opened close-on-exec above [HELPER_SOCKET] with the hash of the bytes read from that descriptor. */
 private fun openHelper(file: Path): Result<Pair<Int, String>, CallFailed> = Arena.ofConfined().use { arena ->
     val state = arena.allocate(Libc.stateLayout)
-    val opened = Libc.open.invokeWithArguments(state, cString(arena, file.toString()), O_RDONLY or O_CLOEXEC, 0) as Int
+    val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit
+    val opened = Libc.open.invokeWithArguments(state, cString(arena, file.toString()), flags, 0) as Int
     if (opened < 0) return Err(CallFailed(Libc.errno(state)))
     val fd = aboveHelperSocket(opened, state)
     if (fd < 0) return Err(CallFailed(Libc.errno(state)))
@@ -200,7 +203,7 @@ private fun openHelper(file: Path): Result<Pair<Int, String>, CallFailed> = Aren
  */
 private fun aboveHelperSocket(fd: Int, state: MemorySegment): Int {
     if (fd > HELPER_SOCKET) return fd
-    val copy = Libc.fcntl.invokeWithArguments(state, fd, F_DUPFD_CLOEXEC, HELPER_SOCKET + 1L) as Int
+    val copy = Libc.duplicate(state, fd, HELPER_SOCKET + 1L)
     // close captures no state, so the copy's errno stays.
     closeFd(fd)
     return copy

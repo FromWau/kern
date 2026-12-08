@@ -1,5 +1,9 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.ffm.AF_UNIX
+import com.fromwau.kern.ffm.DescriptorFlag
+import com.fromwau.kern.ffm.FcntlCommand
+import com.fromwau.kern.ffm.MessageFlag
 import com.fromwau.kern.host.LinuxCpu
 import com.fromwau.kern.host.currentLinuxCpu
 import com.fromwau.kern.text.encodeUtf8
@@ -131,7 +135,7 @@ internal object LibC {
     fun duplicate(
         call: Call,
         fd: Int,
-    ): Int = fcntl.invoke(call.state, fd, F_DUPFD_CLOEXEC, 0) as Int
+    ): Int = fcntl.invoke(call.state, fd, FcntlCommand.DUPFD_CLOEXEC.code, 0) as Int
 
     fun close(fd: Int) {
         val _ = close.invoke(fd) as Int
@@ -164,38 +168,15 @@ internal object LibC {
         capacity: Int,
     ): Int = epollWait.invoke(call.state, epoll, events, capacity, -1) as Int
 
-    /** `struct msghdr`, `struct iovec` and `struct epoll_event` as 64-bit Linux lays them out. */
+    /** `struct epoll_event` as 64-bit Linux lays it out. */
     object Layout {
-        val MSGHDR = MemoryLayout.structLayout(
-            ADDRESS.withName("msg_name"),
-            JAVA_INT.withName("msg_namelen"),
-            MemoryLayout.paddingLayout(4),
-            ADDRESS.withName("msg_iov"),
-            JAVA_LONG.withName("msg_iovlen"),
-            ADDRESS.withName("msg_control"),
-            JAVA_LONG.withName("msg_controllen"),
-            JAVA_INT.withName("msg_flags"),
-            MemoryLayout.paddingLayout(4),
-        )
-        val MSG_IOV: Long = MSGHDR.offsetOf("msg_iov")
-        val MSG_IOVLEN: Long = MSGHDR.offsetOf("msg_iovlen")
-        val MSG_CONTROL: Long = MSGHDR.offsetOf("msg_control")
-        val MSG_CONTROLLEN: Long = MSGHDR.offsetOf("msg_controllen")
-        val MSG_FLAGS: Long = MSGHDR.offsetOf("msg_flags")
-
-        val IOVEC = MemoryLayout.structLayout(ADDRESS.withName("iov_base"), JAVA_LONG.withName("iov_len"))
-        val IOV_LEN: Long = IOVEC.offsetOf("iov_len")
-
         // x86-64 packs epoll_event, so its 64-bit data follows the 32-bit events directly; every other ABI aligns it.
         private val packed = currentLinuxCpu == LinuxCpu.X86_64
         val EPOLL_EVENT_BYTES: Long = if (packed) 12 else 16
         val EPOLL_DATA: Long = if (packed) 4 else 8
-
-        private fun MemoryLayout.offsetOf(name: String): Long = byteOffset(MemoryLayout.PathElement.groupElement(name))
     }
 
     private const val ERRNO = "errno"
-    private const val AF_UNIX = 1
     private const val SOCK_STREAM = 1
     private val NONBLOCK = DescriptorFlag.NONBLOCK.bit
     private val CLOEXEC = DescriptorFlag.CLOEXEC.bit
@@ -203,25 +184,8 @@ internal object LibC {
     private val RECEIVE_FLAGS = MessageFlag.DONTWAIT.bit or MessageFlag.CMSG_CLOEXEC.bit
     private val SEND_FLAGS = MessageFlag.DONTWAIT.bit or MessageFlag.NOSIGNAL.bit
     private const val SHUT_WR = 1
-    private const val F_DUPFD_CLOEXEC = 1030
     private const val SUN_PATH_OFFSET = 2L
     private const val SUN_PATH_BYTES = 108
-}
-
-/** The flags a new descriptor gets: `SOCK_*`, `EFD_*` and `EPOLL_CLOEXEC` share these values. */
-internal enum class DescriptorFlag(val bit: Int) {
-    NONBLOCK(0x800),
-    CLOEXEC(0x80000),
-}
-
-/** The `MSG_*` flags of `recvmsg` and `sendmsg`. */
-internal enum class MessageFlag(val bit: Int) {
-    DONTWAIT(0x40),
-    NOSIGNAL(0x4000),
-    CMSG_CLOEXEC(0x40000000),
-
-    /** Set by `recvmsg` where control data, descriptors the system closed among it, was discarded. */
-    CTRUNC(0x8),
 }
 
 /** What `epoll_ctl` is asked to do. */

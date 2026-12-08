@@ -1,5 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.ffm.AT_FDCWD
+import com.fromwau.kern.ffm.FcntlCommand
+import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
@@ -24,8 +27,6 @@ import kotlinx.io.files.Path
 private const val AT_EMPTY_PATH = 0x1000
 private const val AT_SYMLINK_NOFOLLOW = 0x100
 private const val STATX_BASIC_STATS = 0x7ff
-private const val F_GETFL = 3
-private const val F_SETFL = 4
 private const val READ_CHUNK_BYTES = 8192L
 private const val AT_REMOVEDIR = 0x200
 
@@ -292,9 +293,9 @@ internal class FfmFiles private constructor() {
         path: Path,
     ): Exception? = Arena.ofConfined().use { arena ->
         val state = arena.allocate(stateLayout)
-        val status = fcntl.invokeWithArguments(state, fd, F_GETFL, 0) as Int
-        val cleared = status >= 0 &&
-            fcntl.invokeWithArguments(state, fd, F_SETFL, status and OpenFlag.NONBLOCK.bit.inv()) as Int >= 0
+        val status = fcntl.invokeWithArguments(state, fd, FcntlCommand.GETFL.code, 0) as Int
+        val blocking = status and OpenFlag.NONBLOCK.bit.inv()
+        val cleared = status >= 0 && fcntl.invokeWithArguments(state, fd, FcntlCommand.SETFL.code, blocking) as Int >= 0
         if (cleared) null else failure(state.errno(), path)
     }
 
@@ -385,9 +386,6 @@ internal sealed interface Opened {
 
 /** The bytes a path is named by, as java.nio encodes it, so both name the same file. */
 private val pathCharset: Charset by lazy { fileNameEncoding ?: Charsets.UTF_8 }
-
-/** `AT_FDCWD`, which makes [FfmFiles.openAt] take its name as a path. */
-internal const val AT_FDCWD = -100
 
 /** A source reading straight from [fd], open on [path], whose info is read from the open file itself. */
 private class DescriptorSource(

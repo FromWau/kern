@@ -39,6 +39,10 @@ kotlin {
         }
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
+        jvmAndroidMain.dependencies {
+            // The open flags Linux numbers per CPU, which Android's OsConstants lacks in part.
+            implementation(project(":ffm"))
+        }
 
         // Linux and Apple lock a file with fcntl, which Windows does not have; mingw keeps its own LockFileEx.
         val posixMain = create("posixMain") {

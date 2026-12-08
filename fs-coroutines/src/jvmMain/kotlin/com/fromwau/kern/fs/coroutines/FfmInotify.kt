@@ -1,6 +1,10 @@
 package com.fromwau.kern.fs.coroutines
 
-import com.fromwau.kern.text.encodeUtf8
+import com.fromwau.kern.ffm.DescriptorFlag
+import com.fromwau.kern.ffm.POLLIN
+import com.fromwau.kern.ffm.PollFd
+import com.fromwau.kern.ffm.cString
+import com.fromwau.kern.host.Errno
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -13,13 +17,6 @@ import java.lang.foreign.ValueLayout.JAVA_SHORT
 import java.lang.invoke.MethodHandle
 import java.lang.invoke.VarHandle
 
-/** The `inotify_init1` and `eventfd` flags, which share their values, the same on x86_64 and aarch64. */
-private enum class InitFlag(val bit: Int) {
-    NONBLOCK(0x800),
-    CLOEXEC(0x80000),
-}
-
-private const val POLLIN: Short = 1
 private const val EVENT_HEADER = 16L
 
 /**
@@ -52,12 +49,12 @@ internal class FfmInotifyCalls : InotifyCalls {
 
     private fun MemorySegment.failed(call: String): String {
         val errno = errnoNumber()
-        return callFailed(call, errno, InotifyErrno.fromOrNull(errno)?.name)
+        return callFailed(call, errno, Errno.fromLinuxOrNull(errno)?.name)
     }
 
     override fun open(): OpenedInotify = Arena.ofConfined().use { arena ->
         val state = arena.allocate(stateLayout)
-        val flags = InitFlag.NONBLOCK.bit or InitFlag.CLOEXEC.bit
+        val flags = DescriptorFlag.NONBLOCK.bit or DescriptorFlag.CLOEXEC.bit
         val inotify = inotifyInit1.invokeWithArguments(state, flags) as Int
         if (inotify < 0) return OpenedInotify.Refused(state.failed("inotify_init1"))
         val wake = eventfd.invokeWithArguments(state, 0, flags) as Int
@@ -91,14 +88,15 @@ internal class FfmInotifyCalls : InotifyCalls {
         millis: Int,
     ): InotifyWait = Arena.ofConfined().use { arena ->
         val state = arena.allocate(stateLayout)
-        // Two struct pollfd of an int fd, a short events and a short revents each; zeroed, so no revents yet.
-        val requests = arena.allocate(16, 4)
-        requests.set(JAVA_INT, 0, fds.inotify)
-        requests.set(JAVA_SHORT, 4, POLLIN)
-        requests.set(JAVA_INT, 8, fds.wake)
-        requests.set(JAVA_SHORT, 12, POLLIN)
+        // Zeroed, so no revents yet.
+        val requests = arena.allocate(PollFd.LAYOUT, 2)
+        val wakeAt = PollFd.BYTES
+        requests.set(JAVA_INT, PollFd.FD, fds.inotify)
+        requests.set(JAVA_SHORT, PollFd.EVENTS, POLLIN)
+        requests.set(JAVA_INT, wakeAt + PollFd.FD, fds.wake)
+        requests.set(JAVA_SHORT, wakeAt + PollFd.EVENTS, POLLIN)
         val ready = pollCall.invokeWithArguments(state, requests, 2L, millis) as Int
-        inotifyWait(ready, requests.get(JAVA_SHORT, 14).toInt(), state.errnoNumber())
+        inotifyWait(ready, requests.get(JAVA_SHORT, wakeAt + PollFd.REVENTS).toInt(), state.errnoNumber())
     }
 
     override fun read(fd: Int): List<InotifyRecord>? = Arena.ofConfined().use { arena ->
@@ -129,11 +127,4 @@ internal class FfmInotifyCalls : InotifyCalls {
         val _ = closeCall.invokeWithArguments(fds.inotify)
         val _ = closeCall.invokeWithArguments(fds.wake)
     }
-}
-
-/** [text] as a NUL-terminated UTF-8 C string in [arena], each unpaired surrogate as U+FFFD, as native passes it. */
-private fun cString(arena: Arena, text: String): MemorySegment {
-    val bytes = text.encodeUtf8()
-    // Zeroed, so the byte after the copy ends the string.
-    return arena.allocate(bytes.size + 1L).copyFrom(MemorySegment.ofArray(bytes))
 }

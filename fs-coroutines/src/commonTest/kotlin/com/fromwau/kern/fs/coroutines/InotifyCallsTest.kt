@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.host.Errno
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -10,9 +11,9 @@ class InotifyCallsTest {
     @Test
     fun `a watch added is Added and a refused one says why by its errno`() {
         assertEquals(AddedWatch.Added(3), addedWatch(3, 0, why))
-        assertEquals(AddedWatch.Missing, addedWatch(-1, InotifyErrno.ENOENT.number, why))
-        assertEquals(AddedWatch.Missing, addedWatch(-1, InotifyErrno.ENOTDIR.number, why))
-        assertEquals(AddedWatch.LimitReached("why"), addedWatch(-1, InotifyErrno.ENOSPC.number, why))
+        assertEquals(AddedWatch.Missing, addedWatch(-1, Errno.ENOENT.linux, why))
+        assertEquals(AddedWatch.Missing, addedWatch(-1, Errno.ENOTDIR.linux, why))
+        assertEquals(AddedWatch.LimitReached("why"), addedWatch(-1, Errno.ENOSPC.linux, why))
         assertEquals(AddedWatch.Refused("why"), addedWatch(-1, EACCES, why))
     }
 
@@ -27,14 +28,14 @@ class InotifyCallsTest {
         assertEquals(InotifyWait.Ready, inotifyWait(ready = 1, wakeRevents = 0, errno = 0))
         assertEquals(InotifyWait.Quiet, inotifyWait(ready = 1, wakeRevents = 1, errno = 0))
         assertEquals(InotifyWait.Quiet, inotifyWait(ready = 0, wakeRevents = 0, errno = 0))
-        assertEquals(InotifyWait.Quiet, inotifyWait(ready = -1, wakeRevents = 0, errno = InotifyErrno.EINTR.number))
+        assertEquals(InotifyWait.Quiet, inotifyWait(ready = -1, wakeRevents = 0, errno = Errno.EINTR.linux))
         assertEquals(InotifyWait.Failed, inotifyWait(ready = -1, wakeRevents = 0, errno = EBADF))
     }
 
     @Test
     fun `a read with nothing yet or interrupted is empty and any other failure is none`() {
-        assertEquals(emptyList(), failedRead(InotifyErrno.EAGAIN.number))
-        assertEquals(emptyList(), failedRead(InotifyErrno.EINTR.number))
+        assertEquals(emptyList(), failedRead(Errno.EAGAIN.linux))
+        assertEquals(emptyList(), failedRead(Errno.EINTR.linux))
         assertEquals(null, failedRead(EBADF))
     }
 

@@ -34,6 +34,11 @@ kotlin {
             api(libs.kotlinx.coroutines.core)
         }
 
+        jvmMain.dependencies {
+            // The inotify flags, the pollfd layout and C strings the FFM watcher hands libc.
+            implementation(project(":ffm"))
+        }
+
         commonTest.dependencies {
             implementation(project(":test-support"))
             implementation(project(":fs-test"))
