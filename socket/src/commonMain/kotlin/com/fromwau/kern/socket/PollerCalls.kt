@@ -32,7 +32,7 @@ internal interface PollerCalls {
     fun startThread(
         name: String,
         body: () -> Unit,
-    ): Result<PollerThread, SocketError.Failed>
+    ): Result<PollerThread, SocketError.Failed> = startPollerThread(name, body)
 }
 
 /** An epoll's descriptor and the eventfd beside it that ends its waits. */

@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.effectiveUserId
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
@@ -11,7 +12,6 @@ import platform.posix.O_CLOEXEC
 import platform.posix.O_RDONLY
 import platform.posix.close
 import platform.posix.fsync
-import platform.posix.geteuid
 import platform.posix.open
 import platform.posix.stat
 
@@ -21,21 +21,13 @@ internal actual fun fileIdentity(path: Path): FileIdentity? = memScoped {
     if (stat(path.toString(), info.ptr) != 0) return@memScoped null
     FileIdentity(
         linkCount = info.st_nlink.convert(),
-        ownedByCurrentUser = info.st_uid == geteuid(),
+        ownedByCurrentUser = info.st_uid.toLong() == effectiveUserId,
         carriesAttributes = carriesAttributes(path),
     )
 }
 
 /** Whether [path] has an ACL or extended attributes, following symlinks. */
 internal expect fun carriesAttributes(path: Path): Boolean
-
-internal actual fun isSameFile(
-    first: Path,
-    second: Path,
-): Boolean {
-    val key = fileKeyOrNull(first) ?: return false
-    return key == fileKeyOrNull(second)
-}
 
 internal actual fun syncDirectory(directory: Path): Exception? = sync(directory)
 

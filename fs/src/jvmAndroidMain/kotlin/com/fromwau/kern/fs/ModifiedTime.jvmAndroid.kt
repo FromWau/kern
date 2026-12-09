@@ -4,7 +4,6 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 import java.nio.file.Files
-import java.nio.file.Paths
 import java.nio.file.attribute.FileTime
 import kotlin.time.Instant
 
@@ -13,7 +12,7 @@ public actual fun setLastModified(
     path: Path,
     time: Instant,
 ) {
-    val file = Paths.get(path.toString())
+    val file = path.toNio()
     val stamp = java.time.Instant.ofEpochSecond(time.epochSeconds, time.nanosecondsOfSecond.toLong())
     Files.setLastModifiedTime(file, FileTime.from(stamp))
     // The JDK answers success where it stored another time, such as 1970 for 1601 on Linux.

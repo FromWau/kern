@@ -7,6 +7,7 @@ import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.of
 import com.fromwau.kern.fs.pathError
+import com.fromwau.kern.fs.setFilePermissions
 import com.fromwau.kern.fs.setLastModified
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
@@ -18,6 +19,7 @@ import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.io.files.Path
+import kotlinx.io.files.SystemTemporaryDirectory
 
 /**
  * A new, empty folder of its own for a test, `kern-scratch-<uuid>` directly under the temp folder: `$TMPDIR` when it
@@ -52,8 +54,8 @@ private const val SCRATCH_MODE = 0b111_101_101
 internal fun tempRoot(env: (String) -> String?): Path =
     env("TMPDIR")?.let(::Path)?.takeIf { it.isAbsolute } ?: platformTempRoot()
 
-/** The platform's own temp folder, as an absolute path. */
-internal expect fun platformTempRoot(): Path
+/** The platform's own temp folder, or `/tmp` where that is not absolute, as Linux's is empty without TMPDIR or TMP. */
+internal fun platformTempRoot(): Path = SystemTemporaryDirectory.takeIf { it.isAbsolute } ?: Path("/tmp")
 
 /**
  * Makes this path a symlink to [target], stored as given, exactly as `createSymlink` from kern:fs does: a relative
@@ -101,15 +103,15 @@ public expect fun Path.hardLinkTo(target: Path): EmptyResult<FileError>
 
 /**
  * Sets the permission bits of what this path reaches, following symlinks, to [bits], such as `0b110_000_000` for
- * `600`, setuid, setgid and sticky included. The JVM on a file system without unix attributes sets the nine
- * permission bits alone, and Windows, native or JVM, keeps only whether the owner may write, as the file's read-only
- * flag.
+ * `600`, setuid, setgid and sticky included. Windows native keeps only whether the owner may write, as the file's
+ * read-only flag.
  *
  * @return [FileError.NotFound] when nothing is at this path; [FileError.InvalidName], [FileError.NameTooLong] or
  *   [FileError.NotFound] for a path an fs call would refuse; or [FileError.WriteFailed], with the cause an fs call
  *   gives, when the bits could not be set.
  */
-public expect fun Path.chmod(bits: Int): EmptyResult<FileError>
+@OptIn(InternalKernApi::class)
+public fun Path.chmod(bits: Int): EmptyResult<FileError> = changed { setFilePermissions(this, bits) }
 
 /**
  * Makes a FIFO, a named pipe, at this path, with the permissions the umask leaves of `666`, and the missing folders on
@@ -134,10 +136,14 @@ public expect fun Path.mkfifo(): EmptyResult<FileError>
  *   gives, when the time could not be set.
  */
 @OptIn(InternalKernApi::class)
-public fun Path.setModifiedAt(at: Instant): EmptyResult<FileError> {
+public fun Path.setModifiedAt(at: Instant): EmptyResult<FileError> = changed { setLastModified(this, at) }
+
+/** Runs [change], an fs call on what this path reaches, answering a throw as fs causes it, NotFound or WriteFailed. */
+@OptIn(InternalKernApi::class)
+private inline fun Path.changed(change: () -> Unit): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }
     return try {
-        setLastModified(this, at)
+        change()
         Ok(Unit)
     } catch (e: Exception) {
         val cause = SystemCause.of(e)

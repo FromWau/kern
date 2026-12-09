@@ -1,11 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.host.effectiveUserId
 import kotlinx.io.files.Path
-
-// java.nio answers `unix:uid` as the uid_t's bits in a signed Int.
-public actual fun currentUserId(): Long? = effectiveUserId?.toUInt()?.toLong()
 
 internal actual fun fileInfoAt(path: Path): FileInfo = FfmFiles.calls().infoAt(path, followLinks = true)
 

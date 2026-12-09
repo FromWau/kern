@@ -20,6 +20,7 @@ object SocketsWithoutNativeAccess {
         println(UnixSocket.connect(Path(args[0], "file").toString()))
         println(UnixSocketServer.listen(Path(args[0], "server").toString()))
         println(UnixSocket.pair())
+        println(OwnedFd(0).dup())
     }
 }
 
@@ -32,7 +33,7 @@ class NativeAccessDeniedJvmTest {
     }
 
     @Test
-    fun `a JVM that denies native access answers Unsupported for a connect a listen and a pair`() {
+    fun `a JVM that denies native access answers Unsupported for a connect a listen a pair and a dup`() {
         assumeTrue(Runtime.version().feature() >= 24, "no --illegal-native-access before JDK 24")
         // A file to connect to, since a connect finds a missing path NotFound before it reaches the system.
         Path(scratch, "file").writeText("").assertSuccess()
@@ -44,6 +45,7 @@ class NativeAccessDeniedJvmTest {
         val printed = run.output.lines().filter { it.isNotBlank() && !it.startsWith("Picked up ") }
         assertEquals(
             listOf(
+                "Error(error=Unsupported(why=NativeAccessDenied))",
                 "Error(error=Unsupported(why=NativeAccessDenied))",
                 "Error(error=Unsupported(why=NativeAccessDenied))",
                 "Error(error=Unsupported(why=NativeAccessDenied))",

@@ -12,7 +12,7 @@ import platform.posix.strlen
 public actual object SystemStarter : Starter {
     actual override fun start(command: Command): Result<Child, ExecError.StartError> =
         startChecked(command, ::inheritedEnvironment) { name, program, environment ->
-            startLinuxChild(command, name, program, environment)
+            LinuxStarter.start(command, name, program, environment)
         }
 }
 

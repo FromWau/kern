@@ -54,6 +54,14 @@ class WatchServiceRenameJvmTest {
     }
 
     @Test
+    fun `a file where a folder on the way belongs is Missing`() {
+        dir.createDirectories().assertSuccess()
+        (dir / "config.toml").writeText("a").assertSuccess()
+
+        assertEquals(FolderWatch.Missing, openFolderWaker(mapOf(dir / "config.toml" / "sub" to setOf("app.toml"))))
+    }
+
+    @Test
     fun `a write in a folder renamed away and back is answered within a few slices`() = runTest {
         folder.createDirectories().assertSuccess()
         file.writeText("a").assertSuccess()

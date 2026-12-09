@@ -236,6 +236,25 @@ public class Writer internal constructor(
         write(name, inPlace, executable, replaceLink, kept = null, modifiedAt) { it.write(bytes) }
 
     /**
+     * [writeBytes] by rename, the new file given exactly [permissions] before any content goes in, for a kern module
+     * that keeps a file with a mode of its own, as exec keeps its spawn helper `r-x------`.
+     */
+    @InternalKernApi
+    public fun writeBytesWith(
+        name: String,
+        bytes: ByteArray,
+        permissions: Permissions,
+    ): Result<Written, FileError> = write(
+        name = name,
+        inPlace = false,
+        executable = false,
+        replaceLink = false,
+        kept = null,
+        modifiedAt = null,
+        permissions = permissions.bits,
+    ) { it.write(bytes) }
+
+    /**
      * Copies the file at [source], a path of your choosing that may lie anywhere, to [name] below the root, as
      * [writeText] writes it. The content is streamed, never held in memory whole.
      *
@@ -743,7 +762,7 @@ public class Writer internal constructor(
 
     /**
      * Writes [name] as [writeBytes] describes, [content] putting what goes in, [kept] carried over from a copy, or else
-     * [modifiedAt] given to the new file.
+     * [modifiedAt] given to the new file, and [permissions] in place of the ones it would get when not null.
      */
     private fun write(
         name: String,
@@ -752,9 +771,10 @@ public class Writer internal constructor(
         replaceLink: Boolean,
         kept: KeptAttributes?,
         modifiedAt: Instant?,
+        permissions: Int? = null,
         content: (Sink) -> Unit,
     ): Result<Written, FileError> = named(name, makes = true) { session ->
-        val written = beginWrite(session, name, inPlace, executable, replaceLink, kept, modifiedAt)
+        val written = beginWrite(session, name, inPlace, executable, replaceLink, kept, modifiedAt, permissions)
             .flatMap { it.put(content) }
         if (written is Result.Error) Err(failedWrite(written.error)) else written
     }
@@ -771,6 +791,7 @@ public class Writer internal constructor(
         replaceLink: Boolean,
         kept: KeptAttributes?,
         modifiedAt: Instant?,
+        permissions: Int? = null,
     ): Result<OpenWrite, FileError> {
         val spot = session.walk(name, LastName.Entry, makeFolders = true, folderMode = folderMode)
             .getOrElse { return Err(it) }
@@ -796,6 +817,7 @@ public class Writer internal constructor(
             modified = modifiedTimeFor(modifiedAt, kept),
             newFileMode = SHARED_FILE_MODE,
             canUndo = if (folder is PathLevel) ({ !folder.provedOtherThan(begunIn) }) else ({ true }),
+            givenPermissions = permissions,
         )
         return if (inPlace && there != FileType.Symlink) {
             if (existed) path.partialBackupTooLong(spot.level.pathOf(spot.name))?.let { return it }

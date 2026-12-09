@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import kotlinx.io.Buffer
 import kotlinx.io.IOException
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
@@ -28,6 +29,45 @@ internal interface FileSource : RawSource {
      * read, also when the path no longer names the open file where the platform can tell.
      */
     fun info(): FileInfo
+}
+
+/** How much a [ChunkedSource] on a descriptor reads at most at once. */
+internal const val READ_CHUNK_BYTES = 8192
+
+/**
+ * A [FileSource] over [readOnce], which reads up to the asked-for bytes into the start of the array it is given and
+ * answers how many, 0 at the end, throwing why it could not; it reads [chunkBytes] at most at once. [readInfo] answers
+ * [info], and [onClose] runs on the first close.
+ */
+internal class ChunkedSource(
+    chunkBytes: Int,
+    private val readOnce: (chunk: ByteArray, size: Int) -> Int,
+    private val readInfo: () -> FileInfo,
+    private val onClose: () -> Unit,
+) : FileSource {
+    private val chunk = ByteArray(chunkBytes)
+    private var closed = false
+
+    override fun info(): FileInfo = readInfo()
+
+    override fun readAtMostTo(
+        sink: Buffer,
+        byteCount: Long,
+    ): Long {
+        require(byteCount >= 0L) { "byteCount: $byteCount" }
+        check(!closed) { "closed" }
+        if (byteCount == 0L) return 0L
+        val count = readOnce(chunk, minOf(byteCount, chunk.size.toLong()).toInt())
+        if (count == 0) return -1L
+        sink.write(chunk, 0, count)
+        return count.toLong()
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        onClose()
+    }
 }
 
 /**

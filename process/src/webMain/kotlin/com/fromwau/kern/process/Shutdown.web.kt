@@ -16,7 +16,7 @@ import kotlin.js.ExperimentalWasmJsInterop
 internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError> {
     if (!isNode()) return Err(ShutdownError.Unsupported)
     for (request in ShutdownRequest.entries) {
-        onProcessSignal(request.signalName) { exitAfterHandler(request, onRequest, ::processExit) }
+        onProcessSignal("SIG${request.signalName}") { exitAfterHandler(request, onRequest, ::processExit) }
     }
     return Ok(Unit)
 }
@@ -40,7 +40,7 @@ internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, Sh
     if (!isNode()) return Err(ShutdownError.Unsupported)
     val stop = RecordedStop(exitCode)
     for (request in ShutdownRequest.entries) {
-        onProcessSignal(request.signalName) {
+        onProcessSignal("SIG${request.signalName}") {
             stop.onRequest(request)?.let(::processExit)
         }
     }
@@ -72,13 +72,6 @@ internal class RecordedStop(private val exitCode: Int?) : ShutdownStop {
     /** The code to set as the process exits, or null to leave the exit's own. */
     fun exitCodeAtExit(): Int? = if (laterRequest) null else request?.let { exitCode ?: it.exitCode }
 }
-
-private val ShutdownRequest.signalName: String
-    get() = when (this) {
-        ShutdownRequest.Interrupt -> "SIGINT"
-        ShutdownRequest.Terminate -> "SIGTERM"
-        ShutdownRequest.Hangup -> "SIGHUP"
-    }
 
 private fun onProcessSignal(name: String, listener: () -> Unit): Unit = js("{ process.on(name, listener); }")
 

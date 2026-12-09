@@ -4,7 +4,6 @@ package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.alreadyExists
-import com.fromwau.kern.fs.ofWindowsError
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.fs.win32.kern_fs_CreateHardLinkW
 import com.fromwau.kern.fs.win32.kern_fs_lastError
@@ -17,11 +16,6 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.convert
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
-import platform.posix.ENOENT
-import platform.posix.S_IREAD
-import platform.posix.S_IWRITE
-import platform.posix.chmod
-import platform.posix.errno
 import platform.windows.ERROR_ALREADY_EXISTS
 
 public actual fun Path.hardLinkTo(target: Path): EmptyResult<FileError> {
@@ -33,20 +27,8 @@ public actual fun Path.hardLinkTo(target: Path): EmptyResult<FileError> {
     return Err(FileError.WriteFailed(this, SystemCause.ofWindowsError(code), IOException("$this: windows error $code")))
 }
 
-// The C runtime keeps only whether the owner may write, as the read-only flag.
-public actual fun Path.chmod(bits: Int): EmptyResult<FileError> {
-    pathError()?.let { return Err(it) }
-    val mode = if (bits and OWNER_WRITE != 0) S_IREAD or S_IWRITE else S_IREAD
-    if (chmod(toString(), mode.convert()) == 0) return Ok(Unit)
-    val code = errno
-    if (code == ENOENT) return Err(FileError.NotFound(this))
-    return Err(FileError.WriteFailed(this, SystemCause.ofErrno(code), IOException("$this: errno $code")))
-}
-
 public actual fun Path.mkfifo(): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }
     parentsMade()?.let { return Err(it) }
     return Err(FileError.WriteFailed(this, SystemCause.Other, UnsupportedOperationException("Windows has no FIFOs")))
 }
-
-private const val OWNER_WRITE = 0b010_000_000

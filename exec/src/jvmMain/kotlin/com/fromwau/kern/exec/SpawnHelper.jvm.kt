@@ -3,25 +3,21 @@ package com.fromwau.kern.exec
 import com.fromwau.kern.ffm.FcntlCommand
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.cString
+import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.Permissions
+import com.fromwau.kern.fs.privateWriter
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.result.getOrElse
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.JAVA_BYTE
-import java.nio.file.AccessDeniedException
-import java.nio.file.FileAlreadyExistsException
-import java.nio.file.FileSystemLoopException
-import java.nio.file.Files
-import java.nio.file.NoSuchFileException
-import java.nio.file.NotDirectoryException
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.io.files.Path as IoPath
@@ -105,8 +101,8 @@ private fun sealedMemfd(helper: ByteArray): Int? = Arena.ofConfined().use { aren
 
 /**
  * kern's spawn helper [helper] written to [cache]'s kern/exec folder for this user, its name holding its content's
- * hash, and opened, or why it cannot be used: no helper in the jar, a folder someone besides this user may change, a
- * folder it cannot be written to, or a file of that name that holds something else.
+ * hash, and opened, or why it cannot be used: no helper in the jar, a folder that is not this user's alone, a folder
+ * it cannot be written to, or a file of that name that holds something else.
  */
 internal fun spawnHelperIn(
     cache: Path,
@@ -114,43 +110,52 @@ internal fun spawnHelperIn(
 ): Result<SpawnHelperFd, ExecError.Unsupported> {
     helper ?: return Err(noHelper)
     val hash = sha256(helper)
-    val kern = cache.resolve("kern")
-    val folder = kern.resolve("exec")
-    val file = folder.resolve("spawn-helper-${hash.take(HASH_PREFIX_CHARS)}")
-    return try {
-        if (!Files.exists(cache)) {
-            Files.createDirectories(cache, PosixFilePermissions.asFileAttribute(OWNER_ONLY_FOLDER))
-        }
-        untrusted(cache)?.let { return Err(it) }
-        Files.createDirectories(folder, PosixFilePermissions.asFileAttribute(OWNER_ONLY_FOLDER))
-        Files.setPosixFilePermissions(folder, OWNER_ONLY_FOLDER)
-        (untrusted(kern) ?: untrusted(folder))?.let { return Err(it) }
-        if (!Files.exists(file)) write(folder, file, helper)
-        val opened = when (val answer = openHelper(file)) {
-            is Ok -> answer.value
-            is Err -> {
-                val errno = answer.error.errno
-                return Err(unusable(HelperProblem.NotStored, file, SystemCause.ofErrno(errno), errno))
-            }
-        }
-        // Another process of this user may have put something else there; only the helper's own bytes run.
-        if (opened.second == hash) {
-            Ok(SpawnHelperFd(opened.first, file))
-        } else {
-            closeFd(opened.first)
-            Err(unusable(HelperProblem.ForeignContent, file))
-        }
-    } catch (e: Exception) {
-        Err(unusable(HelperProblem.NotStored, folder, causeOf(e)))
+    val folder = cache.resolve("kern").resolve("exec")
+    val name = "spawn-helper-${hash.take(HASH_PREFIX_CHARS)}"
+    // Each level is its own private writer, since a writer judges only its root.
+    val exec = IoPath(cache.toString())
+        .privateWriter()
+        .flatMap { it.privateWriter("kern") }
+        .flatMap { it.privateWriter("exec") }
+        .getOrElse { return Err(unusableFolder(it, folder)) }
+    val stored = when (val there = exec.info(name)) {
+        is Ok -> null
+        is Err -> if (there.error is FileError.NotFound) exec.writeBytesWith(name, helper, OWNER_READ_RUN) else there
     }
+    if (stored is Err) return Err(unusableFolder(stored.error, folder))
+    val file = Path.of(exec.root.toString(), name)
+    val opened = when (val answer = openHelper(file)) {
+        is Ok -> answer.value
+        is Err -> {
+            val errno = answer.error.errno
+            return Err(unusable(HelperProblem.NotStored, file, SystemCause.ofErrno(errno), errno))
+        }
+    }
+    // Another process of this user may have put something else there; only the helper's own bytes run.
+    if (opened.second == hash) return Ok(SpawnHelperFd(opened.first, file))
+    closeFd(opened.first)
+    return Err(unusable(HelperProblem.ForeignContent, file))
 }
 
-/** What the JDK's file API said by the type of [failure], which carries no error number. */
-private fun causeOf(failure: Exception): SystemCause = when (failure) {
-    is AccessDeniedException -> SystemCause.Denied
-    is NoSuchFileException, is NotDirectoryException -> SystemCause.NotFound
-    is FileAlreadyExistsException -> SystemCause.AlreadyExists
-    is FileSystemLoopException -> SystemCause.Loop
+/**
+ * [HelperProblem.FolderUntrusted] naming the folder fs refused for [error], or else [HelperProblem.NotStored] naming
+ * [folder] with the cause fs gave.
+ */
+private fun unusableFolder(
+    error: FileError,
+    folder: Path,
+): ExecError.Unsupported.HelperUnusable = when (error) {
+    is FileError.Refused -> unusable(HelperProblem.FolderUntrusted, Path.of(error.path.toString()))
+    else -> unusable(HelperProblem.NotStored, folder, error.systemCause())
+}
+
+/** What the system said behind this error, where fs carries it; something else in the way is AlreadyExists. */
+private fun FileError.systemCause(): SystemCause = when (this) {
+    is FileError.Inaccessible -> cause
+    is FileError.WriteFailed -> cause
+    is FileError.RestoreFailed -> cause
+    is FileError.NotFound -> SystemCause.NotFound
+    is FileError.NotADirectory, is FileError.NotRegularFile, is FileError.AlreadyExists -> SystemCause.AlreadyExists
     else -> SystemCause.Other
 }
 
@@ -162,14 +167,6 @@ internal fun unusable(
     errno: Int? = null,
 ): ExecError.Unsupported.HelperUnusable =
     ExecError.Unsupported.HelperUnusable(why, path?.let { IoPath(it.toString()) }, cause, errno)
-
-/** Why the spawn helper may not run from [folder]: someone besides this user may change it, or null. */
-private fun untrusted(folder: Path): ExecError.Unsupported? {
-    val owner = Files.getAttribute(folder, "unix:uid") as Int
-    val mode = Files.getAttribute(folder, "unix:mode") as Int
-    if (owner == effectiveUserId && mode and GROUP_OR_OTHERS_WRITE == 0) return null
-    return unusable(HelperProblem.FolderUntrusted, folder)
-}
 
 /** The [errno] of a call that failed. */
 private class CallFailed(val errno: Int) : ResultError
@@ -209,31 +206,14 @@ private fun aboveHelperSocket(fd: Int, state: MemorySegment): Int {
     return copy
 }
 
-/** Writes [helper] to a temp file in [folder], readable and runnable by its owner alone, then renames it to [file]. */
-private fun write(
-    folder: Path,
-    file: Path,
-    helper: ByteArray,
-) {
-    val temp = Files.createTempFile(folder, ".spawn-helper-", ".tmp")
-    try {
-        Files.write(temp, helper)
-        Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("r-x------"))
-        Files.move(temp, file, ATOMIC_MOVE)
-    } finally {
-        Files.deleteIfExists(temp)
-    }
-}
-
 private val noHelper = unusable(HelperProblem.MissingFromJar)
 
 private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
 
 private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 
-private val OWNER_ONLY_FOLDER = PosixFilePermissions.fromString("rwx------")
-
-private const val GROUP_OR_OTHERS_WRITE = 0b000_010_010
+// No write bit: the file is never changed in place, and a new kern version writes its own beside it.
+private val OWNER_READ_RUN = Permissions(0b101_000_000)
 
 private const val HASH_READ_BYTES = 64L * 1024
 

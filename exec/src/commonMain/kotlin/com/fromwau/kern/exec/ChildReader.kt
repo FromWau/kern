@@ -20,6 +20,27 @@ internal class StartFds(private val calls: ChildCalls) {
     var stderrChild = -1
     var wake = -1
 
+    /** Holds the [ends] opened for [stream]. */
+    fun keep(
+        stream: StandardStream,
+        ends: StreamEnds,
+    ) {
+        when (stream) {
+            StandardStream.Stdin -> {
+                stdinChild = ends.child
+                stdinWriter = ends.parent
+            }
+            StandardStream.Stdout -> {
+                stdoutChild = ends.child
+                stdoutRead = ends.parent
+            }
+            StandardStream.Stderr -> {
+                stderrChild = ends.child
+                stderrRead = ends.parent
+            }
+        }
+    }
+
     fun closeChildEnds() {
         calls.close(stdinChild.also { stdinChild = -1 })
         calls.close(stdoutChild.also { stdoutChild = -1 })

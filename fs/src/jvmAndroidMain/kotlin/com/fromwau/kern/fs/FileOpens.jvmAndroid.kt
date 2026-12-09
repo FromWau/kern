@@ -19,7 +19,6 @@ import java.nio.file.Files
 import java.nio.file.AccessDeniedException
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
-import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileAttribute
 
@@ -34,16 +33,6 @@ private fun refuseNotRegular(
     val type = typeOrNull(path, followLinks) ?: return
     if (type == FileType.Symlink || type.isReadable(streams = false)) return
     throw NotRegularFileFailure(type)
-}
-
-/** What is at [path], a link followed when [followLinks]; null when it cannot be looked up, which the open answers. */
-private fun typeOrNull(
-    path: Path,
-    followLinks: Boolean,
-): FileType? = try {
-    if (followLinks) fileInfoAt(path).type else ownFileTypeAt(path)
-} catch (_: Exception) {
-    null
 }
 
 /** The option that keeps an open from following a link at the last name, when it may not. */
@@ -64,7 +53,7 @@ internal actual fun openFileSink(
         StandardOpenOption.APPEND.takeIf { append },
     ) + linkOptions(followLinks)
     val channel = openWithMode(path, permissions, newMode) { creation ->
-        Files.newByteChannel(Paths.get(path.toString()), options, *creation)
+        Files.newByteChannel(path.toNio(), options, *creation)
     }
     try {
         // Emptied only once its mode is set, so a mode that cannot be set leaves the content as it was.
@@ -77,7 +66,7 @@ internal actual fun openFileSink(
 }
 
 internal actual fun checkWritable(path: Path) {
-    val nio = Paths.get(path.toString())
+    val nio = path.toNio()
     if (isOnFuse(nio)) return openFileSink(path, append = true).close()
     nio.fileSystem.provider().checkAccess(nio, AccessMode.WRITE)
 }
@@ -98,12 +87,7 @@ private class PathSink(
     override fun setModifiedTime(time: Instant) = setLastModified(path, time)
 
     // A channel has no call of its own for these, so they go by the path, which this sink still holds.
-    // The unix view's mode holds the setuid, setgid and sticky bits that the posix view leaves out.
-    override fun permissionBits(): Int? = if (hasUnixView) {
-        Files.getAttribute(Paths.get(path.toString()), "unix:mode") as Int and PERMISSION_BITS
-    } else {
-        permissionBits(path)
-    }
+    override fun permissionBits(): Int? = permissionBits(path)
 
     override fun setPermissions(bits: Int) = setFilePermissions(path, bits)
 
@@ -117,7 +101,7 @@ internal actual fun createHeldFile(
 ): HeldFile {
     val options = setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)
     val channel = openWithMode(path, permissions, newMode) { creation ->
-        FileChannel.open(Paths.get(path.toString()), options, *creation)
+        FileChannel.open(path.toNio(), options, *creation)
     }
     return ChannelFile(path, channel)
 }
@@ -204,31 +188,43 @@ private class ChannelFile(
         val reading = try {
             openForReading()
         } catch (_: AccessDeniedException) {
-            withOwnerRead(::openForReading)
+            withOwnerRead(path, open = ::openForReading)
         }
         channel.close()
         channel = reading
     }
 
     private fun openForReading(): FileChannel =
-        FileChannel.open(Paths.get(path.toString()), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-
-    /**
-     * Runs [open] while the file's owner may read it, then puts its mode back, for a file given a mode that lets its
-     * owner write but not read it.
-     */
-    private fun <T> withOwnerRead(open: () -> T): T {
-        val mode = permissionBits(path) ?: return open()
-        setFilePermissions(path, mode or OWNER_READ)
-        try {
-            return open()
-        } finally {
-            setFilePermissions(path, mode)
-        }
-    }
+        FileChannel.open(path.toNio(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
 
     // Read by the held file's own name, the temp it was created as or the name it was moved to.
     override fun info(): FileInfo = fileInfoAt(path)
 
     override fun close() = channel.close()
+}
+
+/**
+ * Runs [open] while [path]'s owner may read it, then puts its mode back through [setMode], for a file given a mode that
+ * lets its owner write but not read it. Throws why the mode could not be put back, what [open] opened closed.
+ */
+internal fun <T : Closeable> withOwnerRead(
+    path: Path,
+    setMode: (Path, Int) -> Unit = ::setFilePermissions,
+    open: () -> T,
+): T {
+    val mode = permissionBits(path) ?: return open()
+    setMode(path, mode or OWNER_READ)
+    val opened = try {
+        open()
+    } catch (e: Exception) {
+        setMode(path, mode)
+        throw e
+    }
+    try {
+        setMode(path, mode)
+    } catch (e: Exception) {
+        opened.close()
+        throw e
+    }
+    return opened
 }

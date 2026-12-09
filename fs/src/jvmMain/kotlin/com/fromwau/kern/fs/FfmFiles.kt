@@ -14,6 +14,7 @@ import java.lang.foreign.Linker
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
+import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.foreign.ValueLayout.JAVA_SHORT
@@ -21,13 +22,11 @@ import java.lang.invoke.MethodHandle
 import java.lang.invoke.VarHandle
 import java.nio.charset.Charset
 import kotlin.time.Instant
-import kotlinx.io.Buffer
 import kotlinx.io.files.Path
 
 private const val AT_EMPTY_PATH = 0x1000
 private const val AT_SYMLINK_NOFOLLOW = 0x100
 private const val STATX_BASIC_STATS = 0x7ff
-private const val READ_CHUNK_BYTES = 8192L
 private const val AT_REMOVEDIR = 0x200
 
 // struct dirent's name, the same in glibc and musl on every 64-bit Linux CPU.
@@ -96,7 +95,7 @@ internal class FfmFiles private constructor() {
         folder: Int,
         name: String,
         flags: Int,
-    ): Opened = Arena.ofConfined().use { arena ->
+    ): Opened<Int> = Arena.ofConfined().use { arena ->
         val state = arena.allocate(stateLayout)
         val path = arena.allocateFrom(name, pathCharset)
         var fd: Int
@@ -235,56 +234,35 @@ internal class FfmFiles private constructor() {
         followLinks: Boolean,
         streams: Boolean,
     ): FileSource {
-        val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
-        if (streams) {
-            // Looked at first, so a waiting open never reaches a socket or a block device.
-            val type = typeThere(path, followLinks)
-            if (type != null && !type.isReadable(streams)) throw NotRegularFileFailure(type)
-        }
-        val waiting = if (streams) 0 else OpenFlag.NONBLOCK.bit
-        val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit or noFollow or waiting
-        // An open that may not wait answers EWOULDBLOCK for a regular file another open holds a lease on.
-        val leased = { opened: Opened ->
-            opened is Opened.Failed && opened.errno == Errno.EAGAIN.linux &&
-                typeThere(path, followLinks) == FileType.Regular
-        }
-        val fd = when (val opened = waitingOutLeases(leased) { openAt(AT_FDCWD, path.toString(), flags) }) {
-            is Opened.Fd -> opened.fd
-            is Opened.Failed -> {
-                // An open for a device with nothing behind it, such as the terminal of a process that has none.
-                if (opened.errno == Errno.ENXIO.linux) {
-                    val type = typeThere(path, followLinks) ?: FileType.Other
-                    if (!type.isReadable(streams)) throw NotRegularFileFailure(type)
-                }
-                throw failure(opened.errno, path)
-            }
-        }
-        val refusal = try {
-            val type = infoOf(fd, path).type
-            when {
-                !type.isReadable(streams) -> NotRegularFileFailure(type)
-                // Waiting switched back on once the file is known to be regular, which ignores it anyway.
-                !streams -> unblock(fd, path)
-                else -> null
-            }
-        } catch (e: Exception) {
-            e
-        }
-        if (refusal != null) {
-            close(fd)
-            throw refusal
-        }
-        return DescriptorSource(this, fd, path)
+        val fd = openReadable(streams, ReadOpen(path, followLinks))
+        return ChunkedSource(
+            READ_CHUNK_BYTES,
+            readOnce = { chunk, size -> read(fd, chunk, size, path) },
+            readInfo = { infoOf(fd, path) },
+            onClose = { close(fd) },
+        )
     }
 
-    /** What is at [path], a link followed only when [followLinks]; null when it cannot be looked up. */
-    private fun typeThere(
-        path: Path,
-        followLinks: Boolean,
-    ): FileType? = try {
-        statxOrThrow(AT_FDCWD, path.toString(), if (followLinks) 0 else AT_SYMLINK_NOFOLLOW, path).type
-    } catch (_: Exception) {
-        null
+    /** One read open of [path] from the working directory, a link at its last name followed when [followLinks]. */
+    private inner class ReadOpen(
+        private val path: Path,
+        private val followLinks: Boolean,
+    ) : DescriptorCalls<Int> {
+        override fun open(nonBlocking: Boolean): Opened<Int> {
+            val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
+            val waiting = if (nonBlocking) OpenFlag.NONBLOCK.bit else 0
+            return openAt(AT_FDCWD, path.toString(), OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit or noFollow or waiting)
+        }
+
+        override fun typeThere(): FileType? = typeOrNull(path, followLinks)
+
+        override fun typeOf(fd: Int): FileType = infoOf(fd, path).type
+
+        override fun unblock(fd: Int): Exception? = unblock(fd, path)
+
+        override fun close(fd: Int) = this@FfmFiles.close(fd)
+
+        override fun failure(errno: Int): Exception = failure(errno, path)
     }
 
     /** Clears `O_NONBLOCK` on [fd], answering why it could not, or null. */
@@ -299,23 +277,22 @@ internal class FfmFiles private constructor() {
         if (cleared) null else failure(state.errno(), path)
     }
 
-    /** Up to [byteCount] bytes from [fd] into [sink]: how many, or -1 at the end; throws why it could not read. */
+    /** Up to [size] bytes from [fd] into the start of [chunk]: how many, 0 at the end; throws why it could not read. */
     fun read(
         fd: Int,
-        sink: Buffer,
-        byteCount: Long,
+        chunk: ByteArray,
+        size: Int,
         path: Path,
-    ): Long = Arena.ofConfined().use { arena ->
+    ): Int = Arena.ofConfined().use { arena ->
         val state = arena.allocate(stateLayout)
-        val chunk = arena.allocate(minOf(byteCount, READ_CHUNK_BYTES))
+        val segment = arena.allocate(size.toLong())
         var count: Long
         do {
-            count = readCall.invokeWithArguments(state, fd, chunk, chunk.byteSize()) as Long
+            count = readCall.invokeWithArguments(state, fd, segment, segment.byteSize()) as Long
             if (count < 0 && state.errno() != Errno.EINTR.linux) throw failure(state.errno(), path)
         } while (count < 0)
-        if (count == 0L) return -1L
-        sink.write(chunk.asSlice(0, count).toArray(java.lang.foreign.ValueLayout.JAVA_BYTE))
-        count
+        MemorySegment.copy(segment, JAVA_BYTE, 0L, chunk, 0, count.toInt())
+        count.toInt()
     }
 
     /** [errno] from a call on [about] as the failure fs types by its cause. */
@@ -377,46 +354,12 @@ internal sealed interface FolderRead {
     data class Failed(val errno: Int) : FolderRead
 }
 
-/** What [FfmFiles.openAt] answered. */
-internal sealed interface Opened {
-    data class Fd(val fd: Int) : Opened
-
-    data class Failed(val errno: Int) : Opened
-}
-
 /** The bytes a path is named by, as java.nio encodes it, so both name the same file. */
 private val pathCharset: Charset by lazy { fileNameEncoding ?: Charsets.UTF_8 }
 
-/** A source reading straight from [fd], open on [path], whose info is read from the open file itself. */
-private class DescriptorSource(
-    private val calls: FfmFiles,
-    private val fd: Int,
-    private val path: Path,
-) : FileSource {
-    private var closed = false
-
-    override fun info(): FileInfo = calls.infoOf(fd, path)
-
-    override fun readAtMostTo(
-        sink: Buffer,
-        byteCount: Long,
-    ): Long {
-        require(byteCount >= 0L) { "byteCount: $byteCount" }
-        check(!closed) { "closed" }
-        if (byteCount == 0L) return 0L
-        return calls.read(fd, sink, byteCount, path)
-    }
-
-    override fun close() {
-        if (closed) return
-        closed = true
-        calls.close(fd)
-    }
-}
-
 private fun MemorySegment.toFileInfo(): FileInfo {
     val mode = get(JAVA_SHORT, STATX_MODE).toInt() and 0xffff
-    val uid = get(JAVA_INT, STATX_UID)
+    val uid = get(JAVA_INT, STATX_UID).toUInt().toLong()
     return FileInfo(
         type = fileTypeOfMode(mode),
         size = get(JAVA_LONG, STATX_SIZE),

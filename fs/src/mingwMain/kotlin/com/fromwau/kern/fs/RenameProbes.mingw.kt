@@ -88,14 +88,6 @@ private fun MemScope.securityData(fill: (CPointer<ByteVar>?, UInt, CPointer<UInt
     return buffer.takeIf { fill(it, needed.value, needed.ptr) != 0 }
 }
 
-internal actual fun isSameFile(
-    first: Path,
-    second: Path,
-): Boolean {
-    val key = fileKeyOrNull(first) ?: return false
-    return key == fileKeyOrNull(second)
-}
-
 @OptIn(ExperimentalForeignApi::class)
 internal fun syncFile(path: Path): Exception? {
     val handle = openExisting(path, access = GENERIC_WRITE.convert()) ?: return windowsFailure(lastWindowsError(), path)

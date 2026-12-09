@@ -1,9 +1,11 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.fs.FileType
+import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.nativeUnavailableHere
 import com.fromwau.kern.host.hostOs
-import java.io.File
+import com.fromwau.kern.result.Ok
 import java.nio.file.FileSystems
 import java.nio.file.NoSuchFileException
 import java.nio.file.NotDirectoryException
@@ -52,7 +54,7 @@ internal actual fun openFolderWaker(
             // Told by the failure itself, as a later look would take a folder made again meanwhile for a refusal.
             e is NoSuchFileException || e is NotDirectoryException -> FolderWatch.Missing
             // A file where a folder on the way belongs is a folder still to be made, as one not there is.
-            folders.keys.any { !File(it.toString()).isDirectory } -> FolderWatch.Missing
+            folders.keys.any { it.fileType() != Ok(FileType.Directory) } -> FolderWatch.Missing
             else -> FolderWatch.Refused("WatchService register: $e")
         }
     }

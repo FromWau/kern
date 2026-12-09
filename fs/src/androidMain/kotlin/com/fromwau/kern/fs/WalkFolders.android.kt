@@ -3,8 +3,6 @@ package com.fromwau.kern.fs
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
-import android.system.OsConstants
-import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.result.Result
 import java.io.IOException
 import kotlinx.io.files.Path
@@ -14,12 +12,10 @@ import kotlinx.io.files.Path
  * fails the open instead of being opened.
  */
 internal actual fun openWalkFolder(real: Path): WalkHold {
-    // OsConstants has no O_DIRECTORY at any API level, so its Linux value comes from OpenFlag.
-    val flags = OsConstants.O_RDONLY or OpenFlag.DIRECTORY.bit or OsConstants.O_NOFOLLOW or OpenFlag.CLOEXEC.bit
     val fd = try {
-        Os.open(real.toString(), flags, 0)
+        Os.open(real.toString(), FOLDER_OPEN, 0)
     } catch (e: ErrnoException) {
-        return if (e.errno in MOVED_ERRNOS) WalkHold.Moved else WalkHold.ByPath
+        return if (e.errno.meansFolderMoved()) WalkHold.Moved else WalkHold.ByPath
     }
     // The only public way to the descriptor's number below API 30. The copy keeps close-on-exec only from API 29;
     // Android's own process start closes every descriptor above 2 in the child, a native fork and exec would not.
@@ -32,8 +28,6 @@ internal actual fun openWalkFolder(real: Path): WalkHold {
     }
     return if (numbered == null) WalkHold.ByPath else WalkHold.Held(FdWalkFolder(numbered))
 }
-
-private val MOVED_ERRNOS = setOf(OsConstants.ENOENT, OsConstants.ELOOP, OsConstants.ENOTDIR)
 
 /**
  * A [WalkFolder] open as [held], whose entries are looked up through its `/proc/self/fd` link, which the kernel

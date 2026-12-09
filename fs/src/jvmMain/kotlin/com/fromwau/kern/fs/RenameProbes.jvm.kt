@@ -6,7 +6,6 @@ import com.fromwau.kern.host.hostOs
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
-import java.nio.file.Paths
 import java.nio.file.attribute.UserDefinedFileAttributeView
 import kotlinx.io.files.Path
 
@@ -15,10 +14,10 @@ internal actual fun fileIdentity(path: Path): FileIdentity? {
     if (!hasUnixView) return null
     val uid = effectiveUserId ?: return null
     return try {
-        val file = Paths.get(path.toString())
+        val file = path.toNio()
         FileIdentity(
             linkCount = (Files.getAttribute(file, "unix:nlink") as Int).toLong(),
-            ownedByCurrentUser = Files.getAttribute(file, "unix:uid") == uid,
+            ownedByCurrentUser = (Files.getAttribute(file, "unix:uid") as Int).toUInt().toLong() == uid,
             carriesAttributes = carriesUserAttributes(file),
         )
     } catch (_: Exception) {
@@ -43,8 +42,8 @@ internal actual fun copyAttributes(
     from: Path,
     to: Path,
 ): Boolean {
-    val source = userAttributes(Paths.get(from.toString())) ?: return true
-    val copy = userAttributes(Paths.get(to.toString())) ?: return true
+    val source = userAttributes(from.toNio()) ?: return true
+    val copy = userAttributes(to.toNio()) ?: return true
     return try {
         val wanted = source.list()
         (copy.list() - wanted.toSet()).forEach(copy::delete)

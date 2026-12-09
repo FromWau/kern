@@ -12,7 +12,7 @@ internal actual fun openWalkFolder(real: Path): WalkHold {
     val calls = FfmFiles.here ?: return WalkHold.ByPath
     return when (val opened = calls.openAt(AT_FDCWD, real.toString(), FOLDER_OPEN)) {
         is Opened.Fd -> WalkHold.Held(FdWalkFolder(calls, opened.fd))
-        is Opened.Failed -> if (opened.errno in MOVED_ERRNOS) WalkHold.Moved else WalkHold.ByPath
+        is Opened.Failed -> if (opened.errno.meansFolderMoved()) WalkHold.Moved else WalkHold.ByPath
     }
 }
 

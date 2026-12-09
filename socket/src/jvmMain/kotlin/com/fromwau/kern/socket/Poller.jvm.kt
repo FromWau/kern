@@ -92,11 +92,6 @@ private object FfmPollerCalls : PollerCalls {
         LibC.close(fds.epoll)
     }
 
-    override fun startThread(
-        name: String,
-        body: () -> Unit,
-    ): Result<PollerThread, SocketError.Failed> = startPollerThread(name, body)
-
     private const val BATCH = 64
 
     // x86-64 packs epoll_event, which puts its 64-bit data at offset 4.

@@ -26,7 +26,3 @@ internal const val HELPER_MESSAGE_BYTES: Int = 65_536
 
 /** The room for the helper's largest message, its refusal. */
 internal const val HELPER_REFUSAL_BYTES: Long = 512L
-
-/** The numbers the helper reports a failed step by: changing to the working directory, and running the program. */
-internal const val HELPER_STEP_DIRECTORY: Int = 2
-internal const val HELPER_STEP_PROGRAM: Int = 3

@@ -2,7 +2,6 @@ package com.fromwau.kern.fs
 
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
-import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import kotlinx.io.files.Path
 
@@ -66,13 +65,13 @@ private fun openChannel(
     newMode: Int,
 ): FileChannel = openWithMode(lockFile, permissions, newMode) { creation ->
     FileChannel.open(
-        Paths.get(lockFile.toString()),
+        lockFile.toNio(),
         setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE),
         *creation,
     )
 }
 
-internal actual fun fileKeyOrNull(path: Path): Any? = try {
+public actual fun fileKeyOrNull(path: Path): Any? = try {
     keyAt(path).takeUnless { it == NoFile }
 } catch (_: Exception) {
     null

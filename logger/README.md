@@ -180,7 +180,7 @@ snippets here use. Without it the compiler says `Unresolved reference 'onError'`
 
 ### Console sinks
 
-`StdoutSink()` and `StderrSink()` write text or JSON to that stream. They exist on the JVM and Linux.
+`StdoutSink()` and `StderrSink()` write text or JSON to that stream. They exist on the JVM, Linux, Windows and macOS.
 
 A CLI usually wants its logs on standard error, so `app | jq` reads only its data. Swap the platform sink for one in a
 single change:

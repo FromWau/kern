@@ -1,6 +1,7 @@
 package com.fromwau.kern.socket
 
 import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -28,11 +29,15 @@ public class OwnedFd(public val number: Int) : AutoCloseable {
     /**
      * A second descriptor open on the same file, yours to close apart from this one, as `dup` makes it.
      *
-     * @return the copy, [SocketError.Closed] where this one is closed already, or [SocketError.Failed] where the
-     *   system makes no copy, such as when the process has as many descriptors open as it may.
+     * @return the copy, [SocketError.Closed] where this one is closed already, [SocketError.Unsupported] on a JVM
+     *   that cannot reach the system's descriptors, or [SocketError.Failed] where the system makes no copy, such as
+     *   when the process has as many descriptors open as it may.
      */
-    public fun dup(): Result<OwnedFd, SocketError> =
-        if (open.load()) duplicateDescriptor(number).map(::OwnedFd) else Err(SocketError.Closed)
+    public fun dup(): Result<OwnedFd, SocketError> {
+        if (!open.load()) return Err(SocketError.Closed)
+        unableToReach?.let { return Err(SocketError.Unsupported(it)) }
+        return duplicateDescriptor(number).map(::OwnedFd)
+    }
 
     override fun close() {
         if (open.compareAndSet(expectedValue = true, newValue = false)) closeDescriptor(number)
@@ -41,7 +46,13 @@ public class OwnedFd(public val number: Int) : AutoCloseable {
     override fun toString(): String = "OwnedFd($number)"
 }
 
-internal expect fun closeDescriptor(number: Int)
+internal fun closeDescriptor(number: Int) {
+    // Without libc there is no descriptor of this module's to close.
+    if (unableToReach == null) systemSocketCalls.close(number)
+}
 
 /** A new descriptor, closed on exec, open on the same file as [number]. */
-internal expect fun duplicateDescriptor(number: Int): Result<Int, SocketError>
+internal fun duplicateDescriptor(number: Int): Result<Int, SocketError> {
+    val copy = systemSocketCalls.duplicate(number)
+    return if (copy < 0) Err(SocketCall.Duplicate.failed(-copy)) else Ok(copy)
+}

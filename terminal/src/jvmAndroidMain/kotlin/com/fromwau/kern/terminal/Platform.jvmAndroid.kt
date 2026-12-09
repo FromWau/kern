@@ -4,6 +4,8 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.text.encodeUtf8
+import java.io.FileDescriptor
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -12,14 +14,14 @@ import java.net.SocketTimeoutException
 import kotlin.concurrent.getOrSet
 
 /**
- * Shared JVM/Android stdio; the platform actual supplies the sinks and the [isTty] probe, which is all
- * that differs per platform (isTerminal() vs console presence). Standard input is System.in, so a program that
- * replaced it through System.setIn reads its replacement.
+ * Shared JVM/Android stdio; the platform actual supplies the [isTty] probe, which is all that differs per platform
+ * (isTerminal() vs console presence). Standard input is System.in, so a program that replaced it through System.setIn
+ * reads its replacement.
  */
 internal fun jvmPlatformIo(
     isTty: Boolean,
-    outSink: OutputStream,
-    errSink: OutputStream,
+    outSink: OutputStream = FileOutputStream(FileDescriptor.out),
+    errSink: OutputStream = FileOutputStream(FileDescriptor.err),
     inSource: InputStream = System.`in`,
 ): PlatformIo {
     // A sink per terminal rather than System.out/System.err: a failure recorded on a process-wide stream

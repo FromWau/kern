@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
+import platform.posix.geteuid
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -59,6 +60,25 @@ class FolderWakerLinuxTest {
 
             assertEquals(FolderWatch.Missing, openFolderWaker(mapOf(dir / "loop" to setOf("app.toml"))))
         } finally {
+            dir.deleteRecursively().assertSuccess()
+        }
+    }
+
+    @Test
+    fun `a folder this user may not read is Refused naming the call and its errno`() {
+        val dir = scratchDir()
+        val locked = dir / "locked"
+        try {
+            locked.createDirectories().assertSuccess()
+            locked.chmod(0).assertSuccess()
+            // Root reads it anyway, which leaves nothing to observe.
+            if (geteuid() == 0u) return
+
+            val watch = openFolderWaker(mapOf(locked to setOf("app.toml")))
+
+            assertEquals(FolderWatch.Refused("inotify_add_watch $locked errno 13 (EACCES)"), watch)
+        } finally {
+            locked.chmod(0b111_000_000).assertSuccess()
             dir.deleteRecursively().assertSuccess()
         }
     }

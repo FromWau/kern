@@ -46,7 +46,7 @@ private fun openStream(
 ): Result<AppendFile, FileError> {
     // java.io refuses an open with a FileNotFoundException whatever the cause; java.nio's exception types say which.
     val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)
-    Files.newByteChannel(Paths.get(path.toString()), options, *creationAttributes(permissions ?: newMode)).close()
+    Files.newByteChannel(path.toNio(), options, *creationAttributes(permissions ?: newMode)).close()
     repeat(OPEN_ATTEMPTS) {
         val before = keyAt(path)
         // Opened with O_APPEND, and on Windows without FILE_SHARE_DELETE, so the file cannot be moved or deleted while
@@ -239,7 +239,7 @@ internal object NoFile
 
 /** The device and inode behind [path], [NoFile] when it names nothing, or null where the platform has no keys. */
 internal fun keyAt(path: Path): Any? = try {
-    keyOf(Paths.get(path.toString()))
+    keyOf(path.toNio())
 } catch (_: NoSuchFileException) {
     NoFile
 }

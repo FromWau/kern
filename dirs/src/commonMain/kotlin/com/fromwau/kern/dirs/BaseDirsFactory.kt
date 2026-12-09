@@ -1,5 +1,6 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -30,6 +31,60 @@ public expect class BaseDirsFactory {
      */
     public fun create(): Result<BaseDirs, DirsError>
 }
+
+/**
+ * Picks the rules for [os]. [env] reads the raw environment; a blank value counts as unset unless [strict] makes
+ * it [DirsError.Blank], and so does a relative one unless [strict] makes it [DirsError.NotAbsolute]. A [userHome] that
+ * is not an absolute path counts as unset as well: the JDK reports `?` when it cannot find the account.
+ * [isPrivateFolder] decides whether `XDG_RUNTIME_DIR` is taken.
+ */
+internal fun baseDirFor(
+    os: HostOs,
+    env: (String) -> String?,
+    userHome: String?,
+    layout: DirLayout = DirLayout.Native,
+    strict: Boolean = false,
+    isPrivateFolder: (Path) -> Boolean = ::isPrivateFolder,
+): Result<BaseDirs, DirsError> {
+    val pathVariable = CheckedVariables(env)
+    val home = userHome?.asRoot()
+    val dirs = when (os) {
+        HostOs.MacOs -> when (layout) {
+            DirLayout.Native -> appleBaseDir(pathVariable, home)
+            // As on Linux but with no runtime root, which no folder on macOS has the guarantees of.
+            DirLayout.Xdg -> resolveXdg(pathVariable, { home }, { tempRoot(pathVariable) }, isPrivateFolder = null)
+        }
+        HostOs.Windows -> windowsBaseDir(pathVariable, home)
+        else -> return linuxBaseDir(env, { home }, strict, isPrivateFolder)
+    }
+    return dirs.withIgnored(pathVariable, strict)
+}
+
+/** macOS's roots under [userHome] as Foundation lays them out, with `$TMPDIR`, else `/tmp`, as the temp root. */
+internal fun appleBaseDir(
+    env: (String) -> String?,
+    userHome: String?,
+): Result<BaseDirs, DirsError> {
+    val home = userHome ?: return Err(DirsError.UnableToResolve(DirKind.Home))
+    val support = Path("$home/Library/Application Support")
+
+    return Ok(
+        BaseDirs(
+            home = Path(home),
+            configHome = support,
+            dataHome = support,
+            stateHome = support,
+            cacheHome = Path("$home/Library/Caches"),
+            tempHome = tempRoot(env),
+            dataDirs = listOf(SYSTEM_SUPPORT),
+            configDirs = listOf(SYSTEM_SUPPORT),
+            naming = AppNaming.Apple,
+        ),
+    )
+}
+
+/** macOS's Application Support for every user, which Foundation names in its local domain. */
+private val SYSTEM_SUPPORT = Path("/Library/Application Support")
 
 /**
  * Windows' roots: [userHome] as the home, the rest from `%APPDATA%`, `%LOCALAPPDATA%` and `%TEMP%`, and `%ProgramData%`

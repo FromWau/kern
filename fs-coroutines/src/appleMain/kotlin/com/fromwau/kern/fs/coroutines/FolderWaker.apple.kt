@@ -8,7 +8,6 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.toKString
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
@@ -35,7 +34,6 @@ import platform.posix.O_EVTONLY
 import platform.posix.O_NONBLOCK
 import platform.posix.errno
 import platform.posix.open
-import platform.posix.strerror
 import platform.posix.timespec
 
 private const val EVENTS_AT_ONCE = 8
@@ -79,9 +77,8 @@ internal actual fun openFolderWaker(
     return KqueueWaker(queue, folderFds, files)
 }
 
-/** Why [call] failed, by the errno it left and the system's text for it. */
-@OptIn(ExperimentalForeignApi::class)
-private fun failed(call: String): String = callFailed(call, errno, strerror(errno)?.toKString())
+/** Why [call] failed, by the errno it left. */
+private fun failed(call: String): String = callFailed(call, errno)
 
 /** Adds [fd] to [queue] for every change kqueue tells of a file; false when it could not. */
 @OptIn(ExperimentalForeignApi::class)

@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.valueHere
 
 /**
  * The inotify system calls, as Kotlin/Native and the JVM's FFM each reach them; [fd] is an instance's inotify
@@ -64,12 +65,14 @@ internal sealed interface AddedWatch {
     data class Refused(val why: String) : AddedWatch
 }
 
-/** Why [call] failed with [errno], with the errno's [name] when it is known. */
+/** Why [call] failed with [errno], this platform's number, with the errno's name where kern knows it. */
 internal fun callFailed(
     call: String,
     errno: Int,
-    name: String?,
-): String = if (name == null) "$call errno $errno" else "$call errno $errno ($name)"
+): String {
+    val name = Errno.entries.firstOrNull { it.valueHere() == errno }?.name
+    return if (name == null) "$call errno $errno" else "$call errno $errno ($name)"
+}
 
 /** What one [InotifyCalls.await] ends with. */
 internal enum class InotifyWait {

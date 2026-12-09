@@ -60,9 +60,9 @@ private class NodeStream(private val stream: Stream) {
     private fun reported(): WriteError? = failureKeptAt(WRITE_ERROR)
 
     private fun failureKeptAt(key: String): WriteError? {
-        val stdout = stream == Stream.Out
-        val code = nodeStreamErrorCode(stdout, key) ?: return null
-        val errno = nodeStreamErrorErrno(stdout, key)
+        val holder = if (stream == Stream.Out) ErrorHolder.Stdout else ErrorHolder.Stderr
+        val code = keptErrorCode(holder.index, key) ?: return null
+        val errno = keptErrorErrno(holder.index, key)
         return when {
             code == "EPIPE" -> WriteError.BrokenPipe(stream)
             errno != null -> WriteError.Refused(stream, SystemCause.ofErrnoName(code), errno)
@@ -98,8 +98,8 @@ private fun nodeReadLatin1(fd: Int, size: Int): String? = js(
 )
 
 private fun nodeReadError(): ReadError {
-    val code = nodeReadErrorCode()
-    val errno = nodeReadErrorErrno()
+    val code = keptErrorCode(ErrorHolder.Global.index, READ_ERROR)
+    val errno = keptErrorErrno(ErrorHolder.Global.index, READ_ERROR)
     return when {
         code == "EISDIR" -> ReadError.IsADirectory
         // Closed, or open only for writing: there is no standard input to read.
@@ -108,17 +108,6 @@ private fun nodeReadError(): ReadError {
         else -> ReadError.Unknown()
     }
 }
-
-private fun nodeReadErrorCode(): String? = js(
-    "(() => { const e = globalThis[Symbol.for('kern.terminal.readError')]; " +
-        "return e == null ? null : String(e.code || ''); })()",
-)
-
-// A system error's errno is libuv's, negated: the system's own number on Linux and macOS. Node's own errors have none.
-private fun nodeReadErrorErrno(): Int? = js(
-    "(() => { const e = globalThis[Symbol.for('kern.terminal.readError')]; " +
-        "return e != null && typeof e.errno === 'number' && typeof e.code === 'string' ? -e.errno : null; })()",
-)
 
 // Asked of the descriptor rather than process.stdin, whose first use turns standard input into a stream.
 private fun nodeIsATty(fd: Int): Boolean = js(
@@ -141,15 +130,23 @@ private fun keepNodeStreamErrors(): Unit = js(
         "if (!(key in s)) { s[key] = null; s.on('error', e => { if (s[key] == null) s[key] = e; }); } })",
 )
 
-/** The code of the error kept at [key] on standard output or error, such as `EPIPE`; null while there is none. */
-private fun nodeStreamErrorCode(stdout: Boolean, key: String): String? = js(
-    "(() => { const e = (stdout ? process.stdout : process.stderr)[Symbol.for(key)]; " +
-        "return e == null ? null : String(e.code || ''); })()",
+/** Where an error is kept: a failed read's on the global object, a failed write's on its stream. */
+private enum class ErrorHolder(val index: Int) {
+    Global(0),
+    Stdout(1),
+    Stderr(2),
+}
+
+/** The code of the error kept at [key] on the [ErrorHolder] numbered [holder], such as `EPIPE`; null while none. */
+private fun keptErrorCode(holder: Int, key: String): String? = js(
+    "(() => { const e = (holder === 0 ? globalThis : holder === 1 ? process.stdout : process.stderr)" +
+        "[Symbol.for(key)]; return e == null ? null : String(e.code || ''); })()",
 )
 
-/** The errno of the system error kept at [key], negated as [nodeReadErrorErrno] reads it; null for Node's own. */
-private fun nodeStreamErrorErrno(stdout: Boolean, key: String): Int? = js(
-    "(() => { const e = (stdout ? process.stdout : process.stderr)[Symbol.for(key)]; " +
+// A system error's errno is libuv's, negated: the system's own number on Linux and macOS. Node's own errors have none.
+private fun keptErrorErrno(holder: Int, key: String): Int? = js(
+    "(() => { const e = (holder === 0 ? globalThis : holder === 1 ? process.stdout : process.stderr)" +
+        "[Symbol.for(key)]; " +
         "return e != null && typeof e.errno === 'number' && typeof e.code === 'string' ? -e.errno : null; })()",
 )
 
@@ -170,6 +167,7 @@ private fun consoleLog(text: String): Unit = js("console.log(text)")
 private fun consoleError(text: String): Unit = js("console.error(text)")
 
 private const val STDIN = 0
+private const val READ_ERROR = "kern.terminal.readError"
 private const val WRITE_ERROR = "kern.terminal.writeError"
 private const val THROWN_ERROR = "kern.terminal.thrownError"
 

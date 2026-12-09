@@ -5,6 +5,7 @@ import com.fromwau.kern.result.assertSuccess
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -82,16 +83,17 @@ class OwnBugTest {
  * Runs [start] with [probe] called at each step of the children it starts, by the step's name. The probe is internal
  * to kern:exec, so it is reached by reflection.
  */
+@OptIn(ExperimentalAtomicApi::class)
 private inline fun <T> probing(noinline probe: (String) -> Unit, start: () -> T): T {
     @Suppress("UNCHECKED_CAST")
-    val testProbe = Class.forName("com.fromwau.kern.exec.FfmChildKt")
+    val testProbe = Class.forName("com.fromwau.kern.exec.TestHooksKt")
         .getDeclaredField("testProbe")
         .apply { isAccessible = true }
-        .get(null) as AtomicReference<((Enum<*>) -> Unit)?>
-    testProbe.set { step -> probe(step.name) }
+        .get(null) as kotlin.concurrent.atomics.AtomicReference<((Enum<*>) -> Unit)?>
+    testProbe.store { step -> probe(step.name) }
     try {
         return start()
     } finally {
-        testProbe.set(null)
+        testProbe.store(null)
     }
 }

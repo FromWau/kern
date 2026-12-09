@@ -15,7 +15,6 @@ import kotlinx.cinterop.toKString
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import platform.posix.EEXIST
-import platform.posix.ENOENT
 import platform.posix.errno
 import platform.posix.link
 import platform.posix.strerror
@@ -26,13 +25,6 @@ public actual fun Path.hardLinkTo(target: Path): EmptyResult<FileError> {
     return made(link(target.toString(), toString()))
 }
 
-public actual fun Path.chmod(bits: Int): EmptyResult<FileError> {
-    pathError()?.let { return Err(it) }
-    if (setPermissionBits(this, bits) == 0) return Ok(Unit)
-    val code = errno
-    return Err(if (code == ENOENT) FileError.NotFound(this) else writeFailed(code))
-}
-
 public actual fun Path.mkfifo(): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }
     parentsMade()?.let { return Err(it) }
@@ -40,12 +32,6 @@ public actual fun Path.mkfifo(): EmptyResult<FileError> {
 }
 
 // mode_t is 32 bits on Linux and 16 on Apple, so each passes the mode at its own width.
-
-/** `chmod` of [path] to [bits], answering 0 or -1 with `errno` set. */
-internal expect fun setPermissionBits(
-    path: Path,
-    bits: Int,
-): Int
 
 /** `mkfifo` at [path] with [mode], answering 0 or -1 with `errno` set. */
 internal expect fun makeFifo(

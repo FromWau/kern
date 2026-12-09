@@ -12,12 +12,10 @@ import com.fromwau.kern.ffm.SocketMessage
 import com.fromwau.kern.ffm.cString
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
-import com.fromwau.kern.result.map
 import com.fromwau.kern.text.encodeUtf8
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -152,15 +150,6 @@ internal fun inheritedEnvironment(): List<ByteArray> {
     }
 }
 
-/** Called at each [ChildStep] of the children started while it is set: a test throws from it as a bug in kern would. */
-internal val testProbe = AtomicReference<((ChildStep) -> Unit)?>(null)
-
-/**
- * Writes the stdin of each child started while it is set, in place of the system, on the thread that would. A test
- * fails the write with it: it returns null when done, or the failure.
- */
-internal val testStdinWrite = AtomicReference<((ByteArray) -> ExecError.StdinFailed?)?>(null)
-
 /**
  * What a test changes about the spawn helpers started while it is set, each null field kept as kern has it: the
  * [protocol] version asked for, the helper's [path], the [cache] it is kept in, the [cacheFolder] it falls back to and
@@ -177,148 +166,98 @@ internal data class HelperOverrides(
 
 internal val testHelper = AtomicReference<HelperOverrides?>(null)
 
-/** Starts [command] as [program], the path [lookUp] gave for [name], with [environment] as `NAME=value` entries. */
-internal fun startFfmChild(
-    command: Command,
-    name: String,
-    program: String,
-    environment: List<ByteArray>,
-): Result<Child, ExecError.StartError> {
-    val calls = FfmCalls(Arena.ofAuto())
-    val fds = StartFds(calls)
-    val events: ChildEvents
-    try {
-        val stdin = command.stdin
-        fds.open(command)?.let { return fds.failed(it) }
-        events = ChildEvents(fds.wake, calls, testProbe.get())
-        if (stdin is Stdin.Bytes) {
-            val writer = fds.stdinWriter
-            val write = testStdinWrite.get()
-            if (!daemon("stdin", events) { writeStdin(writer, stdin.bytes, events, write) }) {
-                return fds.failed(command.threadRefused())
-            }
-            fds.stdinWriter = -1
-        }
-        // From here on the reader thread owns every descriptor left.
-        val readChild = {
-            Arena.ofConfined().use { arena ->
-                spawnAndRead(fds, events, FfmCalls(arena)) { spawn(command, name, program, environment, fds) }
-            }
-        }
-        if (!daemon("reader", events, readChild)) return fds.failed(command.threadRefused())
-    } catch (bug: Throwable) {
-        fds.closeAll()
-        throw bug
-    }
-    return events.awaitStart().map { pid -> FfmChild(pid, events) }
-}
+/** [ChildStarter] through libc by FFM, starting each child through kern's spawn helper. */
+internal object FfmStarter : ChildStarter {
+    override fun startCalls(): ChildCalls = FfmCalls(Arena.ofAuto())
 
-private class FfmChild(override val pid: Int, private val events: ChildEvents) : Child {
-    override fun next(): ChildEvent? = events.next()
+    override fun <T> streamCalls(body: (StreamCalls) -> T): T = Arena.ofConfined().use { body(FfmStreamCalls(it)) }
 
-    override fun stop(signal: Signal): EmptyResult<ExecError> = events.stop(pid, signal)
-
-    override fun detach() = events.detach()
-}
-
-/**
- * Runs [body] on a new daemon thread, so a child still running never keeps this process from exiting. Returns whether
- * the system started it.
- */
-private fun daemon(role: String, events: ChildEvents, body: () -> Unit): Boolean {
-    val thread = Thread(body, "kern-exec-$role").apply { isDaemon = true }
-    return try {
-        events.reached(ChildStep.ThreadStart)
-        thread.start()
-        true
-    } catch (_: OutOfMemoryError) {
-        // How the JVM reports any refusal of pthread_create, a thread limit or no memory for a stack, with no errno.
-        false
-    }
-}
-
-/** The start failed as the JVM could not start a thread for it. */
-private fun Command.threadRefused(): ExecError.StartFailed =
-    ExecError.StartFailed(argv, SystemCause.NoResources, errno = null)
-
-/**
- * Opens every descriptor [command] needs, all close-on-exec, and a read end only for a piped stream. Returns null or why
- * nothing can start.
- */
-private fun StartFds.open(command: Command): ExecError.StartError? = Arena.ofConfined().use { arena ->
-    val state = arena.allocate(Libc.stateLayout)
-    val pair = arena.allocate(JAVA_INT, 2)
-    val failed = command.openStreams({ carryOut(arena, state, pair, command, it) }) { stream, ends ->
-        when (stream) {
-            StandardStream.Stdin -> {
-                stdinChild = ends.child
-                stdinWriter = ends.parent
-            }
-            StandardStream.Stdout -> {
-                stdoutChild = ends.child
-                stdoutRead = ends.parent
-            }
-            StandardStream.Stderr -> {
-                stderrChild = ends.child
-                stderrRead = ends.parent
-            }
+    /** Starts a daemon thread, so a child still running never keeps this process from exiting. */
+    override fun startThread(
+        command: Command,
+        role: String,
+        events: ChildEvents,
+        body: () -> Unit,
+    ): ExecError.StartError? {
+        val thread = Thread(body, "kern-exec-$role").apply { isDaemon = true }
+        return try {
+            events.reached(ChildStep.ThreadStart)
+            thread.start()
+            null
+        } catch (_: OutOfMemoryError) {
+            // How the JVM reports any refusal of pthread_create, a thread limit or no stack memory, with no errno.
+            ExecError.StartFailed(command.argv, SystemCause.NoResources, errno = null)
         }
     }
-    if (failed != null) return failed
-    val wakeFlags = DescriptorFlag.CLOEXEC.bit or DescriptorFlag.NONBLOCK.bit
-    wake = Libc.eventfd.invokeWithArguments(state, 0, wakeFlags) as Int
-    if (wake < 0) return command.startFailed(Libc.errno(state))
-    null
+
+    override fun <T> readerCalls(body: (ChildCalls) -> T): T = Arena.ofConfined().use { body(FfmCalls(it)) }
+
+    /**
+     * A child that closed its input gives EPIPE, which ends the write and is no error; the JVM keeps SIGPIPE from
+     * ending this process.
+     */
+    override fun writeAll(
+        fd: Int,
+        bytes: ByteArray,
+    ): ExecError.StdinFailed? = Arena.ofConfined().use { writeAllWith(it, fd, bytes) }.also { closeFd(fd) }
+
+    override fun spawn(
+        command: Command,
+        name: String,
+        program: String,
+        environment: List<ByteArray>,
+        fds: StartFds,
+    ): Result<Spawned, ExecError.StartError> = spawnByHelper(command, name, program, environment, fds)
 }
 
-/** Opens what [plan] says, using [pair] for a pipe. */
-private fun carryOut(
-    arena: Arena,
-    state: MemorySegment,
-    pair: MemorySegment,
-    command: Command,
-    plan: StreamPlan,
-): Result<StreamEnds, ExecError.StartError> {
-    val fd = when (plan) {
-        is StreamPlan.Pipe -> {
-            val failure = pipe(state, pair, plan.nonblockingRead)
-            if (failure != 0) return Err(plan.failure(command, failure))
-            val read = pair.getAtIndex(JAVA_INT, 0)
-            val write = pair.getAtIndex(JAVA_INT, 1)
-            return Ok(if (plan.childReads) StreamEnds(read, write) else StreamEnds(write, read))
-        }
-        is StreamPlan.DevNull -> {
-            val flags = (if (plan.write) OpenFlag.WRONLY else OpenFlag.RDONLY).bit or OpenFlag.CLOEXEC.bit
-            Libc.open.invokeWithArguments(state, arena.allocateFrom("/dev/null"), flags, 0) as Int
-        }
-        is StreamPlan.Dup -> Libc.duplicate(state, plan.fd, 3L)
-        is StreamPlan.Inherited -> Libc.duplicate(state, plan.fd, 3L)
-        is StreamPlan.File -> {
-            val created = OpenFlag.WRONLY.bit or OpenFlag.CREAT.bit or OpenFlag.NOCTTY.bit or OpenFlag.CLOEXEC.bit
-            val flags = created or (if (plan.append) OpenFlag.APPEND else OpenFlag.TRUNC).bit
-            Libc.open.invokeWithArguments(state, cString(arena, plan.path), flags, NEW_FILE_MODE) as Int
-        }
-    }
-    if (fd >= 0) return Ok(StreamEnds(fd))
-    val failure = Libc.errno(state)
-    return plan.instead(failure)?.let { carryOut(arena, state, pair, command, it) }
-        ?: Err(plan.failure(command, failure))
-}
+/** [StreamCalls] through libc by FFM, passing memory from [arena]. */
+private class FfmStreamCalls(private val arena: Arena) : StreamCalls {
+    private val state = arena.allocate(Libc.stateLayout)
+    private val pair = arena.allocate(JAVA_INT, 2)
 
-/** A pipe into [pair] whose both ends close on exec. Returns 0 or errno. */
-private fun pipe(state: MemorySegment, pair: MemorySegment, nonblockingRead: Boolean): Int {
-    if (Libc.pipe2.invokeWithArguments(state, pair, OpenFlag.CLOEXEC.bit) as Int != 0) return Libc.errno(state)
-    val nonblocking = OpenFlag.NONBLOCK.bit.toLong()
-    if (nonblockingRead &&
-        Libc.fcntl.invokeWithArguments(state, pair.getAtIndex(JAVA_INT, 0), FcntlCommand.SETFL.code, nonblocking)
-            as Int != 0
-    ) {
-        val failure = Libc.errno(state)
-        closeFd(pair.getAtIndex(JAVA_INT, 0))
-        closeFd(pair.getAtIndex(JAVA_INT, 1))
-        return failure
+    override fun pipe(
+        nonblockingRead: Boolean,
+        ends: IntArray,
+    ): Int {
+        if (Libc.pipe2.invokeWithArguments(state, pair, OpenFlag.CLOEXEC.bit) as Int != 0) return Libc.errno(state)
+        val read = pair.getAtIndex(JAVA_INT, 0)
+        val write = pair.getAtIndex(JAVA_INT, 1)
+        val nonblocking = OpenFlag.NONBLOCK.bit.toLong()
+        if (nonblockingRead &&
+            Libc.fcntl.invokeWithArguments(state, read, FcntlCommand.SETFL.code, nonblocking) as Int != 0
+        ) {
+            val failure = Libc.errno(state)
+            closeFd(read)
+            closeFd(write)
+            return failure
+        }
+        ends[0] = read
+        ends[1] = write
+        return 0
     }
-    return 0
+
+    override fun openDevNull(write: Boolean): Opened {
+        val flags = (if (write) OpenFlag.WRONLY else OpenFlag.RDONLY).bit or OpenFlag.CLOEXEC.bit
+        return opened(Libc.open.invokeWithArguments(state, arena.allocateFrom("/dev/null"), flags, 0) as Int)
+    }
+
+    override fun duplicate(fd: Int): Opened = opened(Libc.duplicate(state, fd, 3L))
+
+    override fun openOutputFile(
+        path: String,
+        append: Boolean,
+    ): Opened {
+        val created = OpenFlag.WRONLY.bit or OpenFlag.CREAT.bit or OpenFlag.NOCTTY.bit or OpenFlag.CLOEXEC.bit
+        val flags = created or (if (append) OpenFlag.APPEND else OpenFlag.TRUNC).bit
+        return opened(Libc.open.invokeWithArguments(state, cString(arena, path), flags, NEW_FILE_MODE) as Int)
+    }
+
+    override fun eventfd(): Opened {
+        val flags = DescriptorFlag.CLOEXEC.bit or DescriptorFlag.NONBLOCK.bit
+        return opened(Libc.eventfd.invokeWithArguments(state, 0, flags) as Int)
+    }
+
+    private fun opened(fd: Int): Opened = if (fd >= 0) Opened.of(fd) else Opened.failed(Libc.errno(state))
 }
 
 /**
@@ -326,7 +265,7 @@ private fun pipe(state: MemorySegment, pair: MemorySegment, nonblockingRead: Boo
  * opens its own pidfd and sends it back, then becomes [program] in a process group of its own, keeping its pid, so the
  * pidfd can never name another process.
  */
-private fun spawn(
+private fun spawnByHelper(
     command: Command,
     name: String,
     program: String,
@@ -492,7 +431,7 @@ private fun handOver(
     if (greeting.cut || greeting.refused()) return failed(refused)
     val report = receive(arena, state, socket) as? HelperMessage ?: return Ok(Spawned(pid, greeting.fd))
     if (report.cut) return failed(refused)
-    val step = startStepOf(report.int(0), directory = HELPER_STEP_DIRECTORY, program = HELPER_STEP_PROGRAM)
+    val step = startStepOf(report.int(0))
     return failed(command.startFailure(step, report.int(4), name, program))
 }
 
@@ -675,7 +614,7 @@ internal fun cacheHomeOf(dirs: Result<BaseDirs, DirsError>): Result<Path, ExecEr
 }
 
 /** A null-terminated C array of [strings], freed with [arena]. */
-private fun cStrings(arena: Arena, strings: List<ByteArray>): MemorySegment {
+internal fun cStrings(arena: Arena, strings: List<ByteArray>): MemorySegment {
     val array = arena.allocate(ADDRESS, strings.size + 1L)
     strings.forEachIndexed { index, bytes ->
         // Zeroed, so the byte after the copy ends the string.
@@ -686,32 +625,8 @@ private fun cStrings(arena: Arena, strings: List<ByteArray>): MemorySegment {
     return array
 }
 
-/**
- * Runs on a thread of its own, so a child that writes before it reads cannot block `start`. A child that closed its
- * input gives EPIPE, which ends the write and is no error; the JVM keeps SIGPIPE from ending this process. [write]
- * stands in for the system when set.
- */
-private fun writeStdin(
-    fd: Int,
-    bytes: ByteArray,
-    events: ChildEvents,
-    write: ((ByteArray) -> ExecError.StdinFailed?)?,
-) {
-    val failure = try {
-        events.reached(ChildStep.WriteStdin)
-        if (write != null) write(bytes) else Arena.ofConfined().use { arena -> writeAll(arena, fd, bytes) }
-    } catch (bug: Throwable) {
-        // Recorded before the close below, which may let the child end.
-        events.crashed(bug)
-        return
-    } finally {
-        closeFd(fd)
-    }
-    if (failure != null) events.stdinFailed(failure)
-}
-
 /** Writes all of [bytes] to [fd]. Returns null when done or the child closed its end, else why not. */
-private fun writeAll(arena: Arena, fd: Int, bytes: ByteArray): ExecError.StdinFailed? {
+private fun writeAllWith(arena: Arena, fd: Int, bytes: ByteArray): ExecError.StdinFailed? {
     val state = arena.allocate(Libc.stateLayout)
     val buffer = arena.allocate(minOf(bytes.size, READ_SIZE).coerceAtLeast(1).toLong())
     var written = 0

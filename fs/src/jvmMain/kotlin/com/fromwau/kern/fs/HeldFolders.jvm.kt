@@ -2,20 +2,12 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.AT_FDCWD
 import com.fromwau.kern.ffm.OpenFlag
-import com.fromwau.kern.host.Errno
 import kotlinx.io.files.Path
 
 internal actual fun holdFolder(path: Path): HeldFolder {
     val calls = FfmFiles.here ?: return holdFolderByPath(path)
     return openHeld(calls, AT_FDCWD, path.toString(), path)
 }
-
-/** How a held folder is opened: never through a link at its name, and never handed to a child process. */
-internal val FOLDER_OPEN: Int
-    get() = OpenFlag.RDONLY.bit or OpenFlag.DIRECTORY.bit or OpenFlag.NOFOLLOW.bit or OpenFlag.CLOEXEC.bit
-
-/** What an open of a folder answers once the name holds no folder, or a link: it was moved or replaced. */
-internal val MOVED_ERRNOS: Set<Int> = setOf(Errno.ENOENT, Errno.ELOOP, Errno.ENOTDIR).map { it.linux }.toSet()
 
 /** The folder [name] in the folder open as [folder], at [path], held open; [LevelMoved] when no folder is there. */
 private fun openHeld(
@@ -25,7 +17,7 @@ private fun openHeld(
     path: Path,
 ): HeldFolder = when (val opened = calls.openAt(folder, name, FOLDER_OPEN)) {
     is Opened.Fd -> FdHeldFolder(calls, opened.fd, path)
-    is Opened.Failed -> throw if (opened.errno in MOVED_ERRNOS) LevelMoved(path) else calls.failure(opened.errno, path)
+    is Opened.Failed -> throw if (opened.errno.meansFolderMoved()) LevelMoved(path) else calls.failure(opened.errno, path)
 }
 
 /** A [HeldFolder] open as [fd], at [path], each name read and removed relative to it. */

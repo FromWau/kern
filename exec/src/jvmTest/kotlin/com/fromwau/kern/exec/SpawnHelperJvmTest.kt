@@ -40,6 +40,8 @@ class SpawnHelperJvmTest {
         }
     }
 
+    private val ownerOnly = PosixFilePermissions.fromString("rwx------")
+
     private fun SpawnHelperFd.closed(): SpawnHelperFd = also { it.close() }
 
     private fun Path.permissions(): String = PosixFilePermissions.toString(Files.getPosixFilePermissions(this))
@@ -101,6 +103,16 @@ class SpawnHelperJvmTest {
     @Test
     fun `the fallback refuses a cache folder others may write and writes nothing to it`() {
         Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString("rwxrwxrwx"))
+
+        val answer = spawnHelperFor({ Ok(cache) }, helper, memfd = false)
+
+        assertEquals(Err(unusable(HelperProblem.FolderUntrusted, cache)), answer)
+        assertEquals(emptyList(), cache.listDirectoryEntries())
+    }
+
+    @Test
+    fun `the fallback refuses a cache folder others may read and writes nothing to it`() {
+        Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString("rwxr-xr-x"))
 
         val answer = spawnHelperFor({ Ok(cache) }, helper, memfd = false)
 
@@ -205,7 +217,7 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `writing the helper leaves the helper of another kern version beside it`() {
-        val folder = cache.resolve("kern/exec").createDirectories()
+        val folder = cache.resolve("kern/exec").createDirectories(PosixFilePermissions.asFileAttribute(ownerOnly))
         val other = folder.resolve("spawn-helper-0123456789abcdef")
         other.writeBytes("another kern's helper".encodeToByteArray())
         Files.setPosixFilePermissions(other, PosixFilePermissions.fromString("r-x------"))

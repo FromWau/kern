@@ -2,7 +2,6 @@ package com.fromwau.kern.fs
 
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
-import java.nio.file.Paths
 import kotlinx.io.files.Path
 
 internal actual val fileCalls: FileCalls = NioFileCalls
@@ -13,7 +12,7 @@ internal actual val fileCalls: FileCalls = NioFileCalls
  */
 internal object NioFileCalls : FileCalls by KotlinxFileCalls {
     override fun list(folder: Path): Collection<Path> = try {
-        Files.newDirectoryStream(Paths.get(folder.toString())).use { entries ->
+        Files.newDirectoryStream(folder.toNio()).use { entries ->
             entries.map { Path(folder, it.fileName.toString()) }
         }
     } catch (e: DirectoryIteratorException) {

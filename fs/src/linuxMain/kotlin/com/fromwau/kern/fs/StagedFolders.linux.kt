@@ -11,11 +11,6 @@ import platform.posix.ENOSYS
 import platform.posix.errno
 import platform.posix.syscall
 
-internal actual fun renameNoReplace(
-    from: Path,
-    to: Path,
-): NoReplaceRename = renameNoReplaceAt(WORKING_DIRECTORY, from.toString(), to.toString(), about = from)
-
 // The headers Kotlin/Native builds against predate glibc's renameat2 wrapper, so the system call is made directly.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun renameNoReplaceAt(

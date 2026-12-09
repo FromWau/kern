@@ -13,7 +13,7 @@ internal val unableToStart: NativeUnavailable? by lazy {
 
 /**
  * Why a JVM on [osName] and [osArch] cannot start children, or null when it can: the constants and struct layouts
- * [startFfmChild] uses are those of x86_64 Linux.
+ * [FfmStarter] uses are those of x86_64 Linux.
  */
 internal fun unsupportedSystem(osName: String?, osArch: String?): NativeUnavailable? =
     when (val unavailable = nativeUnavailable(HostOs.of(osName), osArch)) {

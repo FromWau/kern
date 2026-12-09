@@ -6,14 +6,26 @@ import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.javaCommand
+import com.fromwau.kern.test.support.runToEnd
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.io.files.Path
+
+/** The program [FsTestJvmTest] starts with a java.io.tmpdir of its choosing: prints the platform temp root. */
+object PrintPlatformTempRoot {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        println(platformTempRoot())
+    }
+}
 
 class FsTestJvmTest {
     private val dir = scratchDir()
@@ -41,5 +53,19 @@ class FsTestJvmTest {
 
         assertSame(interrupt, thrown)
         assertTrue(Thread.interrupted(), "the interrupt was cleared for whoever asked this thread to stop")
+    }
+
+    @Test
+    fun `the platform temp root is java_io_tmpdir`() {
+        assertEquals(Path(System.getProperty("java.io.tmpdir")), platformTempRoot())
+    }
+
+    @Test
+    fun `a relative java_io_tmpdir gives the platform temp root slash tmp`() {
+        val run = runToEnd(javaCommand(PrintPlatformTempRoot::class, jvmArgs = listOf("-Djava.io.tmpdir=relative")))
+
+        // The JVM itself warns first that the folder does not exist.
+        assertEquals(0, run.code, run.output)
+        assertEquals("/tmp", run.output.lines().last { it.isNotBlank() }, run.output)
     }
 }

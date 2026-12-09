@@ -2,8 +2,6 @@
 
 package com.fromwau.kern.process
 
-import com.fromwau.kern.result.getOrNull
-import com.fromwau.kern.result.isSuccess
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.posix.fflush
 import platform.posix.fputs
@@ -13,13 +11,9 @@ import platform.windows.Sleep
 /** The program [ShutdownMingwTest] sends console events to: installs a handler as `args[0]` says, says `ready`. */
 fun shutdownChildMain(args: Array<String>) {
     when (args.single()) {
-        "handle" -> {
-            val installed = onShutdownRequest { request -> say("handled $request") }
-            check(installed.isSuccess()) { "not installed: $installed" }
-        }
+        "handle" -> install { request -> say("handled $request") }
         "stop" -> {
-            val installed = stopOnShutdownRequest()
-            val stop = checkNotNull(installed.getOrNull()) { "not installed: $installed" }
+            val stop = installStop(exitCode = null)
             say("ready")
             // Bounded as the wait below is, so a lost event ends the child on its own.
             repeat(2_000) { if (!stop.requested) Sleep(10u) }

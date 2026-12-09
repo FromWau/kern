@@ -1,3 +1,5 @@
+@file:OptIn(InternalKernApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -18,6 +20,7 @@ import com.fromwau.kern.terminal.red
 import com.fromwau.kern.terminal.white
 import com.fromwau.kern.terminal.withAnsi
 import com.fromwau.kern.terminal.yellow
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.concurrent.Volatile
 import kotlinx.atomicfu.locks.ReentrantLock
 import kotlinx.atomicfu.locks.reentrantLock
@@ -38,7 +41,7 @@ internal class ConsoleWriter(
     private val color: ColorMode,
     private val newTerminal: () -> Terminal = ::defaultTerminal,
 ) : EntryWriter {
-    private val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
+    private val render = lineRenderer(format)
 
     // Made on the first write after construction or a close; a close never runs during a write.
     @Volatile
@@ -46,7 +49,7 @@ internal class ConsoleWriter(
 
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {
         val (terminal, inColorMode) = opened ?: open().also { opened = it }
-        val line = colorize(entry.render(format, localClock, config.timestamp), entry.level) + "\n"
+        val line = colorize(render(entry, config.timestamp), entry.level) + "\n"
         val failure = streamLocks.getValue(stream).withLock {
             if (stream == Stream.Out) inColorMode.out(line) else inColorMode.err(line)
             terminal.writeResult(stream).errorOrNull()

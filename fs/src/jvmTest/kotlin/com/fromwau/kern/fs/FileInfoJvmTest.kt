@@ -170,7 +170,7 @@ class FileInfoJvmTest {
             modifiedAt = (unix.getValue("lastModifiedTime") as FileTime).toKotlinInstant(),
             changedAt = (unix.getValue("ctime") as FileTime).toKotlinInstant(),
             permissions = Permissions(mode and 0b111_111_111_111),
-            ownedByMe = unix.getValue("uid") == effectiveUserId,
+            ownedByMe = (unix.getValue("uid") as Int).toUInt().toLong() == effectiveUserId,
             links = unix.getValue("nlink") as Int,
         )
     }

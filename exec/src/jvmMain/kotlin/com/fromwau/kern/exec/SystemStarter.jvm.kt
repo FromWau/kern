@@ -9,6 +9,6 @@ public actual object SystemStarter : Starter {
             ::inheritedEnvironment,
             unsupported = { unableToStart?.let(ExecError.Unsupported::Platform) },
         ) { name, program, environment ->
-            startFfmChild(command, name, program, environment)
+            FfmStarter.start(command, name, program, environment)
         }
 }

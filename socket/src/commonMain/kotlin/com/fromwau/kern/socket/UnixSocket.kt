@@ -284,8 +284,10 @@ public class UnixSocket internal constructor(private val connection: Connection)
          *   sockets, and [SocketError.Failed] where the system makes no pair, such as when the process has as many
          *   descriptors open as it may.
          */
-        public fun pair(): Result<Pair<UnixSocket, UnixSocket>, SocketError> =
-            connectedPair().map { (first, second) -> UnixSocket(first) to UnixSocket(second) }
+        public fun pair(): Result<Pair<UnixSocket, UnixSocket>, SocketError> {
+            unableToReach?.let { return Err(SocketError.Unsupported(it)) }
+            return connectedPair().map { (first, second) -> UnixSocket(first) to UnixSocket(second) }
+        }
     }
 }
 

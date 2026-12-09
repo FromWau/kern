@@ -41,7 +41,19 @@ internal actual fun openFileSource(
     refuseNotRegular(path, streams)
     val access = GENERIC_READ.convert<UInt>() or FILE_READ_ATTRIBUTES.convert<UInt>()
     val handle = openHandle(path, access, OPEN_EXISTING) ?: throw windowsFailure(lastWindowsError(), path)
-    return HandleSource(path, handle)
+    return ChunkedSource(
+        READ_CHUNK,
+        readOnce = { chunk, size ->
+            memScoped {
+                val count = alloc<DWORDVar>()
+                val done = chunk.usePinned { ReadFile(handle, it.addressOf(0), size.convert(), count.ptr, null) }
+                if (done == 0) throw windowsFailure(lastWindowsError(), path)
+                count.value.toInt()
+            }
+        },
+        readInfo = { handleInfo(handle, path) },
+        onClose = { CloseHandle(handle) },
+    )
 }
 
 /**
@@ -60,42 +72,6 @@ private fun refuseNotRegular(
     }
     if (type.isReadable(streams)) return
     throw NotRegularFileFailure(type)
-}
-
-@OptIn(ExperimentalForeignApi::class)
-private class HandleSource(
-    private val path: Path,
-    private val handle: HANDLE,
-) : FileSource {
-    private val chunk = ByteArray(READ_CHUNK)
-    private var closed = false
-
-    override fun readAtMostTo(
-        sink: Buffer,
-        byteCount: Long,
-    ): Long {
-        require(byteCount >= 0L) { "byteCount: $byteCount" }
-        check(!closed) { "closed" }
-        if (byteCount == 0L) return 0L
-        val wanted = minOf(byteCount, chunk.size.toLong()).toInt()
-        val read = memScoped {
-            val count = alloc<DWORDVar>()
-            val done = chunk.usePinned { ReadFile(handle, it.addressOf(0), wanted.convert(), count.ptr, null) }
-            if (done == 0) throw windowsFailure(lastWindowsError(), path)
-            count.value.toInt()
-        }
-        if (read == 0) return -1L
-        sink.write(chunk, 0, read)
-        return read.toLong()
-    }
-
-    override fun info(): FileInfo = handleInfo(handle, path)
-
-    override fun close() {
-        if (closed) return
-        closed = true
-        CloseHandle(handle)
-    }
 }
 
 private const val READ_CHUNK = 64 * 1024

@@ -7,11 +7,6 @@ import platform.posix.RENAME_EXCL
 import platform.posix.errno
 import platform.posix.renameatx_np
 
-internal actual fun renameNoReplace(
-    from: Path,
-    to: Path,
-): NoReplaceRename = renameNoReplaceAt(WORKING_DIRECTORY, from.toString(), to.toString(), about = from)
-
 internal actual fun renameNoReplaceAt(
     folder: Int,
     from: String,

@@ -72,12 +72,6 @@ internal val BACKLOG_FULL_RETRY = 10.milliseconds
 /** Why this runtime cannot reach the system's sockets, or null where it can. */
 internal expect val unableToReach: NativeUnavailable?
 
-/** Connects to the socket at [path]. */
-internal expect suspend fun connectTo(path: String): Result<Connection, SocketError>
-
-/** Two sockets connected to each other, as `socketpair` makes them. */
-internal expect fun connectedPair(): Result<Pair<Connection, Connection>, SocketError>
-
 /** A socket listening at a path. */
 internal interface Listener {
     /**
@@ -91,9 +85,6 @@ internal interface Listener {
 
 /** How many connections may wait for an accept, Linux's default `somaxconn`, which also caps it. */
 internal const val LISTEN_BACKLOG: Int = 4096
-
-/** Listens at [path], where nothing answers. */
-internal expect fun listenAt(path: String): Result<Listener, ListenError>
 
 /** This error of the shared poller, met while listening, as a [ListenError]. */
 internal fun SocketError.Failed.asListenError(): ListenError.Failed = ListenError.Failed(call, cause, errno)

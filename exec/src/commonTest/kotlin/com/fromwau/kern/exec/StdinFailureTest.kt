@@ -13,10 +13,18 @@ import kotlin.time.Duration.Companion.seconds
  * Runs [block] with the stdin of each child it starts written by [write] in place of the system. [write] returns null
  * when done, or the failure.
  */
-expect fun <T> withStdinWrittenBy(
+@OptIn(ExperimentalAtomicApi::class)
+private fun <T> withStdinWrittenBy(
     write: (ByteArray) -> ExecError.StdinFailed?,
     block: () -> T,
-): T
+): T {
+    testStdinWrite.store(write)
+    try {
+        return block()
+    } finally {
+        testStdinWrite.store(null)
+    }
+}
 
 @OptIn(ExperimentalAtomicApi::class)
 class StdinFailureTest {

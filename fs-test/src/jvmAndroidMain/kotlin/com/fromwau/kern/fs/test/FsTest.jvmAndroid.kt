@@ -17,38 +17,12 @@ import kotlinx.io.files.Path
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Paths
-import java.nio.file.attribute.DosFileAttributeView
-import java.nio.file.attribute.PosixFilePermission
-
-internal actual fun platformTempRoot(): Path =
-    Path(checkNotNull(System.getProperty("java.io.tmpdir")) { "java.io.tmpdir is not set" })
 
 public actual fun Path.hardLinkTo(target: Path): EmptyResult<FileError> {
     (pathError() ?: target.pathError())?.let { return Err(it) }
     parentsMade()?.let { return Err(it) }
     return made(this) { Files.createLink(Paths.get(toString()), Paths.get(target.toString())) }
-}
-
-public actual fun Path.chmod(bits: Int): EmptyResult<FileError> {
-    pathError()?.let { return Err(it) }
-    val file = Paths.get(toString())
-    val views = file.fileSystem.supportedFileAttributeViews()
-    return try {
-        when {
-            "unix" in views -> Files.setAttribute(file, "unix:mode", bits)
-            "posix" in views -> Files.setPosixFilePermissions(file, permissionsOf(bits))
-            else -> Files
-                .getFileAttributeView(file, DosFileAttributeView::class.java)
-                .setReadOnly(bits and OWNER_WRITE == 0)
-        }
-        Ok(Unit)
-    } catch (_: NoSuchFileException) {
-        Err(FileError.NotFound(this))
-    } catch (e: Exception) {
-        Err(FileError.WriteFailed(this, SystemCause.of(e), e))
-    }
 }
 
 public actual fun Path.mkfifo(): EmptyResult<FileError> {
@@ -80,10 +54,3 @@ internal inline fun made(
     Thread.currentThread().interrupt()
     throw e
 }
-
-// PosixFilePermission lists the nine bits from the owner's read down to everyone's execute.
-private fun permissionsOf(bits: Int): Set<PosixFilePermission> =
-    PosixFilePermission.entries.filterIndexedTo(mutableSetOf()) { index, _ -> bits and (OWNER_READ shr index) != 0 }
-
-private const val OWNER_READ = 0b100_000_000
-private const val OWNER_WRITE = 0b010_000_000

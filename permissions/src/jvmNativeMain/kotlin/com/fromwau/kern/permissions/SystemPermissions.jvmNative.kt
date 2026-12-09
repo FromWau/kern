@@ -28,21 +28,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
-/** What the user answered your app's prompt for a [Permission] on the desktop. */
-public enum class Consent {
-    /** Allow this once: the request is granted, nothing is remembered, and the next request asks again. */
-    Once,
-
-    /** Allow from now on: remembered, and every later request is granted without asking. */
-    Always,
-
-    /**
-     * Deny from now on: remembered, and every later request answers [NotGranted.OnlyInSettings] without asking, until
-     * your app calls [SystemPermissions.forget].
-     */
-    Deny,
-}
-
 /**
  * The desktop's permissions, which your app's own prompt asks for. The answers [Consent.Always] and [Consent.Deny] are
  * remembered in `permissions.json` in your app's config folder, `dirs.config`, as

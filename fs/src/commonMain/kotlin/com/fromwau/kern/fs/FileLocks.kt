@@ -392,7 +392,8 @@ internal expect fun tryOsLock(
  * What tells the file at [path] from any other, following symlinks, as [OsLock.Held.key] records it for a lock: null
  * when nothing is there, it cannot be looked up, or the platform cannot tell files apart.
  */
-internal expect fun fileKeyOrNull(path: Path): Any?
+@InternalKernApi
+public expect fun fileKeyOrNull(path: Path): Any?
 
 /** This process's id as the OS knows it, the one [FileError.LockBusy.holderPid] names a holder by. */
 public expect fun currentProcessId(): Long

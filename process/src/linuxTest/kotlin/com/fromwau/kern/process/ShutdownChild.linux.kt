@@ -4,8 +4,6 @@ package com.fromwau.kern.process
 
 import com.fromwau.kern.host.reportUncaught
 import com.fromwau.kern.result.errorOrNull
-import com.fromwau.kern.result.getOrNull
-import com.fromwau.kern.result.isSuccess
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.experimental.ExperimentalNativeApi
@@ -19,10 +17,7 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
-import platform.posix.SIGHUP
-import platform.posix.SIGINT
 import platform.posix.SIGPIPE
-import platform.posix.SIGTERM
 import platform.posix.SIG_BLOCK
 import platform.posix.SIG_DFL
 import platform.posix.atexit
@@ -204,15 +199,6 @@ private fun handlerOutlastingMain(
     }
 }
 
-private class Unprintable : Exception() {
-    override fun toString(): String = throw IllegalStateException("cannot print")
-}
-
-private fun installStop(exitCode: Int?): ShutdownStop {
-    val installed = stopOnShutdownRequest(exitCode)
-    return checkNotNull(installed.getOrNull()) { "not installed: $installed" }
-}
-
 /** Installs a stop, says `ready`, and polls it until a request arrives. */
 @IgnorableReturnValue
 private fun awaitStopRequest(exitCode: Int?): ShutdownStop {
@@ -236,25 +222,12 @@ private fun markMainExiting() {
     mainExiting.store(true)
 }
 
-private fun install(
-    exitCode: Int? = null,
-    handler: (ShutdownRequest) -> Unit,
-) {
-    val installed = onShutdownRequest(exitCode, handler)
-    check(installed.isSuccess()) { "not installed: $installed" }
-}
-
 /** `main` or `other` thread, and whether [request]'s signal is blocked here, as it is inside its own handler. */
 private fun threadKind(request: ShutdownRequest): String = memScoped {
     val mask = alloc<sigset_t>()
     pthread_sigmask(SIG_BLOCK, null, mask.ptr)
-    val signal = when (request) {
-        ShutdownRequest.Interrupt -> SIGINT
-        ShutdownRequest.Terminate -> SIGTERM
-        ShutdownRequest.Hangup -> SIGHUP
-    }
     val thread = if (pthread_self() == mainThread) "main" else "other"
-    val blocked = if (sigismember(mask.ptr, signal) == 1) "blocked" else "unblocked"
+    val blocked = if (sigismember(mask.ptr, request.signal) == 1) "blocked" else "unblocked"
     "$thread thread, signal $blocked"
 }
 

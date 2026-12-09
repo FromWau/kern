@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.host.Errno
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.channels.Channel
@@ -110,7 +111,7 @@ class SharedInotifyTest {
 
         val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"), Path("/w/y") to setOf("a")))
 
-        assertEquals(FolderWatch.Refused("inotify_add_watch /w/y errno 13"), watch)
+        assertEquals(FolderWatch.Refused("inotify_add_watch /w/y errno 13 (EACCES)"), watch)
         assertEquals(emptySet(), kernel.watched())
     }
 
@@ -120,7 +121,7 @@ class SharedInotifyTest {
 
         val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")))
 
-        assertEquals(FolderWatch.Refused("inotify_init1 errno 24"), watch)
+        assertEquals(FolderWatch.Refused("inotify_init1 errno 24 (EMFILE)"), watch)
     }
 
     @Test
@@ -129,7 +130,7 @@ class SharedInotifyTest {
         val watch = assertIs<FolderWaker>(SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"))))
 
         assertEquals(Wake.Refused, watch.next(WatchWaits))
-        assertEquals(callFailed("inotify_add_watch /w/x/a", 28, "ENOSPC"), watch.refusedWhy)
+        assertEquals("inotify_add_watch /w/x/a errno 28 (ENOSPC)", watch.refusedWhy)
         watch.close()
     }
 
@@ -343,7 +344,7 @@ private class FakeInotifyCalls(
     }
 
     override fun open(): OpenedInotify = lock.withLock {
-        if (!opens) return OpenedInotify.Refused(callFailed("inotify_init1", 24, null))
+        if (!opens) return OpenedInotify.Refused(callFailed("inotify_init1", Errno.EMFILE.linux))
         InotifyFds(nextFd++, nextFd++).also { fds += it.inotify }
     }
 
@@ -354,9 +355,9 @@ private class FakeInotifyCalls(
     ): AddedWatch = lock.withLock {
         val path = sameAs[path] ?: path
         if (path !in existing) return AddedWatch.Missing
-        if (path in forbidden) return AddedWatch.Refused(callFailed("inotify_add_watch $path", 13, null))
+        if (path in forbidden) return AddedWatch.Refused(callFailed("inotify_add_watch $path", Errno.EACCES.linux))
         if (path !in watches && watches.size >= watchLimit) {
-            return AddedWatch.LimitReached(callFailed("inotify_add_watch $path", 28, "ENOSPC"))
+            return AddedWatch.LimitReached(callFailed("inotify_add_watch $path", Errno.ENOSPC.linux))
         }
         val wd = watches[path] ?: generateSequence(1) { it + 1 }.first { it !in watches.values }
         watches[path] = wd

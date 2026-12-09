@@ -66,18 +66,6 @@ internal fun redecoded(fromJdk: Map<String, String>, environ: ByteArray, charset
     return variables
 }
 
-/** The `NAME=value` entries of [environ], each ending in a NUL, that have a name. */
-private fun entriesOf(environ: ByteArray): List<EnvironmentEntry> {
-    val entries = ArrayList<EnvironmentEntry>()
-    var start = 0
-    for (end in environ.indices) {
-        if (environ[end] != 0.toByte()) continue
-        splitEntry(environ.copyOfRange(start, end))?.let { entries += it }
-        start = end + 1
-    }
-    return entries
-}
-
 /** This entry's name as each of [charsets] reads it. */
 private fun EnvironmentEntry.jdkNames(charsets: List<Charset>): List<String> =
     charsets.map { String(name, it) }.distinct()

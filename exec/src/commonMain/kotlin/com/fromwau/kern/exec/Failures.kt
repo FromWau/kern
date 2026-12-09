@@ -6,25 +6,17 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 
-/** Which step of a start failed, as far as the start can tell. */
-internal enum class StartStep {
+/** Which step of a start failed, as far as the start can tell, by the [number] kern_exec_child.h reports it with. */
+internal enum class StartStep(val number: Int) {
     /** Changing to the command's working directory. */
-    WorkingDirectory,
+    WorkingDirectory(2),
 
     /** Running the program. */
-    Program,
+    Program(3),
 }
 
-/** The step a start reported as [reported], where [directory] and [program] number those two; null for any other. */
-internal fun startStepOf(
-    reported: Int,
-    directory: Int,
-    program: Int,
-): StartStep? = when (reported) {
-    directory -> StartStep.WorkingDirectory
-    program -> StartStep.Program
-    else -> null
-}
+/** The step a start reported as [reported]; null for any other. */
+internal fun startStepOf(reported: Int): StartStep? = StartStep.entries.firstOrNull { it.number == reported }
 
 /**
  * The error a start that failed at [step], null for any other step, with [errno] answers: the one table both of exec's

@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.text.InternalKernApi
@@ -71,7 +72,7 @@ public data class FileInfo(
  * @return the uid, 0 for root, as the unsigned 32-bit number the system keeps. Null on Windows, native or JVM, where
  *   a user is a SID rather than a number, and on a JVM off Linux without the `jdk.security.auth` module.
  */
-public expect fun currentUserId(): Long?
+public fun currentUserId(): Long? = effectiveUserId
 
 /** [info] of [path] from the platform's own lookup, following symlinks, throwing why it could not be read. */
 internal expect fun fileInfoAt(path: Path): FileInfo
@@ -84,6 +85,16 @@ internal expect fun ownFileInfoAt(path: Path): FileInfo
  * name; null when nothing is there, throwing why it could not be looked up.
  */
 internal expect fun ownFileTypeAt(path: Path): FileType?
+
+/** What is at [path], a link followed only when [followLinks]; null when it cannot be looked up. */
+internal fun typeOrNull(
+    path: Path,
+    followLinks: Boolean,
+): FileType? = try {
+    if (followLinks) fileInfoAt(path).type else ownFileTypeAt(path)
+} catch (_: Exception) {
+    null
+}
 
 /** The coarsest step a file system keeps modification times in: FAT's two seconds. */
 internal val COARSEST_TIME_STEP = 2.seconds

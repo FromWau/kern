@@ -119,11 +119,6 @@ private object PosixPollerCalls : PollerCalls {
         closeFd(fds.epoll)
     }
 
-    override fun startThread(
-        name: String,
-        body: () -> Unit,
-    ): Result<PollerThread, SocketError.Failed> = startPollerThread(name, body)
-
     private const val BATCH = 64
 }
 

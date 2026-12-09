@@ -7,6 +7,7 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
+import java.io.RandomAccessFile
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.ServerSocketChannel
@@ -20,6 +21,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.fail
 import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
 class StreamReadsJvmTest {
@@ -183,6 +185,18 @@ class StreamReadsJvmTest {
 
         val expected = Err(FileError.NotRegularFile(writer.root / "folder", FileType.Directory))
         assertEquals(expected, writer.readBytes("folder", streams = true))
+    }
+
+    @Test
+    fun `the terminal read with streams by a process without one is Inaccessible`() {
+        val terminal = Path("/dev/tty")
+        assumeTrue(SystemFileSystem.exists(terminal), "no /dev/tty")
+        // Opens to the controlling terminal, so only a process without one sees the open fail.
+        val hasTerminal = runCatching { RandomAccessFile(terminal.toString(), "r").close() }.isSuccess
+        assumeTrue(!hasTerminal, "this process has a controlling terminal")
+
+        val error = terminal.readBytes(streams = true).assertError<FileError.Inaccessible>()
+        assertEquals(terminal, error.path)
     }
 
     private companion object {

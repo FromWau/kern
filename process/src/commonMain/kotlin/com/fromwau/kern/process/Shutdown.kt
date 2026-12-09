@@ -15,15 +15,17 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 public enum class ShutdownRequest(
     /** The number of its signal, the same on every architecture Linux runs on. */
     internal val signal: Int,
+    /** The name of its signal without the `SIG` prefix, as the JVM's `sun.misc.Signal` takes it. */
+    internal val signalName: String,
 ) {
     /** Ctrl-C: SIGINT, or a console's Ctrl-C or Ctrl-Break on Windows. */
-    Interrupt(2),
+    Interrupt(2, "INT"),
 
     /** SIGTERM, as sent by `kill`, a service manager or a container runtime. */
-    Terminate(15),
+    Terminate(15, "TERM"),
 
     /** SIGHUP, as when the terminal closes, or a console window closing on Windows. */
-    Hangup(1),
+    Hangup(1, "HUP"),
     ;
 
     /**
@@ -32,6 +34,10 @@ public enum class ShutdownRequest(
      */
     public val exitCode: Int get() = signalExitCode(signal)
 }
+
+/** The request whose signal is numbered [signal], or null for any other. */
+internal fun requestForSignal(signal: Int): ShutdownRequest? =
+    ShutdownRequest.entries.firstOrNull { it.signal == signal }
 
 /** Why [onShutdownRequest] or [stopOnShutdownRequest] installed nothing. */
 public sealed interface ShutdownError : ResultError {

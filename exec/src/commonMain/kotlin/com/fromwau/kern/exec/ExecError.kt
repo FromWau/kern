@@ -202,7 +202,10 @@ public enum class HelperProblem {
     /** The jar holds no helper for x86_64 Linux, as when it was repackaged without its resources. */
     MissingFromJar,
 
-    /** Someone besides this user may change the folder it would be kept in. */
+    /**
+     * The folder it would be kept in, the cache folder or its kern or kern/exec folder below, is not this user's
+     * alone: another user owns it, or its group or everyone else may change or read it, as `chmod 700` fixes.
+     */
     FolderUntrusted,
 
     /** It could not be written to, or opened from, the cache folder. */

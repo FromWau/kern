@@ -83,6 +83,7 @@ public class UnixSocketServer private constructor(
             dispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): Result<UnixSocketServer, ListenError> = madeOn(dispatcher) {
             pathProblemOf(path)?.let { return@madeOn Err(ListenError.InvalidPath(path, it)) }
+            unableToReach?.let { return@madeOn Err(ListenError.Unsupported(it)) }
             when (val probe = UnixSocket.connect(path, dispatcher)) {
                 is Result.Success -> {
                     probe.value.close()

@@ -216,10 +216,3 @@ private fun Thread.exitRole(): ExitRole? {
         else -> ExitRole.Blocked
     }
 }
-
-private val ShutdownRequest.signalName: String
-    get() = when (this) {
-        ShutdownRequest.Interrupt -> "INT"
-        ShutdownRequest.Terminate -> "TERM"
-        ShutdownRequest.Hangup -> "HUP"
-    }

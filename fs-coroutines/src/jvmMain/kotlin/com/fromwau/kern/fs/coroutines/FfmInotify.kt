@@ -4,7 +4,6 @@ import com.fromwau.kern.ffm.DescriptorFlag
 import com.fromwau.kern.ffm.POLLIN
 import com.fromwau.kern.ffm.PollFd
 import com.fromwau.kern.ffm.cString
-import com.fromwau.kern.host.Errno
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -47,10 +46,7 @@ internal class FfmInotifyCalls : InotifyCalls {
 
     private fun MemorySegment.errnoNumber(): Int = errnoHandle.get(this, 0L) as Int
 
-    private fun MemorySegment.failed(call: String): String {
-        val errno = errnoNumber()
-        return callFailed(call, errno, Errno.fromLinuxOrNull(errno)?.name)
-    }
+    private fun MemorySegment.failed(call: String): String = callFailed(call, errnoNumber())
 
     override fun open(): OpenedInotify = Arena.ofConfined().use { arena ->
         val state = arena.allocate(stateLayout)

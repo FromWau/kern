@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.result.Result
 import kotlinx.io.files.Path
 
@@ -108,6 +110,12 @@ internal fun Level.readLink(name: String): Path = Path(readLinkText(name))
 
 /** What a [Level] looked up is not, by now, a folder reached without a link: it was moved, removed or replaced. */
 internal class LevelMoved(path: Path) : Exception("$path is no longer the folder it was")
+
+/** Whether a folder open failing with this errno found no folder at the name, or a link: it was moved or replaced. */
+internal fun Int.meansFolderMoved(): Boolean = this in movedErrnos
+
+private val movedErrnos: Set<Int> =
+    listOf(Errno.ENOENT, Errno.ELOOP, Errno.ENOTDIR).mapNotNullTo(HashSet()) { it.valueHere() }
 
 /**
  * The folder at [path], a real path, opened as a [Level] the way this platform opens one: name by name from the root

@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
@@ -19,7 +20,8 @@ internal actual fun permissionBits(path: Path): Int? = memScoped {
     info.st_mode.toInt() and PERMISSION_BITS
 }
 
-internal actual fun setFilePermissions(
+@InternalKernApi
+public actual fun setFilePermissions(
     path: Path,
     bits: Int,
 ) {

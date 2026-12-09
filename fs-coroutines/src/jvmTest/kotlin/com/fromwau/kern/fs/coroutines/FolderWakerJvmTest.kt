@@ -189,6 +189,25 @@ class FolderWakerJvmTest {
         }
 
     @Test
+    fun `a folder this user may not read is Refused naming the call and its errno where inotify is reached by FFM`() {
+        val dir = scratchDir()
+        val locked = dir / "locked"
+        try {
+            locked.createDirectories().assertSuccess()
+            locked.chmod(0).assertSuccess()
+            // Root reads it anyway, which leaves nothing to observe.
+            if (File(locked.toString()).canRead()) return
+
+            val watch = openFolderWaker(mapOf(locked to setOf("app.toml")))
+
+            assertEquals(FolderWatch.Refused("inotify_add_watch $locked errno 13 (EACCES)"), watch)
+        } finally {
+            locked.chmod(0b111_000_000).assertSuccess()
+            dir.deleteRecursively().assertSuccess()
+        }
+    }
+
+    @Test
     fun `a JDK that denies native access watches through the WatchService`() {
         // --illegal-native-access is there from Java 24 on.
         if (Runtime.version().feature() < 24) return

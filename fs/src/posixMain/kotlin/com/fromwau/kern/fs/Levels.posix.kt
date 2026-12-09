@@ -10,9 +10,7 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.io.files.Path
 import platform.posix.EEXIST
-import platform.posix.ELOOP
 import platform.posix.ENOENT
-import platform.posix.ENOTDIR
 import platform.posix.O_CLOEXEC
 import platform.posix.O_DIRECTORY
 import platform.posix.O_NOFOLLOW
@@ -34,7 +32,7 @@ internal actual fun openLevel(path: Path): Level {
     if (current < 0) throw errnoFailure(about = path)
     for (name in path.names()) {
         val next = openAt(current, name, FOLDER_OPEN, 0)
-        val moved = next < 0 && errno in MOVED_ERRNOS
+        val moved = next < 0 && errno.meansFolderMoved()
         val failure = if (next < 0) errnoFailure(about = path) else null
         close(current)
         if (moved) throw LevelMoved(path)
@@ -48,15 +46,12 @@ internal actual fun openLevel(path: Path): Level {
 internal actual fun holdFolder(path: Path): HeldFolder {
     val opened = openAt(WORKING_DIRECTORY, path.toString(), FOLDER_OPEN, 0)
     if (opened >= 0) return DescriptorLevel(opened, path)
-    if (errno in MOVED_ERRNOS) throw LevelMoved(path)
+    if (errno.meansFolderMoved()) throw LevelMoved(path)
     throw errnoFailure(about = path)
 }
 
 /** How a folder below an open one is opened: never through a link, and never handed to a child process. */
 private val FOLDER_OPEN = O_RDONLY or O_DIRECTORY or O_NOFOLLOW or O_CLOEXEC
-
-/** What an open of a folder answers once the name holds no folder, or a link: it was moved or replaced. */
-private val MOVED_ERRNOS = setOf(ENOENT, ELOOP, ENOTDIR)
 
 /** A [Level] held open as [descriptor], every name opened in it relative to it, never through a link. */
 private class DescriptorLevel(
@@ -159,7 +154,7 @@ private class DescriptorLevel(
     override fun child(name: String): Level {
         val opened = openAt(descriptor, name, FOLDER_OPEN, 0)
         if (opened >= 0) return DescriptorLevel(opened, pathOf(name))
-        if (errno in MOVED_ERRNOS) throw LevelMoved(pathOf(name))
+        if (errno.meansFolderMoved()) throw LevelMoved(pathOf(name))
         throw errnoFailure(about = pathOf(name))
     }
 

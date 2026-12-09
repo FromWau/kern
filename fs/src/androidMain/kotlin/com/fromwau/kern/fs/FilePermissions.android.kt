@@ -4,6 +4,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 
 // Android asks the system calls itself rather than sharing the JVM's implementation: `Os.chmod` is there from
@@ -19,7 +20,8 @@ internal actual fun mayExecuteAt(path: Path): Boolean = try {
     false
 }
 
-internal actual fun setFilePermissions(
+@InternalKernApi
+public actual fun setFilePermissions(
     path: Path,
     bits: Int,
 ) {

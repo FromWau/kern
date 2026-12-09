@@ -29,6 +29,15 @@ class EntriesTest {
         assertEquals(mapOf("A" to "\uFFFD\uFFFD\uFFFDb"), variables)
     }
 
+    @Test
+    fun `a block splits at each NUL into its named entries and drops what follows the last NUL`() {
+        val block = "A=1\u0000=C:=C:\\work\u0000B=x=y\u0000EMPTY=\u0000no equals sign\u0000TAIL=cut".encodeToByteArray()
+
+        val entries = entriesOf(block).map { it.name.decodeToString() to it.value.decodeToString() }
+
+        assertEquals(listOf("A" to "1", "B" to "x=y", "EMPTY" to ""), entries)
+    }
+
     // Built from codes: Kotlin/JS may write a lone surrogate in a string literal into its output as `?`.
     @Test
     fun `a name with an unpaired surrogate cannot name a variable`() {

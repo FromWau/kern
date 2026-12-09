@@ -49,5 +49,10 @@ kotlin {
             // fs' helpers for kern's own modules are marked with text's InternalKernApi.
             implementation(project(":text"))
         }
+
+        jvmTest.dependencies {
+            // Starts a JVM of its own with a java.io.tmpdir set.
+            implementation(project(":test-support"))
+        }
     }
 }

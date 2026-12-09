@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.effectiveUserId
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
@@ -10,12 +11,9 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.io.files.Path
 import platform.posix.fstat
-import platform.posix.geteuid
 import platform.posix.lstat
 import platform.posix.stat
 import kotlin.time.Instant
-
-public actual fun currentUserId(): Long? = geteuid().toLong()
 
 internal actual fun fileInfoAt(path: Path): FileInfo = memScoped {
     val info = alloc<stat>()
@@ -56,7 +54,7 @@ internal fun stat.toFileInfo(): FileInfo {
         modifiedAt = modifiedAt(),
         changedAt = changedAt(),
         permissions = Permissions(mode and PERMISSION_BITS),
-        ownedByMe = st_uid == geteuid(),
+        ownedByMe = st_uid.toLong() == effectiveUserId,
         links = st_nlink.convert(),
     )
 }

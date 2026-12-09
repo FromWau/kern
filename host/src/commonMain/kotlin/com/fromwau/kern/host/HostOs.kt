@@ -29,6 +29,15 @@ public enum class HostOs {
                 else -> Other
             }
         }
+
+        /** The OS Node's `process.platform` of [platform] names; an unknown one is [Other]. */
+        public fun ofNodePlatform(platform: String): HostOs = when (platform) {
+            "linux" -> Linux
+            "darwin" -> MacOs
+            "win32" -> Windows
+            "android" -> Android
+            else -> Other
+        }
     }
 }
 

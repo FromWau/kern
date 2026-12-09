@@ -8,9 +8,10 @@ import com.fromwau.kern.logger.LoggerConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.file.FileSink
 import com.fromwau.kern.result.getOrElse
+import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
-import java.io.File
+import kotlinx.io.readLine
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.minutes
@@ -80,7 +81,7 @@ private fun run(threads: Int, total: Int, queue: Queue, file: Path): String {
     val closed = logger.close(10.minutes)
     val drain = System.nanoTime() - closing
 
-    val check = verify(File(file.toString()))
+    val check = verify(file)
     val dropped = sink.health.value.dropped
     logger.configure { LoggerConfig(emptyList()) }.getOrElse { error("$it") }
     latencies.sort()
@@ -112,24 +113,27 @@ private class Check(val lines: Int, val torn: Int, val outOfOrder: Int)
 
 private val THREAD_AND_SEQ = Regex(""""thread":(\d+),"seq":(\d+)""")
 
-private fun verify(file: File): Check {
+private fun verify(file: Path): Check {
     var lines = 0
     var torn = 0
     var outOfOrder = 0
     val lastSeq = HashMap<Int, Int>()
-    file.forEachLine { line ->
-        // The line standing in for dropped entries is the logger's own, not one of the stress entries.
-        if (line.contains("\"tag\":\"kern.logger\"")) return@forEachLine
-        lines++
-        val match = THREAD_AND_SEQ.find(line)
-        if (!line.startsWith("{") || !line.endsWith("}") || match == null) {
-            torn++
-            return@forEachLine
+    SystemFileSystem.source(file).buffered().use { source ->
+        while (true) {
+            val line = source.readLine() ?: break
+            // The line standing in for dropped entries is the logger's own, not one of the stress entries.
+            if (line.contains("\"tag\":\"kern.logger\"")) continue
+            lines++
+            val match = THREAD_AND_SEQ.find(line)
+            if (!line.startsWith("{") || !line.endsWith("}") || match == null) {
+                torn++
+                continue
+            }
+            val thread = match.groupValues[1].toInt()
+            val seq = match.groupValues[2].toInt()
+            if (seq <= (lastSeq[thread] ?: -1)) outOfOrder++
+            lastSeq[thread] = seq
         }
-        val thread = match.groupValues[1].toInt()
-        val seq = match.groupValues[2].toInt()
-        if (seq <= (lastSeq[thread] ?: -1)) outOfOrder++
-        lastSeq[thread] = seq
     }
     return Check(lines, torn, outOfOrder)
 }

@@ -98,7 +98,7 @@ private fun Opening.keyThere(): Any? = memScoped {
 }
 
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun fileKeyOrNull(path: Path): Any? = memScoped {
+public actual fun fileKeyOrNull(path: Path): Any? = memScoped {
     val info = alloc<stat>()
     if (stat(path.toString(), info.ptr) == 0) info.key() else null
 }

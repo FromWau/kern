@@ -5,11 +5,6 @@ import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
 import kotlinx.io.files.Path
-import platform.posix.EACCES
-import platform.posix.ENOENT
-import platform.posix.ENOSPC
-import platform.posix.EPERM
-import platform.posix.EROFS
 import platform.posix.errno
 import platform.posix.strerror
 

@@ -49,6 +49,8 @@ kotlin {
             // The open, descriptor and message flags, the msghdr and pollfd layouts and C strings the FFM child hands
             // libc.
             implementation(project(":ffm"))
+            // The spawn helper's cache folder, refused and written as a private Writer refuses and writes one.
+            implementation(project(":fs"))
         }
 
         commonTest.dependencies {

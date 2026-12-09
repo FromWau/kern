@@ -390,8 +390,8 @@ private fun whyRenameLoses(identity: FileIdentity): AtomicRefusal? = when {
  * One write of [path] into the file [name] in [folder], the file it lands in, as a write worked it out: the
  * [permissions] and [modified] time the file gets, where it has them, whether it is made [executable], whether it, its
  * temp and backup are made for the owner alone, [ownerOnly], and which [mode] decides a group that cannot be kept.
- * The file gets `600` with [ownerOnly], else [keptPermissions]; a new file without either asks for [newFileMode],
- * which the umask narrows. With [unchangedSince], a file changed since is refused right before the rename or the
+ * The file gets [givenPermissions] when asked for, else `600` with [ownerOnly], else [keptPermissions]; a new file
+ * without any asks for [newFileMode], which the umask narrows. With [unchangedSince], a file changed since is refused right before the rename or the
  * emptying. An in-place write is undone only while [canUndo] says [folder] is still the folder it began in.
  */
 internal class WritePlan(
@@ -407,8 +407,9 @@ internal class WritePlan(
     val carryAttributes: (from: Path, to: Path) -> Boolean = ::copyAttributes,
     val unchangedSince: FileStamp? = null,
     val canUndo: () -> Boolean = { true },
+    givenPermissions: Int? = null,
 ) {
-    val permissions: Int? = ownerOnlyFileMode(ownerOnly) ?: keptPermissions
+    val permissions: Int? = givenPermissions ?: ownerOnlyFileMode(ownerOnly) ?: keptPermissions
 
     // A write clears these for a writer without CAP_FSETID, so the ones asked for are set again once it is written.
     private val setIdGiven: Int? = permissions?.and(SET_ID_BITS)?.takeIf { it != 0 }

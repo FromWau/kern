@@ -24,15 +24,8 @@ public actual object SystemVariables : Variables {
         if (environGet(pointers.address.toInt(), buffer.address.toInt()) != SUCCESS) {
             return@withScopedMemoryAllocator emptyMap()
         }
-        // Each variable is a NAME=value entry ending in a NUL, packed one after another.
-        val bytes = ByteArray(bufferSize) { (buffer + it).loadByte() }
         val variables = LinkedHashMap<String, String>()
-        var start = 0
-        for (end in bytes.indices) {
-            if (bytes[end] != 0.toByte()) continue
-            variables.putEntry(bytes.copyOfRange(start, end))
-            start = end + 1
-        }
+        entriesOf(ByteArray(bufferSize) { (buffer + it).loadByte() }).forEach(variables::putEntry)
         variables
     }
 }

@@ -1,7 +1,6 @@
 package com.fromwau.kern.process
 
 import com.fromwau.kern.result.errorOrNull
-import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.isSuccess
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -225,15 +224,6 @@ object ShutdownChild {
         CountDownLatch(1).await()
     }
 
-    private class Unprintable : Exception() {
-        override fun toString(): String = throw IllegalStateException("cannot print")
-    }
-
-    private fun installStop(exitCode: Int?): ShutdownStop {
-        val installed = stopOnShutdownRequest(exitCode)
-        return checkNotNull(installed.getOrNull()) { "not installed: $installed" }
-    }
-
     /** Installs a stop, prints `ready`, and polls it until a request arrives. */
     @IgnorableReturnValue
     private fun awaitStopRequest(exitCode: Int?): ShutdownStop {
@@ -291,13 +281,5 @@ object ShutdownChild {
 
     private fun kernHookIsWaiting(): Boolean = Thread.getAllStackTraces().keys.any {
         it.name == "kern shutdown wait" && it.state in setOf(Thread.State.WAITING, Thread.State.TIMED_WAITING)
-    }
-
-    private fun install(
-        exitCode: Int? = null,
-        handler: (ShutdownRequest) -> Unit,
-    ) {
-        val installed = onShutdownRequest(exitCode, handler)
-        check(installed.isSuccess()) { "not installed: $installed" }
     }
 }

@@ -6,7 +6,6 @@ import com.fromwau.kern.ffm.FcntlCommand
 import com.fromwau.kern.ffm.MessageFlag
 import com.fromwau.kern.host.LinuxCpu
 import com.fromwau.kern.host.currentLinuxCpu
-import com.fromwau.kern.text.encodeUtf8
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -76,19 +75,14 @@ internal object LibC {
         ends: MemorySegment,
     ): Int = socketpair.invoke(call.state, AF_UNIX, STREAM, 0, ends) as Int
 
-    /**
-     * A `sockaddr_un` naming [path], as long as the family, the path and its NUL, or null where [path] does not fit in
-     * one.
-     */
+    /** A `sockaddr_un` naming [pathBytes], from [socketPathBytes], as long as the family and those bytes. */
     fun address(
         arena: Arena,
-        path: String,
-    ): MemorySegment? {
-        val bytes = path.encodeUtf8()
-        if (bytes.size >= SUN_PATH_BYTES) return null
-        val address = arena.allocate(SUN_PATH_OFFSET + bytes.size + 1)
+        pathBytes: ByteArray,
+    ): MemorySegment {
+        val address = arena.allocate(SUN_PATH_OFFSET.toLong() + pathBytes.size)
         address.set(JAVA_SHORT, 0, AF_UNIX.toShort())
-        MemorySegment.copy(bytes, 0, address, JAVA_BYTE, SUN_PATH_OFFSET, bytes.size)
+        MemorySegment.copy(pathBytes, 0, address, JAVA_BYTE, SUN_PATH_OFFSET.toLong(), pathBytes.size)
         return address
     }
 
@@ -184,8 +178,6 @@ internal object LibC {
     private val RECEIVE_FLAGS = MessageFlag.DONTWAIT.bit or MessageFlag.CMSG_CLOEXEC.bit
     private val SEND_FLAGS = MessageFlag.DONTWAIT.bit or MessageFlag.NOSIGNAL.bit
     private const val SHUT_WR = 1
-    private const val SUN_PATH_OFFSET = 2L
-    private const val SUN_PATH_BYTES = 108
 }
 
 /** What `epoll_ctl` is asked to do. */

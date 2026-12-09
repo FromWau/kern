@@ -6,11 +6,9 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructStat
 import android.system.StructTimespec
+import com.fromwau.kern.host.effectiveUserId
 import kotlinx.io.files.Path
 import kotlin.time.Instant
-
-// Os.geteuid answers the uid_t's bits as a signed Int.
-public actual fun currentUserId(): Long? = Os.geteuid().toUInt().toLong()
 
 internal actual fun fileInfoAt(path: Path): FileInfo = fileInfoOf(path, followLinks = true)
 
@@ -29,7 +27,7 @@ internal fun StructStat.toFileInfo(): FileInfo = FileInfo(
     modifiedAt = timeOf({ st_mtim }, st_mtime),
     changedAt = timeOf({ st_ctim }, st_ctime),
     permissions = Permissions(st_mode and PERMISSION_BITS),
-    ownedByMe = st_uid == Os.geteuid(),
+    ownedByMe = st_uid.toUInt().toLong() == effectiveUserId,
     links = st_nlink.toInt(),
 )
 

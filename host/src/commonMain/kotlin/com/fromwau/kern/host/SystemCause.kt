@@ -1,5 +1,7 @@
 package com.fromwau.kern.host
 
+import com.fromwau.kern.text.InternalKernApi
+
 /**
  * Why the system refused a call kern made, read from the error number the call set, as Rust's `io::ErrorKind` names
  * it. Every kern error that reports such a refusal carries one, beside the raw number, so a caller matches the cause
@@ -89,5 +91,10 @@ public enum class SystemCause {
         /** The cause the error name [name] stands for, such as Node's `ENOSPC` in an error's `code`. */
         public fun ofErrnoName(name: String): SystemCause =
             Errno.entries.firstOrNull { it.name == name }?.cause ?: Other
+
+        /** The cause the Win32 error [code], as `GetLastError` answers it, stands for. */
+        @InternalKernApi
+        public fun ofWindowsError(code: UInt): SystemCause =
+            WindowsError.entries.firstOrNull { it.code == code }?.cause ?: Other
     }
 }

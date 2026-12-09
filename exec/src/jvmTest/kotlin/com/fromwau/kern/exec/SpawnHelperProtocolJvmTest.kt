@@ -31,10 +31,9 @@ class SpawnHelperProtocolJvmTest {
 
     @Test
     fun `the step numbers are the child's and its start step maps to no step`() {
-        assertEquals(define("KERN_EXEC_STEP_CHDIR"), HELPER_STEP_DIRECTORY)
-        assertEquals(define("KERN_EXEC_STEP_EXEC"), HELPER_STEP_PROGRAM)
-        val start = define("KERN_EXEC_STEP_START")
-        assertEquals(null, startStepOf(start, directory = HELPER_STEP_DIRECTORY, program = HELPER_STEP_PROGRAM))
+        assertEquals(define("KERN_EXEC_STEP_CHDIR"), StartStep.WorkingDirectory.number)
+        assertEquals(define("KERN_EXEC_STEP_EXEC"), StartStep.Program.number)
+        assertEquals(null, startStepOf(define("KERN_EXEC_STEP_START")))
     }
 
     @Test

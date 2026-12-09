@@ -19,6 +19,13 @@ kotlin {
         }
         listOf(jvmMain, androidMain).forEach { it.get().dependsOn(jvmAndroidMain) }
 
+        // Every other target, where the sink talks to Sentry through the multiplatform SDK's own calls.
+        val nonJvmMain = create("nonJvmMain") {
+            dependsOn(commonMain.get())
+        }
+        nativeMain.get().dependsOn(nonJvmMain)
+        whenPresent("webMain") { dependsOn(nonJvmMain) }
+
         commonMain.dependencies {
             // api: SentrySink is a LogSink, and its failures are kern:logger's SinkError.
             api(project(":logger"))

@@ -1,12 +1,14 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.host.isNode
 
 public actual object SystemVariables : Variables {
     // Node looks a name up as getenv does, up to its "=", and on Windows in any case: there only the exact name counts.
     actual override fun get(name: String): String? = when {
         !isNode() || !isVariableName(name) -> null
-        isWindows() -> if (name in nodeVariableNames().split('\u0000')) nodeVariable(name) else null
+        hostOs == HostOs.Windows -> if (name in nodeVariableNames().split('\u0000')) nodeVariable(name) else null
         else -> nodeVariable(name)
     }
 
@@ -28,8 +30,6 @@ private fun nodeVariable(name: String): String? =
         "(() => { try { const v = process.env[name]; return typeof v === 'string' ? v : null } " +
             "catch (e) { return null } })()",
     )
-
-private fun isWindows(): Boolean = js("process.platform === 'win32'")
 
 private fun nodeVariableNames(): String =
     js("(() => { try { return Object.keys(process.env).join('\\u0000') } catch (e) { return '' } })()")

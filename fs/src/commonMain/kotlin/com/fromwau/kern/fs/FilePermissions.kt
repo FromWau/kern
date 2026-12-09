@@ -4,6 +4,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.map
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.jvm.JvmInline
 import kotlinx.io.files.Path
 
@@ -134,8 +135,12 @@ private const val STICKY_BIT = 0b001_000_000_000
  */
 internal expect fun permissionBits(path: Path): Int?
 
-/** Sets [path]'s own permission bits to [bits], throwing why it could not; a platform with none does nothing. */
-internal expect fun setFilePermissions(
+/**
+ * Sets the permission bits of what [path] reaches, following symlinks, to [bits], setuid, setgid and sticky included,
+ * throwing why it could not. Windows native keeps only whether the owner may write, as the file's read-only flag.
+ */
+@InternalKernApi
+public expect fun setFilePermissions(
     path: Path,
     bits: Int,
 )

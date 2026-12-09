@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.io.files.Path
 import platform.windows.FILE_ATTRIBUTE_DIRECTORY
@@ -22,7 +23,8 @@ internal actual fun permissionBits(path: Path): Int? {
 }
 
 // As the C runtime's chmod: only the owner's write bit counts, and it decides whether the file is read-only.
-internal actual fun setFilePermissions(
+@InternalKernApi
+public actual fun setFilePermissions(
     path: Path,
     bits: Int,
 ) {

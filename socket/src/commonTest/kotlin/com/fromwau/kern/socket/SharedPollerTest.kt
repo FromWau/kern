@@ -182,7 +182,7 @@ class SharedPollerTest {
  * epoll as the kernel keeps it, in memory: an interest per descriptor that a report consumes, as one-shot arming does,
  * a wake that stays readable once written, and waits that block a real thread until a report or the wake.
  */
-private class FakePollerCalls : PollerCalls {
+internal class FakePollerCalls : PollerCalls {
     private val wakeEvent = PollEvent(WAKE_ID, readable = true, writable = false)
 
     private val lock = reentrantLock()
@@ -295,7 +295,7 @@ private class FakePollerCalls : PollerCalls {
     }
 }
 
-private enum class ThreadEnd {
+internal enum class ThreadEnd {
     Joined,
     Detached,
 }

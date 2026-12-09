@@ -8,13 +8,12 @@ import java.nio.file.FileSystemException
 import java.nio.file.FileSystemLoopException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
-import java.nio.file.Paths
 import java.nio.file.ReadOnlyFileSystemException
 
 // kotlinx-io removes through java.io.File here, which answers false and nothing more, so java.nio is asked
 // instead: its exceptions say why by their type, and a removal that works this time is simply done.
 internal actual fun whyNotDeleted(path: Path, failure: Exception): Exception? = try {
-    Files.delete(Paths.get(path.toString()))
+    Files.delete(path.toNio())
     null
 } catch (e: FileSystemException) {
     e

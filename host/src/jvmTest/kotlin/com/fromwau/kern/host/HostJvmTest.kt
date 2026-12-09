@@ -5,12 +5,6 @@ import kotlin.test.assertEquals
 
 class HostJvmTest {
     @Test
-    fun `every os name the modules looked for reads as the OS it names`() = assertEquals(
-        listOf(HostOs.MacOs, HostOs.MacOs, HostOs.Windows, HostOs.Windows, HostOs.Linux, HostOs.Other, HostOs.Other),
-        listOf("Mac OS X", "Darwin", "Windows 11", "Windows Server 2022", "Linux", "FreeBSD", null).map(HostOs::of),
-    )
-
-    @Test
     fun `this JVM is on the OS its os name names`() = assertEquals(HostOs.of(System.getProperty("os.name")), hostOs)
 
     @Test
@@ -37,6 +31,6 @@ class HostJvmTest {
         val answer = process.inputStream.bufferedReader().readText().trim()
         check(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) { "id -u did not end" }
 
-        assertEquals(answer.toInt(), effectiveUserId)
+        assertEquals(answer.toLong(), effectiveUserId)
     }
 }

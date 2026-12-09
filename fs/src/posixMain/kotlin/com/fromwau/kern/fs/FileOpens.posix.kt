@@ -20,9 +20,7 @@ import kotlinx.io.files.Path
 import kotlinx.io.readByteArray
 import kotlin.time.Instant
 import platform.posix.EACCES
-import platform.posix.EAGAIN
 import platform.posix.EINTR
-import platform.posix.ENXIO
 import platform.posix.F_GETFL
 import platform.posix.F_SETFL
 import platform.posix.O_APPEND
@@ -45,8 +43,6 @@ import platform.posix.pread
 import platform.posix.read
 import platform.posix.stat
 import platform.posix.write
-
-private const val READ_CHUNK_BYTES = 8192L
 
 internal actual fun openFileSource(
     path: Path,
@@ -90,9 +86,6 @@ private fun Opening.modeThere(): Int? = memScoped {
     if (found == 0) info.st_mode.toInt() else null
 }
 
-/** What is at the file [Opening] names, a link followed only when the open would follow it. */
-private fun Opening.typeThere(): FileType = modeThere()?.let(::fileTypeOfMode) ?: FileType.Other
-
 /** [openFileSource] of what [opening] names. */
 internal fun openSourceAt(
     opening: Opening,
@@ -100,7 +93,7 @@ internal fun openSourceAt(
 ): FileSource {
     val path = opening.path
     val descriptor = openRegularFile(opening, O_RDONLY, streams = streams)
-    return DescriptorSource(
+    return descriptorSource(
         path,
         descriptor,
         readInto = { buffer, size -> read(descriptor, buffer, size.convert()).convert() },
@@ -177,58 +170,47 @@ internal fun openRegularFile(
 ): Int = openRegularFile(Opening(path), flags, creationMode)
 
 /**
- * Opens what [opening] names with [flags], creating a file with [creationMode] where they say so, and refuses anything
- * there but a regular file with [NotRegularFileFailure], or with [streams] anything but that, a FIFO or a character
- * device. Throws why it could not open.
- *
- * Without [streams] the open does not wait: a FIFO that appeared after the caller looked would otherwise block it until
- * something opened the other end. Waiting is switched back on once the file is known to be regular, which ignores it
- * anyway. With [streams] the open waits, since a FIFO opened without waiting reads as ended until a writer comes.
+ * Opens what [opening] names with [flags], creating a file with [creationMode] where they say so, as [openReadable]
+ * does. Throws why it could not open.
  */
 internal fun openRegularFile(
     opening: Opening,
     flags: Int,
     creationMode: Int = NEW_FILE_MODE,
     streams: Boolean = false,
-): Int {
-    val path = opening.path
-    if (streams) {
-        // Looked at first, so a waiting open never reaches a socket or a block device.
-        val type = opening.modeThere()?.let(::fileTypeOfMode)
-        if (type != null && !type.isReadable(streams)) throw NotRegularFileFailure(type)
+): Int = openReadable(streams, OpeningCalls(opening, flags, creationMode))
+
+/** One open of what [opening] names with [flags], a file it creates getting [creationMode]. */
+private class OpeningCalls(
+    private val opening: Opening,
+    private val flags: Int,
+    private val creationMode: Int,
+) : DescriptorCalls<Int> {
+    override fun open(nonBlocking: Boolean): Opened<Int> {
+        val allFlags = flags or opening.noFollow or O_CLOEXEC or if (nonBlocking) O_NONBLOCK else 0
+        val descriptor = openAt(opening.folder, opening.name, allFlags, creationMode)
+        return if (descriptor < 0) Opened.Failed(errno) else Opened.Fd(descriptor)
     }
-    val allFlags = flags or opening.noFollow or O_CLOEXEC or if (streams) 0 else O_NONBLOCK
-    // An open that may not wait answers EWOULDBLOCK for a regular file another open holds a lease on.
-    // Its errno is carried as a negative answer, since the lookups between the tries set errno too.
-    val descriptor = waitingOutLeases(leased = { it == -EAGAIN && opening.typeThere() == FileType.Regular }) {
-        val opened = openAt(opening.folder, opening.name, allFlags, creationMode)
-        if (opened < 0) -errno else opened
-    }
-    if (descriptor < 0) {
-        val code = -descriptor
-        val failure = errnoFailure(about = path, code)
-        // A write-only open that does not wait answers this for a FIFO no one reads, and any open for a device with
-        // nothing behind it, such as the terminal of a process that has none.
-        if (code == ENXIO) {
-            val type = opening.typeThere()
-            if (!type.isReadable(streams)) throw NotRegularFileFailure(type)
-        }
-        throw failure
-    }
-    val failure = memScoped {
+
+    override fun typeThere(): FileType? = opening.modeThere()?.let(::fileTypeOfMode)
+
+    override fun typeOf(fd: Int): FileType = memScoped {
         val info = alloc<stat>()
-        if (fstat(descriptor, info.ptr) != 0) return@memScoped errnoFailure(about = path)
-        val type = fileTypeOfMode(info.st_mode.convert())
-        if (!type.isReadable(streams)) return@memScoped NotRegularFileFailure(type)
-        val status = fcntl(descriptor, F_GETFL)
-        val waits = status >= 0 && fcntl(descriptor, F_SETFL, status and O_NONBLOCK.inv()) >= 0
-        if (waits) null else errnoFailure(about = path)
+        if (fstat(fd, info.ptr) != 0) throw errnoFailure(about = opening.path)
+        fileTypeOfMode(info.st_mode.convert())
     }
-    if (failure != null) {
-        close(descriptor)
-        throw failure
+
+    override fun unblock(fd: Int): Exception? {
+        val status = fcntl(fd, F_GETFL)
+        val waits = status >= 0 && fcntl(fd, F_SETFL, status and O_NONBLOCK.inv()) >= 0
+        return if (waits) null else errnoFailure(about = opening.path)
     }
-    return descriptor
+
+    override fun close(fd: Int) {
+        val _ = platform.posix.close(fd)
+    }
+
+    override fun failure(errno: Int): Exception = errnoFailure(about = opening.path, errno)
 }
 
 /** Writes all of [bytes] to [descriptor], open on [path], answering why it could not. */
@@ -314,7 +296,7 @@ private class DescriptorFile(
             if (count > 0) offset += count
             count
         }
-        return DescriptorSource(path, descriptor, readInto, onClose = {})
+        return descriptorSource(path, descriptor, readInto, onClose = {})
     }
 
     override fun setModifiedTime(time: Instant) {
@@ -381,43 +363,26 @@ private fun closeDescriptor(
  * A source over what [readInto] reads of [path], open as [descriptor]: up to the asked-for bytes into the buffer, 0 at
  * the end, -1 on failure. [onClose] runs on the first close.
  */
-private class DescriptorSource(
-    private val path: Path,
-    private val descriptor: Int,
-    private val readInto: (buffer: CPointer<ByteVar>, size: Int) -> Long,
-    private val onClose: () -> Unit,
-) : FileSource {
-    private var closed = false
-
-    override fun info(): FileInfo = fileInfoOf(descriptor, path)
-
-    override fun readAtMostTo(
-        sink: Buffer,
-        byteCount: Long,
-    ): Long {
-        require(byteCount >= 0L) { "byteCount: $byteCount" }
-        check(!closed) { "closed" }
-        if (byteCount == 0L) return 0L
-        val chunk = ByteArray(minOf(byteCount, READ_CHUNK_BYTES).toInt())
-        val count = chunk.usePinned { pinned ->
+private fun descriptorSource(
+    path: Path,
+    descriptor: Int,
+    readInto: (buffer: CPointer<ByteVar>, size: Int) -> Long,
+    onClose: () -> Unit,
+): FileSource = ChunkedSource(
+    READ_CHUNK_BYTES,
+    readOnce = { chunk, size ->
+        chunk.usePinned { pinned ->
             var result: Long
             do {
-                result = readInto(pinned.addressOf(0), chunk.size)
+                result = readInto(pinned.addressOf(0), size)
                 if (result < 0 && errno != EINTR) throw errnoFailure(about = path)
             } while (result < 0)
-            result
+            result.toInt()
         }
-        if (count == 0L) return -1L
-        sink.write(chunk, 0, count.toInt())
-        return count
-    }
-
-    override fun close() {
-        if (closed) return
-        closed = true
-        onClose()
-    }
-}
+    },
+    readInfo = { fileInfoOf(descriptor, path) },
+    onClose = onClose,
+)
 
 /** A sink writing straight to [descriptor], open on [path]; [onClose] runs on the first close. */
 private class DescriptorSink(

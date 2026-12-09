@@ -91,7 +91,7 @@ public enum class NotGranted : ResultError {
      * reason for asking again and your app asked for this permission before, in this run or an earlier one, as when
      * the user denied it twice. Clearing your app's data forgets the earlier asks, as Android forgets the refusals.
      *
-     * On the desktops it is the user's `Consent.Deny`, which is remembered until your app's settings forget it.
+     * On the desktops it is the user's [Consent.Deny], which is remembered until your app's settings forget it.
      */
     OnlyInSettings,
 
@@ -118,7 +118,7 @@ public enum class SettingsError : ResultError {
  * Activity's `onCreate`.
  *
  * On the desktops (JVM, Linux, Windows and macOS) no system dialog asks the user, so you build it with your app's
- * folders and a prompt of your own that asks for a [Permission] and answers a `Consent`: allow once, always, or deny.
+ * folders and a prompt of your own that asks for a [Permission] and answers a [Consent]: allow once, always, or deny.
  * The answers always and deny are remembered in your app's config folder.
  *
  * ```kotlin

@@ -2,7 +2,7 @@ package com.fromwau.kern.fs
 
 import kotlinx.io.files.FileMetadata
 import kotlinx.io.files.Path
-import java.io.File
+import kotlinx.io.files.SystemPathSeparator
 import java.nio.charset.Charset
 import java.nio.file.FileSystemException
 import java.nio.file.Files
@@ -11,11 +11,15 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
 
+// kotlinx-io keeps its File internal, so the way to java.nio is the string; Paths.get, as Android has it from API 26.
+/** This path as java.nio sees it. */
+internal fun Path.toNio(): java.nio.file.Path = Paths.get(toString())
+
 // java.io.File, which kotlinx-io looks through here, answers false for a refused lookup exactly as it does for a
-// missing file, while java.nio tells them apart by exception. Paths.get, not Path.of: Android has it from API 26.
+// missing file, while java.nio tells them apart by exception.
 /** [probePath] through java.nio, for a runtime fs cannot call libc on. */
 internal fun probePathByNio(path: Path): PathProbe = try {
-    val attributes = Files.readAttributes(Paths.get(path.toString()), BasicFileAttributes::class.java)
+    val attributes = Files.readAttributes(path.toNio(), BasicFileAttributes::class.java)
     PathProbe.Present(
         FileMetadata(
             isRegularFile = attributes.isRegularFile,
@@ -53,7 +57,7 @@ internal actual fun String.isUnencodablePath(): Boolean = fileNameEncoding?.newE
 
 // The locale's encoding on Unix, ASCII under LANG=C; none on Windows, whose UTF-16 spells all. Android names in UTF-8.
 internal val fileNameEncoding: Charset? by lazy {
-    if (File.separatorChar == '\\') return@lazy null
+    if (SystemPathSeparator == '\\') return@lazy null
     val name = System.getProperty("sun.jnu.encoding") ?: return@lazy Charsets.UTF_8
     try {
         Charset.forName(name)

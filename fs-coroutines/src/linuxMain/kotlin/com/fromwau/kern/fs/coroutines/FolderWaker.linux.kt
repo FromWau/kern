@@ -30,7 +30,6 @@ import platform.posix.errno
 import platform.posix.poll
 import platform.posix.pollfd
 import platform.posix.read
-import platform.posix.strerror
 import platform.posix.write
 
 private val inotify = SharedInotify(NativeInotifyCalls)
@@ -65,11 +64,11 @@ private object NativeInotifyCalls : InotifyCalls {
         return addedWatch(wd, failure) { failed("inotify_add_watch $path", failure) }
     }
 
-    /** Why [call] failed, by the errno it left, [failure], and the system's text for it. */
+    /** Why [call] failed, by the errno it left, [failure]. */
     private fun failed(
         call: String,
         failure: Int = errno,
-    ): String = callFailed(call, failure, strerror(failure)?.toKString())
+    ): String = callFailed(call, failure)
 
     override fun removeWatch(
         fd: Int,

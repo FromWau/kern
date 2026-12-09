@@ -33,7 +33,7 @@ internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, Sh
 
 private object SignalStop : ShutdownStop {
     override val requested: Boolean get() = kern_process_request_signal() != 0
-    override val request: ShutdownRequest? get() = requestFor(kern_process_request_signal())
+    override val request: ShutdownRequest? get() = requestForSignal(kern_process_request_signal())
 }
 
 /** Maps the C install's errno to its result. */
@@ -43,12 +43,9 @@ private fun installed(failure: Int): EmptyResult<ShutdownError> = when (failure)
     else -> Err(ShutdownError.System(failure))
 }
 
-/** The request whose signal is numbered [signal], or null for any other. */
-internal fun requestFor(signal: Int): ShutdownRequest? = ShutdownRequest.entries.firstOrNull { it.signal == signal }
-
 /** Runs on the C reader thread, outside any signal handler, for the first request only. */
 private fun onSignal(signal: Int) {
-    val request = requestFor(signal) ?: error("no shutdown request for signal $signal")
+    val request = requestForSignal(signal) ?: error("no shutdown request for signal $signal")
     // Only reporting what the handler threw can throw here. Escaping this C callback would abort the process, so the
     // failure ends it by the request's signal instead, as a handler that throws does.
     val exitCode = try {

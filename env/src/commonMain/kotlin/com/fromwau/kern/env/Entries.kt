@@ -83,6 +83,18 @@ internal fun MutableMap<String, String>.putEntry(entry: EnvironmentEntry) {
     if (name !in this) this[name] = entry.value.decodeUtf8()
 }
 
+/** The `NAME=value` entries of [block] that have a name, each ending in a NUL as an environment block packs them. */
+internal fun entriesOf(block: ByteArray): List<EnvironmentEntry> {
+    val entries = ArrayList<EnvironmentEntry>()
+    var start = 0
+    for (end in block.indices) {
+        if (block[end] != 0.toByte()) continue
+        splitEntry(block.copyOfRange(start, end))?.let { entries += it }
+        start = end + 1
+    }
+    return entries
+}
+
 /** This entry's name as UTF-8, or null when its bytes are not UTF-8. */
 internal fun EnvironmentEntry.utf8Name(): String? {
     val decoded = name.decodeUtf8()

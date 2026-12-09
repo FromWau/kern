@@ -135,4 +135,21 @@ class PrivateWriterModesTest {
 
         app.withRunTemp { writer -> writer.root.assertPermissions(ownerOnly) }.assertSuccess()
     }
+
+    @Test
+    fun `writeBytesWith gives a new file and one it replaces by rename exactly the permissions asked for`() {
+        val secrets = (home / "secrets").privateWriter().assertSuccess()
+        val ownerReadRun = 0b101_000_000
+        secrets.writeText("old", "before").assertSuccess()
+
+        val made = secrets.writeBytesWith("new", "program".encodeToByteArray(), Permissions(ownerReadRun))
+        val replaced = secrets.writeBytesWith("old", "after".encodeToByteArray(), Permissions(ownerReadRun))
+
+        assertEquals(WriteWay.Renamed, made.assertSuccess().way)
+        assertEquals(WriteWay.Renamed, replaced.assertSuccess().way)
+        (home / "secrets" / "new").assertPermissions(ownerReadRun)
+        (home / "secrets" / "old").assertPermissions(ownerReadRun)
+        assertEquals("program", (home / "secrets" / "new").readRaw())
+        assertEquals("after", (home / "secrets" / "old").readRaw())
+    }
 }
