@@ -3,6 +3,7 @@
 package com.fromwau.kern.terminal
 
 import com.fromwau.kern.test.support.runShell
+import com.fromwau.kern.test.support.shellQuoted
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.fail

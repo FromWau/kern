@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
+@file:OptIn(ExperimentalForeignApi::class)
 
 package com.fromwau.kern.exec
 
@@ -6,25 +6,17 @@ import com.fromwau.kern.exec.spawn.KERN_EXEC_STEP_CHDIR
 import com.fromwau.kern.exec.spawn.KERN_EXEC_STEP_EXEC
 import com.fromwau.kern.exec.spawn.KERN_EXEC_WRITE_TOOK_NONE
 import com.fromwau.kern.exec.spawn.kern_exec_eventfd
-import com.fromwau.kern.exec.spawn.kern_exec_pending
 import com.fromwau.kern.exec.spawn.kern_exec_pipe
 import com.fromwau.kern.exec.spawn.kern_exec_spawn
 import com.fromwau.kern.exec.spawn.kern_exec_start_thread
-import com.fromwau.kern.exec.spawn.kern_exec_take_wake
-import com.fromwau.kern.exec.spawn.kern_exec_wait
-import com.fromwau.kern.exec.spawn.kern_exec_wake
 import com.fromwau.kern.exec.spawn.kern_exec_write_all
-import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
-import com.fromwau.kern.text.Utf8Stream
 import com.fromwau.kern.text.encodeUtf8
-import kotlin.experimental.ExperimentalNativeApi
-import kotlin.native.ref.createCleaner
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
@@ -38,10 +30,8 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.convert
-import kotlinx.cinterop.free
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.nativeHeap
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
@@ -55,27 +45,10 @@ import platform.posix.O_NOCTTY
 import platform.posix.O_RDONLY
 import platform.posix.O_TRUNC
 import platform.posix.O_WRONLY
-import platform.posix.POLLIN
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.fcntl
-import platform.posix.kill
 import platform.posix.open
-import platform.posix.poll
-import platform.posix.pollfd
-import platform.posix.pthread_cond_broadcast
-import platform.posix.pthread_cond_destroy
-import platform.posix.pthread_cond_init
-import platform.posix.pthread_cond_t
-import platform.posix.pthread_cond_wait
-import platform.posix.pthread_mutex_destroy
-import platform.posix.pthread_mutex_init
-import platform.posix.pthread_mutex_lock
-import platform.posix.pthread_mutex_t
-import platform.posix.pthread_mutex_unlock
-import platform.posix.read
-
-private const val READ_SIZE = 64 * 1024
 
 /**
  * Starts [command] as [program], the path [lookUp] gave for [name], with [environment] as `NAME=value` entries.
@@ -87,10 +60,10 @@ internal fun startLinuxChild(
     program: String,
     environment: List<ByteArray>,
 ): Result<Child, ExecError.StartError> {
-    val fds = StartFds()
+    val fds = StartFds(LinuxCalls)
     val stdin = command.stdin
     fds.open(command)?.let { return fds.failed(it) }
-    val events = ChildEvents(fds.wake)
+    val events = ChildEvents(fds.wake, LinuxCalls)
 
     if (stdin is Stdin.Bytes) {
         val writer = fds.stdinWriter
@@ -99,7 +72,9 @@ internal fun startLinuxChild(
         if (started != 0) return fds.failed(command.startFailed(started))
         fds.stdinWriter = -1
     }
-    val started = startThread { spawnAndRead(command, name, program, environment, fds, events) }
+    val started = startThread {
+        spawnAndRead(fds, events, LinuxCalls) { spawn(command, name, program, environment, fds) }
+    }
     if (started != 0) return fds.failed(command.startFailed(started))
     return events.awaitStart().map { pid -> LinuxChild(pid, events) }
 }
@@ -112,116 +87,57 @@ private class LinuxChild(override val pid: Int, private val events: ChildEvents)
     override fun detach() = events.detach()
 }
 
-/** The descriptors a start opens; each is -1 once closed or handed to the thread that owns it. */
-private class StartFds {
-    var stdinChild = -1
-    var stdinWriter = -1
-    var stdoutRead = -1
-    var stdoutChild = -1
-    var stderrRead = -1
-    var stderrChild = -1
-    var wake = -1
-
-    /**
-     * Opens every descriptor [command] needs, all close-on-exec, and a read end only for a piped stream. Returns null
-     * or why nothing can start.
-     */
-    fun open(command: Command): ExecError.StartError? = memScoped {
-        val pair = allocArray<IntVar>(2)
-        val failed = command.openStreams({ carryOut(command, it, pair) }) { stream, ends ->
-            when (stream) {
-                StandardStream.Stdin -> {
-                    stdinChild = ends.child
-                    stdinWriter = ends.parent
-                }
-                StandardStream.Stdout -> {
-                    stdoutChild = ends.child
-                    stdoutRead = ends.parent
-                }
-                StandardStream.Stderr -> {
-                    stderrChild = ends.child
-                    stderrRead = ends.parent
-                }
+/**
+ * Opens every descriptor [command] needs, all close-on-exec, and a read end only for a piped stream. Returns null or why
+ * nothing can start.
+ */
+private fun StartFds.open(command: Command): ExecError.StartError? = memScoped {
+    val pair = allocArray<IntVar>(2)
+    val failed = command.openStreams({ carryOut(command, it, pair) }) { stream, ends ->
+        when (stream) {
+            StandardStream.Stdin -> {
+                stdinChild = ends.child
+                stdinWriter = ends.parent
+            }
+            StandardStream.Stdout -> {
+                stdoutChild = ends.child
+                stdoutRead = ends.parent
+            }
+            StandardStream.Stderr -> {
+                stderrChild = ends.child
+                stderrRead = ends.parent
             }
         }
-        if (failed != null) return failed
-        wake = kern_exec_eventfd()
-        if (wake < 0) return command.startFailed(errno)
-        null
     }
-
-    /** Opens what [plan] says, using [pair] for a pipe. */
-    private fun carryOut(
-        command: Command,
-        plan: StreamPlan,
-        pair: CPointer<IntVar>,
-    ): Result<StreamEnds, ExecError.StartError> {
-        val fd = when (plan) {
-            is StreamPlan.Pipe -> {
-                val failure = kern_exec_pipe(pair, if (plan.nonblockingRead) 1 else 0)
-                if (failure != 0) return Err(plan.failure(command, failure))
-                return Ok(if (plan.childReads) StreamEnds(pair[0], pair[1]) else StreamEnds(pair[1], pair[0]))
-            }
-            is StreamPlan.DevNull -> open("/dev/null", (if (plan.write) O_WRONLY else O_RDONLY) or O_CLOEXEC)
-            is StreamPlan.Dup -> fcntl(plan.fd, F_DUPFD_CLOEXEC, 3)
-            is StreamPlan.Inherited -> fcntl(plan.fd, F_DUPFD_CLOEXEC, 3)
-            is StreamPlan.File -> {
-                val flags = O_WRONLY or O_CREAT or O_NOCTTY or O_CLOEXEC or if (plan.append) O_APPEND else O_TRUNC
-                open(plan.path, flags, NEW_FILE_MODE)
-            }
-        }
-        if (fd >= 0) return Ok(StreamEnds(fd))
-        val failure = errno
-        return plan.instead(failure)?.let { carryOut(command, it, pair) } ?: Err(plan.failure(command, failure))
-    }
-
-    fun closeReadEnds() {
-        stdoutRead = closed(stdoutRead)
-        stderrRead = closed(stderrRead)
-    }
-
-    fun closeChildEnds() {
-        stdinChild = closed(stdinChild)
-        stdoutChild = closed(stdoutChild)
-        stderrChild = closed(stderrChild)
-    }
-
-    fun failed(error: ExecError.StartError): Err<ExecError.StartError> {
-        closeChildEnds()
-        stdinWriter = closed(stdinWriter)
-        closeReadEnds()
-        wake = closed(wake)
-        return Err(error)
-    }
-
-    private fun closed(fd: Int): Int {
-        if (fd >= 0) close(fd)
-        return -1
-    }
+    if (failed != null) return failed
+    wake = kern_exec_eventfd()
+    if (wake < 0) return command.startFailed(errno)
+    null
 }
 
-/** Runs on the reader thread: starts the child, hands the outcome to `start`, then reads the child to its end. */
-private fun spawnAndRead(
+/** Opens what [plan] says, using [pair] for a pipe. */
+private fun carryOut(
     command: Command,
-    name: String,
-    program: String,
-    environment: List<ByteArray>,
-    fds: StartFds,
-    events: ChildEvents,
-) {
-    val spawned = spawn(command, name, program, environment, fds)
-    fds.closeChildEnds()
-    when (spawned) {
-        is Err -> {
-            fds.closeReadEnds()
-            events.startFailed(spawned)
+    plan: StreamPlan,
+    pair: CPointer<IntVar>,
+): Result<StreamEnds, ExecError.StartError> {
+    val fd = when (plan) {
+        is StreamPlan.Pipe -> {
+            val failure = kern_exec_pipe(pair, if (plan.nonblockingRead) 1 else 0)
+            if (failure != 0) return Err(plan.failure(command, failure))
+            return Ok(if (plan.childReads) StreamEnds(pair[0], pair[1]) else StreamEnds(pair[1], pair[0]))
         }
-        is Ok -> {
-            val (pid, pidfd) = spawned.value
-            events.started(pid)
-            Reader(pid, pidfd, fds.stdoutRead, fds.stderrRead, fds.wake, events).run()
+        is StreamPlan.DevNull -> open("/dev/null", (if (plan.write) O_WRONLY else O_RDONLY) or O_CLOEXEC)
+        is StreamPlan.Dup -> fcntl(plan.fd, F_DUPFD_CLOEXEC, 3)
+        is StreamPlan.Inherited -> fcntl(plan.fd, F_DUPFD_CLOEXEC, 3)
+        is StreamPlan.File -> {
+            val flags = O_WRONLY or O_CREAT or O_NOCTTY or O_CLOEXEC or if (plan.append) O_APPEND else O_TRUNC
+            open(plan.path, flags, NEW_FILE_MODE)
         }
     }
+    if (fd >= 0) return Ok(StreamEnds(fd))
+    val failure = errno
+    return plan.instead(failure)?.let { carryOut(command, it, pair) } ?: Err(plan.failure(command, failure))
 }
 
 private fun spawn(
@@ -249,12 +165,6 @@ private fun spawn(
     val step = startStepOf(-result, directory = KERN_EXEC_STEP_CHDIR, program = KERN_EXEC_STEP_EXEC)
     Err(command.startFailure(step, error.value, name, program))
 }
-
-/** A started child's [pid], and the [pidfd] it opened on itself before running its program, or -1 where none. */
-private data class Spawned(
-    val pid: Int,
-    val pidfd: Int,
-)
 
 /** A null-terminated C array of [strings], each NUL-terminated, freed with this scope. */
 private fun MemScope.cStrings(strings: List<ByteArray>): CPointer<CPointerVar<ByteVar>> {
@@ -285,7 +195,16 @@ private fun writeStdin(
     events: ChildEvents,
     write: ((ByteArray) -> ExecError.StdinFailed?)?,
 ) {
-    val failure = if (write != null) write(bytes).also { close(fd) } else writeAll(fd, bytes)
+    val failure = try {
+        if (write != null) write(bytes) else writeAll(fd, bytes)
+    } catch (bug: Throwable) {
+        // Recorded before the close below, which may let the child end.
+        events.crashed(bug)
+        return
+    } finally {
+        // writeAll closed it already.
+        if (write != null) close(fd)
+    }
     if (failure != null) events.stdinFailed(failure)
 }
 
@@ -300,300 +219,6 @@ private fun writeAll(fd: Int, bytes: ByteArray): ExecError.StdinFailed? {
         0 -> null
         KERN_EXEC_WRITE_TOOK_NONE -> WROTE_NONE
         else -> ExecError.StdinFailed(SystemCause.ofErrno(failure), failure)
-    }
-}
-
-/** One of the child's output pipes, read non-blocking; its fd is -1 once it reached end of file. */
-private class OutputPipe(var fd: Int, val stream: ChildStream) {
-    val decoder = Utf8Stream()
-    val isOpen: Boolean get() = fd >= 0
-}
-
-/**
- * Reads the child's output and waits for its exit in one `poll` loop, so whatever the child wrote before it ended
- * is read and posted before [ChildEvent.Exited]. The exited child is reaped only once its output closed and its
- * events were read past the end, or it was detached: until then its pid, which is its process group's id, cannot be
- * reused, so `stop` reaches the whole group and never someone else's.
- * Owns and closes every descriptor it is given.
- */
-private class Reader(
-    private val pid: Int,
-    private var pidfd: Int,
-    stdout: Int,
-    stderr: Int,
-    private val wake: Int,
-    private val events: ChildEvents,
-) {
-    private val pipes = listOf(OutputPipe(stdout, ChildStream.Stdout), OutputPipe(stderr, ChildStream.Stderr))
-    private val buffer = ByteArray(READ_SIZE)
-    private var exited = false
-    private var held = false
-    private var outputClosed = false
-
-    fun run() {
-        while (!exited || !outputClosed) {
-            if (!outputClosed && pipes.none { it.isOpen }) {
-                events.post(ChildEvent.OutputClosed)
-                outputClosed = true
-            } else if (outputClosed && pidfd < 0) {
-                // Without a pidfd nothing can be polled for the exit, but with the output closed a blocking wait
-                // holds nothing back.
-                awaitExit()
-            } else {
-                awaitReady()
-            }
-        }
-        events.takeStdinFailure()?.let { fail(it) }
-        events.awaitLetGo()
-        release()
-        events.end()
-    }
-
-    private fun awaitReady(): Unit = memScoped {
-        val open = pipes.filter { it.isOpen }
-        val watchesPidfd = !exited && pidfd >= 0
-        val fds = open.map { it.fd } + listOfNotNull(pidfd.takeIf { watchesPidfd }) + wake
-        val watched = allocArray<pollfd>(fds.size)
-        fds.forEachIndexed { index, fd ->
-            watched[index].fd = fd
-            watched[index].events = POLLIN.toShort()
-            watched[index].revents = 0
-        }
-
-        if (poll(watched, fds.size.convert(), -1) < 0) {
-            if (errno != Errno.EINTR.linux) giveUp(errno)
-            return
-        }
-        if (watched[fds.lastIndex].revents.toInt() != 0) {
-            kern_exec_take_wake(wake)
-            events.takeStdinFailure()?.let {
-                readPending()
-                fail(it)
-            }
-        }
-        // The exit first: awaitExit reads what the pipes hold at that moment anyway, all of it before Exited.
-        if (watchesPidfd && watched[open.size].revents.toInt() != 0) {
-            awaitExit()
-            return
-        }
-        for ((index, pipe) in open.withIndex()) {
-            if (watched[index].revents.toInt() != 0) {
-                val _ = readOnce(pipe)
-            }
-        }
-    }
-
-    /**
-     * Waits for the exit without reaping the child, then posts what the pipes hold at that moment, then the exit. Only
-     * that much: a background job that keeps writing must not hold the exit back.
-     */
-    private fun awaitExit(): Unit = memScoped {
-        val exitStatus = alloc<IntVar>()
-        val signal = alloc<IntVar>()
-        val failure = kern_exec_wait(pidfd, pid, 1, exitStatus.ptr, signal.ptr)
-        exited = true
-        readPending()
-        if (failure != 0) {
-            fail(ExecError.WaitFailed(pid, SystemCause.ofErrno(failure), failure))
-            return
-        }
-        held = true
-        val code = exitCodeOf(exitStatus.value.takeIf { it >= 0 }, signal.value.takeIf { it >= 0 })
-        events.post(ChildEvent.Exited(code))
-    }
-
-    /** Reads and posts up to [limit] bytes of [pipe], at most a buffer's worth. Returns how many; 0 for none. */
-    private fun readOnce(pipe: OutputPipe, limit: Int = buffer.size): Int {
-        val size = minOf(limit, buffer.size)
-        while (true) {
-            val count = buffer.usePinned { read(pipe.fd, it.addressOf(0), size.convert()) }.toInt()
-            when {
-                count > 0 -> {
-                    post(pipe.decoder.feed(buffer, count), pipe.stream)
-                    return count
-                }
-                count == 0 -> closePipe(pipe)
-                else -> when (readFailureOf(errno)) {
-                    ReadFailure.Interrupted -> continue
-                    ReadFailure.NothingYet -> {}
-                    ReadFailure.Failed -> {
-                        fail(ExecError.ReadFailed(pipe.stream, SystemCause.ofErrno(errno), errno))
-                        closePipe(pipe)
-                    }
-                }
-            }
-            return 0
-        }
-    }
-
-    /** Reads what each open pipe holds at this moment, and no more. */
-    private fun readPending() {
-        for (pipe in pipes) {
-            var unread = if (pipe.isOpen) kern_exec_pending(pipe.fd) else 0
-            while (unread > 0) {
-                val count = readOnce(pipe, unread)
-                if (count == 0) break
-                unread -= count
-            }
-        }
-    }
-
-    /** Posts [error] after what the decoders still hold: nothing is posted after a [ChildEvent.Failed]. */
-    private fun fail(error: ExecError) {
-        for (pipe in pipes) {
-            if (pipe.isOpen) post(pipe.decoder.end(), pipe.stream)
-        }
-        events.post(ChildEvent.Failed(error))
-    }
-
-    private fun closePipe(pipe: OutputPipe) {
-        post(pipe.decoder.end(), pipe.stream)
-        close(pipe.fd)
-        pipe.fd = -1
-    }
-
-    private fun post(text: String, stream: ChildStream) {
-        if (text.isNotEmpty()) events.post(ChildEvent.Output(text, stream))
-    }
-
-    /** After a poll failed with [errno]: report it after what the pipes hold, let go of them, still reap the child. */
-    private fun giveUp(errno: Int) {
-        readPending()
-        fail(ExecError.WaitFailed(pid, SystemCause.ofErrno(errno), errno))
-        pipes.filter { it.isOpen }.forEach { closePipe(it) }
-        if (!exited) awaitExit()
-        outputClosed = true
-    }
-
-    /** Stops `stop` from signalling, then reaps the child, which frees its pid for reuse. */
-    private fun release(): Unit = memScoped {
-        events.release()
-        if (held) {
-            // Fails only when something else in this process reaped the child first, which leaves nothing to do.
-            val _ = kern_exec_wait(pidfd, pid, 0, alloc<IntVar>().ptr, alloc<IntVar>().ptr)
-        }
-        if (pidfd >= 0) close(pidfd)
-        pidfd = -1
-    }
-}
-
-/**
- * The events the reader thread posts and [next] takes, behind one lock and condition. Also hands the outcome of the
- * start to the thread waiting in `start`, and sends [stop]'s signals under the same lock, so none is sent after the
- * reader let go of the child with [release]. A [ChildEvent.Failed] is the last event: the child is then read and
- * dropped, and let go of as after [ChildEvent.Exited].
- */
-internal class ChildEvents(private val wake: Int) {
-    private val lock = nativeHeap.alloc<pthread_mutex_t>().also { pthread_mutex_init(it.ptr, null) }
-    private val changed = nativeHeap.alloc<pthread_cond_t>().also { pthread_cond_init(it.ptr, null) }
-
-    @Suppress("unused")
-    private val cleaner = createCleaner(lock to changed) { (lock, changed) ->
-        pthread_cond_destroy(changed.ptr)
-        pthread_mutex_destroy(lock.ptr)
-        nativeHeap.free(changed)
-        nativeHeap.free(lock)
-    }
-
-    private val queue = ArrayDeque<ChildEvent>()
-    private var start: Result<Int, ExecError.StartError>? = null
-    private var ended = false
-    private var failed = false
-    private var detached = false
-    private var released = false
-    private var finished = false
-    private var exhausted = false
-    private var stdinFailure: ExecError? = null
-
-    fun started(pid: Int) = locked { start = Ok(pid) }
-
-    /** Answers `start` with [failure] unless it was answered already, and ends the events. */
-    fun startFailed(failure: Err<ExecError.StartError>) = locked {
-        if (start == null) start = failure
-        endLocked()
-    }
-
-    fun awaitStart(): Result<Int, ExecError.StartError> = locked {
-        var outcome = start
-        while (outcome == null) {
-            pthread_cond_wait(changed.ptr, lock.ptr)
-            outcome = start
-        }
-        outcome
-    }
-
-    /** Queues [event] unless the events already ended, by [end], a [ChildEvent.Failed] or [detach]. */
-    fun post(event: ChildEvent) = locked {
-        if (ended || failed || detached) return@locked
-        queue.addLast(event)
-        failed = event is ChildEvent.Failed
-    }
-
-    /** The reader is done: nothing more comes. */
-    fun end() = locked { endLocked() }
-
-    /** Hands [error], from the thread writing stdin, to the reader: woken, it posts what the pipes hold, then it. */
-    fun stdinFailed(error: ExecError) = locked {
-        if (ended) return@locked
-        stdinFailure = error
-        kern_exec_wake(wake)
-    }
-
-    /** The error [stdinFailed] handed over, once. */
-    fun takeStdinFailure(): ExecError? = locked { stdinFailure.also { stdinFailure = null } }
-
-    fun next(): ChildEvent? = locked {
-        while (queue.isEmpty() && !finished && !ended && !failed && !detached) pthread_cond_wait(changed.ptr, lock.ptr)
-        if (detached) return@locked null
-        val event = queue.removeFirstOrNull()
-        // Asked past the end: the reader may let go of the child.
-        if (event == null) exhausted = true
-        event
-    }
-
-    /**
-     * Waits, on the reader thread once it posted the last event, until [next] was asked past the end or the child
-     * was detached: until then [stop] still reaches the group, whatever the child left running.
-     */
-    fun awaitLetGo() = locked {
-        finished = true
-        // Before waiting: a next already waiting for an event is woken only by this.
-        pthread_cond_broadcast(changed.ptr)
-        while (!exhausted && !detached) pthread_cond_wait(changed.ptr, lock.ptr)
-    }
-
-    /**
-     * Sends [signal] to the process group [pid] leads. Sends nothing once the child was [release]d: its pid may then
-     * lead another process's group.
-     */
-    fun stop(pid: Int, signal: Signal): EmptyResult<ExecError> = locked {
-        if (released) Ok(Unit) else stopResult(pid, if (kill(-pid, signal.number) == 0) 0 else errno)
-    }
-
-    /** The child is about to be reaped: [stop] sends nothing from then on. */
-    fun release() = locked { released = true }
-
-    fun detach() = locked {
-        detached = true
-        queue.clear()
-        if (!ended) kern_exec_wake(wake)
-    }
-
-    private fun endLocked() {
-        if (ended) return
-        ended = true
-        close(wake)
-    }
-
-    /** Runs [block] under the lock, then wakes every waiter, since most callers change what they wait for. */
-    private inline fun <T> locked(block: () -> T): T {
-        pthread_mutex_lock(lock.ptr)
-        try {
-            return block()
-        } finally {
-            pthread_cond_broadcast(changed.ptr)
-            pthread_mutex_unlock(lock.ptr)
-        }
     }
 }
 

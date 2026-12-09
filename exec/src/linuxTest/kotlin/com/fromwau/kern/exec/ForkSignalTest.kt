@@ -6,6 +6,8 @@ import com.fromwau.kern.exec.forkprobe.kern_probe_install
 import com.fromwau.kern.exec.forkprobe.kern_probe_start_spam
 import com.fromwau.kern.exec.forkprobe.kern_probe_stop_spam
 import com.fromwau.kern.test.support.runShell
+import com.fromwau.kern.test.support.shellQuoted
+import com.fromwau.kern.test.support.thisTestBinary
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

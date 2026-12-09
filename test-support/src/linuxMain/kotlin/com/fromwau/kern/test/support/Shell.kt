@@ -7,9 +7,11 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.readBytes
+import platform.posix.PATH_MAX
 import platform.posix.fread
 import platform.posix.pclose
 import platform.posix.popen
+import platform.posix.readlink
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -30,7 +32,7 @@ public fun runShell(
 ): ShellExit {
     // In seconds with a fraction: `timeout 0` would mean no limit at all.
     val seconds = limit.inWholeMilliseconds.coerceAtLeast(1) / 1000.0
-    val bounded = "exec timeout --preserve-status -s KILL ${seconds}s /bin/sh -c ${script.quoted()}"
+    val bounded = "exec timeout --preserve-status -s KILL ${seconds}s /bin/sh -c ${script.shellQuoted()}"
     val shell = popen(bounded, "r") ?: return ShellExit(-1, "popen failed")
     val bytes = memScoped {
         val buffer = allocArray<ByteVar>(4096)
@@ -51,4 +53,10 @@ public fun exitCodeOf(status: Int): Int {
     return if (signal == 0) (status shr 8) and 0xff else -signal
 }
 
-private fun String.quoted(): String = "'" + replace("'", "'\\''") + "'"
+/** The path of this test binary, to run it again in a process of its own. */
+public fun thisTestBinary(): String = memScoped {
+    val buffer = allocArray<ByteVar>(PATH_MAX)
+    val length = readlink("/proc/self/exe", buffer, (PATH_MAX - 1).toULong()).toInt()
+    check(length > 0) { "no path to this test binary" }
+    buffer.readBytes(length).decodeToString()
+}

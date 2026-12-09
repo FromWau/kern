@@ -5,6 +5,8 @@ package com.fromwau.kern.exec
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.runShell
+import com.fromwau.kern.test.support.shellQuoted
+import com.fromwau.kern.test.support.thisTestBinary
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.readBytes

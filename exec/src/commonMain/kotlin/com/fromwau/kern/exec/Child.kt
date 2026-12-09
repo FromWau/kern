@@ -24,11 +24,12 @@ public expect object SystemStarter : Starter {
  * A running child process. Nothing here stops the child except [stop]: not dropping this object, not cancelling the
  * caller, not this process exiting.
  *
- * Expected failures are returned, as a [ChildEvent.Failed] or an error; a throw is a bug and propagates. On the JVM a
- * throw on the thread [SystemStarter] reads the child or writes its input on always goes to that thread's uncaught
- * exception handler at once. It is also rethrown unchanged from [next], and from [Starter.start] when it kept the
- * start from answering, so a caller waiting there or calling later sees it too. A throw from an implementation of your
- * own is not caught either.
+ * Expected failures are returned, as a [ChildEvent.Failed] or an error; a throw is a bug and propagates. A throw on the
+ * thread [SystemStarter] reads the child or writes its input on is reported at once without ending the process: on the
+ * JVM to that thread's uncaught exception handler, on Linux to the unhandled exception hook, or printed without one.
+ * It is also rethrown unchanged from [next], and from [Starter.start] when it kept the start from answering, so a
+ * caller waiting there or calling later sees it too. The child's descriptors are still closed and the child still
+ * reaped. A throw from an implementation of your own is not caught either.
  */
 public interface Child {
     /** The operating system's id of the child. */

@@ -24,9 +24,6 @@
 #ifndef SYS_pidfd_open
 #define SYS_pidfd_open 434
 #endif
-#ifndef P_PIDFD
-#define P_PIDFD 3
-#endif
 #ifndef SYS_close_range
 #define SYS_close_range 436
 #endif

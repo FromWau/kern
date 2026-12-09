@@ -5,6 +5,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.withFileSizeLimit
+import com.fromwau.kern.test.support.thisTestBinary
 import com.fromwau.kern.test.support.withSizeLimit
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -73,7 +74,6 @@ import platform.posix.lstat
 import platform.posix.open
 import platform.posix.opendir
 import platform.posix.pause
-import platform.posix.readlink
 import platform.posix.sa_family_tVar
 import platform.posix.setsid
 import platform.posix.signal
@@ -369,11 +369,8 @@ internal fun runTestInNewSession(
     test: String,
     log: Path,
 ): Int? = memScoped {
-    val self = allocArray<ByteVar>(PATH_MAX)
-    val length = readlink("/proc/self/exe", self, (PATH_MAX - 1).convert())
-    check(length > 0) { "no path to this test binary" }
-    self[length] = 0
-    val selfPath = self.toKString()
+    val selfPath = thisTestBinary()
+    val self = selfPath.cstr.ptr
     val arguments = allocArrayOf(self, "--ktest_filter=$test".cstr.ptr, null)
     val output = open(log.toString(), O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC, 0b110_000_000)
     check(output >= 0) { "cannot open $log" }

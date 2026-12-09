@@ -130,23 +130,12 @@ static int kern_exec_spawn(const char *path, char *const argv[], char *const env
     return -message[0];
 }
 
-// Waits for the child to end, by pidfd when there is one, else by pid, and reaps it unless keep is set. Returns 0 with
-// exactly one of exit_status and signal set to its value and the other to -1, or errno.
-static int kern_exec_wait(int pidfd, int pid, int keep, int *exit_status, int *signal) {
+// One waitid for id of idtype with options: 0 with the child's si_code and si_status, or errno.
+static int kern_exec_waitid(int idtype, int id, int options, int *code, int *status) {
     siginfo_t info;
-    int options = keep ? WEXITED | WNOWAIT : WEXITED;
-    for (;;) {
-        int by_pidfd = pidfd >= 0;
-        int waited = by_pidfd ? waitid(P_PIDFD, (id_t) pidfd, &info, options)
-                              : waitid(P_PID, (id_t) pid, &info, options);
-        if (waited == 0) break;
-        // Linux 5.3 opens pidfds but can wait on one only from 5.4 on.
-        if (by_pidfd && errno == EINVAL) pidfd = -1;
-        else if (errno != EINTR) return errno;
-    }
-    int exited = info.si_code == CLD_EXITED;
-    *exit_status = exited ? info.si_status : -1;
-    *signal = exited ? -1 : info.si_status;
+    if (waitid((idtype_t) idtype, (id_t) id, &info, options) != 0) return errno;
+    *code = info.si_code;
+    *status = info.si_status;
     return 0;
 }
 

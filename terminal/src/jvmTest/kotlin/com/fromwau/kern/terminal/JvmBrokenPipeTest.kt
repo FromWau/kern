@@ -2,6 +2,7 @@ package com.fromwau.kern.terminal
 
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.javaCommand
+import com.fromwau.kern.test.support.shellQuoted
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test

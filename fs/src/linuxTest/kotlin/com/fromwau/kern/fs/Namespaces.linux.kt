@@ -2,17 +2,15 @@
 
 package com.fromwau.kern.fs
 
-import kotlinx.cinterop.ByteVar
+import com.fromwau.kern.test.support.thisTestBinary
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.alloc
-import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.allocArrayOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.set
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
 import kotlinx.io.files.Path
@@ -20,7 +18,6 @@ import platform.posix.O_CLOEXEC
 import platform.posix.O_CREAT
 import platform.posix.O_TRUNC
 import platform.posix.O_WRONLY
-import platform.posix.PATH_MAX
 import platform.posix.SIGKILL
 import platform.posix.STDERR_FILENO
 import platform.posix.STDOUT_FILENO
@@ -33,7 +30,6 @@ import platform.posix.fork
 import platform.posix.getenv
 import platform.posix.kill
 import platform.posix.open
-import platform.posix.readlink
 import platform.posix.usleep
 import platform.posix.waitpid
 
@@ -57,13 +53,7 @@ internal fun runTestAsNamespaceRoot(
     setup: String = ":",
     vararg args: String,
 ): Int? {
-    val self = memScoped {
-        val buffer = allocArray<ByteVar>(PATH_MAX)
-        val length = readlink("/proc/self/exe", buffer, (PATH_MAX - 1).convert())
-        check(length > 0) { "no path to this test binary" }
-        buffer[length] = 0
-        buffer.toKString()
-    }
+    val self = thisTestBinary()
     val script = "$setup && $IN_NAMESPACE=1 exec \"\$0\" \"--ktest_filter=$filter\""
     return runWithLog(listOf("unshare", "-rm", "sh", "-c", script, self) + args, log)
 }

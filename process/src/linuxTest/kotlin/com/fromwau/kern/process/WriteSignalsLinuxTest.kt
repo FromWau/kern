@@ -2,8 +2,8 @@
 
 package com.fromwau.kern.process
 
-import com.fromwau.kern.terminal.shellQuoted
 import com.fromwau.kern.test.support.runShell
+import com.fromwau.kern.test.support.shellQuoted
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.fail
