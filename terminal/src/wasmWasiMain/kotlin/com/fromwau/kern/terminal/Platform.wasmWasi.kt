@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -43,18 +44,11 @@ internal fun readChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> = wit
     var errno: Int
     do {
         errno = fdRead(fd, iovec.address.toInt(), 1, read.address.toInt())
-    } while (errno == ERRNO_INTR)
-    when (errno) {
-        SUCCESS -> {
-            val count = read.loadInt()
-            for (index in 0 until count) buffer[index] = (memory + index).loadByte()
-            Ok(count)
-        }
-        ERRNO_ISDIR -> Err(ReadError.IsADirectory)
-        // No such descriptor, or not one to read: there is no standard input to read.
-        ERRNO_BADF -> Err(ReadError.Unavailable)
-        else -> Err(ReadError.Refused(SystemCause.ofErrno(errno), errno))
-    }
+    } while (errno == Errno.EINTR.wasi)
+    if (errno != SUCCESS) return@withScopedMemoryAllocator Err(readErrorOf(Errno.hereOrNull(errno), errno))
+    val count = read.loadInt()
+    for (index in 0 until count) buffer[index] = (memory + index).loadByte()
+    Ok(count)
 }
 
 /**
@@ -74,9 +68,8 @@ internal class WasiStream(
         val errno = writeAll(fd, text.encodeUtf8(), fdWriteCall)
         failure = when (errno) {
             SUCCESS -> null
-            ERRNO_PIPE -> WriteError.BrokenPipe(stream)
             WROTE_NONE -> WriteError.Refused(stream, SystemCause.WriteZero, null)
-            else -> WriteError.Refused(stream, SystemCause.ofErrno(errno), errno)
+            else -> writeErrorOf(stream, SystemCause.ofErrno(errno), errno, closedPipe = errno == Errno.EPIPE.wasi)
         }
     }
 }
@@ -99,7 +92,7 @@ private fun writeAll(
         (iovec + 4).storeInt(bytes.size - offset)
         val errno = fdWriteCall(fd, iovec.address.toInt(), 1, written.address.toInt())
         // Interrupted before it took any byte, so asking again loses nothing.
-        if (errno == ERRNO_INTR) continue
+        if (errno == Errno.EINTR.wasi) continue
         if (errno != SUCCESS) return@withScopedMemoryAllocator errno
         // Asked again, it would take nothing again, forever.
         if (written.loadInt() == 0) return@withScopedMemoryAllocator WROTE_NONE
@@ -138,12 +131,6 @@ private const val STDIN = 0
 private const val STDOUT = 1
 private const val STDERR = 2
 private const val SUCCESS = 0
-
-// WASI preview1 numbers errno its own way, by the enum in its typenames.witx.
-private const val ERRNO_BADF = 8
-private const val ERRNO_INTR = 27
-private const val ERRNO_ISDIR = 31
-private const val ERRNO_PIPE = 64
 
 // No WASI errno is negative.
 private const val WROTE_NONE = -1

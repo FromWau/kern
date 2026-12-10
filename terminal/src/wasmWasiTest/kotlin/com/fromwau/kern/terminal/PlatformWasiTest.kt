@@ -38,6 +38,29 @@ class PlatformWasiTest {
         assertEquals(WriteError.Refused(Stream.Out, SystemCause.BadDescriptor, 8), stream.failure)
     }
 
+    @Test
+    fun `a write the host answers with EPIPE is BrokenPipe`() {
+        // WASI's EPIPE.
+        val stream = WasiStream(1, Stream.Err) { _, _, _, _ -> 64 }
+
+        stream.write("lost\n")
+
+        assertEquals(WriteError.BrokenPipe(Stream.Err), stream.failure)
+    }
+
+    @OptIn(UnsafeWasmMemoryApi::class)
+    @Test
+    fun `a write the host takes none of is Refused as WriteZero with no errno`() {
+        val stream = WasiStream(1, Stream.Out) { _, _, _, written ->
+            Pointer(written.toUInt()).storeInt(0)
+            0
+        }
+
+        stream.write("lost\n")
+
+        assertEquals(WriteError.Refused(Stream.Out, SystemCause.WriteZero, null), stream.failure)
+    }
+
     @OptIn(UnsafeWasmMemoryApi::class)
     @Test
     fun `a write the host interrupts goes on with every byte`() {

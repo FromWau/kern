@@ -10,11 +10,6 @@ description = "Child processes for Kotlin Multiplatform on the JVM and Linux: st
     "read its output as it arrives, and stop it when you decide to."
 
 kotlin {
-    compilerOptions {
-        // SystemStarter is an expect object, which Kotlin still marks as Beta.
-        freeCompilerArgs.add("-Xexpect-actual-classes")
-    }
-
     kernLinuxArm64()
 
     // Starting a child is C, from src/nativeInterop/cinterop/spawn.def: only async-signal-safe calls may run between
@@ -46,10 +41,9 @@ kotlin {
         }
 
         jvmMain.dependencies {
-            // The open, descriptor and message flags, the msghdr and pollfd layouts and C strings the FFM child hands
-            // libc.
+            // The libc handles, errno capture, flags, struct layouts and C strings the FFM child hands libc.
             implementation(project(":ffm"))
-            // The spawn helper's cache folder, refused and written as a private Writer refuses and writes one.
+            // privateWriter, which checks and writes the spawn helper's cache folder.
             implementation(project(":fs"))
         }
 

@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.ffm.CapturedErrno
+import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.fs.FileLocks
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.div
@@ -7,9 +9,10 @@ import com.fromwau.kern.fs.realPath
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.result.assertSuccess
 import java.io.RandomAccessFile
-import java.lang.invoke.MethodHandle
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.ValueLayout.JAVA_INT
 import java.nio.file.Files
-import java.util.Optional
 import kotlin.io.path.Path as JavaPath
 import kotlin.io.path.listDirectoryEntries
 import kotlinx.coroutines.test.runTest
@@ -20,7 +23,7 @@ import kotlin.test.assertEquals
 
 /**
  * Closes the lock's descriptor through the C library's `close`, which the JDK has no call for, by its foreign function
- * API, reached by reflection since this module compiles against an older JDK. Linux only, for `/proc/self/fd`.
+ * API. Linux only, for `/proc/self/fd`.
  */
 class AwaitLockReleaseJvmTest : AwaitLockReleaseTest() {
     private val closed = mutableListOf<Int>()
@@ -31,11 +34,15 @@ class AwaitLockReleaseJvmTest : AwaitLockReleaseTest() {
 
         const val F_GETFD = 1
         const val EBADF = 9
+
+        val close = libcHandle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
+        val dup2 = libcHandle("dup2", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
+        val fcntl = libcHandle("fcntl", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), CapturedErrno.OPTION)
     }
 
     override fun closeDescriptorOn(file: Path) {
         val fd = descriptorsOn(file.toString()).single()
-        assertEquals(0, libc("close", 1).invokeWithArguments(fd))
+        assertEquals(0, close.invokeWithArguments(fd))
         closed += fd
     }
 
@@ -48,7 +55,7 @@ class AwaitLockReleaseJvmTest : AwaitLockReleaseTest() {
         val source = descriptorsOn("/dev/null").first()
         check(!isFree(source))
         val (free, reused) = closed.partition(::isFree)
-        free.forEach { fd -> assertEquals(fd, libc("dup2", 2).invokeWithArguments(source, fd)) }
+        free.forEach { fd -> assertEquals(fd, dup2.invokeWithArguments(source, fd)) }
         closed.clear()
         assertEquals(emptyList(), reused, "descriptors reused before they were given back, left alone")
     }
@@ -82,58 +89,9 @@ class AwaitLockReleaseJvmTest : AwaitLockReleaseTest() {
         .map { it.fileName.toString().toInt() }
 
     /** Whether [fd] names no open descriptor: `fcntl(fd, F_GETFD)` answers -1 with `EBADF`. */
-    private fun isFree(fd: Int): Boolean {
-        val state = arenaType
-            .getMethod("allocate", layoutType)
-            .invoke(arenaType.getMethod("ofAuto").invoke(null), stateLayout)
-        val answer = libc("fcntl", 2, captureErrno = true).invokeWithArguments(state, fd, F_GETFD)
-        val errno = segmentType
-            .getMethod("get", intLayoutType, Long::class.javaPrimitiveType)
-            .invoke(state, intLayout, errnoOffset)
-        return answer == -1 && errno == EBADF
-    }
-
-    /**
-     * The C library's [name], taking [arity] ints and answering an int; where [captureErrno], the handle takes a
-     * [stateLayout] segment first, which the call leaves its errno in.
-     */
-    private fun libc(
-        name: String,
-        arity: Int,
-        captureErrno: Boolean = false,
-    ): MethodHandle {
-        val descriptorType = Class.forName("java.lang.foreign.FunctionDescriptor")
-        val linker = linkerType.getMethod("nativeLinker").invoke(null)
-        val lookup = linkerType.getMethod("defaultLookup").invoke(linker)
-        val find = Class.forName("java.lang.foreign.SymbolLookup").getMethod("find", String::class.java)
-        val address = (find.invoke(lookup, name) as Optional<*>).orElseThrow()
-        val layouts = java.lang.reflect.Array.newInstance(layoutType, arity)
-        repeat(arity) { java.lang.reflect.Array.set(layouts, it, intLayout) }
-        val descriptor = descriptorType.getMethod("of", layoutType, layouts.javaClass).invoke(null, intLayout, layouts)
-        val options = java.lang.reflect.Array.newInstance(optionType, if (captureErrno) 1 else 0)
-        if (captureErrno) java.lang.reflect.Array.set(options, 0, captureErrnoOption)
-        val downcall = linkerType.getMethod("downcallHandle", segmentType, descriptorType, options.javaClass)
-        return downcall.invoke(linker, address, descriptor, options) as MethodHandle
-    }
-
-    private val linkerType by lazy { Class.forName("java.lang.foreign.Linker") }
-    private val layoutType by lazy { Class.forName("java.lang.foreign.MemoryLayout") }
-    private val segmentType by lazy { Class.forName("java.lang.foreign.MemorySegment") }
-    private val arenaType by lazy { Class.forName("java.lang.foreign.Arena") }
-    private val optionType by lazy { Class.forName("java.lang.foreign.Linker\$Option") }
-    private val intLayoutType by lazy { Class.forName("java.lang.foreign.ValueLayout\$OfInt") }
-    private val intLayout by lazy { Class.forName("java.lang.foreign.ValueLayout").getField("JAVA_INT").get(null) }
-    private val captureErrnoOption by lazy {
-        optionType
-            .getMethod("captureCallState", Array<String>::class.java)
-            .invoke(null, arrayOf("errno"))
-    }
-    private val stateLayout by lazy { optionType.getMethod("captureStateLayout").invoke(null) }
-    private val errnoOffset: Long by lazy {
-        val pathElementType = Class.forName("java.lang.foreign.MemoryLayout\$PathElement")
-        val errnoElement = pathElementType.getMethod("groupElement", String::class.java).invoke(null, "errno")
-        val path = java.lang.reflect.Array.newInstance(pathElementType, 1)
-        java.lang.reflect.Array.set(path, 0, errnoElement)
-        layoutType.getMethod("byteOffset", path.javaClass).invoke(stateLayout, path) as Long
+    private fun isFree(fd: Int): Boolean = Arena.ofConfined().use { arena ->
+        val state = CapturedErrno.allocate(arena)
+        val answer = fcntl.invokeWithArguments(state, fd, F_GETFD) as Int
+        answer == -1 && CapturedErrno.of(state) == EBADF
     }
 }

@@ -33,7 +33,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
         folders: Map<Path, Set<String>>,
         above: Map<Path, Set<String>>? = null,
     ): FolderWatch = lock.withLock {
-        val instance = current ?: when (val opened = calls.open()) {
+        val instance = current ?: when (val opened = calls.openInotify()) {
             is InotifyFds -> start(opened)
             is OpenedInotify.Refused -> return FolderWatch.Refused(opened.why)
         }

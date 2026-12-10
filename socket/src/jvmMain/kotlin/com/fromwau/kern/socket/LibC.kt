@@ -1,15 +1,17 @@
 package com.fromwau.kern.socket
 
 import com.fromwau.kern.ffm.AF_UNIX
+import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.DescriptorFlag
 import com.fromwau.kern.ffm.FcntlCommand
 import com.fromwau.kern.ffm.MessageFlag
+import com.fromwau.kern.ffm.SocketType
+import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.LinuxCpu
 import com.fromwau.kern.host.currentLinuxCpu
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
-import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
@@ -25,15 +27,11 @@ import java.lang.invoke.MethodHandle
  * Each call that can fail takes a [Call], where the errno it set is kept.
  */
 internal object LibC {
-    private val linker = Linker.nativeLinker()
-    private val callState = Linker.Option.captureStateLayout()
-    private val errnoOffset = callState.byteOffset(MemoryLayout.PathElement.groupElement(ERRNO))
-
     private fun downcall(
         name: String,
         descriptor: FunctionDescriptor,
-        vararg options: Linker.Option = arrayOf(Linker.Option.captureCallState(ERRNO)),
-    ): MethodHandle = linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), descriptor, *options)
+        vararg options: Linker.Option = arrayOf(CapturedErrno.OPTION),
+    ): MethodHandle = libcHandle(name, descriptor, *options)
 
     private val socket = downcall("socket", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT))
     private val socketpair = downcall(
@@ -51,7 +49,7 @@ internal object LibC {
         "fcntl",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT),
         Linker.Option.firstVariadicArg(2),
-        Linker.Option.captureCallState(ERRNO),
+        CapturedErrno.OPTION,
     )
     private val close = downcall("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT), options = emptyArray())
     private val write = downcall("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
@@ -63,8 +61,8 @@ internal object LibC {
 
     /** Room for one call's errno, kept by whoever makes calls one at a time. */
     class Call(arena: Arena) {
-        val state: MemorySegment = arena.allocate(callState)
-        val errno: Int get() = state.get(JAVA_INT, errnoOffset)
+        val state: MemorySegment = CapturedErrno.allocate(arena)
+        val errno: Int get() = CapturedErrno.of(state)
     }
 
     fun socket(call: Call): Int = socket.invoke(call.state, AF_UNIX, STREAM, 0) as Int
@@ -170,32 +168,10 @@ internal object LibC {
         val EPOLL_DATA: Long = if (packed) 4 else 8
     }
 
-    private const val ERRNO = "errno"
-    private const val SOCK_STREAM = 1
     private val NONBLOCK = DescriptorFlag.NONBLOCK.bit
     private val CLOEXEC = DescriptorFlag.CLOEXEC.bit
-    private val STREAM = SOCK_STREAM or NONBLOCK or CLOEXEC
+    private val STREAM = SocketType.STREAM.code or NONBLOCK or CLOEXEC
     private val RECEIVE_FLAGS = MessageFlag.DONTWAIT.bit or MessageFlag.CMSG_CLOEXEC.bit
     private val SEND_FLAGS = MessageFlag.DONTWAIT.bit or MessageFlag.NOSIGNAL.bit
     private const val SHUT_WR = 1
-}
-
-/** What `epoll_ctl` is asked to do. */
-internal enum class EpollControl(val code: Int) {
-    ADD(1),
-    DEL(2),
-    MOD(3),
-}
-
-/** The `epoll_event` bits the poller asks for and reads back. */
-internal enum class EpollFlag(val bit: Int) {
-    IN(0x1),
-    OUT(0x4),
-    ERR(0x8),
-    HUP(0x10),
-    RDHUP(0x2000),
-    ONESHOT(1 shl 30),
-    ;
-
-    fun isIn(events: Int): Boolean = events and bit != 0
 }

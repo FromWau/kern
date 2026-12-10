@@ -39,6 +39,37 @@ public enum class FcntlCommand(public val code: Int) {
     ADD_SEALS(1033),
 }
 
+/** The `MFD_*` flags of `memfd_create`. */
+@InternalKernApi
+public enum class MemfdFlag(public val bit: Int) {
+    CLOEXEC(1),
+    ALLOW_SEALING(2),
+    EXEC(0x10),
+}
+
+/** The `F_SEAL_*` seals [FcntlCommand.ADD_SEALS] puts on a memfd. */
+@InternalKernApi
+public enum class Seal(public val bit: Int) {
+    SEAL(1),
+    SHRINK(2),
+    GROW(4),
+    WRITE(8),
+}
+
+/** The `SOCK_*` socket types kern makes. */
+@InternalKernApi
+public enum class SocketType(public val code: Int) {
+    STREAM(1),
+    SEQPACKET(5),
+}
+
+/** The control messages of `sendmsg` and `recvmsg` kern reads, by their `cmsg_level` and `cmsg_type`. */
+@InternalKernApi
+public enum class ControlMessage(public val level: Int, public val type: Int) {
+    /** `SCM_RIGHTS` at `SOL_SOCKET`: descriptors. */
+    RIGHTS(1, 1),
+}
+
 /** `AT_FDCWD`, the folder descriptor that makes an `*at` call take its name as a path. */
 @InternalKernApi
 public const val AT_FDCWD: Int = -100

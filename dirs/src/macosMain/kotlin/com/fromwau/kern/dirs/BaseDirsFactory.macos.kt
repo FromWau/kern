@@ -1,8 +1,6 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.env.SystemVariables
-import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import kotlinx.io.files.Path
 import platform.Foundation.NSApplicationSupportDirectory
@@ -26,38 +24,15 @@ public actual class BaseDirsFactory(
     private val strict: Boolean = false,
 ) {
     public actual fun create(): Result<BaseDirs, DirsError> = when (layout) {
-        DirLayout.Native -> nativeBaseDirs()
-        DirLayout.Xdg -> {
-            val variable = CheckedVariables(SystemVariables::get)
-            // Foundation's temp folder rather than $TMPDIR, and no runtime root: no folder here has its guarantees.
-            resolveXdg(variable, ::NSHomeDirectory, { Path(NSTemporaryDirectory()) }, isPrivateFolder = null)
-                .withIgnored(variable, strict)
-        }
-    }
-
-    // Kept identical to iosMain's create() by hand, rather than shared through an appleMain source set: one
-    // duplicate costs less than another layer in the source tree. Change both. Only the system lists differ, since
-    // iOS has no folder shared between apps.
-    private fun nativeBaseDirs(): Result<BaseDirs, DirsError> {
-        val support = userDirectory(NSApplicationSupportDirectory)
-            ?: return Err(DirsError.UnableToResolve(DirKind.Config))
-        val caches = userDirectory(NSCachesDirectory)
-            ?: return Err(DirsError.UnableToResolve(DirKind.Cache))
-        val systemSupport = listOfNotNull(searchPath(NSApplicationSupportDirectory, NSLocalDomainMask))
-
-        return Ok(
-            BaseDirs(
-                home = Path(NSHomeDirectory()),
-                configHome = support,
-                dataHome = support,
-                stateHome = support,
-                cacheHome = caches,
-                tempHome = Path(NSTemporaryDirectory()),
-                dataDirs = systemSupport,
-                configDirs = systemSupport,
-                naming = AppNaming.Apple,
-            ),
+        DirLayout.Native -> appleBaseDir(
+            home = Path(NSHomeDirectory()),
+            support = userDirectory(NSApplicationSupportDirectory),
+            caches = userDirectory(NSCachesDirectory),
+            temp = Path(NSTemporaryDirectory()),
+            systemSupport = listOfNotNull(searchPath(NSApplicationSupportDirectory, NSLocalDomainMask)),
         )
+        // Foundation's temp folder rather than $TMPDIR.
+        DirLayout.Xdg -> macosXdgBaseDir(SystemVariables::get, ::NSHomeDirectory, strict) { Path(NSTemporaryDirectory()) }
     }
 }
 

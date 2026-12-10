@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.OpenFlag
+import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import java.lang.foreign.Arena
@@ -9,7 +10,6 @@ import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
-import java.lang.invoke.MethodHandle
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -66,25 +66,17 @@ class LeaseJvmTest {
         const val HOLD_MILLIS = 300L
         val SIG_IGN: MemorySegment = MemorySegment.ofAddress(1)
 
-        private val linker = Linker.nativeLinker()
-
-        private fun handle(
-            name: String,
-            descriptor: FunctionDescriptor,
-            vararg options: Linker.Option,
-        ): MethodHandle = linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), descriptor, *options)
-
-        val open = handle(
+        val open = libcHandle(
             "open",
             FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT),
             Linker.Option.firstVariadicArg(2),
         )
-        val fcntl = handle(
+        val fcntl = libcHandle(
             "fcntl",
             FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT),
             Linker.Option.firstVariadicArg(2),
         )
-        val close = handle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
-        val signal = handle("signal", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS))
+        val close = libcHandle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
+        val signal = libcHandle("signal", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS))
     }
 }

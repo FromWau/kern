@@ -44,7 +44,7 @@ internal fun Command.fileOf(output: Output.File): String =
 internal fun startChecked(
     command: Command,
     inherited: () -> List<ByteArray>,
-    unsupported: () -> ExecError.Unsupported? = { null },
+    unsupported: () -> ExecError.Unsupported?,
     start: (name: String, program: String, environment: List<ByteArray>) -> Result<Child, ExecError.StartError>,
 ): Result<Child, ExecError.StartError> {
     val name = command.argv.firstOrNull() ?: return Err(ExecError.EmptyCommand)

@@ -14,6 +14,11 @@ Kotlin/Native reads the same numbers from the system's own headers.
 - **On the JVM and Android:** `OpenFlag`, the `open` flags, two of which ARM numbers differently from x86_64, as
   `bit` answers for the CPU this process runs on. `DescriptorFlag`, `MessageFlag` and `FcntlCommand`, the
   non-blocking and close-on-exec flags of a new descriptor, the `MSG_*` flags of `sendmsg` and `recvmsg`, and the
-  `fcntl` commands kern gives. `AT_FDCWD`, `AF_UNIX` and `POLLIN`.
+  `fcntl` commands kern gives. `MemfdFlag`, `Seal`, `SocketType` and `ControlMessage`, the `memfd_create` flags, the
+  `F_SEAL_*` seals, the socket types kern makes and the `SCM_RIGHTS` control message. `AT_FDCWD`, `AF_UNIX` and
+  `POLLIN`.
 - **On the JVM:** `SocketMessage`, the `msghdr`, `iovec` and `cmsghdr` layouts of 64-bit Linux, with `cmsgLen` and
-  `cmsgSpace`; `PollFd`, the `pollfd` layout; and `cString`, a NUL-terminated UTF-8 string in an `Arena`.
+  `cmsgSpace`; `PollFd`, the `pollfd` layout; `cString`, a NUL-terminated UTF-8 string in an `Arena`; `libcHandle`
+  and `libcHandleOrNull`, a libc function as a method handle; and `CapturedErrno`, the errno a call leaves. The two
+  handle functions are inline, so the JDK's native-access check sees the kern module that makes the call: an app on
+  the module path grants native access to that module, and never to ffm.

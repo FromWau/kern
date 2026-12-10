@@ -1,0 +1,104 @@
+package com.fromwau.kern.fs
+
+import kotlin.time.Instant
+
+// The Windows decisions that need no Win32 call, kept in common so every target's tests reach them.
+
+// FILETIME counts 100-nanosecond ticks since 1601-01-01, this many before the Unix epoch.
+private const val TICKS_TO_UNIX_EPOCH = 116_444_736_000_000_000L
+private const val TICKS_PER_SECOND = 10_000_000L
+private const val NANOS_PER_TICK = 100L
+
+/** FILETIME zero, Windows' own "no time", for a device or pipe that keeps none. */
+internal val WINDOWS_NO_TIME: Instant = Instant.fromEpochSeconds(-TICKS_TO_UNIX_EPOCH / TICKS_PER_SECOND)
+
+/** The instant [fileTime], counted in FILETIME's ticks since 1601, names. */
+internal fun instantOfWindowsTicks(fileTime: Long): Instant {
+    val ticks = fileTime - TICKS_TO_UNIX_EPOCH
+    return Instant.fromEpochSeconds(ticks.floorDiv(TICKS_PER_SECOND), ticks.mod(TICKS_PER_SECOND) * NANOS_PER_TICK)
+}
+
+/**
+ * [time] in FILETIME's ticks since 1601, or null where Windows cannot be given it: before 1601, too late for the ticks,
+ * or zero, which SetFileTime reads as leave the time alone.
+ */
+internal fun windowsTicksOf(time: Instant): Long? {
+    val seconds = time.epochSeconds + TICKS_TO_UNIX_EPOCH / TICKS_PER_SECOND
+    val zero = seconds == 0L && time.nanosecondsOfSecond < NANOS_PER_TICK
+    if (zero || seconds !in 0..<Long.MAX_VALUE / TICKS_PER_SECOND) return null
+    return seconds * TICKS_PER_SECOND + time.nanosecondsOfSecond / NANOS_PER_TICK
+}
+
+/**
+ * The full path [full], as `GetFullPathNameW` gives it, behind the `\\?\` prefix that lifts the 260-character limit:
+ * `\\server\share` becomes `\\?\UNC\server\share`, and a path already verbatim or a device such as `\\.\COM3` keeps
+ * its own prefix.
+ */
+internal fun verbatimOf(full: String): String = when {
+    full.startsWith(VERBATIM_PREFIX) || full.startsWith("\\\\.\\") -> full
+    full.startsWith("\\\\") -> VERBATIM_UNC_PREFIX + full.removePrefix("\\\\")
+    else -> VERBATIM_PREFIX + full
+}
+
+/** The `FILE_ATTRIBUTE_*` bits fs decides on, by Windows' numbers. */
+internal enum class WindowsAttribute(val bit: UInt) {
+    READONLY(0x1u),
+    DIRECTORY(0x10u),
+    REPARSE_POINT(0x400u),
+    ;
+
+    /** Whether [attributes] has this bit. */
+    fun isIn(attributes: UInt): Boolean = attributes and bit != 0u
+}
+
+/** The mode bits the C runtime reads a Windows file's read-only flag and kind as. */
+private enum class WindowsMode(val bits: Int) {
+    AllRead(0b100_100_100),
+    AllWrite(0b010_010_010),
+    AllExecute(0b001_001_001),
+    OwnerWrite(0b010_000_000),
+}
+
+private val PROGRAM_EXTENSIONS = setOf("exe", "bat", "cmd", "com")
+
+/**
+ * The permission bits of an entry named [name] with [attributes], as the C runtime's stat reads them: readable by all,
+ * writable unless read-only, and executable for a folder or a name Windows runs.
+ */
+internal fun modeOfWindowsAttributes(
+    attributes: UInt,
+    name: String,
+): Int {
+    var bits = WindowsMode.AllRead.bits
+    if (!WindowsAttribute.READONLY.isIn(attributes)) bits = bits or WindowsMode.AllWrite.bits
+    val runs = name.substringAfterLast('.', "").lowercase() in PROGRAM_EXTENSIONS
+    if (WindowsAttribute.DIRECTORY.isIn(attributes) || runs) bits = bits or WindowsMode.AllExecute.bits
+    return bits
+}
+
+/**
+ * [attributes] with the read-only flag that the mode [bits] asks for, as the C runtime's chmod sets it: only the
+ * owner's write bit counts.
+ */
+internal fun windowsAttributesFor(
+    attributes: UInt,
+    bits: Int,
+): UInt {
+    val readOnly = WindowsAttribute.READONLY.bit
+    val writable = bits and WindowsMode.OwnerWrite.bits != 0
+    return if (writable) attributes and readOnly.inv() else attributes or readOnly
+}
+
+/**
+ * The type an entry's [attributes] give, with [ownType] a reparse point that [isLink] says stands for another entry
+ * typed [FileType.Symlink].
+ */
+internal inline fun typeOfWindowsAttributes(
+    attributes: UInt,
+    ownType: Boolean,
+    isLink: () -> Boolean,
+): FileType = when {
+    ownType && WindowsAttribute.REPARSE_POINT.isIn(attributes) && isLink() -> FileType.Symlink
+    WindowsAttribute.DIRECTORY.isIn(attributes) -> FileType.Directory
+    else -> FileType.Regular
+}

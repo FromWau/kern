@@ -2,6 +2,7 @@ package com.fromwau.kern.env
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 
 class EntriesTest {
     @Test
@@ -47,5 +48,14 @@ class EntriesTest {
             listOf(false, false, true),
             listOf(isVariableName("A$high"), isVariableName("${low}B"), isVariableName("A$high$low")),
         )
+    }
+
+    @Test
+    fun `named drops the names get never reads and hands back a map without any as it is`() {
+        val clean = mapOf("A" to "1", "B" to "2")
+        val withRefused = mapOf("=C:" to "C:\\work", "A" to "1", "" to "x", "N\u0000UL" to "y")
+
+        assertSame(clean, clean.named())
+        assertEquals(mapOf("A" to "1"), withRefused.named())
     }
 }

@@ -39,17 +39,16 @@ internal fun readNames(
     stream: CPointer<DIR>,
     about: Path,
     read: (CPointer<DIR>) -> CPointer<dirent>? = ::readdir,
-): List<String> {
-    val names = mutableListOf<String>()
-    while (true) {
+): List<String> = folderNames(
+    read = {
         // readdir answers null both at the end and on a failure, which only errno tells apart.
         set_posix_errno(0)
         val entry = read(stream)
-        if (entry == null) {
-            if (errno != 0) throw errnoFailure(about)
-            return names
+        when {
+            entry != null -> FolderRead.Entry(entry.pointed.d_name.toKString())
+            errno != 0 -> FolderRead.Failed(errno)
+            else -> FolderRead.End
         }
-        val name = entry.pointed.d_name.toKString()
-        if (name != "." && name != "..") names += name
-    }
-}
+    },
+    failure = { errnoFailure(about, code = it) },
+)

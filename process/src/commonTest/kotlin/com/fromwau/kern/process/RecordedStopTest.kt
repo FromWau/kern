@@ -27,4 +27,10 @@ class RecordedStopTest {
     fun beforeARequestTheExitCodeIsLeftAlone() {
         assertNull(RecordedStop(exitCode = 0).exitCodeAtExit())
     }
+
+    @Test
+    fun theExitCodeAfterARequestIsTheOneGivenOrElseTheRequestsOwn() {
+        assertEquals(0, RecordedStop(exitCode = 0).exitCodeFor(ShutdownRequest.Hangup))
+        assertEquals(129, RecordedStop(exitCode = null).exitCodeFor(ShutdownRequest.Hangup))
+    }
 }

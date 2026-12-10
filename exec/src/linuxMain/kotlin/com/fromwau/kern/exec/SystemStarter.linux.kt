@@ -3,21 +3,16 @@
 package com.fromwau.kern.exec
 
 import com.fromwau.kern.exec.spawn.kern_exec_environment
-import com.fromwau.kern.result.Result
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.get
 import kotlinx.cinterop.readBytes
 import platform.posix.strlen
 
-public actual object SystemStarter : Starter {
-    actual override fun start(command: Command): Result<Child, ExecError.StartError> =
-        startChecked(command, ::inheritedEnvironment) { name, program, environment ->
-            LinuxStarter.start(command, name, program, environment)
-        }
-}
+internal actual fun unsupportedHere(): ExecError.Unsupported? = null
 
-/** This process's `environ` entries as the bytes it holds, in their order. */
-internal fun inheritedEnvironment(): List<ByteArray> {
+internal actual fun systemChildStarter(): ChildStarter = LinuxStarter
+
+internal actual fun inheritedEnvironment(): List<ByteArray> {
     val entries = kern_exec_environment() ?: return emptyList()
     val found = mutableListOf<ByteArray>()
     var index = 0

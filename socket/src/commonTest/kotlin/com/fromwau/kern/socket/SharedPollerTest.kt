@@ -101,9 +101,31 @@ class SharedPollerTest {
     @Test
     fun `an epoll that will not open is the error and starts no thread`() {
         val tooMany = SocketError.Failed(SocketCall.EpollCreate, SystemCause.TooManyOpenFiles, Errno.EMFILE.linux)
-        kernel.openFailure = tooMany
+        kernel.epollCreateErrno = Errno.EMFILE.linux
 
         assertEquals(Err(tooMany), poller.register(SOCKET).map { })
+        assertEquals(0, kernel.running())
+    }
+
+    @Test
+    fun `an eventfd that will not open closes the epoll and is the error`() {
+        val tooMany = SocketError.Failed(SocketCall.EventFd, SystemCause.TooManyOpenFiles, Errno.EMFILE.linux)
+        kernel.eventfdErrno = Errno.EMFILE.linux
+
+        assertEquals(Err(tooMany), poller.register(SOCKET).map { })
+        assertEquals(1, kernel.opened)
+        assertEquals(emptySet(), kernel.openFds())
+        assertEquals(0, kernel.running())
+    }
+
+    @Test
+    fun `a wake the epoll will not hold closes both and is the error`() {
+        val noMemory = SocketError.Failed(SocketCall.EpollCtl, SystemCause.NoResources, Errno.ENOMEM.linux)
+        kernel.addWakeErrno = Errno.ENOMEM.linux
+
+        assertEquals(Err(noMemory), poller.register(SOCKET).map { })
+        assertEquals(1, kernel.opened)
+        assertEquals(emptySet(), kernel.openFds())
         assertEquals(0, kernel.running())
     }
 
@@ -194,7 +216,9 @@ internal class FakePollerCalls : PollerCalls {
     private var threads = 0
     private val ends = mutableListOf<ThreadEnd>()
 
-    var openFailure: SocketError.Failed? = null
+    var epollCreateErrno: Int? = null
+    var eventfdErrno: Int? = null
+    var addWakeErrno: Int? = null
     var threadFailure: SocketError.Failed? = null
     var opened = 0
         private set
@@ -227,10 +251,23 @@ internal class FakePollerCalls : PollerCalls {
         val _ = waits.trySend(Err(error))
     }
 
-    override fun open(): Result<PollerFds, SocketError.Failed> = lock.withLock {
-        openFailure?.let { return Err(it) }
+    override fun epollCreate(): Int = lock.withLock {
+        epollCreateErrno?.let { return -it }
         opened++
-        PollerFds(nextFd++, nextFd++).also { fds += it.epoll; fds += it.wake }.let(::Ok)
+        nextFd++.also { fds += it }
+    }
+
+    override fun eventfd(): Int = lock.withLock {
+        eventfdErrno?.let { return -it }
+        nextFd++.also { fds += it }
+    }
+
+    override fun addWake(
+        epoll: Int,
+        wake: Int,
+    ): Int = lock.withLock {
+        check(epoll in fds && wake in fds) { "added wake $wake to $epoll, one of them closed" }
+        addWakeErrno?.let { -it } ?: 0
     }
 
     override fun arm(
@@ -263,9 +300,8 @@ internal class FakePollerCalls : PollerCalls {
         val _ = waits.trySend(Ok(listOf(wakeEvent)))
     }
 
-    override fun close(fds: PollerFds): Unit = lock.withLock {
-        this.fds -= fds.epoll
-        this.fds -= fds.wake
+    override fun close(fd: Int): Unit = lock.withLock {
+        fds -= fd
     }
 
     override fun startThread(

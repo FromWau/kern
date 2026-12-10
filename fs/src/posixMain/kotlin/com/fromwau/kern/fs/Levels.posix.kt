@@ -2,6 +2,8 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Result
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
@@ -9,13 +11,11 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.io.files.Path
-import platform.posix.EEXIST
 import platform.posix.ENOENT
 import platform.posix.O_CLOEXEC
 import platform.posix.O_DIRECTORY
 import platform.posix.O_NOFOLLOW
 import platform.posix.O_RDONLY
-import platform.posix.W_OK
 import platform.posix.close
 import platform.posix.closedir
 import platform.posix.dup
@@ -74,10 +74,7 @@ private class DescriptorLevel(
         newMode: Int,
     ): FileSink = openSinkAt(opening(name), append, permissions, newMode)
 
-    override fun checkWritable(name: String) {
-        if (isOnFuse(descriptor, pathOf(name))) return openSink(name, append = true).close()
-        if (accessAt(descriptor, name, W_OK) != 0) throw errnoFailure(about = pathOf(name))
-    }
+    override fun checkWritable(name: String) = checkWritableAt(opening(name))
 
     override fun createHeldFile(
         name: String,
@@ -162,12 +159,12 @@ private class DescriptorLevel(
         name: String,
         mode: Int,
     ): Boolean {
-        if (makeFolderAt(descriptor, name, mode) == 0) return true
-        // Read before the lookup below, which can set errno again.
-        val alreadyThere = errno == EEXIST
-        val failure = errnoFailure(about = pathOf(name))
-        if (alreadyThere && typeOf(name) == FileType.Directory) return false
-        throw failure
+        val made = if (makeFolderAt(descriptor, name, mode) == 0) {
+            FolderMade.Made
+        } else {
+            FolderMade.Refused(errnoFailure(about = pathOf(name)))
+        }
+        return made.madeOrThere { typeOf(name) == FileType.Directory }
     }
 
     override fun readLinkText(name: String): String = readLinkIn(descriptor, name, about = pathOf(name))
@@ -237,9 +234,37 @@ private class DescriptorLevel(
 }
 
 /** [renameNoReplace] of [from] to [to] in the folder open as [folder], [about] naming the file in a failure. */
-internal expect fun renameNoReplaceAt(
+internal fun renameNoReplaceAt(
     folder: Int,
     from: String,
     to: String,
     about: Path,
-): NoReplaceRename
+): NoReplaceRename {
+    val failed = renameExclusiveAt(folder, from, to)
+    return if (failed == 0) NoReplaceRename.Renamed else noReplaceFailure(failed, about)
+}
+
+/** What [errno] from a failed [renameExclusiveAt] means, [about] naming the file in a failure. */
+internal fun noReplaceFailure(
+    errno: Int,
+    about: Path,
+): NoReplaceRename {
+    val known = Errno.hereOrNull(errno)
+    return when {
+        known == Errno.EEXIST -> NoReplaceRename.TargetTaken
+        // An old kernel, or a file system that does not take the flag.
+        known?.cause == SystemCause.Unsupported || known != null && known == renameFlagRefusal ->
+            NoReplaceRename.Unavailable
+        else -> NoReplaceRename.Failed(errnoFailure(about, errno))
+    }
+}
+
+/** Renames [from] to [to] in the folder open as [folder] in one step that refuses a taken [to]: 0, or the errno. */
+internal expect fun renameExclusiveAt(
+    folder: Int,
+    from: String,
+    to: String,
+): Int
+
+/** The errno besides the [SystemCause.Unsupported] ones with which [renameExclusiveAt] refuses its flag, if any. */
+internal expect val renameFlagRefusal: Errno?

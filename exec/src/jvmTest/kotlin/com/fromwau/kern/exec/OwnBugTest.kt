@@ -14,7 +14,6 @@ import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
@@ -301,17 +300,6 @@ class OwnBugTest {
 
         assumeFalse(printed == "${StartWithoutThreads.UNLIMITED}\n", "this user starts threads past the limit, as root")
         assertEquals("StartFailed\n", printed, events.text(ChildStream.Stderr))
-    }
-}
-
-/** Runs [start] with [probe] as the [testProbe] of the children it starts. */
-@OptIn(ExperimentalAtomicApi::class)
-private fun <T> probing(probe: (ChildStep) -> Unit, start: () -> T): T {
-    testProbe.store(probe)
-    try {
-        return start()
-    } finally {
-        testProbe.store(null)
     }
 }
 

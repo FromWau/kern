@@ -8,7 +8,6 @@ import kotlinx.io.asSource
 import kotlinx.io.files.Path
 import kotlin.time.Instant
 import java.io.Closeable
-import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -18,7 +17,6 @@ import java.nio.file.AccessMode
 import java.nio.file.Files
 import java.nio.file.AccessDeniedException
 import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileAttribute
 
@@ -116,16 +114,24 @@ internal inline fun <T : Closeable> openWithMode(
     permissions: Int?,
     newMode: Int,
     open: (creation: Array<FileAttribute<*>>) -> T,
-): T {
-    val opened = open(creationAttributes(permissions ?: newMode))
-    try {
-        if (permissions != null) setFilePermissions(path, permissions)
-    } catch (e: Exception) {
-        opened.close()
-        throw e
-    }
-    return opened
-}
+): T = open(creationAttributes(permissions ?: newMode)).withPermissionsAt(path, permissions)
+
+/** [withPermissions] set by [path], which names this file just opened, as [openWithMode] sets them. */
+internal fun <T : Closeable> T.withPermissionsAt(
+    path: Path,
+    permissions: Int?,
+): T = withPermissions(
+    permissions,
+    setMode = { _, bits ->
+        try {
+            setFilePermissions(path, bits)
+            null
+        } catch (e: Exception) {
+            e
+        }
+    },
+    close = { it.close() },
+)
 
 // Applied only to a file the open creates.
 internal fun creationAttributes(permissions: Int?): Array<FileAttribute<*>> = if (permissions != null && hasPosixView) {

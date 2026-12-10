@@ -1,7 +1,10 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.FcntlCommand
+import com.fromwau.kern.ffm.MemfdFlag
 import com.fromwau.kern.ffm.OpenFlag
+import com.fromwau.kern.ffm.Seal
 import com.fromwau.kern.ffm.cString
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.Permissions
@@ -17,22 +20,12 @@ import com.fromwau.kern.result.getOrElse
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.JAVA_BYTE
-import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.io.files.Path as IoPath
+import kotlinx.io.files.Path
 
 /** Where in the jar kern's spawn helper for x86_64 Linux lies. */
 internal const val SPAWN_HELPER_RESOURCE = "kern/exec/linux-x86_64/spawn-helper"
-
-// <sys/mman.h> and <fcntl.h> on Linux.
-private const val MFD_CLOEXEC = 1
-private const val MFD_ALLOW_SEALING = 2
-private const val MFD_EXEC = 0x10
-private const val F_SEAL_SEAL = 1L
-private const val F_SEAL_SHRINK = 2L
-private const val F_SEAL_GROW = 4L
-private const val F_SEAL_WRITE = 8L
 
 /**
  * kern's spawn helper as a close-on-exec descriptor [fd] above [HELPER_SOCKET] holding its bytes, started through
@@ -68,12 +61,12 @@ internal fun spawnHelperFor(
  */
 private fun sealedMemfd(helper: ByteArray): Int? = Arena.ofConfined().use { arena ->
     val create = Libc.memfdCreate ?: return null
-    val state = arena.allocate(Libc.stateLayout)
+    val state = CapturedErrno.allocate(arena)
     val name = cString(arena, "kern-spawn-helper")
-    val flags = MFD_CLOEXEC or MFD_ALLOW_SEALING
-    var made = create.invokeWithArguments(state, name, flags or MFD_EXEC) as Int
+    val flags = MemfdFlag.CLOEXEC.bit or MemfdFlag.ALLOW_SEALING.bit
+    var made = create.invokeWithArguments(state, name, flags or MemfdFlag.EXEC.bit) as Int
     // Before Linux 6.3 MFD_EXEC is unknown, and every memfd is executable.
-    if (made < 0 && Libc.errno(state) == Errno.EINVAL.linux) {
+    if (made < 0 && CapturedErrno.of(state) == Errno.EINVAL.linux) {
         made = create.invokeWithArguments(state, name, flags) as Int
     }
     if (made < 0) return null
@@ -84,14 +77,14 @@ private fun sealedMemfd(helper: ByteArray): Int? = Arena.ofConfined().use { aren
         val wrote = Libc.write.invokeWithArguments(state, fd, bytes.asSlice(written), helper.size - written) as Long
         when {
             wrote > 0 -> written += wrote
-            wrote < 0 && Libc.errno(state) == Errno.EINTR.linux -> continue
+            wrote < 0 && CapturedErrno.of(state) == Errno.EINTR.linux -> continue
             else -> {
                 closeFd(fd)
                 return null
             }
         }
     }
-    val seals = F_SEAL_WRITE or F_SEAL_GROW or F_SEAL_SHRINK or F_SEAL_SEAL
+    val seals = (Seal.WRITE.bit or Seal.GROW.bit or Seal.SHRINK.bit or Seal.SEAL.bit).toLong()
     if (Libc.fcntl.invokeWithArguments(state, fd, FcntlCommand.ADD_SEALS.code, seals) as Int != 0) {
         closeFd(fd)
         return null
@@ -110,10 +103,10 @@ internal fun spawnHelperIn(
 ): Result<SpawnHelperFd, ExecError.Unsupported> {
     helper ?: return Err(noHelper)
     val hash = sha256(helper)
-    val folder = cache.resolve("kern").resolve("exec")
+    val folder = Path(cache, "kern", "exec")
     val name = "spawn-helper-${hash.take(HASH_PREFIX_CHARS)}"
     // Each level is its own private writer, since a writer judges only its root.
-    val exec = IoPath(cache.toString())
+    val exec = cache
         .privateWriter()
         .flatMap { it.privateWriter("kern") }
         .flatMap { it.privateWriter("exec") }
@@ -123,7 +116,7 @@ internal fun spawnHelperIn(
         is Err -> if (there.error is FileError.NotFound) exec.writeBytesWith(name, helper, OWNER_READ_RUN) else there
     }
     if (stored is Err) return Err(unusableFolder(stored.error, folder))
-    val file = Path.of(exec.root.toString(), name)
+    val file = Path(exec.root, name)
     val opened = when (val answer = openHelper(file)) {
         is Ok -> answer.value
         is Err -> {
@@ -145,7 +138,7 @@ private fun unusableFolder(
     error: FileError,
     folder: Path,
 ): ExecError.Unsupported.HelperUnusable = when (error) {
-    is FileError.Refused -> unusable(HelperProblem.FolderUntrusted, Path.of(error.path.toString()))
+    is FileError.Refused -> unusable(HelperProblem.FolderUntrusted, error.path)
     else -> unusable(HelperProblem.NotStored, folder, error.systemCause())
 }
 
@@ -166,32 +159,32 @@ internal fun unusable(
     cause: SystemCause? = null,
     errno: Int? = null,
 ): ExecError.Unsupported.HelperUnusable =
-    ExecError.Unsupported.HelperUnusable(why, path?.let { IoPath(it.toString()) }, cause, errno)
+    ExecError.Unsupported.HelperUnusable(why, path, cause, errno)
 
 /** The [errno] of a call that failed. */
 private class CallFailed(val errno: Int) : ResultError
 
 /** [file] opened close-on-exec above [HELPER_SOCKET] with the hash of the bytes read from that descriptor. */
 private fun openHelper(file: Path): Result<Pair<Int, String>, CallFailed> = Arena.ofConfined().use { arena ->
-    val state = arena.allocate(Libc.stateLayout)
+    val state = CapturedErrno.allocate(arena)
     val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit
     val opened = Libc.open.invokeWithArguments(state, cString(arena, file.toString()), flags, 0) as Int
-    if (opened < 0) return Err(CallFailed(Libc.errno(state)))
+    if (opened < 0) return Err(CallFailed(CapturedErrno.of(state)))
     val fd = aboveHelperSocket(opened, state)
-    if (fd < 0) return Err(CallFailed(Libc.errno(state)))
+    if (fd < 0) return Err(CallFailed(CapturedErrno.of(state)))
     val digest = MessageDigest.getInstance("SHA-256")
     val buffer = arena.allocate(HASH_READ_BYTES)
     var read: Long
     do {
         read = Libc.read.invokeWithArguments(state, fd, buffer, HASH_READ_BYTES) as Long
         if (read > 0) digest.update(buffer.asSlice(0, read).toArray(JAVA_BYTE))
-        val errno = if (read < 0) Libc.errno(state) else 0
+        val errno = if (read < 0) CapturedErrno.of(state) else 0
         if (read < 0 && errno != Errno.EINTR.linux) {
             closeFd(fd)
             return Err(CallFailed(errno))
         }
     } while (read != 0L)
-    Ok(fd to digest.digest().hex())
+    Ok(fd to digest.digest().toHexString())
 }
 
 /**
@@ -208,9 +201,7 @@ private fun aboveHelperSocket(fd: Int, state: MemorySegment): Int {
 
 private val noHelper = unusable(HelperProblem.MissingFromJar)
 
-private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
-
-private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
+private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 
 // No write bit: the file is never changed in place, and a new kern version writes its own beside it.
 private val OWNER_READ_RUN = Permissions(0b101_000_000)

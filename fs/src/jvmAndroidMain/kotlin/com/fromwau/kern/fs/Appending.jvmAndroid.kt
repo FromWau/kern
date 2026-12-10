@@ -1,6 +1,5 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -61,17 +60,9 @@ private fun openStream(
         }
         // Windows has no file key, so there only a missing file is noticed.
         val kept = after == null || after != NoFile && after == before
-        if (kept) {
-            try {
-                // A stream has no call to set its file's mode, so it goes by the path, which named the open file when
-                // last checked.
-                if (permissions != null) setFilePermissions(path, permissions)
-            } catch (e: Exception) {
-                out.close()
-                throw e
-            }
-            return Ok(StreamAppendFile(path, out, opened = after))
-        }
+        // A stream has no call to set its file's mode, so it goes by the path, which named the open file when last
+        // checked.
+        if (kept) return Ok(StreamAppendFile(path, out.withPermissionsAt(path, permissions), opened = after))
         // Created, moved or deleted around the open: the stream may hold a file the path no longer names.
         out.close()
     }
@@ -98,19 +89,20 @@ private class StreamAppendFile(
         buffer.clear()
         buffer.put(bytes)
         buffer.flip()
-        return try {
+        val unwritten = try {
             uninterrupted {
-                while (buffer.hasRemaining()) {
-                    if (out.channel.write(buffer) == 0) {
-                        val left = buffer.remaining()
-                        throw OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
-                    }
-                }
+                writeEvery(
+                    bytes.size,
+                    path,
+                    writeOnce = { _, _ -> out.channel.write(buffer).toLong() },
+                    // The channel throws rather than answer a failed write.
+                    failed = { null },
+                )
             }
-            Ok(Unit)
         } catch (e: Exception) {
-            Err(appendFailed(path, e, buffer.position().toLong()))
+            Unwritten(buffer.position().toLong(), e)
         }
+        return if (unwritten == null) Ok(Unit) else Err(appendFailed(path, unwritten.failure, unwritten.written))
     }
 
     override fun finish(): EmptyResult<FileError> {
@@ -149,16 +141,8 @@ private class StreamAppendFile(
         }
         // Without file keys, as on Windows, the file is opened so that it cannot be deleted or moved while open.
         if (opened == null) return Ok(if (now == NoFile) AppendState.Unknown else AppendState.Same)
-        val links = linkCount(opened)
-        return Ok(
-            when {
-                // Gone from every name, whatever name reached it: unlike a read, a magic link changes nothing here.
-                links == 0 -> AppendState.Deleted
-                now == opened -> AppendState.Same
-                links == null -> AppendState.Unknown
-                else -> AppendState.Moved
-            },
-        )
+        val deleted = linkCount(opened)?.let { it == 0 }
+        return Ok(appendStateOf(deleted, keyAtPath = now, opened))
     }
 
     /** How many names the open file has, read through [descriptor]; null without `/proc`, as on macOS. */

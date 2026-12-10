@@ -1,10 +1,10 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
 import kotlinx.io.files.Path
 import java.io.File
 import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
@@ -84,9 +84,7 @@ internal fun otherGroupOrNull(): Int? = runCatching {
 
 /** What the running C library says for [errno], so a test of kern's messages holds for glibc and musl alike. */
 internal fun systemMessage(errno: Errno): String {
-    val linker = Linker.nativeLinker()
-    val lookup = linker.defaultLookup().find("strerror").orElseThrow()
-    val strerror = linker.downcallHandle(lookup, FunctionDescriptor.of(ADDRESS, JAVA_INT))
+    val strerror = libcHandle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
     val message = strerror.invokeWithArguments(errno.linux) as MemorySegment
     return message.reinterpret(Long.MAX_VALUE).getString(0)
 }

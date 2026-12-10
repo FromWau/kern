@@ -15,6 +15,7 @@ import platform.posix.EFBIG as EFBIG_HERE
 import platform.posix.EINTR as EINTR_HERE
 import platform.posix.EINVAL as EINVAL_HERE
 import platform.posix.EIO as EIO_HERE
+import platform.posix.EISDIR as EISDIR_HERE
 import platform.posix.ELOOP as ELOOP_HERE
 import platform.posix.EMFILE as EMFILE_HERE
 import platform.posix.EBUSY as EBUSY_HERE
@@ -25,7 +26,9 @@ import platform.posix.ENOENT as ENOENT_HERE
 import platform.posix.ENOEXEC as ENOEXEC_HERE
 import platform.posix.ENOMEM as ENOMEM_HERE
 import platform.posix.ENOSPC as ENOSPC_HERE
+import platform.posix.ENOSYS as ENOSYS_HERE
 import platform.posix.ENOTDIR as ENOTDIR_HERE
+import platform.posix.ENOTSUP as ENOTSUP_HERE
 import platform.posix.ENXIO as ENXIO_HERE
 import platform.posix.EPERM as EPERM_HERE
 import platform.posix.EPIPE as EPIPE_HERE
@@ -44,6 +47,7 @@ public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.EIO -> EIO_HERE
     Errno.ENXIO -> ENXIO_HERE
     Errno.ENOTDIR -> ENOTDIR_HERE
+    Errno.EISDIR -> EISDIR_HERE
     Errno.E2BIG -> E2BIG_HERE
     Errno.ENOEXEC -> ENOEXEC_HERE
     Errno.EBADF -> EBADF_HERE
@@ -62,6 +66,8 @@ public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.EPIPE -> EPIPE_HERE
     Errno.EBUSY -> EBUSY_HERE
     Errno.ENAMETOOLONG -> ENAMETOOLONG_HERE
+    Errno.ENOSYS -> ENOSYS_HERE
+    Errno.ENOTSUP -> ENOTSUP_HERE
     Errno.EADDRINUSE -> EADDRINUSE_HERE
     Errno.ECONNRESET -> ECONNRESET_HERE
     Errno.ECONNREFUSED -> ECONNREFUSED_HERE

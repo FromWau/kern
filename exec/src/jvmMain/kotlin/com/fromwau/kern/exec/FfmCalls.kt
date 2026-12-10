@@ -1,5 +1,6 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.POLLIN
 import com.fromwau.kern.ffm.PollFd
 import java.lang.foreign.Arena
@@ -25,7 +26,7 @@ private const val MOST_POLLED = 4L
  * close uses that memory, so one thread at a time: the reader thread, or callers under one lock.
  */
 internal class FfmCalls(private val arena: Arena) : ChildCalls {
-    private val state by unshared { arena.allocate(Libc.stateLayout) }
+    private val state by unshared { CapturedErrno.allocate(arena) }
     private val watched by unshared { arena.allocate(PollFd.LAYOUT, MOST_POLLED) }
     private val nativeBuffer by unshared { arena.allocate(READ_SIZE.toLong()) }
     private val siginfo by unshared { arena.allocate(SIGINFO_BYTES, 8) }
@@ -39,14 +40,14 @@ internal class FfmCalls(private val arena: Arena) : ChildCalls {
             watched.set(JAVA_SHORT, offset + PollFd.EVENTS, POLLIN)
             watched.set(JAVA_SHORT, offset + PollFd.REVENTS, 0.toShort())
         }
-        if ((Libc.poll.invokeWithArguments(state, watched, fds.size.toLong(), -1) as Int) < 0) return Libc.errno(state)
+        if ((Libc.poll.invokeWithArguments(state, watched, fds.size.toLong(), -1) as Int) < 0) return CapturedErrno.of(state)
         fds.indices.forEach { ready[it] = watched.get(JAVA_SHORT, it * PollFd.BYTES + PollFd.REVENTS).toInt() != 0 }
         return 0
     }
 
     override fun read(fd: Int, buffer: ByteArray, size: Int): ReadCount {
         val read = (Libc.read.invokeWithArguments(state, fd, nativeBuffer, size.toLong()) as Long).toInt()
-        if (read < 0) return ReadCount.failed(Libc.errno(state))
+        if (read < 0) return ReadCount.failed(CapturedErrno.of(state))
         MemorySegment.copy(nativeBuffer, JAVA_BYTE, 0L, buffer, 0, read)
         return ReadCount.of(read)
     }
@@ -56,13 +57,13 @@ internal class FfmCalls(private val arena: Arena) : ChildCalls {
 
     override fun waitid(idType: Int, id: Int, options: Int): Waited {
         if (Libc.waitid.invokeWithArguments(state, idType, id, siginfo, options) as Int != 0) {
-            return Waited.Failed(Libc.errno(state))
+            return Waited.Failed(CapturedErrno.of(state))
         }
         return Waited.Ended(siginfo.get(JAVA_INT, SIGINFO_CODE), siginfo.get(JAVA_INT, SIGINFO_STATUS))
     }
 
     override fun kill(pid: Int, signal: Int): Int =
-        if (Libc.kill.invokeWithArguments(state, pid, signal) as Int == 0) 0 else Libc.errno(state)
+        if (Libc.kill.invokeWithArguments(state, pid, signal) as Int == 0) 0 else CapturedErrno.of(state)
 
     override fun close(fd: Int) = closeFd(fd)
 

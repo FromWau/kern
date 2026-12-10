@@ -104,5 +104,9 @@ internal fun EnvironmentEntry.utf8Name(): String? {
 /** Whether [name] can name a variable, by [nameProblemOf]'s rule. */
 internal fun isVariableName(name: String): Boolean = nameProblemOf(name) == null
 
-/** These variables without the names [isVariableName] refuses, such as Windows' hidden `=C:`, never set by `get`. */
-internal fun Map<String, String>.named(): Map<String, String> = filterKeys(::isVariableName)
+/**
+ * These variables without the names [isVariableName] refuses, such as Windows' hidden `=C:`, never set by `get`; this
+ * same map when it holds none, so a read-only one stays read-only.
+ */
+internal fun Map<String, String>.named(): Map<String, String> =
+    if (keys.all(::isVariableName)) this else filterKeys(::isVariableName)

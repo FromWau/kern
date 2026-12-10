@@ -70,8 +70,8 @@ The rest of this page covers what the module gives you, the build setup, the rul
 - The scratch folder is `755` whatever the umask.
 - Nothing removes it, so a test deletes it when it is done.
 - The temp folder is `$TMPDIR` whenever that is an absolute path. This holds on every target, the JVM included.
-- Otherwise it is the platform's own: `java.io.tmpdir` on the JVM and Android, and the system's on native. On Linux
-  that is `/tmp` when nothing names one.
+- Otherwise it is the platform's own: `java.io.tmpdir` on the JVM and Android, and the system's on native. Where that
+  is not an absolute path, as on Linux when nothing names one, it is `/tmp`.
 - Links in the temp folder's path are resolved, whichever it is. The scratch folder's path is its real one, the same
   `realPath()` gives.
 - A scratch folder or leftover that cannot be made throws `IllegalStateException`, since the test cannot go on.
@@ -190,12 +190,11 @@ These differ by platform. Check them when a test passes on one target and fails 
 
 - **The JVM runs the `mkfifo` command**, since Java has no call that makes a FIFO, so it needs one on the `PATH`. A
   missing command is `WriteFailed`.
-- **The JVM sets the nine permission bits alone** on a file system without unix attributes.
 - **`setModifiedAt` keeps microseconds on Linux.** It sets the access time there too. The JVM and Windows
   keep what the file system keeps.
 - **On the JVM and Android `setModifiedAt` needs read access to the file.** So a file of yours with mode `000` is
   `WriteFailed` there. Linux native sets its time.
-- **Windows** keeps only whether the owner may write. `chmod` sets that as the file's read-only flag.
+- **Windows native** keeps only whether the owner may write. `chmod` sets that as the file's read-only flag.
 - Making a symlink on Windows needs Developer Mode or the right to make links.
 - None of the Windows behaviour has been verified on Windows.
 

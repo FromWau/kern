@@ -1,9 +1,7 @@
 package com.fromwau.kern.fs
 
 import android.os.Build
-import android.system.ErrnoException
 import android.system.Os
-import android.system.OsConstants
 import android.system.StructStat
 import android.system.StructTimespec
 import com.fromwau.kern.host.effectiveUserId
@@ -31,11 +29,8 @@ internal fun StructStat.toFileInfo(): FileInfo = FileInfo(
     links = st_nlink.toInt(),
 )
 
-internal actual fun ownFileTypeAt(path: Path): FileType? = try {
-    fileTypeOfMode(Os.lstat(path.toString()).st_mode)
-} catch (e: ErrnoException) {
-    if (e.errno == OsConstants.ENOENT || e.errno == OsConstants.ENOTDIR) null else throw e.typed(path)
-}
+internal actual fun ownFileTypeAt(path: Path): FileType? =
+    notFoundAsNull { fileTypeOfMode(osCall(path) { Os.lstat(path.toString()) }.st_mode) }
 
 // StructStat has the nanoseconds from API 27 on; reading the field below it fails.
 private fun timeOf(

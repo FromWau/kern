@@ -104,7 +104,7 @@ internal object LinuxStarter : ChildStarter {
             pidfd.ptr,
         )
         if (result > 0) return Ok(Spawned(result, pidfd.value))
-        val step = startStepOf(-result)
+        val step = StartStep.fromOrNull(-result)
         Err(command.startFailure(step, error.value, name, program))
     }
 }

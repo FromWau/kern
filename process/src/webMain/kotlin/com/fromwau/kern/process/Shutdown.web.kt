@@ -21,20 +21,6 @@ internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?)
     return Ok(Unit)
 }
 
-/** Runs [onRequest] and then [exit]s with its code, or with the request's own when it returns null or throws. */
-internal fun exitAfterHandler(
-    request: ShutdownRequest,
-    onRequest: (ShutdownRequest) -> Int?,
-    exit: (Int) -> Unit,
-) {
-    var exitCode = request.exitCode
-    try {
-        exitCode = onRequest(request) ?: request.exitCode
-    } finally {
-        exit(exitCode)
-    }
-}
-
 /** Node's process signal events, recorded; an `'exit'` listener sets the exit code once a request arrived. */
 internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, ShutdownError> {
     if (!isNode()) return Err(ShutdownError.Unsupported)
@@ -48,29 +34,6 @@ internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, Sh
         stop.exitCodeAtExit()?.let(::setProcessExitCode)
     }
     return Ok(stop)
-}
-
-/** A stop as Node's single thread records it. */
-internal class RecordedStop(private val exitCode: Int?) : ShutdownStop {
-    override var request: ShutdownRequest? = null
-        private set
-
-    private var laterRequest = false
-
-    override val requested: Boolean get() = request != null
-
-    /** Records the first request and returns null, or returns the code a later request exits with at once. */
-    fun onRequest(request: ShutdownRequest): Int? {
-        if (this.request != null) {
-            laterRequest = true
-            return request.exitCode
-        }
-        this.request = request
-        return null
-    }
-
-    /** The code to set as the process exits, or null to leave the exit's own. */
-    fun exitCodeAtExit(): Int? = if (laterRequest) null else request?.let { exitCode ?: it.exitCode }
 }
 
 private fun onProcessSignal(name: String, listener: () -> Unit): Unit = js("{ process.on(name, listener); }")

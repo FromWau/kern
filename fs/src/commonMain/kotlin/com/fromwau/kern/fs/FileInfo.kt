@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -85,6 +86,13 @@ internal expect fun ownFileInfoAt(path: Path): FileInfo
  * name; null when nothing is there, throwing why it could not be looked up.
  */
 internal expect fun ownFileTypeAt(path: Path): FileType?
+
+/** What [lookup] answers, or null when it fails for [SystemCause.NotFound]; any other failure is thrown. */
+internal inline fun <T : Any> notFoundAsNull(lookup: () -> T): T? = try {
+    lookup()
+} catch (e: OsCallFailure) {
+    if (e.ioCause == SystemCause.NotFound) null else throw e
+}
 
 /** What is at [path], a link followed only when [followLinks]; null when it cannot be looked up. */
 internal fun typeOrNull(

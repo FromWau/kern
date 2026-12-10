@@ -13,10 +13,13 @@ internal enum class StartStep(val number: Int) {
 
     /** Running the program. */
     Program(3),
-}
+    ;
 
-/** The step a start reported as [reported]; null for any other. */
-internal fun startStepOf(reported: Int): StartStep? = StartStep.entries.firstOrNull { it.number == reported }
+    companion object {
+        /** The step a start reported as [number]; null for any other. */
+        fun fromOrNull(number: Int): StartStep? = entries.firstOrNull { it.number == number }
+    }
+}
 
 /**
  * The error a start that failed at [step], null for any other step, with [errno] answers: the one table both of exec's

@@ -3,28 +3,15 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.UnsafeNumber
-import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readBytes
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import platform.posix.PATH_MAX
-import platform.posix.S_IFLNK
-import platform.posix.S_IFMT
-import platform.posix.lstat
 import platform.posix.rename
-import platform.posix.stat
 import platform.posix.symlink
 import platform.posix.unlink
-
-@OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
-internal actual fun isSymlink(path: Path): Boolean = memScoped {
-    val info = alloc<stat>()
-    lstat(path.toString(), info.ptr) == 0 && (info.st_mode.toInt() and S_IFMT) == S_IFLNK
-}
 
 internal actual fun readLinkText(path: Path): String = readLinkIn(WORKING_DIRECTORY, path.toString(), about = path)
 

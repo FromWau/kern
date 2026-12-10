@@ -37,12 +37,7 @@ private fun MemScope.prefixed(written: String): String {
     val buffer = allocArray<WCHARVar>(LONGEST_PATH)
     val length = GetFullPathNameW(written, LONGEST_PATH.convert(), buffer, null)
     if (length == 0u || length >= LONGEST_PATH.convert<UInt>()) return written
-    val full = buffer.toKStringFromUtf16()
-    return when {
-        full.startsWith(VERBATIM_PREFIX) || full.startsWith("\\\\.\\") -> full
-        full.startsWith("\\\\") -> VERBATIM_UNC_PREFIX + full.removePrefix("\\\\")
-        else -> VERBATIM_PREFIX + full
-    }
+    return verbatimOf(buffer.toKStringFromUtf16())
 }
 
 /** The calls kotlinx-io makes through the ANSI APIs here, made through the wide ones. */
@@ -55,7 +50,7 @@ internal object WideFileCalls : FileCalls {
             buildList {
                 do {
                     val name = found.cFileName.toKStringFromUtf16()
-                    if (name != "." && name != "..") add(Path(folder, name))
+                    if (!name.isDotName()) add(Path(folder, name))
                 } while (FindNextFileW(search, found.ptr) != 0)
                 val error = lastWindowsError()
                 if (error != ERROR_NO_MORE_FILES.convert<UInt>()) throw windowsFailure(error, folder)

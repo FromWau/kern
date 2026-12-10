@@ -4,17 +4,17 @@ import kotlinx.io.files.Path
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 
-internal actual fun makeFolder(
+internal actual fun createFolder(
     path: Path,
     mode: Int,
-): Boolean = try {
+): FolderMade = try {
     val folder = path.toNio()
     if (hasPosixView) {
         Files.createDirectory(folder, createdWithMode(mode))
     } else {
         Files.createDirectory(folder)
     }
-    true
+    FolderMade.Made
 } catch (e: FileAlreadyExistsException) {
-    if (isFolderAt(path)) false else throw e
+    FolderMade.Refused(alreadyExists = true, e)
 }

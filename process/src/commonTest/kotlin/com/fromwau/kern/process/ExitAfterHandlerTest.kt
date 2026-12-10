@@ -15,6 +15,15 @@ class ExitAfterHandlerTest {
     }
 
     @Test
+    fun aHandlerRunThatGivesNoCodeExitsWithTheRequestsCode() {
+        var exited: Int? = null
+
+        exitAfterHandler(ShutdownRequest.Interrupt, onRequest = { null }, exit = { exited = it })
+
+        assertEquals(130, exited)
+    }
+
+    @Test
     fun whenPrintingTheHandlersExceptionFailsTheProcessStillExitsWithTheRequestsCode() {
         var exited: Int? = null
 

@@ -40,8 +40,15 @@ public interface Variables {
  * On Linux, Android, Android native and Apple it reads the process's environment as `getenv` does, without a lock: do
  * not run it while another thread changes the environment with `setenv`, `putenv`, `unsetenv` or Android's `Os.setenv`.
  */
-public expect object SystemVariables : Variables {
-    override fun get(name: String): String?
+public object SystemVariables : Variables {
+    // getenv matches a name up to its "=", so "A=B" would read A's value if it starts with "B=".
+    override fun get(name: String): String? = if (isVariableName(name)) variableHere(name) else null
 
-    override fun all(): Map<String, String>
+    override fun all(): Map<String, String> = variablesHere().named()
 }
+
+/** The variable [name], a name [isVariableName] accepts, as this platform reads it; null when it is not set. */
+internal expect fun variableHere(name: String): String?
+
+/** Every variable this platform holds, names [isVariableName] refuses possibly among them. */
+internal expect fun variablesHere(): Map<String, String>

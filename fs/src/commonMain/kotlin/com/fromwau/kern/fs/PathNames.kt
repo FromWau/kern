@@ -61,6 +61,9 @@ public fun String.nameProblem(staged: Boolean = false): NameProblem? = plainName
     ?: NameProblem.TooLongToStage.takeIf { staged && isTooLongToStage() }
     ?: NameProblem.LeftoverName.takeIf { isLeftoverName() }
 
+/** Whether this name is `.` or `..`, which name a folder or its parent rather than an entry. */
+internal fun String.isDotName(): Boolean = this == "." || this == ".."
+
 /** Whether this name leaves no room for the link or claim a stage makes beside it, as [MAX_STAGED_NAME_BYTES] says. */
 internal fun String.isTooLongToStage(): Boolean = utf8Size() > MAX_STAGED_NAME_BYTES
 

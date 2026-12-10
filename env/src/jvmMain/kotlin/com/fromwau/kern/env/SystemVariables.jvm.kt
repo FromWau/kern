@@ -8,11 +8,9 @@ import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.Collections
 
-public actual object SystemVariables : Variables {
-    actual override fun get(name: String): String? = if (isVariableName(name)) startup[name] else null
+internal actual fun variableHere(name: String): String? = startup[name]
 
-    actual override fun all(): Map<String, String> = startup
-}
+internal actual fun variablesHere(): Map<String, String> = startup
 
 /** The environment the JVM started with, read-only. */
 private val startup: Map<String, String> by lazy {

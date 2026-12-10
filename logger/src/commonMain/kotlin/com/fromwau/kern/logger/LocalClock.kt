@@ -42,7 +42,10 @@ internal fun kotlinxSystemClock(
  * Whether this is how the platform says it cannot read the system's zone: [IllegalTimeZoneException] everywhere, plus
  * what the platform's own zone lookup throws.
  */
-internal expect fun Throwable.isUnreadableSystemZone(): Boolean
+internal fun Throwable.isUnreadableSystemZone(): Boolean = this is IllegalTimeZoneException || isPlatformZoneFailure()
+
+/** Whether this is what the platform's own zone lookup throws when it cannot read the system's zone. */
+internal expect fun Throwable.isPlatformZoneFailure(): Boolean
 
 private val zoneFallbackNote = OnceNote(::reportToStandardErrorOrDrop)
 

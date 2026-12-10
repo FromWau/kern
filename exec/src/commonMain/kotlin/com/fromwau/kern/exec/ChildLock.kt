@@ -1,7 +1,7 @@
 package com.fromwau.kern.exec
 
 /** A mutex with one condition, guarding a child's events. */
-internal expect class ChildLock() {
+internal interface ChildLock {
     fun lock()
 
     fun unlock()
@@ -11,3 +11,6 @@ internal expect class ChildLock() {
 
     fun signalAll()
 }
+
+/** A new [ChildLock] made of this platform's mutex and condition. */
+internal expect fun ChildLock(): ChildLock

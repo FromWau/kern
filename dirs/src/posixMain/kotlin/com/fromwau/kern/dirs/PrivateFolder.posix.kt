@@ -1,6 +1,5 @@
 package com.fromwau.kern.dirs
 
-import com.fromwau.kern.host.effectiveUserId
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
@@ -12,12 +11,9 @@ import platform.posix.S_IFMT
 import platform.posix.stat
 
 @OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
-internal actual fun isPrivateFolder(path: Path): Boolean = memScoped {
+internal actual fun folderStatusOrNull(path: Path): FolderStatus? = memScoped {
     val info = alloc<stat>()
-    if (stat(path.toString(), info.ptr) != 0) return@memScoped false
+    if (stat(path.toString(), info.ptr) != 0) return@memScoped null
     val mode = info.st_mode.toInt()
-    // The effective user, not the real one: access is checked against it, while the account home is the real user's.
-    (mode and S_IFMT) == S_IFDIR &&
-        info.st_uid.toLong() == effectiveUserId &&
-        (mode and PERMISSION_BITS) == PRIVATE_MODE
+    FolderStatus(isDirectory = (mode and S_IFMT) == S_IFDIR, ownerId = info.st_uid.toLong(), mode = mode)
 }

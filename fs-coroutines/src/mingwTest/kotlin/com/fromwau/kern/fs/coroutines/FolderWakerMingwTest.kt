@@ -6,7 +6,6 @@ import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.SystemFileSystem
 import kotlin.test.Test
@@ -43,7 +42,7 @@ class FolderWakerMingwTest {
             val waker = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("app.toml"))))
             waker.use {
                 (dir / "app.toml").writeText("a = 1").assertSuccess()
-                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+                assertEquals(Wake.Changed, it.nextNews())
             }
         } finally {
             dir.deleteRecursively().assertSuccess()
@@ -57,7 +56,7 @@ class FolderWakerMingwTest {
             val waker = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("App.toml"))))
             waker.use {
                 (dir / "app.toml").writeText("a = 1").assertSuccess()
-                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+                assertEquals(Wake.Changed, it.nextNews())
             }
         } finally {
             dir.deleteRecursively().assertSuccess()
@@ -77,14 +76,6 @@ class FolderWakerMingwTest {
             }
         } finally {
             dir.deleteRecursively().assertSuccess()
-        }
-    }
-
-    // A batch may hold only the stage a write makes beside the file, before the rename that names it.
-    private suspend fun FolderWaker.nextNews(): Wake {
-        while (true) {
-            val wake = next(WatchWaits)
-            if (wake != Wake.Quiet) return wake
         }
     }
 }

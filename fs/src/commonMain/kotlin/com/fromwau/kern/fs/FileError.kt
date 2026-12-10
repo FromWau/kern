@@ -767,6 +767,34 @@ internal class Unwritten(
 )
 
 /**
+ * Writes [size] bytes through [writeOnce], which writes up to `left` of them from `offset` and answers how many, or a
+ * negative number when the call failed; [failed] is then asked right after it, and answers why, or null to try again,
+ * as after an interrupt. Answers how many went in before it could not go on, and why; [path] names the file there.
+ */
+internal inline fun writeEvery(
+    size: Int,
+    path: Path,
+    writeOnce: (offset: Int, left: Int) -> Long,
+    failed: () -> Exception?,
+): Unwritten? {
+    var written = 0
+    while (written < size) {
+        val result = writeOnce(written, size - written)
+        when {
+            result > 0 -> written += result.toInt()
+            // Asked again, it would take nothing again, forever.
+            result == 0L -> {
+                val left = size - written
+                val failure = OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
+                return Unwritten(written.toLong(), failure)
+            }
+            else -> failed()?.let { return Unwritten(written.toLong(), it) }
+        }
+    }
+    return null
+}
+
+/**
  * A failed call kern made to the OS itself on [path], typed from the error code that call set, in [words]; [errno] is
  * that code where it was the C library's errno.
  */

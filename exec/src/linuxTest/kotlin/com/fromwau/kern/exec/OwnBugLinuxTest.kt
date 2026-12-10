@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalForeignApi::class, ExperimentalAtomicApi::class)
+@file:OptIn(ExperimentalForeignApi::class)
 
 package com.fromwau.kern.exec
 
@@ -15,7 +15,6 @@ import platform.posix.opendir
 import platform.posix.readdir
 import platform.posix.readlink
 import platform.posix.usleep
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
@@ -65,16 +64,6 @@ private fun awaitOpenPipes(expected: Map<String, String>): Map<String, String> {
         val open = openPipes()
         if (open == expected || deadline.hasPassedNow()) return open
         usleep(10_000u)
-    }
-}
-
-/** Runs [start] with [probe] as the [testProbe] of the children it starts. */
-private fun <T> probing(probe: (ChildStep) -> Unit, start: () -> T): T {
-    testProbe.store(probe)
-    try {
-        return start()
-    } finally {
-        testProbe.store(null)
     }
 }
 

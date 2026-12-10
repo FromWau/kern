@@ -1,14 +1,5 @@
 package com.fromwau.kern.exec
 
-import com.fromwau.kern.result.Result
+internal actual fun unsupportedHere(): ExecError.Unsupported? = unableToStart?.let(ExecError.Unsupported::Platform)
 
-public actual object SystemStarter : Starter {
-    actual override fun start(command: Command): Result<Child, ExecError.StartError> =
-        startChecked(
-            command,
-            ::inheritedEnvironment,
-            unsupported = { unableToStart?.let(ExecError.Unsupported::Platform) },
-        ) { name, program, environment ->
-            FfmStarter.start(command, name, program, environment)
-        }
-}
+internal actual fun systemChildStarter(): ChildStarter = FfmStarter

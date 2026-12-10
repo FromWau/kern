@@ -17,7 +17,9 @@ private fun openHeld(
     path: Path,
 ): HeldFolder = when (val opened = calls.openAt(folder, name, FOLDER_OPEN)) {
     is Opened.Fd -> FdHeldFolder(calls, opened.fd, path)
-    is Opened.Failed -> throw if (opened.errno.meansFolderMoved()) LevelMoved(path) else calls.failure(opened.errno, path)
+    is Opened.Failed -> {
+        throw if (opened.errno.meansFolderMoved()) LevelMoved(path) else calls.failure(opened.errno, path)
+    }
 }
 
 /** A [HeldFolder] open as [fd], at [path], each name read and removed relative to it. */

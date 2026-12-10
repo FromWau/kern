@@ -16,6 +16,7 @@ import platform.posix.EFBIG
 import platform.posix.EINTR
 import platform.posix.EINVAL
 import platform.posix.EIO
+import platform.posix.EISDIR
 import platform.posix.ELOOP
 import platform.posix.EMFILE
 import platform.posix.ENAMETOOLONG
@@ -25,7 +26,9 @@ import platform.posix.ENOENT
 import platform.posix.ENOEXEC
 import platform.posix.ENOMEM
 import platform.posix.ENOSPC
+import platform.posix.ENOSYS
 import platform.posix.ENOTDIR
+import platform.posix.ENOTSUP
 import platform.posix.ENXIO
 import platform.posix.EPERM
 import platform.posix.EPIPE
@@ -50,6 +53,7 @@ class ErrnoLinuxTest {
             Errno.ECONNREFUSED to ECONNREFUSED, Errno.EBUSY to EBUSY,
             Errno.EDQUOT to EDQUOT, Errno.ENXIO to ENXIO, Errno.ENOTDIR to ENOTDIR, Errno.ESRCH to ESRCH,
             Errno.ENOEXEC to ENOEXEC, Errno.EPIPE to EPIPE, Errno.ECONNRESET to ECONNRESET,
+            Errno.EISDIR to EISDIR, Errno.ENOSYS to ENOSYS, Errno.ENOTSUP to ENOTSUP,
         )
         assertEquals(Errno.entries.toSet(), system.keys)
         system.forEach { (name, value) -> assertEquals(value, name.linux, "$name") }

@@ -1,24 +1,20 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
-import kotlinx.io.files.Path
 import platform.linux.SYS_renameat2
-import platform.posix.EEXIST
-import platform.posix.EINVAL
-import platform.posix.ENOSYS
 import platform.posix.errno
 import platform.posix.syscall
 
 // The headers Kotlin/Native builds against predate glibc's renameat2 wrapper, so the system call is made directly.
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun renameNoReplaceAt(
+internal actual fun renameExclusiveAt(
     folder: Int,
     from: String,
     to: String,
-    about: Path,
-): NoReplaceRename = memScoped {
+): Int = memScoped {
     val renamed = syscall(
         SYS_renameat2.toLong(),
         folder.toLong(),
@@ -27,13 +23,10 @@ internal actual fun renameNoReplaceAt(
         to.cstr.ptr,
         RENAME_NOREPLACE,
     )
-    if (renamed == 0L) return@memScoped NoReplaceRename.Renamed
-    when (errno) {
-        EEXIST -> NoReplaceRename.TargetTaken
-        // A kernel older than 3.15, or a file system that does not take the flag.
-        ENOSYS, EINVAL -> NoReplaceRename.Unavailable
-        else -> NoReplaceRename.Failed(errnoFailure(about = about))
-    }
+    if (renamed == 0L) 0 else errno
 }
+
+// renameat2 answers EINVAL for a flag the file system does not take.
+internal actual val renameFlagRefusal: Errno? = Errno.EINVAL
 
 private const val RENAME_NOREPLACE = 1L

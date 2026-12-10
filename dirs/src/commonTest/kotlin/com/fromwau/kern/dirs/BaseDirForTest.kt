@@ -316,7 +316,7 @@ class BaseDirForTest {
             naming = AppNaming.Apple,
         )
 
-        assertEquals(Ok(expected), appleBaseDir(envOf(), userHome = "/Users/me"))
+        assertEquals(Ok(expected), macosBaseDir(envOf(), userHome = "/Users/me"))
     }
 
     @Test
@@ -382,7 +382,46 @@ class BaseDirForTest {
 
     @Test
     fun `macos without a home is UnableToResolve Home`() {
-        assertEquals(Err(DirsError.UnableToResolve(DirKind.Home)), appleBaseDir(envOf(), userHome = null))
+        assertEquals(Err(DirsError.UnableToResolve(DirKind.Home)), macosBaseDir(envOf(), userHome = null))
+    }
+
+    @Test
+    fun `the Apple layout keeps config data and state in support and lists the system support folders`() {
+        val support = Path("/Users/me/Library/Application Support")
+        val caches = Path("/Users/me/Library/Caches")
+        val temp = Path("/private/var/folders/xy/T")
+        val shared = listOf(Path("/Library/Application Support"))
+        val expected = BaseDirs(
+            home = Path("/Users/me"),
+            configHome = support,
+            dataHome = support,
+            stateHome = support,
+            cacheHome = caches,
+            tempHome = temp,
+            dataDirs = shared,
+            configDirs = shared,
+            naming = AppNaming.Apple,
+        )
+
+        assertEquals(Ok(expected), appleBaseDir(Path("/Users/me"), support, caches, temp, shared))
+    }
+
+    @Test
+    fun `the Apple layout without a support or caches folder is UnableToResolve for that one`() {
+        val home = Path("/Users/me")
+        val temp = Path("/tmp")
+        val caches = Path("/Users/me/Library/Caches")
+
+        assertEquals(
+            Err(DirsError.UnableToResolve(DirKind.Config)),
+            appleBaseDir(home, support = null, caches = null, temp, systemSupport = emptyList()),
+        )
+        assertEquals(
+            Err(DirsError.UnableToResolve(DirKind.Cache)),
+            appleBaseDir(home, support = Path("/Users/me/Library/Application Support"), caches = null, temp, emptyList()),
+        )
+        val withoutShared = appleBaseDir(home, Path("/Users/me/Library/Application Support"), caches, temp, emptyList())
+        assertEquals(emptyList(), withoutShared.assertSuccess().dataDirs)
     }
 
     @Test

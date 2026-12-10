@@ -14,7 +14,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 class SharedInotifyTest {
     private val kernel = FakeInotifyCalls(existing = setOf("/w", "/w/x", "/w/y", "/w/z"))
@@ -117,11 +116,23 @@ class SharedInotifyTest {
 
     @Test
     fun `an instance the system will not open is Refused with its errno`() {
-        val kernel = FakeInotifyCalls(existing = setOf("/w/x"), opens = false)
+        val kernel = FakeInotifyCalls(existing = setOf("/w/x"), initErrno = Errno.EMFILE.linux)
 
         val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")))
 
         assertEquals(FolderWatch.Refused("inotify_init1 errno 24 (EMFILE)"), watch)
+        assertEquals(emptySet(), kernel.openFds())
+    }
+
+    @Test
+    fun `a wake the system will not open closes the instance and is Refused with its errno`() {
+        val kernel = FakeInotifyCalls(existing = setOf("/w/x"), eventfdErrno = Errno.EMFILE.linux)
+
+        val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")))
+
+        assertEquals(FolderWatch.Refused("eventfd errno 24 (EMFILE)"), watch)
+        assertEquals(emptySet(), kernel.openFds())
+        assertEquals(emptySet(), kernel.watched())
     }
 
     @Test
@@ -293,25 +304,21 @@ class SharedInotifyTest {
 
         assertEquals(emptySet(), kernel.watched())
     }
-
-    private suspend fun FolderWaker.nextNews(): Wake = withTimeout(10.seconds) {
-        var wake = next(WatchWaits)
-        while (wake == Wake.Quiet) wake = next(WatchWaits)
-        wake
-    }
 }
 
 /**
  * inotify as the kernel keeps it, in memory: one watch per path given the lowest number free, at most [watchLimit] of
  * them as `max_user_watches` allows, an IN_IGNORED queued for each removed watch, and events readable only once
- * delivered. A [forbidden] path is refused as EACCES, and no instance opens unless it [opens], as with EMFILE. A path
- * in [sameAs] is another spelling of the folder it maps to, so both get that folder's one watch.
+ * delivered. A [forbidden] path is refused as EACCES, and `inotify_init1` and `eventfd` fail with [initErrno] and
+ * [eventfdErrno] where given. A path in [sameAs] is another spelling of the folder it maps to, so both get that
+ * folder's one watch.
  */
 private class FakeInotifyCalls(
     existing: Set<String>,
     private val watchLimit: Int = Int.MAX_VALUE,
     private val forbidden: Set<String> = emptySet(),
-    private val opens: Boolean = true,
+    private val initErrno: Int? = null,
+    private val eventfdErrno: Int? = null,
     private val sameAs: Map<String, String> = emptyMap(),
 ) : InotifyCalls {
     private val lock = reentrantLock()
@@ -343,9 +350,14 @@ private class FakeInotifyCalls(
         val _ = news.trySend(Unit)
     }
 
-    override fun open(): OpenedInotify = lock.withLock {
-        if (!opens) return OpenedInotify.Refused(callFailed("inotify_init1", Errno.EMFILE.linux))
-        InotifyFds(nextFd++, nextFd++).also { fds += it.inotify }
+    override fun inotifyInit(): Int = lock.withLock {
+        initErrno?.let { return -it }
+        nextFd++.also { fds += it }
+    }
+
+    override fun eventfd(): Int = lock.withLock {
+        eventfdErrno?.let { return -it }
+        nextFd++.also { fds += it }
     }
 
     override fun addWatch(
@@ -388,5 +400,5 @@ private class FakeInotifyCalls(
         val _ = news.trySend(Unit)
     }
 
-    override fun close(fds: InotifyFds): Unit = lock.withLock { this.fds -= fds.inotify }
+    override fun close(fd: Int): Unit = lock.withLock { fds -= fd }
 }

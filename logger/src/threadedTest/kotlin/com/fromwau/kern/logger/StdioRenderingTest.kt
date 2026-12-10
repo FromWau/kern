@@ -4,10 +4,8 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.terminal.Stream
-import com.fromwau.kern.terminal.Styled
 import com.fromwau.kern.terminal.Terminal
 import com.fromwau.kern.terminal.WriteError
-import com.fromwau.kern.terminal.out
 import com.fromwau.kern.terminal.test.RecordingTerminal
 import kotlinx.atomicfu.locks.ReentrantLock
 import kotlinx.atomicfu.locks.reentrantLock
@@ -28,8 +26,6 @@ import kotlin.time.Instant
 // have one thread.
 class StdioRenderingTest {
 
-    private fun coloured(text: Styled): String = RecordingTerminal(ansi = true).also { it.out(text) }.out
-
     private val entry = LogEntry(
         timestamp = Instant.parse("2026-08-11T12:34:56.789Z"),
         tag = "Scanner",
@@ -44,22 +40,6 @@ class StdioRenderingTest {
 
         assertEquals("2026-08-11T12:34:56.789Z", utc.substringBefore(' '))
         assertEquals("2026-08-11T14:34:56.789+02:00", vienna.substringBefore(' '))
-    }
-
-    @Test
-    fun `colorize leaves the line alone when colour is disabled`() {
-        val terminal = RecordingTerminal(ansi = false)
-        terminal.out(colorize("plain line", LogLevel.ERROR))
-        assertEquals("plain line", terminal.out)
-    }
-
-    @Test
-    fun `colorize wraps each severity in its own colour`() {
-        val esc = Char(27)
-        assertEquals("$esc[31mboom$esc[0m", coloured(colorize("boom", LogLevel.ERROR)))
-        assertEquals("$esc[33mcareful$esc[0m", coloured(colorize("careful", LogLevel.WARN)))
-        // VERBOSE is the bright-black/grey slot, distinct from the plain black in the palette.
-        assertEquals("$esc[90mnoise$esc[0m", coloured(colorize("noise", LogLevel.VERBOSE)))
     }
 
     @Test
@@ -86,15 +66,6 @@ class StdioRenderingTest {
 
         assertTrue(noColour.out.startsWith("$esc[37m"))
         assertFalse(esc in colour.out)
-    }
-
-    @Test
-    fun `colour follows the mode and AUTO follows the terminal`() {
-        assertTrue(colors(LogFormat.TEXT, ColorMode.AUTO, terminalTakesColor = true))
-        assertFalse(colors(LogFormat.TEXT, ColorMode.AUTO, terminalTakesColor = false))
-        assertTrue(colors(LogFormat.TEXT, ColorMode.ALWAYS, terminalTakesColor = false))
-        assertFalse(colors(LogFormat.TEXT, ColorMode.NEVER, terminalTakesColor = true))
-        assertFalse(colors(LogFormat.JSON, ColorMode.ALWAYS, terminalTakesColor = true))
     }
 
     @Test

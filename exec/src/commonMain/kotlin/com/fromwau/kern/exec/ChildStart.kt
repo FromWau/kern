@@ -17,7 +17,7 @@ internal interface ChildStarter {
     fun <T> streamCalls(body: (StreamCalls) -> T): T
 
     /**
-     * Runs [body] on a new thread for the child of [events], passing [ChildStep.ThreadStart] first. Returns null, or
+     * Runs [body] on a new thread for the child of [events], reaching [ChildStep.ThreadStart] first. Returns null, or
      * why [command] fails to start as the system did not start the thread.
      */
     fun startThread(

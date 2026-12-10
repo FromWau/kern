@@ -1,30 +1,13 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.effectiveUserId
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.UnsafeNumber
-import kotlinx.cinterop.alloc
-import kotlinx.cinterop.convert
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
 import kotlinx.io.files.Path
 import platform.posix.O_CLOEXEC
 import platform.posix.O_RDONLY
 import platform.posix.close
 import platform.posix.fsync
 import platform.posix.open
-import platform.posix.stat
 
-@OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
-internal actual fun fileIdentity(path: Path): FileIdentity? = memScoped {
-    val info = alloc<stat>()
-    if (stat(path.toString(), info.ptr) != 0) return@memScoped null
-    FileIdentity(
-        linkCount = info.st_nlink.convert(),
-        ownedByCurrentUser = info.st_uid.toLong() == effectiveUserId,
-        carriesAttributes = carriesAttributes(path),
-    )
-}
+internal actual fun fileIdentity(path: Path): FileIdentity? = identityFromInfo(path, ::carriesAttributes)
 
 /** Whether [path] has an ACL or extended attributes, following symlinks. */
 internal expect fun carriesAttributes(path: Path): Boolean

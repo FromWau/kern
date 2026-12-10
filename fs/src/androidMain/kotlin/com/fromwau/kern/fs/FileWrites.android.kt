@@ -6,12 +6,12 @@ import android.system.OsConstants
 import kotlinx.io.files.Path
 
 // Os.mkdir rather than java.nio, for the reason FilePermissions.android.kt gives.
-internal actual fun makeFolder(
+internal actual fun createFolder(
     path: Path,
     mode: Int,
-): Boolean = try {
+): FolderMade = try {
     Os.mkdir(path.toString(), mode)
-    true
+    FolderMade.Made
 } catch (e: ErrnoException) {
-    if (e.errno == OsConstants.EEXIST && isFolderAt(path)) false else throw e.typed(path)
+    FolderMade.Refused(alreadyExists = e.errno == OsConstants.EEXIST, e.typed(path))
 }

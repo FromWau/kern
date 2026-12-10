@@ -133,7 +133,7 @@ class FolderWakerLinuxTest {
             val waker = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("sub"))))
             waker.use {
                 (sub / "entry").createDirectories().assertSuccess()
-                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+                assertEquals(Wake.Changed, it.nextNews())
             }
         } finally {
             dir.deleteRecursively().assertSuccess()
@@ -181,7 +181,7 @@ class FolderWakerLinuxTest {
             val waker = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("app.toml"))))
             waker.use {
                 other.writeText("a = 10", mode = WriteMode.InPlace).assertSuccess()
-                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+                assertEquals(Wake.Changed, it.nextNews())
             }
         } finally {
             dir.deleteRecursively().assertSuccess()
@@ -197,7 +197,7 @@ class FolderWakerLinuxTest {
             val waker = assertIs<FolderWaker>(openFolderWaker(mapOf(dir to setOf("app.toml"))))
             waker.use {
                 file.writeText("a = 2").assertSuccess()
-                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+                assertEquals(Wake.Changed, it.nextNews())
                 val other = dir / "elsewhere" / "app-link.toml"
                 other.hardLinkTo(file).assertSuccess()
                 while (withTimeoutOrNull(300.milliseconds) { it.nextNews() } != null) {
@@ -205,7 +205,7 @@ class FolderWakerLinuxTest {
                 }
 
                 other.writeText("a = 20", mode = WriteMode.InPlace).assertSuccess()
-                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+                assertEquals(Wake.Changed, it.nextNews())
             }
         } finally {
             dir.deleteRecursively().assertSuccess()
@@ -221,17 +221,10 @@ class FolderWakerLinuxTest {
             second.use {
                 first.close()
                 (dir / "app.toml").writeText("a = 1").assertSuccess()
-                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+                assertEquals(Wake.Changed, it.nextNews())
             }
         } finally {
             dir.deleteRecursively().assertSuccess()
-        }
-    }
-
-    private suspend fun FolderWaker.nextNews(): Wake {
-        while (true) {
-            val wake = next(WatchWaits)
-            if (wake != Wake.Quiet) return wake
         }
     }
 

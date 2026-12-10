@@ -391,8 +391,9 @@ private fun whyRenameLoses(identity: FileIdentity): AtomicRefusal? = when {
  * [permissions] and [modified] time the file gets, where it has them, whether it is made [executable], whether it, its
  * temp and backup are made for the owner alone, [ownerOnly], and which [mode] decides a group that cannot be kept.
  * The file gets [givenPermissions] when asked for, else `600` with [ownerOnly], else [keptPermissions]; a new file
- * without any asks for [newFileMode], which the umask narrows. With [unchangedSince], a file changed since is refused right before the rename or the
- * emptying. An in-place write is undone only while [canUndo] says [folder] is still the folder it began in.
+ * without any asks for [newFileMode], which the umask narrows. With [unchangedSince], a file changed since is refused
+ * right before the rename or the emptying. An in-place write is undone only while [canUndo] says [folder] is still the
+ * folder it began in.
  */
 internal class WritePlan(
     val path: Path,
@@ -798,7 +799,7 @@ public fun Path.delete(): EmptyResult<FileError> {
 /** Why this path may not be removed or moved: [refusedPath]'s answer, or a last name of `.` or `..`. */
 private fun Path.refusedForRemoval(): Err<FileError>? {
     refusedPath()?.let { return it }
-    return if (name == "." || name == "..") Err(FileError.InvalidName(this, NameProblem.DotName)) else null
+    return if (name.isDotName()) Err(FileError.InvalidName(this, NameProblem.DotName)) else null
 }
 
 private fun Path.deleteEntry(): EmptyResult<FileError> = try {
@@ -823,10 +824,33 @@ internal expect fun whyNotDeleted(path: Path, failure: Exception): Exception?
  * the platform has permissions. True once made, and false when a folder, or a link to one, is already at [path];
  * throws what the platform said when it could not be made, also when anything else is already there.
  */
-internal expect fun makeFolder(
+internal fun makeFolder(
     path: Path,
     mode: Int,
-): Boolean
+): Boolean = createFolder(path, mode).madeOrThere { isFolderAt(path) }
+
+/** Whether a folder was made, or why not. */
+internal sealed interface FolderMade {
+    data object Made : FolderMade
+
+    /** Making it failed for [failure], built right after the call; [alreadyExists] when something has the name. */
+    class Refused(val alreadyExists: Boolean, val failure: Exception) : FolderMade {
+        /** Refused for [failure], whose cause tells whether something has the name. */
+        constructor(failure: OsCallFailure) : this(failure.ioCause == SystemCause.AlreadyExists, failure)
+    }
+}
+
+/** True once made, false when [isFolder] finds a folder already there, and the failure thrown otherwise. */
+internal inline fun FolderMade.madeOrThere(isFolder: () -> Boolean): Boolean = when (this) {
+    FolderMade.Made -> true
+    is FolderMade.Refused -> if (alreadyExists && isFolder()) false else throw failure
+}
+
+/** Makes the one folder [path] as [makeFolder] does, answering whether it was made. */
+internal expect fun createFolder(
+    path: Path,
+    mode: Int,
+): FolderMade
 
 /** Whether a folder, or a link to one, is at [path] now, for [makeFolder] to tell one already there from a failure. */
 internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.isDirectory == true
@@ -1011,11 +1035,11 @@ internal fun makeFolders(
     mode: Int = FOLDER_MODE,
     folderMode: Int = mode,
 ): EmptyResult<FileError.WriteFileError> {
-    val above = if (folder.name == "." || folder.name == "..") folderMode else mode
+    val above = if (folder.name.isDotName()) folderMode else mode
     val missing = mutableListOf<Path>()
     // Only the levels below the deepest existing directory: on Windows, an ancestor can be a UNC server name.
     for (level in generateSequence(folder) { it.parent }) {
-        if (level.name == "." || level.name == "..") continue
+        if (level.name.isDotName()) continue
         val held = when (val here = level.directoryHere()) {
             is Result.Success -> here.value
             is Result.Error -> return here

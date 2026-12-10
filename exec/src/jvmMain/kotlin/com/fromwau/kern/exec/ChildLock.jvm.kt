@@ -2,15 +2,18 @@ package com.fromwau.kern.exec
 
 import java.util.concurrent.locks.ReentrantLock
 
-internal actual class ChildLock {
+internal actual fun ChildLock(): ChildLock = JvmChildLock()
+
+/** A [ChildLock] over a [ReentrantLock] and its one condition. */
+private class JvmChildLock : ChildLock {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
 
-    actual fun lock() = lock.lock()
+    override fun lock() = lock.lock()
 
-    actual fun unlock() = lock.unlock()
+    override fun unlock() = lock.unlock()
 
-    actual fun await() = changed.awaitUninterruptibly()
+    override fun await() = changed.awaitUninterruptibly()
 
-    actual fun signalAll() = changed.signalAll()
+    override fun signalAll() = changed.signalAll()
 }

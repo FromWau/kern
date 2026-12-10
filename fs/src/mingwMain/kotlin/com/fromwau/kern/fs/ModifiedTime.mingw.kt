@@ -11,8 +11,6 @@ import kotlinx.cinterop.sizeOf
 import kotlinx.io.files.Path
 import platform.windows.BY_HANDLE_FILE_INFORMATION
 import platform.windows.FILETIME
-import platform.windows.FILE_ATTRIBUTE_DIRECTORY
-import platform.windows.FILE_ATTRIBUTE_REPARSE_POINT
 import platform.windows.FILE_ATTRIBUTE_TAG_INFO
 import platform.windows.FILE_BASIC_INFO
 import platform.windows.FILE_FLAG_BACKUP_SEMANTICS
@@ -34,14 +32,6 @@ import com.fromwau.kern.fs.win32.kern_fs_GetFileAttributesExW as GetFileAttribut
 import com.fromwau.kern.fs.win32.kern_fs_GetFileInformationByHandle as GetFileInformationByHandle
 import com.fromwau.kern.fs.win32.kern_fs_GetFileInformationByHandleEx as GetFileInformationByHandleEx
 import com.fromwau.kern.fs.win32.kern_fs_SetFileTime as SetFileTime
-
-// FILETIME counts 100-nanosecond ticks since 1601-01-01, this many before the Unix epoch.
-private const val TICKS_TO_UNIX_EPOCH = 116_444_736_000_000_000L
-private const val TICKS_PER_SECOND = 10_000_000L
-private const val NANOS_PER_TICK = 100L
-
-// FILETIME zero, Windows' own "no time", for a device or pipe that keeps none.
-private val NO_TIME = Instant.fromEpochSeconds(-TICKS_TO_UNIX_EPOCH / TICKS_PER_SECOND)
 
 internal actual fun fileInfoAt(path: Path): FileInfo = attributeInfoAt(path, ownType = false)
 
@@ -87,7 +77,7 @@ internal fun handleInfo(
         throw windowsFailure(lastWindowsError(), path)
     }
     FileInfo(
-        type = streamType ?: typeOfAttributes(data.dwFileAttributes, ownType) { handle.isNameSurrogate(path) },
+        type = streamType ?: typeOfWindowsAttributes(data.dwFileAttributes, ownType) { handle.isNameSurrogate(path) },
         size = data.nFileSizeHigh.toLong() shl 32 or data.nFileSizeLow.toLong(),
         modifiedAt = data.ftLastWriteTime.toInstant(),
         changedAt = changeTimeOf(handle),
@@ -103,7 +93,7 @@ private fun changeTimeOf(handle: HANDLE): Instant? = memScoped {
     val basic = alloc<FILE_BASIC_INFO>()
     val read = GetFileInformationByHandleEx(handle, FileBasicInfo, basic.ptr, sizeOf<FILE_BASIC_INFO>().convert())
     val ticks = basic.ChangeTime.QuadPart
-    if (read == 0 || ticks == 0L) null else ticksToInstant(ticks)
+    if (read == 0 || ticks == 0L) null else instantOfWindowsTicks(ticks)
 }
 
 // Unverified on Windows: the attributes are the link's own, and a device the attributes cannot tell from a file is
@@ -116,22 +106,7 @@ internal actual fun ownFileTypeAt(path: Path): FileType? = memScoped {
         if (SystemCause.ofWindowsError(code) == SystemCause.NotFound) return@memScoped null
         throw windowsFailure(code, path)
     }
-    typeOfAttributes(data.dwFileAttributes, ownType = true) { isNameSurrogateAt(path) }
-}
-
-/**
- * The type an entry's [attributes] give, with [ownType] a reparse point that [isLink] says stands for another entry
- * typed [FileType.Symlink].
- */
-@OptIn(ExperimentalForeignApi::class)
-private fun typeOfAttributes(
-    attributes: UInt,
-    ownType: Boolean,
-    isLink: () -> Boolean,
-): FileType = when {
-    ownType && attributes and FILE_ATTRIBUTE_REPARSE_POINT.convert() != 0u && isLink() -> FileType.Symlink
-    attributes and FILE_ATTRIBUTE_DIRECTORY.convert() != 0u -> FileType.Directory
-    else -> FileType.Regular
+    typeOfWindowsAttributes(data.dwFileAttributes, ownType = true) { isNameSurrogateAt(path) }
 }
 
 /**
@@ -171,11 +146,11 @@ internal fun streamTypeOf(handle: HANDLE): FileType? = when (GetFileType(handle)
     else -> null
 }
 
-/** The info of a device or pipe [type] whose details Windows does not give: size 0, [NO_TIME] and links null. */
+/** The info of a device or pipe [type] Windows gives no details of: size 0, [WINDOWS_NO_TIME] and links null. */
 private fun streamInfo(type: FileType): FileInfo = FileInfo(
     type = type,
     size = 0,
-    modifiedAt = NO_TIME,
+    modifiedAt = WINDOWS_NO_TIME,
     changedAt = null,
     permissions = null,
     ownedByMe = null,
@@ -183,13 +158,8 @@ private fun streamInfo(type: FileType): FileInfo = FileInfo(
 )
 
 @OptIn(ExperimentalForeignApi::class)
-private fun FILETIME.toInstant(): Instant = ticksToInstant(dwHighDateTime.toLong() shl 32 or dwLowDateTime.toLong())
-
-/** The instant [fileTime], counted in FILETIME's ticks since 1601, names. */
-private fun ticksToInstant(fileTime: Long): Instant {
-    val ticks = fileTime - TICKS_TO_UNIX_EPOCH
-    return Instant.fromEpochSeconds(ticks.floorDiv(TICKS_PER_SECOND), ticks.mod(TICKS_PER_SECOND) * NANOS_PER_TICK)
-}
+private fun FILETIME.toInstant(): Instant =
+    instantOfWindowsTicks(dwHighDateTime.toLong() shl 32 or dwLowDateTime.toLong())
 
 // Unverified on Windows.
 @OptIn(ExperimentalForeignApi::class)
@@ -199,12 +169,8 @@ public actual fun setLastModified(
     time: Instant,
 ) {
     // SetFileTime reads zero as leave the time alone and all ones as stop updating it, so neither may be asked for.
-    val seconds = time.epochSeconds + TICKS_TO_UNIX_EPOCH / TICKS_PER_SECOND
-    val zero = seconds == 0L && time.nanosecondsOfSecond < NANOS_PER_TICK
-    if (zero || seconds !in 0..<Long.MAX_VALUE / TICKS_PER_SECOND) {
-        throw OsCallFailure(SystemCause.Other, path, "Windows keeps no modification time of $time")
-    }
-    val ticks = seconds * TICKS_PER_SECOND + time.nanosecondsOfSecond / NANOS_PER_TICK
+    val ticks = windowsTicksOf(time)
+        ?: throw OsCallFailure(SystemCause.Other, path, "Windows keeps no modification time of $time")
     val handle = openHandle(path, FILE_WRITE_ATTRIBUTES.convert(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS.convert())
         ?: throw windowsFailure(lastWindowsError(), path)
     try {

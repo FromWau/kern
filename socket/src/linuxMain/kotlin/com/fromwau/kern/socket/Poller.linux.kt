@@ -19,21 +19,11 @@ import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.value
 import platform.linux.EFD_CLOEXEC
 import platform.linux.EFD_NONBLOCK
-import platform.linux.EPOLLERR
-import platform.linux.EPOLLHUP
-import platform.linux.EPOLLIN
-import platform.linux.EPOLLONESHOT
-import platform.linux.EPOLLOUT
-import platform.linux.EPOLLRDHUP
 import platform.linux.EPOLL_CLOEXEC
-import platform.linux.EPOLL_CTL_ADD
-import platform.linux.EPOLL_CTL_DEL
-import platform.linux.EPOLL_CTL_MOD
 import platform.linux.epoll_create1
 import platform.linux.epoll_ctl
 import platform.linux.epoll_event
 import platform.linux.epoll_wait
-import platform.linux.eventfd
 import platform.posix.close as closeFd
 import platform.posix.errno
 import platform.posix.pthread_create
@@ -54,26 +44,19 @@ internal actual val systemPollerCalls: PollerCalls = PosixPollerCalls
 /** epoll and eventfd through Kotlin/Native's bindings of libc. */
 @OptIn(ExperimentalForeignApi::class)
 private object PosixPollerCalls : PollerCalls {
-    override fun open(): Result<PollerFds, SocketError.Failed> = memScoped {
-        val epoll = epoll_create1(EPOLL_CLOEXEC)
-        if (epoll < 0) return Err(SocketCall.EpollCreate.failed(errno))
-        val wake = eventfd(0.convert(), EFD_NONBLOCK or EFD_CLOEXEC)
-        if (wake < 0) {
-            val error = SocketCall.EventFd.failed(errno)
-            closeFd(epoll)
-            return Err(error)
-        }
+    override fun epollCreate(): Int = epoll_create1(EPOLL_CLOEXEC).orMinusErrno()
+
+    override fun eventfd(): Int = platform.linux.eventfd(0.convert(), EFD_NONBLOCK or EFD_CLOEXEC).orMinusErrno()
+
+    override fun addWake(
+        epoll: Int,
+        wake: Int,
+    ): Int = memScoped {
         val event = alloc<epoll_event> {
-            events = EPOLLIN.convert()
+            events = EpollFlag.IN.bit.convert()
             data.u64 = WAKE_ID.convert()
         }
-        if (epoll_ctl(epoll, EPOLL_CTL_ADD, wake, event.ptr) < 0) {
-            val error = SocketCall.EpollCtl.failed(errno)
-            closeFd(wake)
-            closeFd(epoll)
-            return Err(error)
-        }
-        Ok(PollerFds(epoll, wake))
+        epoll_ctl(epoll, EpollControl.ADD.code, wake, event.ptr).orMinusErrno()
     }
 
     override fun arm(
@@ -82,28 +65,26 @@ private object PosixPollerCalls : PollerCalls {
         event: PollEvent,
         add: Boolean,
     ): EmptyResult<SocketError.Failed> = memScoped {
-        val readable = if (event.readable) EPOLLIN or EPOLLRDHUP else 0u
-        val writable = if (event.writable) EPOLLOUT else 0u
         val wanted = alloc<epoll_event> {
-            events = (readable or writable or EPOLLONESHOT).convert()
+            events = event.wantedBits().convert()
             data.u64 = event.id.convert()
         }
-        val operation = if (add) EPOLL_CTL_ADD else EPOLL_CTL_MOD
-        if (epoll_ctl(epoll, operation, fd, wanted.ptr) < 0) Err(SocketCall.EpollCtl.failed(errno)) else Ok(Unit)
+        val operation = if (add) EpollControl.ADD else EpollControl.MOD
+        if (epoll_ctl(epoll, operation.code, fd, wanted.ptr) < 0) Err(SocketCall.EpollCtl.failed(errno)) else Ok(Unit)
     }
 
     override fun disarm(
         epoll: Int,
         fd: Int,
     ) {
-        val _ = epoll_ctl(epoll, EPOLL_CTL_DEL, fd, null)
+        val _ = epoll_ctl(epoll, EpollControl.DEL.code, fd, null)
     }
 
     override fun await(epoll: Int): Result<List<PollEvent>, SocketError.Failed> = memScoped {
         val events = allocArray<epoll_event>(BATCH)
         val count = epoll_wait(epoll, events, BATCH, -1)
         if (count < 0) return failedPollWait(errno)
-        Ok(List(count) { index -> pollEvent(events[index].data.u64.toLong(), events[index].events) })
+        Ok(List(count) { index -> pollEvent(events[index].data.u64.toLong(), events[index].events.toInt()) })
     }
 
     override fun wake(fds: PollerFds) {
@@ -114,25 +95,11 @@ private object PosixPollerCalls : PollerCalls {
         }
     }
 
-    override fun close(fds: PollerFds) {
-        closeFd(fds.wake)
-        closeFd(fds.epoll)
+    override fun close(fd: Int) {
+        closeFd(fd)
     }
 
     private const val BATCH = 64
-}
-
-/** What [events] of the descriptor numbered [id] say: an error or a hang-up wakes its reader and its writer. */
-private fun pollEvent(
-    id: Long,
-    events: UInt,
-): PollEvent {
-    val failed = events and (EPOLLERR or EPOLLHUP) != 0u
-    return PollEvent(
-        id = id,
-        readable = failed || events and (EPOLLIN or EPOLLRDHUP) != 0u,
-        writable = failed || events and EPOLLOUT != 0u,
-    )
 }
 
 /**

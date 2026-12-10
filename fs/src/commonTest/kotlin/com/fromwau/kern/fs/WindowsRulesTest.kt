@@ -1,0 +1,85 @@
+package com.fromwau.kern.fs
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.time.Instant
+
+class WindowsRulesTest {
+    @Test
+    fun `FILETIME ticks name the instant they count from 1601 in hundreds of nanoseconds`() {
+        assertEquals(Instant.parse("1601-01-01T00:00:00Z"), instantOfWindowsTicks(0L))
+        assertEquals(Instant.parse("1970-01-01T00:00:00Z"), instantOfWindowsTicks(116_444_736_000_000_000L))
+        assertEquals(Instant.parse("1970-01-01T00:00:00.0000001Z"), instantOfWindowsTicks(116_444_736_000_000_001L))
+        assertEquals(WINDOWS_NO_TIME, instantOfWindowsTicks(0L))
+    }
+
+    @Test
+    fun `an instant is the FILETIME ticks that name it back`() {
+        for (ticks in listOf(1L, 116_444_736_000_000_000L, 133_000_000_000_000_123L)) {
+            assertEquals(ticks, windowsTicksOf(instantOfWindowsTicks(ticks)))
+        }
+    }
+
+    @Test
+    fun `an instant below a tick is cut to the tick before it`() {
+        assertEquals(116_444_736_000_000_000L, windowsTicksOf(Instant.parse("1970-01-01T00:00:00.000000099Z")))
+    }
+
+    @Test
+    fun `FILETIME zero and all ones and what lies outside the ticks have no ticks`() {
+        // Zero means leave the time alone, and all ones stop updating it through this handle.
+        assertNull(windowsTicksOf(Instant.parse("1601-01-01T00:00:00Z")))
+        assertNull(windowsTicksOf(Instant.parse("1601-01-01T00:00:00.000000099Z")))
+        assertNull(windowsTicksOf(Instant.parse("1600-12-31T23:59:59.9999999Z")))
+        assertNull(windowsTicksOf(Instant.parse("+40000-01-01T00:00:00Z")))
+    }
+
+    @Test
+    fun `a full path goes behind the verbatim prefix and a UNC path behind its UNC form`() {
+        assertEquals("\\\\?\\C:\\a\\b", verbatimOf("C:\\a\\b"))
+        assertEquals("\\\\?\\UNC\\server\\share\\a", verbatimOf("\\\\server\\share\\a"))
+    }
+
+    @Test
+    fun `a verbatim path and a device path keep their own prefix`() {
+        assertEquals("\\\\?\\C:\\a.", verbatimOf("\\\\?\\C:\\a."))
+        assertEquals("\\\\.\\COM3", verbatimOf("\\\\.\\COM3"))
+    }
+
+    @Test
+    fun `attributes read as the C runtime reads them as a mode`() {
+        val readOnly = WindowsAttribute.READONLY.bit
+        val folder = WindowsAttribute.DIRECTORY.bit
+
+        assertEquals(0b110_110_110, modeOfWindowsAttributes(0u, "a.txt"))
+        assertEquals(0b100_100_100, modeOfWindowsAttributes(readOnly, "a.txt"))
+        assertEquals(0b111_111_111, modeOfWindowsAttributes(folder, "dir"))
+        assertEquals(0b101_101_101, modeOfWindowsAttributes(readOnly or folder, "dir"))
+        assertEquals(0b111_111_111, modeOfWindowsAttributes(0u, "run.EXE"))
+        assertEquals(0b111_111_111, modeOfWindowsAttributes(0u, "run.cmd"))
+        assertEquals(0b110_110_110, modeOfWindowsAttributes(0u, "exe"))
+    }
+
+    @Test
+    fun `only the owner write bit of a mode decides the read-only flag`() {
+        val readOnly = WindowsAttribute.READONLY.bit
+        val folder = WindowsAttribute.DIRECTORY.bit
+
+        assertEquals(folder, windowsAttributesFor(folder or readOnly, 0b010_000_000))
+        assertEquals(folder or readOnly, windowsAttributesFor(folder, 0b100_111_111))
+        assertEquals(readOnly, windowsAttributesFor(readOnly, 0))
+    }
+
+    @Test
+    fun `a reparse point is a Symlink only for its own type and when it stands for another entry`() {
+        val reparsePoint = WindowsAttribute.REPARSE_POINT.bit
+        val link = reparsePoint or WindowsAttribute.DIRECTORY.bit
+
+        assertEquals(FileType.Symlink, typeOfWindowsAttributes(link, ownType = true) { true })
+        assertEquals(FileType.Directory, typeOfWindowsAttributes(link, ownType = true) { false })
+        assertEquals(FileType.Directory, typeOfWindowsAttributes(link, ownType = false) { error("asked") })
+        assertEquals(FileType.Regular, typeOfWindowsAttributes(reparsePoint, ownType = false) { true })
+        assertEquals(FileType.Regular, typeOfWindowsAttributes(0u, ownType = true) { error("asked") })
+    }
+}

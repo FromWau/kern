@@ -20,8 +20,65 @@ internal expect fun copyAttributes(
     to: Path,
 ): Boolean
 
+/** One file's extended attributes of every namespace, a link to it followed; null or false where a call failed. */
+internal interface AttributeStore {
+    /** The attribute names, none where the file system keeps none. */
+    fun names(): List<String>?
+
+    fun value(name: String): ByteArray?
+
+    fun set(
+        name: String,
+        value: ByteArray,
+    ): Boolean
+
+    fun remove(name: String): Boolean
+}
+
+/** Gives [to] each attribute of [from] and takes off any [from] lacks; false where one could not be read or changed. */
+internal fun copyAttributes(
+    from: AttributeStore,
+    to: AttributeStore,
+): Boolean {
+    val wanted = from.names() ?: return false
+    val there = to.names() ?: return false
+    // A folder's default ACL hands the new file one the old file may not have had.
+    if ((there - wanted.toSet()).any { !to.remove(it) }) return false
+    return wanted.all { name ->
+        val value = from.value(name) ?: return@all false
+        // An SELinux label the copy already has may be one this user is not allowed to set.
+        to.value(name)?.contentEquals(value) == true || to.set(name, value)
+    }
+}
+
+/** Whether the file holds an attribute besides its security labels; true where they cannot be read, to be safe. */
+internal fun AttributeStore.carriesAttributes(): Boolean = names()?.holdsMoreThanSecurityLabels() ?: true
+
+/** Whether these attribute names hold one besides `security.*`, which SELinux puts on every file. */
+internal fun List<String>.holdsMoreThanSecurityLabels(): Boolean = any { !it.startsWith("security.") }
+
 /** [path]'s link count and whether this process's user owns it, following symlinks; null when it cannot be read. */
 internal expect fun fileIdentity(path: Path): FileIdentity?
+
+/**
+ * [fileIdentity] read from [fileInfoAt], with [carriesAttributes] asked of [path] once that was read; null where the
+ * lookup failed or the platform does not say the link count or the owner.
+ */
+internal fun identityFromInfo(
+    path: Path,
+    carriesAttributes: (Path) -> Boolean = { false },
+): FileIdentity? {
+    val info = try {
+        fileInfoAt(path)
+    } catch (_: Exception) {
+        return null
+    }
+    return FileIdentity(
+        linkCount = info.links?.toLong() ?: return null,
+        ownedByCurrentUser = info.ownedByMe ?: return null,
+        carriesAttributes = carriesAttributes(path),
+    )
+}
 
 /** Whether [first] and [second] reach one file, following symlinks; false when either cannot be looked up. */
 internal expect fun isSameFile(

@@ -2,7 +2,6 @@
 
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.SystemCause
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -103,20 +102,15 @@ internal fun writeCounted(
     return memScoped {
         val written = alloc<DWORDVar>()
         bytes.usePinned { pinned ->
-            var offset = 0
-            while (offset < bytes.size) {
-                val left = bytes.size - offset
-                if (WriteFile(handle, pinned.addressOf(offset), left.convert(), written.ptr, null) == 0) {
-                    return@memScoped Unwritten(offset.toLong(), windowsFailure(lastWindowsError(), path))
-                }
-                // Asked again, it would take nothing again, forever.
-                if (written.value == 0u) {
-                    val failure = OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
-                    return@memScoped Unwritten(offset.toLong(), failure)
-                }
-                offset += written.value.toInt()
-            }
+            writeEvery(
+                bytes.size,
+                path,
+                writeOnce = { offset, left ->
+                    val wrote = WriteFile(handle, pinned.addressOf(offset), left.convert(), written.ptr, null) != 0
+                    if (wrote) written.value.toLong() else -1L
+                },
+                failed = { windowsFailure(lastWindowsError(), path) },
+            )
         }
-        null
     }
 }

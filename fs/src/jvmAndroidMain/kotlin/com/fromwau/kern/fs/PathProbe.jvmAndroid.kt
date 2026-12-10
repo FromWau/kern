@@ -1,7 +1,7 @@
 package com.fromwau.kern.fs
 
-import kotlinx.io.files.FileMetadata
 import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemPathSeparator
 import java.nio.charset.Charset
 import java.nio.file.FileSystemException
@@ -20,13 +20,7 @@ internal fun Path.toNio(): java.nio.file.Path = Paths.get(toString())
 /** [probePath] through java.nio, for a runtime fs cannot call libc on. */
 internal fun probePathByNio(path: Path): PathProbe = try {
     val attributes = Files.readAttributes(path.toNio(), BasicFileAttributes::class.java)
-    PathProbe.Present(
-        FileMetadata(
-            isRegularFile = attributes.isRegularFile,
-            isDirectory = attributes.isDirectory,
-            size = if (attributes.isRegularFile) attributes.size() else -1L,
-        ),
-    )
+    presentProbe(attributes.isRegularFile, attributes.isDirectory, attributes.size())
 } catch (e: Exception) {
     e.asProbe()
 }
@@ -42,9 +36,10 @@ internal fun Exception.asProbe(): PathProbe = when (this) {
 // A path running through a file is absent, as ENOTDIR is natively. JDK 25 raises it as NoSuchFileException, but JDK
 // 22 as a bare FileSystemException with only the system's message, so the nearest existing ancestor is asked instead.
 private fun FileSystemException.runsThroughFile(): Boolean {
-    var ancestor = file?.let { Paths.get(it).parent }
+    var ancestor = file?.let { Path(it).parent }
     while (ancestor != null) {
-        if (Files.exists(ancestor)) return !Files.isDirectory(ancestor)
+        val found = SystemFileSystem.metadataOrNull(ancestor)
+        if (found != null) return !found.isDirectory
         ancestor = ancestor.parent
     }
     return false

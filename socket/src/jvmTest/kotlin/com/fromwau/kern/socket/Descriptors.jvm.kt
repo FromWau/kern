@@ -1,5 +1,6 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.ffm.libcHandle
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -8,22 +9,11 @@ import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
-import java.nio.file.Files
-import java.nio.file.NoSuchFileException
-import java.nio.file.Path
 
-private val linker = Linker.nativeLinker()
-
-private fun libc(
-    name: String,
-    descriptor: FunctionDescriptor,
-    vararg options: Linker.Option,
-) = linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), descriptor, *options)
-
-private val pipe2 = libc("pipe2", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT))
-private val write = libc("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
-private val read = libc("read", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
-private val fcntl = libc(
+private val pipe2 = libcHandle("pipe2", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT))
+private val write = libcHandle("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
+private val read = libcHandle("read", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
+private val fcntl = libcHandle(
     "fcntl",
     FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT),
     Linker.Option.firstVariadicArg(2),
@@ -55,12 +45,6 @@ internal actual fun OwnedFd.readExactly(count: Int): ByteArray = Arena.ofConfine
         got += read
     }
     data.toArray(JAVA_BYTE)
-}
-
-internal actual fun openFileOf(number: Int): String? = try {
-    Files.readSymbolicLink(Path.of("/proc/self/fd/$number")).toString()
-} catch (_: NoSuchFileException) {
-    null
 }
 
 internal actual fun isCloseOnExec(number: Int): Boolean {

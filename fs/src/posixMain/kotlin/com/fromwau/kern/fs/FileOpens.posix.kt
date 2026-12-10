@@ -2,7 +2,6 @@
 
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.SystemCause
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -79,11 +78,14 @@ internal class Opening(
     val noFollow: Int get() = if (followLinks) 0 else O_NOFOLLOW
 }
 
+/** Reads into [info] the status of the file this names, a link followed only when the open would follow it. */
+internal fun Opening.statThere(info: stat): Boolean =
+    (if (followLinks) stat(path.toString(), info.ptr) else statusAt(folder, name, info.ptr)) == 0
+
 /** The `st_mode` of the file [Opening] names, a link followed only when the open would follow it; null unknown. */
 private fun Opening.modeThere(): Int? = memScoped {
     val info = alloc<stat>()
-    val found = if (followLinks) stat(path.toString(), info.ptr) else statusAt(folder, name, info.ptr)
-    if (found == 0) info.st_mode.toInt() else null
+    if (statThere(info)) info.st_mode.toInt() else null
 }
 
 /** [openFileSource] of what [opening] names. */
@@ -139,15 +141,13 @@ internal inline fun openWithMode(
     permissions: Int?,
     newMode: Int,
     open: (creationMode: Int) -> Int,
-): Int {
-    val descriptor = open(permissions ?: newMode)
-    if (permissions != null && setDescriptorPermissionBits(descriptor, permissions) != 0) {
-        val failure = errnoFailure(about = path)
-        close(descriptor)
-        throw failure
-    }
-    return descriptor
-}
+): Int = open(permissions ?: newMode).withPermissions(
+    permissions,
+    setMode = { descriptor, bits ->
+        if (setDescriptorPermissionBits(descriptor, bits) != 0) errnoFailure(about = path) else null
+    },
+    close = { close(it) },
+)
 
 /** [openFileSink]'s open of [opening], creating a missing file with [creationMode]. */
 internal fun openForWriting(
@@ -238,23 +238,14 @@ internal fun writeAll(
     writeOnce: (buffer: CPointer<ByteVar>, size: Int) -> Long,
 ): Unwritten? {
     if (bytes.isEmpty()) return null
-    bytes.usePinned { pinned ->
-        var written = 0
-        while (written < bytes.size) {
-            val result = writeOnce(pinned.addressOf(written), bytes.size - written)
-            when {
-                result > 0 -> written += result.toInt()
-                // Asked again, it would take nothing again, forever.
-                result == 0L -> {
-                    val left = bytes.size - written
-                    val failure = OsCallFailure(SystemCause.WriteZero, path, "wrote none of the $left bytes left")
-                    return Unwritten(written.toLong(), failure)
-                }
-                errno != EINTR -> return Unwritten(written.toLong(), errnoFailure(about = path))
-            }
-        }
+    return bytes.usePinned { pinned ->
+        writeEvery(
+            bytes.size,
+            path,
+            writeOnce = { offset, left -> writeOnce(pinned.addressOf(offset), left) },
+            failed = { if (errno == EINTR) null else errnoFailure(about = path) },
+        )
     }
-    return null
 }
 
 /**
@@ -423,9 +414,14 @@ private class DescriptorSink(
     }
 }
 
-internal actual fun checkWritable(path: Path) {
-    if (isOnFuse(WORKING_DIRECTORY, path)) return openFileSink(path, append = true).close()
-    if (accessAt(WORKING_DIRECTORY, path.toString(), W_OK) != 0) throw errnoFailure(about = path)
+internal actual fun checkWritable(path: Path) = checkWritableAt(Opening(path))
+
+/** [checkWritable] of what [opening] names. */
+internal fun checkWritableAt(opening: Opening) {
+    if (isOnFuse(opening.folder, opening.path)) {
+        return openSinkAt(opening, append = true, permissions = null, NEW_FILE_MODE).close()
+    }
+    if (accessAt(opening.folder, opening.name, W_OK) != 0) throw errnoFailure(about = opening.path)
 }
 
 internal actual fun renameOver(

@@ -160,6 +160,22 @@ internal expect fun copyGroup(
     to: Path,
 ): Boolean
 
+/**
+ * This file, just opened, given [permissions] too through [setMode] when they are given, since the umask can narrow a
+ * new file's mode and one already there has its own. [setMode] answers why it could not, which is thrown once [close]
+ * has closed this.
+ */
+internal inline fun <T> T.withPermissions(
+    permissions: Int?,
+    setMode: (opened: T, bits: Int) -> Exception?,
+    close: (T) -> Unit,
+): T {
+    if (permissions == null) return this
+    val failure = setMode(this, permissions) ?: return this
+    close(this)
+    throw failure
+}
+
 /** The bits of a mode that say who may do what: nine for owner, group and other, and the three above them. */
 internal const val PERMISSION_BITS = 0b111_111_111_111
 

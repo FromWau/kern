@@ -1,73 +1,66 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.DescriptorFlag
 import com.fromwau.kern.ffm.POLLIN
 import com.fromwau.kern.ffm.PollFd
 import com.fromwau.kern.ffm.cString
+import com.fromwau.kern.ffm.libcHandle
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
-import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
+import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.foreign.ValueLayout.JAVA_SHORT
-import java.lang.invoke.MethodHandle
-import java.lang.invoke.VarHandle
-
-private const val EVENT_HEADER = 16L
 
 /**
  * The inotify calls reached through FFM on Linux. Its calls are looked up when it is made, so a JDK that denies native
  * access refuses it there, once.
  */
 internal class FfmInotifyCalls : InotifyCalls {
-    private val linker = Linker.nativeLinker()
-    private val errnoState = Linker.Option.captureCallState("errno")
-    private val stateLayout = Linker.Option.captureStateLayout()
-    private val errnoHandle: VarHandle = stateLayout.varHandle(MemoryLayout.PathElement.groupElement("errno"))
+    private val errnoState = CapturedErrno.OPTION
 
-    private fun handle(name: String, descriptor: FunctionDescriptor, vararg options: Linker.Option): MethodHandle =
-        linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), descriptor, *options)
-
-    private val inotifyInit1 = handle("inotify_init1", FunctionDescriptor.of(JAVA_INT, JAVA_INT), errnoState)
-    private val eventfd = handle("eventfd", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
-    private val inotifyAddWatch = handle(
+    private val inotifyInit1 = libcHandle("inotify_init1", FunctionDescriptor.of(JAVA_INT, JAVA_INT), errnoState)
+    private val eventfdCall = libcHandle("eventfd", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
+    private val inotifyAddWatch = libcHandle(
         "inotify_add_watch",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
         errnoState,
     )
-    private val inotifyRmWatch = handle("inotify_rm_watch", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
-    private val readCall = handle("read", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG), errnoState)
-    private val pollCall = handle("poll", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT), errnoState)
-    private val writeCall = handle("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
-    private val closeCall = handle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
+    private val inotifyRmWatch = libcHandle("inotify_rm_watch", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
+    private val readCall = libcHandle(
+        "read",
+        FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG),
+        errnoState,
+    )
+    private val pollCall = libcHandle("poll", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT), errnoState)
+    private val writeCall = libcHandle("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
+    private val closeCall = libcHandle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
 
-    private fun MemorySegment.errnoNumber(): Int = errnoHandle.get(this, 0L) as Int
+    private fun MemorySegment.errnoNumber(): Int = CapturedErrno.of(this)
 
     private fun MemorySegment.failed(call: String): String = callFailed(call, errnoNumber())
 
-    override fun open(): OpenedInotify = Arena.ofConfined().use { arena ->
-        val state = arena.allocate(stateLayout)
-        val flags = DescriptorFlag.NONBLOCK.bit or DescriptorFlag.CLOEXEC.bit
-        val inotify = inotifyInit1.invokeWithArguments(state, flags) as Int
-        if (inotify < 0) return OpenedInotify.Refused(state.failed("inotify_init1"))
-        val wake = eventfd.invokeWithArguments(state, 0, flags) as Int
-        if (wake < 0) {
-            val why = state.failed("eventfd")
-            val _ = closeCall.invokeWithArguments(inotify)
-            return OpenedInotify.Refused(why)
-        }
-        InotifyFds(inotify, wake)
+    override fun inotifyInit(): Int = Arena.ofConfined().use { arena ->
+        val state = CapturedErrno.allocate(arena)
+        (inotifyInit1.invokeWithArguments(state, OPEN_FLAGS) as Int).orMinusErrno(state)
     }
+
+    override fun eventfd(): Int = Arena.ofConfined().use { arena ->
+        val state = CapturedErrno.allocate(arena)
+        (eventfdCall.invokeWithArguments(state, 0, OPEN_FLAGS) as Int).orMinusErrno(state)
+    }
+
+    private fun Int.orMinusErrno(state: MemorySegment): Int = if (this < 0) -state.errnoNumber() else this
 
     override fun addWatch(
         fd: Int,
         path: String,
         mask: Int,
     ): AddedWatch = Arena.ofConfined().use { arena ->
-        val state = arena.allocate(stateLayout)
+        val state = CapturedErrno.allocate(arena)
         val wd = inotifyAddWatch.invokeWithArguments(state, fd, cString(arena, path), mask) as Int
         addedWatch(wd, state.errnoNumber()) { state.failed("inotify_add_watch $path") }
     }
@@ -83,7 +76,7 @@ internal class FfmInotifyCalls : InotifyCalls {
         fds: InotifyFds,
         millis: Int,
     ): InotifyWait = Arena.ofConfined().use { arena ->
-        val state = arena.allocate(stateLayout)
+        val state = CapturedErrno.allocate(arena)
         // Zeroed, so no revents yet.
         val requests = arena.allocate(PollFd.LAYOUT, 2)
         val wakeAt = PollFd.BYTES
@@ -96,19 +89,11 @@ internal class FfmInotifyCalls : InotifyCalls {
     }
 
     override fun read(fd: Int): List<InotifyRecord>? = Arena.ofConfined().use { arena ->
-        val state = arena.allocate(stateLayout)
+        val state = CapturedErrno.allocate(arena)
         val buffer = arena.allocate(INOTIFY_BUFFER_BYTES.toLong(), 8)
         val length = readCall.invokeWithArguments(state, fd, buffer, INOTIFY_BUFFER_BYTES.toLong()) as Long
         if (length < 0) return failedRead(state.errnoNumber())
-        val records = mutableListOf<InotifyRecord>()
-        var offset = 0L
-        while (offset < length) {
-            val nameBytes = buffer.get(JAVA_INT, offset + 12)
-            val name = if (nameBytes == 0) null else buffer.getString(offset + EVENT_HEADER)
-            records += InotifyRecord(buffer.get(JAVA_INT, offset), buffer.get(JAVA_INT, offset + 4), name)
-            offset += EVENT_HEADER + nameBytes
-        }
-        records
+        inotifyRecords(buffer.asSlice(0, length).toArray(JAVA_BYTE), length.toInt())
     }
 
     override fun wake(fds: InotifyFds) {
@@ -119,8 +104,11 @@ internal class FfmInotifyCalls : InotifyCalls {
         }
     }
 
-    override fun close(fds: InotifyFds) {
-        val _ = closeCall.invokeWithArguments(fds.inotify)
-        val _ = closeCall.invokeWithArguments(fds.wake)
+    override fun close(fd: Int) {
+        val _ = closeCall.invokeWithArguments(fd)
+    }
+
+    private companion object {
+        val OPEN_FLAGS = DescriptorFlag.NONBLOCK.bit or DescriptorFlag.CLOEXEC.bit
     }
 }

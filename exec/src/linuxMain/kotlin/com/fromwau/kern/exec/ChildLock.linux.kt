@@ -20,7 +20,10 @@ import platform.posix.pthread_mutex_lock
 import platform.posix.pthread_mutex_t
 import platform.posix.pthread_mutex_unlock
 
-internal actual class ChildLock {
+internal actual fun ChildLock(): ChildLock = PthreadChildLock()
+
+/** A [ChildLock] over a pthread mutex and condition, freed by a cleaner once unreachable. */
+private class PthreadChildLock : ChildLock {
     private val mutex = nativeHeap.alloc<pthread_mutex_t>().also { pthread_mutex_init(it.ptr, null) }
     private val changed = nativeHeap.alloc<pthread_cond_t>().also { pthread_cond_init(it.ptr, null) }
 
@@ -32,20 +35,20 @@ internal actual class ChildLock {
         nativeHeap.free(mutex)
     }
 
-    actual fun lock() {
+    override fun lock() {
         pthread_mutex_lock(mutex.ptr)
     }
 
-    actual fun unlock() {
+    override fun unlock() {
         pthread_mutex_unlock(mutex.ptr)
     }
 
     // pthread_cond_wait never ends early for a signal: it resumes the wait or returns as a spurious wakeup.
-    actual fun await() {
+    override fun await() {
         pthread_cond_wait(changed.ptr, mutex.ptr)
     }
 
-    actual fun signalAll() {
+    override fun signalAll() {
         pthread_cond_broadcast(changed.ptr)
     }
 }

@@ -9,7 +9,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.cinterop.ByteVar
@@ -172,16 +171,6 @@ class AttributesLinuxTest {
         val file = (dir / "a.toml").writeRaw("old")
 
         assertEquals(Ok(WriteWay.Renamed), file.writeText("new").way())
-    }
-
-    @Test
-    fun `a security label alone is not counted as an attribute the file carries`() {
-        assertFalse(listOf("security.selinux").holdsMoreThanSecurityLabels())
-    }
-
-    @Test
-    fun `any other attribute beside a security label is counted`() {
-        assertTrue(listOf("security.selinux", "user.kern").holdsMoreThanSecurityLabels())
     }
 }
 

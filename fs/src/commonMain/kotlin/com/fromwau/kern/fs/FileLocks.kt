@@ -17,7 +17,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /** How long [withLock] waits for another holder unless its caller says otherwise. */
 public val DEFAULT_LOCK_WAIT: Duration = 500.milliseconds

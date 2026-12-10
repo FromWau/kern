@@ -28,6 +28,9 @@ class SystemCauseTest {
     fun `an errno name such as Node gives maps to its cause and an unknown one to Other`() {
         assertEquals(SystemCause.NoSpace, SystemCause.ofErrnoName("ENOSPC"))
         assertEquals(SystemCause.Denied, SystemCause.ofErrnoName("EPERM"))
+        assertEquals(SystemCause.IsADirectory, SystemCause.ofErrnoName("EISDIR"))
+        assertEquals(SystemCause.Unsupported, SystemCause.ofErrnoName("ENOSYS"))
+        assertEquals(SystemCause.Unsupported, SystemCause.ofErrnoName("ENOTSUP"))
         assertEquals(SystemCause.Other, SystemCause.ofErrnoName("ENOTANAME"))
     }
 
@@ -55,13 +58,15 @@ class SystemCauseTest {
             112u to SystemCause.NoSpace,
             1295u to SystemCause.NoSpace,
             1921u to SystemCause.Loop,
+            80u to SystemCause.AlreadyExists,
+            183u to SystemCause.AlreadyExists,
         )
         assertEquals(expected, expected.mapValues { (code, _) -> SystemCause.ofWindowsError(code) })
     }
 
     @Test
     fun `a Win32 error with no cause of its own is Other`() {
-        val untyped = listOf(0u, 21u, 32u, 33u, 123u, 145u, 161u, 183u, 206u, 267u)
+        val untyped = listOf(0u, 21u, 32u, 33u, 123u, 145u, 161u, 206u, 267u)
         assertEquals(untyped.map { SystemCause.Other }, untyped.map { SystemCause.ofWindowsError(it) })
     }
 }

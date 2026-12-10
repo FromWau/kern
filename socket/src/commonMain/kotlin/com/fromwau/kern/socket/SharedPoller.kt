@@ -30,7 +30,7 @@ internal class SharedPoller(private val calls: PollerCalls) {
     }
 
     private fun open(): Result<Instance, SocketError.Failed> {
-        val fds = calls.open().getOrElse { return Err(it) }
+        val fds = calls.openPoller().getOrElse { return Err(it) }
         val instance = Instance(fds)
         instance.thread = calls.startThread(POLLER_THREAD_NAME, instance::run).getOrElse {
             calls.close(fds)

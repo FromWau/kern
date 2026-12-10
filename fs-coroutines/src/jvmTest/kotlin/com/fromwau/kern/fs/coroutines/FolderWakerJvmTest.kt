@@ -148,7 +148,7 @@ class FolderWakerJvmTest {
                 val waker = openFolderWaker(mapOf(dir to setOf("app.toml"))) as FolderWaker
                 waker.use {
                     other.writeText("a = 10", mode = WriteMode.InPlace).assertSuccess()
-                    assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+                    assertEquals(Wake.Changed, it.nextNews())
                 }
             } finally {
                 dir.deleteRecursively().assertSuccess()
@@ -165,7 +165,7 @@ class FolderWakerJvmTest {
                 val waker = openFolderWaker(mapOf(dir to setOf("app.toml"))) as FolderWaker
                 waker.use {
                     java.io.FileOutputStream(file.toString(), true).close()
-                    assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+                    assertEquals(Wake.Changed, it.nextNews())
                 }
             } finally {
                 dir.deleteRecursively().assertSuccess()
@@ -181,7 +181,7 @@ class FolderWakerJvmTest {
                 val waker = openFolderWaker(mapOf(dir to setOf("sub"))) as FolderWaker
                 waker.use {
                     (sub / "entry").createDirectories().assertSuccess()
-                    assertEquals(Wake.Changed, withTimeout(10.seconds) { it.nextNews() })
+                    assertEquals(Wake.Changed, it.nextNews())
                 }
             } finally {
                 dir.deleteRecursively().assertSuccess()
@@ -220,13 +220,6 @@ class FolderWakerJvmTest {
             assertEquals("WatchServiceWaker", run.output.lines().last { it.isNotBlank() }, run.output)
         } finally {
             SystemFileSystem.delete(dir)
-        }
-    }
-
-    private suspend fun FolderWaker.nextNews(): Wake {
-        while (true) {
-            val wake = next(WatchWaits)
-            if (wake != Wake.Quiet) return wake
         }
     }
 }

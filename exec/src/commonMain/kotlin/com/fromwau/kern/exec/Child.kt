@@ -16,9 +16,21 @@ public fun interface Starter {
 }
 
 /** The [Starter] that runs real processes on the JVM and on Linux. */
-public expect object SystemStarter : Starter {
-    override fun start(command: Command): Result<Child, ExecError.StartError>
+public object SystemStarter : Starter {
+    override fun start(command: Command): Result<Child, ExecError.StartError> =
+        startChecked(command, ::inheritedEnvironment, ::unsupportedHere) { name, program, environment ->
+            systemChildStarter().start(command, name, program, environment)
+        }
 }
+
+/** This process's `environ` entries as the bytes it holds, in their order. */
+internal expect fun inheritedEnvironment(): List<ByteArray>
+
+/** Why this process cannot start children, or null when it can. */
+internal expect fun unsupportedHere(): ExecError.Unsupported?
+
+/** The [ChildStarter] that starts this platform's real children. */
+internal expect fun systemChildStarter(): ChildStarter
 
 /**
  * A running child process. Nothing here stops the child except [stop]: not dropping this object, not cancelling the

@@ -443,7 +443,7 @@ internal fun resolvedFrom(
         if (!follow(pathOf(names + link.name))) return null
         while (pending.isNotEmpty()) {
             val name = pending.removeFirst()
-            if (name == "." || name == "..") {
+            if (name.isDotName()) {
                 if (name == ".." && names.size > 1) names.removeAt(names.lastIndex)
                 last = null
                 continue

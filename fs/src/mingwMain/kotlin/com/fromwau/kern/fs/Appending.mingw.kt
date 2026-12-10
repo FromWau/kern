@@ -13,7 +13,6 @@ import kotlinx.cinterop.cValue
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.value
 import kotlinx.io.files.Path
 import platform.windows.DWORDVar
@@ -90,11 +89,12 @@ private class HandleAppendFile(
         if (closed) return Ok(AppendState.Closed)
         val deleted = handle.deleted() ?: return Err(inaccessible(path, windowsFailure(lastWindowsError(), path)))
         if (deleted) return Ok(AppendState.Deleted)
-        return when (val now = fileIdAt(path)) {
-            is Lookup.Found -> Ok(if (now.id == opened) AppendState.Same else AppendState.Moved)
-            Lookup.Missing -> Ok(AppendState.Moved)
-            is Lookup.Failed -> Err(inaccessible(path, windowsFailure(now.code, path)))
+        val keyAtPath = when (val now = fileIdAt(path)) {
+            is Lookup.Found -> now.id
+            Lookup.Missing -> null
+            is Lookup.Failed -> return Err(inaccessible(path, windowsFailure(now.code, path)))
         }
+        return Ok(appendStateOf(deleted = false, keyAtPath, opened))
     }
 
     override fun lastByte(): Result<Byte?, FileError> {

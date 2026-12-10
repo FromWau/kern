@@ -38,13 +38,6 @@ import com.fromwau.kern.fs.win32.kern_fs_MoveFileExW as MoveFileExW
 import com.fromwau.kern.fs.win32.kern_fs_RemoveDirectoryW as RemoveDirectoryW
 import com.fromwau.kern.fs.win32.kern_fs_RenamePosix as RenamePosix
 
-// A symlink and a junction are both reparse points, and either can lead a walk back up.
-internal actual fun isSymlink(path: Path): Boolean = try {
-    ownFileTypeAt(path) == FileType.Symlink
-} catch (_: Exception) {
-    false
-}
-
 // Unverified on Windows. The link's own reparse data is read rather than where it leads, and a relative target stays
 // relative. A write follows a dangling link through this; one whose target exists it writes through in place.
 @OptIn(ExperimentalForeignApi::class)

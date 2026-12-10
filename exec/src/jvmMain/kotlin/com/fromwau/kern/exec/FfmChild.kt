@@ -4,12 +4,17 @@ import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.BaseDirsFactory
 import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.ffm.AF_UNIX
+import com.fromwau.kern.ffm.CapturedErrno
+import com.fromwau.kern.ffm.ControlMessage
 import com.fromwau.kern.ffm.DescriptorFlag
 import com.fromwau.kern.ffm.FcntlCommand
 import com.fromwau.kern.ffm.MessageFlag
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.SocketMessage
+import com.fromwau.kern.ffm.SocketType
 import com.fromwau.kern.ffm.cString
+import com.fromwau.kern.ffm.libcHandle
+import com.fromwau.kern.ffm.libcHandleOrNull
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
@@ -20,56 +25,38 @@ import com.fromwau.kern.text.encodeUtf8
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
-import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.StructLayout
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
-import java.lang.invoke.MethodHandle
-import java.lang.invoke.VarHandle
-import java.io.ByteArrayOutputStream
-import java.nio.file.Path
-import java.nio.file.Paths
 import java.util.concurrent.atomic.AtomicReference
-
-// <sys/socket.h> on x86_64 Linux.
-private const val SOCK_SEQPACKET = 5
-private const val SOL_SOCKET = 1
-private const val SCM_RIGHTS = 1
+import kotlinx.io.Buffer
+import kotlinx.io.files.Path
+import kotlinx.io.readByteArray
+import kotlinx.io.writeIntLe
 
 // glibc's size is 80; the room beyond costs nothing.
 private const val FILE_ACTIONS_BYTES = 256L
 
 /** The libc calls a child needs, each capturing errno where its failure is reported. */
 internal object Libc {
-    private val linker = Linker.nativeLinker()
-    private val errnoState = Linker.Option.captureCallState("errno")
-    val stateLayout: StructLayout = Linker.Option.captureStateLayout()
-    private val errnoHandle: VarHandle = stateLayout.varHandle(MemoryLayout.PathElement.groupElement("errno"))
-
-    fun errno(state: MemorySegment): Int = errnoHandle.get(state, 0L) as Int
+    private val errnoState = CapturedErrno.OPTION
 
     /** libc's `char **environ`. */
-    val environ: MemorySegment = linker.defaultLookup().find("environ").orElseThrow().reinterpret(ADDRESS.byteSize())
-
-    private fun handle(name: String, descriptor: FunctionDescriptor, vararg options: Linker.Option): MethodHandle =
-        linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), descriptor, *options)
-
-    private fun optional(name: String, descriptor: FunctionDescriptor, vararg options: Linker.Option): MethodHandle? =
-        linker.defaultLookup().find(name).map { linker.downcallHandle(it, descriptor, *options) }.orElse(null)
+    val environ: MemorySegment =
+        Linker.nativeLinker().defaultLookup().find("environ").orElseThrow().reinterpret(ADDRESS.byteSize())
 
     private fun variadicFrom(index: Int) = Linker.Option.firstVariadicArg(index)
 
-    val pipe2 = handle("pipe2", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT), errnoState)
-    val open = handle(
+    val pipe2 = libcHandle("pipe2", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT), errnoState)
+    val open = libcHandle(
         "open",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
         errnoState,
         variadicFrom(2),
     )
-    val fcntl = handle(
+    val fcntl = libcHandle(
         "fcntl",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG),
         errnoState,
@@ -83,48 +70,52 @@ internal object Libc {
         lowest: Long,
     ): Int = fcntl.invokeWithArguments(state, fd, FcntlCommand.DUPFD_CLOEXEC.code, lowest) as Int
 
-    val eventfd = handle("eventfd", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
-    val close = handle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
-    val read = handle("read", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG), errnoState)
-    val write = handle("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG), errnoState)
-    val poll = handle("poll", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT), errnoState)
-    val ioctl = handle(
+    val eventfd = libcHandle("eventfd", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
+    val close = libcHandle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
+    val read = libcHandle("read", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG), errnoState)
+    val write = libcHandle("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG), errnoState)
+    val poll = libcHandle("poll", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT), errnoState)
+    val ioctl = libcHandle(
         "ioctl",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS),
         errnoState,
         variadicFrom(2),
     )
-    val waitid = handle("waitid", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT), errnoState)
-    val kill = handle("kill", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
-    val faccessat = handle(
+    val waitid = libcHandle(
+        "waitid",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
+        errnoState,
+    )
+    val kill = libcHandle("kill", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
+    val faccessat = libcHandle(
         "faccessat",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
         errnoState,
     )
-    val socketpair = handle(
+    val socketpair = libcHandle(
         "socketpair",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS),
         errnoState,
     )
-    val recvmsg = handle("recvmsg", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_INT), errnoState)
+    val recvmsg = libcHandle("recvmsg", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_INT), errnoState)
 
-    val posixSpawn = handle(
+    val posixSpawn = libcHandle(
         "posix_spawn",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS),
     )
 
-    val fileActionsInit = handle("posix_spawn_file_actions_init", FunctionDescriptor.of(JAVA_INT, ADDRESS))
-    val fileActionsDestroy = handle("posix_spawn_file_actions_destroy", FunctionDescriptor.of(JAVA_INT, ADDRESS))
-    val addDup2 = handle(
+    val fileActionsInit = libcHandle("posix_spawn_file_actions_init", FunctionDescriptor.of(JAVA_INT, ADDRESS))
+    val fileActionsDestroy = libcHandle("posix_spawn_file_actions_destroy", FunctionDescriptor.of(JAVA_INT, ADDRESS))
+    val addDup2 = libcHandle(
         "posix_spawn_file_actions_adddup2",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
     )
 
     // glibc 2.27 on.
-    val memfdCreate = optional("memfd_create", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT), errnoState)
+    val memfdCreate = libcHandleOrNull("memfd_create", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT), errnoState)
 
     // glibc 2.34 on: without it a descriptor not close-on-exec stays open in the helper until it runs the program.
-    val addCloseFrom = optional(
+    val addCloseFrom = libcHandleOrNull(
         "posix_spawn_file_actions_addclosefrom_np",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT),
     )
@@ -135,8 +126,7 @@ internal fun loadLibc() {
     val _ = Libc.close
 }
 
-/** This process's `environ` entries as the bytes libc holds them, in their order. */
-internal fun inheritedEnvironment(): List<ByteArray> {
+internal actual fun inheritedEnvironment(): List<ByteArray> {
     val entries = Libc.environ.get(ADDRESS, 0).reinterpret(Long.MAX_VALUE)
     val found = mutableListOf<ByteArray>()
     var index = 0L
@@ -212,21 +202,21 @@ internal object FfmStarter : ChildStarter {
 
 /** [StreamCalls] through libc by FFM, passing memory from [arena]. */
 private class FfmStreamCalls(private val arena: Arena) : StreamCalls {
-    private val state = arena.allocate(Libc.stateLayout)
+    private val state = CapturedErrno.allocate(arena)
     private val pair = arena.allocate(JAVA_INT, 2)
 
     override fun pipe(
         nonblockingRead: Boolean,
         ends: IntArray,
     ): Int {
-        if (Libc.pipe2.invokeWithArguments(state, pair, OpenFlag.CLOEXEC.bit) as Int != 0) return Libc.errno(state)
+        if (Libc.pipe2.invokeWithArguments(state, pair, OpenFlag.CLOEXEC.bit) as Int != 0) return CapturedErrno.of(state)
         val read = pair.getAtIndex(JAVA_INT, 0)
         val write = pair.getAtIndex(JAVA_INT, 1)
         val nonblocking = OpenFlag.NONBLOCK.bit.toLong()
         if (nonblockingRead &&
             Libc.fcntl.invokeWithArguments(state, read, FcntlCommand.SETFL.code, nonblocking) as Int != 0
         ) {
-            val failure = Libc.errno(state)
+            val failure = CapturedErrno.of(state)
             closeFd(read)
             closeFd(write)
             return failure
@@ -257,7 +247,7 @@ private class FfmStreamCalls(private val arena: Arena) : StreamCalls {
         return opened(Libc.eventfd.invokeWithArguments(state, 0, flags) as Int)
     }
 
-    private fun opened(fd: Int): Opened = if (fd >= 0) Opened.of(fd) else Opened.failed(Libc.errno(state))
+    private fun opened(fd: Int): Opened = if (fd >= 0) Opened.of(fd) else Opened.failed(CapturedErrno.of(state))
 }
 
 /**
@@ -318,17 +308,17 @@ private fun spawn(
     overrides: HelperOverrides?,
     helper: HelperStart,
 ): Result<Spawned, ExecError.StartError> = Arena.ofConfined().use { arena ->
-    val state = arena.allocate(Libc.stateLayout)
+    val state = CapturedErrno.allocate(arena)
     val pair = arena.allocate(JAVA_INT, 2)
-    val type = SOCK_SEQPACKET or DescriptorFlag.CLOEXEC.bit
+    val type = SocketType.SEQPACKET.code or DescriptorFlag.CLOEXEC.bit
     if (Libc.socketpair.invokeWithArguments(state, AF_UNIX, type, 0, pair) as Int != 0) {
-        return@use Err(command.startFailed(Libc.errno(state)))
+        return@use Err(command.startFailed(CapturedErrno.of(state)))
     }
     val parentEnd = pair.getAtIndex(JAVA_INT, 0)
     val pairedEnd = pair.getAtIndex(JAVA_INT, 1)
     // Below the helper socket a move overwrites it; on it, dup2 onto itself keeps close-on-exec on older glibc.
     val childEnd = Libc.duplicate(state, pairedEnd, HELPER_SOCKET + 1L)
-    val moveFailure = if (childEnd < 0) Libc.errno(state) else 0
+    val moveFailure = if (childEnd < 0) CapturedErrno.of(state) else 0
     closeFd(pairedEnd)
     if (childEnd < 0) {
         closeFd(parentEnd)
@@ -403,7 +393,7 @@ private fun handOver(
     pid: Int,
     socket: Int,
 ): Result<Spawned, ExecError.StartError> {
-    val state = arena.allocate(Libc.stateLayout)
+    val state = CapturedErrno.allocate(arena)
     val unsent = send(arena, state, socket, startRequest(command, program, environment), messageBytes)
     // A helper that refused before reading all of it may have closed its end with its reason still waiting to be read.
     val gone = unsent == Errno.EPIPE.linux || unsent == Errno.ECONNRESET.linux
@@ -431,7 +421,7 @@ private fun handOver(
     if (greeting.cut || greeting.refused()) return failed(refused)
     val report = receive(arena, state, socket) as? HelperMessage ?: return Ok(Spawned(pid, greeting.fd))
     if (report.cut) return failed(refused)
-    val step = startStepOf(report.int(0))
+    val step = StartStep.fromOrNull(report.int(0))
     return failed(command.startFailure(step, report.int(4), name, program))
 }
 
@@ -441,22 +431,25 @@ private fun startRequest(
     program: String,
     environment: List<ByteArray>,
 ): ByteArray {
-    val body = ByteArrayOutputStream()
-    fun int(value: Int) = (0 until 4).forEach { body.write(value ushr (8 * it) and 0xff) }
+    val body = Buffer()
     fun field(bytes: ByteArray) {
-        int(bytes.size)
+        body.writeIntLe(bytes.size)
         body.write(bytes)
     }
     val directory = command.workingDirectory?.toString()
-    int((if (command.newSession) SPAWN_NEW_SESSION else 0) or (if (directory != null) SPAWN_HAS_DIRECTORY else 0))
+    body.writeIntLe(
+        (if (command.newSession) SPAWN_NEW_SESSION else 0) or (if (directory != null) SPAWN_HAS_DIRECTORY else 0),
+    )
     field(program.encodeUtf8())
     directory?.let { field(it.encodeUtf8()) }
-    int(command.argv.size)
+    body.writeIntLe(command.argv.size)
     command.argv.forEach { field(it.encodeUtf8()) }
-    int(environment.size)
+    body.writeIntLe(environment.size)
     environment.forEach(::field)
-    val size = body.size()
-    return ByteArray(4) { (size ushr (8 * it) and 0xff).toByte() } + body.toByteArray()
+    val request = Buffer()
+    request.writeIntLe(body.size.toInt())
+    request.transferFrom(body)
+    return request.readByteArray()
 }
 
 /** Sends [request] on [socket] in messages of at most [messageBytes]: 0, or the errno that stopped it. */
@@ -473,7 +466,7 @@ private fun send(
         val chunk = arena.allocate(size.toLong()).copyFrom(MemorySegment.ofArray(request.copyOfRange(at, at + size)))
         val written = Libc.write.invokeWithArguments(state, socket, chunk, size.toLong()) as Long
         if (written < 0) {
-            val errno = Libc.errno(state)
+            val errno = CapturedErrno.of(state)
             if (errno == Errno.EINTR.linux) continue
             return errno
         }
@@ -525,7 +518,7 @@ private fun receive(
     var reset = false
     while (true) {
         received = Libc.recvmsg.invokeWithArguments(state, socket, header, MessageFlag.CMSG_CLOEXEC.bit) as Long
-        errno = if (received < 0) Libc.errno(state) else 0
+        errno = if (received < 0) CapturedErrno.of(state) else 0
         if (errno == Errno.EINTR.linux) continue
         // A helper that closed with part of the start unread resets the socket, reported once ahead of its messages.
         if (errno == Errno.ECONNRESET.linux && !reset) {
@@ -537,8 +530,8 @@ private fun receive(
     if (received < 0) return HelperReply.Failed(errno)
     if (received == 0L) return HelperReply.Closed
     val passed = header.get(JAVA_LONG, SocketMessage.MSG_CONTROLLEN) >= SocketMessage.cmsgLen(fdBytes) &&
-        control.get(JAVA_INT, SocketMessage.CMSG_LEVEL) == SOL_SOCKET &&
-        control.get(JAVA_INT, SocketMessage.CMSG_TYPE) == SCM_RIGHTS
+        control.get(JAVA_INT, SocketMessage.CMSG_LEVEL) == ControlMessage.RIGHTS.level &&
+        control.get(JAVA_INT, SocketMessage.CMSG_TYPE) == ControlMessage.RIGHTS.type
     val cut = header.get(JAVA_INT, SocketMessage.MSG_FLAGS) and MessageFlag.TRUNC.bit != 0
     return HelperMessage(data, received, if (passed) control.get(JAVA_INT, SocketMessage.CMSG_DATA) else -1, cut)
 }
@@ -609,7 +602,7 @@ private fun cacheHome(): Result<Path, ExecError.Unsupported> = cacheHomeOf(BaseD
 
 /** The cache folder [dirs] names, or why it names none. */
 internal fun cacheHomeOf(dirs: Result<BaseDirs, DirsError>): Result<Path, ExecError.Unsupported> = when (dirs) {
-    is Ok -> Ok(Paths.get(dirs.value.cacheHome.toString()))
+    is Ok -> Ok(dirs.value.cacheHome)
     is Err -> Err(ExecError.Unsupported.CacheFolderUnknown(dirs.error))
 }
 
@@ -627,7 +620,7 @@ internal fun cStrings(arena: Arena, strings: List<ByteArray>): MemorySegment {
 
 /** Writes all of [bytes] to [fd]. Returns null when done or the child closed its end, else why not. */
 private fun writeAllWith(arena: Arena, fd: Int, bytes: ByteArray): ExecError.StdinFailed? {
-    val state = arena.allocate(Libc.stateLayout)
+    val state = CapturedErrno.allocate(arena)
     val buffer = arena.allocate(minOf(bytes.size, READ_SIZE).coerceAtLeast(1).toLong())
     var written = 0
     while (written < bytes.size) {
@@ -642,7 +635,7 @@ private fun writeAllWith(arena: Arena, fd: Int, bytes: ByteArray): ExecError.Std
                 continue
             }
             if (count == 0L) return WROTE_NONE
-            val errno = Libc.errno(state)
+            val errno = CapturedErrno.of(state)
             when (Errno.fromLinuxOrNull(errno)) {
                 Errno.EINTR -> continue
                 Errno.EPIPE -> return null

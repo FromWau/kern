@@ -1,5 +1,6 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -145,9 +146,27 @@ internal fun resolveXdg(
 
 /**
  * Whether [path] is a folder this user owns with access mode 0700, read through any link, as the XDG Base Directory
- * spec requires of `$XDG_RUNTIME_DIR`. False where the platform cannot tell.
+ * spec requires of `$XDG_RUNTIME_DIR`. False where the platform cannot tell. The owner is matched against the
+ * effective user id, which access is checked against, not the real one, whose home the account home is.
  */
-internal expect fun isPrivateFolder(path: Path): Boolean
+internal fun isPrivateFolder(path: Path): Boolean = folderStatusOrNull(path)?.isPrivateTo(effectiveUserId) == true
+
+/** What [isPrivateFolder] reads of a folder: whether it is one, its owner's user id and its mode bits. */
+internal class FolderStatus(
+    val isDirectory: Boolean,
+    val ownerId: Long,
+    val mode: Int,
+)
+
+/** Whether this is a folder owned by [userId] with access mode 0700; never when there is no [userId]. */
+internal fun FolderStatus.isPrivateTo(userId: Long?): Boolean =
+    isDirectory && ownerId == userId && (mode and PERMISSION_BITS) == PRIVATE_MODE
+
+/**
+ * The [FolderStatus] of [path], read through any link, or null when it cannot be read or the platform keeps no owner
+ * and mode bits.
+ */
+internal expect fun folderStatusOrNull(path: Path): FolderStatus?
 
 /** The owner's, the group's and everyone else's permission bits. */
 internal const val PERMISSION_BITS = 0b111_111_111

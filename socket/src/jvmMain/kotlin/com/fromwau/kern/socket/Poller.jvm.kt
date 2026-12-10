@@ -14,26 +14,25 @@ internal actual val systemPollerCalls: PollerCalls = FfmPollerCalls
 
 /** epoll and eventfd through the JDK's foreign function API. */
 private object FfmPollerCalls : PollerCalls {
-    override fun open(): Result<PollerFds, SocketError.Failed> = Arena.ofConfined().use { arena ->
+    override fun epollCreate(): Int = Arena.ofConfined().use { arena ->
         val call = LibC.Call(arena)
-        val epoll = LibC.epollCreate(call)
-        if (epoll < 0) return Err(SocketCall.EpollCreate.failed(call.errno))
-        val wake = LibC.eventfd(call)
-        if (wake < 0) {
-            val error = SocketCall.EventFd.failed(call.errno)
-            LibC.close(epoll)
-            return Err(error)
-        }
+        LibC.epollCreate(call).orMinusErrno(call)
+    }
+
+    override fun eventfd(): Int = Arena.ofConfined().use { arena ->
+        val call = LibC.Call(arena)
+        LibC.eventfd(call).orMinusErrno(call)
+    }
+
+    override fun addWake(
+        epoll: Int,
+        wake: Int,
+    ): Int = Arena.ofConfined().use { arena ->
+        val call = LibC.Call(arena)
         val event = arena.allocate(LibC.Layout.EPOLL_EVENT_BYTES)
         event.set(JAVA_INT, 0, EpollFlag.IN.bit)
         event.set(UNALIGNED_LONG, LibC.Layout.EPOLL_DATA, WAKE_ID)
-        if (LibC.epollCtl(call, epoll, EpollControl.ADD, wake, event) < 0) {
-            val error = SocketCall.EpollCtl.failed(call.errno)
-            LibC.close(wake)
-            LibC.close(epoll)
-            return Err(error)
-        }
-        Ok(PollerFds(epoll, wake))
+        LibC.epollCtl(call, epoll, EpollControl.ADD, wake, event).orMinusErrno(call)
     }
 
     override fun arm(
@@ -44,9 +43,7 @@ private object FfmPollerCalls : PollerCalls {
     ): EmptyResult<SocketError.Failed> = Arena.ofConfined().use { arena ->
         val call = LibC.Call(arena)
         val wanted = arena.allocate(LibC.Layout.EPOLL_EVENT_BYTES)
-        val readable = if (event.readable) EpollFlag.IN.bit or EpollFlag.RDHUP.bit else 0
-        val writable = if (event.writable) EpollFlag.OUT.bit else 0
-        wanted.set(JAVA_INT, 0, readable or writable or EpollFlag.ONESHOT.bit)
+        wanted.set(JAVA_INT, 0, event.wantedBits())
         wanted.set(UNALIGNED_LONG, LibC.Layout.EPOLL_DATA, event.id)
         val operation = if (add) EpollControl.ADD else EpollControl.MOD
         if (LibC.epollCtl(call, epoll, operation, fd, wanted) < 0) {
@@ -87,28 +84,14 @@ private object FfmPollerCalls : PollerCalls {
         }
     }
 
-    override fun close(fds: PollerFds) {
-        LibC.close(fds.wake)
-        LibC.close(fds.epoll)
+    override fun close(fd: Int) {
+        LibC.close(fd)
     }
 
     private const val BATCH = 64
 
     // x86-64 packs epoll_event, which puts its 64-bit data at offset 4.
     private val UNALIGNED_LONG = JAVA_LONG.withByteAlignment(1)
-}
-
-/** What [events] of the descriptor numbered [id] say: an error or a hang-up wakes its reader and its writer. */
-private fun pollEvent(
-    id: Long,
-    events: Int,
-): PollEvent {
-    val failed = EpollFlag.ERR.isIn(events) || EpollFlag.HUP.isIn(events)
-    return PollEvent(
-        id = id,
-        readable = failed || EpollFlag.IN.isIn(events) || EpollFlag.RDHUP.isIn(events),
-        writable = failed || EpollFlag.OUT.isIn(events),
-    )
 }
 
 internal actual fun startPollerThread(

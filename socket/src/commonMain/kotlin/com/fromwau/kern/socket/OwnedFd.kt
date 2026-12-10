@@ -3,7 +3,6 @@ package com.fromwau.kern.socket
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.result.map
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -36,23 +35,16 @@ public class OwnedFd(public val number: Int) : AutoCloseable {
     public fun dup(): Result<OwnedFd, SocketError> {
         if (!open.load()) return Err(SocketError.Closed)
         unableToReach?.let { return Err(SocketError.Unsupported(it)) }
-        return duplicateDescriptor(number).map(::OwnedFd)
+        val copy = systemSocketCalls.duplicate(number)
+        return if (copy < 0) Err(SocketCall.Duplicate.failed(-copy)) else Ok(OwnedFd(copy))
     }
 
     override fun close() {
-        if (open.compareAndSet(expectedValue = true, newValue = false)) closeDescriptor(number)
+        // Without libc there is no descriptor of this module's to close.
+        if (open.compareAndSet(expectedValue = true, newValue = false) && unableToReach == null) {
+            systemSocketCalls.close(number)
+        }
     }
 
     override fun toString(): String = "OwnedFd($number)"
-}
-
-internal fun closeDescriptor(number: Int) {
-    // Without libc there is no descriptor of this module's to close.
-    if (unableToReach == null) systemSocketCalls.close(number)
-}
-
-/** A new descriptor, closed on exec, open on the same file as [number]. */
-internal fun duplicateDescriptor(number: Int): Result<Int, SocketError> {
-    val copy = systemSocketCalls.duplicate(number)
-    return if (copy < 0) Err(SocketCall.Duplicate.failed(-copy)) else Ok(copy)
 }

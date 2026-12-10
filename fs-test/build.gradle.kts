@@ -11,14 +11,14 @@ kotlin {
     applyDefaultHierarchyTemplate()
 
     sourceSets {
-        // JVM and Android make links and set modes through the same java.nio calls.
+        // JVM and Android make hard links through java.nio and FIFOs through the mkfifo command.
         val jvmAndroidMain = create("jvmAndroidMain") {
             dependsOn(commonMain.get())
         }
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
 
-        // Linux and Apple share link, chmod and mkfifo, which Windows does not have.
+        // Linux and Apple make hard links and FIFOs through the same POSIX link and mkfifo.
         val posixMain = create("posixMain") {
             dependsOn(nativeMain.get())
         }

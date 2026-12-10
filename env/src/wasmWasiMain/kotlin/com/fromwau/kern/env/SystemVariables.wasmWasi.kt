@@ -7,27 +7,25 @@ import kotlin.wasm.WasmImport
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 
-public actual object SystemVariables : Variables {
-    // WASI has no lookup by name: the host hands over the whole list or nothing.
-    actual override fun get(name: String): String? = if (isVariableName(name)) all()[name] else null
+// WASI has no lookup by name: the host hands over the whole list or nothing.
+internal actual fun variableHere(name: String): String? = variablesHere()[name]
 
-    actual override fun all(): Map<String, String> = withScopedMemoryAllocator { allocator ->
-        val sizes = allocator.allocate(8)
-        if (environSizesGet(sizes.address.toInt(), (sizes + 4).address.toInt()) != SUCCESS) {
-            return@withScopedMemoryAllocator emptyMap()
-        }
-        val count = sizes.loadInt()
-        val bufferSize = (sizes + 4).loadInt()
-        if (count == 0) return@withScopedMemoryAllocator emptyMap()
-        val pointers = allocator.allocate(count * 4)
-        val buffer = allocator.allocate(bufferSize)
-        if (environGet(pointers.address.toInt(), buffer.address.toInt()) != SUCCESS) {
-            return@withScopedMemoryAllocator emptyMap()
-        }
-        val variables = LinkedHashMap<String, String>()
-        entriesOf(ByteArray(bufferSize) { (buffer + it).loadByte() }).forEach(variables::putEntry)
-        variables
+internal actual fun variablesHere(): Map<String, String> = withScopedMemoryAllocator { allocator ->
+    val sizes = allocator.allocate(8)
+    if (environSizesGet(sizes.address.toInt(), (sizes + 4).address.toInt()) != SUCCESS) {
+        return@withScopedMemoryAllocator emptyMap()
     }
+    val count = sizes.loadInt()
+    val bufferSize = (sizes + 4).loadInt()
+    if (count == 0) return@withScopedMemoryAllocator emptyMap()
+    val pointers = allocator.allocate(count * 4)
+    val buffer = allocator.allocate(bufferSize)
+    if (environGet(pointers.address.toInt(), buffer.address.toInt()) != SUCCESS) {
+        return@withScopedMemoryAllocator emptyMap()
+    }
+    val variables = LinkedHashMap<String, String>()
+    entriesOf(ByteArray(bufferSize) { (buffer + it).loadByte() }).forEach(variables::putEntry)
+    variables
 }
 
 private const val SUCCESS = 0

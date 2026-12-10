@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.div
+import com.fromwau.kern.host.Errno
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
@@ -24,11 +25,8 @@ import platform.darwin.NOTE_WRITE
 import platform.darwin.kevent
 import platform.darwin.kqueue
 import platform.posix.EINTR
-import platform.posix.ELOOP
 import platform.posix.EMFILE
 import platform.posix.ENFILE
-import platform.posix.ENOENT
-import platform.posix.ENOTDIR
 import platform.posix.O_CLOEXEC
 import platform.posix.O_EVTONLY
 import platform.posix.O_NONBLOCK
@@ -59,8 +57,7 @@ internal actual fun openFolderWaker(
     for (folder in folders.keys) {
         val folderFd = open(folder.toString(), O_EVTONLY or O_CLOEXEC)
         val refusal = when {
-            // A file where a folder on the way belongs, or links that go round, can still turn into the folder.
-            folderFd < 0 && (errno == ENOENT || errno == ENOTDIR || errno == ELOOP) -> FolderWatch.Missing
+            folderFd < 0 && leavesPathMissing(Errno.hereOrNull(errno)) -> FolderWatch.Missing
             folderFd < 0 -> FolderWatch.Refused(failed("open $folder"))
             !register(queue, folderFd) -> FolderWatch.Refused(failed("kevent $folder"))
             else -> null

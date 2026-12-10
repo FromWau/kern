@@ -71,6 +71,12 @@ public enum class SystemCause {
     /** A name, or the whole path, is longer than the file system or the system allows: `ENAMETOOLONG`. */
     NameTooLong,
 
+    /** The path is a folder where the call needs a file, as opening a folder for writing: `EISDIR`. */
+    IsADirectory,
+
+    /** The system, its file system or the call does not support what was asked: `ENOSYS`, `ENOTSUP`. */
+    Unsupported,
+
     /** A refusal kern names no cause for; the raw number beside it says which. */
     Other,
 
@@ -79,7 +85,7 @@ public enum class SystemCause {
     public companion object {
         /** The cause the error number [errno], as this platform numbers it, stands for. */
         public fun ofErrno(errno: Int): SystemCause =
-            Errno.entries.firstOrNull { it.valueHere() == errno }?.cause ?: Other
+            Errno.hereOrNull(errno)?.cause ?: Other
 
         /**
          * [ofErrno] for a call that starts a process or thread, as `fork`, `posix_spawn` and `pthread_create`, whose
@@ -90,7 +96,7 @@ public enum class SystemCause {
 
         /** The cause the error name [name] stands for, such as Node's `ENOSPC` in an error's `code`. */
         public fun ofErrnoName(name: String): SystemCause =
-            Errno.entries.firstOrNull { it.name == name }?.cause ?: Other
+            Errno.namedOrNull(name)?.cause ?: Other
 
         /** The cause the Win32 error [code], as `GetLastError` answers it, stands for. */
         @InternalKernApi

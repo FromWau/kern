@@ -197,6 +197,22 @@ public enum class AppendState {
 }
 
 /**
+ * The [AppendState] of an open file whose key is [opened], given whether it has no name left ([deleted], null where
+ * the platform cannot tell) and the key of what its path names now, null for nothing.
+ */
+internal fun appendStateOf(
+    deleted: Boolean?,
+    keyAtPath: Any?,
+    opened: Any,
+): AppendState = when {
+    // Gone from every name, whatever name reached it: unlike a read, a magic link changes nothing here.
+    deleted == true -> AppendState.Deleted
+    keyAtPath == opened -> AppendState.Same
+    deleted == null -> AppendState.Unknown
+    else -> AppendState.Moved
+}
+
+/**
  * Opens [path], which is a regular file or nothing, for appending. With [permissions], a file the open creates is
  * never wider than them, and the file gets them before it is handed over, where the platform has POSIX permissions;
  * without, a file the open creates asks for [newMode], which the umask narrows.

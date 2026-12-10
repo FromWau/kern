@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
@@ -26,10 +27,6 @@ import platform.posix.fstat
 import platform.posix.stat
 import platform.posix.nanosleep
 import platform.posix.timespec
-
-private const val MILLIS_PER_SECOND = 1000L
-
-private const val NANOS_PER_MILLI = 1_000_000L
 
 /**
  * `fcntl`, the same primitive the JVM's `FileChannel.lock` uses, so a native holder and a JVM one contend with
@@ -93,8 +90,7 @@ internal fun tryOsLockAt(
 @OptIn(ExperimentalForeignApi::class)
 private fun Opening.keyThere(): Any? = memScoped {
     val info = alloc<stat>()
-    val found = if (followLinks) stat(path.toString(), info.ptr) else statusAt(folder, name, info.ptr)
-    if (found == 0) info.key() else null
+    if (statThere(info)) info.key() else null
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -108,8 +104,10 @@ public actual fun fileKeyOrNull(path: Path): Any? = memScoped {
 internal actual fun sleepMillis(millis: Long): Boolean = memScoped {
     val asked = alloc<timespec>()
     val left = alloc<timespec>()
-    asked.tv_sec = (millis / MILLIS_PER_SECOND).convert()
-    asked.tv_nsec = (millis % MILLIS_PER_SECOND * NANOS_PER_MILLI).convert()
+    millis.milliseconds.toComponents { seconds, nanoseconds ->
+        asked.tv_sec = seconds.convert()
+        asked.tv_nsec = nanoseconds.convert()
+    }
     while (nanosleep(asked.ptr, left.ptr) != 0 && errno == EINTR) {
         asked.tv_sec = left.tv_sec
         asked.tv_nsec = left.tv_nsec

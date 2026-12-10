@@ -1,12 +1,27 @@
 package com.fromwau.kern.socket
 
 import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 
-/** The epoll and eventfd calls and the thread [SharedPoller] runs on, as the JVM's FFM and Kotlin/Native reach them. */
+/**
+ * The epoll and eventfd calls and the thread [SharedPoller] runs on, as the JVM's FFM and Kotlin/Native reach them.
+ *
+ * [epollCreate], [eventfd] and [addWake] answer as the system call does, but with minus the errno where it failed.
+ */
 internal interface PollerCalls {
-    /** A new epoll holding an eventfd that [wake] makes readable, reported as [WAKE_ID]. */
-    fun open(): Result<PollerFds, SocketError.Failed>
+    /** A new epoll's descriptor, closed on exec. */
+    fun epollCreate(): Int
+
+    /** A new non-blocking eventfd's descriptor, closed on exec. */
+    fun eventfd(): Int
+
+    /** 0 once [wake] is in [epoll], reported as [WAKE_ID] whenever it is readable. */
+    fun addWake(
+        epoll: Int,
+        wake: Int,
+    ): Int
 
     /** Arms [fd] one-shot to report [event] once what it asks for holds, adding [fd] to [epoll] where [add]. */
     fun arm(
@@ -27,7 +42,7 @@ internal interface PollerCalls {
     /** Ends the wait [await] is in on [fds], and every later one at once. */
     fun wake(fds: PollerFds)
 
-    fun close(fds: PollerFds)
+    fun close(fd: Int)
 
     fun startThread(
         name: String,
@@ -37,6 +52,30 @@ internal interface PollerCalls {
 
 /** An epoll's descriptor and the eventfd beside it that ends its waits. */
 internal data class PollerFds(val epoll: Int, val wake: Int)
+
+/** A new epoll holding an eventfd that [PollerCalls.wake] makes readable; closes what it opened where a step fails. */
+internal fun PollerCalls.openPoller(): Result<PollerFds, SocketError.Failed> {
+    val epoll = epollCreate()
+    if (epoll < 0) return Err(SocketCall.EpollCreate.failed(-epoll))
+    val wake = eventfd()
+    if (wake < 0) {
+        close(epoll)
+        return Err(SocketCall.EventFd.failed(-wake))
+    }
+    val added = addWake(epoll, wake)
+    if (added < 0) {
+        close(wake)
+        close(epoll)
+        return Err(SocketCall.EpollCtl.failed(-added))
+    }
+    return Ok(PollerFds(epoll, wake))
+}
+
+/** Closes the eventfd, then the epoll it was in. */
+internal fun PollerCalls.close(fds: PollerFds) {
+    close(fds.wake)
+    close(fds.epoll)
+}
 
 /** What a descriptor numbered [id] by [SharedPoller] is, or is asked to be: readable, writable or both. */
 internal data class PollEvent(val id: Long, val readable: Boolean, val writable: Boolean)

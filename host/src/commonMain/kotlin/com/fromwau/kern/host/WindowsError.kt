@@ -17,6 +17,8 @@ internal enum class WindowsError(
     ERROR_INVALID_DRIVE(15u, SystemCause.NotFound),
     ERROR_BAD_NETPATH(53u, SystemCause.NotFound),
     ERROR_BAD_NET_NAME(67u, SystemCause.NotFound),
+    ERROR_FILE_EXISTS(80u, SystemCause.AlreadyExists),
+    ERROR_ALREADY_EXISTS(183u, SystemCause.AlreadyExists),
     ERROR_WRITE_PROTECT(19u, SystemCause.ReadOnly),
     ERROR_HANDLE_DISK_FULL(39u, SystemCause.NoSpace),
     ERROR_DISK_FULL(112u, SystemCause.NoSpace),

@@ -83,9 +83,10 @@ private object PosixSocketCalls : SocketCalls {
     }
 
     override fun messages(): MessageCalls = PosixMessageCalls()
-
-    private fun Int.orMinusErrno(): Int = if (this < 0) -errno else this
 }
+
+/** This answer, or minus the errno where it is negative. */
+internal fun Int.orMinusErrno(): Int = if (this < 0) -errno else this
 
 /** `recvmsg` and `sendmsg` straight into and out of the arrays given, pinned for the call. */
 @OptIn(ExperimentalForeignApi::class)
@@ -158,11 +159,11 @@ private val NO_CONTROL = ByteArray(1)
 
 /** A socket address for `bind` and `connect`: [pointer], and its [length] in bytes. */
 @OptIn(ExperimentalForeignApi::class)
-internal class SocketAddress(val pointer: CPointer<sockaddr>, val length: socklen_t)
+private class SocketAddress(val pointer: CPointer<sockaddr>, val length: socklen_t)
 
 /** A `sockaddr_un` naming [pathBytes], from [socketPathBytes], as long as the family and those bytes. */
 @OptIn(ExperimentalForeignApi::class)
-internal fun MemScope.socketAddress(pathBytes: ByteArray): SocketAddress {
+private fun MemScope.socketAddress(pathBytes: ByteArray): SocketAddress {
     val address = alloc<sockaddr_un>()
     address.sun_family = AF_UNIX.convert()
     pathBytes.forEachIndexed { index, byte -> address.sun_path[index] = byte }

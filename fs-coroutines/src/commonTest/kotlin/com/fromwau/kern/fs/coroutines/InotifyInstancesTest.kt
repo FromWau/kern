@@ -1,24 +1,30 @@
 package com.fromwau.kern.fs.coroutines
 
-import com.fromwau.kern.fs.div
-import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.div
+import com.fromwau.kern.fs.readSymlink
+import com.fromwau.kern.fs.readText
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.result.assertSuccess
-import java.nio.file.Files
-import java.nio.file.Paths
+import com.fromwau.kern.result.getOrNull
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
 
-class InotifyInstancesJvmTest {
+/** How the one inotify instance of the process holds its watches, on Linux, for native and the JVM alike. */
+class InotifyInstancesTest {
     private val dir = scratchDir()
 
     @AfterTest
@@ -26,18 +32,9 @@ class InotifyInstancesJvmTest {
         dir.deleteRecursively().assertSuccess()
     }
 
-    /** The descriptors of this process that are inotify instances, each with how many watches it holds. */
-    private fun inotifyWatches(): Map<String, Int> = Files.list(Paths.get("/proc/self/fd")).use { fds ->
-        fds.toList()
-            .filter { fd -> runCatching { Files.readSymbolicLink(fd).toString() }.getOrNull() == "anon_inode:inotify" }
-            .associate { fd ->
-                val info = runCatching { Files.readString(Paths.get("/proc/self/fdinfo", fd.fileName.toString())) }
-                fd.fileName.toString() to info.getOrDefault("").lines().count { it.startsWith("inotify wd:") }
-            }
-    }
-
     @Test
     fun `200 watchers in 200 folders share one inotify instance that closes with the last of them`() = runBlocking {
+        if (hostOs != HostOs.Linux) return@runBlocking
         repeat(200) { (dir / "f$it" / "a.txt").writeText("a").assertSuccess() }
         val before = inotifyWatches().keys
         val started = List(200) { CompletableDeferred<Unit>() }
@@ -58,3 +55,12 @@ class InotifyInstancesJvmTest {
         assertEquals(before, inotifyWatches().keys, "the instance closes with the last watcher")
     }
 }
+
+/** The descriptors of this process that are inotify instances, each with how many watches it holds. */
+internal fun inotifyWatches(): Map<String, Int> = SystemFileSystem
+    .list(Path("/proc/self/fd"))
+    .filter { it.readSymlink().getOrNull()?.toString() == "anon_inode:inotify" }
+    .associate { fd ->
+        val info = Path("/proc/self/fdinfo", fd.name).readText().getOrNull().orEmpty()
+        fd.name to info.lines().count { it.startsWith("inotify wd:") }
+    }

@@ -50,9 +50,8 @@ internal fun baseDirFor(
     val home = userHome?.asRoot()
     val dirs = when (os) {
         HostOs.MacOs -> when (layout) {
-            DirLayout.Native -> appleBaseDir(pathVariable, home)
-            // As on Linux but with no runtime root, which no folder on macOS has the guarantees of.
-            DirLayout.Xdg -> resolveXdg(pathVariable, { home }, { tempRoot(pathVariable) }, isPrivateFolder = null)
+            DirLayout.Native -> macosBaseDir(pathVariable, home)
+            DirLayout.Xdg -> return macosXdgBaseDir(env, { home }, strict, ::tempRoot)
         }
         HostOs.Windows -> windowsBaseDir(pathVariable, home)
         else -> return linuxBaseDir(env, { home }, strict, isPrivateFolder)
@@ -61,23 +60,44 @@ internal fun baseDirFor(
 }
 
 /** macOS's roots under [userHome] as Foundation lays them out, with `$TMPDIR`, else `/tmp`, as the temp root. */
-internal fun appleBaseDir(
+internal fun macosBaseDir(
     env: (String) -> String?,
     userHome: String?,
 ): Result<BaseDirs, DirsError> {
     val home = userHome ?: return Err(DirsError.UnableToResolve(DirKind.Home))
-    val support = Path("$home/Library/Application Support")
+    return appleBaseDir(
+        home = Path(home),
+        support = Path("$home/Library/Application Support"),
+        caches = Path("$home/Library/Caches"),
+        temp = tempRoot(env),
+        systemSupport = listOf(SYSTEM_SUPPORT),
+    )
+}
 
+/**
+ * Apple's layout: [support], the user's Application Support, for config, data and state; [caches] for the cache; and
+ * [systemSupport], the Application Support folders shared by every user, as the system lists. A [support] or [caches]
+ * the system did not name is [DirsError.UnableToResolve].
+ */
+internal fun appleBaseDir(
+    home: Path,
+    support: Path?,
+    caches: Path?,
+    temp: Path,
+    systemSupport: List<Path>,
+): Result<BaseDirs, DirsError> {
+    val config = support ?: return Err(DirsError.UnableToResolve(DirKind.Config))
+    val cache = caches ?: return Err(DirsError.UnableToResolve(DirKind.Cache))
     return Ok(
         BaseDirs(
-            home = Path(home),
-            configHome = support,
-            dataHome = support,
-            stateHome = support,
-            cacheHome = Path("$home/Library/Caches"),
-            tempHome = tempRoot(env),
-            dataDirs = listOf(SYSTEM_SUPPORT),
-            configDirs = listOf(SYSTEM_SUPPORT),
+            home = home,
+            configHome = config,
+            dataHome = config,
+            stateHome = config,
+            cacheHome = cache,
+            tempHome = temp,
+            dataDirs = systemSupport,
+            configDirs = systemSupport,
             naming = AppNaming.Apple,
         ),
     )
@@ -127,6 +147,21 @@ internal fun linuxBaseDir(
 ): Result<BaseDirs, DirsError> {
     val variables = CheckedVariables(env)
     return resolveXdg(variables, accountHome, { tempRoot(variables) }, isPrivateFolder).withIgnored(variables, strict)
+}
+
+/**
+ * macOS's roots under the XDG layout: Linux's rules with [tempHome] as the temp root and no runtime root, which no
+ * folder on macOS has the guarantees of.
+ */
+internal fun macosXdgBaseDir(
+    env: (String) -> String?,
+    accountHome: () -> String?,
+    strict: Boolean,
+    tempHome: (CheckedVariables) -> Path,
+): Result<BaseDirs, DirsError> {
+    val variables = CheckedVariables(env)
+    return resolveXdg(variables, accountHome, { tempHome(variables) }, isPrivateFolder = null)
+        .withIgnored(variables, strict)
 }
 
 /** Where scratch files go on Linux and macOS: `$TMPDIR`, else `/tmp`. */

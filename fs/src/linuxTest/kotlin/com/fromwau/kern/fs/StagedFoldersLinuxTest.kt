@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
@@ -44,5 +45,10 @@ class StagedFoldersLinuxTest {
 
         made.assertError<FileError.WriteFailed>()
         assertEquals(emptyList(), SystemFileSystem.list(dir))
+    }
+
+    @Test
+    fun `EINVAL from renameat2 is Unavailable as a file system that does not take the flag`() {
+        assertEquals(NoReplaceRename.Unavailable, noReplaceFailure(Errno.EINVAL.linux, dir / "pkg"))
     }
 }

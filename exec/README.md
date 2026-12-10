@@ -254,8 +254,8 @@ later. The helper then becomes your program, keeping its pid, and starts it exac
 - **A cache folder only where no memfd may run.** The helper leaves no file behind. Where the system refuses an
   executable memfd (`vm.memfd_noexec = 2`), it is written instead to `kern/exec` in your cache folder (`~/.cache`, or
   `$XDG_CACHE_HOME`), readable and runnable by you alone, then opened and run from the descriptor its bytes were
-  checked from. That folder, `kern` and the cache folder itself must be yours alone, as kern-fs's `privateWriter`
-  takes a folder: owned by you, and neither writable nor readable by group or others (`chmod 700`).
+  checked from. That folder, `kern` and the cache folder itself must be yours alone: owned by you, and neither
+  writable nor readable by group or others (`chmod 700`).
   Where one is not, it cannot be written, another file holds the helper's name, or the folder is on a `noexec` mount,
   every `start` is `Unsupported.HelperUnusable`, whose `why` says which and whose `path` names the folder or file.
   A cache folder that cannot be found at all (no `HOME`) is `Unsupported.CacheFolderUnknown`. Deleting the file

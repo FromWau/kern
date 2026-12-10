@@ -16,10 +16,6 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.system.exitProcess
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.staticCFunction
-import platform.posix.EAGAIN
-import platform.posix.EMFILE
-import platform.posix.ENFILE
-import platform.posix.ENOMEM
 
 private val handler = AtomicReference<((ShutdownRequest) -> Int?)?>(null)
 
@@ -37,11 +33,8 @@ private object SignalStop : ShutdownStop {
 }
 
 /** Maps the C install's errno to its result. */
-private fun installed(failure: Int): EmptyResult<ShutdownError> = when (failure) {
-    0 -> Ok(Unit)
-    EMFILE, ENFILE, EAGAIN, ENOMEM -> Err(ShutdownError.OutOfResources)
-    else -> Err(ShutdownError.System(failure))
-}
+private fun installed(failure: Int): EmptyResult<ShutdownError> =
+    if (failure == 0) Ok(Unit) else Err(shutdownErrorOf(failure))
 
 /** Runs on the C reader thread, outside any signal handler, for the first request only. */
 private fun onSignal(signal: Int) {

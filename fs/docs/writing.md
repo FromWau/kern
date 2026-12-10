@@ -311,7 +311,7 @@ something you did not expect.
 - A write in place clears the file's setuid and setgid bits before any content goes in, as Linux does for a writer
   that is not root. New content never runs with privileges nobody gave it.
 - `copyTo(target, keepAttributes = true)` asks for the source's bits, so the copy gets its setuid and setgid bits once
-  its content is in. The JVM and Android copy only the read, write and execute bits.
+  its content is in.
 
 **`ownerOnly`:**
 

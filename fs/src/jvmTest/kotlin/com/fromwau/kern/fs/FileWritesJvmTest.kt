@@ -481,6 +481,37 @@ class FileWritesJvmTest {
     }
 
     @Test
+    fun `a bare failure of a path running through a file or a link to one is an absent lookup`() {
+        val file = (dir / "file").writeRaw("x")
+        val links = TestLinks()
+        try {
+            val toFile = links.make(dir / "to-file", file)
+
+            for (through in listOf(file / "a" / "b", toFile / "a")) {
+                val failure = FileSystemException(through.toString())
+                assertEquals(PathProbe.Absent, failure.asProbe())
+            }
+        } finally {
+            links.removeAll()
+        }
+    }
+
+    @Test
+    fun `a bare failure below a folder or a link to one is a denied lookup`() {
+        val links = TestLinks()
+        try {
+            val toFolder = links.make(dir / "to-folder", dir)
+
+            for (below in listOf(dir / "missing" / "a", toFolder / "missing" / "a")) {
+                val failure = FileSystemException(below.toString())
+                assertEquals(PathProbe.Denied(failure), failure.asProbe())
+            }
+        } finally {
+            links.removeAll()
+        }
+    }
+
+    @Test
     fun `a symlink pointing at itself is a Loop carrying the system's message and a walk passes over it`() {
         val notebook = dir / "linky"
         createDirectoriesRaw(notebook)

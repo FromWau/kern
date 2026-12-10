@@ -1,28 +1,22 @@
 package com.fromwau.kern.fs.coroutines
 
-import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ULongVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.plus
-import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.reinterpret
-import kotlinx.cinterop.sizeOf
-import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlinx.io.files.Path
 import platform.linux.EFD_CLOEXEC
 import platform.linux.EFD_NONBLOCK
 import platform.linux.IN_CLOEXEC
 import platform.linux.IN_NONBLOCK
-import platform.linux.eventfd
 import platform.linux.inotify_add_watch
-import platform.linux.inotify_event
 import platform.linux.inotify_init1
 import platform.linux.inotify_rm_watch
 import platform.posix.POLLIN
@@ -42,17 +36,11 @@ internal actual fun openFolderWaker(
 
 @OptIn(ExperimentalForeignApi::class)
 private object NativeInotifyCalls : InotifyCalls {
-    override fun open(): OpenedInotify {
-        val inotify = inotify_init1(IN_NONBLOCK or IN_CLOEXEC)
-        if (inotify < 0) return OpenedInotify.Refused(failed("inotify_init1"))
-        val wake = eventfd(0.convert(), EFD_NONBLOCK or EFD_CLOEXEC)
-        if (wake < 0) {
-            val why = failed("eventfd")
-            val _ = platform.posix.close(inotify)
-            return OpenedInotify.Refused(why)
-        }
-        return InotifyFds(inotify, wake)
-    }
+    override fun inotifyInit(): Int = inotify_init1(IN_NONBLOCK or IN_CLOEXEC).orMinusErrno()
+
+    override fun eventfd(): Int = platform.linux.eventfd(0.convert(), EFD_NONBLOCK or EFD_CLOEXEC).orMinusErrno()
+
+    private fun Int.orMinusErrno(): Int = if (this < 0) -errno else this
 
     override fun addWatch(
         fd: Int,
@@ -90,20 +78,11 @@ private object NativeInotifyCalls : InotifyCalls {
         inotifyWait(ready, requests[1].revents.toInt(), errno)
     }
 
-    override fun read(fd: Int): List<InotifyRecord>? = memScoped {
-        val buffer = allocArray<ByteVar>(INOTIFY_BUFFER_BYTES)
-        val length = read(fd, buffer, INOTIFY_BUFFER_BYTES.convert())
+    override fun read(fd: Int): List<InotifyRecord>? {
+        val buffer = ByteArray(INOTIFY_BUFFER_BYTES)
+        val length = buffer.usePinned { read(fd, it.addressOf(0), INOTIFY_BUFFER_BYTES.convert()) }
         if (length < 0) return failedRead(errno)
-        val records = mutableListOf<InotifyRecord>()
-        val header = sizeOf<inotify_event>()
-        var offset = 0L
-        while (offset < length) {
-            val event = (buffer + offset)!!.reinterpret<inotify_event>().pointed
-            val name = if (event.len == 0u) null else (buffer + offset + header)!!.toKString()
-            records += InotifyRecord(event.wd, event.mask.toInt(), name)
-            offset += header + event.len.toLong()
-        }
-        records
+        return inotifyRecords(buffer, length.toInt())
     }
 
     override fun wake(fds: InotifyFds) {
@@ -114,8 +93,7 @@ private object NativeInotifyCalls : InotifyCalls {
         }
     }
 
-    override fun close(fds: InotifyFds) {
-        val _ = platform.posix.close(fds.inotify)
-        val _ = platform.posix.close(fds.wake)
+    override fun close(fd: Int) {
+        val _ = platform.posix.close(fd)
     }
 }

@@ -39,6 +39,9 @@ class ErrnoWasiTest {
             Errno.ESRCH to 71,
             Errno.ENOEXEC to 45,
             Errno.EBUSY to 10,
+            Errno.EISDIR to 31,
+            Errno.ENOSYS to 52,
+            Errno.ENOTSUP to 58,
         )
         assertEquals(expected, Errno.entries.associateWith { it.wasi })
     }

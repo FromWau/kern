@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.isNode
 import com.fromwau.kern.result.Err
@@ -63,11 +64,7 @@ private class NodeStream(private val stream: Stream) {
         val holder = if (stream == Stream.Out) ErrorHolder.Stdout else ErrorHolder.Stderr
         val code = keptErrorCode(holder.index, key) ?: return null
         val errno = keptErrorErrno(holder.index, key)
-        return when {
-            code == "EPIPE" -> WriteError.BrokenPipe(stream)
-            errno != null -> WriteError.Refused(stream, SystemCause.ofErrnoName(code), errno)
-            else -> WriteError.Unknown(stream)
-        }
+        return writeErrorOf(stream, SystemCause.ofErrnoName(code), errno, closedPipe = code == "EPIPE")
     }
 }
 
@@ -97,17 +94,10 @@ private fun nodeReadLatin1(fd: Int, size: Int): String? = js(
     })()""",
 )
 
-private fun nodeReadError(): ReadError {
-    val code = keptErrorCode(ErrorHolder.Global.index, READ_ERROR)
-    val errno = keptErrorErrno(ErrorHolder.Global.index, READ_ERROR)
-    return when {
-        code == "EISDIR" -> ReadError.IsADirectory
-        // Closed, or open only for writing: there is no standard input to read.
-        code == "EBADF" -> ReadError.Unavailable
-        code != null && errno != null -> ReadError.Refused(SystemCause.ofErrnoName(code), errno)
-        else -> ReadError.Unknown()
-    }
-}
+private fun nodeReadError(): ReadError = readErrorOf(
+    keptErrorCode(ErrorHolder.Global.index, READ_ERROR)?.let(Errno::namedOrNull),
+    keptErrorErrno(ErrorHolder.Global.index, READ_ERROR),
+)
 
 // Asked of the descriptor rather than process.stdin, whose first use turns standard input into a stream.
 private fun nodeIsATty(fd: Int): Boolean = js(

@@ -20,11 +20,6 @@ private val handlerDone = CountDownLatch(1)
 @Volatile
 private var handlerExitCode = 0
 
-private val stopRequest = AtomicReference<ShutdownRequest?>(null)
-
-@Volatile
-private var stopExitCode: Int? = null
-
 @Volatile
 private var threadsAtRequest: Set<Thread> = emptySet()
 
@@ -36,17 +31,13 @@ private val kernExitThread = AtomicReference<Thread?>(null)
 /** The shutdown hook the last install created, for tests to check it is registered only when the install succeeded. */
 internal var lastShutdownHook: Thread? = null
 
-private object SignalStop : ShutdownStop {
-    override val requested: Boolean get() = stopRequest.get() != null
-    override val request: ShutdownRequest? get() = stopRequest.get()
-}
-
 internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError> =
     installSignals(onSignal = { request -> onSignal(request, onRequest) }, hook = ::awaitHandler)
 
 internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, ShutdownError> {
-    stopExitCode = exitCode
-    return installSignals(onSignal = ::onStopSignal, hook = ::endStopped).map { SignalStop }
+    val stop = RecordedStop(exitCode)
+    return installSignals(onSignal = { request -> onStopSignal(stop, request) }, hook = { endStopped(stop) })
+        .map { stop }
 }
 
 // sun.misc.Signal lives in jdk.unsupported, which a jlink image may leave out; asked by name, so nothing loads it.
@@ -107,13 +98,11 @@ private fun onSignal(
     if (!requested.compareAndSet(false, true)) Runtime.getRuntime().halt(request.exitCode)
     val thread = Thread(
         {
-            handlerExitCode = request.exitCode
             // Even when printing what the handler threw fails, the process must still end with the request's code.
-            try {
-                handlerExitCode = onRequest(request) ?: request.exitCode
-            } finally {
+            exitAfterHandler(request, onRequest) { exitCode ->
+                handlerExitCode = exitCode
                 handlerDone.countDown()
-                exitProcess(handlerExitCode)
+                exitProcess(exitCode)
             }
         },
         "kern shutdown handler",
@@ -125,11 +114,11 @@ private fun onSignal(
     thread.start()
 }
 
-private fun onStopSignal(request: ShutdownRequest) {
+private fun onStopSignal(stop: RecordedStop, request: ShutdownRequest) {
     // Set before the request is visible, so the hook never sees a request without it.
     threadsAtRequest = Thread.getAllStackTraces().keys
-    if (!stopRequest.compareAndSet(null, request)) Runtime.getRuntime().halt(request.exitCode)
-    val exit = Thread({ exitOnceMainReturned(stopExitCodeFor(request)) }, "kern stop exit")
+    stop.onRequest(request)?.let(Runtime.getRuntime()::halt)
+    val exit = Thread({ exitOnceMainReturned(stop.exitCodeFor(request)) }, "kern stop exit")
     exit.isDaemon = true
     kernExitThread.set(exit)
     exit.start()
@@ -145,8 +134,8 @@ private fun exitOnceMainReturned(exitCode: Int) {
 }
 
 /** Ends a stopped process with its code once the other shutdown hooks are done. */
-private fun endStopped() {
-    val request = stopRequest.get() ?: return
+private fun endStopped(stop: RecordedStop) {
+    val request = stop.request ?: return
     val ending = Thread.getAllStackTraces().keys.firstOrNull { it.exitRole() == ExitRole.Owner }
     if (ending != null) {
         // The exit starts every hook before it joins the first one.
@@ -162,10 +151,8 @@ private fun endStopped() {
             .filter { !it.isDestroyJavaVm() }
             .forEach { it.joinUnlessExiting() }
     }
-    Runtime.getRuntime().halt(stopExitCodeFor(request))
+    Runtime.getRuntime().halt(stop.exitCodeFor(request))
 }
-
-private fun stopExitCodeFor(request: ShutdownRequest): Int = stopExitCode ?: request.exitCode
 
 /** Waits for this thread to end, but not when it is blocked calling exit, as it would wait for this hook forever. */
 private fun Thread.joinUnlessExiting() {

@@ -1,0 +1,51 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
+package com.fromwau.kern.process
+
+import com.fromwau.kern.host.SystemCause
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+
+/** Runs [onRequest] and then [exit]s with its code, or with the request's own when it returns null or throws. */
+internal fun exitAfterHandler(
+    request: ShutdownRequest,
+    onRequest: (ShutdownRequest) -> Int?,
+    exit: (Int) -> Unit,
+) {
+    var exitCode = request.exitCode
+    try {
+        exitCode = onRequest(request) ?: request.exitCode
+    } finally {
+        exit(exitCode)
+    }
+}
+
+/** A stop that records the first request; a later one ends the process at once with its own code. */
+internal class RecordedStop(private val exitCode: Int?) : ShutdownStop {
+    private val first = AtomicReference<ShutdownRequest?>(null)
+    private val laterRequest = AtomicBoolean(false)
+
+    override val request: ShutdownRequest? get() = first.load()
+
+    override val requested: Boolean get() = request != null
+
+    /** Records the first request and returns null, or returns the code a later request exits with at once. */
+    fun onRequest(request: ShutdownRequest): Int? {
+        if (first.compareAndSet(expectedValue = null, newValue = request)) return null
+        laterRequest.store(true)
+        return request.exitCode
+    }
+
+    /** The code the process ends with after [request], the first one. */
+    fun exitCodeFor(request: ShutdownRequest): Int = exitCode ?: request.exitCode
+
+    /** The code to set as the process exits, or null to leave the exit's own. */
+    fun exitCodeAtExit(): Int? = if (laterRequest.load()) null else request?.let(::exitCodeFor)
+}
+
+/** The error for the system's [errno] from a failed install, which starts a thread and opens a pipe. */
+internal fun shutdownErrorOf(errno: Int): ShutdownError = when (SystemCause.ofStartErrno(errno)) {
+    SystemCause.TooManyOpenFiles, SystemCause.NoResources -> ShutdownError.OutOfResources
+    else -> ShutdownError.System(errno)
+}

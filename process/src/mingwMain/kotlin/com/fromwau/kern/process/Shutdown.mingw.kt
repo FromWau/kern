@@ -28,8 +28,7 @@ import platform.windows.WINBOOL
 
 private val handler = AtomicReference<((ShutdownRequest) -> Int?)?>(null)
 private val requested = AtomicBoolean(false)
-private val stopRequest = AtomicReference<ShutdownRequest?>(null)
-private val stopExitCode = AtomicReference<Int?>(null)
+private val stop = AtomicReference<RecordedStop?>(null)
 private val exitHookAdded = AtomicBoolean(false)
 
 /**
@@ -54,14 +53,10 @@ internal fun requestFor(event: DWORD): ShutdownRequest? = when (event.toInt()) {
 private fun onControlEvent(event: DWORD): WINBOOL {
     val request = requestFor(event) ?: return FALSE
     if (!requested.compareAndSet(expectedValue = false, newValue = true)) _exit(request.exitCode)
-    // Only reporting what the handler threw can throw here. Escaping this C callback would abort the process, so the
-    // failure ends it with the request's code instead, as a handler that throws does.
-    val exitCode = try {
-        checkNotNull(handler.load())(request) ?: request.exitCode
-    } catch (_: Throwable) {
-        request.exitCode
-    }
-    exitProcess(exitCode)
+    // Escaping this C callback would abort the process; exitAfterHandler exits with the request's code even when the
+    // handler, or reporting what it threw, throws.
+    exitAfterHandler(request, checkNotNull(handler.load()), ::exitProcess)
+    return TRUE
 }
 
 /**
@@ -69,7 +64,8 @@ private fun onControlEvent(event: DWORD): WINBOOL {
  * handler blocks and lets `main` finish in the time Windows gives it.
  */
 internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, ShutdownError> {
-    stopExitCode.store(exitCode)
+    val recorded = RecordedStop(exitCode)
+    stop.store(recorded)
     // atexit runs each registration, so a second installation, after one that failed further on, adds none.
     val addsHook = exitHookAdded.compareAndSet(expectedValue = false, newValue = true)
     if (addsHook && atexit(staticCFunction(::endStopped)) != 0) {
@@ -79,22 +75,18 @@ internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, Sh
     if (SetConsoleCtrlHandler(staticCFunction(::onStopControlEvent), TRUE) == FALSE) {
         return Err(ShutdownError.System(GetLastError().toInt()))
     }
-    return Ok(ConsoleStop)
-}
-
-private object ConsoleStop : ShutdownStop {
-    override val requested: Boolean get() = stopRequest.load() != null
-    override val request: ShutdownRequest? get() = stopRequest.load()
+    return Ok(recorded)
 }
 
 private fun onStopControlEvent(event: DWORD): WINBOOL {
     val request = requestFor(event) ?: return FALSE
-    if (!stopRequest.compareAndSet(expectedValue = null, newValue = request)) _exit(request.exitCode)
+    checkNotNull(stop.load()).onRequest(request)?.let(::_exit)
     if (request == ShutdownRequest.Hangup) Sleep(INFINITE)
     return TRUE
 }
 
 private fun endStopped() {
-    val request = stopRequest.load() ?: return
-    _exit(stopExitCode.load() ?: request.exitCode)
+    val recorded = stop.load() ?: return
+    val request = recorded.request ?: return
+    _exit(recorded.exitCodeFor(request))
 }

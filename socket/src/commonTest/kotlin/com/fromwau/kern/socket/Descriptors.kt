@@ -1,5 +1,7 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.fs.readSymlink
+import com.fromwau.kern.result.getOrNull
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
@@ -12,7 +14,7 @@ internal expect fun OwnedFd.writeAll(bytes: ByteArray)
 internal expect fun OwnedFd.readExactly(count: Int): ByteArray
 
 /** What descriptor [number] of this process is open on, as `/proc/self/fd` names it, or null where it is not open. */
-internal expect fun openFileOf(number: Int): String?
+internal fun openFileOf(number: Int): String? = Path("/proc/self/fd/$number").readSymlink().getOrNull()?.toString()
 
 /** Whether descriptor [number] is closed in a program this process executes. */
 internal expect fun isCloseOnExec(number: Int): Boolean

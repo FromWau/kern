@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -12,9 +13,7 @@ import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
-import platform.posix.EBADF
 import platform.posix.EINTR
-import platform.posix.EISDIR
 import platform.posix.FILE
 import platform.posix.clearerr
 import platform.posix.fflush
@@ -65,14 +64,7 @@ internal fun readChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
         val errno = posix_errno()
         // A signal that arrived before any byte did; nothing was read, so asking again loses nothing.
         if (errno == EINTR) continue
-        return Err(
-            when (errno) {
-                EISDIR -> ReadError.IsADirectory
-                // Closed, or open only for writing: there is no standard input to read.
-                EBADF -> ReadError.Unavailable
-                else -> ReadError.Refused(SystemCause.ofErrno(errno), errno)
-            },
-        )
+        return Err(readErrorOf(Errno.hereOrNull(errno), errno))
     }
 }
 
@@ -114,14 +106,8 @@ internal class StdioSink(
             clearerr(file)
             return true
         }
-        failure = errorOf(errno)
+        failure = writeErrorOf(stream, SystemCause.ofErrno(errno), errno, closedPipe = isClosedPipe(errno))
         return false
-    }
-
-    private fun errorOf(errno: Int): WriteError = if (isClosedPipe(errno)) {
-        WriteError.BrokenPipe(stream)
-    } else {
-        WriteError.Refused(stream, SystemCause.ofErrno(errno), errno)
     }
 }
 

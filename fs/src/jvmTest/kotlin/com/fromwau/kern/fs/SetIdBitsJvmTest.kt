@@ -2,7 +2,6 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.result.assertSuccess
 import java.nio.file.Files
-import java.nio.file.Paths
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,7 +17,7 @@ class SetIdBitsJvmTest {
     private fun fileWithMode(
         name: String,
         mode: Int,
-    ): Path = (dir / name).writeRaw("old").also { Files.setAttribute(Paths.get(it.toString()), "unix:mode", mode) }
+    ): Path = (dir / name).writeRaw("old").also { Files.setAttribute(it.toNio(), "unix:mode", mode) }
 
     private fun Path.modeBits(): Int? = info().assertSuccess().permissions?.bits
 
