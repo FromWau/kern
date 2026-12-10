@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -70,6 +71,19 @@ class SwitchSymlinkTest {
         assertEquals(Err(writeFailed(current, IOException("refused"), at = at)), switched)
         assertEquals(Ok(Path("release-1")), current.readSymlink())
         assertEquals(setOf(current, dir / "release-1"), SystemFileSystem.list(dir).toSet())
+    }
+
+    @Test
+    fun `a move that removed the old link and could not put it back is RestoreFailed naming the link`() {
+        createDirectoriesRaw(dir / "release-1")
+        links.make(current, Path("release-1"))
+        val notPutBack = OsCallFailure(SystemCause.Denied, current, "privilege not held")
+
+        val switched = current.switchSymlinkWith(Path("release-2")) { _, _ ->
+            LinkNotPutBack(notPutBack)
+        }
+
+        assertEquals(Err(FileError.RestoreFailed(current, SystemCause.Denied, notPutBack, backup = null)), switched)
     }
 
     @Test

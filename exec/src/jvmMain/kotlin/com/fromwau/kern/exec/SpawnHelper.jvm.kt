@@ -71,21 +71,10 @@ private fun sealedMemfd(helper: ByteArray): Int? = Arena.ofConfined().use { aren
     }
     if (made < 0) return null
     val fd = aboveHelperSocket(made, state).takeIf { it >= 0 } ?: return null
-    val bytes = arena.allocate(helper.size.toLong()).copyFrom(MemorySegment.ofArray(helper))
-    var written = 0L
-    while (written < helper.size) {
-        val wrote = Libc.write.invokeWithArguments(state, fd, bytes.asSlice(written), helper.size - written) as Long
-        when {
-            wrote > 0 -> written += wrote
-            wrote < 0 && CapturedErrno.of(state) == Errno.EINTR.linux -> continue
-            else -> {
-                closeFd(fd)
-                return null
-            }
-        }
-    }
     val seals = (Seal.WRITE.bit or Seal.GROW.bit or Seal.SHRINK.bit or Seal.SEAL.bit).toLong()
-    if (Libc.fcntl.invokeWithArguments(state, fd, FcntlCommand.ADD_SEALS.code, seals) as Int != 0) {
+    if (writeAllWith(arena, fd, helper) != null ||
+        Libc.fcntl.invokeWithArguments(state, fd, FcntlCommand.ADD_SEALS.code, seals) as Int != 0
+    ) {
         closeFd(fd)
         return null
     }

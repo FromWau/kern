@@ -20,7 +20,8 @@ a sink of your own.
 **Windows.** On the JVM on Windows the console is switched to neither virtual-terminal processing nor UTF-8.
 
 **A closed pipe ends a native process.** On Linux, the reader of a pipe can go away (`app | head -1`). The
-next console line then ends the process with `SIGPIPE`. To keep running, ignore `SIGPIPE` at the start of `main`. The
+next console line then ends the process with `SIGPIPE`. To keep running, call
+[kern:process](../../process/README.md#writes-to-a-closed-pipe)'s `handleWriteSignals()` at the start of `main`. The
 console sink then fails with `SinkError.Dropped`, carrying a `WriteError`, and the other sinks keep every entry.
 
 Each console sink holds its own handle on its stream. Once a write to it fails, that sink drops every entry until it is

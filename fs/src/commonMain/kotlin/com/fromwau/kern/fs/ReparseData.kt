@@ -36,6 +36,10 @@ private fun inWin32Spelling(nt: String): String {
     }
 }
 
+/** Whether the reparse [data] is a junction's. */
+internal fun isJunctionData(data: ByteArray): Boolean =
+    data.size >= REPARSE_HEADER_BYTES && data.uIntAt(0) == LinkTag.MountPoint.value
+
 private fun ByteArray.uShortAt(index: Int): Int =
     (this[index].toInt() and 0xFF) or ((this[index + 1].toInt() and 0xFF) shl 8)
 

@@ -119,9 +119,9 @@ public fun Path.createSymlink(target: Path): EmptyResult<FileError> {
  * and never no link. A new link holding [target] is made beside this one as `.<name>.<id>.link` and moved onto this
  * path, which replaces a link as a link, also when [target] does not exist yet. Where Windows native refuses to
  * rename onto a link to a folder, the old link is removed first, and for that moment nothing is at this path; a
- * rename that then fails puts the old link back. Only a link is replaced: anything else at this path is refused
- * before the new link is made. With nothing at this path, the link is made there, and the missing folders on the way
- * are created as [createDirectories] makes them.
+ * rename that then fails puts the old link back, a junction as a junction. Only a link is replaced: anything else at
+ * this path is refused before the new link is made. With nothing at this path, the link is made there, and the
+ * missing folders on the way are created as [createDirectories] makes them.
  *
  * ```kotlin
  * (dirs.data / "current").switchSymlinkTo(Path("release-43")).onError { println("still on the old release: $it") }
@@ -135,7 +135,9 @@ public fun Path.createSymlink(target: Path): EmptyResult<FileError> {
  *   [FileError.AlreadyExists] for a regular file or anything else there that is no link; [FileError.NameTooLong]
  *   naming [LongName.StagedLink] when this path's name is too long for the new link's, more than
  *   [MAX_STAGED_NAME_BYTES]; what creating the folders or [createSymlink] answers; or [FileError.WriteFailed] naming
- *   this path, with the new link as its [FailedAt.Temp], when the new link could not be moved into place.
+ *   this path, with the new link as its [FailedAt.Temp], when the new link could not be moved into place; or
+ *   [FileError.RestoreFailed] naming this path when Windows native removed the old link, the move failed, and the old
+ *   link could not be put back, so nothing is at this path.
  */
 public fun Path.switchSymlinkTo(target: Path): EmptyResult<FileError> = switchSymlinkWith(target, ::moveLink)
 

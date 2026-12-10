@@ -25,8 +25,8 @@ class SpawnHelperProtocolJvmTest {
 
     @Test
     fun `the request's flags are the helper's`() {
-        assertEquals(define("KERN_EXEC_NEW_SESSION"), SPAWN_NEW_SESSION)
-        assertEquals(define("KERN_EXEC_HAS_DIRECTORY"), SPAWN_HAS_DIRECTORY)
+        assertEquals(define("KERN_EXEC_NEW_SESSION"), SpawnRequestFlag.NewSession.bit)
+        assertEquals(define("KERN_EXEC_HAS_DIRECTORY"), SpawnRequestFlag.HasDirectory.bit)
     }
 
     @Test

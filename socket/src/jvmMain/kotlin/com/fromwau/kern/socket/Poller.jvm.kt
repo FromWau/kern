@@ -14,15 +14,9 @@ internal actual val systemPollerCalls: PollerCalls = FfmPollerCalls
 
 /** epoll and eventfd through the JDK's foreign function API. */
 private object FfmPollerCalls : PollerCalls {
-    override fun epollCreate(): Int = Arena.ofConfined().use { arena ->
-        val call = LibC.Call(arena)
-        LibC.epollCreate(call).orMinusErrno(call)
-    }
+    override fun epollCreate(): Int = withCall { call -> LibC.epollCreate(call).orMinusErrno(call) }
 
-    override fun eventfd(): Int = Arena.ofConfined().use { arena ->
-        val call = LibC.Call(arena)
-        LibC.eventfd(call).orMinusErrno(call)
-    }
+    override fun eventfd(): Int = withCall { call -> LibC.eventfd(call).orMinusErrno(call) }
 
     override fun addWake(
         epoll: Int,

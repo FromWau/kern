@@ -45,7 +45,10 @@ internal class RecordedStop(private val exitCode: Int?) : ShutdownStop {
 }
 
 /** The error for the system's [errno] from a failed install, which starts a thread and opens a pipe. */
-internal fun shutdownErrorOf(errno: Int): ShutdownError = when (SystemCause.ofStartErrno(errno)) {
+internal fun shutdownErrorOf(errno: Int): ShutdownError = shutdownErrorOf(SystemCause.ofStartErrno(errno), errno)
+
+/** The error for an install the system refused for [cause], with its own [code]. */
+internal fun shutdownErrorOf(cause: SystemCause, code: Int): ShutdownError = when (cause) {
     SystemCause.TooManyOpenFiles, SystemCause.NoResources -> ShutdownError.OutOfResources
-    else -> ShutdownError.System(errno)
+    else -> ShutdownError.System(code)
 }

@@ -1,5 +1,3 @@
-@file:OptIn(InternalKernApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.text.InternalKernApi

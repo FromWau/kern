@@ -14,9 +14,14 @@ internal const val SPAWN_HELPER_PROTOCOL: Int = 2
  */
 internal const val SPAWN_HELPER_REFUSED: Int = 2
 
-/** The request's flags: the child gets a session of its own, and a working directory follows the program. */
-internal const val SPAWN_NEW_SESSION: Int = 1
-internal const val SPAWN_HAS_DIRECTORY: Int = 2
+/** The flags that open the request, by their bits. */
+internal enum class SpawnRequestFlag(val bit: Int) {
+    /** The child gets a session of its own. */
+    NewSession(1),
+
+    /** A working directory follows the program. */
+    HasDirectory(2),
+}
 
 /** The descriptor the helper finds its socket at, its second argument. */
 internal const val HELPER_SOCKET: Int = 3

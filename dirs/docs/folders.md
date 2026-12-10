@@ -106,8 +106,8 @@ platform name the folder its own way.
   application turns into `-`. Case and every other character stay. An empty part is left out.
 - Windows nests the application's folder inside the organization's, both as given. An empty organization is left
   out.
-- A folder that comes out empty, `.`, `..`, holding `/` (or `\` on Windows) or a NUL, or longer than 255 bytes in
-  UTF-8 is `InvalidAppName`. A name of spaces is a folder name, as POSIX has it.
+- A folder that comes out empty, `.`, `..`, holding `/` (or `\` on Windows), a NUL or half of a surrogate pair
+  standing alone, or longer than 255 bytes in UTF-8 is `InvalidAppName`. A name of spaces is a folder name, as POSIX has it.
 - An `AppId` whose application, as given, is any of these is `InvalidAppName` too, even where naming would trim or
   drop it.
 

@@ -3,7 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.ffm.OpenFlag
 import kotlinx.io.files.Path
 
-// No call here opens a name inside an open folder, so a writer reaches each folder by its path.
+// A writer reaches each folder by its path here; Android has no call that opens a name inside an open folder.
 internal actual fun openLevel(path: Path): Level = openPathLevel(path)
 
 /**

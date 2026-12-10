@@ -45,11 +45,11 @@ internal class FfmCalls(private val arena: Arena) : ChildCalls {
         return 0
     }
 
-    override fun read(fd: Int, buffer: ByteArray, size: Int): ReadCount {
+    override fun read(fd: Int, buffer: ByteArray, size: Int): CallAnswer {
         val read = (Libc.read.invokeWithArguments(state, fd, nativeBuffer, size.toLong()) as Long).toInt()
-        if (read < 0) return ReadCount.failed(CapturedErrno.of(state))
+        if (read < 0) return CallAnswer.failed(CapturedErrno.of(state))
         MemorySegment.copy(nativeBuffer, JAVA_BYTE, 0L, buffer, 0, read)
-        return ReadCount.of(read)
+        return CallAnswer.of(read)
     }
 
     override fun pending(fd: Int): Int =

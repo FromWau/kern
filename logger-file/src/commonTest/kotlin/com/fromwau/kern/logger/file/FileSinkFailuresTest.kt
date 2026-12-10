@@ -15,8 +15,10 @@ import com.fromwau.kern.result.map
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.TestTimeSource
 import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 
 class FileSinkFailuresTest {
     private val dir = newTempDir()
@@ -44,6 +46,15 @@ class FileSinkFailuresTest {
         }
     }
 
+    /** Moves [from] to [to]; false, after saying so, where an open file cannot be moved, as on the JVM on Windows. */
+    private fun moved(from: Path, to: Path): Boolean = try {
+        SystemFileSystem.atomicMove(from, to)
+        true
+    } catch (_: Exception) {
+        println("skipped on this platform: an open log file cannot be moved")
+        false
+    }
+
     @Test
     fun `a batch retried after a write cut short inside its second line puts each line in the file once`() {
         val written = lineBytes(dir, batch[0]) + 5
@@ -69,6 +80,68 @@ class FileSinkFailuresTest {
 
         assertEquals(Ok(Unit), next)
         assertEquals(listOf("first", "second", "later"), file.messages())
+    }
+
+    @Test
+    fun `a close after a write cut short inside a line ends that line`() {
+        val sink = cutShortOnce(written = lineBytes(dir, batch[0]) + 5)
+
+        val _ = sink.writeBatch(batch, SinkConfig())
+        val closed = sink.close()
+
+        assertEquals(Ok(Unit), closed)
+        assertEquals(listOf("first", "second"), file.messages())
+        assertTrue(file.readRaw().endsWith("\n"))
+    }
+
+    @Test
+    fun `a close that cannot end a line a write cut short fails with why`() {
+        val written = lineBytes(dir, batch[0]) + 5
+        var appends = 0
+        val sink = testFileSink(file) { path ->
+            path.openAppend().map { opened ->
+                object : AppendFile by opened {
+                    override fun append(bytes: ByteArray): EmptyResult<FileError> {
+                        if (appends++ > 0) return Err(noSpace)
+                        val _ = opened.append(bytes.copyOf(written))
+                        return Err(FileError.PartlyWritten(path, written.toLong(), SystemCause.NoSpace, errno = 28))
+                    }
+                }
+            }
+        }
+
+        val _ = sink.writeBatch(batch, SinkConfig())
+        val closed = sink.close()
+
+        assertEquals(Err(SinkError.Dropped(noSpace)), closed)
+    }
+
+    @Test
+    fun `a retry after the file was moved between a cut and the retry writes the cut line whole into the new file`() {
+        val sink = cutShortOnce(written = lineBytes(dir, batch[0]) + 5)
+        val rotated = Path(dir, "app.log.1")
+
+        val _ = sink.writeBatch(batch, SinkConfig())
+        if (!moved(file, rotated)) return
+        val retried = sink.writeBatch(batch, SinkConfig())
+        val _ = sink.close()
+
+        val first = rotated.lines().first()
+        assertEquals(Ok(Unit), retried)
+        assertEquals(listOf("second", "third").map { first.replace("first", it) }, file.lines())
+    }
+
+    @Test
+    fun `a close after the file was moved between a cut and the close puts nothing of the cut line in the new file`() {
+        val sink = cutShortOnce(written = lineBytes(dir, batch[0]) + 5)
+        val rotated = Path(dir, "app.log.1")
+
+        val _ = sink.writeBatch(batch, SinkConfig())
+        if (!moved(file, rotated)) return
+        val closed = sink.close()
+
+        assertEquals(Ok(Unit), closed)
+        assertEquals("", if (SystemFileSystem.exists(file)) file.readRaw() else "")
     }
 
     @Test

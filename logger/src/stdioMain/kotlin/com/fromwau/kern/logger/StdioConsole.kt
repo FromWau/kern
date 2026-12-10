@@ -1,5 +1,3 @@
-@file:OptIn(InternalKernApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -12,7 +10,6 @@ import com.fromwau.kern.terminal.defaultTerminal
 import com.fromwau.kern.terminal.err
 import com.fromwau.kern.terminal.out
 import com.fromwau.kern.terminal.withAnsi
-import com.fromwau.kern.text.InternalKernApi
 import kotlin.concurrent.Volatile
 import kotlinx.atomicfu.locks.ReentrantLock
 import kotlinx.atomicfu.locks.reentrantLock

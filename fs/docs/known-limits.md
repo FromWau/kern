@@ -53,7 +53,7 @@ copy of your own such as `.app.toml.before-my-edit.bak` is never counted.
 - Both are created afresh, never over a file at their name. They get the file's permissions, or `600` with
   `ownerOnly`, before any content goes in.
 
-**A `Writer` on the JVM and Android** can follow a folder swapped for a link just as a call reaches it.
+**A `Writer` on the JVM, Android and Windows** can follow a folder swapped for a link just as a call reaches it.
 [Writer](writer.md#reference) says more.
 
 **`createDirectoryAtomically` on the JVM and Android** can replace an empty folder made at the path between the last

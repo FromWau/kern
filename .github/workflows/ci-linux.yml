@@ -51,11 +51,15 @@ jobs:
           org.gradle.java.installations.fromEnv=$jdks
           EOF
 
+      - name: Read the Kotlin version
+        id: kotlin
+        run: echo "version=$(sed -nE 's/^kotlin = "(.*)"/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
+
       - name: Cache Kotlin/Native toolchain
         uses: actions/cache@v6
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
 
       # musl-gcc, which builds kern:exec's spawn helper as one static program.
       - name: Install musl-tools
@@ -71,7 +75,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: >-
           ./gradlew compileKotlinAndroidNativeArm64 compileKotlinAndroidNativeX64
-          compileKotlinAndroidNativeArm32 compileKotlinAndroidNativeX86 --continue
+          compileKotlinAndroidNativeArm32 compileKotlinAndroidNativeX86 -Pkern.androidNativeTargets=true
+          --continue
 
       # The arm64 runner has no Kotlin/Native compiler, so its test binaries are cross-linked here, and each module
       # lists them with the working directory and environment its test task would give them.

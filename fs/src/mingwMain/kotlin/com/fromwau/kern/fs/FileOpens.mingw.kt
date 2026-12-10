@@ -54,7 +54,7 @@ internal actual fun openFileSource(
         throw NotRegularFileFailure(type)
     }
     return ChunkedSource(
-        READ_CHUNK,
+        READ_CHUNK_BYTES,
         readOnce = { chunk, size ->
             memScoped {
                 val count = alloc<DWORDVar>()
@@ -96,8 +96,6 @@ private fun refuseNotRegularAt(
     if (type.isReadable(streams)) return
     throw NotRegularFileFailure(type)
 }
-
-private const val READ_CHUNK = 64 * 1024
 
 // Of the permissions, a Windows file carries only whether it is read-only, which would refuse the content, so they
 // are set once the sink is closed. A link is followed whatever followLinks says. Unverified on Windows.

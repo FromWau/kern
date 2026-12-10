@@ -5,6 +5,7 @@ import com.fromwau.kern.fs.FileInfo
 import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.Permissions
 import com.fromwau.kern.fs.canonicalPath
+import com.fromwau.kern.fs.fileKeyOrNull
 import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.linkChain
 import com.fromwau.kern.fs.linksOnTheWay
@@ -13,7 +14,6 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
-import com.fromwau.kern.text.InternalKernApi
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -90,7 +90,6 @@ public fun Path.changes(
 ): Flow<Result<FileInfo, FileError>> = everyChange(watch, dispatcher).distinctUntilChanged()
 
 /** An answer each time this path may have changed: what [changes] answers, and the same info again for each write. */
-@OptIn(InternalKernApi::class)
 internal fun Path.everyChange(
     watch: Watch,
     dispatcher: CoroutineDispatcher,
@@ -115,7 +114,6 @@ internal fun Path.everyChange(
  * [changes] under [watch]: under [Watch.System] through what [openWaker] opens for the folders to watch, each with the
  * file names in it, ending after one [FileError.WatchRefused] when the system refuses.
  */
-@OptIn(InternalKernApi::class)
 internal fun Path.changes(
     watch: Watch,
     dispatcher: CoroutineDispatcher,
@@ -235,7 +233,7 @@ private class MissingSpot(
     val watched: Path?,
     val identity: Any?,
 ) {
-    fun isStillMissing(): Boolean = !below.isFolder() && watched?.folderIdentity() == identity
+    fun isStillMissing(): Boolean = !below.isFolder() && watched?.let(::fileKeyOrNull) == identity
 }
 
 /** Where the first of [folders] that is missing sits, or null when every one is there. */
@@ -247,7 +245,7 @@ private fun missingSpot(folders: Set<Path>): MissingSpot? {
         above = above.above() ?: return MissingSpot(below, watched = null, identity = null)
     }
     val watched = above.canonicalPath().getOrNull() ?: above
-    return MissingSpot(below, watched, watched.folderIdentity())
+    return MissingSpot(below, watched, fileKeyOrNull(watched))
 }
 
 /** [FolderWaker.next], then a turn for other work on the collector's thread. */
@@ -278,14 +276,13 @@ private fun Path.above(): Path? = parent ?: Path(".").takeIf { !isAbsolute && it
  * pointed elsewhere or a folder put at its path answers another identity.
  */
 private fun Path.folderIdentities(chain: List<Path>?): List<Any?> =
-    (chain ?: listOf(this)).map { stop -> (stop.above() ?: stop).folderIdentity() }
+    (chain ?: listOf(this)).map { stop -> fileKeyOrNull(stop.above() ?: stop) }
 
 /**
  * Each folder above the folder of every path in [chain], as that path spells it, above each [watched] folder's real
  * path, and above every link the lookup follows, up to the root, with the name below it on the way down, so a folder or
  * link on the way that moves is told by the folder it moves in.
  */
-@OptIn(InternalKernApi::class)
 private fun Path.foldersAbove(
     chain: List<Path>?,
     watched: Set<Path>,

@@ -12,7 +12,7 @@ internal interface ChildCalls {
     fun poll(fds: IntArray, ready: BooleanArray): Int
 
     /** Reads up to [size] bytes of [fd] into the start of [buffer]. */
-    fun read(fd: Int, buffer: ByteArray, size: Int): ReadCount
+    fun read(fd: Int, buffer: ByteArray, size: Int): CallAnswer
 
     /** The bytes waiting in the pipe [fd], or -1. */
     fun pending(fd: Int): Int
@@ -33,19 +33,20 @@ internal interface ChildCalls {
     fun takeWake(fd: Int)
 }
 
-/** What a read gave: [count] bytes, 0 at the end of the file, or a failure with [errno]. */
+/** What a call that opens a descriptor or reads bytes gave: [value], or a failure with [errno]. */
 @JvmInline
-internal value class ReadCount private constructor(private val raw: Int) {
+internal value class CallAnswer private constructor(private val raw: Int) {
     val failed: Boolean get() = raw < 0
 
-    val count: Int get() = raw.coerceAtLeast(0)
+    /** The descriptor opened or the count of bytes read, 0 at the end of the file; -1 where the call failed. */
+    val value: Int get() = if (raw < 0) -1 else raw
 
     val errno: Int get() = if (raw < 0) -raw else 0
 
     companion object {
-        fun of(count: Int) = ReadCount(count)
+        fun of(value: Int) = CallAnswer(value)
 
-        fun failed(errno: Int) = ReadCount(-errno)
+        fun failed(errno: Int) = CallAnswer(-errno)
     }
 }
 

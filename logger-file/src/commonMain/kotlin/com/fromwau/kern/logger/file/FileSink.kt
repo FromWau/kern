@@ -21,7 +21,6 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.getOrNull
-import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -50,7 +49,8 @@ internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
  * write holds only whole lines, so two processes logging to one local file never tear each other's lines, unless the
  * system cuts a write short. A failed write fails for all its lines, which [onFailure] retries or drops together; the
  * lines a write cut short already put in the file are left out of its retry, and the rest of the line it cut goes
- * into the same file first, so no line is in the file twice.
+ * into the same file first, so no line is in the file twice. Should that file be moved or deleted before then, the
+ * line it cut stays torn there and a retry writes it whole into the new file.
  *
  * When logrotate moves the file away or someone deletes it, the sink notices on its next write, looking at most once
  * every ~100 ms, and starts a new file at [path]. Lines written to a moved file before then stay in it. Lines written
@@ -66,8 +66,9 @@ internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
  * [FileError.NotRegularFile] for a directory or device at [path]. A path that cannot be looked up, such as below a
  * folder this process may no longer search, leaves the sink writing to the file it has open. A rotated file, and the
  * open file on close, is synced to disk and closed, and a failure of either fails that write or that close. By
- * default the entry is retried every second until it is written. A close that cannot write the lines of a deleted
- * file again fails with the same error, and counts those lines as dropped.
+ * default the entry is retried every second until it is written. A close ends a line a write cut short, and writes
+ * the lines of a deleted file again; one that cannot fails with the same error, and counts those lines of a deleted
+ * file as dropped.
  *
  * @param path the file to append to, a kotlinx-io `Path`.
  * @param format [LogFormat.JSON] for a log shipper, [LogFormat.TEXT] for a person.
@@ -77,7 +78,6 @@ internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
  * @param capacity how many entries may wait for the file, and how many lines of a deleted file are written again.
  * @param drop which waiting entry gives way when more than [capacity] wait.
  */
-@OptIn(InternalKernApi::class)
 public class FileSink(
     public val path: Path,
     public val format: LogFormat = LogFormat.TEXT,
@@ -139,7 +139,8 @@ public class FileSink(
     // How many kept lines a write cut short already wrote again, so they are not written a third time.
     private var rewritten = 0
 
-    // What a write cut short left of a line, to go into the same file first, and that line when it was a new one.
+    // What a write cut short left of a line, to go first into the file it began in, which stays open for it, and that
+    // line when it was a new one.
     private var rest: ByteArray? = null
     private var restOf: Line? = null
 
@@ -158,10 +159,11 @@ public class FileSink(
     private fun appendLines(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError> {
         val failure = lock.withLock {
             forgetKeptAfterQuietSpell()
-            // The same entry objects come back only when their batch is retried.
-            landed = landed.filter { done -> entries.any { it === done } }
-            val unwritten = entries.filterNot { entry -> landed.any { it === entry } }
-            append(unwritten.map { line(it, config) })
+            append {
+                // The same entry objects come back only when their batch is retried.
+                landed = landed.filter { done -> entries.any { it === done } }
+                entries.filterNot { entry -> landed.any { it === entry } }.map { line(it, config) }
+            }
         }
         return if (failure == null) Ok(Unit) else Err(SinkError.Dropped(failure))
     }
@@ -169,33 +171,52 @@ public class FileSink(
     override fun close(): EmptyResult<SinkError> {
         val failure = lock.withLock {
             forgetKeptAfterQuietSpell()
+            val ended = if (rest != null) append { emptyList() } else null
             file?.let { settleKept(it.state().getOrNull()) }
             val finished = closeHandle()
-            // No later write may come to carry them, so they are written now or counted as dropped.
-            (if (rewriteKept) rewriteKeptNow() else null) ?: finished
+            // No later write may come to carry them, so they are written now, or counted as dropped.
+            val rewrote = if (rewriteKept) writePendingNow() else null
+            ended ?: rewrote ?: finished
         }
         return if (failure == null) Ok(Unit) else Err(SinkError.Dropped(failure))
     }
 
-    /** Writes the kept lines to a new file at [path], or counts them as dropped; returns why that failed, or null. */
-    private fun rewriteKeptNow(): FileError? {
+    /**
+     * Writes the kept lines to the file at [path], or counts those it did not write whole as dropped; returns why that
+     * failed, or null.
+     */
+    private fun writePendingNow(): FileError? {
         val failure = when (val opened = openFile(path)) {
             is Result.Success -> {
                 val handle = opened.value
-                val appended = handle.append(handle.pieces(emptyList()).bytes()).errorOrNull()
+                val pieces = handle.pieces(emptyList())
+                val appended = handle.append(pieces.bytes()).errorOrNull()
+                if (appended is FileError.PartlyWritten) rewritten += pieces.wholeRewrites(appended.written)
                 val finished = handle.finish().errorOrNull()
                 appended ?: finished
             }
             is Result.Error -> opened.error
         }
+        if (failure != null) dropKept() else forgetKept()
         rewriteKept = false
         lastAppendFailed = failure != null
-        if (failure == null) forgetKept() else dropKept()
         return failure
     }
 
-    /** Appends [lines] in one write, after what [pieces] says must come first. */
-    private fun append(lines: List<Line>): FileError? {
+    /** How many kept lines written again went in whole when a write of these pieces stopped after [written] bytes. */
+    private fun List<Piece>.wholeRewrites(written: Long): Int {
+        var end = 0L
+        return count { piece ->
+            end += piece.bytes.size
+            piece.kind == Kind.Rewrite && end <= written
+        }
+    }
+
+    /**
+     * Appends [lines] in one write, after what [pieces] says must come first. They are asked for once the file is open,
+     * since finding the path names another file than the one a line was cut in puts that line back among them.
+     */
+    private fun append(lines: () -> List<Line>): FileError? {
         val handle = when (val opened = open()) {
             is Result.Success -> opened.value
             is Result.Error -> {
@@ -203,15 +224,18 @@ public class FileSink(
                 return opened.error
             }
         }
-        val pieces = handle.pieces(lines)
+        val newLines = lines()
+        val pieces = handle.pieces(newLines)
         val failure = handle.append(pieces.bytes()).errorOrNull()
         if (failure != null) {
             lastAppendFailed = true
             val state = handle.state().getOrNull()
             settleWritten(pieces, (failure as? FileError.PartlyWritten)?.written ?: 0L, state)
             settleKept(state)
-            // The handle goes too, so the next attempt reopens and a deleted directory recovers once recreated.
-            val _ = closeHandle()
+            // Otherwise the handle goes too, so the next attempt reopens and a deleted directory recovers once recreated.
+            if (rest == null) {
+                val _ = closeHandle()
+            }
             return failure
         }
         lastAppendFailed = false
@@ -221,7 +245,7 @@ public class FileSink(
         rest = null
         restOf = null
         landed = emptyList()
-        lines.forEach(::keep)
+        newLines.forEach(::keep)
         return null
     }
 
@@ -244,9 +268,18 @@ public class FileSink(
             }
             start = end
         }
-        if (state == AppendState.Same) return
+        if (state != AppendState.Same) forgetRest()
+    }
+
+    /** Lets go of what a write cut short left of a line, now that the path names another file than the one it began. */
+    private fun forgetRest() {
         // What went into a file the path no longer names is written again, whole, into the next one.
         rewritten = 0
+        dropRest()
+    }
+
+    /** Lets go of what a write cut short left of a line; a retry of its batch writes a new line whole again. */
+    private fun dropRest() {
         restOf?.entry?.let { cut -> landed = landed.filterNot { it === cut } }
         rest = null
         restOf = null
@@ -288,7 +321,8 @@ public class FileSink(
 
     private fun open(): Result<AppendFile, FileError> {
         file?.let { open ->
-            if (nextCheck.hasNotPassedNow()) return Ok(open)
+            // The rest of a cut line may go only into the file it began in, so that is checked every time.
+            if (rest == null && nextCheck.hasNotPassedNow()) return Ok(open)
             val looked = open.state()
             val state = looked.getOrNull()
             // A lookup that fails cannot tell whether the file was moved, so it is kept and asked again next time.
@@ -297,6 +331,7 @@ public class FileSink(
                 nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
                 return Ok(open)
             }
+            if (rest != null) forgetRest()
             settleKept(state)
             closeHandle()?.let { return Err(it) }
         }
@@ -346,9 +381,9 @@ public class FileSink(
         }
     }
 
-    /** Counts every kept line, and those already let go past [capacity], as dropped. */
+    /** Counts every kept line not yet written again, and those already let go past [capacity], as dropped. */
     private fun dropKept() {
-        kept.fold(unkept) { gap, line -> gap.plusLine(line.at) }?.report()
+        kept.drop(rewritten).fold(unkept) { gap, line -> gap.plusLine(line.at) }?.report()
         forgetKept()
     }
 
@@ -393,6 +428,8 @@ public class FileSink(
     private fun closeHandle(): FileError? {
         val failure = file?.finish()?.errorOrNull()
         file = null
+        // Only the file it began in may take the rest of a cut line.
+        dropRest()
         return failure
     }
 

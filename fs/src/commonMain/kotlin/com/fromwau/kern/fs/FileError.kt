@@ -222,6 +222,8 @@ public sealed interface FileError : ResultError {
     /**
      * A write in place, by [writeText], [writeBytes], [writeStreamed] or [copyTo], failed or was abandoned after
      * emptying [path], and undoing it failed too, so [path] is damaged; or [Writer.restore] failed after emptying it.
+     * On Windows native, also a move onto a symlink or junction to a folder at [path], which Windows replaces only by
+     * removing it first: the move failed, and the link could not be put back, so nothing is at [path] any more.
      *
      * [backup] is the copy holding the old content, or null when there is none to put back: the file was new,
      * or the copy is no longer there. [cause] and [exception] are why putting the old content back failed, which is
@@ -640,29 +642,25 @@ internal fun fileTypeAt(path: Path): FileType = try {
 }
 
 /** The type a posix `st_mode` names, the same bits on Linux, Apple and the JVM's `unix:mode`. */
-internal fun fileTypeOfMode(mode: Int): FileType = when (mode and MODE_TYPE_BITS) {
-    MODE_REGULAR -> FileType.Regular
-    MODE_DIRECTORY -> FileType.Directory
-    MODE_FIFO -> FileType.Fifo
-    MODE_CHARACTER_DEVICE -> FileType.CharacterDevice
-    MODE_BLOCK_DEVICE -> FileType.BlockDevice
-    MODE_SOCKET -> FileType.Socket
-    MODE_SYMLINK -> FileType.Symlink
-    else -> FileType.Other
-}
+internal fun fileTypeOfMode(mode: Int): FileType =
+    ModeType.entries.firstOrNull { it.bits == mode and MODE_TYPE_BITS }?.type ?: FileType.Other
 
 /** Whether a read takes this type: a regular file, or with [streams] a FIFO or a character device too. */
 internal fun FileType.isReadable(streams: Boolean): Boolean =
     this == FileType.Regular || streams && (this == FileType.Fifo || this == FileType.CharacterDevice)
 
 private const val MODE_TYPE_BITS = 0xF000
-private const val MODE_FIFO = 0x1000
-private const val MODE_CHARACTER_DEVICE = 0x2000
-private const val MODE_DIRECTORY = 0x4000
-private const val MODE_BLOCK_DEVICE = 0x6000
-private const val MODE_REGULAR = 0x8000
-private const val MODE_SYMLINK = 0xA000
-private const val MODE_SOCKET = 0xC000
+
+/** The values the [MODE_TYPE_BITS] of a posix mode take, `S_IFIFO` to `S_IFSOCK`, with the type each names. */
+private enum class ModeType(val bits: Int, val type: FileType) {
+    FIFO(0x1000, FileType.Fifo),
+    CHARACTER_DEVICE(0x2000, FileType.CharacterDevice),
+    DIRECTORY(0x4000, FileType.Directory),
+    BLOCK_DEVICE(0x6000, FileType.BlockDevice),
+    REGULAR(0x8000, FileType.Regular),
+    SYMLINK(0xA000, FileType.Symlink),
+    SOCKET(0xC000, FileType.Socket),
+}
 
 /** [path] could not be read or looked up, for what [failure] says, or for no cause kern can name without it. */
 internal fun inaccessible(
@@ -691,14 +689,25 @@ internal fun Throwable?.causeAt(path: Path): SystemCause {
 
 /**
  * Writing [path] failed, for what [failure] says, or for no cause kern can name without it, refused at [at] when that
- * is another path.
+ * is another path; [FileError.RestoreFailed] when the write removed the link at [path] and could not put it back.
  */
 internal fun writeFailed(
     path: Path,
     failure: Throwable?,
     at: FailedAt? = null,
-): FileError.WriteFileError = failure.unsupportedAt(path)
-    ?: FileError.WriteFailed(path, failure.causeAt(at?.path ?: path), failure, at.unlessAt(path))
+): FileError.WriteFileError {
+    if (failure is LinkNotPutBack) return restoreFailed(path, failure.failure, backup = null)
+    return failure.unsupportedAt(path)
+        ?: FileError.WriteFailed(path, failure.causeAt(at?.path ?: path), failure, at.unlessAt(path))
+}
+
+/**
+ * A move removed the link to a folder at its target to replace it, as Windows native has to, then failed, and putting
+ * the link back failed for what [failure] says, which holds the move's own failure as suppressed.
+ */
+internal class LinkNotPutBack(
+    val failure: Exception,
+) : Exception(failure)
 
 /**
  * Appending to [path] failed for what [failure] says after [written] of its bytes went in: [FileError.PartlyWritten]

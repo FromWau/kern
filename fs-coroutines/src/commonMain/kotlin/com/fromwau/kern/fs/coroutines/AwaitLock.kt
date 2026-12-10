@@ -17,7 +17,6 @@ import com.fromwau.kern.fs.withLock
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.InternalKernApi
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -53,7 +52,6 @@ import kotlin.time.Duration
  *   creating the parent folders gave. A lock that will not be released once [block] returned goes to
  *   [FileLocks.onReleaseFailed], as for [withLock].
  */
-@OptIn(InternalKernApi::class)
 public suspend fun <T> Path.awaitLock(
     wait: Duration = DEFAULT_LOCK_WAIT,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -79,7 +77,6 @@ public suspend fun <T> Path.awaitLock(
  * @return what [block] returned; [FileError.LockBusy] when the lock was not free in time; or what [Writer.tryLock]
  *   answers, such as [FileError.InvalidRelativePath] or [FileError.Escapes], with [block] never run.
  */
-@OptIn(InternalKernApi::class)
 public suspend fun <T> Writer.awaitLock(
     name: String,
     wait: Duration = DEFAULT_LOCK_WAIT,
@@ -118,7 +115,6 @@ public suspend fun <T> Writer.awaitLock(
  *   [singleInstance] does and whose `waited` is the sum of the pauses between attempts, as [awaitLock] makes them;
  *   otherwise what [singleInstance] answers, such as [FileError.InvalidName] for a [name] that is not one name.
  */
-@OptIn(InternalKernApi::class)
 public suspend fun <T> AppDirs.awaitSingleInstance(
     name: String,
     wait: Duration = DEFAULT_LOCK_WAIT,
@@ -148,7 +144,6 @@ public suspend fun <T> AppDirs.awaitSingleInstance(
  * @return what the [awaitSingleInstance] taking a name answers for the key's instance name, or what resolving [key]
  *   answers when it cannot be resolved.
  */
-@OptIn(InternalKernApi::class)
 public suspend fun <T> AppDirs.awaitSingleInstance(
     key: Path,
     wait: Duration = DEFAULT_LOCK_WAIT,
@@ -160,7 +155,6 @@ public suspend fun <T> AppDirs.awaitSingleInstance(
 }
 
 /** [failure] naming the holder of the instance [name] as [singleInstance] does, reading again by suspending. */
-@OptIn(InternalKernApi::class)
 internal suspend fun AppDirs.namingHolder(
     name: String,
     failure: FileError,
@@ -170,7 +164,6 @@ internal suspend fun AppDirs.namingHolder(
  * What [attempt] answers once it is anything but [FileError.LockBusy], or [wait] is up, suspending between attempts as
  * [withLock] sleeps. Each attempt runs on [dispatcher].
  */
-@OptIn(InternalKernApi::class)
 private suspend fun <L> whileBusy(
     wait: Duration,
     dispatcher: CoroutineDispatcher,

@@ -1,7 +1,6 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.ResultError
-import com.fromwau.kern.text.InternalKernApi
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -256,7 +255,6 @@ class RenderingTest {
 private const val STACK_TRACE_THREW = "kern.logger: could not render the entry's throwable: its stack trace threw"
 
 /** [block]'s result, and each report of a throw while it rendered, which would otherwise go to standard error. */
-@OptIn(InternalKernApi::class)
 private fun <T> renderingReports(block: () -> T): Pair<T, List<String>> {
     val reports = mutableListOf<String>()
     return withRenderingReportsTo({ reports += it }, block) to reports

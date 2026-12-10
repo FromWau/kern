@@ -6,7 +6,6 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
-import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -221,7 +220,6 @@ class LoudFailureTest {
         val lock = reentrantLock()
         val kept = mutableListOf<String>()
         var calls = 0
-        @OptIn(InternalKernApi::class)
         logger.reportFailuresTo { report ->
             lock.withLock {
                 if (++calls == 1) throw NotImplementedError("stderr is gone")
@@ -243,7 +241,6 @@ class LoudFailureTest {
     }
 
     /** Renders each entry as a text line, as the built-in sinks do. */
-    @OptIn(InternalKernApi::class)
     private fun renderingSink(): LogSink {
         val render = lineRenderer(LogFormat.TEXT)
         return LogSink("renders", onFailure = noBackoff) { entry, config ->

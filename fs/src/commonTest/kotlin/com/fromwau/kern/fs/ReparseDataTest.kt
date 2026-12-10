@@ -2,7 +2,9 @@ package com.fromwau.kern.fs
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ReparseDataTest {
     @Test
@@ -70,10 +72,27 @@ class ReparseDataTest {
     }
 
     @Test
+    fun `a name surrogate of another kind such as a WSL symlink names no target`() {
+        val data = reparseData(LX_SYMLINK_TAG, substitute = "x", print = "x", flags = 0)
+
+        assertNull(linkTargetOf(data, data.size))
+    }
+
+    @Test
     fun `data shorter than the substitute name it claims names no target`() {
         val data = reparseData(SYMLINK_TAG, substitute = "a.txt", print = "", flags = 0)
 
         assertNull(linkTargetOf(data, data.size - 2))
+    }
+
+    @Test
+    fun `only the data of a junction is junction data`() {
+        val junction = reparseData(MOUNT_POINT_TAG, substitute = "\\??\\C:\\data", print = "C:\\data", flags = null)
+        val symlink = reparseData(SYMLINK_TAG, substitute = "data", print = "data", flags = 1)
+
+        assertTrue(isJunctionData(junction))
+        assertFalse(isJunctionData(symlink))
+        assertFalse(isJunctionData(junction.copyOf(3)))
     }
 
     /** REPARSE_DATA_BUFFER bytes for [tag]; [flags] is written only for a symlink, whose layout has them. */
@@ -107,5 +126,6 @@ class ReparseDataTest {
     private companion object {
         const val SYMLINK_TAG = 0xA000_000Cu
         const val MOUNT_POINT_TAG = 0xA000_0003u
+        const val LX_SYMLINK_TAG = 0xA000_001Du
     }
 }

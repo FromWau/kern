@@ -7,11 +7,7 @@ import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSHomeDirectory
 import platform.Foundation.NSLocalDomainMask
-import platform.Foundation.NSSearchPathDirectory
-import platform.Foundation.NSSearchPathDomainMask
-import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSTemporaryDirectory
-import platform.Foundation.NSUserDomainMask
 
 /**
  * @param layout whether the roots follow the macOS convention or the XDG one many command-line tools use.
@@ -32,16 +28,8 @@ public actual class BaseDirsFactory(
             systemSupport = listOfNotNull(searchPath(NSApplicationSupportDirectory, NSLocalDomainMask)),
         )
         // Foundation's temp folder rather than $TMPDIR.
-        DirLayout.Xdg -> macosXdgBaseDir(SystemVariables::get, ::NSHomeDirectory, strict) { Path(NSTemporaryDirectory()) }
+        DirLayout.Xdg -> macosXdgBaseDir(SystemVariables::get, ::platformAccountHome, strict) {
+            Path(NSTemporaryDirectory())
+        }
     }
-}
-
-private fun userDirectory(directory: NSSearchPathDirectory): Path? = searchPath(directory, NSUserDomainMask)
-
-private fun searchPath(
-    directory: NSSearchPathDirectory,
-    domain: NSSearchPathDomainMask,
-): Path? {
-    val path = NSSearchPathForDirectoriesInDomains(directory, domain, true).firstOrNull() as? String
-    return path?.let { Path(it) }
 }

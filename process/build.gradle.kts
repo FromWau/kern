@@ -69,7 +69,8 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // Which OS this is, the JVM's user and Node, answered once for every kern module.
+            // Whether this is Node, an errno's cause, a signal's exit code and the uncaught-exception report, answered
+            // once for every kern module.
             implementation(project(":host"))
             // api: onShutdownRequest returns a Result.
             api(project(":result"))

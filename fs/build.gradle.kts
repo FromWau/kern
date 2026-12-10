@@ -45,7 +45,7 @@ kotlin {
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
         jvmAndroidMain.dependencies {
-            // The open flags Linux numbers per CPU, which Android's OsConstants lacks in part.
+            // The JVM's libc calls, and the open flags, numbered per Linux CPU, that Android's OsConstants lacks.
             implementation(project(":ffm"))
         }
 

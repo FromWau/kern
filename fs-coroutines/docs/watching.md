@@ -33,8 +33,8 @@ How it watches:
   with inotify and within a quarter second elsewhere, and the watch moves to the new one.
 - The system's watch is inotify on Linux, kqueue on Apple, `ReadDirectoryChangesW` on Windows, and a `WatchService` on
   Android and other JVMs.
-- On the JVM on Linux from Java 22 on, it is inotify too, reached through FFM. The JDK then prints its warning about a
-  restricted method once, unless your app grants native access with `--enable-native-access=ALL-UNNAMED`, or
+- On the JVM on Linux it is inotify too, reached through FFM. The JDK then prints its warning about a restricted
+  method once, unless your app grants native access with `--enable-native-access=ALL-UNNAMED`, or
   `Enable-Native-Access: ALL-UNNAMED` in an executable jar's manifest. A JDK that refuses the call gets the
   `WatchService`.
 - A `WatchService` never tells of a folder's own change, so there the path and each watched folder are looked up at
@@ -66,9 +66,9 @@ Symlinks:
 - When the system refuses any of the folders, it answers `WatchRefused` once and ends.
 - A link to a folder on the way, such as `app/current -> releases/v1`, is followed too. The watched folders' real paths
   are checked after each change.
-- With inotify, on Linux and on the JVM on Linux from Java 22 on, each folder above is watched for the name on the way
-  down: above the path as you spell it, above where each link leads, and above every link on the way, one inside
-  another link's target included. So a link or folder on the way that moves is told as it happens. An idle watch then
+- With inotify, on Linux natively and on the JVM, each folder above is watched for the name on the way down: above
+  the path as you spell it, above where each link leads, and above every link on the way, one inside another link's
+  target included. So a link or folder on the way that moves is told as it happens. An idle watch then
   looks again only every five seconds, for what no event tells, as a mount. Elsewhere the real paths are also checked
   each quarter second. A folder above that inotify refuses, as one this user may not read or one past the watch limit,
   is refused as any watched folder is: `WatchRefused`, and the flow ends.
@@ -80,8 +80,8 @@ Symlinks:
   `changes()` there. `FileWatcher` answers it.
 - No watch sees a write by a process that keeps the file mapped into memory until it unmaps it, nor a change made on
   another machine, or below a FUSE or overlay mount.
-- A `WatchService`, on Android, on a JVM on Windows, and on Linux before Java 22, misses a write through a hard link, a
-  write through a memory map, and a file opened for writing and closed unchanged.
+- A `WatchService`, on Android, on a JVM on Windows, and on a JVM on Linux that refuses native access, misses a write
+  through a hard link, a write through a memory map, and a file opened for writing and closed unchanged.
 - Windows refuses to rename a folder above a watched one while the watch is open, as it does for any program
   watching it.
 - Inotify watches a file itself only when you may read it, so watching a file you cannot read answers

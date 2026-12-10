@@ -10,8 +10,14 @@ import java.lang.foreign.MemorySegment
 public fun cString(
     arena: Arena,
     text: String,
+): MemorySegment = cString(arena, text.encodeUtf8())
+
+/** [bytes] as a NUL-terminated C string in [arena]. */
+@InternalKernApi
+public fun cString(
+    arena: Arena,
+    bytes: ByteArray,
 ): MemorySegment {
-    val bytes = text.encodeUtf8()
     // Zeroed, so the byte after the copy ends the string.
     return arena.allocate(bytes.size + 1L).copyFrom(MemorySegment.ofArray(bytes))
 }

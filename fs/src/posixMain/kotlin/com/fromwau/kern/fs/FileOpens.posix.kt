@@ -365,12 +365,9 @@ private fun descriptorSource(
     READ_CHUNK_BYTES,
     readOnce = { chunk, size ->
         chunk.usePinned { pinned ->
-            var result: Long
-            do {
-                result = readInto(pinned.addressOf(0), size)
-                if (result < 0 && errno != EINTR) throw errnoFailure(about = path)
-            } while (result < 0)
-            result.toInt()
+            val count = retryingInterrupted { readInto(pinned.addressOf(0), size).toInt() }
+            if (count < 0) throw errnoFailure(about = path)
+            count
         }
     },
     readInfo = { fileInfoOf(descriptor, path) },

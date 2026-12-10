@@ -116,22 +116,22 @@ private object LinuxStreamCalls : StreamCalls {
         ends: IntArray,
     ): Int = ends.usePinned { kern_exec_pipe(it.addressOf(0), if (nonblockingRead) 1 else 0) }
 
-    override fun openDevNull(write: Boolean): Opened =
+    override fun openDevNull(write: Boolean): CallAnswer =
         opened(open("/dev/null", (if (write) O_WRONLY else O_RDONLY) or O_CLOEXEC))
 
-    override fun duplicate(fd: Int): Opened = opened(fcntl(fd, F_DUPFD_CLOEXEC, 3))
+    override fun duplicate(fd: Int): CallAnswer = opened(fcntl(fd, F_DUPFD_CLOEXEC, 3))
 
     override fun openOutputFile(
         path: String,
         append: Boolean,
-    ): Opened {
+    ): CallAnswer {
         val flags = O_WRONLY or O_CREAT or O_NOCTTY or O_CLOEXEC or if (append) O_APPEND else O_TRUNC
         return opened(open(path, flags, NEW_FILE_MODE))
     }
 
-    override fun eventfd(): Opened = opened(kern_exec_eventfd())
+    override fun eventfd(): CallAnswer = opened(kern_exec_eventfd())
 
-    private fun opened(fd: Int): Opened = if (fd >= 0) Opened.of(fd) else Opened.failed(errno)
+    private fun opened(fd: Int): CallAnswer = if (fd >= 0) CallAnswer.of(fd) else CallAnswer.failed(errno)
 }
 
 /** A null-terminated C array of [strings], each NUL-terminated, freed with this scope. */

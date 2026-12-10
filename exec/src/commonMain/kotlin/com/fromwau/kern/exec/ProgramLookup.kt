@@ -63,13 +63,15 @@ internal fun programFileOf(
 /**
  * The path to start [program] by, from the child's working folder. A name with a `/` is used as given. A bare name is
  * looked up in the folders of [path], the child's `PATH`, as `execvp` does: an empty entry is the working folder, and
- * relative ones are taken from it.
+ * relative ones are taken from it. Without a `PATH` it is not found, where glibc's `execvp` would search
+ * `/bin:/usr/bin`.
  */
 internal fun Command.lookUp(program: String, path: String?): Result<String, ExecError.StartError> {
     if ('/' in program) return Ok(program)
     if (program.encodeUtf8().size > NAME_MAX) return Err(startFailed(Errno.ENAMETOOLONG.linux))
+    if (path == null) return Err(ExecError.ProgramNotFound(program))
     var seenNotExecutable = false
-    for (folder in path.orEmpty().split(':')) {
+    for (folder in path.split(':')) {
         val candidate = if (folder.isEmpty()) "./$program" else "$folder/$program"
         when (val found = programFile(fromWorkingDirectory(candidate, workingDirectory))) {
             ProgramFile.Executable -> return Ok(candidate)

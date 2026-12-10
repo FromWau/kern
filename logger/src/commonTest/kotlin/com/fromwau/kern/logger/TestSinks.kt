@@ -5,7 +5,6 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
-import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.atomicfu.locks.reentrantLock
@@ -69,7 +68,6 @@ internal val TestSink.messages: List<String>
  * Records every batch it is handed whole. [failWith] decides per call whether the batch fails instead; [onBatch] runs
  * first, on the sink's worker.
  */
-@OptIn(InternalKernApi::class)
 internal class BatchRecorder(
     override val name: String = "batches",
     override val onFailure: SinkFailure = SinkFailure.Drop(),
@@ -103,7 +101,6 @@ internal class BatchRecorder(
  * A logger with no sink, reporting its own failures into [reports] rather than standard error. A removed sink that
  * keeps failing gives up after [retireTimeout], so one left retrying cannot keep a Node.js test run alive for long.
  */
-@OptIn(InternalKernApi::class)
 internal fun testLogger(
     reports: MutableList<String> = mutableListOf(),
     retireTimeout: Duration = 500.milliseconds,

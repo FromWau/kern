@@ -90,7 +90,7 @@ public interface ReadFile : AutoCloseable {
     public fun lines(maxLineBytes: Int? = null): Sequence<Result<String, FileError>>
 }
 
-// What one read for lines asks for, held once lines are read; the file itself hands over at most 8 KiB a call.
+// What one read for lines asks for, held once lines are read; the file hands over at most READ_CHUNK_BYTES a call.
 private const val CHUNK_BYTES = 64 * 1024
 
 /** A [ReadFile] on [source], the file opened at [path], whose own reads fail as [FileError.ReadFileError]. */

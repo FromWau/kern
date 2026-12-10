@@ -130,6 +130,14 @@ class StartTest {
     }
 
     @Test
+    fun `without a PATH a bare name is not found even in the working folder of the child`() = withFolder { folder ->
+        makeTool(folder)
+
+        val noPath = Command(listOf("tool"), environment = Environment.Exactly(emptyMap()), workingDirectory = folder)
+        assertEquals(Err(ExecError.ProgramNotFound("tool")), SystemStarter.start(noPath))
+    }
+
+    @Test
     fun `a PATH entry of spaces names a folder of that name`() = withFolder { folder ->
         val spaces = Path(folder, "  ")
         assertTrue(ChildEvent.Exited(0) in sh("mkdir \"$1\"", spaces.toString()).events())

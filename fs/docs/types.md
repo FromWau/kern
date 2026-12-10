@@ -125,6 +125,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `Refused(path, info: FileInfo, why: RefusedBecause, asked)` | a check refused what is at `path`, and nothing was done |
 | `TooLarge(path, limitBytes: Long, atLeastBytes: Long)` | at least `atLeastBytes` bytes, over the limit |
 | `WriteFailed(path, cause: SystemCause, exception: Throwable?, at: FailedAt?)` | writing, deleting or moving the file, or creating a folder, failed |
+| `PartlyWritten(path, written: Long, cause: SystemCause, errno: Int?)` | an append put its first `written` bytes at the end of the file, and the system refused the rest |
 | `Escapes(path, boundary: Path, resolved: Path)` | a [Writer](writer.md) call may not reach the path |
 | `NameTooLong(path, name: LongName, bytes: Int)` | a name of `bytes` in UTF-8, longer than `LONGEST_NAME_BYTES`, the 255 a name may take |
 | `InvalidName(path, reason: NameProblem)` | the path holds what no name may |

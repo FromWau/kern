@@ -1,6 +1,5 @@
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -23,7 +22,6 @@ class StdioSinksJvmTest {
         assertEquals("errors", stderr.name)
     }
 
-    @OptIn(InternalKernApi::class)
     @Test
     fun `console sinks take one entry per write and never a batch`() {
         listOf(StdoutSink(), StderrSink(), PlatformSink()).forEach { sink ->

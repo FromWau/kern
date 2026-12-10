@@ -33,9 +33,10 @@ kotlin {
         androidMain.get().dependsOn(jvmAndroidMain)
 
         commonMain.dependencies {
-            // The JVM watcher's paths encoded as every kern module encodes text.
+            // Inotify's entry names decoded as every kern module decodes text.
             implementation(project(":text"))
-            // Which OS this is, the JVM's user and Node, answered once for every kern module.
+            // Which OS this is, and the cause each errno and Windows error stands for, answered once for every kern
+            // module.
             implementation(project(":host"))
             api(project(":fs"))
             // The lock the one shared inotify instance's watches and reader take.

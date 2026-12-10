@@ -6,7 +6,6 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.jvm.JvmInline
 
 /** The threads and system calls a backend starts a child with. */
 internal interface ChildStarter {
@@ -122,35 +121,19 @@ internal interface StreamCalls {
     ): Int
 
     /** `/dev/null`, opened write-only when [write], else read-only. */
-    fun openDevNull(write: Boolean): Opened
+    fun openDevNull(write: Boolean): CallAnswer
 
     /** A copy of [fd] numbered above the standard three. */
-    fun duplicate(fd: Int): Opened
+    fun duplicate(fd: Int): CallAnswer
 
     /** The file at [path] as [StreamPlan.File] opens it. */
     fun openOutputFile(
         path: String,
         append: Boolean,
-    ): Opened
+    ): CallAnswer
 
     /** An eventfd that does not block. */
-    fun eventfd(): Opened
-}
-
-/** What opening a descriptor gave: the new [fd], or a failure with [errno]. */
-@JvmInline
-internal value class Opened private constructor(private val raw: Int) {
-    val failed: Boolean get() = raw < 0
-
-    val fd: Int get() = if (raw < 0) -1 else raw
-
-    val errno: Int get() = if (raw < 0) -raw else 0
-
-    companion object {
-        fun of(fd: Int) = Opened(fd)
-
-        fun failed(errno: Int) = Opened(-errno)
-    }
+    fun eventfd(): CallAnswer
 }
 
 /**
@@ -165,7 +148,7 @@ internal fun StartFds.open(
     command.openStreams({ calls.carryOut(command, it, pair) }, ::keep)?.let { return it }
     val opened = calls.eventfd()
     if (opened.failed) return command.startFailed(opened.errno)
-    wake = opened.fd
+    wake = opened.value
     return null
 }
 
@@ -186,7 +169,7 @@ private fun StreamCalls.carryOut(
         is StreamPlan.Inherited -> duplicate(plan.fd)
         is StreamPlan.File -> openOutputFile(plan.path, plan.append)
     }
-    if (!opened.failed) return Ok(StreamEnds(opened.fd))
+    if (!opened.failed) return Ok(StreamEnds(opened.value))
     return plan.instead(opened.errno)?.let { carryOut(command, it, pair) } ?: Err(plan.failure(command, opened.errno))
 }
 

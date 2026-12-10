@@ -26,7 +26,6 @@ private const val CHUNK_LENGTH = 64 * 1024
  *   when there are none, or a failure, standard output's before standard error's. It may end the process. A throw
  *   from this block is not caught.
  */
-@OptIn(InternalKernApi::class)
 public fun Terminal.outEach(pieces: Sequence<CharSequence>, finished: (EmptyResult<WriteError>) -> Unit) {
     val chunks = OutChunks(ansi)
     val remaining = pieces.iterator()

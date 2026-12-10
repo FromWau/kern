@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.process
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.process.win32.kern_process_SetConsoleCtrlHandler
 import com.fromwau.kern.process.win32.kern_process_lastError
 import com.fromwau.kern.result.EmptyResult
@@ -38,10 +39,13 @@ private val exitHookAdded = AtomicBoolean(false)
 internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError> {
     handler.store(onRequest)
     if (kern_process_SetConsoleCtrlHandler(staticCFunction(::onControlEvent), TRUE) == FALSE) {
-        return Err(ShutdownError.System(kern_process_lastError().toInt()))
+        return Err(consoleHandlerError())
     }
     return Ok(Unit)
 }
+
+private fun consoleHandlerError(): ShutdownError =
+    kern_process_lastError().let { shutdownErrorOf(SystemCause.ofWindowsError(it), it.toInt()) }
 
 internal fun requestFor(event: DWORD): ShutdownRequest? = when (event.toInt()) {
     CTRL_C_EVENT, CTRL_BREAK_EVENT -> ShutdownRequest.Interrupt
@@ -73,7 +77,7 @@ internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, Sh
         return Err(ShutdownError.OutOfResources)
     }
     if (kern_process_SetConsoleCtrlHandler(staticCFunction(::onStopControlEvent), TRUE) == FALSE) {
-        return Err(ShutdownError.System(kern_process_lastError().toInt()))
+        return Err(consoleHandlerError())
     }
     return Ok(recorded)
 }

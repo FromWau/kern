@@ -286,12 +286,12 @@ private class ChildReader(
         while (true) {
             val read = calls.read(pipe.fd, buffer, minOf(limit, READ_SIZE))
             if (!read.failed) {
-                if (read.count == 0) {
+                if (read.value == 0) {
                     closePipe(pipe)
                 } else {
-                    post(pipe.decoder.feed(buffer, read.count), pipe.stream)
+                    post(pipe.decoder.feed(buffer, read.value), pipe.stream)
                 }
-                return read.count
+                return read.value
             }
             when (readFailureOf(read.errno)) {
                 ReadFailure.Interrupted -> continue

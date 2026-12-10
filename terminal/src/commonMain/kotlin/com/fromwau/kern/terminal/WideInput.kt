@@ -6,6 +6,7 @@ import com.fromwau.kern.text.encodeUtf8
 
 private const val CTRL_Z = '\u001A'
 private const val WIDE_CHUNK = 4096
+private val REPLACEMENT_CHARACTER = "�".encodeUtf8()
 
 /**
  * Standard input read as UTF-16 text, as a Windows console hands out what is typed, given out as UTF-8 bytes. A read
@@ -25,6 +26,12 @@ internal class WideInput(private val readChars: (CharArray) -> Result<Int, ReadE
             val count = when (val read = readChars(chars)) {
                 is Result.Success -> read.value
                 is Result.Error -> return read
+            }
+            if (count == 0 && highSurrogate != null) {
+                pending = REPLACEMENT_CHARACTER
+                taken = 0
+                highSurrogate = null
+                continue
             }
             if (count == 0 || highSurrogate == null && chars[0] == CTRL_Z) return Ok(0)
             var text = (highSurrogate?.toString() ?: "") + chars.concatToString(0, count)

@@ -64,8 +64,8 @@ fun KotlinMultiplatformExtension.kernTerminalTargets() {
 }
 
 /**
- * Every target on top of the kern-module convention's: kern:result, the base any kern module builds on, and
- * kern:result-test, which every module's tests use. Android's NDK, tvOS and watchOS where opted in.
+ * Every target on top of the kern-module convention's, for the modules the others build on: kern:host, kern:env,
+ * kern:env-test and kern:test-support. Android's NDK, tvOS and watchOS where opted in.
  */
 fun KotlinMultiplatformExtension.kernAllTargets() {
     kernLinuxArm64()

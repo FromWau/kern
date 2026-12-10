@@ -1,10 +1,12 @@
 # host
 
 Facts about the process kern runs in, answered once so that every kern module reads them the same way: which OS this
-is, and this process's effective user on the JVM.
+is, this process's effective user, and what a system error number means.
 
-It is not meant for your code. Everything in it is marked `@InternalKernApi`, so using it does not compile without an
-opt-in, and it may change in any release. It is published only because the kern modules that use it are.
+It is not meant for your code. Everything in it but two types is marked `@InternalKernApi`, so using it does not
+compile without an opt-in, and it may change in any release. It is published only because the kern modules that use
+it are. The two your code does meet are `SystemCause`, why the system refused a call, carried by the errors of `fs`,
+`exec`, `socket`, `terminal` and others, and `NativeUnavailable`, why kern cannot call the C library from this JVM.
 
 **Targets:** the same as [`kern:env`](../env/README.md).
 
@@ -18,8 +20,12 @@ opt-in, and it may change in any release. It is published only because the kern 
   null when it can. `nativeUnavailable(os, osArch)` answers the same for any system and CPU, and `currentLinuxCpu`
   names this JVM's CPU as a `LinuxCpu`, null for one kern holds no layouts for. All three are `@InternalKernApi`,
   for kern's own modules.
-- **`effectiveUserId`** on the JVM: the owner of Linux's `/proc/self`, as `geteuid` answers natively; elsewhere the
-  JDK's `UnixSystem` uid, the real one; null where neither answers, as on Windows.
+- **`effectiveUserId`**, from common code on every target: `geteuid` natively and on Android. The JVM reads the
+  owner of Linux's `/proc/self`, else the JDK's `UnixSystem` uid, the real one. It is null where a user has no number:
+  on Windows, in a browser and on WASI.
+- **`Errno`** and **`SystemCause`**: the error numbers kern tells apart, each with its value on this platform, and the
+  cause each stands for, as Rust's `io::ErrorKind` names it. `SystemCause.ofErrno` reads a number, `ofErrnoName` a
+  Node error's `code`, and `ofWindowsError` a Win32 error.
 
 The environment's variables are not among these facts: Linux and macOS export no variable naming the OS. Those are
 [`kern:env`](../env/README.md)'s.

@@ -9,6 +9,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.setUnhandledExceptionHook
 import kotlin.system.exitProcess
+import com.fromwau.kern.process.signals.kern_process_fail_next_install
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -17,7 +18,9 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
+import platform.posix.SIGINT
 import platform.posix.SIGPIPE
+import platform.posix.SIGTERM
 import platform.posix.SIG_BLOCK
 import platform.posix.SIG_DFL
 import platform.posix.atexit
@@ -156,6 +159,21 @@ fun shutdownChildMain(args: Array<String>) {
             say("${onShutdownRequest {}.errorOrNull()}")
             say("${systemShutdownSource().stopOnShutdownRequest().errorOrNull()}")
             return
+        }
+        // An interrupt arrives while installing the terminate's handler fails.
+        "failed install with an interrupt" -> {
+            kern_process_fail_next_install(SIGTERM, SIGINT)
+            say("${onShutdownRequest { say("handled during the failed install") }.errorOrNull()}")
+            // Long enough for a handler the interrupt wrongly started to run.
+            usleep(200_000u)
+            say("main returned")
+            return
+        }
+        "failed install with an interrupt, then handle" -> {
+            kern_process_fail_next_install(SIGTERM, SIGINT)
+            say("${onShutdownRequest { say("handled during the failed install") }.errorOrNull()}")
+            usleep(200_000u)
+            install { request -> say("handled $request") }
         }
         "twice" -> {
             say("${onShutdownRequest {}.errorOrNull()}")

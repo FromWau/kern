@@ -463,7 +463,7 @@ when each one comes.
   so files kern's base directories hold are private there all the same.
 - Linux opens each folder on the way one at a time without following a link, so a folder swapped for a link while a
   call runs is never entered.
-- The JVM and Android reach each folder by its path and check it just before use, so a folder swapped
+- The JVM, Android and Windows reach each folder by its path and check it just before use, so a folder swapped
   for a link in that moment is followed.
 - On Windows a root replaced by another folder may go unnoticed, since the JVM there cannot tell one folder from
   another.

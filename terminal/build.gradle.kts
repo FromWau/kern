@@ -47,8 +47,8 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // api: WriteError and ReadError carry host's SystemCause; host also answers which OS this is, the JVM's
-            // user and Node, once for every kern module.
+            // api: WriteError and ReadError carry host's SystemCause; host also reads errno numbers and says whether
+            // this is Node, once for every kern module.
             api(project(":host"))
             // api: Terminal.writeResult returns a Result.
             api(project(":result"))

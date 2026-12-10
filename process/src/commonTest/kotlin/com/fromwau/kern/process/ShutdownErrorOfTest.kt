@@ -1,6 +1,7 @@
 package com.fromwau.kern.process
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.valueHere
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,5 +17,19 @@ class ShutdownErrorOfTest {
     fun `any other install failure is System with its errno`() {
         val invalid = Errno.EINVAL.valueHere() ?: return
         assertEquals(ShutdownError.System(invalid), shutdownErrorOf(invalid))
+    }
+
+    @Test
+    fun `a Windows install short of memory is OutOfResources and any other is System with its code`() {
+        val notEnoughMemory = 8
+        val accessDenied = 5
+        assertEquals(
+            ShutdownError.OutOfResources,
+            shutdownErrorOf(SystemCause.ofWindowsError(notEnoughMemory.toUInt()), notEnoughMemory),
+        )
+        assertEquals(
+            ShutdownError.System(accessDenied),
+            shutdownErrorOf(SystemCause.ofWindowsError(accessDenied.toUInt()), accessDenied),
+        )
     }
 }

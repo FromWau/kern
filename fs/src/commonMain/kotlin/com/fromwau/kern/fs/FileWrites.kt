@@ -869,7 +869,9 @@ internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.isDi
  * A folder replaces only an empty folder, and only where the OS allows it: one moved onto anything else is
  * [FileError.NotADirectory] naming [target] with what is there, [FileType.Symlink] for a link, whatever it leads to.
  * Nothing at this path is [FileError.NotFound], answered before any folder is created; every other failure is
- * [FileError.WriteFailed] naming [target], since the source is evidently there. This path or [target] with `.` or `..`
+ * [FileError.WriteFailed] naming [target], since the source is evidently there, except on Windows native, where a
+ * link to a folder at [target] that a failed move removed and could not make again is [FileError.RestoreFailed] naming
+ * [target]. This path or [target] with `.` or `..`
  * as its last name is [FileError.InvalidName] with [NameProblem.DotName], as POSIX `rename` refuses it, and nothing is
  * moved or created.
  */

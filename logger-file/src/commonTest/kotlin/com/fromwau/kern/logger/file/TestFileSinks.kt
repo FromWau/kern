@@ -15,7 +15,6 @@ import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.logger.reportFailuresTo
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
-import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -69,7 +68,6 @@ internal fun lineBytes(
  * A logger with no sink, whose reports of its own failures are dropped rather than printed. Close it, rather than
  * removing its sinks, so nothing writes once a test has cleaned up.
  */
-@OptIn(InternalKernApi::class)
 internal fun testLogger(): Logger = Logger().also { logger ->
     logger.reportFailuresTo {}
     logger.configure { LoggerConfig(emptyList()) }.assertSuccess()

@@ -101,7 +101,8 @@ fun gitLog(): Int? {
   nothing special.
 - A shell line is yours to start: `listOf("/bin/sh", "-c", line)`.
 - A program name without a `/` is looked up in the `PATH` the child gets, not in this process's, as `execvp` does: an
-  empty entry (`::`, or a `:` first or last) is the child's working folder, and a relative entry is taken from it. A
+  empty entry (`::`, or a `:` first or last) is the child's working folder, and a relative entry is taken from it.
+  Without a `PATH` nothing is searched, not even the working folder (glibc's `execvp` would search `/bin:/usr/bin`). A
   name with a `/` is used as given, a relative one from the child's working folder.
 - The search goes past a folder that does not exist or that this user may not search, and past a name there that is
   not a file it may run. When nothing later is found, one it could not search or run makes the start `NotExecutable`

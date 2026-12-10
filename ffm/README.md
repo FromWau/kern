@@ -18,7 +18,7 @@ Kotlin/Native reads the same numbers from the system's own headers.
   `F_SEAL_*` seals, the socket types kern makes and the `SCM_RIGHTS` control message. `AT_FDCWD`, `AF_UNIX` and
   `POLLIN`.
 - **On the JVM:** `SocketMessage`, the `msghdr`, `iovec` and `cmsghdr` layouts of 64-bit Linux, with `cmsgLen` and
-  `cmsgSpace`; `PollFd`, the `pollfd` layout; `cString`, a NUL-terminated UTF-8 string in an `Arena`; `libcHandle`
-  and `libcHandleOrNull`, a libc function as a method handle; and `CapturedErrno`, the errno a call leaves. The two
-  handle functions are inline, so the JDK's native-access check sees the kern module that makes the call: an app on
-  the module path grants native access to that module, and never to ffm.
+  `cmsgSpace`; `PollFd`, the `pollfd` layout; `cString`, a NUL-terminated C string in an `Arena`, from a `String` as
+  UTF-8 or from bytes; `libcHandle` and `libcHandleOrNull`, a libc function as a method handle; and `CapturedErrno`,
+  the errno a call leaves. The two handle functions are inline, so the JDK's native-access check sees the kern module
+  that makes the call: an app on the module path grants native access to that module, and never to ffm.

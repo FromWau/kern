@@ -15,7 +15,8 @@ Part of [`dirs`](../README.md).
 
 - In `UnableToResolve`, `kind` is a `DirKind`: `Home`, `Config`, `Cache` or `Temp`. `ignored` lists the variables
   read on the way that counted as unset, as `BaseDirs.ignored` does.
-- `InvalidAppName` means empty, `.`, `..`, holding `/` (or `\` on Windows) or a NUL, or longer than 255 bytes in UTF-8.
+- `InvalidAppName` means empty, `.`, `..`, holding `/` (or `\` on Windows), a NUL or half of a surrogate pair standing
+  alone, or longer than 255 bytes in UTF-8.
 - `NotPrivate` means the value names no existing folder this user owns with access mode exactly 0700.
 - To use `DirsError` beside your own errors in one `Result`, your errors implement `ResultError` too. See
   [`result`'s README](../../result/README.md#declaring-your-errors).

@@ -232,28 +232,28 @@ private class FfmStreamCalls(private val arena: Arena) : StreamCalls {
         return 0
     }
 
-    override fun openDevNull(write: Boolean): Opened {
+    override fun openDevNull(write: Boolean): CallAnswer {
         val flags = (if (write) OpenFlag.WRONLY else OpenFlag.RDONLY).bit or OpenFlag.CLOEXEC.bit
         return opened(Libc.open.invokeWithArguments(state, arena.allocateFrom("/dev/null"), flags, 0) as Int)
     }
 
-    override fun duplicate(fd: Int): Opened = opened(Libc.duplicate(state, fd, 3L))
+    override fun duplicate(fd: Int): CallAnswer = opened(Libc.duplicate(state, fd, 3L))
 
     override fun openOutputFile(
         path: String,
         append: Boolean,
-    ): Opened {
+    ): CallAnswer {
         val created = OpenFlag.WRONLY.bit or OpenFlag.CREAT.bit or OpenFlag.NOCTTY.bit or OpenFlag.CLOEXEC.bit
         val flags = created or (if (append) OpenFlag.APPEND else OpenFlag.TRUNC).bit
         return opened(Libc.open.invokeWithArguments(state, cString(arena, path), flags, NEW_FILE_MODE) as Int)
     }
 
-    override fun eventfd(): Opened {
+    override fun eventfd(): CallAnswer {
         val flags = DescriptorFlag.CLOEXEC.bit or DescriptorFlag.NONBLOCK.bit
         return opened(Libc.eventfd.invokeWithArguments(state, 0, flags) as Int)
     }
 
-    private fun opened(fd: Int): Opened = if (fd >= 0) Opened.of(fd) else Opened.failed(CapturedErrno.of(state))
+    private fun opened(fd: Int): CallAnswer = if (fd >= 0) CallAnswer.of(fd) else CallAnswer.failed(CapturedErrno.of(state))
 }
 
 /**
@@ -321,15 +321,7 @@ private fun spawn(
         return@use Err(command.startFailed(CapturedErrno.of(state)))
     }
     val parentEnd = pair.getAtIndex(JAVA_INT, 0)
-    val pairedEnd = pair.getAtIndex(JAVA_INT, 1)
-    // Below the helper socket a move overwrites it; on it, dup2 onto itself keeps close-on-exec on older glibc.
-    val childEnd = Libc.duplicate(state, pairedEnd, HELPER_SOCKET + 1L)
-    val moveFailure = if (childEnd < 0) CapturedErrno.of(state) else 0
-    closeFd(pairedEnd)
-    if (childEnd < 0) {
-        closeFd(parentEnd)
-        return@use Err(command.startFailed(moveFailure))
-    }
+    val childEnd = pair.getAtIndex(JAVA_INT, 1)
     val started = startHelper(arena, helper, overrides?.protocol ?: SPAWN_HELPER_PROTOCOL, fds, childEnd)
     closeFd(childEnd)
     try {
@@ -356,13 +348,41 @@ private fun startHelper(
     fds: StartFds,
     socket: Int,
 ): Result<Int, HelperNotStarted> {
+    val moves = listOf(fds.stdinChild to 0, fds.stdoutChild to 1, fds.stderrChild to 2, socket to HELPER_SOCKET) +
+        if (helper.fd >= 0) listOf(helper.fd to HELPER_IMAGE) else emptyList()
+    // A source among the targets could be overwritten by an earlier move, or be moved onto itself, which keeps
+    // close-on-exec on older glibc.
+    val state = CapturedErrno.allocate(arena)
+    val copies = mutableListOf<Int>()
+    try {
+        val above = moves.map { (from, to) ->
+            if (from > HELPER_IMAGE) return@map from to to
+            val copy = Libc.duplicate(state, from, HELPER_IMAGE + 1L)
+            if (copy < 0) return Err(HelperNotStarted(CapturedErrno.of(state)))
+            copies += copy
+            copy to to
+        }
+        return posixSpawnHelper(arena, helper, protocol, above)
+    } finally {
+        copies.forEach(::closeFd)
+    }
+}
+
+/**
+ * Starts [helper], asking for [protocol], with each descriptor of [moves] at its number and every one above those
+ * closed: its pid, or the errno that kept it from starting.
+ */
+private fun posixSpawnHelper(
+    arena: Arena,
+    helper: HelperStart,
+    protocol: Int,
+    moves: List<Pair<Int, Int>>,
+): Result<Int, HelperNotStarted> {
     val actions = arena.allocate(FILE_ACTIONS_BYTES, 16)
     var failure = Libc.fileActionsInit.invokeWithArguments(actions) as Int
     if (failure != 0) return Err(HelperNotStarted(failure))
     try {
-        val moves = listOf(fds.stdinChild to 0, fds.stdoutChild to 1, fds.stderrChild to 2, socket to HELPER_SOCKET)
-        val image = if (helper.fd >= 0) listOf(helper.fd to HELPER_IMAGE) else emptyList()
-        for ((from, to) in moves + image) {
+        for ((from, to) in moves) {
             failure = Libc.addDup2.invokeWithArguments(actions, from, to) as Int
             if (failure != 0) return Err(HelperNotStarted(failure))
         }
@@ -444,7 +464,8 @@ private fun startRequest(
     }
     val directory = command.workingDirectory?.toString()
     body.writeIntLe(
-        (if (command.newSession) SPAWN_NEW_SESSION else 0) or (if (directory != null) SPAWN_HAS_DIRECTORY else 0),
+        (if (command.newSession) SpawnRequestFlag.NewSession.bit else 0) or
+            (if (directory != null) SpawnRequestFlag.HasDirectory.bit else 0),
     )
     field(program.encodeUtf8())
     directory?.let { field(it.encodeUtf8()) }
@@ -615,17 +636,13 @@ internal fun cacheHomeOf(dirs: Result<BaseDirs, DirsError>): Result<Path, ExecEr
 /** A null-terminated C array of [strings], freed with [arena]. */
 internal fun cStrings(arena: Arena, strings: List<ByteArray>): MemorySegment {
     val array = arena.allocate(ADDRESS, strings.size + 1L)
-    strings.forEachIndexed { index, bytes ->
-        // Zeroed, so the byte after the copy ends the string.
-        val string = arena.allocate(bytes.size + 1L).copyFrom(MemorySegment.ofArray(bytes))
-        array.setAtIndex(ADDRESS, index.toLong(), string)
-    }
+    strings.forEachIndexed { index, bytes -> array.setAtIndex(ADDRESS, index.toLong(), cString(arena, bytes)) }
     array.setAtIndex(ADDRESS, strings.size.toLong(), MemorySegment.NULL)
     return array
 }
 
-/** Writes all of [bytes] to [fd]. Returns null when done or the child closed its end, else why not. */
-private fun writeAllWith(arena: Arena, fd: Int, bytes: ByteArray): ExecError.StdinFailed? {
+/** Writes all of [bytes] to [fd]. Returns null when done or the reader closed its end, else why not. */
+internal fun writeAllWith(arena: Arena, fd: Int, bytes: ByteArray): ExecError.StdinFailed? {
     val state = CapturedErrno.allocate(arena)
     val buffer = arena.allocate(minOf(bytes.size, READ_SIZE).coerceAtLeast(1).toLong())
     var written = 0

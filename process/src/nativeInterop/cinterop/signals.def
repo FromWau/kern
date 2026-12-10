@@ -30,6 +30,8 @@ static int kern_process_at_exit_registered = 0;
 static volatile int kern_process_stopping = 0;
 static volatile int kern_process_installed = 0;
 static int kern_process_stop_exit_code = -1;
+static int kern_process_injected_failure = 0;
+static int kern_process_injected_signal = 0;
 
 // Ends the process by signal, at its default and unblocked on this thread, so the parent's wait sees a death by it.
 // Only async-signal-safe calls, so the signal handler may call it.
@@ -67,7 +69,6 @@ static void kern_process_on_signal(int signal) {
     errno = saved_errno;
 }
 
-// Reads from its own pipe only: a failed install's reader must not touch the pipe of a later install.
 static void *kern_process_read_requests(void *read_end) {
     int pipe_read = (int) (intptr_t) read_end;
     unsigned char signal;
@@ -77,7 +78,6 @@ static void *kern_process_read_requests(void *read_end) {
             kern_process_on_request(signal);
             return 0;
         }
-        // End of file: installing failed and closed the write end.
         if (read_count == 0 || errno != EINTR) {
             close(pipe_read);
             return 0;
@@ -125,30 +125,50 @@ static int kern_process_request_signal(void) {
     return signal == SIGPIPE ? 0 : signal;
 }
 
-// Handles SIGINT, SIGTERM and SIGHUP with kern_process_on_signal, leaving any that is ignored ignored. Returns 0, or
-// the errno of the step that failed, in which case every handler it replaced is restored.
-static int kern_process_install_signals(void) {
+// For tests: the next install fails at installing failing_signal's handler with EINVAL, after raising raised_signal,
+// unless it is 0, as if that signal arrived while the handlers installed so far were in place.
+static void kern_process_fail_next_install(int failing_signal, int raised_signal) {
+    kern_process_injected_failure = failing_signal;
+    kern_process_injected_signal = raised_signal;
+}
+
+static int kern_process_take_injected_failure(int signal) {
+    if (signal != kern_process_injected_failure) return 0;
+    kern_process_injected_failure = 0;
+    if (kern_process_injected_signal != 0) raise(kern_process_injected_signal);
+    return 1;
+}
+
+static void kern_process_restore_signals(const struct sigaction previous[], const int replaced[]) {
+    for (int i = 0; i < KERN_PROCESS_SIGNAL_COUNT; i++) {
+        if (replaced[i]) sigaction(kern_process_signals[i], &previous[i], 0);
+    }
+}
+
+// Handles SIGINT, SIGTERM and SIGHUP with kern_process_on_signal, leaving any that is ignored ignored, and records
+// in previous and replaced what kern_process_restore_signals needs to undo it. Returns 0, or the errno of the step
+// that failed, in which case every handler it replaced is restored.
+static int kern_process_install_signals(struct sigaction previous[], int replaced[]) {
     struct sigaction action;
     action.sa_handler = kern_process_on_signal;
     action.sa_flags = SA_RESTART;
     sigemptyset(&action.sa_mask);
     for (int i = 0; i < KERN_PROCESS_SIGNAL_COUNT; i++) sigaddset(&action.sa_mask, kern_process_signals[i]);
 
-    struct sigaction previous[KERN_PROCESS_SIGNAL_COUNT];
-    int replaced[KERN_PROCESS_SIGNAL_COUNT] = { 0 };
+    for (int i = 0; i < KERN_PROCESS_SIGNAL_COUNT; i++) replaced[i] = 0;
     for (int i = 0; i < KERN_PROCESS_SIGNAL_COUNT; i++) {
         int signal = kern_process_signals[i];
         if (sigaction(signal, 0, &previous[i]) == 0) {
             if (previous[i].sa_handler == SIG_IGN) continue;
-            if (sigaction(signal, &action, 0) == 0) {
+            if (kern_process_take_injected_failure(signal)) {
+                errno = EINVAL;
+            } else if (sigaction(signal, &action, 0) == 0) {
                 replaced[i] = 1;
                 continue;
             }
         }
         int failure = errno;
-        for (int j = 0; j < i; j++) {
-            if (replaced[j]) sigaction(kern_process_signals[j], &previous[j], 0);
-        }
+        kern_process_restore_signals(previous, replaced);
         return failure;
     }
     return 0;
@@ -161,8 +181,8 @@ static int kern_process_register_at_exit(void) {
     return 0;
 }
 
-// Starts the thread that calls on_request with the first request's signal number, then installs the signal
-// handlers. Returns 0, or the errno of the step that failed, in which case nothing stays installed.
+// Installs the signal handlers, then starts the thread that calls on_request with the first request's signal number.
+// Returns 0, or the errno of the step that failed, in which case nothing stays installed and on_request never runs.
 static int kern_process_install(void (*on_request)(int)) {
     int failure = kern_process_register_at_exit();
     if (failure != 0) return failure;
@@ -171,26 +191,27 @@ static int kern_process_install(void (*on_request)(int)) {
     kern_process_pipe_write = fds[1];
     kern_process_on_request = on_request;
 
-    pthread_attr_t attributes;
-    failure = pthread_attr_init(&attributes);
+    struct sigaction previous[KERN_PROCESS_SIGNAL_COUNT];
+    int replaced[KERN_PROCESS_SIGNAL_COUNT];
+    failure = kern_process_install_signals(previous, replaced);
     if (failure == 0) {
-        pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
-        void *read_end = (void *) (intptr_t) fds[0];
-        failure = pthread_create(&kern_process_reader, &attributes, kern_process_read_requests, read_end);
-        pthread_attr_destroy(&attributes);
+        // Started only once every handler is in place: a request during a failed install stays unread in the pipe.
+        pthread_attr_t attributes;
+        failure = pthread_attr_init(&attributes);
+        if (failure == 0) {
+            pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+            void *read_end = (void *) (intptr_t) fds[0];
+            failure = pthread_create(&kern_process_reader, &attributes, kern_process_read_requests, read_end);
+            pthread_attr_destroy(&attributes);
+        }
+        if (failure != 0) kern_process_restore_signals(previous, replaced);
     }
     if (failure != 0) {
         close(fds[0]);
         close(fds[1]);
         kern_process_pipe_write = -1;
-        return failure;
-    }
-
-    failure = kern_process_install_signals();
-    if (failure != 0) {
-        // Closing the write end makes the reader see end of file and end.
-        close(fds[1]);
-        kern_process_pipe_write = -1;
+        // A request recorded during the rollback would make a later install's first request look like a second.
+        kern_process_requested = 0;
         return failure;
     }
     kern_process_installed = 1;
@@ -204,7 +225,9 @@ static int kern_process_install_stop(int exit_code) {
     if (failure != 0) return failure;
     kern_process_stop_exit_code = exit_code;
     kern_process_stopping = 1;
-    failure = kern_process_install_signals();
+    struct sigaction previous[KERN_PROCESS_SIGNAL_COUNT];
+    int replaced[KERN_PROCESS_SIGNAL_COUNT];
+    failure = kern_process_install_signals(previous, replaced);
     if (failure != 0) {
         kern_process_stopping = 0;
         // A request recorded during the rollback would make a later install's first request look like a second.

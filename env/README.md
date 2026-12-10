@@ -44,7 +44,7 @@ dependencies {
 
 - KMP consumers put it in `commonMain`.
 - `Variables` and `SystemVariables` are in the package `com.fromwau.kern.env`.
-- Needs what [every kern module needs](../README.md#requirements). It depends on nothing else.
+- Needs what [every kern module needs](../README.md#requirements).
 
 ## How it behaves
 
@@ -69,7 +69,7 @@ dependencies {
   unit by its one-to-one uppercase without a locale, so `ß` is not `SS`. Of two stored names that match, the first
   `all()` lists counts, and `all()` keeps each name as stored. On every other host a name matches exactly, as POSIX
   has it.
-- On Linux and Android `SystemVariables` reads the environment without a lock, as `getenv` does: do not run it while
+- On Linux, Android and Apple systems `SystemVariables` reads the environment without a lock, as `getenv` does: do not run it while
   another thread changes the environment with `setenv`, `putenv`, `unsetenv` or Android's `Os.setenv`.
 
 ## License

@@ -6,16 +6,12 @@ import java.nio.file.StandardOpenOption
 import kotlinx.io.files.Path
 
 /**
- * `FileChannel` locks are fcntl-based on Linux, the same primitive the posix actual uses, so a JVM holder and
- * a native one contend with each other rather than passing straight through.
+ * One `tryLock` on a `FileChannel`, which is fcntl-based on Linux as the posix actual is, so a JVM holder and a native
+ * one contend. Never the blocking `lock()`, which waits forever and would break [withLock]'s bounded wait.
  *
- * `tryLock`, one try, not the blocking `lock()`: [withLock] promises a bounded wait, and `lock()` waits for a
- * holder forever. A guarantee that holds on only one runtime is worse than none.
- *
- * The descriptor is opened and closed inside the caller's in-process gate, which is load-bearing rather than
- * tidy. Closing any descriptor to a file drops every lock this process holds on it, so a descriptor opened
- * before the gate and closed after it would destroy another thread's lock while that thread was still inside
- * its critical section, and silently, since `FileLock.isValid` stays true.
+ * The descriptor is opened and closed inside the caller's in-process gate: closing any descriptor to a file drops every
+ * lock this process holds on it, so one closed outside would end another thread's lock while `FileLock.isValid` stays
+ * true.
  */
 internal actual fun tryOsLock(
     lockFile: Path,

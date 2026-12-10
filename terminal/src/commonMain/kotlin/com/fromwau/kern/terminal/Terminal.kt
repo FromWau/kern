@@ -258,8 +258,7 @@ public sealed interface ReadError : ResultError {
      * The system refused the read for [cause], read from the error number [errno] it set: [SystemCause.InputOutput]
      * (`EIO`, a failing device, or a background job reading its terminal), [SystemCause.InvalidInput] (`EINVAL`) and
      * [SystemCause.Other] for any number kern names no cause for. [errno] is the platform's own number, as
-     * [WriteError.Refused] describes; on Windows' console it is the console's own error code, with
-     * [SystemCause.Other].
+     * [WriteError.Refused] describes: on Windows' console, the Win32 error `GetLastError` answers.
      */
     public data class Refused(
         val cause: SystemCause,

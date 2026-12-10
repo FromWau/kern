@@ -120,11 +120,10 @@ internal class ConsoleSink(
  * is not UTF-8, and its UTF-8 input page loses every character past ASCII, so only its UTF-16 read gives the text.
  */
 @OptIn(ExperimentalForeignApi::class)
-private fun consoleInput(): WideInput? = memScoped {
+private fun consoleInput(): WideInput? {
     val handle = GetStdHandle(STD_INPUT_HANDLE)
-    if (handle == null || handle == INVALID_HANDLE_VALUE) return@memScoped null
-    if (GetConsoleMode(handle, alloc<DWORDVar>().ptr) == 0) return@memScoped null
-    WideInput { chars -> readConsole(handle, chars) }
+    if (handle == null || !isConsole(handle)) return null
+    return WideInput { chars -> readConsole(handle, chars) }
 }
 
 /** Reads what is typed into [chars]: how many, or why the console refused. */
@@ -150,9 +149,9 @@ private fun readConsoleOnce(handle: HANDLE, chars: CharArray): Result<Int, ReadE
 internal fun consoleRead(succeeded: Boolean, count: Int, lastError: UInt): Result<Int, ReadError>? = when {
     succeeded && count == 0 && lastError == ERROR_OPERATION_ABORTED.toUInt() -> null
     succeeded -> Ok(count)
-    // A Windows error code, not an errno: only a closed handle has a cause of its own.
+    // A closed handle is no standard input, as EBADF says elsewhere.
     lastError == ERROR_INVALID_HANDLE.toUInt() -> Err(ReadError.Unavailable)
-    else -> Err(ReadError.Refused(SystemCause.Other, lastError.toInt()))
+    else -> Err(ReadError.Refused(SystemCause.ofWindowsError(lastError), lastError.toInt()))
 }
 
 // A redirected stdout is no console; stderr may still be one.

@@ -18,6 +18,7 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.toKString
+import platform.posix.EINVAL
 import platform.posix.FILE
 import platform.posix.POLLIN
 import platform.posix.SIGABRT
@@ -420,6 +421,24 @@ class ShutdownLinuxTest {
 
         val handlerFirst = NativeChild.start("handler then stop", awaitReady = false).finish()
         assertEquals(listOf("null", "AlreadyInstalled"), handlerFirst.lines, handlerFirst.toString())
+    }
+
+    @Test
+    fun anInterruptDuringAFailedInstallRunsNoHandler() {
+        val exit = NativeChild.start("failed install with an interrupt", awaitReady = false).finish()
+
+        assertEquals(listOf("System(code=$EINVAL)", "main returned"), exit.lines, exit.toString())
+        assertEquals(0, exit.code, exit.toString())
+    }
+
+    @Test
+    fun anInstallAfterAFailedOneThatSawAnInterruptHandlesItsFirstRequest() {
+        val child = NativeChild.start("failed install with an interrupt, then handle")
+        child.signal(SIGINT)
+
+        val exit = child.finish()
+        assertEquals("handled Interrupt", exit.lines.last(), exit.toString())
+        assertEquals(-SIGINT, exit.code, exit.toString())
     }
 
     @Test

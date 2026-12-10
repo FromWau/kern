@@ -21,6 +21,8 @@ import platform.windows.ERROR_INVALID_FUNCTION
 import platform.windows.FILE_ATTRIBUTE_DIRECTORY
 import platform.windows.FILE_ATTRIBUTE_REPARSE_POINT
 import platform.windows.FSCTL_GET_REPARSE_POINT
+import platform.windows.FSCTL_SET_REPARSE_POINT
+import platform.windows.GENERIC_WRITE
 import platform.windows.GetLogicalDrives
 import platform.windows.HANDLE
 import platform.windows.INVALID_FILE_ATTRIBUTES
@@ -36,6 +38,7 @@ import platform.windows.VOLUME_NAME_DOS
 import platform.windows.VOLUME_NAME_NT
 import platform.windows.WCHARVar
 import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
+import com.fromwau.kern.fs.win32.kern_fs_CreateDirectoryW as CreateDirectoryW
 import com.fromwau.kern.fs.win32.kern_fs_CreateSymbolicLinkW as CreateSymbolicLinkW
 import com.fromwau.kern.fs.win32.kern_fs_DeleteFileW as DeleteFileW
 import com.fromwau.kern.fs.win32.kern_fs_DeletePosix as DeletePosix
@@ -48,8 +51,18 @@ import com.fromwau.kern.fs.win32.kern_fs_RenamePosix as RenamePosix
 
 // Unverified on Windows. The link's own reparse data is read rather than where it leads, and a relative target stays
 // relative. A write follows a dangling link through this; one whose target exists it writes through in place.
+internal actual fun readLinkText(path: Path): String = inKotlinxSpelling(linkTextOf(reparseDataOf(path), path))
+
+/** The target the link's reparse [data], read at [path], holds, as [linkTargetOf] reads it. */
+private fun linkTextOf(
+    data: ByteArray,
+    path: Path,
+): String =
+    linkTargetOf(data, data.size) ?: throw OsCallFailure(SystemCause.Other, path, "reparse data names no link target")
+
+/** The REPARSE_DATA_BUFFER of the reparse point at [path] itself. */
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun readLinkText(path: Path): String {
+internal fun reparseDataOf(path: Path): ByteArray {
     val handle = openHandle(path, 0u, OPEN_EXISTING, ENTRY_ITSELF.convert())
         ?: throw windowsFailure(lastWindowsError(), path)
     try {
@@ -71,9 +84,37 @@ internal actual fun readLinkText(path: Path): String {
             if (done == 0) throw windowsFailure(lastWindowsError(), path)
             returned.value.toInt()
         }
-        val target = linkTargetOf(data, filled)
-            ?: throw OsCallFailure(SystemCause.Other, path, "reparse data names no link target")
-        return inKotlinxSpelling(target)
+        return data.copyOf(filled)
+    } finally {
+        CloseHandle(handle)
+    }
+}
+
+/** Gives [path], a file or folder, the reparse point [data], a REPARSE_DATA_BUFFER; null once done, else why not. */
+@OptIn(ExperimentalForeignApi::class)
+internal fun setReparseData(
+    path: Path,
+    data: ByteArray,
+): Exception? {
+    val handle = openHandle(path, GENERIC_WRITE.convert(), OPEN_EXISTING, ENTRY_ITSELF.convert())
+        ?: return windowsFailure(lastWindowsError(), path)
+    try {
+        val done = memScoped {
+            val returned = alloc<DWORDVar>()
+            data.usePinned { pinned ->
+                DeviceIoControl(
+                    handle,
+                    FSCTL_SET_REPARSE_POINT.convert(),
+                    pinned.addressOf(0),
+                    data.size.convert(),
+                    null,
+                    0u,
+                    returned.ptr,
+                    null,
+                )
+            }
+        }
+        return if (done != 0) null else windowsFailure(lastWindowsError(), path)
     } finally {
         CloseHandle(handle)
     }
@@ -114,24 +155,46 @@ internal actual fun moveLink(
 /**
  * Renames [path] to [target], replacing what is there as a rename does on Linux, or answers why it could not. Windows
  * replaces a link to a folder in one step only with POSIX semantics, and only by a folder or a link to one, so where
- * it refuses, such a link is removed first, leaving nothing at [target] for that moment, and made again when the
- * rename still fails.
+ * it refuses, such a link, when a symlink or a junction, is removed first, leaving nothing at [target] for that
+ * moment, and made again, a junction as a junction, when the rename still fails; [LinkNotPutBack] when it cannot be.
+ * [rename] answers as [renameReplacing].
  */
 @OptIn(ExperimentalForeignApi::class)
 internal fun moveReplacing(
     path: Path,
     target: Path,
+    rename: (from: Path, to: Path) -> UInt? = ::renameReplacing,
 ): Exception? {
-    val refused = renameReplacing(path, target) ?: return null
+    val refused = rename(path, target) ?: return null
     if (refused != ERROR_ACCESS_DENIED.convert<UInt>() || !isFolderLink(target)) return windowsFailure(refused, path)
     val old = try {
-        readLink(target)
+        reparseDataOf(target)
     } catch (e: Exception) {
         return e
     }
+    // Only a symlink or a junction can be made again, so any other link is never removed and the refusal stands.
+    if (linkTargetOf(old, old.size) == null) return windowsFailure(refused, path)
     if (RemoveDirectoryW(target.windowsName()) == 0) return windowsFailure(lastWindowsError(), target)
-    val failure = windowsFailure(renameReplacing(path, target) ?: return null, path)
-    val _ = createLink(target, old)
+    val failure = windowsFailure(rename(path, target) ?: return null, path)
+    val notPutBack = putFolderLinkBack(target, old) ?: return failure
+    notPutBack.addSuppressed(failure)
+    return LinkNotPutBack(notPutBack)
+}
+
+/**
+ * Makes [path] again the link to a folder its reparse [data] held: a junction from that data itself, which needs no
+ * privilege, and a symlink as [createLink] makes one. Null once made, else why not, with nothing left at [path].
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun putFolderLinkBack(
+    path: Path,
+    data: ByteArray,
+): Exception? {
+    if (!isJunctionData(data)) return makeSymlink(path, linkTextOf(data, path), folder = true)
+    if (CreateDirectoryW(path.windowsName(), null) == 0) return windowsFailure(lastWindowsError(), path)
+    val failure = setReparseData(path, data) ?: return null
+    // An empty folder in the link's place would read as a folder that was never there.
+    val _ = RemoveDirectoryW(path.windowsName())
     return failure
 }
 
@@ -174,7 +237,7 @@ private fun posixRenameRefusal(
 
 /** Whether [path] itself is a link to a folder, which Windows keeps as a folder entry. */
 @OptIn(ExperimentalForeignApi::class)
-private fun isFolderLink(path: Path): Boolean {
+internal fun isFolderLink(path: Path): Boolean {
     val attributes = GetFileAttributesW(path.windowsName())
     val folderLink = (FILE_ATTRIBUTE_REPARSE_POINT or FILE_ATTRIBUTE_DIRECTORY).convert<UInt>()
     if (attributes == INVALID_FILE_ATTRIBUTES || attributes and folderLink != folderLink) return false
@@ -194,11 +257,20 @@ internal actual fun createLink(
 ): Exception? {
     val attributes = GetFileAttributesW(linkedPath(path, target).windowsName())
     val isFolder = attributes != INVALID_FILE_ATTRIBUTES && (attributes and FILE_ATTRIBUTE_DIRECTORY.toUInt()) != 0u
+    // The target is stored as written, and kotlinx-io joins paths with `/`, which a link's target does not split on.
+    return makeSymlink(path, target.toString().replace('/', '\\'), isFolder)
+}
+
+/** Makes [path] a symlink storing [stored], one to a [folder] or to a file; null once made, else why not. */
+@OptIn(ExperimentalForeignApi::class)
+private fun makeSymlink(
+    path: Path,
+    stored: String,
+    folder: Boolean,
+): Exception? {
     // Lets Developer Mode make links without elevation.
     val unprivileged = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE.convert<UInt>()
-    val flags = unprivileged or if (isFolder) SYMBOLIC_LINK_FLAG_DIRECTORY.convert<UInt>() else 0u
-    // The target is stored as written, and kotlinx-io joins paths with `/`, which a link's target does not split on.
-    val stored = target.toString().replace('/', '\\')
+    val flags = unprivileged or if (folder) SYMBOLIC_LINK_FLAG_DIRECTORY.convert<UInt>() else 0u
     if (CreateSymbolicLinkW(path.windowsName(), stored, flags).toInt() != 0) return null
     return windowsFailure(lastWindowsError(), path)
 }

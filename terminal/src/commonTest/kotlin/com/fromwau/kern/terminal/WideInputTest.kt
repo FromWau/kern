@@ -47,6 +47,14 @@ class WideInputTest {
     }
 
     @Test
+    fun `the first half of a pair at the end of the input comes as the replacement character`() {
+        val read = bytesOf(WideInput(console("a${"😀"[0]}")))
+
+        val replacement = listOf(0xEF, 0xBF, 0xBD).map(Int::toByte)
+        assertEquals(listOf('a'.code.toByte()) + replacement, (read as Result.Success).value.toList())
+    }
+
+    @Test
     fun `more bytes than the buffer holds come over several reads`() {
         val text = "é".repeat(100)
 

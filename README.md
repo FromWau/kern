@@ -14,8 +14,8 @@ Pick a module from the table. The last column says what it brings along.
 | [`result`](result/README.md) | a typed-error `Result<S, E>`: an expected failure is a value, not an exception     | nothing on JVM/Android, serialization-core elsewhere |
 | [`result-test`](result/README.md#testing) | test assertions for a `Result`: `assertSuccess()`, and `assertError { it is … }` checked by the compiler | `result`, kotlin-test |
 | [`result-coroutines`](result-coroutines/README.md) | `suspendCatching`, flows of results (`asResult`, `mapSuccess`) and `parMapResult`, which stops at the first error | `result`, coroutines |
-| [`text`](text/README.md) | kern's own text rules, such as how invalid UTF-8 decodes, shared so every module behaves the same; not for your code | nothing |
-| [`host`](host/README.md) | which OS this process runs on and its effective user, answered once so every module agrees; not for your code | `text` |
+| [`text`](text/README.md) | kern's own text rules, such as how invalid UTF-8 decodes, shared so every module behaves the same; not for your code | `result` |
+| [`host`](host/README.md) | which OS this process runs on, its effective user and what a system error means, answered once so every module agrees; not for your code except `SystemCause` | `text` |
 | [`ffm`](ffm/README.md) | the Linux flags, struct layouts and C strings kern's modules hand to libc on the JVM and Android, held once so every module passes the same; not for your code | `text` |
 | [`terminal`](terminal/README.md) | stdout/stderr, reading stdin, tty and width detection, styled text, and one ANSI colour policy that honours `NO_COLOR` | `result`, `text`; at runtime atomicfu, `env`, `host` |
 | [`terminal-test`](terminal-test/README.md) | `RecordingTerminal`: a test terminal that keeps what each stream was sent, feeds standard input, and fails a stream's writes or the read when told to | `terminal`; at runtime atomicfu |
@@ -66,9 +66,8 @@ Every kern function that returns a value marks it as one to use. With Kotlin's r
 GitHub Actions, where a module has code for them: the web (JS, Wasm and WASI on Node.js), linuxArm64, Windows native
 (mingwX64), and macOS, iOS, tvOS and watchOS. These modules differ:
 
-- `result`, `result-test`, `result-coroutines`, `text` and `fuzzy` have no platform code, so they build every target
-  Kotlin offers. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64,
-  and Node.js for JS, Wasm and WASI.
+- `result`, `result-test`, `result-coroutines`, `text` and `fuzzy` build every target Kotlin offers. Their tests run
+  on each compiler backend here: the JVM, Kotlin/Native on linuxX64, and Node.js for JS, Wasm and WASI.
 - `exec`, `exec-coroutines` and `exec-test` build for the JVM, linuxX64 and linuxArm64; `socket` for the JVM and
   linuxX64 only.
 - `process` has no Apple targets, and `permissions` no iOS ones.
@@ -82,10 +81,10 @@ neither tested nor published.
 
 - Kotlin 2.4.20 or newer.
 - The JVM and Android artifacts are Java 17 bytecode, so they need JDK 17 or newer; `exec`, `exec-coroutines`,
-  `exec-test`, `fs`, `fs-coroutines`, `fs-test`, `logger-file`, `permissions`, `permissions-test` and `socket` need JDK
-  22 or newer on the JVM.
+  `exec-test`, `ffm`, `fs`, `fs-coroutines`, `fs-test`, `logger-file`, `permissions`, `permissions-test` and `socket`
+  need JDK 22 or newer on the JVM.
 - Android needs `minSdk` 26 and `compileSdk` 37.
-- linuxX64 has no such requirement.
+- The native and web targets have no such requirement.
 
 ## License
 

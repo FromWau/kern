@@ -27,10 +27,10 @@ class ConsoleReadMingwTest {
     }
 
     @Test
-    fun `a refused read on a closed handle is Unavailable and any other code is kept`() {
+    fun `a refused read on a closed handle is Unavailable and any other code keeps its cause`() {
         assertEquals(Err(ReadError.Unavailable), consoleRead(false, 0, ERROR_INVALID_HANDLE.toUInt()))
         assertEquals(
-            Err(ReadError.Refused(SystemCause.Other, ERROR_ACCESS_DENIED)),
+            Err(ReadError.Refused(SystemCause.Denied, ERROR_ACCESS_DENIED)),
             consoleRead(false, 0, ERROR_ACCESS_DENIED.toUInt()),
         )
     }

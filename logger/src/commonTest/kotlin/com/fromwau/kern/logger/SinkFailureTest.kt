@@ -9,7 +9,6 @@ import com.fromwau.kern.terminal.Stream
 import com.fromwau.kern.terminal.WriteError
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
-import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -273,7 +272,6 @@ class SinkFailureTest {
     }
 
     /** Records entries, and counts [lostOnClose] entries as dropped from inside each close, as a file sink may. */
-    @OptIn(InternalKernApi::class)
     private class LosingOnClose(private val lostOnClose: Long, private val failGaps: Boolean = false) : LogSink {
         override val name = "losing"
         val written = mutableListOf<LogEntry>()

@@ -56,9 +56,10 @@ private object FfmSocketCalls : SocketCalls {
     }
 
     override fun messages(): MessageCalls = FfmMessageCalls()
-
-    private inline fun withCall(body: (LibC.Call) -> Int): Int = Arena.ofConfined().use { body(LibC.Call(it)) }
 }
+
+/** What [body] answers, given a [LibC.Call] of its own. */
+internal inline fun withCall(body: (LibC.Call) -> Int): Int = Arena.ofConfined().use { body(LibC.Call(it)) }
 
 /** This answer, or minus the errno [call] left where it is negative. */
 internal fun Int.orMinusErrno(call: LibC.Call): Int = if (this < 0) -call.errno else this

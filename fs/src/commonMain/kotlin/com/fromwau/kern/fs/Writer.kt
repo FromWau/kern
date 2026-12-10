@@ -529,7 +529,9 @@ public class Writer internal constructor(
      * folder moved onto anything but a folder is [FileError.NotADirectory].
      *
      * @return `Ok` once moved; [FileError.NotFound] when nothing is at [name], before any folder is made; or
-     *   [FileError.WriteFailed] naming [toName] when the move itself failed.
+     *   [FileError.WriteFailed] naming [toName] when the move itself failed; on Windows native,
+     *   [FileError.RestoreFailed] naming [toName] when a failed move removed a link to a folder there and could not
+     *   make it again.
      */
     public fun move(
         name: String,
@@ -590,7 +592,8 @@ public class Writer internal constructor(
      *   [FileError.AlreadyExists] for anything else there that is no link; [FileError.NameTooLong] naming
      *   [LongName.StagedLink] for a name over [MAX_STAGED_NAME_BYTES], too long for the new link's; or
      *   [FileError.WriteFailed] when the link could not be made or moved into place, with the new link as its
-     *   [FailedAt.Temp].
+     *   [FailedAt.Temp]; or [FileError.RestoreFailed] naming [name] when Windows native removed the old link to a
+     *   folder to replace it, the move failed, and the old link could not be put back.
      */
     public fun switchSymlink(
         name: String,

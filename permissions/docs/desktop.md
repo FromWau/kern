@@ -2,8 +2,8 @@
 
 Part of [`permissions`](../README.md).
 
-On the JVM and Linux the system asks for nothing, so kern asks through your `ask` and remembers the
-answer. Your `ask` shows the user a prompt for the permission and returns their choice as a `Consent`:
+On the desktops (the JVM, Linux, Windows and macOS) the system asks for nothing, so kern asks through your `ask` and
+remembers the answer. Your `ask` shows the user a prompt for the permission and returns their choice as a `Consent`:
 
 | `Consent` | the request answers | remembered |
 |---|---|---|
@@ -23,7 +23,7 @@ class PermissionPrompt(private val dialogs: Dialogs) {
 }
 ```
 
-- `Consent`, and `recorded` and `forget` below, exist on these targets only: use them in desktop code.
+- `recorded` and `forget` below exist on these targets only: use them in desktop code.
 - `granted` answers from the record alone: a permission allowed `Once` is still not held.
 - The record is `permissions.json` in your app's config folder (`dirs.config`), as
   `{ "granted": ["camera"], "revoked": ["network"] }`. It holds ids, so it survives a new version of your app.

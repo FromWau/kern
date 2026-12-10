@@ -35,9 +35,9 @@ internal object LinuxCalls : ChildCalls {
         0
     }
 
-    override fun read(fd: Int, buffer: ByteArray, size: Int): ReadCount {
+    override fun read(fd: Int, buffer: ByteArray, size: Int): CallAnswer {
         val count = buffer.usePinned { platform.posix.read(fd, it.addressOf(0), size.convert()) }.toInt()
-        return if (count < 0) ReadCount.failed(errno) else ReadCount.of(count)
+        return if (count < 0) CallAnswer.failed(errno) else CallAnswer.of(count)
     }
 
     override fun pending(fd: Int): Int = kern_exec_pending(fd)

@@ -31,11 +31,17 @@ jobs:
           distribution: temurin
           java-version: '25'
 
+      - name: Read the Kotlin version
+        id: kotlin
+        shell: bash
+        # [^"]* and the trailing .* drop the CR a Windows checkout may leave on the line.
+        run: echo "version=$(sed -nE 's/^kotlin = "([^"]*)".*/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
+
       - name: Cache Kotlin/Native toolchain
         uses: actions/cache@v6
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-x64-${{ hashFiles('gradle/libs.versions.toml') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
 
       - uses: gradle/actions/setup-gradle@v6
 

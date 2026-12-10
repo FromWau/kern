@@ -107,11 +107,14 @@ inline fun Path.writeStreamed(
     unchangedSince: FileStamp? = null,
     fill: (out: FileOut) -> Unit,
 ): Result<Written, FileError.WriteFileError>
+fun FileOut.writeText(text: String): EmptyResult<FileError>
+fun FileOut.writeLine(text: String): EmptyResult<FileError>
 fun Path.stamp(): Result<FileStamp, FileError.LookupError>
 fun Path.openAppend(
     reopen: Reopen = Reopen.Never,
     ownerOnly: Boolean = false,
 ): Result<AppendFile, FileError>
+fun AppendFile.appendLine(text: String): EmptyResult<FileError>
 fun Path.leftovers(): Result<List<Leftover>, FileError>
 fun Path.leftoversIn(depth: Int = 0): Result<LeftoverScan, FileError>
 fun AppDirs.leftovers(): Result<LeftoverScan, FileError>

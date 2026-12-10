@@ -28,7 +28,6 @@ import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
-import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -360,6 +359,37 @@ class FileSinkTest {
     }
 
     @Test
+    fun `a close whose rewrite is cut short counts only the kept lines it did not write as dropped`() {
+        if (deletedState() != AppendState.Deleted) return
+        val file = tempPath("closed-cut-short.log")
+        val time = TestTimeSource()
+        var opens = 0
+        var written = 0
+        val sink = testFileSink(file, timeSource = time) { path ->
+            path.openAppend().map { opened ->
+                if (opens++ == 0) return@map opened
+                object : AppendFile by opened {
+                    override fun append(bytes: ByteArray): EmptyResult<FileError> {
+                        val _ = opened.append(bytes.copyOf(written))
+                        return Err(FileError.PartlyWritten(path, written.toLong(), SystemCause.NoSpace, errno = 28))
+                    }
+                }
+            }
+        }
+        val installed = logger.addOrFail(sink)
+        logger.tag("app").i { "kept 1" }
+        logger.tag("app").i { "kept 2" }
+        assertEquals(Ok(Flushed.FullyWritten), logger.flush())
+        written = file.readRaw().encodeToByteArray().indexOf('\n'.code.toByte()) + 1
+
+        SystemFileSystem.delete(file)
+        val _ = installed.close()
+
+        assertEquals(1, installed.health.value.dropped)
+        assertEquals("kept 1", file.messages().first())
+    }
+
+    @Test
     fun `a logger close fails with the error of a rewrite that failed`() {
         if (deletedState() != AppendState.Deleted) return
         val file = tempPath("logger-closed-unwritable.log")
@@ -552,7 +582,6 @@ class FileSinkTest {
     }
 
     @Test
-    @OptIn(InternalKernApi::class)
     fun `an entry whose throwable cannot describe itself is still written`() {
         val file = tempPath("hostile.log")
         val sink = FileSink(file)

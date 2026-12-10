@@ -120,10 +120,9 @@ internal class FfmFiles private constructor() {
     ): Opened<Int> = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
         val path = arena.allocateFrom(name, pathCharset)
-        var fd: Int
-        do {
-            fd = openat.invokeWithArguments(state, folder, path, flags, 0) as Int
-        } while (fd < 0 && state.errno() == Errno.EINTR.linux)
+        val fd = retryingInterrupted({ state.errno() }) {
+            (openat.invokeWithArguments(state, folder, path, flags, 0) as Int).toLong()
+        }.toInt()
         if (fd >= 0) Opened.Fd(fd) else Opened.Failed(state.errno())
     }
 
@@ -339,11 +338,10 @@ internal class FfmFiles private constructor() {
     ): Int = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
         val segment = arena.allocate(size.toLong())
-        var count: Long
-        do {
-            count = readCall.invokeWithArguments(state, fd, segment, segment.byteSize()) as Long
-            if (count < 0 && state.errno() != Errno.EINTR.linux) throw failure(state.errno(), path)
-        } while (count < 0)
+        val count = retryingInterrupted({ state.errno() }) {
+            readCall.invokeWithArguments(state, fd, segment, segment.byteSize()) as Long
+        }
+        if (count < 0) throw failure(state.errno(), path)
         MemorySegment.copy(segment, JAVA_BYTE, 0L, chunk, 0, count.toInt())
         count.toInt()
     }
@@ -395,6 +393,20 @@ internal class FfmFiles private constructor() {
         class Calls(val calls: FfmFiles) : Made
 
         class Refused(val why: NativeUnavailable) : Made
+    }
+}
+
+/**
+ * [call] made again for as long as it answers -1 with EINTR as the [errno] it left, answering what it last answered, as
+ * Rust's `cvt_r` does: a signal handler installed without SA_RESTART cuts a waiting call short.
+ */
+internal inline fun retryingInterrupted(
+    errno: () -> Int,
+    call: () -> Long,
+): Long {
+    while (true) {
+        val answer = call()
+        if (answer != -1L || errno() != Errno.EINTR.linux) return answer
     }
 }
 

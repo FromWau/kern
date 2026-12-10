@@ -15,8 +15,13 @@ plugins {
     id("kmp-remote-tests")
 }
 
+fun flag(
+    property: String,
+    default: Boolean,
+): Boolean = findProperty(property)?.toString()?.toBooleanStrict() ?: default
+
 // A module only kern's own tests use, such as test-support, sets `kern.publish=false` in its own gradle.properties.
-if (findProperty("kern.publish")?.toString()?.toBooleanStrict() ?: true) {
+if (flag("kern.publish", default = true)) {
     pluginManager.apply("kern-publish")
 }
 
@@ -36,30 +41,28 @@ val moduleName = project.name
 val namespaceName = moduleName.replace('-', '.')
 val frameworkName = moduleName.split('-').joinToString("") { part -> part.replaceFirstChar { it.uppercase() } }
 
-fun optedIn(property: String): Boolean = findProperty(property)?.toString()?.toBooleanStrict() ?: false
-
 val optIn = KernOptIn(
-    apple = optedIn("kern.appleTargets"),
-    mingw = optedIn("kern.mingwTarget"),
-    androidNative = optedIn("kern.androidNativeTargets"),
-    linuxArm64 = optedIn("kern.linuxArm64Target"),
-    web = optedIn("kern.webTargets"),
+    apple = flag("kern.appleTargets", default = false),
+    mingw = flag("kern.mingwTarget", default = false),
+    androidNative = flag("kern.androidNativeTargets", default = false),
+    linuxArm64 = flag("kern.linuxArm64Target", default = false),
+    web = flag("kern.webTargets", default = false),
 )
 
 // A module with no Android implementation sets `kern.androidTarget=false`.
-val androidTarget = findProperty("kern.androidTarget")?.toString()?.toBooleanStrict() ?: true
+val androidTarget = flag("kern.androidTarget", default = true)
 
 // A module with code for the JVM and Android alone sets `kern.linuxTarget=false`: an empty linuxX64 target makes no
 // klib, which its publication would still name.
-val linuxTarget = findProperty("kern.linuxTarget")?.toString()?.toBooleanStrict() ?: true
+val linuxTarget = flag("kern.linuxTarget", default = true)
 
 // A module whose code is wrong on iOS sets `kern.iosTargets=false`, and still builds macOS where Apple is opted in.
-val iosTargets = findProperty("kern.iosTargets")?.toString()?.toBooleanStrict() ?: true
+val iosTargets = flag("kern.iosTargets", default = true)
 
 // A module with no Windows or no Apple code sets these to false. Their own names, as a `-P` switching the group on
 // for the whole build would win over a module's `kern.mingwTarget=false`.
-val mingwSupported = findProperty("kern.mingwSupported")?.toString()?.toBooleanStrict() ?: true
-val appleSupported = findProperty("kern.appleSupported")?.toString()?.toBooleanStrict() ?: true
+val mingwSupported = flag("kern.mingwSupported", default = true)
+val appleSupported = flag("kern.appleSupported", default = true)
 
 // Applied by hand: with the plugin present and no android target configured, AGP fails the module's configuration.
 if (androidTarget) {

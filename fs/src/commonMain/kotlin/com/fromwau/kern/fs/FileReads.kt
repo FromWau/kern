@@ -114,8 +114,9 @@ internal expect val typeBeforeOpen: Boolean
  * when someone besides this user may change it, since whoever may write a folder can swap the file for their own.
  */
 internal fun Path.untrustedFolder(): FileError.ReadFileError? {
-    // A file still there with no real path, as one deleted and reached through /proc/self/fd/N, sits in no folder.
-    val real = canonicalPath().getOrElse { error -> if (metadata() is Result.Success) null else return error }
+    // A deleted file still open, reached through /proc/self/fd/N, has no real path and sits in no folder. Any other
+    // file whose real path cannot be had may sit in a folder others write, so its read fails as the lookup did.
+    val real = canonicalPath().getOrElse { error -> if (info().getOrNull()?.links == 0) null else return error }
     for (folder in listOfNotNull(folderOrDot(), real?.parent).distinct()) {
         val info = folder.info().getOrElse { return it }
         info.untrustedAt(folder, asked = this)?.let { return it }

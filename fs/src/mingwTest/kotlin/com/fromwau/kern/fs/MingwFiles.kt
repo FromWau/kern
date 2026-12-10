@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.convert
 import kotlinx.io.files.Path
+import kotlin.test.fail
 import platform.windows.SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
 import platform.windows.SYMBOLIC_LINK_FLAG_DIRECTORY
 import com.fromwau.kern.fs.win32.kern_fs_CreateSymbolicLinkW as CreateSymbolicLinkW
@@ -17,3 +18,48 @@ internal actual fun Path.symlinkHolding(target: String): Path = also {
     val made = CreateSymbolicLinkW(windowsName(), target.replace('/', '\\'), flags).toInt() != 0
     check(made) { "no link $this to $target" }
 }
+
+/** Makes [path] a junction to the folder [target], as `mklink /J` does, which needs no privilege. */
+internal fun makeJunction(
+    path: Path,
+    target: Path,
+): Path {
+    createDirectoriesRaw(path)
+    val print = target.windowsName().removePrefix(VERBATIM_PREFIX)
+    setReparsePoint(path, junctionData(substitute = "\\??\\$print", print = print))
+    return path
+}
+
+/** Gives [path], a file or folder, the reparse point [data], a REPARSE_DATA_BUFFER. */
+internal fun setReparsePoint(
+    path: Path,
+    data: ByteArray,
+) {
+    setReparseData(path, data)?.let { fail("making $path a reparse point failed: $it") }
+}
+
+/** The REPARSE_DATA_BUFFER of a junction holding [substitute] and [print], each followed by a NUL. */
+private fun junctionData(
+    substitute: String,
+    print: String,
+): ByteArray {
+    val nul = Char(0)
+    val names = "$substitute$nul$print$nul".flatMap { listOf(it.code.toByte(), (it.code shr 8).toByte()) }
+    val bytes = mutableListOf<Byte>()
+    fun short(value: Int) {
+        bytes += value.toByte()
+        bytes += (value shr 8).toByte()
+    }
+    short(MOUNT_POINT_TAG.toInt())
+    short((MOUNT_POINT_TAG shr 16).toInt())
+    short(MOUNT_POINT_FIELDS_BYTES + names.size)
+    short(0)
+    short(0)
+    short(substitute.length * 2)
+    short((substitute.length + 1) * 2)
+    short(print.length * 2)
+    return (bytes + names).toByteArray()
+}
+
+private const val MOUNT_POINT_TAG = 0xA000_0003u
+private const val MOUNT_POINT_FIELDS_BYTES = 8

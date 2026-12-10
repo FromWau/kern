@@ -1,9 +1,6 @@
-@file:OptIn(InternalKernApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
-import com.fromwau.kern.text.InternalKernApi
 
 @JsName("console")
 private external object JsConsole {

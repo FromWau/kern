@@ -41,7 +41,7 @@ internal class FakeChildCalls(vararg waits: Waited) : ChildCalls {
 
     override fun poll(fds: IntArray, ready: BooleanArray): Int = error("not faked")
 
-    override fun read(fd: Int, buffer: ByteArray, size: Int): ReadCount = error("not faked")
+    override fun read(fd: Int, buffer: ByteArray, size: Int): CallAnswer = error("not faked")
 
     override fun pending(fd: Int): Int = error("not faked")
 
