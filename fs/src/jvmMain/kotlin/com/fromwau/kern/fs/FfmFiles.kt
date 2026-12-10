@@ -6,8 +6,10 @@ import com.fromwau.kern.ffm.FcntlCommand
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.LinuxCpu
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.currentLinuxCpu
 import com.fromwau.kern.host.nativeUnavailableHere
 import com.fromwau.kern.host.effectiveUserId
 import java.lang.foreign.Arena
@@ -32,8 +34,14 @@ private enum class AtFlag(val bit: Int) {
 
 private const val STATX_BASIC_STATS = 0x7ff
 
-// struct dirent's name, the same in glibc and musl on every 64-bit Linux CPU.
-private const val DIRENT_NAME = 19L
+/** The Linux system calls fs makes through `syscall`, by their numbers on each CPU. */
+private enum class LinuxSyscall(val x86: Long, val arm: Long) {
+    // glibc wraps getdents64 only from 2.30, and kern's JVM floor is 2.28.
+    GETDENTS64(217L, 61L),
+    ;
+
+    val number: Long get() = if (currentLinuxCpu == LinuxCpu.Aarch64) arm else x86
+}
 
 // struct statx, the same on every Linux CPU.
 private const val STATX_BYTES = 256L
@@ -78,16 +86,18 @@ internal class FfmFiles private constructor() {
     private val renameCall = libcHandle("rename", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
     private val strerror = libcHandle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
     private val closeCall = libcHandle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
-    private val opendirCall = libcHandle("opendir", FunctionDescriptor.of(ADDRESS, ADDRESS), errnoState)
-    private val fdopendirCall = libcHandle("fdopendir", FunctionDescriptor.of(ADDRESS, JAVA_INT), errnoState)
-    private val readdirCall = libcHandle("readdir", FunctionDescriptor.of(ADDRESS, ADDRESS), errnoState)
-    private val closedirCall = libcHandle("closedir", FunctionDescriptor.of(JAVA_INT, ADDRESS))
+    // syscall reads each argument after the number as a long.
+    private val getdents64 = libcHandle(
+        "syscall",
+        FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG),
+        errnoState,
+        Linker.Option.firstVariadicArg(1),
+    )
     private val unlinkatCall = libcHandle(
         "unlinkat",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
         errnoState,
     )
-    private val errnoLocation = libcHandle("__errno_location", FunctionDescriptor.of(ADDRESS))
     private val listxattr = libcHandle(
         "listxattr",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG),
@@ -179,52 +189,46 @@ internal class FfmFiles private constructor() {
     }
 
     /** The folder at [path] opened for reading, a link at it followed, or throws why not. */
-    fun openFolderStream(path: Path): MemorySegment = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val stream = opendirCall.invokeWithArguments(state, arena.allocateFrom(path.toString(), pathCharset))
-        if (stream as MemorySegment == MemorySegment.NULL) throw failure(state.errno(), path)
-        stream
+    fun openFolderStream(path: Path): FolderStream {
+        val flags = OpenFlag.RDONLY.bit or OpenFlag.DIRECTORY.bit or OpenFlag.CLOEXEC.bit
+        return when (val opened = openAt(AT_FDCWD, path.toString(), flags)) {
+            is Opened.Fd -> folderStreamOf(opened.fd)
+            is Opened.Failed -> throw failure(opened.errno, path)
+        }
     }
 
-    /** The folder open as [fd] as a stream to read, which takes [fd] over, or throws why not. */
-    fun folderStreamOf(
-        fd: Int,
-        about: Path,
-    ): MemorySegment = Arena.ofConfined().use { arena ->
+    /** The folder open as [fd], read from its descriptor's offset, as a stream that takes [fd] over. */
+    fun folderStreamOf(fd: Int): FolderStream {
+        val arena = Arena.ofConfined()
         val state = CapturedErrno.allocate(arena)
-        val stream = fdopendirCall.invokeWithArguments(state, fd) as MemorySegment
-        if (stream == MemorySegment.NULL) throw failure(state.errno(), about)
-        stream
+        val number = LinuxSyscall.GETDENTS64.number
+        return FolderStream(
+            fd,
+            arena,
+            fill = { buffer ->
+                getdents64.invokeWithArguments(state, number, fd.toLong(), buffer, buffer.byteSize()) as Long
+            },
+            errno = { state.errno() },
+        )
     }
 
-    /** Closes a folder stream, and the descriptor it was made from. */
-    fun closeFolderStream(stream: MemorySegment) {
-        val _ = closedirCall.invokeWithArguments(stream) as Int
+    /** Closes a folder stream and its descriptor. */
+    fun closeFolderStream(stream: FolderStream) {
+        close(stream.fd)
+        stream.close()
     }
 
     /** The next entry [stream] reads. */
-    fun readEntry(stream: MemorySegment): FolderRead = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        // readdir answers null both at the end and on a failure, which only errno tells apart, and leaves it as it
-        // was at the end.
-        (errnoLocation.invokeWithArguments() as MemorySegment).reinterpret(Int.SIZE_BYTES.toLong()).set(JAVA_INT, 0, 0)
-        val entry = readdirCall.invokeWithArguments(state, stream) as MemorySegment
-        when {
-            entry != MemorySegment.NULL ->
-                FolderRead.Entry(entry.reinterpret(Long.MAX_VALUE).getString(DIRENT_NAME, pathCharset))
-            state.errno() != 0 -> FolderRead.Failed(state.errno())
-            else -> FolderRead.End
-        }
-    }
+    fun readEntry(stream: FolderStream): FolderRead = stream.read()
 
     /**
      * The names [stream] reads, `.` and `..` left out, each read by [read]; throws why a read failed, [about] naming
      * the folder.
      */
     fun readNames(
-        stream: MemorySegment,
+        stream: FolderStream,
         about: Path,
-        read: (MemorySegment) -> FolderRead = ::readEntry,
+        read: (FolderStream) -> FolderRead = ::readEntry,
     ): List<String> = folderNames(read = { read(stream) }, failure = { failure(it, about) })
 
     /** Removes [name] itself in the folder open as [folder], an empty folder when [isFolder], or throws why not. */
@@ -395,7 +399,7 @@ internal class FfmFiles private constructor() {
 }
 
 /** The bytes a path is named by, as java.nio encodes it, so both name the same file. */
-private val pathCharset: Charset by lazy { fileNameEncoding ?: Charsets.UTF_8 }
+internal val pathCharset: Charset by lazy { fileNameEncoding ?: Charsets.UTF_8 }
 
 private fun MemorySegment.toFileInfo(): FileInfo {
     val mode = get(JAVA_SHORT, StatxField.MODE.offset).toInt() and 0xffff

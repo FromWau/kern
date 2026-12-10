@@ -29,17 +29,12 @@ private class FdHeldFolder(
     private val path: Path,
 ) : HeldFolder {
     override fun list(): List<String> {
-        // The stream takes over the descriptor it is made from, so it gets one of its own, read from the start.
+        // A read moves its descriptor's offset, so each listing reads one of its own from the start.
         val own = when (val opened = calls.openAt(fd, ".", OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit)) {
             is Opened.Fd -> opened.fd
             is Opened.Failed -> throw calls.failure(opened.errno, path)
         }
-        val stream = try {
-            calls.folderStreamOf(own, path)
-        } catch (e: Exception) {
-            calls.close(own)
-            throw e
-        }
+        val stream = calls.folderStreamOf(own)
         try {
             return calls.readNames(stream, path)
         } finally {
