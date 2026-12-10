@@ -16,16 +16,24 @@ import platform.windows.DELETE
 import platform.windows.DWORDVar
 import platform.windows.ERROR_ACCESS_DENIED
 import platform.windows.ERROR_DIRECTORY
+import platform.windows.ERROR_DIR_NOT_EMPTY
+import platform.windows.ERROR_INVALID_FUNCTION
 import platform.windows.FILE_ATTRIBUTE_DIRECTORY
 import platform.windows.FILE_ATTRIBUTE_REPARSE_POINT
 import platform.windows.FSCTL_GET_REPARSE_POINT
+import platform.windows.GetLogicalDrives
+import platform.windows.HANDLE
 import platform.windows.INVALID_FILE_ATTRIBUTES
 import platform.windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE
+import platform.windows.MAX_PATH
 import platform.windows.MOVEFILE_REPLACE_EXISTING
 import platform.windows.OPEN_EXISTING
+import platform.windows.QueryDosDeviceW
 import platform.windows.SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
 import platform.windows.SYMBOLIC_LINK_FLAG_DIRECTORY
 import platform.windows.SYNCHRONIZE
+import platform.windows.VOLUME_NAME_DOS
+import platform.windows.VOLUME_NAME_NT
 import platform.windows.WCHARVar
 import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
 import com.fromwau.kern.fs.win32.kern_fs_CreateSymbolicLinkW as CreateSymbolicLinkW
@@ -130,7 +138,8 @@ internal fun moveReplacing(
 /**
  * Renames [path] over [target] as `MoveFileExW` does and, where that is refused, with POSIX semantics, which on NTFS
  * also replace a file another handle holds open with delete sharing, and an empty folder by a folder. Null once
- * renamed, otherwise the error code of the first refusal.
+ * renamed, otherwise the error code of the first refusal, or `ERROR_DIR_NOT_EMPTY` when the POSIX rename says the
+ * folder at [target] holds entries, as Rust's rename answers.
  */
 @OptIn(ExperimentalForeignApi::class)
 private fun renameReplacing(
@@ -140,20 +149,24 @@ private fun renameReplacing(
     if (MoveFileExW(path.windowsName(), target.windowsName(), MOVEFILE_REPLACE_EXISTING.convert()) != 0) return null
     val refused = lastWindowsError()
     // Not every file system takes a POSIX rename, so it is the fallback and not the first try.
-    if (refused == ERROR_ACCESS_DENIED.convert<UInt>() && renamedPosix(path, target)) return null
-    return refused
+    if (refused != ERROR_ACCESS_DENIED.convert<UInt>()) return refused
+    val posixRefused = posixRenameRefusal(path, target) ?: return null
+    return if (posixRefused == ERROR_DIR_NOT_EMPTY.convert<UInt>()) posixRefused else refused
 }
 
-/** Renames [path] itself, a link not followed, over [target] with POSIX semantics; false when Windows refuses. */
+/**
+ * Renames [path] itself, a link not followed, over [target] with POSIX semantics; null once renamed, otherwise the
+ * error code Windows refused it with.
+ */
 @OptIn(ExperimentalForeignApi::class)
-private fun renamedPosix(
+private fun posixRenameRefusal(
     path: Path,
     target: Path,
-): Boolean {
+): UInt? {
     val access = (DELETE or SYNCHRONIZE).convert<UInt>()
-    val handle = openHandle(path, access, OPEN_EXISTING, ENTRY_ITSELF.convert()) ?: return false
+    val handle = openHandle(path, access, OPEN_EXISTING, ENTRY_ITSELF.convert()) ?: return lastWindowsError()
     try {
-        return RenamePosix(handle, target.windowsName()) != 0
+        return if (RenamePosix(handle, target.windowsName()) != 0) null else lastWindowsError()
     } finally {
         CloseHandle(handle)
     }
@@ -195,13 +208,47 @@ internal actual fun createLink(
 internal actual fun realPath(path: Path): Path {
     val handle = openExisting(path, access = 0u) ?: throw windowsFailure(lastWindowsError(), path)
     try {
-        return memScoped {
-            val buffer = allocArray<WCHARVar>(LONGEST_PATH)
-            val length = GetFinalPathNameByHandleW(handle, buffer, LONGEST_PATH.convert(), 0u)
-            if (length == 0u || length >= LONGEST_PATH.convert<UInt>()) throw windowsFailure(lastWindowsError(), path)
-            Path(inKotlinxSpelling(buffer.toKStringFromUtf16()))
+        val final = finalPathOf(handle, VOLUME_NAME_DOS.convert()) ?: run {
+            val error = lastWindowsError()
+            // A drive made without the Mount Manager, as by some RAM disk drivers, has no DOS name for Windows to
+            // give, so its letter is looked up from its NT path, as Rust's canonicalize does.
+            val onOwnDrive = if (error == ERROR_INVALID_FUNCTION.convert<UInt>()) {
+                finalPathOf(handle, VOLUME_NAME_NT.convert())?.let { verbatimDrivePathOf(it, dosDevices()) }
+            } else {
+                null
+            }
+            onOwnDrive ?: throw windowsFailure(error, path)
         }
+        return Path(inKotlinxSpelling(final))
     } finally {
         CloseHandle(handle)
     }
 }
+
+/** The final path of the file open as [handle], its volume spelled as [flags] ask; null when Windows refuses. */
+@OptIn(ExperimentalForeignApi::class)
+private fun finalPathOf(
+    handle: HANDLE,
+    flags: UInt,
+): String? = memScoped {
+    val buffer = allocArray<WCHARVar>(LONGEST_PATH)
+    val length = GetFinalPathNameByHandleW(handle, buffer, LONGEST_PATH.convert(), flags)
+    if (length == 0u || length >= LONGEST_PATH.convert<UInt>()) null else buffer.toKStringFromUtf16()
+}
+
+/** Each drive letter there is, with the NT device `QueryDosDeviceW` says it stands for. */
+@OptIn(ExperimentalForeignApi::class)
+private fun dosDevices(): Map<Char, String> = memScoped {
+    val letters = GetLogicalDrives()
+    val buffer = allocArray<WCHARVar>(MAX_PATH)
+    buildMap {
+        for (index in 0..<DRIVE_LETTERS) {
+            if (letters and (1u shl index) == 0u) continue
+            val letter = 'A' + index
+            if (QueryDosDeviceW("$letter:", buffer, MAX_PATH.convert()) != 0u) put(letter, buffer.toKStringFromUtf16())
+        }
+    }
+}
+
+// GetLogicalDrives' bits, A to Z.
+private const val DRIVE_LETTERS = 26

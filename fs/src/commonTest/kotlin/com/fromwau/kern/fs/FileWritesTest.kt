@@ -930,6 +930,8 @@ class FileWritesTest {
 private object UnreadableFile : HeldFile {
     override fun setPermissions(bits: Int) = Unit
 
+    override fun permissionBits(): Int? = null
+
     override fun sink(): RawSink = throw IOException("not writable")
 
     override fun source(): RawSource = throw IOException("not readable")

@@ -2,6 +2,8 @@
 
 package com.fromwau.kern.process
 
+import com.fromwau.kern.process.win32.kern_process_SetConsoleCtrlHandler
+import com.fromwau.kern.process.win32.kern_process_lastError
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -19,9 +21,7 @@ import platform.windows.CTRL_CLOSE_EVENT
 import platform.windows.CTRL_C_EVENT
 import platform.windows.DWORD
 import platform.windows.FALSE
-import platform.windows.GetLastError
 import platform.windows.INFINITE
-import platform.windows.SetConsoleCtrlHandler
 import platform.windows.Sleep
 import platform.windows.TRUE
 import platform.windows.WINBOOL
@@ -37,8 +37,8 @@ private val exitHookAdded = AtomicBoolean(false)
  */
 internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError> {
     handler.store(onRequest)
-    if (SetConsoleCtrlHandler(staticCFunction(::onControlEvent), TRUE) == FALSE) {
-        return Err(ShutdownError.System(GetLastError().toInt()))
+    if (kern_process_SetConsoleCtrlHandler(staticCFunction(::onControlEvent), TRUE) == FALSE) {
+        return Err(ShutdownError.System(kern_process_lastError().toInt()))
     }
     return Ok(Unit)
 }
@@ -61,7 +61,7 @@ private fun onControlEvent(event: DWORD): WINBOOL {
 
 /**
  * Records the first console control event. Windows ends the process once a close event's handler returns, so that
- * handler blocks and lets `main` finish in the time Windows gives it.
+ * handler blocks and lets `main` finish in the time Windows gives it: `SPI_GETHUNGAPPTIMEOUT`, 5000 ms by default.
  */
 internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, ShutdownError> {
     val recorded = RecordedStop(exitCode)
@@ -72,8 +72,8 @@ internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, Sh
         exitHookAdded.store(false)
         return Err(ShutdownError.OutOfResources)
     }
-    if (SetConsoleCtrlHandler(staticCFunction(::onStopControlEvent), TRUE) == FALSE) {
-        return Err(ShutdownError.System(GetLastError().toInt()))
+    if (kern_process_SetConsoleCtrlHandler(staticCFunction(::onStopControlEvent), TRUE) == FALSE) {
+        return Err(ShutdownError.System(kern_process_lastError().toInt()))
     }
     return Ok(recorded)
 }

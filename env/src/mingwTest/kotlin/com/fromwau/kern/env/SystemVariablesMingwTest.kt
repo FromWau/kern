@@ -27,15 +27,31 @@ class SystemVariablesMingwTest {
     }
 
     @Test
-    fun `a name matches only in the case Windows stores it`() {
+    fun `a name matches in any case and all keeps the case Windows stores it in`() {
         check(SetEnvironmentVariableW("KERN_Env_Case", "x") != 0)
         try {
             val all = SystemVariables.all()
-            assertEquals("x", SystemVariables["KERN_Env_Case"])
-            assertEquals(listOf(null, null), listOf(SystemVariables["KERN_ENV_CASE"], SystemVariables["kern_env_case"]))
+            val asked = listOf("KERN_Env_Case", "KERN_ENV_CASE", "kern_env_case")
+            assertEquals(listOf("x", "x", "x"), asked.map { SystemVariables[it] })
             assertEquals(listOf("x", null), listOf(all["KERN_Env_Case"], all["KERN_ENV_CASE"]))
         } finally {
             SetEnvironmentVariableW("KERN_Env_Case", null)
+        }
+    }
+
+    @Test
+    fun `PATH reads the path whatever case Windows stores its name in`() {
+        val stored = SystemVariables.all().entries.single { it.key.equals("PATH", ignoreCase = true) }
+        assertEquals(listOf(stored.value, stored.value), listOf(SystemVariables["PATH"], SystemVariables["path"]))
+    }
+
+    @Test
+    fun `a name differing in the case of a non-ASCII letter matches as Windows matches it`() {
+        check(SetEnvironmentVariableW("KERN_ENV_É", "y") != 0)
+        try {
+            assertEquals("y", SystemVariables["kern_env_é"])
+        } finally {
+            SetEnvironmentVariableW("KERN_ENV_É", null)
         }
     }
 

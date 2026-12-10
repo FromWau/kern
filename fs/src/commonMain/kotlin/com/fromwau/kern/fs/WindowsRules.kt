@@ -102,3 +102,19 @@ internal inline fun typeOfWindowsAttributes(
     WindowsAttribute.DIRECTORY.isIn(attributes) -> FileType.Directory
     else -> FileType.Regular
 }
+
+/**
+ * The verbatim drive path of [ntPath], an NT path such as `\Device\HarddiskVolume3\x`, through the first of [drives],
+ * each drive letter with the NT device it stands for, whose device holds it: `\\?\C:\x`; null when none does.
+ */
+internal fun verbatimDrivePathOf(
+    ntPath: String,
+    drives: Map<Char, String>,
+): String? {
+    for ((letter, device) in drives.entries.sortedBy { it.key }) {
+        val rest = ntPath.removePrefix(device)
+        // Only at a name's end: \Device\HarddiskVolume3 does not hold \Device\HarddiskVolume30.
+        if (rest != ntPath && (rest.isEmpty() || rest.startsWith('\\'))) return "$VERBATIM_PREFIX$letter:$rest"
+    }
+    return null
+}

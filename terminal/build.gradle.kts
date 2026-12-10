@@ -22,6 +22,11 @@ kotlin {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
     }
 
+    // The console read is C, from src/nativeInterop/cinterop/win32.def, so its GetLastError is read before Kotlin runs.
+    targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family == Family.MINGW }
+        .configureEach { compilations.getByName("main").cinterops.create("win32") }
+
     // The Linux tests read what a closed pipe does to a process of its own: this binary, built from the test sources.
     targets.withType<KotlinNativeTarget>()
         .matching { it.konanTarget.family == Family.LINUX }

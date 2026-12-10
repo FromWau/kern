@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.allocArray
@@ -45,3 +46,6 @@ internal actual fun createLink(
 
 // kotlinx-io resolves with realpath here, which follows links.
 internal actual fun realPath(path: Path): Path = SystemFileSystem.resolve(path)
+
+@InternalKernApi
+public actual fun Path.systemName(): String = toString()

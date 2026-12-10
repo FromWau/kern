@@ -1,0 +1,29 @@
+package = com.fromwau.kern.terminal.win32
+compilerOpts = -DUNICODE -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00
+---
+#include <windows.h>
+
+// Each wrapper reads GetLastError in the same native call as the Win32 call it wraps, as .NET's marshaller does for
+// SetLastError: once back in Kotlin, the runtime may itself set the thread's last error before the next line runs.
+static __thread DWORD kern_terminal_last_error = 0;
+
+// The error the last wrapped call on this thread left, 0 when it succeeded and set none.
+static inline DWORD kern_terminal_lastError(void) {
+    return kern_terminal_last_error;
+}
+
+// SetLastError(0) first: a read that Ctrl-C cuts short succeeds with ERROR_OPERATION_ABORTED, which a stale code would
+// fake.
+static inline BOOL kern_terminal_ReadConsoleW(HANDLE console, LPVOID buffer, DWORD size, LPDWORD read) {
+    SetLastError(0);
+    BOOL result = ReadConsoleW(console, buffer, size, read, NULL);
+    kern_terminal_last_error = GetLastError();
+    return result;
+}
+
+static inline BOOL kern_terminal_WriteConsoleW(HANDLE console, const void *buffer, DWORD size, LPDWORD written) {
+    SetLastError(0);
+    BOOL result = WriteConsoleW(console, buffer, size, written, NULL);
+    kern_terminal_last_error = GetLastError();
+    return result;
+}

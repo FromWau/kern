@@ -113,10 +113,11 @@ public data class BaseDirs(
 
     public companion object {
         /**
-         * This account's own home, which [current] takes when `HOME` is unset, blank or relative: the account
-         * database's on Linux native, Foundation's `NSHomeDirectory()` on macOS native and `user.home` on the JVM. Null
-         * where the platform has no such home, as on Windows native, Android and iOS, or when it is not an absolute
-         * path. Pass it to [fromXdg] to resolve a variable map as [current] resolves the real environment.
+         * This account's own home, which [current] takes when `HOME` is unset, blank or relative, and on Windows native
+         * `USERPROFILE`: the account database's on Linux native, Foundation's `NSHomeDirectory()` on macOS native,
+         * `user.home` on the JVM and the profile folder `GetUserProfileDirectoryW` names on Windows native. Null where
+         * the platform has no such home, as on Android and iOS, or when it is not an absolute path. Pass it to [fromXdg]
+         * to resolve a variable map as [current] resolves the real environment.
          *
          * ```kotlin
          * val base = BaseDirs.fromXdg(variables, accountHome = BaseDirs.accountHome())

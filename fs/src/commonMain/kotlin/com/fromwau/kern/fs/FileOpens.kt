@@ -141,6 +141,9 @@ internal interface HeldFile : AutoCloseable {
     /** Sets the file's permission bits to [bits], where the platform has permissions. */
     fun setPermissions(bits: Int)
 
+    /** The file's permission bits as [setPermissions] gave them, where the platform has permissions. */
+    fun permissionBits(): Int?
+
     /** Writes after what the file holds; closing the sink leaves the file open. */
     fun sink(): RawSink
 

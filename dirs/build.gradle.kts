@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.konan.target.Family
+
 plugins {
     id("kern-module")
 }
@@ -12,6 +15,12 @@ kotlin {
 
     // exec, which builds linuxArm64 where opted in, depends on dirs.
     kernLinuxArm64()
+
+    // The account's profile folder is asked for in C, src/nativeInterop/cinterop/win32.def, which links userenv and reads
+    // GetLastError before Kotlin runs.
+    targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family == Family.MINGW }
+        .configureEach { compilations.getByName("main").cinterops.create("win32") }
 
     // Adding dependsOn edges by hand switches the default hierarchy off, which strands nativeMain and every leaf
     // under it. Re-applying it before the custom set below keeps both.

@@ -10,6 +10,8 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.sizeOf
 import kotlinx.io.files.Path
 import platform.windows.BY_HANDLE_FILE_INFORMATION
+import platform.windows.ERROR_ACCESS_DENIED
+import platform.windows.ERROR_SHARING_VIOLATION
 import platform.windows.FILETIME
 import platform.windows.FILE_ATTRIBUTE_TAG_INFO
 import platform.windows.FILE_BASIC_INFO
@@ -19,10 +21,16 @@ import platform.windows.FILE_READ_ATTRIBUTES
 import platform.windows.FILE_TYPE_CHAR
 import platform.windows.FILE_TYPE_PIPE
 import platform.windows.FILE_WRITE_ATTRIBUTES
+import platform.windows.FindClose
+import platform.windows.FindFirstFileExW
 import platform.windows.GetFileType
 import platform.windows.HANDLE
+import platform.windows.INVALID_HANDLE_VALUE
 import platform.windows.OPEN_EXISTING
 import platform.windows.WIN32_FILE_ATTRIBUTE_DATA
+import platform.windows.WIN32_FIND_DATAW
+import platform.windows._FINDEX_INFO_LEVELS.FindExInfoBasic
+import platform.windows._FINDEX_SEARCH_OPS.FindExSearchNameMatch
 import platform.windows._FILE_INFO_BY_HANDLE_CLASS.FileAttributeTagInfo
 import platform.windows._FILE_INFO_BY_HANDLE_CLASS.FileBasicInfo
 import platform.windows._GET_FILEEX_INFO_LEVELS
@@ -49,13 +57,49 @@ private fun attributeInfoAt(
 ): FileInfo {
     val linkFlag = if (ownType) FILE_FLAG_OPEN_REPARSE_POINT else 0
     val flags = (FILE_FLAG_BACKUP_SEMANTICS or linkFlag).convert<UInt>()
-    val handle = openHandle(path, FILE_READ_ATTRIBUTES.convert(), OPEN_EXISTING, flags)
-        ?: throw windowsFailure(lastWindowsError(), path)
+    val handle = openHandle(path, FILE_READ_ATTRIBUTES.convert(), OPEN_EXISTING, flags) ?: run {
+        val error = lastWindowsError()
+        // A file such as C:\hiberfil.sys refuses even an open for its attributes, while its folder's listing still
+        // describes it, which is how Rust's metadata reads it too.
+        val listed = if (error in LISTING_ANSWERS) listedInfoAt(path, ownType) else null
+        return listed ?: throw windowsFailure(error, path)
+    }
     try {
         return handleInfo(handle, path, ownType)
     } finally {
         CloseHandle(handle)
     }
+}
+
+private val LISTING_ANSWERS = setOf(ERROR_SHARING_VIOLATION.toUInt(), ERROR_ACCESS_DENIED.toUInt())
+
+/**
+ * The info of what is at [path] as its folder's listing holds it, a reparse point typed as [attributeInfoAt] types it;
+ * null when the listing does not hold it, or holds a link to be followed, whose listing describes the link alone. The
+ * listing keeps no change time and no link count, and may lag behind the file.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun listedInfoAt(
+    path: Path,
+    ownType: Boolean,
+): FileInfo? = memScoped {
+    val found = alloc<WIN32_FIND_DATAW>()
+    val search = FindFirstFileExW(path.windowsName(), FindExInfoBasic, found.ptr, FindExSearchNameMatch, null, 0u)
+    if (search == null || search == INVALID_HANDLE_VALUE) return@memScoped null
+    FindClose(search)
+    val attributes = found.dwFileAttributes
+    // The reparse tag, which a listing keeps in dwReserved0 for a reparse point.
+    val link = WindowsAttribute.REPARSE_POINT.isIn(attributes) && found.dwReserved0 and NAME_SURROGATE != 0u
+    if (link && !ownType) return@memScoped null
+    FileInfo(
+        type = typeOfWindowsAttributes(attributes, ownType) { link },
+        size = found.nFileSizeHigh.toLong() shl 32 or found.nFileSizeLow.toLong(),
+        modifiedAt = found.ftLastWriteTime.toInstant(),
+        changedAt = null,
+        permissions = null,
+        ownedByMe = null,
+        links = null,
+    )
 }
 
 /**

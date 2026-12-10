@@ -24,7 +24,11 @@ public enum class ShutdownRequest(
     /** SIGTERM, as sent by `kill`, a service manager or a container runtime. */
     Terminate(15, "TERM"),
 
-    /** SIGHUP, as when the terminal closes, or a console window closing on Windows. */
+    /**
+     * SIGHUP, as when the terminal closes, or a console window closing on Windows. There Windows gives the process
+     * `SPI_GETHUNGAPPTIMEOUT`, 5 seconds by default, after the event and then ends it, whatever the handler or `main`
+     * is doing.
+     */
     Hangup(1, "HUP"),
     ;
 
@@ -86,7 +90,8 @@ private val installation = Installation(::installShutdownHandler, ::installShutd
  * A request that was ignored when the program started stays ignored, so a program started with `nohup` keeps
  * running when its terminal closes. Node cannot see this, and Windows does not check it yet; there all requests are
  * handled. A second request of any kind, while [handler] runs or the process is exiting, ends the process at once, as
- * that request would without a handler.
+ * that request would without a handler. On Windows a console window closing leaves [handler] about 5 seconds before
+ * the system ends the process, as [ShutdownRequest.Hangup] says.
  *
  * Without a handler a request ends a native process by its signal, so its parent sees a death by that signal, and the
  * JVM, Node and Windows exit with its [ShutdownRequest.exitCode]. kern ends the process the same way unless you pass
@@ -131,7 +136,8 @@ public fun onShutdownRequest(
  * would without kern, as for [onShutdownRequest]. On the JVM a crash counts as an exit; natively a throw escaping
  * `main` ends the process as Kotlin/Native does, at once. Before a request it ends as it would without this call. A
  * second request ends the process at once, as it would without kern. Requests ignored at startup stay ignored, as for
- * [onShutdownRequest].
+ * [onShutdownRequest]. On Windows a console window closing leaves `main` about 5 seconds to finish, as
+ * [ShutdownRequest.Hangup] says.
  *
  * @param exitCode the code the process exits with after a request, in 0..255. Leave it null when a crash during
  *   cleanup must not look like success.

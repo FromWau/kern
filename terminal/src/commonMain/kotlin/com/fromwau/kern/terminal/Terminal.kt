@@ -207,9 +207,10 @@ public sealed interface WriteError : ResultError {
      * from ending the process first), [SystemCause.InputOutput] (`EIO`, a failing device or a terminal that hung up),
      * [SystemCause.WouldBlock] (`EAGAIN`, a non-blocking stream that is full), [SystemCause.Denied] (`EPERM`,
      * `EACCES`), [SystemCause.InvalidInput] (`EINVAL`), [SystemCause.WriteZero] (a WASI host that took none of the
-     * bytes, with [errno] null) and [SystemCause.Other] for any number kern names no cause for. [errno] is the
-     * platform's own number: the C library's errno on native targets, the preview1 errno under WASI, and on Node the
-     * negated `errno` of its error, the system's own on Linux and macOS.
+     * bytes, or a Windows console that took none of the text, with [errno] null) and [SystemCause.Other] for any number
+     * kern names no cause for. [errno] is the platform's own number: the C library's errno on native targets, but the
+     * Win32 error `GetLastError` answers for a Windows console, the preview1 errno under WASI, and on Node the negated
+     * `errno` of its error, the system's own on Linux and macOS.
      */
     public data class Refused(
         override val stream: Stream,

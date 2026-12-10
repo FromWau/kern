@@ -36,8 +36,8 @@ The rules, highest precedence first:
 | otherwise | on when that stream is a real tty |
 
 - Any other value of `FORCE_COLOR` or `CLICOLOR_FORCE` forces, `yes` included.
-- The names match exactly, Windows included, as [`kern:env`](../../env/README.md) reads them: `no_color` is not
-  `NO_COLOR`.
+- The names match as [`kern:env`](../../env/README.md) reads them: exactly, so `no_color` is not `NO_COLOR`, except
+  on Windows, whatever runs kern there, where a name matches in any case as Windows matches it.
 - Forcing is the one rule that ignores what the handle can render. That is what makes `FORCE_COLOR=1` work for CI
   logs that are captured rather than displayed.
 - `ansi` answers for standard output and `errAnsi` for standard error, each from its own stream. That is what

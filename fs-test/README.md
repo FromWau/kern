@@ -196,7 +196,7 @@ These differ by platform. Check them when a test passes on one target and fails 
   `WriteFailed` there. Linux native sets its time.
 - **Windows native** keeps only whether the owner may write. `chmod` sets that as the file's read-only flag.
 - Making a symlink on Windows needs Developer Mode or the right to make links.
-- None of the Windows behaviour has been verified on Windows.
+- CI runs the Windows native tests on Windows Server 2025 (`mingwX64Test`). The JVM on Windows is not tested there.
 
 ## License
 

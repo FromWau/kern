@@ -60,13 +60,25 @@ class SystemCauseTest {
             1921u to SystemCause.Loop,
             80u to SystemCause.AlreadyExists,
             183u to SystemCause.AlreadyExists,
+            4u to SystemCause.TooManyOpenFiles,
+            8u to SystemCause.NoResources,
+            14u to SystemCause.NoResources,
+            87u to SystemCause.InvalidInput,
+            131u to SystemCause.InvalidInput,
+            120u to SystemCause.Unsupported,
+            170u to SystemCause.Busy,
+            223u to SystemCause.FileTooLarge,
+            267u to SystemCause.NotFound,
+            336u to SystemCause.IsADirectory,
+            1117u to SystemCause.InputOutput,
+            206u to SystemCause.NameTooLong,
         )
         assertEquals(expected, expected.mapValues { (code, _) -> SystemCause.ofWindowsError(code) })
     }
 
     @Test
     fun `a Win32 error with no cause of its own is Other`() {
-        val untyped = listOf(0u, 21u, 32u, 33u, 123u, 145u, 161u, 206u, 267u)
+        val untyped = listOf(0u, 21u, 32u, 33u, 123u, 145u, 161u)
         assertEquals(untyped.map { SystemCause.Other }, untyped.map { SystemCause.ofWindowsError(it) })
     }
 }

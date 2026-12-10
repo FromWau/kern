@@ -4,6 +4,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
@@ -43,7 +44,9 @@ public fun Path.readText(
 
 /**
  * The whole file as bytes. A directory, FIFO, device or socket is [FileError.NotRegularFile] and is never
- * opened, since opening a FIFO blocks until something writes to it. [streams] lets a FIFO or a character device in.
+ * opened, since opening a FIFO blocks until something writes to it; on Windows, where looking at a named pipe takes
+ * one of its server's instances, the open comes first and what it opened decides. [streams] lets a FIFO or a
+ * character device in.
  *
  * ```kotlin
  * val bytes = file
@@ -64,9 +67,9 @@ public fun Path.readText(
  *   is read: once more than that arrives, it is [FileError.TooLarge]. Give it for an endless device such as
  *   `/dev/zero`. A folder, a socket and a block device stay [FileError.NotRegularFile], since a block device holds a
  *   whole disk rather than a stream. [trusted] judges the folder before the open and the FIFO or device itself once
- *   it is open, so after its writer came. Windows native reads a device such as `NUL` or `COM1` and a named pipe
- *   such as `\\.\pipe\name`, unverified on Windows: a device or pipe may be [FileError.NotFound] before it is
- *   typed, and reading a named pipe likely fails, since each lookup connects to it as a client.
+ *   it is open, so after its writer came. Windows native reads a named pipe such as `\\.\pipe\name`, though with
+ *   [trusted], whose look-up before the open connects to the pipe, one with a single instance is busy by then; and,
+ *   unverified on Windows, a device such as `NUL` or `COM1`.
  * @param accept asked about the file this call opened, as [info] would describe it, before any of it is read. False
  *   is [FileError.Refused] with that info, and nothing is read. The info is the open file's own, so a file swapped in
  *   at the path after the open is never the one described, and a file deleted or replaced after the open is read as
@@ -82,18 +85,29 @@ public fun Path.readBytes(
     openJudged(trusted, streams, accept).flatMap { readOpened(it, maxBytes) }
 
 /**
- * Opens this file, or with [streams] the FIFO or character device, for [readBytes], [readPrefix] and [openRead]: what
- * is no readable file is refused before the open, as is a folder [trusted] refuses, and the opened file is judged by
- * [openChecked].
+ * Opens this file, or with [streams] the FIFO or character device, for [readBytes], [readPrefix] and [openRead]: with
+ * [typeFirst] what is no readable file is refused before the open, looked up through [lookUp], and without it by the
+ * open; a folder [trusted] refuses is refused before the open, and the opened file is judged by [openChecked].
  */
 internal fun Path.openJudged(
     trusted: Boolean,
     streams: Boolean,
     accept: ((FileInfo) -> Boolean)?,
-): Result<FileSource, FileError.ReadFileError> = readableMetadata(streams).flatMap {
+    typeFirst: Boolean = typeBeforeOpen,
+    lookUp: (Path) -> FileMetadata? = ::followedMetadataOrNull,
+): Result<FileSource, FileError.ReadFileError> {
+    val refused = if (typeFirst) readableMetadata(streams, lookUp).errorOrNull() else refusedPath()?.error
+    if (refused != null) return Err(refused)
     if (trusted) untrustedFolder()?.let { return Err(it) }
-    openChecked(accept, trusted, streams)
+    return openChecked(accept, trusted, streams)
 }
+
+/**
+ * Whether a read looks up what is at its path before opening it. Where opening a FIFO waits for its writer, the look-up
+ * keeps one from being opened without `streams`. On Windows it is skipped: looking at a named pipe connects to it as a
+ * client and takes one of its server's instances, and the open types the handle it got instead.
+ */
+internal expect val typeBeforeOpen: Boolean
 
 /**
  * [FileError.Refused] for the folder this file sits in, or for the one the file a link here leads to really sits in,
@@ -276,8 +290,11 @@ public fun Path.fileSize(): Result<Long, FileError> = readableMetadata().map { i
  * [metadata] for a regular file at this path, or with [streams] a FIFO or character device; anything else is
  * [FileError.NotRegularFile] naming what it is.
  */
-internal fun Path.readableMetadata(streams: Boolean = false): Result<FileMetadata, FileError.ReadFileError> =
-    metadata().flatMap { metadata ->
+internal fun Path.readableMetadata(
+    streams: Boolean = false,
+    lookUp: (Path) -> FileMetadata? = ::followedMetadataOrNull,
+): Result<FileMetadata, FileError.ReadFileError> =
+    metadata(lookUp).flatMap { metadata ->
         val type = typeOf(metadata)
         if (type.isReadable(streams)) Ok(metadata) else Err(FileError.NotRegularFile(this, type))
     }

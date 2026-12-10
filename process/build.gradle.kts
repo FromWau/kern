@@ -29,6 +29,12 @@ kotlin {
         .matching { it.konanTarget.family != Family.MINGW }
         .configureEach { compilations.getByName("main").cinterops.create("signals") }
 
+    // The console handler is installed from C, src/nativeInterop/cinterop/win32.def, so its GetLastError is read before
+    // Kotlin runs.
+    targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family == Family.MINGW }
+        .configureEach { compilations.getByName("main").cinterops.create("win32") }
+
     // The Linux and mingw tests send shutdown requests to a child process: this binary, built from the test sources.
     targets.withType<KotlinNativeTarget>()
         .matching { it.konanTarget.family == Family.LINUX || it.konanTarget.family == Family.MINGW }

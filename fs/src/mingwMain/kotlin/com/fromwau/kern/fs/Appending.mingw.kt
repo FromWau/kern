@@ -99,25 +99,32 @@ private class HandleAppendFile(
 
     override fun lastByte(): Result<Byte?, FileError> {
         if (closed) return Err(FileError.Closed(path))
-        return memScoped {
-            val info = alloc<FILE_STANDARD_INFO>()
-            if (!handle.readStandardInfo(info)) {
-                return@memScoped Err(inaccessible(path, windowsFailure(lastWindowsError(), path)))
-            }
-            val length = info.EndOfFile.QuadPart
-            if (length <= 0L) return@memScoped Ok(null)
-            // Appends land at the end whatever the pointer says, so moving it for this read changes none of them.
-            val end = cValue<LARGE_INTEGER> { QuadPart = length - 1 }
-            if (SetFilePointerEx(handle, end, null, FILE_BEGIN.convert()) == 0) {
-                return@memScoped Err(inaccessible(path, windowsFailure(lastWindowsError(), path)))
-            }
-            val byte = alloc<ByteVar>()
-            val count = alloc<DWORDVar>()
-            if (ReadFile(handle, byte.ptr, 1.convert(), count.ptr, null) == 0 || count.value != 1u) {
+        while (true) {
+            readLastByte()?.let { return it }
+        }
+    }
+
+    /** The last byte of the file as one read finds it; null when the file shrank before the read, so none was there. */
+    private fun readLastByte(): Result<Byte?, FileError>? = memScoped {
+        val info = alloc<FILE_STANDARD_INFO>()
+        if (!handle.readStandardInfo(info)) {
+            return@memScoped Err(inaccessible(path, windowsFailure(lastWindowsError(), path)))
+        }
+        val length = info.EndOfFile.QuadPart
+        if (length <= 0L) return@memScoped Ok(null)
+        // Appends land at the end whatever the pointer says, so moving it for this read changes none of them.
+        val end = cValue<LARGE_INTEGER> { QuadPart = length - 1 }
+        if (SetFilePointerEx(handle, end, null, FILE_BEGIN.convert()) == 0) {
+            return@memScoped Err(inaccessible(path, windowsFailure(lastWindowsError(), path)))
+        }
+        val byte = alloc<ByteVar>()
+        val count = alloc<DWORDVar>()
+        when {
+            ReadFile(handle, byte.ptr, 1.convert(), count.ptr, null) == 0 ->
                 Err(inaccessible(path, windowsFailure(lastWindowsError(), path)))
-            } else {
-                Ok(byte.value)
-            }
+            // A synchronous read from past the end succeeds and finds nothing.
+            count.value == 0u -> null
+            else -> Ok(byte.value)
         }
     }
 

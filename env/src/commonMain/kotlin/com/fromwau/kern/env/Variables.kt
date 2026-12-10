@@ -1,5 +1,8 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
+
 /**
  * Environment variables, read one by name or all at once.
  *
@@ -22,8 +25,10 @@ public interface Variables {
 
 /**
  * This process's environment, read anew on every call except on the JVM, which reads one copy. A name that is empty or
- * holds `=` or NUL is never set. A name matches exactly as stored, on Windows too, although Windows itself ignores
- * case.
+ * holds `=` or NUL is never set. On a Windows host a name matches in any case, in a native build, on the JVM and on
+ * Node alike, as Windows, `System.getenv(name)` and Node's `process.env` match it: each UTF-16 unit by its one-to-one
+ * uppercase, so `ß` is not `SS`. Of two stored names that match, the first [all] lists counts, and [all] keeps each
+ * name as stored. On every other host a name matches exactly, as POSIX has it.
  *
  * On the JVM it is the copy the JDK takes once, by its first read of the environment, which a variable set since
  * through native code does not reach. A JVM on Linux reads names and values as UTF-8 whatever its locale, except a
@@ -41,13 +46,43 @@ public interface Variables {
  * not run it while another thread changes the environment with `setenv`, `putenv`, `unsetenv` or Android's `Os.setenv`.
  */
 public object SystemVariables : Variables {
-    // getenv matches a name up to its "=", so "A=B" would read A's value if it starts with "B=".
-    override fun get(name: String): String? = if (isVariableName(name)) variableHere(name) else null
+    override fun get(name: String): String? = variableNamed(name, hostOs, ::variableHere, ::variablesHere)
 
     override fun all(): Map<String, String> = variablesHere().named()
 }
 
-/** The variable [name], a name [isVariableName] accepts, as this platform reads it; null when it is not set. */
+/**
+ * The value of the variable [name] by kern's one rule for comparing names, which every platform's lookup goes through:
+ * on a Windows [host] a name matches in any case, as Windows compares it, and the first of [all] that matches counts;
+ * on any other host only the exact name matches, as POSIX has it, and [exact] alone looks it up.
+ */
+internal fun variableNamed(
+    name: String,
+    host: HostOs,
+    exact: (String) -> String?,
+    all: () -> Map<String, String>,
+): String? = when {
+    // getenv matches a name up to its "=", so "A=B" would read A's value if it starts with "B=".
+    !isVariableName(name) -> null
+    host == HostOs.Windows -> all().entries.firstOrNull { sameNameOnWindows(it.key, name) }?.value
+    else -> exact(name)
+}
+
+/**
+ * Whether two names are one on Windows, which uppercases each UTF-16 unit by its own table, one unit to one, without a
+ * locale (`CompareStringOrdinal` ignoring case). `equals(ignoreCase = true)` would also lowercase, matching `k` to the
+ * Kelvin sign, and `uppercase()` would expand `ß` to `SS`.
+ */
+private fun sameNameOnWindows(
+    stored: String,
+    asked: String,
+): Boolean =
+    stored.length == asked.length && stored.indices.all { stored[it].uppercaseChar() == asked[it].uppercaseChar() }
+
+/**
+ * The variable [name], a name [isVariableName] accepts, looked up by its exact spelling; null when it is not set. Asked
+ * only on a host that compares names exactly.
+ */
 internal expect fun variableHere(name: String): String?
 
 /** Every variable this platform holds, names [isVariableName] refuses possibly among them. */

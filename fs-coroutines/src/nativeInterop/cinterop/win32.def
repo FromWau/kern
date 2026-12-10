@@ -1,0 +1,29 @@
+package = com.fromwau.kern.fs.coroutines.win32
+compilerOpts = -DUNICODE -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00
+---
+#include <windows.h>
+
+// Each wrapper reads GetLastError in the same native call as the Win32 call it wraps, as kern:fs's win32.def does:
+// once back in Kotlin, the runtime may itself set the thread's last error before the next line runs.
+static __thread DWORD kern_fs_coroutines_last_error = 0;
+
+// The error the last wrapped call on this thread left, 0 when it succeeded and set none.
+static inline DWORD kern_fs_coroutines_lastError(void) {
+    return kern_fs_coroutines_last_error;
+}
+
+#define KERN_FS_COROUTINES_CAPTURED(type, call) \
+    SetLastError(0); \
+    type result = call; \
+    kern_fs_coroutines_last_error = GetLastError(); \
+    return result;
+
+static inline HANDLE kern_fs_coroutines_CreateFileW(LPCWSTR name, DWORD access, DWORD share,
+        LPSECURITY_ATTRIBUTES security, DWORD disposition, DWORD flags, HANDLE templateFile) {
+    KERN_FS_COROUTINES_CAPTURED(HANDLE, CreateFileW(name, access, share, security, disposition, flags, templateFile))
+}
+
+static inline BOOL kern_fs_coroutines_GetOverlappedResult(HANDLE file, LPOVERLAPPED overlapped, LPDWORD transferred,
+        BOOL wait) {
+    KERN_FS_COROUTINES_CAPTURED(BOOL, GetOverlappedResult(file, overlapped, transferred, wait))
+}

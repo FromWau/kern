@@ -278,6 +278,8 @@ private class DescriptorFile(
         if (setDescriptorPermissionBits(descriptor, bits) != 0) throw errnoFailure(about = path)
     }
 
+    override fun permissionBits(): Int? = fileInfoOf(descriptor, path).permissions?.bits
+
     override fun sink(): RawSink = DescriptorSink(path, descriptor, onClose = {})
 
     override fun source(): RawSource {

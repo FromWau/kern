@@ -4,6 +4,11 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.terminal.win32.kern_terminal_ReadConsoleW
+import com.fromwau.kern.terminal.win32.kern_terminal_WriteConsoleW
+import com.fromwau.kern.terminal.win32.kern_terminal_lastError
+import kotlin.concurrent.Volatile
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -12,31 +17,34 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import platform.posix.FILE
 import platform.posix._O_BINARY
 import platform.posix._setmode
+import platform.posix.fflush
+import platform.posix.fileno
+import platform.posix.stderr
+import platform.posix.stdout
 import platform.windows.CONSOLE_SCREEN_BUFFER_INFO
-import platform.windows.CP_UTF8
 import platform.windows.DWORD
 import platform.windows.DWORDVar
 import platform.windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING
 import platform.windows.ERROR_INVALID_HANDLE
+import platform.windows.ERROR_OPERATION_ABORTED
 import platform.windows.GetConsoleMode
 import platform.windows.GetConsoleScreenBufferInfo
-import platform.windows.GetLastError
 import platform.windows.GetStdHandle
 import platform.windows.HANDLE
 import platform.windows.INVALID_HANDLE_VALUE
-import platform.windows.ReadConsoleW
 import platform.windows.STD_ERROR_HANDLE
 import platform.windows.STD_INPUT_HANDLE
 import platform.windows.STD_OUTPUT_HANDLE
 import platform.windows.SetConsoleMode
-import platform.windows.SetConsoleOutputCP
 
-// Both console steps must land before the first byte is written, so they run unconditionally here rather
-// than inside a probe the color ladder can skip; only their answers are read later.
+// VT mode must land before the first byte is written, so it is set unconditionally here rather than inside a probe the
+// color ladder can skip; only its answers are read later.
+@OptIn(ExperimentalForeignApi::class)
 internal actual fun platformIo(): PlatformIo {
-    val width = configureConsoleAndDetectWidth()
+    val width = consoleWidth()
     val outVirtualTerminal = enableVirtualTerminal(STD_OUTPUT_HANDLE)
     val errVirtualTerminal = enableVirtualTerminal(STD_ERROR_HANDLE)
     return nativePlatformIo(
@@ -49,7 +57,62 @@ internal actual fun platformIo(): PlatformIo {
             _setmode(STDIN, _O_BINARY)
             readChunk(STDIN, buffer)
         },
+        out = textSink(GetStdHandle(STD_OUTPUT_HANDLE), binary(stdout), Stream.Out),
+        err = textSink(GetStdHandle(STD_ERROR_HANDLE), binary(stderr), Stream.Err),
     )
+}
+
+/**
+ * [file] in binary mode: text mode would turn each `\n` into CRLF on its way to a pipe or file. Flushed first, as
+ * `_setmode` asks of a stream already written to; a stream with no descriptor, as in a GUI process, is left alone,
+ * since `_setmode` hands a bad one to the invalid-parameter handler.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun binary(file: CPointer<FILE>?): CPointer<FILE>? {
+    val fd = fileno(file)
+    if (fd >= 0) {
+        fflush(file)
+        _setmode(fd, _O_BINARY)
+    }
+    return file
+}
+
+/**
+ * Where text for [handle] goes: a console takes UTF-16 through `WriteConsoleW`, so no code page decides how it shows;
+ * a pipe or file gets UTF-8 bytes through [file], as Microsoft's `WriteConsole` page and Rust's `std` both choose by
+ * whether `GetConsoleMode` succeeds on the handle.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun textSink(handle: HANDLE?, file: CPointer<FILE>?, stream: Stream): TextSink =
+    if (handle != null && isConsole(handle)) ConsoleSink(handle, stream) else StdioSink(file, stream)
+
+@OptIn(ExperimentalForeignApi::class)
+private fun isConsole(handle: HANDLE): Boolean = memScoped {
+    handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, alloc<DWORDVar>().ptr) != 0
+}
+
+/** A [TextSink] writing UTF-16 to the console [console]. */
+@OptIn(ExperimentalForeignApi::class)
+internal class ConsoleSink(
+    private val console: HANDLE,
+    private val stream: Stream,
+) : TextSink {
+    @Volatile
+    override var failure: WriteError? = null
+        private set
+
+    override fun write(text: String) {
+        if (failure != null) return
+        failure = writeWide(text, stream, ::writeConsole)
+    }
+
+    private fun writeConsole(chars: CharArray, from: Int, count: Int): Result<Int, WriteError> = memScoped {
+        val written = alloc<DWORDVar>()
+        val done = chars.usePinned { pinned ->
+            kern_terminal_WriteConsoleW(console, pinned.addressOf(from), count.convert(), written.ptr)
+        }
+        if (done != 0) Ok(written.value.toInt()) else Err(consoleWriteErrorOf(stream, kern_terminal_lastError()))
+    }
 }
 
 /**
@@ -66,32 +129,41 @@ private fun consoleInput(): WideInput? = memScoped {
 
 /** Reads what is typed into [chars]: how many, or why the console refused. */
 @OptIn(ExperimentalForeignApi::class)
-private fun readConsole(handle: HANDLE, chars: CharArray): Result<Int, ReadError> = memScoped {
-    val read = alloc<DWORDVar>()
-    val done = chars.usePinned { pinned ->
-        ReadConsoleW(handle, pinned.addressOf(0), chars.size.convert(), read.ptr, null)
-    }
-    if (done == 0) {
-        // A Windows error code, not an errno: only a closed handle has a cause of its own.
-        val code = GetLastError().toInt()
-        Err(if (code == ERROR_INVALID_HANDLE) ReadError.Unavailable else ReadError.Refused(SystemCause.Other, code))
-    } else {
-        Ok(read.value.toInt())
-    }
+private fun readConsole(handle: HANDLE, chars: CharArray): Result<Int, ReadError> {
+    while (true) readConsoleOnce(handle, chars)?.let { return it }
 }
 
-// The UTF-8 opt-in rides along because it needs the attached-console handle this loop already finds;
-// without it non-ASCII text is reinterpreted under the box's legacy code page and mojibaked on screen.
 @OptIn(ExperimentalForeignApi::class)
-private fun configureConsoleAndDetectWidth(): Int? = memScoped {
+private fun readConsoleOnce(handle: HANDLE, chars: CharArray): Result<Int, ReadError>? = memScoped {
+    val read = alloc<DWORDVar>()
+    val done = chars.usePinned { pinned ->
+        kern_terminal_ReadConsoleW(handle, pinned.addressOf(0), chars.size.convert(), read.ptr)
+    }
+    consoleRead(succeeded = done != 0, count = read.value.toInt(), lastError = kern_terminal_lastError())
+}
+
+/**
+ * What one console read that [succeeded] with [count] characters and left [lastError] answers, or null when Ctrl-C or
+ * Ctrl-Break cut it short: that read succeeds with no characters and `ERROR_OPERATION_ABORTED`, and is no end of input,
+ * so it is read again, as Rust's `read_u16s` does.
+ */
+internal fun consoleRead(succeeded: Boolean, count: Int, lastError: UInt): Result<Int, ReadError>? = when {
+    succeeded && count == 0 && lastError == ERROR_OPERATION_ABORTED.toUInt() -> null
+    succeeded -> Ok(count)
+    // A Windows error code, not an errno: only a closed handle has a cause of its own.
+    lastError == ERROR_INVALID_HANDLE.toUInt() -> Err(ReadError.Unavailable)
+    else -> Err(ReadError.Refused(SystemCause.Other, lastError.toInt()))
+}
+
+// A redirected stdout is no console; stderr may still be one.
+@OptIn(ExperimentalForeignApi::class)
+private fun consoleWidth(): Int? = memScoped {
     val info = alloc<CONSOLE_SCREEN_BUFFER_INFO>()
-    // A redirected/piped stdout fails the console query; try stderr too before giving up.
     for (stream in listOf(STD_OUTPUT_HANDLE, STD_ERROR_HANDLE)) {
         val handle = GetStdHandle(stream)
         if (handle != null && handle != INVALID_HANDLE_VALUE &&
             GetConsoleScreenBufferInfo(handle, info.ptr) != 0
         ) {
-            SetConsoleOutputCP(CP_UTF8.convert())
             val width = info.srWindow.Right - info.srWindow.Left + 1
             if (width > 0) return@memScoped width
         }

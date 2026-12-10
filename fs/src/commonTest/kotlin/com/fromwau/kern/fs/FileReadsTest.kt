@@ -81,6 +81,32 @@ class FileReadsTest {
     }
 
     @Test
+    fun `a read that types the opened file looks nothing up before the open and refuses as one that looks first`() {
+        val file = (dir / "a.txt").writeRaw("a")
+        val folder = dir / "folder"
+        createDirectoriesRaw(folder)
+        val missing = dir / "missing"
+        val looked = mutableListOf<Path>()
+        val lookUp = { path: Path ->
+            looked += path
+            followedMetadataOrNull(path)
+        }
+        val open = { path: Path, typeFirst: Boolean ->
+            path.openJudged(trusted = false, streams = false, accept = null, typeFirst = typeFirst, lookUp = lookUp)
+        }
+
+        open(file, false).assertSuccess().closeQuietly()
+        assertEquals(Err(FileError.NotRegularFile(folder, FileType.Directory)), open(folder, false))
+        assertEquals(Err(FileError.NotFound(missing)), open(missing, false))
+        assertEquals(emptyList(), looked)
+
+        open(file, true).assertSuccess().closeQuietly()
+        assertEquals(Err(FileError.NotRegularFile(folder, FileType.Directory)), open(folder, true))
+        assertEquals(Err(FileError.NotFound(missing)), open(missing, true))
+        assertEquals(listOf(file, folder, missing), looked)
+    }
+
+    @Test
     fun `exists is true for a file and false for a missing path`() {
         val file = (dir / "a.txt").writeRaw("a")
 

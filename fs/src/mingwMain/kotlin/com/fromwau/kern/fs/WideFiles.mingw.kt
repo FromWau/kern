@@ -3,6 +3,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.alloc
@@ -32,6 +33,9 @@ internal fun Path.windowsName(): String {
     if (written.startsWith(VERBATIM_PREFIX)) return written.replace('/', '\\')
     return memScoped { prefixed(written) }
 }
+
+@InternalKernApi
+public actual fun Path.systemName(): String = windowsName()
 
 private fun MemScope.prefixed(written: String): String {
     val buffer = allocArray<WCHARVar>(LONGEST_PATH)

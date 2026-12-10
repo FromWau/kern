@@ -17,6 +17,14 @@ class SymlinksTest {
     }
 
     @Test
+    fun `a verbatim path that is neither a drive nor UNC keeps its prefix and stays absolute`() {
+        val volume = "Volume{01234567-89ab-cdef-0123-456789abcdef}"
+
+        assertEquals("\\\\?\\$volume/x", inKotlinxSpelling("\\\\?\\$volume\\x"))
+        assertEquals("\\\\?\\$volume/", inKotlinxSpelling("\\\\?\\$volume\\"))
+    }
+
+    @Test
     fun `a path without the prefix keeps its names and is spelled with slashes`() {
         assertEquals("C:/Users/me", inKotlinxSpelling("C:\\Users\\me"))
         assertEquals("//server/share/x", inKotlinxSpelling("\\\\server\\share\\x"))

@@ -151,6 +151,8 @@ private class ChannelFile(
 
     override fun setPermissions(bits: Int) = setFilePermissions(path, bits)
 
+    override fun permissionBits(): Int? = permissionBits(path)
+
     override fun sink(): RawSink = object : OutputStream() {
         override fun write(byte: Int) = write(byteArrayOf(byte.toByte()), 0, 1)
 

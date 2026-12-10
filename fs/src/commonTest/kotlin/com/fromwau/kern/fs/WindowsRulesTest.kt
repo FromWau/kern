@@ -82,4 +82,20 @@ class WindowsRulesTest {
         assertEquals(FileType.Regular, typeOfWindowsAttributes(reparsePoint, ownType = false) { true })
         assertEquals(FileType.Regular, typeOfWindowsAttributes(0u, ownType = true) { error("asked") })
     }
+
+    @Test
+    fun `an NT path reads as the verbatim path of the first drive whose device holds it`() {
+        val drives = mapOf('C' to "\\Device\\HarddiskVolume3", 'R' to "\\Device\\Ramdisk0", 'S' to "\\Device\\Ramdisk0")
+
+        assertEquals("\\\\?\\R:\\x\\y", verbatimDrivePathOf("\\Device\\Ramdisk0\\x\\y", drives))
+        assertEquals("\\\\?\\C:\\", verbatimDrivePathOf("\\Device\\HarddiskVolume3\\", drives))
+    }
+
+    @Test
+    fun `an NT path on the device of no drive has no drive path`() {
+        val drives = mapOf('C' to "\\Device\\HarddiskVolume3")
+
+        assertNull(verbatimDrivePathOf("\\Device\\HarddiskVolume30\\x", drives))
+        assertNull(verbatimDrivePathOf("\\Device\\Ramdisk0\\x", drives))
+    }
 }

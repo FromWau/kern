@@ -35,8 +35,8 @@ For an app named `myapp`:
   `runtime` stays null. Windows and Android have one convention each and take no layout.
 - **Roaming on Windows.** Config and data sit in the roaming `%APPDATA%`. A roaming profile carries it to every
   machine. State and cache describe one machine, so they stay in `%LOCALAPPDATA%`.
-- **Variable names match exactly**, Windows included, as [`kern:env`](../../env/README.md) reads them: a variable set as
-  `Temp` is not `TEMP`. Windows stores its own folders' variables in the case listed above.
+- **Variable names** match as [`kern:env`](../../env/README.md) reads them: in any case on Windows, native build and JVM
+  alike, as Windows matches them, so a variable set as `Temp` is `TEMP`; exactly on every other system.
 - **Home.** `AppDirs` has no `home`. Keep the `BaseDirs` for `path.expandTilde(base.home)`.
 - `BaseDirs.home` is `$HOME` on Linux. Otherwise it is the account's home from the account database, which the JVM
   reads as `user.home`.

@@ -129,7 +129,8 @@ public fun Path.writeBytes(
  *   modification time once the content is in, to the precision both file systems keep, so the copy reads as the same
  *   file to tools that compare the two.
  *   [ownerOnly] wins over the permissions: the copy is `600` whatever this file's mode. Windows keeps the time; of the
- *   permissions, Windows native carries only the read-only flag, as every write there does, and the JVM there none.
+ *   permissions, Windows native carries only the read-only flag, as every write there does, set once the content is
+ *   in since it would refuse the content, and the JVM there none.
  * @param executable adds an execute bit for each class that may read [target], as [writeText] describes, to whatever
  *   mode it gets otherwise: its own, the one [keepAttributes] carries over, or `600` with [ownerOnly].
  * @param modifiedAt gives [target] this modification time, as [writeText] sets it, in place of the one
@@ -488,7 +489,7 @@ internal class WritePlan(
         }
         if (lost != null && mode != WriteMode.Replace) return lost
         if (executable) {
-            folder.permissionBits(temp.name)?.let { copy.setPermissions(it.withExecuteForReaders()) }
+            copy.permissionBits()?.let { copy.setPermissions(it.withExecuteForReaders()) }
         }
         return null
     }
@@ -604,7 +605,7 @@ internal class WritePlan(
                 copy.use {
                     failingAt(at) { sink.close() }
                     failingAt(FailedAt.Temp(temp)) {
-                        restoreSetIdGiven({ folder.permissionBits(temp.name) }, copy::setPermissions)
+                        restoreSetIdGiven(copy::permissionBits, copy::setPermissions)
                     }
                     modified?.let { copy.setModifiedTime(it) }
                     copy.sync()

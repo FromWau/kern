@@ -1,15 +1,9 @@
 package com.fromwau.kern.env
 
-import com.fromwau.kern.host.HostOs
-import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.host.isNode
 
-// Node looks a name up as getenv does, and on Windows in any case: there only the exact name counts.
-internal actual fun variableHere(name: String): String? = when {
-    !isNode() -> null
-    hostOs == HostOs.Windows -> if (name in nodeVariableNames().split('\u0000')) nodeVariable(name) else null
-    else -> nodeVariable(name)
-}
+// Asked only off Windows, where Node looks a name up exactly, as getenv does.
+internal actual fun variableHere(name: String): String? = if (isNode()) nodeVariable(name) else null
 
 internal actual fun variablesHere(): Map<String, String> {
     if (!isNode()) return emptyMap()

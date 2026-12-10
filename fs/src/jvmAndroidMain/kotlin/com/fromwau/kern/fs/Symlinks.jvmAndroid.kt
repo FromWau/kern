@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -50,3 +51,6 @@ internal actual fun createLink(
 
 // java.nio follows links on every platform, Windows included, where kotlinx-io's resolve may not.
 internal actual fun realPath(path: Path): Path = Path(path.toNio().toRealPath().toString())
+
+@InternalKernApi
+public actual fun Path.systemName(): String = toString()

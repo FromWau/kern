@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.konan.target.Family
+
 plugins {
     id("kern-module")
 }
@@ -13,6 +16,12 @@ kotlin {
     // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf
     // under it. Re-applying it before the custom set below keeps both.
     applyDefaultHierarchyTemplate()
+
+    // The Win32 calls whose error the watch reads are C, from src/nativeInterop/cinterop/win32.def: each reads
+    // GetLastError before returning, since Kotlin/Native's runtime may set the thread's last error before the next line.
+    targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family == Family.MINGW }
+        .configureEach { compilations.getByName("main").cinterops.create("win32") }
 
     sourceSets {
         // JVM and Android watch a folder through the same java.nio WatchService.

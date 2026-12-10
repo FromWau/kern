@@ -75,8 +75,11 @@ terminal.err("something went wrong\n")
 
 `defaultTerminal()` is the real process stdout and stderr, with the colour and width policy already applied.
 
-Ask for it once and keep it. On the JVM on Windows it leaves the console's modes as they are: it turns on neither
-virtual-terminal processing nor UTF-8 output, so colour and non-ASCII text show as that console is set up to show them.
+Ask for it once and keep it. In a Windows native (mingwX64) build it turns on virtual-terminal processing for each
+stream that is a console and writes a console as UTF-16, so any text shows whatever the console's code page, which it
+leaves alone. A stream redirected to a pipe or file gets UTF-8 bytes, and `\n` as a lone LF. On the JVM on Windows it
+leaves the console's modes as they are: it turns on no virtual-terminal processing, so colour and non-ASCII text show as
+that console is set up to show them.
 
 Each `out` and `err` call is one write to the stream, with no buffering in between. When you write many small
 pieces and speed matters, join them into one string first.

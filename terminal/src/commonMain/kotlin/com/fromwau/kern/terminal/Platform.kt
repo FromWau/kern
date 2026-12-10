@@ -34,15 +34,15 @@ internal class PlatformIo(
     val readInChunk: (buffer: ByteArray) -> Result<Int, ReadError> = { Ok(0) },
 )
 
-/** The platform's own stdio. Constructing it may configure the terminal (Windows code page and VT mode). */
+/** The platform's own stdio. Constructing it may configure the terminal (Windows VT mode and binary stdio). */
 internal expect fun platformIo(): PlatformIo
 
 /**
  * The real terminal for this process, with [ansiEnabled] and [resolveColumns] already applied.
  *
- * In a Windows native (mingwX64) build the first call also opts the console into virtual-terminal processing and
- * UTF-8 output, both of which must happen before anything is written, so ask for it early rather than per line. The
- * JVM on Windows does neither.
+ * In a Windows native (mingwX64) build the first call also opts each console stream into virtual-terminal processing
+ * and puts stdout and stderr in binary mode, both of which must happen before anything is written, so ask for it early
+ * rather than per line. A console is written as UTF-16 and its code page left alone. The JVM on Windows does neither.
  */
 public fun defaultTerminal(): Terminal = platformIo().let { io -> io.toTerminal(processInput(io)) }
 

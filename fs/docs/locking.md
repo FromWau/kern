@@ -29,8 +29,8 @@ object FileLocks {
 - `lockFile.withLock { work() }` runs the work holding an exclusive lock, so two runs never overlap, whether they are
   threads of one process or two processes, JVM and native alike.
 - The lock keeps out other `withLock`, `tryLock` and `awaitLock` calls. On Linux and macOS it is advisory and
-  keeps out nothing else. On Windows it is mandatory: another process reading or writing the lock file is refused
-  while it is held.
+  keeps out nothing else. On Windows it is mandatory: reading or writing the lock file is refused while it is held,
+  to another process and to the holding process itself through any handle but the one that holds the lock.
 - Waiting is bounded. A holder that keeps the lock past `wait`, half a second by default, makes the call `LockBusy`.
 - A `wait` of zero or less tries once.
 - What the work throws is rethrown once the lock is released. That holds when it is cancelled too.

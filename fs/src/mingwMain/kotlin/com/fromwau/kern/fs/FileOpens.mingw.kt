@@ -16,6 +16,8 @@ import kotlinx.io.files.Path
 import kotlinx.io.readByteArray
 import platform.windows.CREATE_NEW
 import platform.windows.DWORDVar
+import platform.windows.ERROR_ACCESS_DENIED
+import platform.windows.ERROR_BROKEN_PIPE
 import platform.windows.FILE_APPEND_DATA
 import platform.windows.FILE_READ_ATTRIBUTES
 import platform.windows.FILE_TYPE_DISK
@@ -38,17 +40,32 @@ internal actual fun openFileSource(
     followLinks: Boolean,
     streams: Boolean,
 ): FileSource {
-    refuseNotRegular(path, streams)
     val access = GENERIC_READ.convert<UInt>() or FILE_READ_ATTRIBUTES.convert<UInt>()
-    val handle = openHandle(path, access, OPEN_EXISTING) ?: throw windowsFailure(lastWindowsError(), path)
+    val handle = openHandle(path, access, OPEN_EXISTING) ?: run {
+        val error = lastWindowsError()
+        // A folder opens only with backup semantics, so a refusal is looked into. Not before the open: a lookup opens
+        // what it looks at, and an open of a named pipe takes one of its server's instances.
+        if (error == ERROR_ACCESS_DENIED.convert<UInt>()) refuseNotRegularAt(path, streams)
+        throw windowsFailure(error, path)
+    }
+    val type = handleTypeOf(handle)
+    if (!type.isReadable(streams)) {
+        CloseHandle(handle)
+        throw NotRegularFileFailure(type)
+    }
     return ChunkedSource(
         READ_CHUNK,
         readOnce = { chunk, size ->
             memScoped {
                 val count = alloc<DWORDVar>()
                 val done = chunk.usePinned { ReadFile(handle, it.addressOf(0), size.convert(), count.ptr, null) }
-                if (done == 0) throw windowsFailure(lastWindowsError(), path)
-                count.value.toInt()
+                val error = if (done == 0) lastWindowsError() else 0u
+                when {
+                    done != 0 -> count.value.toInt()
+                    // A pipe whose writing end has closed, Windows' end of input, as Rust reads it too.
+                    error == ERROR_BROKEN_PIPE.convert<UInt>() -> 0
+                    else -> throw windowsFailure(error, path)
+                }
             }
         },
         readInfo = { handleInfo(handle, path) },
@@ -56,12 +73,18 @@ internal actual fun openFileSource(
     )
 }
 
+/** What `GetFileType` says the file open as [handle] is: a disk file is [FileType.Regular]. */
+@OptIn(ExperimentalForeignApi::class)
+private fun handleTypeOf(handle: HANDLE): FileType = when (GetFileType(handle)) {
+    FILE_TYPE_DISK.convert<UInt>() -> FileType.Regular
+    else -> streamTypeOf(handle) ?: FileType.Other
+}
+
 /**
- * Throws [NotRegularFileFailure] for anything at [path] but a regular file or, with [streams], a character device or
- * pipe. CreateFileW opens a device or pipe as readily as a file, so the type is looked up first; one that cannot be
- * looked up is left to the open to answer.
+ * Throws [NotRegularFileFailure] when what is at [path] is no regular file or, with [streams], character device or
+ * pipe; one that cannot be looked up is left to the open's own refusal.
  */
-private fun refuseNotRegular(
+private fun refuseNotRegularAt(
     path: Path,
     streams: Boolean,
 ) {
@@ -90,9 +113,9 @@ internal actual fun openFileSink(
     val writing = if (append) FILE_APPEND_DATA.convert<UInt>() else GENERIC_WRITE.convert<UInt>()
     val access = writing or FILE_READ_ATTRIBUTES.convert<UInt>() or FILE_WRITE_ATTRIBUTES.convert<UInt>()
     val handle = openHandle(path, access, OPEN_ALWAYS) ?: throw windowsFailure(lastWindowsError(), path)
+    val type = handleTypeOf(handle)
     val refusal = when {
-        GetFileType(handle) != FILE_TYPE_DISK.convert<UInt>() ->
-            NotRegularFileFailure(streamTypeOf(handle) ?: FileType.Other)
+        type != FileType.Regular -> NotRegularFileFailure(type)
         !append && SetEndOfFile(handle) == 0 -> windowsFailure(lastWindowsError(), path)
         else -> null
     }
@@ -140,8 +163,7 @@ private class HandleSink(
     }
 }
 
-// A Windows file has no POSIX mode to be created with, and each call but info opens it again, which a read-only one
-// refuses.
+// A Windows file has no POSIX mode to be created with.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun createHeldFile(
     path: Path,
@@ -154,20 +176,37 @@ internal actual fun createHeldFile(
     return PathFile(path, handle)
 }
 
-// Each call but info opens the file again by its path, so the held handle stays one for attributes alone.
+/**
+ * Each call but info opens the file again by its path, so the held handle stays one for attributes alone. Those opens
+ * would be refused once the file is read-only, so a mode without the owner's write bit is held back until the content
+ * is in: set once the file is synced, kept for reading, moved or closed, whichever comes first.
+ */
 @OptIn(ExperimentalForeignApi::class)
 private class PathFile(
     private var path: Path,
     private val handle: HANDLE,
 ) : HeldFile {
     private var closed = false
+    private var readOnlyHeldBack: Int? = null
 
     override fun moveTo(target: Path) {
         fileCalls.move(path, target)
         path = target
+        setHeldBackMode()
     }
 
-    override fun setPermissions(bits: Int) = setFilePermissions(path, bits)
+    override fun setPermissions(bits: Int) {
+        readOnlyHeldBack = bits.takeIf { WindowsAttribute.READONLY.isIn(windowsAttributesFor(0u, it)) }
+        if (readOnlyHeldBack == null) setFilePermissions(path, bits)
+    }
+
+    override fun permissionBits(): Int? = readOnlyHeldBack ?: permissionBits(path)
+
+    private fun setHeldBackMode() {
+        val bits = readOnlyHeldBack ?: return
+        setFilePermissions(path, bits)
+        readOnlyHeldBack = null
+    }
 
     override fun sink(): RawSink = openFileSink(path, append = true)
 
@@ -178,17 +217,22 @@ private class PathFile(
 
     override fun sync() {
         syncFile(path)?.let { throw it }
+        setHeldBackMode()
     }
 
     // A watcher on Windows is told of the writes, not of a close.
-    override fun keepForReading() = Unit
+    override fun keepForReading() = setHeldBackMode()
 
     override fun info(): FileInfo = handleInfo(handle, path)
 
     override fun close() {
         if (closed) return
         closed = true
-        CloseHandle(handle)
+        try {
+            setHeldBackMode()
+        } finally {
+            CloseHandle(handle)
+        }
     }
 }
 

@@ -470,12 +470,26 @@ internal fun resolvedFrom(
 /**
  * A path Windows spelled, as kotlinx-io spells it: without the `\\?\` prefix of a final path name and with `/`
  * between names, so `\\?\C:\x` reads `C:/x` and `\\?\UNC\server\share\x` reads `//server/share/x`. kotlinx-io
- * joins with `/` and compares paths as strings, so a `\` spelling would make the same file two different paths.
+ * joins with `/` and compares paths as strings, so a `\` spelling would make the same file two different paths. A
+ * verbatim path on neither a drive nor a share, such as `\\?\Volume{…}\x`, has no other absolute spelling, so it
+ * keeps its prefix: `\\?\Volume{…}/x`.
  */
-internal fun inKotlinxSpelling(windows: String): String = when {
-    windows.startsWith(VERBATIM_UNC_PREFIX) -> "\\\\" + windows.removePrefix(VERBATIM_UNC_PREFIX)
-    else -> windows.removePrefix(VERBATIM_PREFIX)
-}.replace('\\', '/')
+internal fun inKotlinxSpelling(windows: String): String {
+    val verbatim = windows.removePrefix(VERBATIM_PREFIX)
+    return when {
+        windows.startsWith(VERBATIM_UNC_PREFIX) -> "//" + windows.removePrefix(VERBATIM_UNC_PREFIX).replace('\\', '/')
+        verbatim == windows || verbatim.getOrNull(1) == ':' -> verbatim.replace('\\', '/')
+        else -> VERBATIM_PREFIX + verbatim.replace('\\', '/')
+    }
+}
+
+/**
+ * This path as the system's own file calls take it, for a kern module that makes such a call itself: on Windows
+ * absolute, with `\` between names and behind the `\\?\` prefix that lifts the 260-character limit, as fs's own calls
+ * open it; elsewhere as written.
+ */
+@InternalKernApi
+public expect fun Path.systemName(): String
 
 internal const val VERBATIM_PREFIX = "\\\\?\\"
 

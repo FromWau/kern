@@ -102,6 +102,8 @@ private class ReportingFolder(
                 if (contentIn) setAfterContent = bits
             }
 
+            override fun permissionBits(): Int = reported
+
             override fun sink(): RawSink {
                 val sink = held.sink()
                 return object : RawSink by sink {

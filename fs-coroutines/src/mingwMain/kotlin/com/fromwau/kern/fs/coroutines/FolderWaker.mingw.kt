@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.fs.systemName
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -25,8 +26,8 @@ import platform.posix.memset
 import platform.windows.CancelIoEx
 import platform.windows.CloseHandle
 import platform.windows.CreateEventW
-import platform.windows.CreateFileW
 import platform.windows.ERROR_FILE_NOT_FOUND
+import platform.windows.ERROR_NOTIFY_ENUM_DIR
 import platform.windows.ERROR_OPERATION_ABORTED
 import platform.windows.ERROR_PATH_NOT_FOUND
 import platform.windows.FILE_FLAG_BACKUP_SEMANTICS
@@ -42,8 +43,6 @@ import platform.windows.FILE_NOTIFY_CHANGE_SIZE
 import platform.windows.FILE_SHARE_DELETE
 import platform.windows.FILE_SHARE_READ
 import platform.windows.FILE_SHARE_WRITE
-import platform.windows.GetLastError
-import platform.windows.GetOverlappedResult
 import platform.windows.HANDLE
 import platform.windows.HANDLEVar
 import platform.windows.INVALID_HANDLE_VALUE
@@ -54,6 +53,9 @@ import platform.windows.ResetEvent
 import platform.windows.WAIT_OBJECT_0
 import platform.windows.WAIT_TIMEOUT
 import platform.windows.WaitForMultipleObjects
+import com.fromwau.kern.fs.coroutines.win32.kern_fs_coroutines_CreateFileW as CreateFileW
+import com.fromwau.kern.fs.coroutines.win32.kern_fs_coroutines_GetOverlappedResult as GetOverlappedResult
+import com.fromwau.kern.fs.coroutines.win32.kern_fs_coroutines_lastError as lastError
 
 private const val CHANGES = FILE_NOTIFY_CHANGE_FILE_NAME or FILE_NOTIFY_CHANGE_DIR_NAME or
     FILE_NOTIFY_CHANGE_ATTRIBUTES or FILE_NOTIFY_CHANGE_SIZE or FILE_NOTIFY_CHANGE_LAST_WRITE or
@@ -65,6 +67,8 @@ private const val BUFFER_WORDS = 16_384
 // FILE_NOTIFY_INFORMATION: NextEntryOffset, Action and FileNameLength, each a DWORD, then the name in UTF-16.
 private const val NAME_LENGTH_AT = 8
 private const val NAME_AT = 12
+
+private val UNTOLD_CHANGES = setOf(ERROR_OPERATION_ABORTED, ERROR_NOTIFY_ENUM_DIR)
 
 /**
  * A `ReadDirectoryChangesW` read on each of [folders], all waited on together, which wakes for the file names in each.
@@ -78,7 +82,7 @@ internal actual fun openFolderWaker(
     val reads = mutableListOf<FolderChanges>()
     for ((folder, names) in folders) {
         val directory = CreateFileW(
-            folder.toString(),
+            folder.systemName(),
             FILE_LIST_DIRECTORY.convert(),
             (FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE).convert(),
             null,
@@ -87,7 +91,7 @@ internal actual fun openFolderWaker(
             null,
         )
         if (directory == null || directory == INVALID_HANDLE_VALUE) {
-            val error = GetLastError().toInt()
+            val error = lastError().toInt()
             reads.forEach { it.close() }
             val missing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
             return if (missing) FolderWatch.Missing else FolderWatch.Refused("CreateFileW $folder error $error")
@@ -160,15 +164,16 @@ private class FolderChanges private constructor(
 
     /**
      * What the finished read says, asking for the next: [Wake.Changed] when it names a watched file, [Wake.Overflow]
-     * when more changed than the buffer holds or the read was cancelled, null when it names none, [Wake.Refused] when
-     * Windows refuses.
+     * when more changed than the buffer or Windows could hold or the read was cancelled, null when it names none,
+     * [Wake.Refused] when Windows refuses.
      */
     fun take(): Wake? = memScoped {
         val bytes = alloc<UIntVar>()
         pending = false
         if (GetOverlappedResult(directory, overlapped.ptr, bytes.ptr, 0) == 0) {
-            // Windows cancels a read when the thread that asked for it ends, so what it would have told is unknown.
-            if (GetLastError().toInt() != ERROR_OPERATION_ABORTED) return Wake.Refused
+            // Windows cancels a read when the thread that asked for it ends, and answers ERROR_NOTIFY_ENUM_DIR when it
+            // could not record every change, telling the caller to list the folder: either way what changed is unknown.
+            if (lastError().toInt() !in UNTOLD_CHANGES) return Wake.Refused
             return if (read()) Wake.Overflow else Wake.Refused
         }
         val wake = when {

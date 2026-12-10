@@ -63,8 +63,12 @@ dependencies {
   the JDK's reading), and leaves out a name that is not UTF-8 as Linux native does; a JVM on another system decodes as
   `System.getenv` does, with its locale. A child that [`kern:exec`](../exec/README.md) starts with `Environment.Inherit`
   still gets the original bytes.
-- Names match exactly as stored on every platform, Windows included, although Windows itself ignores case:
-  `variables["PATH"]` is null when Windows stores the name as `Path`.
+- On a Windows host a name matches in any case, in a native (mingwX64) build, on the JVM and on Node alike, as
+  `GetEnvironmentVariableW`, Rust's `env::var`, the JDK's `System.getenv(name)` and Node's `process.env` match it:
+  `variables["PATH"]` reads the variable Windows stores as `Path`. Case is compared as Windows compares it, each UTF-16
+  unit by its one-to-one uppercase without a locale, so `ß` is not `SS`. Of two stored names that match, the first
+  `all()` lists counts, and `all()` keeps each name as stored. On every other host a name matches exactly, as POSIX
+  has it.
 - On Linux and Android `SystemVariables` reads the environment without a lock, as `getenv` does: do not run it while
   another thread changes the environment with `setenv`, `putenv`, `unsetenv` or Android's `Os.setenv`.
 

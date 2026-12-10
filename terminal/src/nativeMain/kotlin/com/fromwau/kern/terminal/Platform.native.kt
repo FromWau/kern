@@ -26,9 +26,9 @@ import platform.posix.stderr
 import platform.posix.stdout
 
 /**
- * Stdio shared by every native target; width and each stream's ANSI capability are the only per-family answers. A
- * closed pipe on POSIX ends the process with SIGPIPE before anything can ask, unless the program ignores that
- * signal; [PlatformIo.failureOf] reports what remains: a full disk, a closed or unwritable handle.
+ * Stdio shared by every native target; width, each stream's ANSI capability and Windows' console sinks are the only
+ * per-family answers. A closed pipe on POSIX ends the process with SIGPIPE before anything can ask, unless the program
+ * ignores that signal; [PlatformIo.failureOf] reports what remains: a full disk, a closed or unwritable handle.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal fun nativePlatformIo(
@@ -36,22 +36,20 @@ internal fun nativePlatformIo(
     ansiCapable: () -> Boolean,
     errAnsiCapable: () -> Boolean = ansiCapable,
     readInChunk: (buffer: ByteArray) -> Result<Int, ReadError> = { readChunk(STDIN, it) },
-): PlatformIo {
-    val out = StdioSink(stdout, Stream.Out)
-    val err = StdioSink(stderr, Stream.Err)
-    return PlatformIo(
-        writeOut = out::write,
-        writeErr = err::write,
-        isTty = { isatty(fileno(stdout)) != 0 },
-        errIsTty = { isatty(fileno(stderr)) != 0 },
-        width = width,
-        ansiCapable = ansiCapable,
-        errAnsiCapable = errAnsiCapable,
-        failureOf = { if (it == Stream.Out) out.failure else err.failure },
-        inIsTty = { isatty(STDIN) != 0 },
-        readInChunk = readInChunk,
-    )
-}
+    out: TextSink = StdioSink(stdout, Stream.Out),
+    err: TextSink = StdioSink(stderr, Stream.Err),
+): PlatformIo = PlatformIo(
+    writeOut = out::write,
+    writeErr = err::write,
+    isTty = { isatty(fileno(stdout)) != 0 },
+    errIsTty = { isatty(fileno(stderr)) != 0 },
+    width = width,
+    ansiCapable = ansiCapable,
+    errAnsiCapable = errAnsiCapable,
+    failureOf = { if (it == Stream.Out) out.failure else err.failure },
+    inIsTty = { isatty(STDIN) != 0 },
+    readInChunk = readInChunk,
+)
 
 internal const val STDIN = 0
 
@@ -68,18 +66,25 @@ internal fun readChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
     }
 }
 
-/** Writes to [file] at once, keeps the first write the system refused, and writes nothing after it. */
+/** Where a standard stream's text goes: written at once, the first write the system refused kept, nothing after it. */
+internal interface TextSink {
+    /** The first write the system refused; read by whichever thread asks failureOf, not only the one writing. */
+    val failure: WriteError?
+
+    fun write(text: String)
+}
+
+/** A [TextSink] writing UTF-8 bytes to [file]. */
 @OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
 internal class StdioSink(
     private val file: CPointer<FILE>?,
     private val stream: Stream,
-) {
-    // Read by whichever thread asks failureOf, not only the one writing.
+) : TextSink {
     @Volatile
-    var failure: WriteError? = null
+    override var failure: WriteError? = null
         private set
 
-    fun write(text: String) {
+    override fun write(text: String) {
         if (failure != null) return
         val bytes = text.encodeUtf8()
         var written = 0

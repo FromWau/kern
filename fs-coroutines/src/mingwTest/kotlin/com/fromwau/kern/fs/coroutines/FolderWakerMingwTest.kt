@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.test.scratchDir
@@ -78,4 +79,23 @@ class FolderWakerMingwTest {
             dir.deleteRecursively().assertSuccess()
         }
     }
+
+    @Test
+    fun `a folder whose path is longer than MAX_PATH is watched`() = runBlocking {
+        val dir = scratchDir()
+        try {
+            var folder = dir
+            while (folder.toString().length <= LONGER_THAN_MAX_PATH) folder = folder / "a-folder-name-of-some-length"
+            folder.createDirectories().assertSuccess()
+            val waker = assertIs<FolderWaker>(openFolderWaker(mapOf(folder to setOf("app.toml"))))
+            waker.use {
+                (folder / "app.toml").writeText("a = 1").assertSuccess()
+                assertEquals(Wake.Changed, it.nextNews())
+            }
+        } finally {
+            dir.deleteRecursively().assertSuccess()
+        }
+    }
 }
+
+private const val LONGER_THAN_MAX_PATH = 300
