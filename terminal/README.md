@@ -160,9 +160,11 @@ val width = if (terminal.outIsTerminal) terminal.columns else 0  // 0: do not wr
 `outIsTerminal` comes from the probe that decides `ansi`, and `errIsTerminal` from the one that decides `errAnsi`.
 On the JVM and Android `outIsTerminal` is false whenever stdin is redirected, and `errIsTerminal` is always false.
 
-Text takes as many columns as glibc's `wcwidth` says, not one per character: `displayColumns()` counts them, two for a
-character East Asian scripts write wide, emoji among them, none for a combining mark. Pad by it to line a caret up
-under a character, or to align and wrap text that may hold such characters:
+Text takes as many columns as glibc's `wcwidth` says per character, not one per character: `displayColumns()` counts
+them, two for a character East Asian scripts write wide, emoji among them, none for a combining mark. An emoji built
+from several characters counts as Unicode's emoji rules (UTS #51) draw it, as Rust's unicode-width does: 👍🏽 and
+👨‍👩‍👧 take two, not four and six. Pad by it to line a caret up under a character, or to align and wrap text that may
+hold such characters:
 
 ```kotlin
 val caret = " ".repeat(line.take(column).displayColumns()) + "^"
