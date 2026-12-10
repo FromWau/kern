@@ -58,7 +58,7 @@ public class Styled private constructor(
         var inEffect = ""
         return buildString {
             forEachRun(enclosing = "") { codes, run ->
-                val needed = if (run[0] == '\r' || run[0] == '\n') "" else codes
+                val needed = if (run[0].isLineBreak()) "" else codes
                 // A nested style only adds codes to the ones in effect; dropping any takes a reset.
                 if (!needed.startsWith(inEffect)) {
                     append(RESET)
@@ -78,7 +78,7 @@ public class Styled private constructor(
             if (part is Styled) {
                 part.forEachRun(codes, action)
             } else {
-                LINE_BREAKS_OR_TEXT.findAll(part).forEach { action(codes, it.value) }
+                part.forEachLineBreakRun { action(codes, it) }
             }
         }
     }
@@ -91,8 +91,6 @@ public class Styled private constructor(
     override fun toString(): String = text
 
     internal companion object {
-        private val LINE_BREAKS_OR_TEXT = Regex("[\r\n]+|[^\r\n]+")
-
         /**
          * [style] around [pieces], kept in one shape per text and styles: plain pieces are spliced into their
          * parent, adjacent strings joined, and empty pieces dropped.
@@ -115,6 +113,20 @@ public class Styled private constructor(
         }
     }
 }
+
+/** Calls [action] for each run of line breaks (`\r`, `\n`) and each run of other text in this, in order. */
+private fun CharSequence.forEachLineBreakRun(action: (String) -> Unit) {
+    var start = 0
+    while (start < length) {
+        val isBreak = this[start].isLineBreak()
+        var end = start + 1
+        while (end < length && this[end].isLineBreak() == isBreak) end++
+        action(substring(start, end))
+        start = end
+    }
+}
+
+private fun Char.isLineBreak(): Boolean = this == '\r' || this == '\n'
 
 /** Writes [text] to standard output, coloured when [Terminal.ansi] is true. */
 public fun Terminal.out(text: Styled): Unit = out(text.render(ansi))

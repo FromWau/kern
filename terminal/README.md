@@ -140,7 +140,7 @@ differently from a `String`.
 ## Width
 
 `terminal.columns` is the usable width. It is the `COLUMNS` environment variable if set, else the detected terminal
-size, else `80`. It is read once, when the terminal is made, and does not follow a later resize of the window.
+size, else `80`. It is read once, the first time you ask, and does not follow a later resize of the window.
 
 How the size is detected:
 

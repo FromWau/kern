@@ -31,15 +31,15 @@ class PlatformWebTest {
     @Test
     fun `captured output is not a terminal`() {
         val io = platformIo()
-        assertEquals(false, io.isTty)
-        assertEquals(false, io.errIsTty)
+        assertEquals(false, io.isTty())
+        assertEquals(false, io.errIsTty())
     }
 
     @Test
     fun `a stream Node marks as a TTY is a terminal`() {
         setStdoutIsTty(true)
         try {
-            assertEquals(true, platformIo().isTty)
+            assertEquals(true, platformIo().isTty())
             assertEquals(true, defaultTerminal().outIsTerminal)
         } finally {
             setStdoutIsTty(false)

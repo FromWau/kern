@@ -9,6 +9,7 @@ import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.list
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.realPath
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.tryLock
 import com.fromwau.kern.fs.withLock
 import com.fromwau.kern.fs.writeText
@@ -29,7 +30,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
-import kotlinx.io.files.SystemTemporaryDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,10 +40,9 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 class AwaitLockTest {
-    private val dir = SystemTemporaryDirectory / "kern-fs-coroutines-${Uuid.random()}"
+    private val dir = scratchDir()
     private val lockFile = dir / ".app.lock"
 
     @AfterTest

@@ -32,9 +32,9 @@ import platform.posix.stdout
  */
 @OptIn(ExperimentalForeignApi::class)
 internal fun nativePlatformIo(
-    width: Int?,
-    ansiCapable: Boolean,
-    errAnsiCapable: Boolean = ansiCapable,
+    width: () -> Int?,
+    ansiCapable: () -> Boolean,
+    errAnsiCapable: () -> Boolean = ansiCapable,
     readInChunk: (buffer: ByteArray) -> Result<Int, ReadError> = { readChunk(STDIN, it) },
 ): PlatformIo {
     val out = StdioSink(stdout, Stream.Out)
@@ -42,13 +42,13 @@ internal fun nativePlatformIo(
     return PlatformIo(
         writeOut = out::write,
         writeErr = err::write,
-        isTty = isatty(fileno(stdout)) != 0,
-        errIsTty = isatty(fileno(stderr)) != 0,
+        isTty = { isatty(fileno(stdout)) != 0 },
+        errIsTty = { isatty(fileno(stderr)) != 0 },
         width = width,
         ansiCapable = ansiCapable,
         errAnsiCapable = errAnsiCapable,
         failureOf = { if (it == Stream.Out) out.failure else err.failure },
-        inIsTty = isatty(STDIN) != 0,
+        inIsTty = { isatty(STDIN) != 0 },
         readInChunk = readInChunk,
     )
 }

@@ -14,22 +14,22 @@ internal class PlatformIo(
     val writeOut: (String) -> Unit,
     val writeErr: (String) -> Unit,
     /** Whether standard output is a tty. The JVM's only probe covers stdin and stdout together. */
-    val isTty: Boolean,
+    val isTty: () -> Boolean,
     /** Whether standard error is a tty. The JVM has no probe for it. */
-    val errIsTty: Boolean = false,
+    val errIsTty: () -> Boolean = { false },
     /** Detected width in columns, or null where it cannot be detected: JVM, Android, androidNative, WASI, a browser. */
-    val width: Int?,
+    val width: () -> Int?,
     /** Whether the standard output handle can render ANSI escapes right now. */
-    val ansiCapable: Boolean,
+    val ansiCapable: () -> Boolean,
     /** Whether the standard error handle can render ANSI escapes right now. */
-    val errAnsiCapable: Boolean = ansiCapable,
+    val errAnsiCapable: () -> Boolean = ansiCapable,
     val env: (String) -> String? = SystemVariables::get,
     /** Why a write to the stream failed, or null while every write to it landed. */
     val failureOf: (Stream) -> WriteError? = { null },
     /** Calls back once every write so far has landed or failed, for a platform that reports failures later. */
     val afterPendingWrites: (landed: () -> Unit) -> Unit = { landed -> landed() },
     /** Whether standard input is a tty. The JVM's only probe covers stdin and stdout together. */
-    val inIsTty: Boolean = false,
+    val inIsTty: () -> Boolean = { false },
     /** Reads the next bytes of standard input into the buffer: how many, 0 at its end, or why the read failed. */
     val readInChunk: (buffer: ByteArray) -> Result<Int, ReadError> = { Ok(0) },
 )
@@ -58,39 +58,47 @@ private fun processInput(io: PlatformIo): StandardInput {
     return sharedInput.value ?: made
 }
 
-/** Applies the shared width and colour policy to a platform's answers. */
-internal fun PlatformIo.toTerminal(input: StandardInput = StandardInput(readInChunk)): Terminal = object : Terminal {
-    override fun out(text: String) = writeOut(text)
+/**
+ * Applies the shared width and colour policy to a platform's answers. Each probe runs at the first read that needs it,
+ * once, so a program that never asks pays for none of them.
+ */
+internal fun PlatformIo.toTerminal(input: StandardInput = StandardInput(readInChunk)): Terminal {
+    val outTty = lazy(isTty)
+    val errTty = lazy(errIsTty)
+    return object : Terminal {
+        override fun out(text: String) = writeOut(text)
 
-    override fun err(text: String) = writeErr(text)
+        override fun err(text: String) = writeErr(text)
 
-    override val columns: Int = resolveColumns(env, width)
+        override val columns: Int by lazy { resolveColumns(env, width()) }
 
-    override val ansi: Boolean = ansiEnabled(isTty, env, ansiCapable)
+        override val ansi: Boolean by lazy { ansiEnabled(outTty.value, env, ansiCapable()) }
 
-    override val errAnsi: Boolean = ansiEnabled(errIsTty, env, errAnsiCapable)
+        override val errAnsi: Boolean by lazy { ansiEnabled(errTty.value, env, errAnsiCapable()) }
 
-    override val outIsTerminal: Boolean = isTty
+        override val outIsTerminal: Boolean by outTty
 
-    override val errIsTerminal: Boolean = errIsTty
+        override val errIsTerminal: Boolean by errTty
 
-    override val inIsTerminal: Boolean = inIsTty
+        override val inIsTerminal: Boolean by lazy(inIsTty)
 
-    override fun readIn(maxBytes: Long?): Result<ByteArray, ReadError> = input.readAll(maxBytes)
+        override fun readIn(maxBytes: Long?): Result<ByteArray, ReadError> = input.readAll(maxBytes)
 
-    override fun readInLines(maxLineBytes: Int?): Sequence<Result<String, ReadError>> = input.lines(maxLineBytes)
+        override fun readInLines(maxLineBytes: Int?): Sequence<Result<String, ReadError>> = input.lines(maxLineBytes)
 
-    override fun writeResult(): EmptyResult<WriteError> =
-        (failureOf(Stream.Out) ?: failureOf(Stream.Err))?.let { Err(it) } ?: Ok(Unit)
+        override fun writeResult(): EmptyResult<WriteError> =
+            (failureOf(Stream.Out) ?: failureOf(Stream.Err))?.let { Err(it) } ?: Ok(Unit)
 
-    override fun writeResult(stream: Stream): EmptyResult<WriteError> = failureOf(stream)?.let { Err(it) } ?: Ok(Unit)
+        override fun writeResult(stream: Stream): EmptyResult<WriteError> =
+            failureOf(stream)?.let { Err(it) } ?: Ok(Unit)
 
-    override fun afterWrites(block: (EmptyResult<WriteError>) -> Unit) = afterPendingWrites {
-        super.afterWrites(block)
+        override fun afterWrites(block: (EmptyResult<WriteError>) -> Unit) = afterPendingWrites {
+            super.afterWrites(block)
+        }
+
+        override suspend fun awaitWriteResult(): EmptyResult<WriteError> =
+            suspendCoroutine { answered -> afterPendingWrites { answered.resume(writeResult()) } }
     }
-
-    override suspend fun awaitWriteResult(): EmptyResult<WriteError> =
-        suspendCoroutine { answered -> afterPendingWrites { answered.resume(writeResult()) } }
 }
 
 /**

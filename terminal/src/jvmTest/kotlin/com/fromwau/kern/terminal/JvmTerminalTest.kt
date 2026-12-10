@@ -44,10 +44,11 @@ private class ThrowingInput(private val thrown: IOException) : InputStream() {
 }
 
 private fun terminal(out: OutputStream, err: OutputStream) =
-    jvmPlatformIo(isTty = false, outSink = out, errSink = err).toTerminal()
+    jvmPlatformIo(isTty = { false }, outSink = out, errSink = err).toTerminal()
 
 private fun reading(input: InputStream, isTty: Boolean = false) =
-    jvmPlatformIo(isTty = isTty, outSink = WorkingStream(), errSink = WorkingStream(), inSource = input).toTerminal()
+    jvmPlatformIo(isTty = { isTty }, outSink = WorkingStream(), errSink = WorkingStream(), inSource = input)
+        .toTerminal()
 
 /** The JVM survives a failed write and keeps it, without a reason the JDK does not give. */
 class JvmTerminalTest {

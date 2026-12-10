@@ -249,8 +249,12 @@ later. The helper then becomes your program, keeping its pid, and starts it exac
   and a JDK that denies native access (`--illegal-native-access=deny`) starts nothing: every `start` is
   `Unsupported.Platform(NativeAccessDenied)`.
 - **Only on x86_64 Linux.** A JVM on another system or CPU starts nothing: every `start` is
-  `Unsupported.Platform(NotLinux)` or `Unsupported.Platform(UnsupportedCpu)`. The constants and struct layouts the
-  JVM side uses are those of x86_64 glibc.
+  `Unsupported.Platform(NotLinux)` or `Unsupported.Platform(UnsupportedCpu)`. It works on glibc and on musl
+  (Alpine): the helper is one static program that needs no C library of the system's, and the constants and struct
+  layouts the JVM side uses are those of x86_64 Linux, which both share. Building `exec` from source needs `musl-gcc`
+  (`pacman -S musl`, `apt install musl-tools`).
+- **glibc 2.27 or newer.** The helper needs `memfd_create`, which glibc has from 2.27 on (`fs` needs 2.28). On an
+  older glibc every `start` is `Unsupported.Platform(OldLibc)`.
 - **A cache folder only where no memfd may run.** The helper leaves no file behind. Where the system refuses an
   executable memfd (`vm.memfd_noexec = 2`), it is written instead to `kern/exec` in your cache folder (`~/.cache`, or
   `$XDG_CACHE_HOME`), readable and runnable by you alone, then opened and run from the descriptor its bytes were

@@ -85,6 +85,10 @@ jobs:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
 
+      # musl-gcc, which builds kern:exec's spawn helper as one static program.
+      - name: Install musl-tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+
       - name: Run the matrix
         run: .github/libc-matrix/run.sh
 
@@ -95,9 +99,39 @@ jobs:
           path: build/libc-matrix/
           retention-days: 14
 
+  spawn-helper:
+    # exec's JVM jar holds a static musl helper, which the macOS publish job cannot compile: it is built here.
+    name: exec's spawn helper (static musl, x86_64)
+    needs: tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Install musl-tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Build the helper
+        run: ./gradlew :exec:buildSpawnHelper
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spawn-helper
+          path: exec/build/spawnHelper/spawn-helper
+          retention-days: 1
+
   publish:
     name: Publish to maven.frommhund.xyz
-    needs: [tag, ci-linux, ci-web, ci-apple, ci-windows, libc-matrix]
+    needs: [tag, ci-linux, ci-web, ci-apple, ci-windows, libc-matrix, spawn-helper]
     runs-on: macos-26
     environment: release
     timeout-minutes: 60
@@ -123,6 +157,11 @@ jobs:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: spawn-helper
+          path: ${{ runner.temp }}/spawn-helper
+
       # The dotenv plugin reads the environment before .env, so no .env is written. macOS arm64 runners have 7 GB.
       # Every target the CI workflows above test is published. The NDK targets are only compiled there, so stay off.
       - name: Publish
@@ -132,4 +171,5 @@ jobs:
         run: >-
           ./gradlew "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8"
           -Pkern.appleTargets=true -Pkern.mingwTarget=true -Pkern.linuxArm64Target=true -Pkern.webTargets=true
+          -Pkern.spawnHelper=${{ runner.temp }}/spawn-helper/spawn-helper
           publishAllPublicationsToVpsRepository

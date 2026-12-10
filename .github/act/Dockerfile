@@ -34,12 +34,13 @@ RUN curl -fsSL -o /tmp/clt.zip "https://dl.google.com/android/repository/command
 FROM ${UBUNTU}
 # tzdata: kotlinx-datetime reads /usr/share/zoneinfo; zstd: actions/cache compresses with it; sudo: steps that call sudo, as on the hosted VM.
 # libatomic1: the Node.js build Kotlin/JS downloads links against it, as the hosted image provides.
+# musl-tools: musl-gcc builds kern:exec's spawn helper, which the workflows install on the hosted runner.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
  && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates curl git jq libatomic1 procps sudo tar tzdata unzip xz-utils zip zstd \
+      ca-certificates curl git jq libatomic1 musl-tools procps sudo tar tzdata unzip xz-utils zip zstd \
  && git config --system --add safe.directory '*'
 
 # The hosted runner's user: kern's permission tests skip themselves under root.

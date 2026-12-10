@@ -40,8 +40,8 @@ public interface Terminal {
     public fun err(text: String)
 
     /**
-     * Usable width in columns, or 0 when unknown, which means "do not wrap". [defaultTerminal] reads it once, when it
-     * makes the terminal, so it does not follow a later resize of the window.
+     * Usable width in columns, or 0 when unknown, which means "do not wrap". [defaultTerminal] reads it once, the first
+     * time you ask, so it does not follow a later resize of the window.
      */
     public val columns: Int get() = 0
 

@@ -9,9 +9,9 @@ import kotlin.test.assertFailsWith
 private fun platformTerminal(): Terminal = PlatformIo(
     writeOut = {},
     writeErr = {},
-    isTty = false,
-    width = null,
-    ansiCapable = true,
+    isTty = { false },
+    width = { null },
+    ansiCapable = { true },
     env = { null },
 ).toTerminal()
 

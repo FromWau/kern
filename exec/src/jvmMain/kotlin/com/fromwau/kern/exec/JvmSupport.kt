@@ -8,7 +8,9 @@ import com.fromwau.kern.host.nativeUnavailable
 
 /** Why this JVM cannot start children, or null when it can; worked out on the first start. */
 internal val unableToStart: NativeUnavailable? by lazy {
-    unsupportedSystem(System.getProperty("os.name"), System.getProperty("os.arch")) ?: nativeAccessRefusal()
+    unsupportedSystem(System.getProperty("os.name"), System.getProperty("os.arch"))
+        ?: nativeAccessRefusal()
+        ?: oldLibc(hasMemfdCreate = Libc.memfdCreate != null)
 }
 
 /**
@@ -26,3 +28,10 @@ internal fun unsupportedSystem(osName: String?, osArch: String?): NativeUnavaila
 /** [NativeUnavailable.NativeAccessDenied] when [load], which loads the libc calls, is refused native access. */
 internal fun nativeAccessRefusal(load: () -> Unit = ::loadLibc): NativeUnavailable? =
     if (nativeAccessRefused(load)) NativeUnavailable.NativeAccessDenied else null
+
+/**
+ * [NativeUnavailable.OldLibc] where the C library lacks memfd_create, as before glibc 2.27: there fs, which the spawn
+ * helper's cache folder fallback writes through, answers Unsupported too.
+ */
+internal fun oldLibc(hasMemfdCreate: Boolean): NativeUnavailable? =
+    if (hasMemfdCreate) null else NativeUnavailable.OldLibc

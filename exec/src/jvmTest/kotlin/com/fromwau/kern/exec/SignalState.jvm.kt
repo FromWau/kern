@@ -5,6 +5,7 @@ import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
+import java.lang.foreign.SymbolLookup
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
@@ -21,10 +22,16 @@ private const val SIG_SETMASK = 2
 
 private val linker = Linker.nativeLinker()
 
+// Before glibc 2.34 pthread_sigmask lives in libpthread, which the JDK's default lookup leaves out.
+private val libpthread by lazy { SymbolLookup.libraryLookup("libpthread.so.0", Arena.global()) }
+
 private fun handle(
     name: String,
     descriptor: FunctionDescriptor,
-): MethodHandle = linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), descriptor)
+): MethodHandle = linker.downcallHandle(
+    linker.defaultLookup().find(name).or { libpthread.find(name) }.orElseThrow(),
+    descriptor,
+)
 
 private val sigaction = handle("sigaction", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS))
 private val pthreadSigmask = handle("pthread_sigmask", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS))

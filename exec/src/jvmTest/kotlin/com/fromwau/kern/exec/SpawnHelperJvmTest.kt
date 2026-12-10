@@ -3,6 +3,7 @@ package com.fromwau.kern.exec
 import com.fromwau.kern.dirs.DirKind
 import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -23,6 +24,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlinx.io.files.Path as IoPath
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
 
 /** Where kern's spawn helper is written for this user, and why one cannot be used. */
@@ -48,6 +50,7 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `a start runs the helper from memory and leaves no file in the cache folder`() {
+        assumeTrue(Libc.memfdCreate != null, "this C library has no memfd_create, as before glibc 2.27")
         val command = Command(listOf("/bin/true"))
 
         val started = withHelper(HelperOverrides(cacheFolder = cache.io())) { SystemStarter.start(command) }
@@ -58,6 +61,7 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `the helper is made in a sealed memfd where the system allows one`() {
+        assumeTrue(Libc.memfdCreate != null, "this C library has no memfd_create, as before glibc 2.27")
         val made = spawnHelperFor({ Ok(cache.io()) }, jarHelper).assertSuccess()
         try {
             val open = Path.of("/proc/self/fd/${made.fd}")
@@ -73,8 +77,8 @@ class SpawnHelperJvmTest {
     }
 
     @Test
-    fun `a start where no memfd can be made runs the helper from the cache folder`() {
-        val overrides = HelperOverrides(cacheFolder = cache.io(), memfd = false)
+    fun `a start where the system refuses an executable memfd runs the helper from the cache folder`() {
+        val overrides = HelperOverrides(cacheFolder = cache.io(), noMemfd = NoMemfd.Refused)
 
         val started = withHelper(overrides) { SystemStarter.start(Command(listOf("/bin/true"))) }
 
@@ -82,6 +86,16 @@ class SpawnHelperJvmTest {
         val written = cache.resolve("kern/exec").listDirectoryEntries()
         assertEquals(1, written.size)
         assertContentEquals(jarHelper, written.single().readBytes())
+    }
+
+    @Test
+    fun `a start where the C library has no memfd_create is Unsupported OldLibc and writes nothing`() {
+        val overrides = HelperOverrides(cacheFolder = cache.io(), noMemfd = NoMemfd.Missing)
+
+        val started = withHelper(overrides) { SystemStarter.start(Command(listOf("/bin/true"))) }
+
+        assertEquals(Err(ExecError.Unsupported.Platform(NativeUnavailable.OldLibc)), started)
+        assertEquals(emptyList(), cache.listDirectoryEntries())
     }
 
     @Test

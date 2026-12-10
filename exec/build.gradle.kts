@@ -1,6 +1,4 @@
-import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
-import java.util.Properties
 
 plugins {
     id("kern-module")
@@ -55,30 +53,29 @@ kotlin {
 }
 
 // The JVM starts every child through this helper, which opens the child's pidfd from inside it: C over the child code
-// spawn.def shares, built with Kotlin/Native's own clang against the linuxX64 sysroot, so its glibc floor is the same.
+// spawn.def shares, built as one static musl executable, so it runs alike on glibc, musl and distroless systems.
 val buildSpawnHelper by tasks.registering(Exec::class) {
     val sources = layout.projectDirectory.dir("src/nativeInterop")
     val output = layout.buildDirectory.file("spawnHelper/spawn-helper")
     inputs.dir(sources)
     outputs.file(output)
-    dependsOn("cinteropSpawnLinuxX64")
-    val konanData = providers.environmentVariable("KONAN_DATA_DIR")
-        .orElse(providers.systemProperty("user.home").map { "$it/.konan" })
-    val kotlinVersion = getKotlinPluginVersion()
+    val searchPath = providers.environmentVariable("PATH").orElse("")
     doFirst {
-        // The toolchain this Kotlin/Native builds linuxX64 with, as older ones stay beside it after an upgrade.
-        val konan = File(konanData.get(), "kotlin-native-prebuilt-linux-x86_64-$kotlinVersion/konan/konan.properties")
-        val names = Properties().apply { konan.reader().use { load(it) } }
-        val dependencies = File(konanData.get(), "dependencies")
-        val llvm = dependencies.resolve(names.getProperty("llvm.linux_x64.user"))
-        val gcc = dependencies.resolve(names.getProperty("toolchainDependency.linux_x64"))
+        val compiler = searchPath.get().split(File.pathSeparator).filter { it.isNotEmpty() }
+            .map { File(it, "musl-gcc") }.firstOrNull { it.canExecute() }
+            ?: throw GradleException(
+                "kern:exec builds its spawn helper with musl-gcc, which is not on PATH. Install musl: " +
+                    "`pacman -S musl` on Arch, `apt install musl-tools` on Debian and Ubuntu.",
+            )
+        // The jar holds the helper as linux-x86_64 code, and musl-gcc builds for the CPU of the gcc it wraps.
+        val machine = ProcessBuilder(compiler.path, "-dumpmachine").start().inputStream.reader().readText().trim()
+        if (!machine.startsWith("x86_64-")) {
+            throw GradleException("kern:exec's spawn helper is x86_64 code, but ${compiler.path} builds for $machine.")
+        }
         output.get().asFile.parentFile.mkdirs()
         commandLine(
-            llvm.resolve("bin/clang").path,
-            "-target", "x86_64-unknown-linux-gnu",
-            "--sysroot=${gcc.resolve("x86_64-unknown-linux-gnu/sysroot").path}",
-            "--gcc-toolchain=${gcc.path}",
-            "-fuse-ld=lld",
+            compiler.path,
+            "-static",
             "-O2",
             "-Wall",
             "-Wno-unused-function",
@@ -89,8 +86,11 @@ val buildSpawnHelper by tasks.registering(Exec::class) {
     }
 }
 
+// A host without musl-gcc, such as the release job on macOS, takes the helper a Linux job built: -Pkern.spawnHelper=<file>.
+val prebuiltSpawnHelper = providers.gradleProperty("kern.spawnHelper").map { file(it) }
+
 val packSpawnHelper by tasks.registering(Sync::class) {
-    from(buildSpawnHelper) {
+    from(if (prebuiltSpawnHelper.isPresent) prebuiltSpawnHelper else buildSpawnHelper) {
         into("kern/exec/linux-x86_64")
         rename { "spawn-helper" }
     }

@@ -79,6 +79,21 @@ class StyledTest {
     }
 
     @Test
+    fun `a lone carriage return closes the line as a line feed does`() {
+        assertEquals("$ESC[31ma$ESC[0m\r$ESC[31mb$ESC[0m", rendered(red("a\rb")))
+    }
+
+    @Test
+    fun `mixed line breaks in a row are closed once`() {
+        assertEquals("$ESC[31ma$ESC[0m\n\r\n$ESC[31mb$ESC[0m", rendered(red("a\n\r\nb")))
+    }
+
+    @Test
+    fun `a character outside the basic plane stays whole in a styled line`() {
+        assertEquals("$ESC[31ma\uD83D\uDE00b$ESC[0m", rendered(red("a\uD83D\uDE00b")))
+    }
+
+    @Test
     fun `line breaks before any text open nothing`() {
         assertEquals("\n$ESC[31ma$ESC[0m", rendered(red("\na")))
     }

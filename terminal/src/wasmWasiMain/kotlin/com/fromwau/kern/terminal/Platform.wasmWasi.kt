@@ -24,12 +24,12 @@ internal actual fun platformIo(): PlatformIo {
     return PlatformIo(
         writeOut = out::write,
         writeErr = err::write,
-        isTty = isTerminal(STDOUT),
-        errIsTty = isTerminal(STDERR),
-        width = null,
-        ansiCapable = true,
+        isTty = { isTerminal(STDOUT) },
+        errIsTty = { isTerminal(STDERR) },
+        width = { null },
+        ansiCapable = { true },
         failureOf = { if (it == Stream.Out) out.failure else err.failure },
-        inIsTty = isTerminal(STDIN),
+        inIsTty = { isTerminal(STDIN) },
         readInChunk = { buffer -> readChunk(STDIN, buffer) },
     )
 }

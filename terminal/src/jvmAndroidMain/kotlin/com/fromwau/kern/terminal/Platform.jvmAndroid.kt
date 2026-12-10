@@ -19,7 +19,7 @@ import kotlin.concurrent.getOrSet
  * reads its replacement.
  */
 internal fun jvmPlatformIo(
-    isTty: Boolean,
+    isTty: () -> Boolean,
     outSink: OutputStream = FileOutputStream(FileDescriptor.out),
     errSink: OutputStream = FileOutputStream(FileDescriptor.err),
     inSource: InputStream = System.`in`,
@@ -28,15 +28,17 @@ internal fun jvmPlatformIo(
     // would decide every later terminal's answer too.
     val out = StreamSink(outSink, Stream.Out)
     val err = StreamSink(errSink, Stream.Err)
+    // One probe answers for both streams, so it runs once for both.
+    val tty = lazy(isTty)
     return PlatformIo(
         writeOut = out::write,
         writeErr = err::write,
-        isTty = isTty,
+        isTty = tty::value,
         // No ioctl without JNI, so the COLUMNS env var handled by resolveColumns is the only width source.
-        width = null,
-        ansiCapable = true,
+        width = { null },
+        ansiCapable = { true },
         failureOf = { if (it == Stream.Out) out.failure else err.failure },
-        inIsTty = isTty,
+        inIsTty = tty::value,
         readInChunk = { buffer -> readChunk(inSource, buffer) },
     )
 }

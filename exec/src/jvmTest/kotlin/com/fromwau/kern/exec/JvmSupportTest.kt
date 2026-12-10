@@ -29,4 +29,10 @@ class JvmSupportTest {
         NativeUnavailable.NativeAccessDenied,
         nativeAccessRefusal { throw IllegalCallerException() },
     )
+
+    @Test
+    fun `a C library without memfd_create is OldLibc`() = assertEquals(
+        listOf(NativeUnavailable.OldLibc, null),
+        listOf(oldLibc(hasMemfdCreate = false), oldLibc(hasMemfdCreate = true)),
+    )
 }

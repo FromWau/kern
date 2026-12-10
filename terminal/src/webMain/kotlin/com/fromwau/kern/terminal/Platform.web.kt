@@ -24,13 +24,13 @@ private fun nodePlatformIo(): PlatformIo {
     return PlatformIo(
         writeOut = out::write,
         writeErr = err::write,
-        isTty = nodeIsTty(stdout = true),
-        errIsTty = nodeIsTty(stdout = false),
-        width = nodeColumns().takeIf { it > 0 },
-        ansiCapable = true,
+        isTty = { nodeIsTty(stdout = true) },
+        errIsTty = { nodeIsTty(stdout = false) },
+        width = { nodeColumns().takeIf { it > 0 } },
+        ansiCapable = { true },
         failureOf = { if (it == Stream.Out) out.failure else err.failure },
         afterPendingWrites = { landed -> afterNodeWrites(stdout = true) { afterNodeWrites(stdout = false, landed) } },
-        inIsTty = nodeIsATty(STDIN),
+        inIsTty = { nodeIsATty(STDIN) },
         readInChunk = { buffer -> nodeReadChunk(STDIN, buffer) },
     )
 }
@@ -39,9 +39,9 @@ private fun browserPlatformIo(): PlatformIo = PlatformIo(
     // Each console call ends a line of its own, so the newline that ends the text would leave a blank one.
     writeOut = { consoleLog(it.removeSuffix("\n")) },
     writeErr = { consoleError(it.removeSuffix("\n")) },
-    isTty = false,
-    width = null,
-    ansiCapable = false,
+    isTty = { false },
+    width = { null },
+    ansiCapable = { false },
     readInChunk = { Err(ReadError.Unavailable) },
 )
 

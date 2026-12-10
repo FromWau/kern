@@ -24,8 +24,8 @@ class PlatformWasiTest {
     @Test
     fun `captured output is not a terminal`() {
         val io = platformIo()
-        assertEquals(false, io.isTty)
-        assertEquals(false, io.errIsTty)
+        assertEquals(false, io.isTty())
+        assertEquals(false, io.errIsTty())
     }
 
     @Test

@@ -13,7 +13,7 @@ import platform.posix.winsize
 
 // Byte-identical to the linux actual, and it has to stay that way: TIOCGWINSZ is typed differently per
 // target, so the commonizer drops it from any shared native source set and this cannot be hoisted.
-internal actual fun platformIo(): PlatformIo = nativePlatformIo(width = detectWidth(), ansiCapable = true)
+internal actual fun platformIo(): PlatformIo = nativePlatformIo(width = ::detectWidth, ansiCapable = { true })
 
 @OptIn(ExperimentalForeignApi::class)
 private fun detectWidth(): Int? = memScoped {

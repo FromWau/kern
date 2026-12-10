@@ -15,6 +15,7 @@ import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.realPath
 import com.fromwau.kern.fs.singleInstance
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.withRunTemp
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.Err
@@ -35,7 +36,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -46,10 +46,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemTemporaryDirectory
 
 class AwaitSingleInstanceTest {
-    private val dir = SystemTemporaryDirectory / "kern-fs-coroutines-${Uuid.random()}"
+    private val dir = scratchDir()
     private val dirs = AppDirs(
         config = dir / "config",
         data = dir / "data",

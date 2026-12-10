@@ -34,17 +34,23 @@ import platform.windows.SetConsoleMode
 import platform.windows.SetConsoleOutputCP
 
 // Both console steps must land before the first byte is written, so they run unconditionally here rather
-// than inside a probe the color ladder can skip.
-internal actual fun platformIo(): PlatformIo = nativePlatformIo(
-    width = configureConsoleAndDetectWidth(),
-    ansiCapable = enableVirtualTerminal(STD_OUTPUT_HANDLE),
-    errAnsiCapable = enableVirtualTerminal(STD_ERROR_HANDLE),
-    readInChunk = consoleInput()?.let { console -> console::read } ?: { buffer ->
-        // Windows opens standard input in text mode, which turns CRLF into LF; binary mode passes the bytes as written.
-        _setmode(STDIN, _O_BINARY)
-        readChunk(STDIN, buffer)
-    },
-)
+// than inside a probe the color ladder can skip; only their answers are read later.
+internal actual fun platformIo(): PlatformIo {
+    val width = configureConsoleAndDetectWidth()
+    val outVirtualTerminal = enableVirtualTerminal(STD_OUTPUT_HANDLE)
+    val errVirtualTerminal = enableVirtualTerminal(STD_ERROR_HANDLE)
+    return nativePlatformIo(
+        width = { width },
+        ansiCapable = { outVirtualTerminal },
+        errAnsiCapable = { errVirtualTerminal },
+        readInChunk = consoleInput()?.let { console -> console::read } ?: { buffer ->
+            // Windows opens standard input in text mode, which turns CRLF into LF; binary mode passes the bytes as
+            // written.
+            _setmode(STDIN, _O_BINARY)
+            readChunk(STDIN, buffer)
+        },
+    )
+}
 
 /**
  * What is typed at the console, when standard input is one: the console hands it out in its input code page, which

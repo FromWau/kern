@@ -29,23 +29,73 @@ private fun io(
 ) = PlatformIo(
     writeOut = out,
     writeErr = err,
-    isTty = isTty,
-    errIsTty = errIsTty,
-    width = width,
-    ansiCapable = ansiCapable,
-    errAnsiCapable = errAnsiCapable,
+    isTty = { isTty },
+    errIsTty = { errIsTty },
+    width = { width },
+    ansiCapable = { ansiCapable },
+    errAnsiCapable = { errAnsiCapable },
     env = { env[it] },
     failureOf = failureOf,
     afterPendingWrites = afterPendingWrites,
-    inIsTty = inIsTty,
+    inIsTty = { inIsTty },
     readInChunk = readInChunk,
 )
+
+/** A platform whose every probe counts its calls, keyed by the probe's name. */
+private class CountingProbes {
+    val calls = mutableMapOf<String, Int>()
+
+    private fun <T> probe(name: String, answer: T): () -> T = {
+        calls[name] = (calls[name] ?: 0) + 1
+        answer
+    }
+
+    val io = PlatformIo(
+        writeOut = {},
+        writeErr = {},
+        isTty = probe("isTty", true),
+        errIsTty = probe("errIsTty", true),
+        width = probe("width", 120),
+        ansiCapable = probe("ansiCapable", true),
+        errAnsiCapable = probe("errAnsiCapable", true),
+        env = { null },
+        inIsTty = probe("inIsTty", true),
+    )
+}
 
 /**
  * Assembly, not policy: that every platform's answers reach the right knob. The precedence ladders
  * themselves are pinned by TerminalPolicyTest.
  */
 class PlatformIoTest {
+
+    @Test
+    fun `making a terminal probes nothing`() {
+        val probes = CountingProbes()
+
+        val _ = probes.io.toTerminal()
+
+        assertEquals(emptyMap(), probes.calls)
+    }
+
+    @Test
+    fun `the first read probes what it needs once and a second read probes nothing`() {
+        val probes = CountingProbes()
+        val terminal = probes.io.toTerminal()
+
+        repeat(2) { assertEquals(120, terminal.columns) }
+        assertEquals(mapOf("width" to 1), probes.calls)
+
+        repeat(2) { assertTrue(terminal.ansi) }
+        repeat(2) { assertTrue(terminal.outIsTerminal) }
+        assertEquals(mapOf("width" to 1, "isTty" to 1, "ansiCapable" to 1), probes.calls)
+
+        repeat(2) { assertTrue(terminal.errAnsi) }
+        repeat(2) { assertTrue(terminal.errIsTerminal) }
+        repeat(2) { assertTrue(terminal.inIsTerminal) }
+        val each = listOf("width", "isTty", "ansiCapable", "errIsTty", "errAnsiCapable", "inIsTty")
+        assertEquals(each.associateWith { 1 }, probes.calls)
+    }
 
     @Test
     fun `out and err go to their own sinks`() {

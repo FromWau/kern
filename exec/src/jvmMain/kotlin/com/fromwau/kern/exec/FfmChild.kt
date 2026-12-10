@@ -142,17 +142,23 @@ internal actual fun inheritedEnvironment(): List<ByteArray> {
 
 /**
  * What a test changes about the spawn helpers started while it is set, each null field kept as kern has it: the
- * [protocol] version asked for, the helper's [path], the [cache] it is kept in, the [cacheFolder] it falls back to and
- * whether a [memfd] may hold it, and the [messageBytes] the start is sent in.
+ * [protocol] version asked for, the helper's [path], the [cache] it is kept in, the [cacheFolder] it falls back to,
+ * [noMemfd] to keep it out of a memfd, and the [messageBytes] the start is sent in.
  */
 internal data class HelperOverrides(
     val protocol: Int? = null,
     val path: Path? = null,
     val cache: SpawnHelperCache? = null,
     val cacheFolder: Path? = null,
-    val memfd: Boolean = true,
+    val noMemfd: NoMemfd? = null,
     val messageBytes: Int? = null,
 )
+
+/**
+ * Why a test lets no memfd hold the spawn helper: the system [Refused] an executable one, or the C library is [Missing]
+ * memfd_create.
+ */
+internal enum class NoMemfd { Refused, Missing }
 
 internal val testHelper = AtomicReference<HelperOverrides?>(null)
 
@@ -266,8 +272,8 @@ private fun spawnByHelper(
     overrides?.path?.let {
         return spawn(command, name, program, environment, fds, overrides, HelperStart(it.toString(), file = it))
     }
-    if (overrides?.cache == null && (overrides?.cacheFolder != null || overrides?.memfd == false)) {
-        val made = when (val answer = makeSpawnHelper(overrides.cacheFolder, overrides.memfd)) {
+    if (overrides?.cache == null && (overrides?.cacheFolder != null || overrides?.noMemfd != null)) {
+        val made = when (val answer = makeSpawnHelper(overrides.cacheFolder, memfd = overrides.noMemfd == null)) {
             is Ok -> answer.value
             is Err -> return answer
         }

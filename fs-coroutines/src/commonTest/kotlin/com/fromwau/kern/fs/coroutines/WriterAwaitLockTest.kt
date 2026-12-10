@@ -7,6 +7,7 @@ import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.realPath
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -17,17 +18,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
-import kotlinx.io.files.SystemTemporaryDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.uuid.Uuid
 
 class WriterAwaitLockTest {
-    private val dir = SystemTemporaryDirectory / "kern-fs-coroutines-${Uuid.random()}"
+    private val dir = scratchDir()
     private val rootPath = (dir / "root").also { SystemFileSystem.createDirectories(it) }
     private val writer = rootPath.writer().assertSuccess()
     private val root = rootPath.realPath().assertSuccess()
