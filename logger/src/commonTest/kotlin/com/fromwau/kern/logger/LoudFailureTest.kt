@@ -110,6 +110,19 @@ class LoudFailureTest {
     }
 
     @Test
+    fun `a givenUp that throws after its batch failed is reported to stderr with its stack trace`() = runTest {
+        val thrown = IllegalStateException("cannot forget")
+        val _ = logger.addOrFail(BatchRecorder(failWith = { _, _ -> refused }, onGivenUp = { throw thrown }))
+
+        logger.tag("app").i { "lost" }
+        eventually { reports.size >= 2 }
+
+        assertEquals("kern.logger: sink \"batches\" failed: $refused", reports.first())
+        assertContains(reports[1], "sink \"batches\"")
+        assertContains(reports[1], thrown.stackTraceToString())
+    }
+
+    @Test
     fun `a message block that throws reaches the sinks and stderr with what it threw`() = runTest {
         val thrown = IllegalStateException("no message today")
         val sink = TestSink()

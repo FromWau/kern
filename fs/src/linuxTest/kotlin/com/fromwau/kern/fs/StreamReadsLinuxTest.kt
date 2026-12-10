@@ -29,6 +29,7 @@ import platform.posix.O_WRONLY
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.open
+import platform.posix.pipe
 import platform.posix.usleep
 import platform.posix.write
 
@@ -67,6 +68,25 @@ class StreamReadsLinuxTest {
         val read = readWhileWriting("ok".encodeToByteArray()) { fifo.readText(trusted = true, streams = true) }
 
         assertEquals(Ok("ok"), read)
+    }
+
+    @Test
+    fun `a pipe reached through its proc fd link is read trusted with streams`() {
+        val ends = IntArray(2)
+        check(ends.usePinned { pipe(it.addressOf(0)) } == 0)
+        try {
+            val bytes = "text".encodeToByteArray()
+            check(bytes.usePinned { write(ends[1], it.addressOf(0), bytes.size.convert()) } == bytes.size.toLong())
+            val link = Path("/proc/self/fd/${ends[0]}")
+
+            // Its writer stays open, so only a read that stops at maxBytes ends.
+            val read = link.readPrefix(maxBytes = 4, trusted = true, streams = true)
+
+            assertEquals("text", read.assertSuccess().decodeToString())
+        } finally {
+            close(ends[0])
+            close(ends[1])
+        }
     }
 
     @Test

@@ -55,6 +55,24 @@ class WideInputTest {
     }
 
     @Test
+    fun `the end after a lone first half of a pair comes without another console read`() {
+        val reads = ArrayDeque(listOf("a${"😀"[0]}", "", "typed after the end"))
+        var calls = 0
+        val input = WideInput { chars ->
+            calls++
+            val text = reads.removeFirstOrNull() ?: ""
+            text.toCharArray().copyInto(chars)
+            Ok(text.length)
+        }
+
+        val read = bytesOf(input)
+
+        val replacement = listOf(0xEF, 0xBF, 0xBD).map(Int::toByte)
+        assertEquals(listOf('a'.code.toByte()) + replacement, (read as Result.Success).value.toList())
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun `more bytes than the buffer holds come over several reads`() {
         val text = "é".repeat(100)
 

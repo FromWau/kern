@@ -3,13 +3,13 @@
 package com.fromwau.kern.process
 
 import com.fromwau.kern.host.reportUncaught
+import com.fromwau.kern.process.failingsigaction.kern_process_test_fail_next_sigaction
 import com.fromwau.kern.result.errorOrNull
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.setUnhandledExceptionHook
 import kotlin.system.exitProcess
-import com.fromwau.kern.process.signals.kern_process_fail_next_install
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -162,7 +162,7 @@ fun shutdownChildMain(args: Array<String>) {
         }
         // An interrupt arrives while installing the terminate's handler fails.
         "failed install with an interrupt" -> {
-            kern_process_fail_next_install(SIGTERM, SIGINT)
+            kern_process_test_fail_next_sigaction(SIGTERM, SIGINT)
             say("${onShutdownRequest { say("handled during the failed install") }.errorOrNull()}")
             // Long enough for a handler the interrupt wrongly started to run.
             usleep(200_000u)
@@ -170,7 +170,7 @@ fun shutdownChildMain(args: Array<String>) {
             return
         }
         "failed install with an interrupt, then handle" -> {
-            kern_process_fail_next_install(SIGTERM, SIGINT)
+            kern_process_test_fail_next_sigaction(SIGTERM, SIGINT)
             say("${onShutdownRequest { say("handled during the failed install") }.errorOrNull()}")
             usleep(200_000u)
             install { request -> say("handled $request") }

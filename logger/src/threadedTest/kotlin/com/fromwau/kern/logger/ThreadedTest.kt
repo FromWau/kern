@@ -10,12 +10,14 @@ import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlin.time.TimeSource
 import kotlin.time.measureTime
 import kotlin.time.measureTimedValue
@@ -1510,4 +1512,267 @@ class ThreadedTest {
             val _ = runBlockingOrNull { withTimeoutOrNull(limit) { opened.await() } }
         }
     }
+
+    @Test
+    fun `an abandoned sink is told of its failed gap entry before it is closed`() = runTest {
+        val logger = testLogger(retireTimeout = 100.milliseconds)
+        val removed = atomic(false)
+        val release = Gate()
+        lateinit var sink: BatchRecorder
+        val closesAtGivenUp = atomic(listOf<Int>())
+        sink = BatchRecorder(
+            onFailure = SinkFailure.Retry(backoff = 5.milliseconds),
+            failWith = { _, _ -> refused },
+            onBatch = { batch ->
+                // The first write loses a line by itself, so the next carries a gap entry, and hangs until abandoned.
+                if (batch.size == 1) reportDroppedBySink(1, Instant.DISTANT_PAST, Instant.DISTANT_PAST)
+                if (batch.size == 2 && removed.value) release.await()
+            },
+            onGivenUp = { closesAtGivenUp.value += sink.closes },
+        )
+        val installed = logger.addOrFail(sink)
+        logger.tag("app").i { "never written" }
+        eventually { sink.calls >= 2 }
+
+        removed.value = true
+        logger.removeOrFail(sink)
+        eventually(2.seconds) { installed.state.value == SinkState.Abandoned }
+        release.open()
+        eventually { installed.callsReturned.isCompleted }
+
+        assertEquals(INTERNAL_TAG, sink.givenUp.last().single().tag)
+        assertEquals(listOf(0), closesAtGivenUp.value.distinct(), "given up after the sink was closed")
+        assertEquals(1, sink.closes)
+    }
+
+    @Test
+    fun `a close that timed out on a removed sink's last close does not close it again once it is Closed`() = runTest {
+        val logger = testLogger(retireTimeout = 10.seconds)
+        val closing = atomic(false)
+        val release = Gate()
+        val statesAtClose = atomic(listOf<SinkState>())
+        lateinit var installed: InstalledSink
+        val sink = object : LogSink {
+            override val name = "slow close"
+
+            override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+
+            override fun close(): EmptyResult<SinkError> {
+                statesAtClose.value += installed.state.value
+                if (installed.state.value == SinkState.Draining) {
+                    closing.value = true
+                    release.await()
+                }
+                return Ok(Unit)
+            }
+        }
+        installed = logger.addOrFail(sink)
+        logger.tag("app").i { "written" }
+        eventually { installed.queued == 0 }
+
+        logger.removeOrFail(sink)
+        eventually { closing.value }
+        val closed = withContext(Dispatchers.Default) { installed.close(50.milliseconds) }
+        release.open()
+        eventually { installed.callsReturned.isCompleted }
+
+        assertEquals(Err(CloseError(mapOf("slow close" to listOf(SinkError.TimedOut(0))))), closed)
+        assertEquals(listOf(SinkState.Draining), statesAtClose.value)
+    }
+
+    /** Blocks the calling thread until [installed] is [SinkState.Closed], for at most five seconds. */
+    private fun awaitClosedState(installed: InstalledSink) {
+        val _ = runBlockingOrNull {
+            withTimeoutOrNull(5.seconds) { installed.state.first { it == SinkState.Closed } }
+        }
+    }
+
+    @Test
+    fun `a close that started while the sink was configured does not call it once its removal closed it`() = runTest {
+        val logger = testLogger(retireTimeout = 10.seconds)
+        lateinit var installed: InstalledSink
+        val statesAtClose = atomic(listOf<SinkState>())
+        val sink = object : LogSink {
+            override val name = "closed meanwhile"
+
+            override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+
+            override fun close(): EmptyResult<SinkError> {
+                statesAtClose.value += installed.state.value
+                return Ok(Unit)
+            }
+        }
+        installed = logger.addOrFail(sink)
+        logger.tag("app").i { "written" }
+        eventually { installed.queued == 0 }
+        val removed = atomic(false)
+        installed.beforeCloseCall = {
+            if (!removed.getAndSet(true)) {
+                logger.removeOrFail(sink)
+                awaitClosedState(installed)
+            }
+        }
+
+        val closed = withContext(Dispatchers.Default) { installed.close(5.seconds) }
+
+        assertEquals(SinkState.Closed, installed.state.value)
+        assertEquals(listOf(SinkState.Draining), statesAtClose.value)
+        assertEquals(Ok(Unit), closed)
+    }
+
+    @Test
+    fun `a removed sink becomes Closed only once no close of it is running`() = runTest {
+        val logger = testLogger(retireTimeout = 10.seconds)
+        lateinit var installed: InstalledSink
+        val closes = atomic(0)
+        val closedDuringACall = atomic(false)
+        val workerClosed = Gate()
+        val secondCloseStarted = Gate()
+        val sink = object : LogSink {
+            override val name = "closed twice"
+
+            override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+
+            override fun close(): EmptyResult<SinkError> {
+                if (closes.incrementAndGet() == 2) {
+                    secondCloseStarted.open()
+                    awaitClosedState(installed)
+                }
+                if (installed.state.value == SinkState.Closed) closedDuringACall.value = true
+                return Ok(Unit)
+            }
+        }
+        installed = logger.addOrFail(sink)
+        logger.tag("app").i { "written" }
+        eventually { installed.queued == 0 }
+        val removed = atomic(false)
+        installed.beforeCloseCall = {
+            if (!removed.getAndSet(true)) {
+                logger.removeOrFail(sink)
+                workerClosed.await()
+            }
+        }
+        val ended = atomic(false)
+        installed.afterRetiringClose = {
+            if (!ended.getAndSet(true)) {
+                workerClosed.open()
+                secondCloseStarted.await()
+            }
+        }
+
+        val _ = withContext(Dispatchers.Default) { installed.close(5.seconds) }
+        secondCloseStarted.open()
+        eventually { installed.callsReturned.isCompleted }
+
+        assertFalse(closedDuringACall.value, "the sink was Closed while a close of it ran")
+        assertEquals(1, closes.value)
+    }
+
+    @Test
+    fun `a sink added back and removed again during its last close gives up its gap entry before it is Closed`() =
+        runTest {
+            val logger = testLogger(retireTimeout = 10.seconds)
+            lateinit var installed: InstalledSink
+            lateinit var sink: BatchRecorder
+            val statesAtGapGivenUp = atomic(listOf<SinkState>())
+            val readdOnClose = atomic(false)
+            val removeAfterClose = atomic(false)
+            sink = BatchRecorder(
+                onFailure = SinkFailure.Drop(backoff = Duration.ZERO),
+                failWith = { _, _ -> refused },
+                onGivenUp = { entries ->
+                    if (entries.single().tag == INTERNAL_TAG) statesAtGapGivenUp.value += installed.state.value
+                },
+                onClose = { if (readdOnClose.getAndSet(false)) assertSame(installed, logger.addOrFail(sink)) },
+            )
+            installed = logger.addOrFail(sink)
+            logger.tag("app").i { "lost" }
+            eventually { sink.givenUp.size == 1 }
+            installed.afterRetiringClose = {
+                if (removeAfterClose.getAndSet(false)) logger.removeOrFail(sink)
+            }
+            readdOnClose.value = true
+            removeAfterClose.value = true
+
+            logger.removeOrFail(sink)
+            eventually { installed.callsReturned.isCompleted }
+
+            assertEquals(SinkState.Closed, installed.state.value)
+            assertEquals(listOf(SinkState.Draining), statesAtGapGivenUp.value)
+        }
+
+    @Test
+    fun `a sink added back as its removed handle gives up a failed gap entry reports each drop in one gap entry`() =
+        runTest {
+            val logger = testLogger(retireTimeout = 10.seconds)
+            val handed = atomic(listOf<LogEntry>())
+            val gapFailed = atomic(false)
+            // Each gap entry handed counts as written: a sink that kept a gap line its write then failed on.
+            val sink = BatchRecorder(
+                onFailure = SinkFailure.Drop(backoff = Duration.ZERO),
+                failWith = { _, batch ->
+                    when {
+                        batch.any { it.message == "lost" } -> refused
+                        batch.first().tag == INTERNAL_TAG && !gapFailed.getAndSet(true) -> refused
+                        else -> null
+                    }
+                },
+                onBatch = { handed.value += it },
+            )
+            val installed = logger.addOrFail(sink)
+            logger.tag("app").i { "lost" }
+            eventually { sink.givenUp.size == 1 }
+            val readded = atomic(false)
+            installed.afterRetiringClose = {
+                if (!readded.value) {
+                    val _ = logger.addOrFail(sink)
+                    readded.value = true
+                }
+            }
+
+            logger.removeOrFail(sink)
+            eventually { readded.value }
+            logger.tag("app").i { "later" }
+            logger.awaitFlushedWithReports()
+
+            val gaps = handed.value.filter { it.tag == INTERNAL_TAG }
+            assertEquals(1L, gaps.sumOf { it.fields["dropped"] as Long }, "gap entries handed: $gaps")
+            assertTrue(handed.value.any { it.message == "later" })
+        }
+
+    @Test
+    fun `a close a removed sink asked for during its last close does not close it again after it is added back`() =
+        runTest {
+            val logger = testLogger(retireTimeout = 10.seconds)
+            lateinit var installed: InstalledSink
+            val closes = atomic(0)
+            val closesReturned = atomic(0)
+            val closing = atomic(false)
+            val release = Gate()
+            val sink = object : LogSink {
+                override val name = "closed once"
+
+                override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+
+                override fun close(): EmptyResult<SinkError> {
+                    closes.incrementAndGet()
+                    if (installed.state.value == SinkState.Draining && !closing.getAndSet(true)) release.await()
+                    closesReturned.incrementAndGet()
+                    return Ok(Unit)
+                }
+            }
+            installed = logger.addOrFail(sink)
+            logger.tag("app").i { "written" }
+            eventually { installed.queued == 0 }
+            logger.removeOrFail(sink)
+            eventually { closing.value }
+
+            val _ = withContext(Dispatchers.Default) { installed.close(50.milliseconds) }
+            assertSame(installed, logger.addOrFail(sink))
+            release.open()
+            eventually { closesReturned.value >= 1 }
+            realDelay(300.milliseconds)
+
+            assertEquals(1, closes.value)
+        }
 }

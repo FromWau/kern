@@ -76,15 +76,41 @@ class PipesMingwTest {
             worker.requestTermination().result
         }
     }
+
+    @Test
+    fun `a named pipe with spare instances is read trusted with streams`() {
+        val name = "\\\\.\\pipe\\kern-${Uuid.random()}"
+        val servers = List(SPARE_INSTANCES) { pipeInstance(name, SPARE_INSTANCES) }
+        val workers = List(SPARE_INSTANCES) { Worker.start() }
+        try {
+            val serving = workers.zip(servers) { worker, server ->
+                worker.execute(TransferMode.SAFE, { PipeServer(server) }) { it.serve() }
+            }
+            val read = Path(name).readText(trusted = true, streams = true)
+            // The look-ups before the read each took an instance; the rest still wait for a client.
+            repeat(SPARE_INSTANCES) { releaseServer(name) }
+            serving.forEach { val _ = it.result }
+
+            assertEquals(Ok("hello"), read)
+        } finally {
+            workers.forEach { it.requestTermination().result }
+        }
+    }
 }
 
 /** One instance of the pipe [name], so an open that only looks at it takes it and the next open finds it busy. */
-private fun onePipeInstance(name: String): HANDLE {
+private fun onePipeInstance(name: String): HANDLE = pipeInstance(name, 1)
+
+/** An instance of the pipe [name], which may have up to [instances] of them. */
+private fun pipeInstance(
+    name: String,
+    instances: Int,
+): HANDLE {
     val server = CreateNamedPipeW(
         name,
         PIPE_ACCESS_OUTBOUND.convert(),
         (PIPE_TYPE_BYTE or PIPE_WAIT).convert(),
-        1u,
+        instances.convert(),
         4096u,
         4096u,
         0u,
@@ -93,6 +119,9 @@ private fun onePipeInstance(name: String): HANDLE {
     assertNotEquals(INVALID_HANDLE_VALUE, server)
     return server!!
 }
+
+// Enough instances for the trusted read's look-ups and the read itself, each of which connects as a client.
+private const val SPARE_INSTANCES = 8
 
 /** Waits for a client of [server], writes "hello" to it, waits until it has read that, and closes the pipe. */
 private class PipeServer(private val server: HANDLE) {

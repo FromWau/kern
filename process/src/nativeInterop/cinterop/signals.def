@@ -30,8 +30,6 @@ static int kern_process_at_exit_registered = 0;
 static volatile int kern_process_stopping = 0;
 static volatile int kern_process_installed = 0;
 static int kern_process_stop_exit_code = -1;
-static int kern_process_injected_failure = 0;
-static int kern_process_injected_signal = 0;
 
 // Ends the process by signal, at its default and unblocked on this thread, so the parent's wait sees a death by it.
 // Only async-signal-safe calls, so the signal handler may call it.
@@ -125,20 +123,6 @@ static int kern_process_request_signal(void) {
     return signal == SIGPIPE ? 0 : signal;
 }
 
-// For tests: the next install fails at installing failing_signal's handler with EINVAL, after raising raised_signal,
-// unless it is 0, as if that signal arrived while the handlers installed so far were in place.
-static void kern_process_fail_next_install(int failing_signal, int raised_signal) {
-    kern_process_injected_failure = failing_signal;
-    kern_process_injected_signal = raised_signal;
-}
-
-static int kern_process_take_injected_failure(int signal) {
-    if (signal != kern_process_injected_failure) return 0;
-    kern_process_injected_failure = 0;
-    if (kern_process_injected_signal != 0) raise(kern_process_injected_signal);
-    return 1;
-}
-
 static void kern_process_restore_signals(const struct sigaction previous[], const int replaced[]) {
     for (int i = 0; i < KERN_PROCESS_SIGNAL_COUNT; i++) {
         if (replaced[i]) sigaction(kern_process_signals[i], &previous[i], 0);
@@ -160,9 +144,7 @@ static int kern_process_install_signals(struct sigaction previous[], int replace
         int signal = kern_process_signals[i];
         if (sigaction(signal, 0, &previous[i]) == 0) {
             if (previous[i].sa_handler == SIG_IGN) continue;
-            if (kern_process_take_injected_failure(signal)) {
-                errno = EINVAL;
-            } else if (sigaction(signal, &action, 0) == 0) {
+            if (sigaction(signal, &action, 0) == 0) {
                 replaced[i] = 1;
                 continue;
             }

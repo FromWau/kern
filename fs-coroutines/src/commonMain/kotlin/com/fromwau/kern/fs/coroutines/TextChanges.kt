@@ -2,6 +2,7 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileInfo
+import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
@@ -32,10 +33,16 @@ import kotlinx.io.files.Path
  * text, an error where there was text or the reverse, or another error. Errors are compared as [FileError] compares,
  * so two failures that differ only in their exception are one. So a `chmod` or a write that leaves the text as it was
  * gives no answer, and a deleted file is one [FileError.NotFound], then its text once it is back. A
- * [FileError.Refused] holds the [FileInfo] it found, so a file that changes while it is refused is refused again. An
- * error never ends the flow, but for [FileError.Unwatchable]: under a [Watch], a file on procfs or sysfs answers that
- * once, unread, and the flow ends, since only [TextWatch.Read] can follow such a file. Under [Watch.System], a watch
- * the system refuses answers [FileError.WatchRefused] once and the flow ends, as [changes] does.
+ * [FileError.Refused] holds the [FileInfo] it found, so a file that changes while it is refused is refused again.
+ *
+ * An error never ends the flow, but for these, each the one answer before it ends:
+ * - a path no call can take, under any watch: an empty one is [FileError.NotFound], one holding a NUL, half of a
+ *   surrogate pair or a letter the platform cannot spell is [FileError.InvalidName], and one with a name longer than
+ *   255 bytes is [FileError.NameTooLong];
+ * - a [watch] whose duration is not positive, [FileError.NotPositive];
+ * - under a [Watch], a file on procfs or sysfs, [FileError.Unwatchable], unread, since only [TextWatch.Read] can
+ *   follow such a file;
+ * - under [Watch.System], a watch the system refuses, [FileError.WatchRefused], as [changes] does.
  *
  * Under [TextWatch.Read] the next read comes [TextWatch.Read.every] after a read ends and you have handled its answer,
  * if it gave one, so a slow read or a slow collector stretches the time between two. [TextWatch.Read.every] is not
@@ -48,7 +55,7 @@ import kotlinx.io.files.Path
  *   of 0 and is read to its end, so this bounds what it gives.
  * @param trusted reads as [readText] with `trusted` does, refusing a file or folder someone besides you may change.
  * @param watch how a change is noticed: the system's watch, a lookup on a timer, or a read on a timer. One given a
- *   duration that is not positive is answered with [FileError.NotPositive], and the flow ends.
+ *   duration that is not positive ends the flow, as above.
  * @param dispatcher where the lookups, the reads and the system's watch run; defaults to `Dispatchers.IO` threads not
  *   bound by its limit of 64, so many watches never starve other work there. `Dispatchers.Unconfined` runs them on
  *   the collector's thread, the waits for a change too.
@@ -62,7 +69,7 @@ public fun Path.textChanges(
 ): Flow<Result<String, FileError>> = when (watch) {
     is Watch -> everyChange(watch, dispatcher).readOnEach(this, maxBytes, trusted, dispatcher)
     is TextWatch.Read -> flow {
-        watch.notPositiveFor(this@textChanges)?.let { error ->
+        (watch.notPositiveFor(this@textChanges) ?: pathError())?.let { error ->
             emit(Err(error))
             return@flow
         }

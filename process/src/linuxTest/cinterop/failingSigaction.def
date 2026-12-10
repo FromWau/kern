@@ -1,0 +1,28 @@
+package = com.fromwau.kern.process.failingsigaction
+excludedFunctions = sigaction __sigaction
+---
+#include <errno.h>
+#include <signal.h>
+
+// glibc's exported alias of sigaction, which the definition below replaces for everything linked into the test binary.
+extern int __sigaction(int signal, const struct sigaction *action, struct sigaction *previous);
+
+static int kern_process_test_failing_signal = 0;
+static int kern_process_test_raised_signal = 0;
+
+// The next sigaction that sets failing_signal's action fails with EINVAL, after raising raised_signal unless it is 0,
+// as if that signal arrived while the handlers set before it were in place.
+static void kern_process_test_fail_next_sigaction(int failing_signal, int raised_signal) {
+    kern_process_test_failing_signal = failing_signal;
+    kern_process_test_raised_signal = raised_signal;
+}
+
+int sigaction(int signal, const struct sigaction *action, struct sigaction *previous) {
+    if (action != 0 && signal == kern_process_test_failing_signal) {
+        kern_process_test_failing_signal = 0;
+        if (kern_process_test_raised_signal != 0) raise(kern_process_test_raised_signal);
+        errno = EINVAL;
+        return -1;
+    }
+    return __sigaction(signal, action, previous);
+}

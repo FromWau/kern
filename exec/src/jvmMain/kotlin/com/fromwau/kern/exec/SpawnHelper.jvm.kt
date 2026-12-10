@@ -28,7 +28,7 @@ import kotlinx.io.files.Path
 internal const val SPAWN_HELPER_RESOURCE = "kern/exec/linux-x86_64/spawn-helper"
 
 /**
- * kern's spawn helper as a close-on-exec descriptor [fd] above [HELPER_SOCKET] holding its bytes, started through
+ * kern's spawn helper as a close-on-exec descriptor [fd] above the standard three holding its bytes, started through
  * `/proc/self/fd`: a sealed memfd, or the helper [file] in the cache folder it was opened from.
  */
 internal data class SpawnHelperFd(
@@ -70,7 +70,7 @@ private fun sealedMemfd(helper: ByteArray): Int? = Arena.ofConfined().use { aren
         made = create.invokeWithArguments(state, name, flags) as Int
     }
     if (made < 0) return null
-    val fd = aboveHelperSocket(made, state).takeIf { it >= 0 } ?: return null
+    val fd = aboveStandardStreams(made, state).takeIf { it >= 0 } ?: return null
     val seals = (Seal.WRITE.bit or Seal.GROW.bit or Seal.SHRINK.bit or Seal.SEAL.bit).toLong()
     if (writeAllWith(arena, fd, helper) != null ||
         Libc.fcntl.invokeWithArguments(state, fd, FcntlCommand.ADD_SEALS.code, seals) as Int != 0
@@ -153,13 +153,13 @@ internal fun unusable(
 /** The [errno] of a call that failed. */
 private class CallFailed(val errno: Int) : ResultError
 
-/** [file] opened close-on-exec above [HELPER_SOCKET] with the hash of the bytes read from that descriptor. */
+/** [file] opened close-on-exec above the standard three with the hash of the bytes read from that descriptor. */
 private fun openHelper(file: Path): Result<Pair<Int, String>, CallFailed> = Arena.ofConfined().use { arena ->
     val state = CapturedErrno.allocate(arena)
     val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit
     val opened = Libc.open.invokeWithArguments(state, cString(arena, file.toString()), flags, 0) as Int
     if (opened < 0) return Err(CallFailed(CapturedErrno.of(state)))
-    val fd = aboveHelperSocket(opened, state)
+    val fd = aboveStandardStreams(opened, state)
     if (fd < 0) return Err(CallFailed(CapturedErrno.of(state)))
     val digest = MessageDigest.getInstance("SHA-256")
     val buffer = arena.allocate(HASH_READ_BYTES)
@@ -177,12 +177,12 @@ private fun openHelper(file: Path): Result<Pair<Int, String>, CallFailed> = Aren
 }
 
 /**
- * [fd], or a close-on-exec copy of it above [HELPER_SOCKET] with [fd] closed, so the start's moves never touch it; -1
- * with the copy's errno left in [state] when it failed.
+ * [fd], or a close-on-exec copy of it above the standard three with [fd] closed, so a closed standard stream's number
+ * never names the helper for as long as it is kept; -1 with the copy's errno left in [state] when it failed.
  */
-private fun aboveHelperSocket(fd: Int, state: MemorySegment): Int {
-    if (fd > HELPER_SOCKET) return fd
-    val copy = Libc.duplicate(state, fd, HELPER_SOCKET + 1L)
+private fun aboveStandardStreams(fd: Int, state: MemorySegment): Int {
+    if (fd > 2) return fd
+    val copy = Libc.duplicate(state, fd, 3L)
     // close captures no state, so the copy's errno stays.
     closeFd(fd)
     return copy

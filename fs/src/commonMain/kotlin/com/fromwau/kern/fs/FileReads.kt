@@ -114,15 +114,21 @@ internal expect val typeBeforeOpen: Boolean
  * when someone besides this user may change it, since whoever may write a folder can swap the file for their own.
  */
 internal fun Path.untrustedFolder(): FileError.ReadFileError? {
-    // A deleted file still open, reached through /proc/self/fd/N, has no real path and sits in no folder. Any other
-    // file whose real path cannot be had may sit in a folder others write, so its read fails as the lookup did.
-    val real = canonicalPath().getOrElse { error -> if (info().getOrNull()?.links == 0) null else return error }
+    val real = canonicalPath().getOrElse { error ->
+        if (info().getOrNull()?.sitsInNoFolder() == true) null else return error
+    }
     for (folder in listOfNotNull(folderOrDot(), real?.parent).distinct()) {
         val info = folder.info().getOrElse { return it }
         info.untrustedAt(folder, asked = this)?.let { return it }
     }
     return null
 }
+
+/**
+ * Whether a file whose real path cannot be had may sit in no folder: a deleted file still open, or a pipe, socket or
+ * device, as reached through `/proc/self/fd/N` or `/dev/stdin`. Any other file may sit in a folder others write.
+ */
+private fun FileInfo.sitsInNoFolder(): Boolean = links == 0 || type != FileType.Regular && type != FileType.Directory
 
 /**
  * Up to [maxBytes] from the start of the file, all of it when it is shorter, so a file larger than that is never
@@ -358,8 +364,8 @@ internal fun Path.inaccessibleUnlessGone(failure: Exception): Result<Nothing, Fi
 /**
  * The error every fs call answers for this path before the system sees it, or null for a path it hands on: the empty
  * path is [FileError.NotFound], since each platform reads it its own way, some as the working directory; a path
- * holding a NUL is [FileError.InvalidName]; and one with a name in it longer than 255 bytes in UTF-8 is
- * [FileError.NameTooLong] with [LongName.Path].
+ * holding a NUL, half of a surrogate pair or a letter the platform cannot spell is [FileError.InvalidName]; and one
+ * with a name in it longer than 255 bytes in UTF-8 is [FileError.NameTooLong] with [LongName.Path].
  */
 @InternalKernApi
 public fun Path.pathError(): FileError.LookupError? =

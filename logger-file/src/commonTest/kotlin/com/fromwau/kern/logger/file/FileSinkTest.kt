@@ -12,6 +12,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.CloseError
 import com.fromwau.kern.logger.FlushError
 import com.fromwau.kern.logger.Flushed
+import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.Pending
 import com.fromwau.kern.logger.SinkConfig
@@ -436,6 +437,78 @@ class FileSinkTest {
         assertEquals(listOf("kept", "after"), file.messages())
     }
 
+    /**
+     * A sink with [kept] written to [file], which is then deleted; the write after the check interval opens a new file
+     * through [rewriting] and writes those lines again in front of `after`.
+     */
+    private fun keptThenDeleted(
+        file: Path,
+        kept: List<LogEntry>,
+        after: LogEntry,
+        rewriting: (AppendFile) -> AppendFile,
+    ): Pair<FileSink, EmptyResult<SinkError>> {
+        val time = TestTimeSource()
+        var opens = 0
+        val sink = testFileSink(file, timeSource = time) { path ->
+            path.openAppend().map { if (++opens == 2) rewriting(it) else it }
+        }
+        kept.forEach { sink.write(it, SinkConfig()).assertSuccess() }
+        SystemFileSystem.delete(file)
+        time += FILE_CHECK_INTERVAL
+        return sink to sink.write(after, SinkConfig())
+    }
+
+    @Test
+    fun `a retry after a write cut short inside the kept lines of a deleted file writes every kept line`() {
+        if (deletedState() != AppendState.Deleted) return
+        val file = tempPath("rewrite-cut-retry.log")
+        val kept = (1..5).map { entry.copy(message = "kept $it") }
+        val after = entry.copy(message = "after")
+        val cutAt = lineBytes(dir, kept[0]) * 2 + 5
+
+        val (sink, failed) = keptThenDeleted(file, kept, after) { CutShort(it, cutAt, thenRefuse = false) }
+        val retried = sink.write(after, SinkConfig())
+        val _ = sink.close()
+
+        failed.assertError<SinkError.Dropped>()
+        assertEquals(Ok(Unit), retried)
+        assertEquals(kept.map { it.message } + "after", file.messages())
+    }
+
+    @Test
+    fun `a close after a write cut short inside the kept lines of a deleted file writes every kept line`() {
+        if (deletedState() != AppendState.Deleted) return
+        val file = tempPath("rewrite-cut-close.log")
+        val kept = (1..5).map { entry.copy(message = "kept $it") }
+        val cutAt = lineBytes(dir, kept[0]) * 2 + 5
+
+        val (sink, failed) = keptThenDeleted(file, kept, entry.copy(message = "after")) {
+            CutShort(it, cutAt, thenRefuse = false)
+        }
+        val closed = sink.close()
+
+        failed.assertError<SinkError.Dropped>()
+        assertEquals(Ok(Unit), closed)
+        assertEquals(kept.map { it.message }, file.messages())
+    }
+
+    @Test
+    fun `a close that cannot end a kept line cut short writes that line again whole`() {
+        if (deletedState() != AppendState.Deleted) return
+        val file = tempPath("rewrite-cut-close-refused.log")
+        val kept = (1..5).map { entry.copy(message = "kept $it") }
+        val cutAt = lineBytes(dir, kept[0]) * 2 + 5
+
+        val (sink, _) = keptThenDeleted(file, kept, entry.copy(message = "after")) {
+            CutShort(it, cutAt, thenRefuse = true)
+        }
+        val _ = sink.close()
+
+        val (whole, torn) = file.lines().partition { it.contains(" - ") }
+        assertEquals(kept.map { it.message }, whole.map { it.substringAfter(" - ") })
+        assertEquals(1, torn.size, "the torn start of the third kept line")
+    }
+
     @Test
     fun `flush of a file that cannot be written gives up after one attempt and close tries until its deadline`() {
         val file = tempPath("unwritable")
@@ -626,5 +699,25 @@ private class FailingOnce(private val opened: AppendFile) : AppendFile by opened
         if (failed) return opened.append(bytes)
         failed = true
         return Err(FileError.WriteFailed(path, SystemCause.NoSpace, IOException("No space left on device")))
+    }
+}
+
+/**
+ * Puts only the first [written] bytes of its first append in and answers [FileError.PartlyWritten]; after that appends
+ * as usual, or refuses every append as a full disk would when [thenRefuse].
+ */
+private class CutShort(
+    private val opened: AppendFile,
+    private val written: Int,
+    private val thenRefuse: Boolean,
+) : AppendFile by opened {
+    private var cut = false
+
+    override fun append(bytes: ByteArray): EmptyResult<FileError> {
+        if (cut && thenRefuse) return Err(FileError.WriteFailed(path, SystemCause.NoSpace, null))
+        if (cut) return opened.append(bytes)
+        cut = true
+        val _ = opened.append(bytes.copyOf(written))
+        return Err(FileError.PartlyWritten(path, written.toLong(), SystemCause.NoSpace, errno = 28))
     }
 }

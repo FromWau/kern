@@ -123,6 +123,8 @@ private class EntryRecordingSink(override val delegate: LogSink) : RecordingSink
 private class BatchRecordingSink(override val delegate: BatchSink) : RecordingSink(), BatchSink {
     override fun writeBatch(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError> =
         record(entries.toList(), config) { delegate.writeBatch(entries, config) }
+
+    override fun givenUp(entries: List<LogEntry>) = delegate.givenUp(entries)
 }
 
 /**

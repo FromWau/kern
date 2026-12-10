@@ -17,6 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -338,6 +339,84 @@ class SinkFailureTest {
         assertEquals(mapOf("dropped" to 2L), gap.fields)
         assertEquals("c", written.message)
     }
+
+    @Test
+    fun `a retried batch carries the same gap entry and entries dropped meanwhile wait for a later one`() = runTest {
+        val handed = mutableListOf<List<LogEntry>>()
+        val sink = BatchRecorder(
+            onFailure = SinkFailure.Retry(backoff = 10.milliseconds),
+            failWith = { call, _ -> if (call == 2) refused else null },
+            onBatch = { batch ->
+                handed += batch
+                // Lost by the sink itself, as a FileSink loses a deleted file's lines: two in the first write, one in
+                // the write that fails.
+                val lost = 3L - handed.size
+                if (lost > 0) reportDroppedBySink(lost, Instant.DISTANT_PAST, Instant.DISTANT_PAST)
+            },
+        )
+        val installed = logger.addOrFail(sink)
+
+        logger.tag("app").i { "a" }
+        eventually { sink.calls == 1 }
+        logger.tag("app").i { "b" }
+        eventually { sink.batches.size == 2 }
+
+        val retried = sink.batches[1].first()
+        assertSame(handed[1].first(), retried, "a sink that kept part of the gap entry would not know it again")
+        assertEquals(mapOf("dropped" to 2L), retried.fields)
+        assertEquals(1L, installed.pendingGap)
+    }
+
+    @Test
+    fun `a batch a Drop sink failed on is given up to the sink`() = runTest {
+        val sink = BatchRecorder(failWith = { _, _ -> refused })
+        val _ = logger.addOrFail(sink)
+
+        logger.tag("app").i { "lost" }
+
+        eventually { sink.givenUp.isNotEmpty() }
+        assertEquals(listOf(listOf("lost")), sink.givenUp.map { batch -> batch.map { it.message } })
+    }
+
+    @Test
+    fun `a batch waiting for its retry that a close drops is given up to the sink`() = runTest {
+        val sink = BatchRecorder(
+            onFailure = SinkFailure.Retry(backoff = 20.milliseconds),
+            failWith = { _, _ -> refused },
+        )
+        val _ = logger.addOrFail(sink)
+        logger.tag("app").i { "never written" }
+        eventually { sink.calls >= 1 }
+
+        val _ = logger.awaitClosed(100.milliseconds)
+
+        eventually { sink.givenUp.isNotEmpty() }
+        assertEquals(listOf("never written"), sink.givenUp.first().map { it.message })
+    }
+
+    @Test
+    fun `a removed sink that gives up its batch and then its gap entry tells the sink of both before it is closed`() =
+        runTest {
+            val logger = testLogger(retireTimeout = 100.milliseconds)
+            lateinit var installed: InstalledSink
+            val statesAtGivenUp = atomic(listOf<SinkState>())
+            val sink = BatchRecorder(
+                onFailure = SinkFailure.Retry(backoff = 5.milliseconds),
+                failWith = { _, _ -> refused },
+                onGivenUp = { statesAtGivenUp.value += installed.state.value },
+            )
+            installed = logger.addOrFail(sink)
+            logger.tag("app").i { "never written" }
+            eventually { sink.calls >= 1 }
+
+            logger.removeOrFail(sink)
+            eventually(2.seconds) { installed.isDone }
+
+            val (batch, gapEntry) = sink.givenUp
+            assertEquals(listOf("never written"), batch.map { it.message })
+            assertEquals(INTERNAL_TAG, gapEntry.single().tag)
+            assertEquals(listOf(SinkState.Draining, SinkState.Draining), statesAtGivenUp.value)
+        }
 
     // A retry may take the gap of the first drop just before the gate opens, so the count can arrive in two entries.
     private fun Recorder.droppedInGaps(): Long = entries

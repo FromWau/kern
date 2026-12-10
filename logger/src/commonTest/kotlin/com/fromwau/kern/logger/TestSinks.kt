@@ -66,7 +66,7 @@ internal val TestSink.messages: List<String>
 
 /**
  * Records every batch it is handed whole. [failWith] decides per call whether the batch fails instead; [onBatch] runs
- * first, on the sink's worker.
+ * first, on the sink's worker, [onGivenUp] before each list given up is recorded, and [onClose] on each close.
  */
 internal class BatchRecorder(
     override val name: String = "batches",
@@ -74,10 +74,14 @@ internal class BatchRecorder(
     override val capacity: Int = 10_000,
     private val failWith: (call: Int, batch: List<LogEntry>) -> SinkError? = { _, _ -> null },
     private val onBatch: (List<LogEntry>) -> Unit = {},
+    private val onGivenUp: (List<LogEntry>) -> Unit = {},
+    private val onClose: () -> Unit = {},
 ) : BatchSink {
     private val lock = reentrantLock()
     private val recorded = mutableListOf<List<LogEntry>>()
+    private val gaveUp = mutableListOf<List<LogEntry>>()
     private var callCount = 0
+    private var closeCount = 0
 
     /** Every batch written, in order, the gap entries included. */
     val batches: List<List<LogEntry>>
@@ -86,6 +90,13 @@ internal class BatchRecorder(
     val calls: Int
         get() = lock.withLock { callCount }
 
+    val closes: Int
+        get() = lock.withLock { closeCount }
+
+    /** Every list of entries the worker said it gave up on, in order. */
+    val givenUp: List<List<LogEntry>>
+        get() = lock.withLock { gaveUp.toList() }
+
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = writeBatch(listOf(entry), config)
 
     override fun writeBatch(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError> {
@@ -93,6 +104,17 @@ internal class BatchRecorder(
         onBatch(entries)
         failWith(call, entries)?.let { return Err(it) }
         lock.withLock { recorded += entries.toList() }
+        return Ok(Unit)
+    }
+
+    override fun givenUp(entries: List<LogEntry>) {
+        onGivenUp(entries)
+        lock.withLock { gaveUp += entries.toList() }
+    }
+
+    override fun close(): EmptyResult<SinkError> {
+        lock.withLock { closeCount++ }
+        onClose()
         return Ok(Unit)
     }
 }

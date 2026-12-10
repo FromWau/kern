@@ -29,6 +29,16 @@ kotlin {
         .matching { it.konanTarget.family != Family.MINGW }
         .configureEach { compilations.getByName("main").cinterops.create("signals") }
 
+    // The Linux tests fail an install's sigaction on request, from src/linuxTest/cinterop/failingSigaction.def, which
+    // replaces sigaction in the test binaries only.
+    targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family == Family.LINUX }
+        .configureEach {
+            compilations.getByName("test").cinterops.create("failingSigaction") {
+                definitionFile.set(project.file("src/linuxTest/cinterop/failingSigaction.def"))
+            }
+        }
+
     // The console handler is installed from C, src/nativeInterop/cinterop/win32.def, so its GetLastError is read before
     // Kotlin runs.
     targets.withType<KotlinNativeTarget>()
