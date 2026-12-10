@@ -33,13 +33,6 @@ class NotPositiveWatchTest {
     }
 
     @Test
-    fun `changes under a System fallback that is not positive answers NotPositive once and ends`() = runTest {
-        val answers = file.changes(Watch.System(Duration.ZERO)).toList()
-
-        assertEquals(listOf(Err(FileError.NotPositive(file, Duration.ZERO))), answers)
-    }
-
-    @Test
     fun `a FileWatcher with a Poll every that is not positive answers NotPositive once and ends`() = runTest {
         val answers = FileWatcher(file, Watch.Poll((-2).seconds)).changes.toList()
 

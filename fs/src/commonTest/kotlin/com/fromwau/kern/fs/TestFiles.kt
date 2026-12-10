@@ -1,10 +1,13 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.scratchDir
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.map
 import kotlin.test.assertEquals
@@ -207,3 +210,14 @@ internal fun Path.readWhole(
 /** Makes this path a symlink holding [target] byte for byte, a trailing slash kept, which a kotlinx-io Path drops. */
 @IgnorableReturnValue
 internal expect fun Path.symlinkHolding(target: String): Path
+
+/**
+ * This path made a hard link to [target]; false where the system refuses an app one, as Android does, so a test of
+ * hard links has nothing to check there.
+ */
+internal fun Path.hardLinkedTo(target: Path): Boolean {
+    val refused = hardLinkTo(target).errorOrNull()
+    if (refused is FileError.WriteFailed && refused.cause == SystemCause.Denied) return false
+    assertEquals(null, refused)
+    return true
+}

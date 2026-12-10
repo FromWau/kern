@@ -19,7 +19,7 @@ import kotlinx.io.files.Path
  * long as you collect.
  *
  * ```kotlin
- * config.textChanges(maxBytes = 1_048_576, trusted = true, watch = Watch.System()).collect { text ->
+ * config.textChanges(maxBytes = 1_048_576, trusted = true, watch = Watch.System).collect { text ->
  *     text.onSuccess { load(it) }.onError { println("$config: $it") }
  * }
  * Path("/proc/meminfo").textChanges(maxBytes = 65_536, watch = TextWatch.Read(2.seconds)).collect { text ->
@@ -35,7 +35,7 @@ import kotlinx.io.files.Path
  * [FileError.Refused] holds the [FileInfo] it found, so a file that changes while it is refused is refused again. An
  * error never ends the flow, but for [FileError.Unwatchable]: under a [Watch], a file on procfs or sysfs answers that
  * once, unread, and the flow ends, since only [TextWatch.Read] can follow such a file. Under [Watch.System], a watch
- * the system refuses answers [FileError.WatchRefused] once, as [changes] does, then the text again.
+ * the system refuses answers [FileError.WatchRefused] once and the flow ends, as [changes] does.
  *
  * Under [TextWatch.Read] the next read comes [TextWatch.Read.every] after a read ends and you have handled its answer,
  * if it gave one, so a slow read or a slow collector stretches the time between two. [TextWatch.Read.every] is not

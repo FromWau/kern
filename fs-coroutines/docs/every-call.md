@@ -30,7 +30,7 @@ suspend fun <T> AppDirs.awaitSingleInstance(
 ): Result<T, FileError>
 class FileWatcher(
     val path: Path,
-    val watch: Watch = Watch.System(),
+    val watch: Watch = Watch.System,
     dispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(Int.MAX_VALUE),
 ) {
     val changes: Flow<Result<FileInfo, FileError>>
@@ -52,7 +52,7 @@ sealed interface TextWatch {
     data class Read(val every: Duration) : TextWatch
 }
 sealed interface Watch : TextWatch {
-    data class System(val fallback: Duration = 1.seconds) : Watch
+    data object System : Watch
     data class Poll(val every: Duration = 1.seconds) : Watch
 }
 ```

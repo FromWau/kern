@@ -140,7 +140,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `OutputClash(path, firstRelative: Path)` | two entries of a `mirrorTo` source go to one output |
 | `MirrorOverlap(path, dst: Path)` | `mirrorTo` was asked to mirror a folder into itself or into a folder above it |
 | `Unwatchable(path, fileSystem: PseudoFileSystem)` | a watch in `kern:fs-coroutines` was asked of a procfs or sysfs file, which no watch can follow |
-| `WatchRefused(path, why: String)` | the system would not watch the file, so a watch in `kern:fs-coroutines` looks it up on a timer instead |
+| `WatchRefused(path, cause: SystemCause, errno: Int?)` | the system would not watch the file, or ended its watch, so a watch in `kern:fs-coroutines` ended |
 | `NotPositive(path, duration: Duration)` | a watch in `kern:fs-coroutines` was given a duration that is not positive, and watched nothing |
 | `NegativeDepth(path, depth: Int)` | a leftover scan was asked for a negative depth, and read nothing |
 | `RestoreFailed(path, cause: SystemCause, exception: Throwable?, backup: Path?, at: FailedAt?)` | a write failed and undoing it failed too, so the file is damaged |
@@ -223,9 +223,13 @@ The table gives the short meaning of each case. Details, below the table, has th
 - `Unwatchable`: the file is on procfs or sysfs, `PseudoFileSystem.Proc` or `Sys`, whose files keep their size and
   times while their text moves. `changes()` and `textChanges()` under a `Watch` answer it once and end. Read such a
   file with `TextWatch.Read` instead.
-- `WatchRefused`: the system would not watch the file, as when the inotify watch limit is reached, and `why` says
-  which call refused, or that the system ended a watch it had begun. `changes()` answers it once and goes on,
-  looking the file up every `fallback`.
+- `WatchRefused`: the system would not watch the file, or ended a watch it had begun. `changes()` and `textChanges()`
+  answer it once and end, as Rust's `notify` answers `MaxFilesWatch`; collect again later, or use `Watch.Poll`.
+  `cause` is what the refusing call said and `errno` its number: the C library's errno on Linux and Apple, the Win32
+  error on Windows, null on the JVM's `WatchService` and for a watch the system ended without a reason, whose cause is
+  `Other`. Linux's limit on inotify watches is `NoResources`, although `inotify_add_watch` sets `ENOSPC` (28) for it,
+  and its limit on inotify instances is `TooManyOpenFiles`. A path with no folder above it that is there, such as a
+  drive that is not mounted, is `NotFound`, and the JVM on macOS, whose `WatchService` only polls, is `Unsupported`.
 - `InvalidRelativePath`: the name is no relative path below `folder`, as `relativePathProblem()` says. It is also
   what a call that makes an entry answers for a name shaped like a leftover, `LeftoverName`.
 - The `path` of `InvalidRelativePath` is `folder`. Nothing was looked up or done.

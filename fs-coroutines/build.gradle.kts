@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.konan.target.Family
 
 plugins {
     id("kern-module")
+    id("kmp-device-tests")
 }
 
 description = "Coroutine helpers for kern:fs: a file lock that waits for another holder by suspending instead of " +

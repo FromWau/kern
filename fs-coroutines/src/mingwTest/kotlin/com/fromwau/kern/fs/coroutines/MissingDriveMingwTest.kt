@@ -1,36 +1,34 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.result.Err
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.time.Duration.Companion.seconds
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class MissingDriveMingwTest {
     @Test
-    fun `a file on a drive that is not there is looked up on the timer and watched nowhere else`() = runTest {
+    fun `a file on a drive that is not there answers its lookup then WatchRefused as NotFound and ends`() = runTest {
         val drive = ('D'..'Z').first { !SystemFileSystem.exists(Path("$it:/")) }
         val file = Path("$drive:/config/app.toml")
         val asked = mutableListOf<Map<Path, Set<String>>>()
-        val answers = file.changes(1.seconds, StandardTestDispatcher(testScheduler)) { folders, _ ->
+
+        val answers = file.changes(Watch.System, StandardTestDispatcher(testScheduler)) { folders, _ ->
             asked += folders
             if (folders.keys.all { it.toString().startsWith("$drive:") }) FolderWatch.Missing else FakeWaker()
-        }.produceIn(backgroundScope)
-        runCurrent()
+        }.toList()
 
-        advanceTimeBy(5.seconds)
-        runCurrent()
-
+        val refused = FileError.WatchRefused(file, SystemCause.NotFound, errno = null)
+        // The first answer is what a lookup on a missing drive gives.
+        assertEquals(2, answers.size)
+        assertEquals(Err(refused), answers.last())
         assertEquals(listOf(mapOf(Path("$drive:/config") to setOf("app.toml"))), asked)
-        answers.cancel()
     }
 
     /** A watch that never wakes. */

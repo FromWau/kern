@@ -26,7 +26,6 @@ import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 // These wait for the real operating system's events, so they run on Dispatchers.Default in real time.
@@ -41,9 +40,10 @@ class ChangesLinkTest {
         dir.deleteRecursively().assertSuccess()
     }
 
-    // Where the system watches folders, a lookup this rare shows each answer came from its events.
-    private val eventsOnly =
-        (openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker)?.use { 1.hours } ?: 1.seconds
+    // The system's watch where it watches folders here, else lookups, as on the JVM on macOS.
+    private val watch = (openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker)
+        ?.use { Watch.System }
+        ?: Watch.Poll(1.seconds)
 
     private class Answers(private val channel: ReceiveChannel<Result<FileInfo, FileError>>) {
         suspend fun next(): Result<FileInfo, FileError> = withTimeout(10.seconds) { channel.receive() }
@@ -60,7 +60,7 @@ class ChangesLinkTest {
         withContext(Dispatchers.Default) {
             coroutineScope {
                 val channel = Channel<Result<FileInfo, FileError>>(Channel.UNLIMITED)
-                val watch = launch { path.changes(Watch.System(eventsOnly)).collect { channel.send(it) } }
+                val watch = launch { path.changes(watch).collect { channel.send(it) } }
                 try {
                     Answers(channel).block()
                 } finally {

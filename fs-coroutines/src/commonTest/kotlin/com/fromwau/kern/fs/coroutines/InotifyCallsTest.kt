@@ -1,28 +1,29 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.Errno
-import com.fromwau.kern.host.valueHere
+import com.fromwau.kern.host.SystemCause
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 
 /** What both inotify bindings answer for a call's result and the errno it left. */
 class InotifyCallsTest {
-    private val why = { "why" }
+    @Test
+    fun `a watch added is Added and a refused one carries its cause and errno`() {
+        assertEquals(AddedWatch.Added(3), addedWatch(3, 0))
+        assertEquals(AddedWatch.Missing, addedWatch(-1, Errno.ENOENT.linux))
+        assertEquals(AddedWatch.Missing, addedWatch(-1, Errno.ENOTDIR.linux))
+        assertEquals(WatchRefusal(SystemCause.Denied, EACCES), addedWatch(-1, EACCES))
+    }
 
     @Test
-    fun `a watch added is Added and a refused one says why by its errno`() {
-        assertEquals(AddedWatch.Added(3), addedWatch(3, 0, why))
-        assertEquals(AddedWatch.Missing, addedWatch(-1, Errno.ENOENT.linux, why))
-        assertEquals(AddedWatch.Missing, addedWatch(-1, Errno.ENOTDIR.linux, why))
-        assertEquals(AddedWatch.LimitReached("why"), addedWatch(-1, Errno.ENOSPC.linux, why))
-        assertEquals(AddedWatch.Refused("why"), addedWatch(-1, EACCES, why))
+    fun `the watch limit inotify_add_watch tells as ENOSPC is NoResources and not a full disk`() {
+        assertEquals(WatchRefusal(SystemCause.NoResources, 28), addedWatch(-1, Errno.ENOSPC.linux))
     }
 
     @Test
     fun `a watch on a path whose links go round is Missing as for a dangling link`() {
         // ELOOP's Linux number on every architecture kern builds for.
-        assertEquals(AddedWatch.Missing, addedWatch(-1, 40, why))
+        assertEquals(AddedWatch.Missing, addedWatch(-1, 40))
     }
 
     @Test
@@ -32,14 +33,6 @@ class InotifyCallsTest {
             Errno.entries.filter { leavesPathMissing(it) },
         )
         assertEquals(false, leavesPathMissing(null))
-    }
-
-    @Test
-    fun `a failed call names its errno as this platform numbers it`() {
-        val here = assertNotNull(Errno.ELOOP.valueHere())
-
-        assertEquals("open /w errno $here (ELOOP)", callFailed("open /w", here))
-        assertEquals("open /w errno -1", callFailed("open /w", -1))
     }
 
     @Test

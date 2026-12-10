@@ -6,12 +6,15 @@ import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.exists
 import com.fromwau.kern.fs.info
+import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.errorOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -144,6 +147,9 @@ class TextWatchReadTest {
     fun `proc stat gives a new answer on each of a few reads`() = runTest {
         val stat = Path("/proc/stat")
         if (!stat.exists()) return@runTest
+        // Android's SELinux denies an app /proc/stat.
+        val refused = stat.readText(maxBytes = 1_048_576).errorOrNull()
+        if (refused is FileError.Inaccessible && refused.cause == SystemCause.Denied) return@runTest
 
         val answers = withContext(Dispatchers.Default) {
             withTimeout(10.seconds) { stat.textChanges(maxBytes = 1_048_576, watch = TextWatch.Read(100.milliseconds)).take(3).toList() }

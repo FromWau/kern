@@ -82,10 +82,11 @@ Every call is safe to make from your main thread: each moves its own blocking wo
   info as it was, so the same info can come again.
 - `changes()` answers the path's `info()` when collection starts. It answers again each time that answer changes, for
   as long as you collect. It is `FileWatcher(path, watch).metadata`.
-- Errors are answers too. They never end the flow, but for `Unwatchable`: a `Watch` of a file on procfs or sysfs
-  answers it once and ends, since no watch could follow such a file.
-- When the system will not watch, as at the inotify watch limit, `changes()` and `textChanges()` answer
-  `WatchRefused` once with the reason, then go on answering as before, looking the file up every `fallback`.
+- Errors are answers too. They never end the flow, but for `Unwatchable` and `WatchRefused`: a `Watch` of a file on
+  procfs or sysfs answers `Unwatchable` once and ends, since no watch could follow such a file.
+- When the system will not watch, as at the inotify watch limit, or ends a watch it had begun, `changes()` and
+  `textChanges()` answer `WatchRefused` once, with the `SystemCause` and the errno of the call that refused, and end,
+  as Rust's `notify` ends with `MaxFilesWatch`. Collect again later, or watch with `Watch.Poll`.
 - `textChanges()` reads the file on each of those answers, or on a timer under `TextWatch.Read`. It answers only when
   the read differs from its last answer.
 - Lookups, reads and the system's watch run on `dispatcher`, by default `Dispatchers.IO` threads not bound by its
@@ -148,7 +149,7 @@ another process looks busy for the whole `wait`. `Dispatchers.Default`'s `delay`
 
 | `watch` | notices a change by | use it for |
 |---|---|---|
-| `Watch.System()` | the system's watch, with a lookup every `fallback` where the system refuses one | ordinary files |
+| `Watch.System` | the system's watch; where the system refuses one, a `WatchRefused` that ends the flow | ordinary files |
 | `Watch.Poll(every)` | a lookup of the file's `info()` every `every` | NFS, SMB and FUSE mounts |
 | `TextWatch.Read(every)`, for `textChanges()` only | a read of the file every `every` | `/proc` and `/sys` files |
 
@@ -160,7 +161,7 @@ import com.fromwau.kern.fs.coroutines.changes
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.result.onSuccess
 
-config.changes(Watch.System()).collect { change ->
+config.changes(Watch.System).collect { change ->
     change.onSuccess { reload() }.onError { println("$config: $it") }
 }
 ```
@@ -191,7 +192,7 @@ Most of the time you do not care that a file changed. You care that its text did
 import com.fromwau.kern.fs.coroutines.Watch
 import com.fromwau.kern.fs.coroutines.textChanges
 
-config.textChanges(maxBytes = 1_048_576, trusted = true, watch = Watch.System()).collect { text ->
+config.textChanges(maxBytes = 1_048_576, trusted = true, watch = Watch.System).collect { text ->
     text.onSuccess { load(it) }.onError { println("$config: $it") }
 }
 ```
@@ -233,7 +234,7 @@ Path("/proc/meminfo").textChanges(maxBytes = 65_536, watch = TextWatch.Read(2.se
 runBlocking {
     val loaded = config.info()
     load(loaded)
-    launch { config.changes(Watch.System()).dropWhile { it == loaded }.collect { load(it) } }
+    launch { config.changes(Watch.System).dropWhile { it == loaded }.collect { load(it) } }
     serve()
 }
 ```

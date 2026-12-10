@@ -186,7 +186,7 @@ class TextChangesTest {
             withContext(Dispatchers.Default) {
                 val watch = launch {
                     file
-                        .textChanges(maxBytes = 1_024, trusted = true, watch = Watch.System())
+                        .textChanges(maxBytes = 1_024, trusted = true, watch = Watch.System)
                         .collect { texts.send(it) }
                 }
                 assertEquals(Ok("a = 1"), withTimeout(10.seconds) { texts.receive() })
@@ -222,7 +222,7 @@ class TextChangesTest {
         load: (String) -> Unit,
         println: (String) -> Unit,
     ) {
-        config.textChanges(maxBytes = 1_048_576, trusted = true, watch = Watch.System()).collect { text ->
+        config.textChanges(maxBytes = 1_048_576, trusted = true, watch = Watch.System).collect { text ->
             text.onSuccess { load(it) }.onError { println("$config: $it") }
         }
     }

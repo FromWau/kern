@@ -13,8 +13,9 @@ import com.fromwau.kern.fs.switchSymlinkTo
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.coroutines.CoroutineDispatcher
@@ -41,14 +42,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-private val REFUSED = FolderWatch.Refused("refused by the test")
+private val REFUSED = WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linux)
 
 // The operating system's watch is replaced here, so these run on virtual time and say when changes() looks.
 @OptIn(ExperimentalCoroutinesApi::class)
-class ChangesFallbackTest {
+class ChangesFakeWatchTest {
     private val dir = scratchDir()
     private val file = dir / "app.toml"
     private val pollEvery = 1.seconds
@@ -97,7 +97,7 @@ class ChangesFallbackTest {
     private fun real(folder: Path): Path = folder.canonicalPath().assertSuccess()
 
     private fun TestScope.answers(opener: Opener, path: Path = file): ReceiveChannel<Result<FileInfo, FileError>> {
-        val answers = path.changes(pollEvery, StandardTestDispatcher(testScheduler), opener).produceIn(backgroundScope)
+        val answers = path.changes(Watch.System, StandardTestDispatcher(testScheduler), opener).produceIn(backgroundScope)
         runCurrent()
         return answers
     }
@@ -105,9 +105,15 @@ class ChangesFallbackTest {
     private fun ReceiveChannel<Result<FileInfo, FileError>>.size(): Long? =
         (tryReceive().getOrNull() as? Result.Success)?.value?.size
 
-    /** Takes the one [FileError.WatchRefused] a watch answers when it falls back to lookups, for [path] and [why]. */
-    private fun ReceiveChannel<Result<FileInfo, FileError>>.takeRefusal(path: Path = file, why: String = REFUSED.why) =
-        assertEquals(Err(FileError.WatchRefused(path, why)), tryReceive().getOrNull())
+    /** Takes the one [FileError.WatchRefused] a watch answers before it ends, for [path] and [why]. */
+    private fun ReceiveChannel<Result<FileInfo, FileError>>.takeRefusal(
+        path: Path = file,
+        why: WatchRefusal = REFUSED,
+    ) = assertEquals(Err(FileError.WatchRefused(path, why.cause, why.errno)), tryReceive().getOrNull())
+
+    /** Asserts the flow behind these answers ended, with no answer left. */
+    private fun ReceiveChannel<Result<FileInfo, FileError>>.assertEnded() =
+        assertTrue(tryReceive().isClosed, "the watch went on")
 
     private fun TestScope.wait(time: Duration) {
         advanceTimeBy(time)
@@ -317,62 +323,130 @@ class ChangesFallbackTest {
     }
 
     @Test
-    fun `a refused watch on the folders of a link looks every pollEvery`() = runTest {
-        val target = linkToDotfiles()
-        val opener = Opener(REFUSED)
-        val answers = answers(opener)
-        answers.takeRefusal()
-        assertEquals(5, answers.size())
+    fun `a refused watch answers one WatchRefused with its cause and errno and ends`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        val opener = Opener(REFUSED, FakeWaker())
 
-        target.writeText("a = 10").assertSuccess()
-        wait(pollEvery)
-        assertEquals(6, answers.size())
-        wait(pollEvery * 5)
+        val answers = answers(opener)
+
+        answers.takeRefusal()
+        answers.assertEnded()
         assertEquals(1, opener.calls)
     }
 
     @Test
-    fun `cancelling a collection that polls after a refusal stops its lookups`() = runTest {
+    fun `a refused watch on the folders of a link ends`() = runTest {
+        val _ = linkToDotfiles()
+        val answers = answers(Opener(REFUSED))
+
+        answers.takeRefusal()
+        answers.assertEnded()
+    }
+
+    @Test
+    fun `a watch past the inotify watch limit answers one WatchRefused with NoResources and ENOSPC and ends`() =
+        runTest {
+            file.writeText("a = 1").assertSuccess()
+            val kernel = FakeInotifyCalls(existing = setOf(real(dir).toString()), watchLimit = 0)
+            val inotify = SharedInotify(kernel)
+
+            val answers = file
+                .changes(Watch.System, StandardTestDispatcher(testScheduler), inotify::subscribe)
+                .produceIn(backgroundScope)
+            runCurrent()
+
+            val refused = FileError.WatchRefused(file, SystemCause.NoResources, Errno.ENOSPC.linux)
+            assertEquals(Err(refused), answers.tryReceive().getOrNull())
+            answers.assertEnded()
+            assertEquals(emptySet(), kernel.watched())
+            assertEquals(emptySet(), kernel.openFds())
+        }
+
+    @Test
+    fun `a folder above that inotify will not watch answers one WatchRefused with Denied and EACCES and ends`() =
+        runTest {
+            file.writeText("a = 1").assertSuccess()
+            val above = setOf(dir.parent!!.toString(), real(dir).parent!!.toString())
+            val existing = above + real(dir).toString() + (real(dir) / "app.toml").toString()
+            val kernel = FakeInotifyCalls(existing, forbidden = above)
+
+            val answers = file
+                .changes(Watch.System, StandardTestDispatcher(testScheduler), SharedInotify(kernel)::subscribe)
+                .produceIn(backgroundScope)
+            runCurrent()
+
+            val refused = FileError.WatchRefused(file, SystemCause.Denied, Errno.EACCES.linux)
+            assertEquals(Err(refused), answers.tryReceive().getOrNull())
+            answers.assertEnded()
+            assertEquals(emptySet(), kernel.watched())
+            assertEquals(emptySet(), kernel.openFds())
+        }
+
+    @Test
+    fun `a file past the inotify watch limit answers its info then WatchRefused and ends`() = runTest {
         file.writeText("a = 1").assertSuccess()
-        val polls = file.changes(pollEvery, StandardTestDispatcher(testScheduler), Opener(REFUSED))
-        val collector = backgroundScope.launch { polls.collect {} }
+        // Room for the folder alone, so the file's own watch finds the limit reached.
+        val kernel = FakeInotifyCalls(setOf(real(dir).toString(), (real(dir) / "app.toml").toString()), watchLimit = 1)
+        val inotify = SharedInotify(kernel)
+
+        val answers = file
+            .changes(Watch.System, StandardTestDispatcher(testScheduler), inotify::subscribe)
+            .produceIn(backgroundScope)
         runCurrent()
 
-        collector.cancel()
-        wait(pollEvery * 5)
-
-        assertTrue(collector.isCompleted)
-    }
-
-    @Test
-    fun `a refused watch looks every pollEvery and asks for no watch again`() = runTest {
-        file.writeText("a = 1").assertSuccess()
-        val opener = Opener(REFUSED)
-        val answers = answers(opener)
-        answers.takeRefusal()
         assertEquals(5, answers.size())
-
-        file.writeText("a = 10").assertSuccess()
-        wait(pollEvery - 1.milliseconds)
-        assertNull(answers.tryReceive().getOrNull())
-        wait(1.milliseconds)
-        assertEquals(6, answers.size())
-        wait(pollEvery * 5)
-
-        assertEquals(1, opener.calls)
+        val refused = FileError.WatchRefused(file, SystemCause.NoResources, Errno.ENOSPC.linux)
+        assertEquals(Err(refused), answers.tryReceive().getOrNull())
+        answers.assertEnded()
+        assertEquals(emptySet(), kernel.openFds())
     }
 
     @Test
-    fun `a refused watch on a folder that is not there is not asked for again`() = runTest {
+    fun `a file inotify will not watch answers its info then WatchRefused with Denied and EACCES and ends`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        val watchedFile = (real(dir) / "app.toml").toString()
+        val kernel = FakeInotifyCalls(setOf(real(dir).toString(), watchedFile), forbidden = setOf(watchedFile))
+
+        val answers = file
+            .changes(Watch.System, StandardTestDispatcher(testScheduler), SharedInotify(kernel)::subscribe)
+            .produceIn(backgroundScope)
+        runCurrent()
+
+        val refused = FileError.WatchRefused(file, SystemCause.Denied, Errno.EACCES.linux)
+        val seen = generateSequence { answers.tryReceive().getOrNull() }.toList()
+        assertEquals(Err(refused), seen.lastOrNull(), "answers: $seen")
+        answers.assertEnded()
+        assertEquals(emptySet(), kernel.openFds())
+    }
+
+    @Test
+    fun `a missing folder whose folder above the system will not watch answers WatchRefused and ends`() = runTest {
         val config = dir / "config" / "app.toml"
-        val opener = Opener(REFUSED, FakeWaker())
+        val opener = Opener(FolderWatch.Missing, REFUSED, FakeWaker())
+
         val answers = answers(opener, config)
+
+        assertEquals(Err(FileError.NotFound(config)), answers.tryReceive().getOrNull())
         answers.takeRefusal(config)
+        answers.assertEnded()
+        assertEquals(2, opener.calls)
+    }
+
+    @Test
+    fun `a missing folder whose watch above the system ends answers WatchRefused and ends`() = runTest {
+        val config = dir / "config" / "app.toml"
+        val above = FakeWaker()
+        val opener = Opener(FolderWatch.Missing, above, FakeWaker())
+        val answers = answers(opener, config)
         assertEquals(Err(FileError.NotFound(config)), answers.tryReceive().getOrNull())
 
-        wait(pollEvery * 5)
+        above.wakes.send(Wake.Refused)
+        runCurrent()
 
-        assertEquals(1, opener.calls)
+        answers.takeRefusal(config, WatchRefusal.ENDED)
+        answers.assertEnded()
+        assertTrue(above.closed)
+        assertEquals(2, opener.calls)
     }
 
     @Test
@@ -512,7 +586,7 @@ class ChangesFallbackTest {
         }
 
     @Test
-    fun `a watch refused once its folder is gone waits for the folder instead of looking on the timer`() = runTest {
+    fun `a watch that fails once its folder is gone waits for the folder and does not end`() = runTest {
         val folder = dir / "config"
         val config = folder / "app.toml"
         config.writeText("a = 1").assertSuccess()
@@ -613,13 +687,17 @@ class ChangesFallbackTest {
     @Test
     fun `a lookup on the timer answers only what differs`() = runTest {
         file.writeText("a = 1").assertSuccess()
-        val answers = answers(Opener(REFUSED))
-        answers.takeRefusal()
+        val opener = Opener()
+        val answers = file
+            .changes(Watch.Poll(pollEvery), StandardTestDispatcher(testScheduler), opener)
+            .produceIn(backgroundScope)
+        runCurrent()
         assertEquals(5, answers.size())
 
         wait(pollEvery * 3)
 
         assertNull(answers.tryReceive().getOrNull())
+        assertEquals(0, opener.calls)
     }
 
     @Test
@@ -681,25 +759,22 @@ class ChangesFallbackTest {
     }
 
     @Test
-    fun `a watch refused later closes it and looks every pollEvery from then on`() = runTest {
-        file.writeText("a = 1").assertSuccess()
-        val waker = FakeWaker()
-        val opener = Opener(waker, FakeWaker())
-        val answers = answers(opener)
-        assertEquals(5, answers.size())
+    fun `a watch the system ends later closes it and answers WatchRefused with cause Other and no errno and ends`() =
+        runTest {
+            file.writeText("a = 1").assertSuccess()
+            val waker = FakeWaker()
+            val opener = Opener(waker, FakeWaker())
+            val answers = answers(opener)
+            assertEquals(5, answers.size())
 
-        waker.wakes.send(Wake.Refused)
-        runCurrent()
-        assertTrue(waker.closed)
-        answers.takeRefusal(why = SYSTEM_ENDED_WATCH)
-        assertEquals(5, answers.size())
+            waker.wakes.send(Wake.Refused)
+            runCurrent()
 
-        file.writeText("a = 10").assertSuccess()
-        wait(pollEvery)
-        assertEquals(6, answers.size())
-        wait(pollEvery * 5)
-        assertEquals(1, opener.calls)
-    }
+            assertTrue(waker.closed)
+            answers.takeRefusal(why = WatchRefusal(SystemCause.Other, errno = null))
+            answers.assertEnded()
+            assertEquals(1, opener.calls)
+        }
 
     @Test
     fun `cancelling the collection closes the watch`() = runTest {
@@ -716,7 +791,7 @@ class ChangesFallbackTest {
     fun `a collector that stops at the first answer closes the watch`() = runTest {
         val waker = FakeWaker()
 
-        val _ = file.changes(pollEvery, StandardTestDispatcher(testScheduler), Opener(waker)).first()
+        val _ = file.changes(Watch.System, StandardTestDispatcher(testScheduler), Opener(waker)).first()
 
         assertTrue(waker.closed)
     }
@@ -737,7 +812,7 @@ class ChangesFallbackTest {
             override fun close() {}
         }
         val _ = backgroundScope.launch {
-            file.changes(pollEvery, Dispatchers.Unconfined, Opener(waker)).collect {}
+            file.changes(Watch.System, Dispatchers.Unconfined, Opener(waker)).collect {}
         }
 
         launch { ran = true }.join()
@@ -746,45 +821,18 @@ class ChangesFallbackTest {
     }
 
     @Test
-    fun `a refused watch answers WatchRefused with why once and then the info`() = runTest {
-        file.writeText("a = 1").assertSuccess()
-        val answers = answers(Opener(REFUSED))
-
-        answers.takeRefusal()
-        assertEquals(5, answers.size())
-        wait(pollEvery * 5)
-        assertNull(answers.tryReceive().getOrNull())
-    }
-
-    @Test
-    fun `a watch the system ends later answers WatchRefused and then the same info again`() = runTest {
-        file.writeText("a = 1").assertSuccess()
-        val waker = FakeWaker()
-        val answers = answers(Opener(waker))
-        val first = answers.tryReceive().getOrNull()
-
-        waker.wakes.send(Wake.Refused)
-        runCurrent()
-
-        answers.takeRefusal(why = SYSTEM_ENDED_WATCH)
-        assertEquals(first, answers.tryReceive().getOrNull())
-        wait(pollEvery * 5)
-        assertNull(answers.tryReceive().getOrNull())
-    }
-
-    @Test
-    fun `text read on each answer passes a WatchRefused on and the text again after it`() = runTest {
+    fun `text read on each answer passes a WatchRefused on and ends`() = runTest {
         file.writeText("a = 1").assertSuccess()
         val dispatcher = StandardTestDispatcher(testScheduler)
         val texts = file
-            .changes(pollEvery, dispatcher, Opener(REFUSED))
+            .changes(Watch.System, dispatcher, Opener(REFUSED))
             .readOnEach(file, maxBytes = 1_024, trusted = false, dispatcher)
             .distinctUntilChanged()
             .produceIn(backgroundScope)
         runCurrent()
 
-        assertEquals(Err(FileError.WatchRefused(file, REFUSED.why)), texts.tryReceive().getOrNull())
-        assertEquals(Ok("a = 1"), texts.tryReceive().getOrNull())
+        assertEquals(Err(FileError.WatchRefused(file, REFUSED.cause, REFUSED.errno)), texts.tryReceive().getOrNull())
+        assertTrue(texts.tryReceive().isClosed, "the watch went on")
     }
 
     /** Runs what it is handed on [inner], counting each hand-over. */
@@ -805,7 +853,7 @@ class ChangesFallbackTest {
         val waker = FakeWaker()
         val collector = Counting(StandardTestDispatcher(testScheduler))
         val watching = Counting(StandardTestDispatcher(testScheduler))
-        val _ = backgroundScope.launch(collector) { file.changes(pollEvery, watching, Opener(waker)).collect {} }
+        val _ = backgroundScope.launch(collector) { file.changes(Watch.System, watching, Opener(waker)).collect {} }
         runCurrent()
         val before = collector.handed
 

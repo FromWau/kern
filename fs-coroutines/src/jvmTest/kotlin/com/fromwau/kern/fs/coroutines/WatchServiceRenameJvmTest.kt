@@ -24,7 +24,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -67,8 +66,7 @@ class WatchServiceRenameJvmTest {
         file.writeText("a").assertSuccess()
         withContext(Dispatchers.Default) {
             val answers = Channel<Result<FileInfo, FileError>>(Channel.UNLIMITED)
-            // A lookup this rare shows the answer came from the watch, not from the fallback's timer.
-            val watch = launch { file.changes(Watch.System(1.hours)).collect { answers.send(it) } }
+            val watch = launch { file.changes(Watch.System).collect { answers.send(it) } }
             try {
                 assertEquals(1L, withTimeout(10.seconds) { answers.receive() }.getOrNull()?.size)
                 folder.moveTo(dir / "config.old").assertSuccess()

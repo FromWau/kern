@@ -41,8 +41,6 @@ internal class FfmInotifyCalls : InotifyCalls {
 
     private fun MemorySegment.errnoNumber(): Int = CapturedErrno.of(this)
 
-    private fun MemorySegment.failed(call: String): String = callFailed(call, errnoNumber())
-
     override fun inotifyInit(): Int = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
         (inotifyInit1.invokeWithArguments(state, OPEN_FLAGS) as Int).orMinusErrno(state)
@@ -62,7 +60,7 @@ internal class FfmInotifyCalls : InotifyCalls {
     ): AddedWatch = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
         val wd = inotifyAddWatch.invokeWithArguments(state, fd, cString(arena, path), mask) as Int
-        addedWatch(wd, state.errnoNumber()) { state.failed("inotify_add_watch $path") }
+        addedWatch(wd, state.errnoNumber())
     }
 
     override fun removeWatch(

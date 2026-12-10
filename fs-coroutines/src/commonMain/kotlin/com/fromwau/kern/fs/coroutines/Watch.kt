@@ -23,12 +23,12 @@ public sealed interface TextWatch {
 /** How [changes] and [textChanges] notice that a file changed: by its [info][com.fromwau.kern.fs.info]. */
 public sealed interface Watch : TextWatch {
     /**
-     * The operating system says when the file changed, and the file is looked up every [fallback] where it will not:
-     * after the system refused to watch or a root such as a drive was missing, and on the JVM on macOS. A watch answers
-     * [FileError.WatchRefused] once when it starts to look up. The one to use unless it misses changes. A [fallback]
-     * that is not positive makes a watch answer [FileError.NotPositive] and end.
+     * The operating system says when the file changed. Where it will not watch, as past Linux's limit on inotify
+     * watches, on a drive that is not there, or on the JVM on macOS, whose `WatchService` only polls, a watch answers
+     * [FileError.WatchRefused] once and ends; collect again later, or use [Poll]. The one to use unless it misses
+     * changes.
      */
-    public data class System(val fallback: Duration = 1.seconds) : Watch
+    public data object System : Watch
 
     /**
      * The file is looked up every [every], never asking the operating system to watch. Use it where that watch misses
@@ -42,7 +42,7 @@ public sealed interface Watch : TextWatch {
 /** [FileError.NotPositive] for [path] when the duration this watch was given is not positive, else null. */
 internal fun TextWatch.notPositiveFor(path: Path): FileError.NotPositive? {
     val duration = when (this) {
-        is Watch.System -> fallback
+        Watch.System -> return null
         is Watch.Poll -> every
         is TextWatch.Read -> every
     }

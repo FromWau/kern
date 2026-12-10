@@ -2,6 +2,7 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.div
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
@@ -43,8 +44,8 @@ private const val FOLDER_GONE = NOTE_DELETE or NOTE_RENAME or NOTE_REVOKE
 
 /**
  * One kqueue watching each of [folders] and each file of its names in it, since a folder's own events tell of names
- * added and removed but not of a file written in place; [FolderWatch.Refused] when kqueue refuses one. Unverified on
- * Apple hardware.
+ * added and removed but not of a file written in place; a [WatchRefusal] with the errno of the call that refused one.
+ * Unverified on Apple hardware.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun openFolderWaker(
@@ -52,14 +53,14 @@ internal actual fun openFolderWaker(
     above: Map<Path, Set<String>>?,
 ): FolderWatch {
     val queue = kqueue()
-    if (queue < 0) return FolderWatch.Refused(failed("kqueue"))
+    if (queue < 0) return refusedByErrno()
     val folderFds = mutableListOf<Int>()
     for (folder in folders.keys) {
         val folderFd = open(folder.toString(), O_EVTONLY or O_CLOEXEC)
         val refusal = when {
             folderFd < 0 && leavesPathMissing(Errno.hereOrNull(errno)) -> FolderWatch.Missing
-            folderFd < 0 -> FolderWatch.Refused(failed("open $folder"))
-            !register(queue, folderFd) -> FolderWatch.Refused(failed("kevent $folder"))
+            folderFd < 0 -> refusedByErrno()
+            !register(queue, folderFd) -> refusedByErrno()
             else -> null
         }
         if (refusal != null) {
@@ -74,8 +75,8 @@ internal actual fun openFolderWaker(
     return KqueueWaker(queue, folderFds, files)
 }
 
-/** Why [call] failed, by the errno it left. */
-private fun failed(call: String): String = callFailed(call, errno)
+/** The refusal of the call that just failed, by the errno it left. */
+private fun refusedByErrno(): WatchRefusal = errno.let { WatchRefusal(SystemCause.ofErrno(it), it) }
 
 /** Adds [fd] to [queue] for every change kqueue tells of a file; false when it could not. */
 @OptIn(ExperimentalForeignApi::class)
@@ -99,7 +100,7 @@ private class KqueueWaker(
     private val fileFds = IntArray(files.size) { -1 }
 
     // A file there but not watched because the process has no descriptor left would lose its writes in place.
-    private var refused = false
+    private var refused: WatchRefusal? = null
 
     init {
         watchFiles()
@@ -111,11 +112,11 @@ private class KqueueWaker(
             // Opened before the old one closes, so a write between the two still reaches a watch. O_NONBLOCK, since
             // opening a FIFO would otherwise wait for a writer.
             val fd = open(file.toString(), O_EVTONLY or O_NONBLOCK or O_CLOEXEC)
-            if (fd < 0 && (errno == EMFILE || errno == ENFILE)) refused = true
+            if (fd < 0 && (errno == EMFILE || errno == ENFILE)) refuse(refusedByErrno())
             if (fileFds[index] >= 0) platform.posix.close(fileFds[index])
             fileFds[index] = if (fd >= 0 && !register(queue, fd)) {
+                refuse(refusedByErrno())
                 platform.posix.close(fd)
-                refused = true
                 -1
             } else {
                 fd
@@ -123,11 +124,17 @@ private class KqueueWaker(
         }
     }
 
+    private fun refuse(why: WatchRefusal) {
+        if (refused == null) refused = why
+    }
+
+    override val refusal: WatchRefusal get() = refused ?: WatchRefusal.ENDED
+
     override suspend fun next(dispatcher: CoroutineDispatcher): Wake = withContext(dispatcher) {
-        if (refused) return@withContext Wake.Refused
+        if (refused != null) return@withContext Wake.Refused
         val wake = waitForEvents() ?: return@withContext Wake.Quiet
         watchFiles()
-        if (refused) Wake.Refused else wake
+        if (refused != null) Wake.Refused else wake
     }
 
     /** What the events of one slice say, or null when none came. */
@@ -137,7 +144,11 @@ private class KqueueWaker(
         timeout.tv_sec = 0
         timeout.tv_nsec = WAIT_SLICE_MILLIS * 1_000_000L
         val count = kevent(queue, null, 0, events, EVENTS_AT_ONCE, timeout.ptr)
-        if (count < 0) return if (errno == EINTR) null else Wake.Refused
+        if (count < 0) {
+            if (errno == EINTR) return null
+            refuse(refusedByErrno())
+            return Wake.Refused
+        }
         if (count == 0) return null
         val ready = (0 until count).map { events[it] }
         when {

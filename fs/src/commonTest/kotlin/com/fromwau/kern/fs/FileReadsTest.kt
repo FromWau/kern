@@ -36,10 +36,7 @@ class FileReadsTest {
         val links = file.info().assertSuccess().links ?: return
         assertEquals(1, links)
 
-        // Android refuses an app a hard link, so there is no second name to count.
-        val refused = (dir / "b.txt").hardLinkTo(file).errorOrNull()
-        if (refused is FileError.WriteFailed && refused.cause == SystemCause.Denied) return
-        assertEquals(null, refused)
+        if (!(dir / "b.txt").hardLinkedTo(file)) return
 
         assertEquals(2, file.info().assertSuccess().links)
         assertEquals(2, (dir / "b.txt").info().assertSuccess().links)

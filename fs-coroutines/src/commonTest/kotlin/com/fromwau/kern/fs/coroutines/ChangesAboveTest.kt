@@ -44,7 +44,7 @@ class ChangesAboveTest {
             coroutineScope {
                 val sizes = Channel<Long?>(Channel.UNLIMITED)
                 val collector = launch {
-                    path.changes(Watch.System()).collect { answer: Result<FileInfo, FileError> ->
+                    path.changes(Watch.System).collect { answer: Result<FileInfo, FileError> ->
                         sizes.send((answer as? Result.Success)?.value?.size)
                     }
                 }
@@ -67,6 +67,22 @@ class ChangesAboveTest {
             assertEquals(5, receive())
             (dir / "top").moveTo(dir / "top.old").assertSuccess()
             (dir / "new").moveTo(dir / "top").assertSuccess()
+            var size = receive()
+            while (size != 6L) size = receive()
+        }
+    }
+
+    @Test
+    fun `a write in its folder renamed away and back is answered`() {
+        val folder = dir / "config"
+        val config = folder / "app.toml"
+        config.writeText("a = 1").assertSuccess()
+
+        watching(config) {
+            assertEquals(5, receive())
+            folder.moveTo(dir / "config.old").assertSuccess()
+            (dir / "config.old").moveTo(folder).assertSuccess()
+            config.writeText("a = 10").assertSuccess()
             var size = receive()
             while (size != 6L) size = receive()
         }

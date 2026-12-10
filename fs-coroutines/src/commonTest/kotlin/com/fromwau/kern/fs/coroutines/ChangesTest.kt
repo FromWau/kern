@@ -15,7 +15,6 @@ import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrNull
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +37,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -65,23 +63,24 @@ class ChangesTest {
         suspend fun within(wait: Duration): Result<FileInfo, FileError>? = withTimeoutOrNull(wait) { channel.receive() }
     }
 
-    // Where the system watches folders, a lookup this rare shows each answer came from its events.
-    private val eventsOnly =
-        (openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker)?.use { 1.hours } ?: 1.seconds
+    // The system's watch where it watches folders here, else lookups, as on the JVM on macOS.
+    private val systemOrPoll = (openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker)
+        ?.use { Watch.System }
+        ?: Watch.Poll(1.seconds)
 
     private fun watching(
         path: Path = file,
-        pollEvery: Duration = eventsOnly,
+        watch: Watch = systemOrPoll,
         block: suspend Answers.() -> Unit,
     ) = runTest {
         withContext(Dispatchers.Default) {
             coroutineScope {
                 val channel = Channel<Result<FileInfo, FileError>>(Channel.UNLIMITED)
-                val watch = launch { path.changes(Watch.System(pollEvery)).collect { channel.send(it) } }
+                val collector = launch { path.changes(watch).collect { channel.send(it) } }
                 try {
                     Answers(channel).block()
                 } finally {
-                    watch.cancelAndJoin()
+                    collector.cancelAndJoin()
                 }
             }
         }

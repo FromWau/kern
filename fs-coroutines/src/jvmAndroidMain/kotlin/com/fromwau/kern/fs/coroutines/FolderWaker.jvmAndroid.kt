@@ -2,7 +2,9 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.fileType
+import com.fromwau.kern.fs.of
 import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.nativeUnavailableHere
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.result.Ok
@@ -26,19 +28,19 @@ import kotlinx.io.files.Path
 
 /**
  * Linux's inotify reached through FFM where the JDK has it, as native Linux watches; elsewhere one `WatchService` with
- * each of [folders] registered on it. [FolderWatch.Refused] on macOS, whose `WatchService` polls every few seconds, or
- * when a folder cannot be registered.
+ * each of [folders] registered on it. A [WatchRefusal] on macOS, whose `WatchService` polls every few seconds, or when
+ * a folder cannot be registered, with the cause its exception gives and no errno, which the JDK keeps to itself.
  */
 internal actual fun openFolderWaker(
     folders: Map<Path, Set<String>>,
     above: Map<Path, Set<String>>?,
 ): FolderWatch {
     if (!testWatchService.get()) inotify?.let { return it.subscribe(folders, above) }
-    if (hostOs == HostOs.MacOs) return FolderWatch.Refused("the macOS WatchService only polls")
+    if (hostOs == HostOs.MacOs) return WatchRefusal(SystemCause.Unsupported, errno = null)
     val service = try {
         FileSystems.getDefault().newWatchService()
     } catch (e: Exception) {
-        return FolderWatch.Refused("newWatchService: $e")
+        return WatchRefusal(SystemCause.of(e), errno = null)
     }
     return try {
         val watched = mutableMapOf<WatchKey, Set<String>>()
@@ -55,7 +57,7 @@ internal actual fun openFolderWaker(
             e is NoSuchFileException || e is NotDirectoryException -> FolderWatch.Missing
             // A file where a folder on the way belongs is a folder still to be made, as one not there is.
             folders.keys.any { it.fileType() != Ok(FileType.Directory) } -> FolderWatch.Missing
-            else -> FolderWatch.Refused("WatchService register: $e")
+            else -> WatchRefusal(SystemCause.of(e), errno = null)
         }
     }
 }

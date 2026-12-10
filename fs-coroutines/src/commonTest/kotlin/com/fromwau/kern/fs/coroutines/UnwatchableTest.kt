@@ -37,7 +37,7 @@ class UnwatchableTest {
     fun `a system watch on a procfs file answers Unwatchable once and ends`() = runTest {
         if (!meminfo.exists()) return@runTest
 
-        val answers = inRealTime { meminfo.changes(Watch.System()).toList() }
+        val answers = inRealTime { meminfo.changes(Watch.System).toList() }
 
         assertEquals(listOf(Err(FileError.Unwatchable(meminfo, PseudoFileSystem.Proc))), answers)
     }
@@ -55,7 +55,7 @@ class UnwatchableTest {
     fun `text under a system watch on a procfs file is Unwatchable and never read`() = runTest {
         if (!meminfo.exists()) return@runTest
 
-        val answers = inRealTime { meminfo.textChanges(maxBytes = 8, watch = Watch.System()).toList() }
+        val answers = inRealTime { meminfo.textChanges(maxBytes = 8, watch = Watch.System).toList() }
 
         assertEquals(listOf(Err(FileError.Unwatchable(meminfo, PseudoFileSystem.Proc))), answers)
     }
@@ -65,7 +65,7 @@ class UnwatchableTest {
         val missing = Path("/proc/kern-no-such-file")
         if (!Path("/proc").exists()) return@runTest
 
-        val answers = inRealTime { missing.changes(Watch.System()).toList() }
+        val answers = inRealTime { missing.changes(Watch.System).toList() }
 
         assertEquals(listOf(Err(FileError.Unwatchable(missing, PseudoFileSystem.Proc))), answers)
     }
@@ -101,7 +101,7 @@ class UnwatchableTest {
         try {
             if (link.createSymlink(meminfo) !is Result.Success) return@runTest
 
-            val answers = inRealTime { link.changes(Watch.System()).toList() }
+            val answers = inRealTime { link.changes(Watch.System).toList() }
 
             assertEquals(listOf(Err(FileError.Unwatchable(link, PseudoFileSystem.Proc))), answers)
         } finally {

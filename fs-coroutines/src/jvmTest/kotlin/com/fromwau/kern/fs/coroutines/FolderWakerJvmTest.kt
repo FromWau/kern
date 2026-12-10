@@ -8,6 +8,8 @@ import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
@@ -43,7 +45,7 @@ class FolderWakerJvmTest {
         try {
             val watch = openFolderWaker(mapOf(dir / "missing" to setOf("app.toml")))
             if (System.getProperty("os.name").startsWith("Mac")) {
-                assertIs<FolderWatch.Refused>(watch)
+                assertIs<WatchRefusal>(watch)
             } else {
                 assertEquals(FolderWatch.Missing, watch)
             }
@@ -68,7 +70,7 @@ class FolderWakerJvmTest {
             repeat(2_000) { _ ->
                 val watch = openFolderWaker(mapOf(dir / "config" to setOf("app.toml")))
                 (watch as? FolderWaker)?.close()
-                assertTrue(watch !is FolderWatch.Refused, "refused: ${(watch as? FolderWatch.Refused)?.why}")
+                assertTrue(watch !is WatchRefusal, "refused: $watch")
             }
         } finally {
             stop.set(true)
@@ -189,7 +191,7 @@ class FolderWakerJvmTest {
         }
 
     @Test
-    fun `a folder this user may not read is Refused naming the call and its errno where inotify is reached by FFM`() {
+    fun `a folder this user may not read is refused as Denied with its errno where inotify is reached by FFM`() {
         val dir = scratchDir()
         val locked = dir / "locked"
         try {
@@ -200,7 +202,7 @@ class FolderWakerJvmTest {
 
             val watch = openFolderWaker(mapOf(locked to setOf("app.toml")))
 
-            assertEquals(FolderWatch.Refused("inotify_add_watch $locked errno 13 (EACCES)"), watch)
+            assertEquals(WatchRefusal(SystemCause.Denied, Errno.EACCES.linux), watch)
         } finally {
             locked.chmod(0b111_000_000).assertSuccess()
             dir.deleteRecursively().assertSuccess()

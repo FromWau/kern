@@ -51,7 +51,7 @@ class ChangesStartTest {
         runBlocking {
             val loaded = config.info()
             load(loaded)
-            launch { config.changes(Watch.System()).dropWhile { it == loaded }.collect { load(it) } }
+            launch { config.changes(Watch.System).dropWhile { it == loaded }.collect { load(it) } }
             serve()
         }
 

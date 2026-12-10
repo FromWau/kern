@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.text.decodeUtf8
 
 /**
@@ -44,11 +45,11 @@ internal interface InotifyCalls {
 /** A new inotify instance with its wake descriptor, or why the system will not open both; never one of them alone. */
 internal fun InotifyCalls.openInotify(): OpenedInotify {
     val inotify = inotifyInit()
-    if (inotify < 0) return OpenedInotify.Refused(callFailed("inotify_init1", -inotify))
+    if (inotify < 0) return inotifyRefusal(-inotify)
     val wake = eventfd()
     if (wake < 0) {
         close(inotify)
-        return OpenedInotify.Refused(callFailed("eventfd", -wake))
+        return inotifyRefusal(-wake)
     }
     return InotifyFds(inotify, wake)
 }
@@ -65,34 +66,26 @@ internal fun InotifyCalls.close(fds: InotifyFds) {
  */
 internal data class InotifyFds(val inotify: Int, val wake: Int) : OpenedInotify
 
-/** What [openInotify] answers: the [InotifyFds], or [Refused]. */
-internal sealed interface OpenedInotify {
-    /** The system will not open them, [why] naming the call and its errno. */
-    data class Refused(val why: String) : OpenedInotify
-}
+/** What [openInotify] answers: the [InotifyFds], or the [WatchRefusal] of the call that failed. */
+internal sealed interface OpenedInotify
 
-/** What [InotifyCalls.addWatch] answers. */
+/** What [InotifyCalls.addWatch] answers: these, or the [WatchRefusal] of the call. */
 internal sealed interface AddedWatch {
     /** Watched as [wd], which is the watch already there when another holds the same file. */
     data class Added(val wd: Int) : AddedWatch
 
     /** Nothing is there, a file is where a folder on the way belongs, or the links on the way go round. */
     data object Missing : AddedWatch
-
-    /** The user's watch limit is reached, [why] naming the call and its errno. */
-    data class LimitReached(val why: String) : AddedWatch
-
-    /** The system will not watch it for another reason, such as permissions, [why] naming the call and its errno. */
-    data class Refused(val why: String) : AddedWatch
 }
 
-/** Why [call] failed with [errno], this platform's number, with the errno's name where kern knows it. */
-internal fun callFailed(
-    call: String,
-    errno: Int,
-): String {
-    val name = Errno.hereOrNull(errno)?.name
-    return if (name == null) "$call errno $errno" else "$call errno $errno ($name)"
+/**
+ * The refusal of an inotify call that failed with [errno], a Linux number. `inotify_add_watch` sets `ENOSPC` when the
+ * user's limit on watches is reached, which is [SystemCause.NoResources] here, not a full disk, as Rust's `notify`
+ * reads it too.
+ */
+internal fun inotifyRefusal(errno: Int): WatchRefusal {
+    val cause = if (errno == Errno.ENOSPC.linux) SystemCause.NoResources else SystemCause.ofErrno(errno)
+    return WatchRefusal(cause, errno)
 }
 
 /**
@@ -155,21 +148,14 @@ private fun ByteArray.firstNul(
     end: Int,
 ): Int = (start until end).firstOrNull { this[it] == 0.toByte() } ?: end
 
-/** What an `inotify_add_watch` answering [wd] with [errno] left means, [why] naming the call and its errno. */
+/** What an `inotify_add_watch` answering [wd] with [errno] left means. */
 internal fun addedWatch(
     wd: Int,
     errno: Int,
-    why: () -> String,
 ): AddedWatch = when {
     wd >= 0 -> AddedWatch.Added(wd)
-    else -> {
-        val error = Errno.fromLinuxOrNull(errno)
-        when {
-            leavesPathMissing(error) -> AddedWatch.Missing
-            error == Errno.ENOSPC -> AddedWatch.LimitReached(why())
-            else -> AddedWatch.Refused(why())
-        }
-    }
+    leavesPathMissing(Errno.fromLinuxOrNull(errno)) -> AddedWatch.Missing
+    else -> inotifyRefusal(errno)
 }
 
 /**

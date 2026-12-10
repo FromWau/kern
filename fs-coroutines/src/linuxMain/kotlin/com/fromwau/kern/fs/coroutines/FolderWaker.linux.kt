@@ -48,15 +48,8 @@ private object NativeInotifyCalls : InotifyCalls {
         mask: Int,
     ): AddedWatch {
         val wd = inotify_add_watch(fd, path, mask.convert())
-        val failure = errno
-        return addedWatch(wd, failure) { failed("inotify_add_watch $path", failure) }
+        return addedWatch(wd, errno)
     }
-
-    /** Why [call] failed, by the errno it left, [failure]. */
-    private fun failed(
-        call: String,
-        failure: Int = errno,
-    ): String = callFailed(call, failure)
 
     override fun removeWatch(
         fd: Int,

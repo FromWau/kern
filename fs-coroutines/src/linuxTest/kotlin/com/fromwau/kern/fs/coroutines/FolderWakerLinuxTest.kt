@@ -9,6 +9,8 @@ import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +67,7 @@ class FolderWakerLinuxTest {
     }
 
     @Test
-    fun `a folder this user may not read is Refused naming the call and its errno`() {
+    fun `a folder this user may not read is refused as Denied with its errno`() {
         val dir = scratchDir()
         val locked = dir / "locked"
         try {
@@ -76,7 +78,7 @@ class FolderWakerLinuxTest {
 
             val watch = openFolderWaker(mapOf(locked to setOf("app.toml")))
 
-            assertEquals(FolderWatch.Refused("inotify_add_watch $locked errno 13 (EACCES)"), watch)
+            assertEquals(WatchRefusal(SystemCause.Denied, Errno.EACCES.linux), watch)
         } finally {
             locked.chmod(0b111_000_000).assertSuccess()
             dir.deleteRecursively().assertSuccess()

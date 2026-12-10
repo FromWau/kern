@@ -21,6 +21,7 @@ import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import com.fromwau.kern.host.SystemCause
 import kotlinx.io.files.Path
 import platform.posix.memset
 import platform.windows.CancelIoEx
@@ -72,7 +73,7 @@ private val UNTOLD_CHANGES = setOf(ERROR_OPERATION_ABORTED, ERROR_NOTIFY_ENUM_DI
 
 /**
  * A `ReadDirectoryChangesW` read on each of [folders], all waited on together, which wakes for the file names in each.
- * [FolderWatch.Refused] when Windows refuses one.
+ * A [WatchRefusal] with the Win32 error of the call that refused one.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun openFolderWaker(
@@ -91,32 +92,40 @@ internal actual fun openFolderWaker(
             null,
         )
         if (directory == null || directory == INVALID_HANDLE_VALUE) {
-            val error = lastError().toInt()
+            val refusal = lastRefusal()
             reads.forEach { it.close() }
-            val missing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
-            return if (missing) FolderWatch.Missing else FolderWatch.Refused("CreateFileW $folder error $error")
+            val missing = refusal.errno == ERROR_FILE_NOT_FOUND || refusal.errno == ERROR_PATH_NOT_FOUND
+            return if (missing) FolderWatch.Missing else refusal
         }
-        val read = FolderChanges.startOrNull(names, directory)
-        if (read == null) {
+        FolderChanges.start(names, directory, into = reads)?.let { refusal ->
             reads.forEach { it.close() }
-            return FolderWatch.Refused("CreateEventW or ReadDirectoryChangesW $folder")
+            return refusal
         }
-        reads += read
     }
     return DirectoryChangesWaker(reads)
 }
 
+/** The refusal of the Win32 call that just failed, by the error `GetLastError` answers. */
+@OptIn(ExperimentalForeignApi::class)
+private fun lastRefusal(): WatchRefusal = lastError().let { WatchRefusal(SystemCause.ofWindowsError(it), it.toInt()) }
+
 /** The [reads], one for each watched folder. */
 @OptIn(ExperimentalForeignApi::class)
 private class DirectoryChangesWaker(private val reads: List<FolderChanges>) : FolderWaker {
+    override var refusal: WatchRefusal = WatchRefusal.ENDED
+        private set
+
     override suspend fun next(dispatcher: CoroutineDispatcher): Wake = withContext(dispatcher) {
         val waited = waitForAny()
         val woken = (waited - WAIT_OBJECT_0).toInt()
-        when {
+        val wake = when {
             woken in reads.indices -> reads[woken].take() ?: Wake.Quiet
             waited == WAIT_TIMEOUT.convert<UInt>() -> Wake.Quiet
             else -> Wake.Refused
         }
+        // Read before any other call, which would set the error of its own.
+        if (wake == Wake.Refused) refusal = lastRefusal()
+        wake
     }
 
     /** WaitForMultipleObjects' answer for one slice, waiting for any one of the reads to finish. */
@@ -213,16 +222,28 @@ private class FolderChanges private constructor(
     }
 
     companion object {
-        /** The first read for [names] through [directory]; null, with [directory] closed, when refused. */
-        fun startOrNull(names: Set<String>, directory: HANDLE): FolderChanges? {
+        /**
+         * Starts the first read for [names] through [directory], adding it to [into]; why Windows refused it, with
+         * [directory] closed, or null.
+         */
+        fun start(
+            names: Set<String>,
+            directory: HANDLE,
+            into: MutableList<FolderChanges>,
+        ): WatchRefusal? {
             val finished = CreateEventW(null, 1, 0, null)
             if (finished == null) {
+                val refusal = lastRefusal()
                 val _ = CloseHandle(directory)
-                return null
+                return refusal
             }
             val changes = FolderChanges(names, directory, finished)
-            if (changes.read()) return changes
-            changes.close()
+            if (!changes.read()) {
+                val refusal = lastRefusal()
+                changes.close()
+                return refusal
+            }
+            into += changes
             return null
         }
     }

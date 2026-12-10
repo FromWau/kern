@@ -325,13 +325,24 @@ public sealed interface FileError : ResultError {
     ) : FileError
 
     /**
-     * The operating system refused to watch the file at [path], or ended a watch it had begun, for the reason [why],
-     * such as its limit on watches being reached. A watch answers this once and goes on looking the file up on its
-     * fallback timer, so changes still come, only later than the system would have told of them.
+     * The operating system would not watch the file at [path], or ended a watch it had begun. A watch in
+     * `kern:fs-coroutines` answers this once and ends, as Rust's `notify` answers `ErrorKind::MaxFilesWatch`; to go
+     * on, collect again later or look the file up on a timer with `Watch.Poll`.
+     *
+     * @property cause what the refusing call said. Linux's limit on inotify watches or instances is
+     *   [SystemCause.NoResources] or [SystemCause.TooManyOpenFiles], although `inotify_add_watch` sets `ENOSPC` for
+     *   it; a process out of descriptors is [SystemCause.TooManyOpenFiles]; a folder, or a folder above it, that may
+     *   not be read is [SystemCause.Denied]; a path with no folder above it that is there, such as a drive that is not
+     *   mounted, is [SystemCause.NotFound]; the JVM on macOS, whose `WatchService` only polls, is
+     *   [SystemCause.Unsupported]. A watch the system ended after it began, which gives no reason, is
+     *   [SystemCause.Other] with [errno] null.
+     * @property errno the number the refusing call set: the C library's errno on Linux and Apple, the Win32 error
+     *   `GetLastError` answers on Windows; null where the call gave none, as on the JVM's `WatchService`.
      */
     public data class WatchRefused(
         override val path: Path,
-        val why: String,
+        val cause: SystemCause,
+        val errno: Int?,
     ) : FileError
 
     /**
