@@ -133,7 +133,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `RunTempClaimed(path, holderPid: Long?)` | `withRunTemp` found the run temp folder at the path already claimed |
 | `LockFailed(path, cause: SystemCause, exception: Throwable?)` | the lock could not be attempted |
 | `LockLost(path)` | `check()` of a lock still held found it no longer on the file at the path |
-| `Closed(path)` | an `AppendFile` or `ReadFile` was used after `close()`, or a `FileOut` after its `writeStreamed` block |
+| `Closed(path)` | an `AppendFile`, `ReadFile`, `Writer` or `Reader` was used after `close()`, or a `FileOut` after its `writeStreamed` block |
 | `FolderReplaced(path)` | the root of a [`Writer`](writer.md) is gone or replaced, so the writer did nothing, or stopped a write under way |
 | `InvalidRelativePath(folder: Path, entry: String, problem: RelativePathProblem)` | the name a `Writer` was given is no relative path below its root |
 | `PendingBackup(path, backup: Leftover.Backup)` | a write found the backup of a killed in-place write, and wrote nothing |
@@ -413,7 +413,7 @@ The other types the calls take or hand back:
   onReopen: (opened: AppendFile, replaced: AppendState) -> Unit = { _, _ -> })`, as
   [Appending](appending.md#append-to-a-log-another-tool-rotates) describes.
 - `Reader`, from `reader()`, `privateReader()` and `Writer.reader`. Every `Writer` is one too. It has `root`,
-  `readText`, `readBytes`, `readPrefix`, `openRead`, `readSymlink`, `realName`, `info` and `list`, as
+  `readText`, `readBytes`, `readPrefix`, `openRead`, `readSymlink`, `realName`, `info`, `list` and `close()`, as
   [Read without making anything](writer.md#read-without-making-anything) describes.
 - `FailedAt`, the `at` of `WriteFailed` and `RestoreFailed`, as [Which path failed](#which-path-failed) lists it.
 - `FileLock`, from `tryLock()`. It has its `path`, `close()` to release it, which never throws, and `check()`,

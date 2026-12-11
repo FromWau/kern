@@ -174,15 +174,18 @@ class DaemonSnippetTest {
         }
         val served: EmptyResult<FileError> = result {
             dirs.singleInstance("daemon").bind().use { instance ->
-                val state = dirs.state.writer().bind()
-                recover(state, mine = setOf(dirs.state / "db" / "index.json"), err)
-                val marker = dirs.runtime?.privateWriter()?.bind()
-                marker?.writeText("daemon.pid", "${currentProcessId()}\n")?.bind()
-                val db = state.privateWriter("db").bind()
-                state.openAppend("daemon.log", Reopen.WhenMoved(), replaceLink = true).bind().use { log ->
-                    serveWithConfig(instance, dirs.config / "daemon.toml", db, log, err).bind()
+                dirs.state.writer().bind().use { state ->
+                    recover(state, mine = setOf(dirs.state / "db" / "index.json"), err)
+                    dirs.runtime?.privateWriter()?.bind().use { marker ->
+                        marker?.writeText("daemon.pid", "${currentProcessId()}\n")?.bind()
+                        state.privateWriter("db").bind().use { db ->
+                            state.openAppend("daemon.log", Reopen.WhenMoved(), replaceLink = true).bind().use { log ->
+                                serveWithConfig(instance, dirs.config / "daemon.toml", db, log, err).bind()
+                            }
+                        }
+                        marker?.delete("daemon.pid")?.bind()
+                    }
                 }
-                marker?.delete("daemon.pid")?.bind()
             }
         }
         served.onError { failure ->
@@ -284,9 +287,10 @@ class DaemonSnippetTest {
 
         assertEquals(emptyList(), errors)
         assertEquals(Ok("{\"a\": 1}"), seen)
-        val left = state.writer().assertSuccess()
-        assertEquals(listOf("db/index.json"), left.list("db").assertSuccess())
-        assertEquals(listOf(".daemon.lock", "daemon.log", "daemon.pid", "db"), left.list().assertSuccess())
+        state.writer().assertSuccess().use { left ->
+            assertEquals(listOf("db/index.json"), left.list("db").assertSuccess())
+            assertEquals(listOf(".daemon.lock", "daemon.log", "daemon.pid", "db"), left.list().assertSuccess())
+        }
     }
 
     @Test
@@ -301,7 +305,7 @@ class DaemonSnippetTest {
 
         assertEquals(emptyList(), errors)
         assertEquals(Ok("new"), settings.readText(maxBytes = 64))
-        val left = state.writer().assertSuccess().list().assertSuccess()
+        val left = state.writer().assertSuccess().use { it.list() }.assertSuccess()
         assertEquals(listOf(".daemon.lock", "daemon.log", "daemon.pid", "db", "settings.json"), left)
     }
 

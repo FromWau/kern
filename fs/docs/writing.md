@@ -182,8 +182,9 @@ when (settings.writeText(text).getOrElse { return report(it) }.way) {
 ### Keep a secret
 
 ```kotlin
-val secrets = (dirs.state / "secrets").privateWriter().getOrElse { return report(it) }
-secrets.writeText("token", token).onError { return report(it) }
+(dirs.state / "secrets").privateWriter().getOrElse { return report(it) }.use { secrets ->
+    secrets.writeText("token", token).onError { return report(it) }
+}
 ```
 
 Keep a token, key or password in `dirs.state`: a config folder often lives in a dotfile repo, and `dirs.data` is the

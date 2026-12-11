@@ -25,6 +25,7 @@ class PkgInstallSnippetTest {
 
     @AfterTest
     fun cleanUp() {
+        cache.close()
         scratch.deleteRecursively().assertSuccess()
     }
 

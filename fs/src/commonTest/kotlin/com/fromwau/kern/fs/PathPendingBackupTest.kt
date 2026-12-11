@@ -82,7 +82,10 @@ class PathPendingBackupTest {
         val copy = (dir / "elsewhere" / "b" / ".x.md.$A_WRITE_ID.bak").writeRaw("whole")
         links.make(dir / "a" / "b", Path("../elsewhere/b"))
 
-        val pending = dir.writer().assertSuccess().writeText("a/b/x.md", "new").assertError<FileError.PendingBackup>()
+        val pending = dir.writer()
+            .assertSuccess()
+            .use { it.writeText("a/b/x.md", "new") }
+            .assertError<FileError.PendingBackup>()
 
         assertEquals(real / "a" / "b", pending.backup.via)
         assertEquals(real / "elsewhere" / "b" / copy.name, pending.backup.copy)
@@ -92,7 +95,10 @@ class PathPendingBackupTest {
     fun `a Writer write with no link on the way is PendingBackup with no via`() {
         val _ = leaveBackupOf(dir / "p.md")
 
-        val pending = dir.writer().assertSuccess().writeText("p.md", "new").assertError<FileError.PendingBackup>()
+        val pending = dir.writer()
+            .assertSuccess()
+            .use { it.writeText("p.md", "new") }
+            .assertError<FileError.PendingBackup>()
 
         assertEquals(null, pending.backup.via)
     }
@@ -104,7 +110,10 @@ class PathPendingBackupTest {
         val folder = links.make(dir / "root" / "config", Path("../dotfiles"))
         val pending = (folder / "l.md").writeText("new").assertError<FileError.PendingBackup>()
 
-        (dir / "root").writer().assertSuccess().discard(pending.backup, throughLinks = true).assertSuccess()
+        (dir / "root").writer()
+            .assertSuccess()
+            .use { it.discard(pending.backup, throughLinks = true) }
+            .assertSuccess()
 
         assertEquals(Ok(WriteWay.Renamed), (folder / "l.md").writeText("new").way())
     }
@@ -122,7 +131,10 @@ class PathPendingBackupTest {
     @Test
     fun `a Path write goes through once the backup was restored`() {
         val file = dir / "p.md"
-        dir.writer().assertSuccess().restore(leaveBackupOf(file)).assertSuccess()
+        dir.writer()
+            .assertSuccess()
+            .use { it.restore(leaveBackupOf(file)) }
+            .assertSuccess()
 
         assertEquals(Ok(WriteWay.Renamed), file.writeText("new").way())
         assertEquals(mapOf("p.md" to "new"), dir.tree())
@@ -131,7 +143,10 @@ class PathPendingBackupTest {
     @Test
     fun `a Path write goes through once the backup was discarded`() {
         val file = dir / "p.md"
-        dir.writer().assertSuccess().discard(leaveBackupOf(file)).assertSuccess()
+        dir.writer()
+            .assertSuccess()
+            .use { it.discard(leaveBackupOf(file)) }
+            .assertSuccess()
 
         assertEquals(Ok(WriteWay.Renamed), file.writeText("new").way())
         assertEquals(mapOf("p.md" to "new"), dir.tree())

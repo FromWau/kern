@@ -113,8 +113,10 @@ class CliToolSnippetTest {
         val runs = text.substringAfter("runs = ").substringBefore('\n').toIntOrNull() ?: 0
         writeConfig(dirs, config, "runs = ${runs + 1}\n").bind()
         temp.writeText("last-run.txt", "run ${runs + 1}\n").bind()
-        dirs.data.writer().bind().copyFrom(temp.root / "last-run.txt", "last-run.txt").bind()
-        dirs.state.writer().bind().privateWriter("secrets").bind().writeText("session", newSessionToken()).bind()
+        dirs.data.writer().bind().use { data -> data.copyFrom(temp.root / "last-run.txt", "last-run.txt").bind() }
+        dirs.state.writer().bind().use { state ->
+            state.privateWriter("secrets").bind().use { it.writeText("session", newSessionToken()).bind() }
+        }
     }
 
     /**
@@ -128,8 +130,9 @@ class CliToolSnippetTest {
     ): EmptyResult<FileError> {
         val failure = config.writeText(text, ownerOnly = true).errorOrNull() ?: return Ok(Unit)
         if (failure !is FileError.PendingBackup) return Err(failure)
-        val folder = dirs.config.writer(create = false).getOrElse { return Err(it) }
-        folder.restore(failure.backup, throughLinks = true).onError { return Err(it) }
+        dirs.config.writer(create = false).getOrElse { return Err(it) }.use { folder ->
+            folder.restore(failure.backup, throughLinks = true).onError { return Err(it) }
+        }
         return Err(failure)
     }
 

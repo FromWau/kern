@@ -116,7 +116,8 @@ class FileSinkTest {
         SystemFileSystem.sink(theirs).buffered().use { it.writeString("theirs\n") }
         SystemFileSystem.createDirectories(state)
         Path(state, "app.log").createSymlink(theirs).assertSuccess()
-        val _ = logger.addOrFail(FileSink(state.writer().assertSuccess(), "app.log"))
+        val writer = state.writer().assertSuccess()
+        val _ = logger.addOrFail(FileSink(writer, "app.log"))
 
         logger.tag("app").i { "mine" }
         assertEquals(Ok(Flushed.FullyWritten), logger.flush())
@@ -124,6 +125,8 @@ class FileSinkTest {
         assertEquals("theirs\n", theirs.readRaw())
         assertEquals(Ok(FileType.Regular), Path(state, "app.log").fileType(followLinks = false))
         assertEquals(listOf("mine"), Path(state, "app.log").messages())
+        val _ = logger.close()
+        writer.close()
     }
 
     @Test

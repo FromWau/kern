@@ -918,7 +918,12 @@ class FileWritesTest {
         val before = file.fileKey()
         val backup = (dir / ".a.toml.$A_WRITE_ID.bak").writeRaw("whole")
 
-        assertEquals(Ok(Unit), dir.writer().assertSuccess().restore(Leftover.Backup(file, backup, A_WRITE_START)))
+        assertEquals(
+            Ok(Unit),
+            dir.writer()
+                .assertSuccess()
+                .use { it.restore(Leftover.Backup(file, backup, A_WRITE_START)) },
+        )
 
         assertEquals(before, file.fileKey())
         assertEquals("whole", other.readRaw())

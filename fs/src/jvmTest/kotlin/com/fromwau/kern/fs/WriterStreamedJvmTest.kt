@@ -35,6 +35,7 @@ class WriterStreamedJvmTest {
             out.writeText("new").assertSuccess()
             replaceRoot()
         }
+        writer.close()
 
         assertIs<FileError.FolderReplaced>(assertIs<Err<FileError>>(written).error)
         val temp = assertIs<Leftover.Temp>(moved.leftoversIn().assertSuccess().found.single())
@@ -49,6 +50,7 @@ class WriterStreamedJvmTest {
             out.writeText("new").assertSuccess()
             replaceRoot()
         }
+        writer.close()
 
         assertIs<FileError.FolderReplaced>(assertIs<Err<FileError>>(written).error)
         assertEquals(mapOf("notes.txt" to "new"), moved.tree())
@@ -63,6 +65,7 @@ class WriterStreamedJvmTest {
             out.writeText("new").assertSuccess()
             replaceRoot()
         }
+        writer.close()
 
         assertIs<FileError.FolderReplaced>(assertIs<Err<FileError>>(written).error)
         assertEquals("new", (moved / "notes.txt").readText().assertSuccess())
@@ -89,6 +92,7 @@ class WriterStreamedJvmTest {
         } finally {
             rootPath.chmod(0b111_101_101).assertSuccess()
         }
+        writer.close()
 
         // A failed lookup proves nothing, so the file is put back, and why it could not be is told.
         assertTrue(thrown.suppressed.isNotEmpty())

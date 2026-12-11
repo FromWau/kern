@@ -63,18 +63,19 @@ class DaemonStartupSnippetTest {
                 onSuccess = { cleanup -> cleanup.failed.forEach { report(it.error) } },
                 onError = { report(it) },
             )
-            val state = dirs.state.privateWriter().getOrElse { return report(it) }
-            val scan = state.leftovers(depth = Int.MAX_VALUE).getOrElse { failure ->
-                report(failure)
-                LeftoverScan.EMPTY
-            }
-            scan.failed.forEach { report(it.error) }
-            val oldest = scan.oldestBackups(throughLinks = true).values.filter { it.file.real() in mine }
-            for (backup in oldest) state.restore(backup, throughLinks = true).onError { report(it) }
-            (scan.throughLinks - oldest.toSet()).forEach { println("outside state, check it by hand: ${it.copy}") }
-            // Only an in-place write leaves a Backup, so one beside a file outside `mine` is not the daemon's.
-            for (leftover in scan.found - oldest.toSet()) {
-                state.discard(leftover).onError { if (it !is FileError.NotFound) report(it) }
+            dirs.state.privateWriter().getOrElse { return report(it) }.use { state ->
+                val scan = state.leftovers(depth = Int.MAX_VALUE).getOrElse { failure ->
+                    report(failure)
+                    LeftoverScan.EMPTY
+                }
+                scan.failed.forEach { report(it.error) }
+                val oldest = scan.oldestBackups(throughLinks = true).values.filter { it.file.real() in mine }
+                for (backup in oldest) state.restore(backup, throughLinks = true).onError { report(it) }
+                (scan.throughLinks - oldest.toSet()).forEach { println("outside state, check it by hand: ${it.copy}") }
+                // Only an in-place write leaves a Backup, so one beside a file outside `mine` is not the daemon's.
+                for (leftover in scan.found - oldest.toSet()) {
+                    state.discard(leftover).onError { if (it !is FileError.NotFound) report(it) }
+                }
             }
             serve()
         }
@@ -202,9 +203,10 @@ class DaemonStartupSnippetTest {
 
         start {}
 
-        val state = dirs.state.privateWriter().assertSuccess()
-        state.writeText("queue.json", "[2]").assertSuccess()
-        assertEquals("[2]", queue.readRaw())
+        dirs.state.privateWriter().assertSuccess().use { state ->
+            state.writeText("queue.json", "[2]").assertSuccess()
+            assertEquals("[2]", queue.readRaw())
+        }
     }
 
     @Test

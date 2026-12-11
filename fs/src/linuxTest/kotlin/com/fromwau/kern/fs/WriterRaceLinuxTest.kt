@@ -48,6 +48,7 @@ class WriterRaceLinuxTest {
         val swaps = swapping.countWhile {
             repeat(WRITES) { round -> answers += writer.writeText("sub/f$round", "x").kind() }
         }
+        writer.close()
 
         assertTrue(swaps > 0, "no swap ran while the writes did")
         assertEquals(emptyList(), SystemFileSystem.list(outside))
@@ -63,6 +64,7 @@ class WriterRaceLinuxTest {
         val swaps = swapping.countWhile {
             repeat(WRITES) { round -> answers += writer.writeText("f$round", "x").kind() }
         }
+        writer.close()
 
         assertTrue(swaps > 0, "no swap ran while the writes did")
         assertEquals(emptyList(), SystemFileSystem.list(outside))

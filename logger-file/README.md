@@ -72,7 +72,12 @@ val state = dirs.state.writer().getOrElse { return warn(it) }
 val file = FileSink(state, "app.log", format = LogFormat.JSON)
 Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(file)) }
     .onError { error -> Log.tag("App").w(error) { "logging to the console only" } }
+// at exit:
+Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+state.close()
 ```
+
+- The sink borrows the writer. Keep it open while the sink lives, and close it after the logger is closed.
 
 - `dirs` is an `AppDirs` from [`kern:dirs`](../dirs/README.md). It reaches your classpath through `kern:fs`.
 - `writer()` is kern:fs's [`Writer`](../fs/docs/writer.md).

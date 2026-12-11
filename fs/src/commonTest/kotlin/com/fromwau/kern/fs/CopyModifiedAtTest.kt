@@ -21,6 +21,7 @@ class CopyModifiedAtTest {
 
     @AfterTest
     fun cleanUp() {
+        writer.close()
         dir.deleteTree()
     }
 

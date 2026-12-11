@@ -58,6 +58,7 @@ class LinkAtTheNameTest {
         assertEquals(refused, writer.writeText("a.txt", "mine"))
         assertEquals(refused, writer.writeText("a.txt", "mine", inPlace = true))
         assertEquals(refused, writer.copyFrom(mine, "a.txt"))
+        writer.close()
 
         assertEquals(Ok(Path("real.txt")), link.readSymlink())
         assertEquals("old", mine.readRaw())
@@ -71,6 +72,7 @@ class LinkAtTheNameTest {
 
         val refused = Err(FileError.NotRegularFile(writer.root / "a.txt", FileType.Symlink))
         assertEquals(refused, writer.writeBytes("a.txt", "mine".encodeToByteArray(), inPlace = true))
+        writer.close()
 
         assertEquals(Ok(theirs), link.readSymlink())
         assertEquals("dotfile", theirs.readRaw())
@@ -83,7 +85,10 @@ class LinkAtTheNameTest {
 
         assertEquals(
             Ok(WriteWay.Renamed),
-            dir.writer().assertSuccess().writeText("a.txt", "mine", replaceLink = true).way(),
+            dir.writer()
+                .assertSuccess()
+                .use { it.writeText("a.txt", "mine", replaceLink = true) }
+                .way(),
         )
 
         assertEquals(Ok(false), link.isSymlink())
@@ -98,7 +103,10 @@ class LinkAtTheNameTest {
 
         assertEquals(
             Ok(WriteWay.Renamed),
-            dir.writer().assertSuccess().writeText("a.txt", "mine", replaceLink = true).way(),
+            dir.writer()
+                .assertSuccess()
+                .use { it.writeText("a.txt", "mine", replaceLink = true) }
+                .way(),
         )
 
         assertEquals("mine", link.readRaw())
@@ -113,7 +121,10 @@ class LinkAtTheNameTest {
 
         assertEquals(
             Ok(WriteWay.Renamed),
-            dir.writer().assertSuccess().writeText("a.txt", "mine", replaceLink = true).way(),
+            dir.writer()
+                .assertSuccess()
+                .use { it.writeText("a.txt", "mine", replaceLink = true) }
+                .way(),
         )
 
         assertEquals("mine", link.readRaw())
@@ -127,7 +138,10 @@ class LinkAtTheNameTest {
         val link = (dir / "a.txt").linkTo(theirs)
         dir.chmod(OWNER_ONLY_FOLDER).assertSuccess()
 
-        dir.privateWriter().assertSuccess().writeText("a.txt", "mine", replaceLink = true).assertSuccess()
+        dir.privateWriter()
+            .assertSuccess()
+            .use { it.writeText("a.txt", "mine", replaceLink = true) }
+            .assertSuccess()
 
         link.assertPermissions(0b110_000_000)
         assertEquals(before, theirs.permissions())
@@ -140,7 +154,10 @@ class LinkAtTheNameTest {
 
         assertEquals(
             Ok(WriteWay.Renamed),
-            dir.writer().assertSuccess().copyFrom(source, "copy.txt", replaceLink = true).way(),
+            dir.writer()
+                .assertSuccess()
+                .use { it.copyFrom(source, "copy.txt", replaceLink = true) }
+                .way(),
         )
 
         assertEquals(Ok(false), link.isSymlink())

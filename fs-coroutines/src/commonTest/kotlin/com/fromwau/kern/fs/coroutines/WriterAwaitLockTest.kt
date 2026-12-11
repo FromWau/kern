@@ -33,6 +33,7 @@ class WriterAwaitLockTest {
 
     @AfterTest
     fun cleanUp() {
+        writer.close()
         val _ = dir.deleteRecursively()
     }
 

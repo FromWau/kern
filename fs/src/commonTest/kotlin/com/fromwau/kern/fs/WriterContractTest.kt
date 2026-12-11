@@ -34,6 +34,7 @@ class WriterContractTest {
 
     @AfterTest
     fun cleanUp() {
+        writer.close()
         links.removeAll()
         dir.deleteTree()
     }
@@ -63,8 +64,8 @@ class WriterContractTest {
     }
     private val tryLock = { w: Writer, name: String -> w.tryLock(name).map { it.close() } }
     private val withLock = { w: Writer, name: String -> w.withLock(name) { "held" } }
-    private val childWriter = { w: Writer, name: String -> w.writer(name) }
-    private val childPrivateWriter = { w: Writer, name: String -> w.privateWriter(name) }
+    private val childWriter = { w: Writer, name: String -> w.writer(name).map { it.close() } }
+    private val childPrivateWriter = { w: Writer, name: String -> w.privateWriter(name).map { it.close() } }
 
     private fun FileOut.writeNew() = writeText("new").assertSuccess()
 
@@ -643,6 +644,7 @@ class WriterContractTest {
         assertEquals(root / "w" / "child", child.root)
         assertEquals(Ok(WriteWay.Renamed), child.writeText("f", "new").way())
         assertEquals("new", (rootPath / "w" / "child" / "f").readRaw())
+        child.close()
     }
 
     @Test
@@ -670,6 +672,7 @@ class WriterContractTest {
         assertEquals(root / "pw", child.root)
         assertEquals(true, child.isPrivate)
         (rootPath / "pw").assertPermissions(0b111_000_000)
+        child.close()
     }
 
     @Test

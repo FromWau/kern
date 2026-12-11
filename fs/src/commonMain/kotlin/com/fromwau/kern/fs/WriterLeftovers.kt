@@ -47,7 +47,9 @@ public fun Writer.discard(
     leftover: Leftover,
     throughLinks: Boolean = false,
 ): EmptyResult<FileError> {
-    if (throughLinks) whereItSits(leftover)?.let { found -> return found.flatMap { it.discard(leftover) } }
+    if (throughLinks) {
+        whereItSits(leftover)?.let { found -> return found.flatMap { writer -> writer.use { it.discard(leftover) } } }
+    }
     val copy = namesBelowRoot(leftover.copy).getOrElse { return Err(it) }
     if (leftover !is Leftover.StagedFolder) return delete(copy)
     // Looked up first, since taking the claim makes its file, which a stage already gone has no use for.
@@ -82,7 +84,9 @@ public fun Writer.restore(
     backup: Leftover.Backup,
     throughLinks: Boolean = false,
 ): EmptyResult<FileError> {
-    if (throughLinks) whereItSits(backup)?.let { found -> return found.flatMap { it.restore(backup) } }
+    if (throughLinks) {
+        whereItSits(backup)?.let { found -> return found.flatMap { writer -> writer.use { it.restore(backup) } } }
+    }
     val copyName = namesBelowRoot(backup.copy).getOrElse { return Err(it) }
     val fileName = namesBelowRoot(backup.file).getOrElse { return Err(it) }
     return named(copyName) { session ->

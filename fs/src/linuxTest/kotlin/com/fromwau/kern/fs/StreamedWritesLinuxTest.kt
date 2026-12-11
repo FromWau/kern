@@ -30,6 +30,7 @@ class StreamedWritesLinuxTest {
             SystemFileSystem.atomicMove(rootPath, moved)
             createDirectoriesRaw(rootPath)
         }
+        writer.close()
 
         assertEquals(Err(FileError.FolderReplaced(root)), written)
         assertEquals(emptyMap(), moved.tree())
@@ -49,6 +50,7 @@ class StreamedWritesLinuxTest {
             createDirectoriesRaw(rootPath)
             (moved / "notes.txt").chmod(0b100_100_100).assertSuccess()
         }
+        writer.close()
 
         assertIs<FileError.RestoreFailed>(assertIs<Err<FileError>>(written).error)
     }

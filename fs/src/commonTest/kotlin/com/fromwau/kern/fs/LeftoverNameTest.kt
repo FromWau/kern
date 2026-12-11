@@ -22,6 +22,7 @@ class LeftoverNameTest {
 
     @AfterTest
     fun cleanUp() {
+        writer.close()
         dir.deleteTree()
     }
 

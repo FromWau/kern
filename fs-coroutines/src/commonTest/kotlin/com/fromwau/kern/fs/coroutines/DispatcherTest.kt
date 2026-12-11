@@ -150,8 +150,9 @@ class DispatcherTest {
     @Test
     fun `awaitLock on a writer locks and releases on the dispatcher it is given and runs the block on the caller`() =
         inRealTime {
-            val writer = dir.writer().assertSuccess()
-            assertLockedThere { block -> writer.awaitLock(".app.lock", dispatcher = dispatcher) { block() } }
+            dir.writer().assertSuccess().use { writer ->
+                assertLockedThere { block -> writer.awaitLock(".app.lock", dispatcher = dispatcher) { block() } }
+            }
         }
 
     @Test

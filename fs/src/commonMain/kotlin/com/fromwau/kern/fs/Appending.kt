@@ -202,8 +202,8 @@ public enum class AppendState {
  */
 internal fun appendStateOf(
     deleted: Boolean?,
-    keyAtPath: Any?,
-    opened: Any,
+    keyAtPath: FileKey?,
+    opened: FileKey,
 ): AppendState = when {
     // Gone from every name, whatever name reached it: unlike a read, a magic link changes nothing here.
     deleted == true -> AppendState.Deleted

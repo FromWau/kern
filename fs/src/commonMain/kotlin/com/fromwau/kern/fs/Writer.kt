@@ -14,6 +14,8 @@ import com.fromwau.kern.result.onError
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.text.encodeUtf8
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlin.time.TimeSource
@@ -28,8 +30,9 @@ import kotlinx.io.files.Path
  * of such links, that is the folder the last one leads to. A target lying below another dangling link makes nothing.
  *
  * ```kotlin
- * val data = dirs.data.writer().getOrElse { return warn(it) }
- * data.writeText("notes/today.md", text).onError { println("not saved: $it") }
+ * dirs.data.writer().getOrElse { return warn(it) }.use { data ->
+ *     data.writeText("notes/today.md", text).onError { println("not saved: $it") }
+ * }
  * ```
  *
  * @param create false makes nothing, for a folder that must already be there, such as a backup disk's mount point.
@@ -48,8 +51,9 @@ public fun Path.writer(create: Boolean = true): Result<Writer, FileError> = newW
  * on a folder others may read before using it here.
  *
  * ```kotlin
- * val secrets = dirs.config.privateWriter().getOrElse { return warn(it) }
- * secrets.writeText("token", token).onError { println("token not saved: $it") }
+ * dirs.config.privateWriter().getOrElse { return warn(it) }.use { secrets ->
+ *     secrets.writeText("token", token).onError { println("token not saved: $it") }
+ * }
  * ```
  *
  * @return the writer; [FileError.Refused] naming the folder when another user owns it or its group or everyone else may
@@ -118,22 +122,31 @@ internal fun writerAt(
     root: Path,
     rootRule: RootRule?,
     asked: Path = root,
-): Result<Writer, FileError> = try {
-    openLevel(root).use { level ->
-        val key = level.key()
-        val writer = Writer(root, root, rootRule, rootKey = key, boundaryKey = key)
-        writer.refusedRoot(level, asked)?.let { Err(it) } ?: Ok(writer)
+): Result<Writer, FileError> {
+    var pin: FolderPin? = null
+    val made = try {
+        openLevel(root).use { level ->
+            val held = pinFolder(root, expected = level.key()).also { pin = it }
+            val key = held.key
+            val writer = Writer(root, root, rootRule, rootKey = key, boundaryKey = key, pins = listOf(held))
+            writer.refusedRoot(level, asked)?.let { Err(it) } ?: Ok(writer)
+        }
+    } catch (_: LevelMoved) {
+        Err(FileError.FolderReplaced(root))
+    } catch (e: Exception) {
+        Err(inaccessible(root, e))
     }
-} catch (_: LevelMoved) {
-    Err(FileError.FolderReplaced(root))
-} catch (e: Exception) {
-    Err(inaccessible(root, e))
+    if (made is Result.Error) pin?.close()
+    return made
 }
 
 /**
  * Writes, reads, moves, removes and locks below one folder, its [root], so a name you hand it can never reach outside.
- * Make one with [writer] or [privateWriter] and keep it as long as you like: it holds nothing open and needs no
- * closing. It reads as the [Reader] it is, and [reader] hands code that only reads a view that cannot write.
+ * Make one with [writer] or [privateWriter] and [close] it once done, best with `use`. It holds its root open while
+ * it lives, so the folder cannot be freed and its (device, inode) given to a new folder at its path that would pass
+ * for the root. A child writer holds the boundary it keeps too. Closing a writer leaves the writers made from it
+ * open, so close each on its own. After [close], every call answers [FileError.Closed]. It reads as the [Reader] it
+ * is, and [reader] hands code that only reads a view that cannot write.
  *
  * The rules every call keeps:
  * - A name is a relative path such as `"logs/app.log"`, checked by [relativePathProblem] before anything is looked
@@ -155,21 +168,37 @@ internal fun writerAt(
  *   with `keepAttributes`, its root, locks and appended files included: the umask may narrow that but never widen it.
  *   A file a write replaces by rename keeps that file's own mode.
  *
- * On the JVM, Android and Windows a folder swapped for a link just as a call reaches it can be followed, and on
- * Windows a root replaced by another folder can go unnoticed.
+ * On the JVM, Android and Windows a folder swapped for a link just as a call reaches it can be followed. Windows holds
+ * no folder open, since one held there could not be removed or renamed, so a root replaced by another folder can go
+ * unnoticed there. So can a root the JVM without FFM may not list, which it cannot hold either.
  */
 public class Writer internal constructor(
     override val root: Path,
     internal val boundary: Path,
     /** What this writer refuses of its root when it is private, or null for a shared one. */
     internal val rootRule: RootRule?,
-    private val rootKey: Any?,
-    internal val boundaryKey: Any?,
+    private val rootKey: FileKey?,
+    internal val boundaryKey: FileKey?,
+    /** The folders held open while this writer lives: its root, and its boundary when that is another folder. */
+    private val pins: List<AutoCloseable>,
     /** Where [boundary] is placed once built, for a stage's writer and its children, whose errors name it; or null. */
     internal val placedBoundary: Path? = null,
 ) : Reader {
+    @OptIn(ExperimentalAtomicApi::class)
+    private val closed = AtomicBoolean(false)
+
+    /** Lets go of the folders this writer holds, once; every call after it answers [FileError.Closed]. */
+    @OptIn(ExperimentalAtomicApi::class)
+    override fun close() {
+        if (closed.compareAndSet(expectedValue = false, newValue = true)) pins.forEach { it.close() }
+    }
+
+    /** [FileError.Closed] naming the root once this writer is closed, or null. */
+    @OptIn(ExperimentalAtomicApi::class)
+    private fun closedError(): Err<FileError>? = if (closed.load()) Err(shown(FileError.Closed(root))) else null
+
     /** This writer's reads alone, as a [Reader] that cannot be cast back to a [Writer]. */
-    public val reader: Reader = ReadOnlyReader(this)
+    public val reader: Reader = ReadOnlyReader(this, ownsWriter = false)
 
     /**
      * Whether this writer is private. A private one makes files `600` and folders `700`, and refuses a root another
@@ -697,7 +726,8 @@ public class Writer internal constructor(
     /**
      * A shared writer on the folder [name] below the root, made with the missing levels on the way as
      * [createDirectories] makes them, so `700` under a private writer. It keeps the boundary of the writer it was made
-     * from, for a stage's child the stage: a link in it may lead up as far as that boundary, and no further.
+     * from, for a stage's child the stage: a link in it may lead up as far as that boundary, and no further. It holds
+     * its root and that boundary open as its own, so close it on its own: closing this writer leaves it open.
      *
      * @return the writer, its [root] the folder's real path; [FileError.NotADirectory] when something else is there.
      */
@@ -708,7 +738,9 @@ public class Writer internal constructor(
      * and refused as [privateWriter] refuses one. The missing levels on the way are made as this writer makes folders.
      *
      * ```kotlin
-     * val keys = data.privateWriter("accounts/alice/keys").getOrElse { return warn(it) }
+     * data.privateWriter("accounts/alice/keys").getOrElse { return warn(it) }.use { keys ->
+     *     keys.writeText("alice.pem", pem).onError { println("key not saved: $it") }
+     * }
      * ```
      */
     public fun privateWriter(name: String): Result<Writer, FileError> = child(name, rootRule ?: RootRule.Private)
@@ -719,13 +751,19 @@ public class Writer internal constructor(
     ): Result<Writer, FileError> = named(name, makes = true) { session ->
         val rootMode = writerFolderMode(childRule.isPrivate || isPrivate)
         val folder = session.folder(name, makeFolders = true, folderMode, rootMode).getOrElse { return@named Err(it) }
-        try {
-            val writer = Writer(folder.path, boundary, childRule, folder.key(), boundaryKey, placedBoundary)
-            writer.refusedRoot(folder, asked = root / name)?.let { return@named Err(it) }
-            Ok(writer)
+        val pins = mutableListOf<FolderPin>()
+        val made = try {
+            pins += pinFolder(boundary, expected = boundaryKey)
+            val held = pinFolder(folder.path, expected = folder.key()).also { pins += it }
+            val writer = Writer(folder.path, boundary, childRule, held.key, boundaryKey, pins, placedBoundary)
+            writer.refusedRoot(folder, asked = root / name)?.let { Err(it) } ?: Ok(writer)
+        } catch (_: LevelMoved) {
+            Err(FileError.FolderReplaced(root))
         } catch (e: Exception) {
             Err(inaccessible(folder.path, e))
         }
+        if (made is Result.Error) pins.forEach { it.close() }
+        made
     }
 
     /** `Ok` while the root is still the folder this writer was made for, as every call checks first. */
@@ -858,13 +896,13 @@ public class Writer internal constructor(
      * [FileError.InvalidRelativePath] when [name] is no relative path below the root, or null. A leftover's name
      * passes, as a call that only reads or removes what is there takes it.
      */
-    private fun refused(name: String): Err<FileError>? = name
+    private fun refused(name: String): Err<FileError>? = closedError() ?: name
         .relativePathProblem { _, each -> each.plainNameProblem() }
         ?.let { Err(shown(FileError.InvalidRelativePath(root, name, it))) }
 
     /** [refused], refusing a leftover's name too, for a call that makes an entry at [name]. */
-    internal fun refusedToMake(name: String): Err<FileError>? =
-        name.relativePathProblem()?.let { Err(shown(FileError.InvalidRelativePath(root, name, it))) }
+    internal fun refusedToMake(name: String): Err<FileError>? = closedError()
+        ?: name.relativePathProblem()?.let { Err(shown(FileError.InvalidRelativePath(root, name, it))) }
 
     /** Runs [act] in the session [openNamedSession] opens for [name], as every call does first. */
     internal inline fun <T> named(
@@ -934,7 +972,9 @@ public class Writer internal constructor(
      * The folders from the boundary down to the root, opened and checked against what this writer recorded, for a call
      * given [asked].
      */
+    @OptIn(ExperimentalAtomicApi::class)
     internal fun openSession(asked: Path): Result<WriterSession, FileError> {
+        if (closed.load()) return Err(FileError.Closed(root))
         val levels = mutableListOf<Level>()
         val failure = try {
             levels += openLevel(boundary)

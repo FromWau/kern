@@ -23,8 +23,8 @@ import kotlinx.io.files.Path
  *
  * The stage's writer has the stage as its root and its boundary: a link the build makes or follows must stay inside
  * the stage, so `stage.switchSymlink("up", Path(".."))` is [FileError.Escapes], and so is a write through such a link
- * made some other way. A link to a folder inside the stage is followed. Once [name] is in place, that writer answers
- * [FileError.FolderReplaced].
+ * made some other way. A link to a folder inside the stage is followed. Once this call returns, that writer is closed
+ * and answers [FileError.Closed]; a child writer [build] makes from it is closed by [build].
  *
  * Its errors, and those of its children and of the [AppendFile]s, [ReadFile]s, [FileLock]s and leftover scans they
  * open, name each path in the stage as it will be once placed, such as `packages/1.0/lib/up` below the root, and the
@@ -82,14 +82,17 @@ internal fun Writer.makeStage(name: String): Result<WriterStage, FileError> = na
     val unopened = { lockFile: Path, failure: Exception -> writeFailed(path, failure, at = FailedAt.Claim(lockFile)) }
     val held = lockIn(Spot(spot.level, claim.name), unopened).getOrElse { return@named Err(it) }
     var made = false
+    var pin: FolderPin? = null
     val stageWriter = try {
         made = spot.level.makeFolder(stage.name, folderMode)
         val placed = shownPath(spot.level.pathOf(spot.name))
         spot.level.child(stage.name).use {
-            val key = it.key()
-            Writer(it.path, it.path, rootRule, rootKey = key, boundaryKey = key, placedBoundary = placed)
+            val held = pinFolder(it.path, expected = it.key()).also { stagePin -> pin = stagePin }
+            val key = held.key
+            Writer(it.path, it.path, rootRule, rootKey = key, boundaryKey = key, listOf(held), placedBoundary = placed)
         }
     } catch (e: Exception) {
+        pin?.close()
         if (made) spot.level.removeQuietly(stage.name, folder = true)
         spot.level.deleteQuietly(claim.name)
         held.close()
@@ -135,9 +138,10 @@ internal fun Writer.placeStage(
     Ok(Unit)
 }
 
-/** Removes what is left of [stage] and its claim, then lets go of the claim. */
+/** Closes [stage]'s writer, removes what is left of the stage and its claim, then lets go of the claim. */
 @PublishedApi
 internal fun Writer.removeStage(stage: WriterStage) {
+    stage.writer.close()
     // A stage that will not go is left for leftovers to find, and with its claim gone it can be discarded.
     val _ = deleteRecursively(stage.name)
     val _ = delete(stage.claimName)

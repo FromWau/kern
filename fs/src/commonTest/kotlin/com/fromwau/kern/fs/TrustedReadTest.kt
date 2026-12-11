@@ -76,6 +76,7 @@ class TrustedReadTest {
         val target = real.realPath().assertSuccess()
         assertEquals(RefusedBecause.OthersMayWrite to target, byPath.why to byPath.path)
         assertEquals(RefusedBecause.OthersMayWrite to target, byWriter.why to byWriter.path)
+        reader.close()
     }
 
     @Test
@@ -119,6 +120,7 @@ class TrustedReadTest {
         assertEquals(refused, reader.readBytes("config/rel.toml", trusted = true))
         assertEquals(refused, reader.openRead("config/rel.toml", trusted = true))
         assertEquals(refused, reader.readPrefix("config/rel.toml", maxBytes = 3, trusted = true))
+        reader.close()
     }
 
     @Test
@@ -138,6 +140,7 @@ class TrustedReadTest {
 
         assertEquals(refused, reader.readText("config/rel.toml"))
         assertEquals(refused, reader.openRead("config/rel.toml"))
+        reader.close()
     }
 
     @Test
@@ -156,6 +159,7 @@ class TrustedReadTest {
         )
 
         assertEquals(refused, reader.readText("config/rel.toml", trusted = true))
+        reader.close()
     }
 
     @Test
@@ -175,6 +179,7 @@ class TrustedReadTest {
             reader.root / "config" / "rel.toml",
         )
         assertEquals(Err(expected), refused)
+        reader.close()
     }
 
     @Test
@@ -207,6 +212,7 @@ class TrustedReadTest {
         )
 
         assertEquals(Err(refused), writer.readText("linked/app.toml", trusted = true))
+        writer.close()
     }
 
     @Test

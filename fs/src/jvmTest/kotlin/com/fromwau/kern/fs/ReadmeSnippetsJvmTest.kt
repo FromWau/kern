@@ -64,8 +64,9 @@ class ReadmeSnippetsJvmTest {
         published: Path,
         warn: (FileError) -> Unit,
     ) {
-        val dst = published.writer().getOrElse { return warn(it) }
-        val report = root.mirrorTo(dst, enter = { it.path.name != ".git" }).getOrElse { return warn(it) }
+        val report = published.writer().getOrElse { return warn(it) }.use { dst ->
+            root.mirrorTo(dst, enter = { it.path.name != ".git" }).getOrElse { return warn(it) }
+        }
         report.failures.forEach { warn(it.error) }
         report.notRemoved.forEach { warn(it) }
         (report.held + report.passedOver).forEach { println("passed over ${it.relative}: ${it.why}") }
@@ -117,30 +118,31 @@ class ReadmeSnippetsJvmTest {
             return if (relative.extension == "md") "${name.removeSuffix(".md")}.html" else name
         }
 
-        val site = siteFolder.writer().getOrElse { return warn(it) }
-        val report = pages.mirrorTo(
-            site,
-            symlinks = Symlinks.Inside,
-            keep = { it == Path(".git") || it == Path("CNAME") },
-            outputOf = ::pageOutput,
-            isCurrent = { source, existing ->
-                if (source.path.extension == "md") {
-                    existing.modifiedAt == source.modifiedAt
-                } else {
-                    existing.size == source.size && existing.modifiedAt == source.modifiedAt
-                }
-            },
-            copy = { source, out, name ->
-                val written = if (source.path.extension == "md") {
-                    source.path
-                        .readText(maxBytes = 1_048_576)
-                        .flatMap { out.writeText(name, render(it), modifiedAt = source.modifiedAt) }
-                } else {
-                    out.copyFrom(source.path, name, modifiedAt = source.modifiedAt)
-                }
-                written.map { }
-            },
-        ).getOrElse { return warn(it) }
+        val report = siteFolder.writer().getOrElse { return warn(it) }.use { site ->
+            pages.mirrorTo(
+                site,
+                symlinks = Symlinks.Inside,
+                keep = { it == Path(".git") || it == Path("CNAME") },
+                outputOf = ::pageOutput,
+                isCurrent = { source, existing ->
+                    if (source.path.extension == "md") {
+                        existing.modifiedAt == source.modifiedAt
+                    } else {
+                        existing.size == source.size && existing.modifiedAt == source.modifiedAt
+                    }
+                },
+                copy = { source, out, name ->
+                    val written = if (source.path.extension == "md") {
+                        source.path
+                            .readText(maxBytes = 1_048_576)
+                            .flatMap { out.writeText(name, render(it), modifiedAt = source.modifiedAt) }
+                    } else {
+                        out.copyFrom(source.path, name, modifiedAt = source.modifiedAt)
+                    }
+                    written.map { }
+                },
+            ).getOrElse { return warn(it) }
+        }
         siteReports += report
     }
 
@@ -281,8 +283,9 @@ class ReadmeSnippetsJvmTest {
             return if (wanted.size > 50) emptyList() else wanted
         }
 
-        val backup = backupDisk.writer(create = false).getOrElse { return warn(it) }
-        val report = disk.mirrorTo(backup, approveRemovals = ::fewRemovals).getOrElse { return warn(it) }
+        val report = backupDisk.writer(create = false).getOrElse { return warn(it) }.use { backup ->
+            disk.mirrorTo(backup, approveRemovals = ::fewRemovals).getOrElse { return warn(it) }
+        }
         if (report.removalsDeclined.isNotEmpty()) {
             println("${report.removalsDeclined.size} entries kept in the backup, check $disk")
         }
@@ -459,11 +462,12 @@ class ReadmeSnippetsJvmTest {
         version: String,
         files: Map<String, ByteArray>,
     ): EmptyResult<FileError> = result {
-        val packages = cache.writer().bind()
-        packages.createDirectoryAtomically("$name/$version") { stage ->
-            // A name such as ../evil is InvalidRelativePath, written nowhere, and the stage then goes.
-            for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
-        }.bind()
+        cache.writer().bind().use { packages ->
+            packages.createDirectoryAtomically("$name/$version") { stage ->
+                // A name such as ../evil is InvalidRelativePath, written nowhere, and the stage then goes.
+                for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
+            }.bind()
+        }
     }
 
     @Test
@@ -497,17 +501,18 @@ class ReadmeSnippetsJvmTest {
         version: String,
         files: Map<String, ByteArray>,
     ): EmptyResult<FileError> = result {
-        val packages = cache.writer().bind()
-        packages.createDirectoryAtomically("$name/$version") { stage ->
-            for ((file, bytes) in files) {
-                stage.writeBytes(file, bytes).onError { failure ->
-                    if (failure is FileError.NameRefused) {
-                        println("left out $file: $failure")
-                        continue
-                    }
-                }.bind()
-            }
-        }.bind()
+        cache.writer().bind().use { packages ->
+            packages.createDirectoryAtomically("$name/$version") { stage ->
+                for ((file, bytes) in files) {
+                    stage.writeBytes(file, bytes).onError { failure ->
+                        if (failure is FileError.NameRefused) {
+                            println("left out $file: $failure")
+                            continue
+                        }
+                    }.bind()
+                }
+            }.bind()
+        }
     }
 
     @Test
@@ -534,14 +539,15 @@ class ReadmeSnippetsJvmTest {
 
     /** The hooks install from docs/folders-and-moves.md, as written there. */
     private fun AppDirs.installHooks(hooks: Map<String, String>): EmptyResult<FileError> = result {
-        val tools = data.writer().bind()
-        tools.createDirectoryAtomically("tool") { stage ->
-            for ((name, script) in hooks) {
-                stage.writeText("hooks/$name", script, executable = true)
-                    .onError { println("hooks/$name not written: $it") }
-                    .bind()
-            }
-        }.bind()
+        data.writer().bind().use { tools ->
+            tools.createDirectoryAtomically("tool") { stage ->
+                for ((name, script) in hooks) {
+                    stage.writeText("hooks/$name", script, executable = true)
+                        .onError { println("hooks/$name not written: $it") }
+                        .bind()
+                }
+            }.bind()
+        }
     }
 
     @Test
@@ -565,9 +571,12 @@ class ReadmeSnippetsJvmTest {
         lines: Sequence<String>,
         report: (FileError) -> Unit,
     ) {
-        val state = dirs.state.writer().getOrElse { return report(it) }
-        val log = state.openAppend("app.log", Reopen.WhenMoved(), replaceLink = true).getOrElse { return report(it) }
-        log.use { for (line in lines) it.appendLine(line).onError { failure -> report(failure) } }
+        dirs.state.writer().getOrElse { return report(it) }.use { state ->
+            val log = state
+                .openAppend("app.log", Reopen.WhenMoved(), replaceLink = true)
+                .getOrElse { return report(it) }
+            log.use { for (line in lines) it.appendLine(line).onError { failure -> report(failure) } }
+        }
     }
 
     @Test
@@ -632,17 +641,18 @@ class ReadmeSnippetsJvmTest {
         dirs: AppDirs,
         confirm: (String) -> Boolean,
     ) {
-        val config = dirs.config.writer().getOrElse { return report(it) }
-        val scan = config.leftovers().getOrElse { return report(it) }
-        for ((file, leftovers) in scan.byFile()) {
-            val backups = leftovers.filterIsInstance<Leftover.Backup>()
-            val oldest = backups.firstOrNull() ?: continue
-            if (!confirm("$file may be cut short; restore it?")) continue
-            config.restore(oldest).onError {
-                report(it)
-                continue
+        dirs.config.writer().getOrElse { return report(it) }.use { config ->
+            val scan = config.leftovers().getOrElse { return report(it) }
+            for ((file, leftovers) in scan.byFile()) {
+                val backups = leftovers.filterIsInstance<Leftover.Backup>()
+                val oldest = backups.firstOrNull() ?: continue
+                if (!confirm("$file may be cut short; restore it?")) continue
+                config.restore(oldest).onError {
+                    report(it)
+                    continue
+                }
+                for (backup in backups.drop(1)) config.discard(backup).onError { report(it) }
             }
-            for (backup in backups.drop(1)) config.discard(backup).onError { report(it) }
         }
     }
 
@@ -795,8 +805,9 @@ class ReadmeSnippetsJvmTest {
         token: String,
         report: (FileError) -> Unit,
     ) {
-        val secrets = (dirs.state / "secrets").privateWriter().getOrElse { return report(it) }
-        secrets.writeText("token", token).onError { return report(it) }
+        (dirs.state / "secrets").privateWriter().getOrElse { return report(it) }.use { secrets ->
+            secrets.writeText("token", token).onError { return report(it) }
+        }
     }
 
     @Test
@@ -835,7 +846,7 @@ class ReadmeSnippetsJvmTest {
     @Test
     fun `the secret file is saved in a state folder a shared writer made for a log`() {
         val dirs = appDirs()
-        dirs.state.writer().assertSuccess().writeText("app.log", "started\n").assertSuccess()
+        dirs.state.writer().assertSuccess().use { it.writeText("app.log", "started\n") }.assertSuccess()
         dirs.state.chmod(0b111_101_101).assertSuccess()
         val reports = mutableListOf<FileError>()
 
@@ -891,11 +902,12 @@ class ReadmeSnippetsJvmTest {
         text: String,
         report: (FileError) -> Unit,
     ) {
-        val config = dst.writer().getOrElse { return report(it) }
-        config.writeText("sub/app.toml", text).onError { failure ->
-            when (failure) {
-                is FileError.Escapes -> println("${failure.path} leads to ${failure.resolved}")
-                else -> report(failure)
+        dst.writer().getOrElse { return report(it) }.use { config ->
+            config.writeText("sub/app.toml", text).onError { failure ->
+                when (failure) {
+                    is FileError.Escapes -> println("${failure.path} leads to ${failure.resolved}")
+                    else -> report(failure)
+                }
             }
         }
     }
@@ -962,7 +974,7 @@ class ReadmeSnippetsJvmTest {
             "late" to "c".encodeToByteArray(),
         )
 
-        unpack(stage.writer().assertSuccess(), manifest)
+        stage.writer().assertSuccess().use { unpack(it, manifest) }
 
         assertEquals(emptyList(), reports)
         val refused = "../escape is not a path in the package: BadName(index=0, name=.., problem=DotDot)"
@@ -973,8 +985,9 @@ class ReadmeSnippetsJvmTest {
 
     /** The link switch from docs/folders-and-moves.md, as written there. */
     private fun switchRelease(dirs: AppDirs) {
-        val data = dirs.data.writer().getOrElse { return report(it) }
-        data.switchSymlink("current", Path("release-43")).onError { return report(it) }
+        dirs.data.writer().getOrElse { return report(it) }.use { data ->
+            data.switchSymlink("current", Path("release-43")).onError { return report(it) }
+        }
     }
 
     @Test
@@ -1079,14 +1092,15 @@ class ReadmeSnippetsJvmTest {
         header: ByteArray,
         rows: Sequence<String>,
     ) {
-        val state = dirs.state.writer().getOrElse { return report(it) }
-        val csv = state
-            .openAppend(
-                "samples.csv",
-                Reopen.WhenMoved(onReopen = { file, _ -> file.append(header).onError(::report) }),
-            )
-            .getOrElse { return report(it) }
-        csv.use { for (row in rows) it.append("$row\n".encodeToByteArray()).onError(::report) }
+        dirs.state.writer().getOrElse { return report(it) }.use { state ->
+            val csv = state
+                .openAppend(
+                    "samples.csv",
+                    Reopen.WhenMoved(onReopen = { file, _ -> file.append(header).onError(::report) }),
+                )
+                .getOrElse { return report(it) }
+            csv.use { for (row in rows) it.append("$row\n".encodeToByteArray()).onError(::report) }
+        }
     }
 
     @Test

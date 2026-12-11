@@ -33,7 +33,7 @@ public fun Path.stamp(): Result<FileStamp, FileError.LookupError> {
  * one tick of the file system's clock can pass unseen.
  */
 public class FileStamp internal constructor(
-    private val key: Any?,
+    private val key: FileKey?,
     private val size: Long,
     private val modifiedAt: Instant,
     private val changedAt: Instant?,

@@ -93,13 +93,18 @@ public class FileSink(
      * one of its folders: the folders on the way keep to the writer's root, and a symlink planted at [name] is
      * replaced by a new file rather than written through. Everything else is as for a [path].
      *
+     * The sink borrows [writer]: you own it and close it, after the sink is closed, since each reopen of the file goes
+     * through it and a closed writer fails that write with [FileError.Closed].
+     *
      * ```kotlin
      * val state = dirs.state.writer().getOrElse { return warn(it) }
      * Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(FileSink(state, "app.log"))) }
      *     .onError { error -> Log.tag("App").w(error) { "no log file" } }
+     * // At exit, once the logger is closed:
+     * state.close()
      * ```
      *
-     * @param writer the writer on the folder the log lives in.
+     * @param writer the writer on the folder the log lives in, kept open by you for as long as the sink is.
      * @param name the log file's name below [writer]'s root, such as `"logs/app.log"`. One [writer] refuses is that
      *   write's [FileError.InvalidRelativePath].
      * @param sinkName names the sink in errors and health, as `name` does for a [path].

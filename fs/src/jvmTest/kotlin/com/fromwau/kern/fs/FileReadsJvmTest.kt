@@ -183,10 +183,10 @@ class FileReadsJvmTest {
     @Test
     fun `a writer read of a folder is NotRegularFile`() {
         createDirectoriesRaw(dir / "folder")
-        val writer = dir.writer().assertSuccess()
-
-        val expected = Err(FileError.NotRegularFile(writer.root / "folder", FileType.Directory))
-        assertEquals(expected, writer.readText("folder"))
+        dir.writer().assertSuccess().use { writer ->
+            val expected = Err(FileError.NotRegularFile(writer.root / "folder", FileType.Directory))
+            assertEquals(expected, writer.readText("folder"))
+        }
     }
 
     @Test
@@ -205,6 +205,7 @@ class FileReadsJvmTest {
             reader.join(FIFO_WAIT_MILLIS)
             fail("the read waited on the FIFO and answered $read")
         }
+        writer.close()
         assertEquals(Err(FileError.NotRegularFile(writer.root / "pipe", FileType.Fifo)), read)
     }
 

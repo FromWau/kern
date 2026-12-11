@@ -51,21 +51,23 @@ class NameLengthTest {
         assertEquals(writerLinkTooLong, writer.switchSymlink(over, Path("x")))
         val writerStageTooLong = Err(FileError.NameTooLong(writer.root / over, LongName.Stage, overBytes))
         assertEquals(writerStageTooLong, writer.createDirectoryAtomically(over) { })
+        writer.close()
         val stageTooLong = Err(FileError.NameTooLong(dir / "p" / over, LongName.Stage, overBytes))
         assertEquals(stageTooLong, (dir / "p" / over).createDirectoryAtomically { })
     }
 
     @Test
     fun `a stage and a link switch refuse exactly the names nameProblem with staged calls TooLongToStage`() {
-        val writer = dir.writer().assertSuccess()
-        for (name in listOf("é".repeat(106), "é".repeat(106) + "a", "€".repeat(71), "a".repeat(255))) {
-            val tooLong = name.nameProblem(staged = true) == NameProblem.TooLongToStage
-            val built = writer.createDirectoryAtomically(name) { }
-            val switched = writer.switchSymlink("links/$name", Path("x"))
+        dir.writer().assertSuccess().use { writer ->
+            for (name in listOf("é".repeat(106), "é".repeat(106) + "a", "€".repeat(71), "a".repeat(255))) {
+                val tooLong = name.nameProblem(staged = true) == NameProblem.TooLongToStage
+                val built = writer.createDirectoryAtomically(name) { }
+                val switched = writer.switchSymlink("links/$name", Path("x"))
 
-            assertEquals(tooLong, built.errorOrNull() is FileError.NameTooLong, "${name.length} characters")
-            assertEquals(tooLong, switched.errorOrNull() is FileError.NameTooLong, "${name.length} characters")
-            if (!tooLong) assertEquals(Ok(Unit), built, "${name.length} characters")
+                assertEquals(tooLong, built.errorOrNull() is FileError.NameTooLong, "${name.length} characters")
+                assertEquals(tooLong, switched.errorOrNull() is FileError.NameTooLong, "${name.length} characters")
+                if (!tooLong) assertEquals(Ok(Unit), built, "${name.length} characters")
+            }
         }
     }
 

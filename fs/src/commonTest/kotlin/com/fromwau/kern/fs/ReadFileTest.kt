@@ -142,6 +142,7 @@ class ReadFileTest {
             assertEquals(writer.root / "sub" / "f.txt", opened.path)
             assertEquals(listOf(Ok("one"), Ok("two")), opened.lines().toList())
         }
+        writer.close()
     }
 
     @Test
@@ -153,6 +154,7 @@ class ReadFileTest {
 
         assertEquals(listOf(Ok("a"), Ok("b")), lines)
         assertEquals(Err(FileError.NotFound(reader.root / "gone")), reader.openRead("gone"))
+        reader.close()
     }
 
     @Test

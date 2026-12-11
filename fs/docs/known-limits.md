@@ -54,7 +54,12 @@ copy of your own such as `.app.toml.before-my-edit.bak` is never counted.
   `ownerOnly`, before any content goes in.
 
 **A `Writer` on the JVM, Android and Windows** can follow a folder swapped for a link just as a call reaches it.
-[Writer](writer.md#reference) says more.
+
+- A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows holds no
+  folder open, since a held folder there could not be removed or renamed, so a root replaced there can go unnoticed.
+- On the JVM without native access, or off Linux, a root the process may not list is held by nothing, so a replaced
+  root can go unnoticed there too.
+- [Writer](writer.md#permissions-and-platforms) says more.
 
 **`createDirectoryAtomically` on the JVM and Android** can replace an empty folder made at the path between the last
 check and the rename. java.nio has no rename that refuses one. A folder with entries, a file or a link there is

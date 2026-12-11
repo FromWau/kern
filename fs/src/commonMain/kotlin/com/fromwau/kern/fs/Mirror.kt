@@ -16,8 +16,9 @@ import kotlin.time.Duration
  * [keep] keeps it.
  *
  * ```kotlin
- * val published = dirs.data.writer("site").getOrElse { return warn(it) }
- * val report = site.mirrorTo(published, enter = { it.path.name != ".git" }).getOrElse { return warn(it) }
+ * val report = (dirs.data / "site").writer().getOrElse { return warn(it) }.use { published ->
+ *     site.mirrorTo(published, enter = { it.path.name != ".git" }).getOrElse { return warn(it) }
+ * }
  * if (!report.isClean) report.unclean.forEach { warn("not mirrored: $it") }
  * ```
  *

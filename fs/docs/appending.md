@@ -52,9 +52,12 @@ fun Writer.openAppend(
 ### Append to a log another tool rotates
 
 ```kotlin
-val state = dirs.state.writer().getOrElse { return report(it) }
-val log = state.openAppend("app.log", Reopen.WhenMoved(), replaceLink = true).getOrElse { return report(it) }
-log.use { for (line in lines) it.appendLine(line).onError { failure -> report(failure) } }
+dirs.state.writer().getOrElse { return report(it) }.use { state ->
+    val log = state
+        .openAppend("app.log", Reopen.WhenMoved(), replaceLink = true)
+        .getOrElse { return report(it) }
+    log.use { for (line in lines) it.appendLine(line).onError { failure -> report(failure) } }
+}
 ```
 
 `replaceLink = true` suits a log only your app writes. Someone may put a link at its name, before the open or after a

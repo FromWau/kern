@@ -399,7 +399,9 @@ class FilesLinuxTest {
 
     @Test
     fun `a Writer write onto a read-only file is WriteFailed for Denied and leaves it intact`() =
-        assertReadOnlyRefused { file -> checkNotNull(file.parent).writer().assertSuccess().writeText(file.name, "new") }
+        assertReadOnlyRefused { file ->
+            checkNotNull(file.parent).writer().assertSuccess().use { it.writeText(file.name, "new") }
+        }
 
     @Test
     fun `a rename in a folder that may not be written fails Denied naming the file`() {

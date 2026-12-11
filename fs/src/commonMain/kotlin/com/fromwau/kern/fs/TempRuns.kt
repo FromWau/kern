@@ -88,7 +88,7 @@ internal class RunTempClaim(
     fun release(): EmptyResult<FileError> {
         released = true
         try {
-            return writer.clearAndRemoveRoot()
+            return writer.use { it.clearAndRemoveRoot() }
         } finally {
             lock.deleteFileAndRelease()
         }
@@ -107,7 +107,7 @@ internal class RunTempClaim(
 internal fun AppDirs.claimRunTemp(): Result<RunTempClaim, FileError> {
     temp.runs.notALink().onError { return Err(it) }
     makeFolders(temp.runs, SHARED_FOLDER_MODE).onError { return Err(it) }
-    val run = temp.runs.runsWriter().getOrElse { return Err(it) }.runPath(temp)
+    val run = temp.runs.runsRoot().getOrElse { return Err(it) }.runPath(temp)
     val lock = when (val taken = run.runLock().acquireLock(Duration.ZERO, unopened = run.unclaimable())) {
         is Result.Success -> taken.value
         is Result.Error -> {
@@ -205,7 +205,7 @@ internal fun AppDirs.clearStaleTempRuns(beforeClaim: (Path) -> Unit): Result<Sta
  */
 internal fun Path.clearStaleRun(): EmptyResult<FileError> = writerAt(this, RootRule.Trusted)
     .mapError { if (it is FileError.FolderReplaced && isVacant()) FileError.NotFound(this) else it }
-    .flatMap { it.clearAndRemoveRoot() }
+    .flatMap { writer -> writer.use { it.clearAndRemoveRoot() } }
     .flatMap { runLock().delete().orIfNotFound { } }
 
 /** What [clearStaleTempRuns] did: the run folders it [cleared], and why each one it could not clear [failed]. */
@@ -262,14 +262,14 @@ private fun AppDirs.staleRuns(
         yield(StaleRun.Halted(it))
         return@sequence
     }
-    val runsWriter = when (val judged = runs.runsWriter()) {
+    val runsRoot = when (val judged = runs.runsRoot()) {
         is Result.Success -> judged.value
         is Result.Error -> {
             if (judged.error !is FileError.NotFound) yield(StaleRun.Halted(judged.error))
             return@sequence
         }
     }
-    val entries = when (val listed = runsWriter.root.list()) {
+    val entries = when (val listed = runsRoot.list()) {
         is Result.Success -> listed.value
         is Result.Error -> {
             if (listed.error !is FileError.NotFound) yield(StaleRun.Halted(listed.error))
@@ -352,10 +352,11 @@ private fun Path.unclaimable(
 private val Path.runs: Path get() = parent ?: Path(".")
 
 /**
- * A writer on this folder holding the runs' folders, refused as [RootRule.Trusted] refuses a root: [FileError.Refused]
- * when another user owns it or its group or everyone else may write it.
+ * The real path of this folder holding the runs' folders, judged as [RootRule.Trusted] judges a writer's root:
+ * [FileError.Refused] when another user owns it or its group or everyone else may write it.
  */
-private fun Path.runsWriter(): Result<Writer, FileError> = newWriter(RootRule.Trusted, create = false)
+private fun Path.runsRoot(): Result<Path, FileError> =
+    newWriter(RootRule.Trusted, create = false).map { writer -> writer.use { it.root } }
 
 /**
  * [FileError.NotADirectory] for a symlink at this path itself, which a writer on it would follow, naming the link by
@@ -364,8 +365,8 @@ private fun Path.runsWriter(): Result<Writer, FileError> = newWriter(RootRule.Tr
 private fun Path.notALink(): EmptyResult<FileError> =
     if (isSymlink(this)) Err(FileError.NotADirectory(folderOrDot().oneName() / name, FileType.Symlink)) else Ok(Unit)
 
-/** [run] in the real folder this writer is on, its own name never resolved, so a link at it is not followed. */
-private fun Writer.runPath(run: Path): Path = Path(root, run.name)
+/** [run] in this real folder, its own name never resolved, so a link at it is not followed. */
+private fun Path.runPath(run: Path): Path = Path(this, run.name)
 
 /** The file a run holds the lock on for as long as it uses this temp folder, beside the folder itself. */
 private fun Path.runLock(): Path = sibling(".$name.lock")

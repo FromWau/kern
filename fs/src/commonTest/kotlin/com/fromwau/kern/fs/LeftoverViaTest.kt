@@ -40,7 +40,10 @@ class LeftoverViaTest {
 
         assertEquals(link, pending.backup.via)
         assertEquals(listOf(link), link.leftovers().assertSuccess().map { it.via })
-        root().writer().assertSuccess().restore(pending.backup, throughLinks = true).assertSuccess()
+        root().writer()
+            .assertSuccess()
+            .use { it.restore(pending.backup, throughLinks = true) }
+            .assertSuccess()
         assertEquals("whole", file.readRaw())
     }
 
@@ -53,7 +56,10 @@ class LeftoverViaTest {
 
         assertEquals(folder, pending.backup.via)
         assertEquals(listOf(folder), (folder / "l.md").leftovers().assertSuccess().map { it.via })
-        root().writer().assertSuccess().restore(pending.backup, throughLinks = true).assertSuccess()
+        root().writer()
+            .assertSuccess()
+            .use { it.restore(pending.backup, throughLinks = true) }
+            .assertSuccess()
         assertEquals("whole", file.readRaw())
     }
 
@@ -62,12 +68,16 @@ class LeftoverViaTest {
         val file = leaveBackupInDotfiles()
         createDirectoriesRaw(root() / "a")
         links.make(root() / "a" / "b", Path("../../dotfiles/b"))
-        val writer = dir.writer().assertSuccess().writer("root").assertSuccess()
+        val writer = dir.writer()
+            .assertSuccess()
+            .use { it.writer("root") }
+            .assertSuccess()
 
         val pending = writer.writeText("a/b/l.md", "new").assertError<FileError.PendingBackup>()
 
         assertEquals(real / "root" / "a" / "b", pending.backup.via)
         writer.restore(pending.backup, throughLinks = true).assertSuccess()
+        writer.close()
         assertEquals("whole", file.readRaw())
     }
 
@@ -76,7 +86,10 @@ class LeftoverViaTest {
         val file = leaveBackupInDotfiles()
         val link = links.make(root() / "x", Path("../dotfiles"))
         val inLink = Path("x") / "b" / "l.md"
-        val writer = dir.writer().assertSuccess().writer("root").assertSuccess()
+        val writer = dir.writer()
+            .assertSuccess()
+            .use { it.writer("root") }
+            .assertSuccess()
 
         val byPath = (root() / inLink).writeText("new").assertError<FileError.PendingBackup>()
         val byWriter = writer.writeText(inLink.toString(), "new").assertError<FileError.PendingBackup>()
@@ -84,9 +97,11 @@ class LeftoverViaTest {
         assertEquals(null, byPath.backup.via)
         assertEquals(null, byWriter.backup.via)
         assertEquals(listOf(real / "root" / "x"), writer.leftovers(depth = Int.MAX_VALUE).assertSuccess().passedOver)
+        writer.close()
         val linked = link.writer(create = false).assertSuccess()
         val backup = linked.leftovers(depth = 1).assertSuccess().oldestBackups().values.single()
         linked.restore(backup).assertSuccess()
+        linked.close()
         assertEquals("whole", file.readRaw())
     }
 

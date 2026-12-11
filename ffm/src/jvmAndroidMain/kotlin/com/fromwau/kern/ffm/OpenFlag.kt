@@ -18,6 +18,7 @@ public enum class OpenFlag(
     CLOEXEC(0x80000, 0x80000),
     DIRECTORY(0x10000, 0x4000),
     NOFOLLOW(0x20000, 0x8000),
+    PATH(0x200000, 0x200000),
     ;
 
     /** This flag's value on the CPU this process runs on. */

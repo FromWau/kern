@@ -21,9 +21,9 @@ internal actual fun tryOsLock(
     // Java cannot ask a channel for its file key, so the path's is read before the open: should the file be deleted
     // between the open and the lock, the path names another key or none once the lock is held. A missing file is made
     // first, so that there is a key to read.
-    val before: Any?
+    val before: PathKey
     val opened = try {
-        if (keyAt(lockFile) == NoFile) openChannel(lockFile, permissions, newMode).close()
+        if (keyAt(lockFile) == PathKey.Missing) openChannel(lockFile, permissions, newMode).close()
         before = keyAt(lockFile)
         openChannel(lockFile, permissions, newMode)
     } catch (e: Exception) {
@@ -32,7 +32,7 @@ internal actual fun tryOsLock(
     val outcome = try {
         when {
             // Deleted again between the two opens, so another claimant is at work on it.
-            before == NoFile -> OsLock.Busy(holderPid = null)
+            before == PathKey.Missing -> OsLock.Busy(holderPid = null)
             // A null tryLock means another process holds it. java.nio exposes no F_GETLK, so it cannot be named.
             opened.tryLock() != null -> null
             else -> OsLock.Busy(holderPid = null)
@@ -51,7 +51,7 @@ internal actual fun tryOsLock(
         }
         return outcome
     }
-    return OsLock.Held(before) { opened.close() }
+    return OsLock.Held((before as? PathKey.Found)?.key) { opened.close() }
 }
 
 // NIO, not RandomAccessFile, opens with FILE_SHARE_DELETE on Windows, and the lock file is deleted while held.
@@ -67,8 +67,8 @@ private fun openChannel(
     )
 }
 
-public actual fun fileKeyOrNull(path: Path): Any? = try {
-    keyAt(path).takeUnless { it == NoFile }
+public actual fun fileKeyOrNull(path: Path): FileKey? = try {
+    (keyAt(path) as? PathKey.Found)?.key
 } catch (_: Exception) {
     null
 }

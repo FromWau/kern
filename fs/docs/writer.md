@@ -11,8 +11,9 @@ link into a dotfiles folder is read and written through `Path` calls, as
 Part of [`fs`](../README.md).
 
 ```kotlin
-val data = dirs.data.writer().getOrElse { return warn(it) }
-data.writeText("notes/today.md", text).onError { println("not saved: $it") }
+dirs.data.writer().getOrElse { return warn(it) }.use { data ->
+    data.writeText("notes/today.md", text).onError { println("not saved: $it") }
+}
 ```
 
 ## Rules
@@ -24,7 +25,15 @@ These hold for every call on a writer. The details at the end of this section co
 - `Path.writer()` makes the folder and each missing folder above it. It answers a `Writer` whose `root` is the
   folder's real path.
 - With `create = false` it makes nothing, and a missing folder is `NotFound`.
-- A writer holds nothing open and needs no closing. Keep it as long as you like.
+- **A writer holds its root open until you close it**, so the folder cannot be freed and its place taken by a new
+  folder that would pass for the root. Close it once done, best with `use { }`. An app that writes for its whole run
+  closes it at exit.
+- After `close()` every call answers `Closed(root)`. A second `close()` does nothing.
+- Each writer holds its own root. Closing a writer leaves the child writers made from it open, so close each on its
+  own.
+- You close what you make: a writer from `Path.writer()`, `privateWriter()`, `writer(name)` or
+  `privateWriter(name)`, and a reader from `Path.reader()` or `privateReader()`. The stage of
+  `createDirectoryAtomically` is closed when that call returns, and the `temp` of `withRunTemp` when its block ends.
 - **The root is checked on every call.** A root moved, removed or replaced by another folder or a link is
   `FolderReplaced(root)`, and nothing is done. Make a new writer to write at the new folder.
 - **On Linux native, macOS and iOS, every folder above the root must be readable, not only searchable.** The writer
@@ -117,9 +126,10 @@ val config = data.readText("app.toml", maxBytes = 1_048_576).orIfNotFound { "" }
 ### Keep a secret
 
 ```kotlin
-val secrets = (dirs.state / "secrets").privateWriter().getOrElse { return warn(it) }
-secrets.writeText("token", token).onError { println("token not saved: $it") }
-val saved = secrets.readText("token").getOrElse { return warn(it) }
+(dirs.state / "secrets").privateWriter().getOrElse { return warn(it) }.use { secrets ->
+    secrets.writeText("token", token).onError { println("token not saved: $it") }
+    val saved = secrets.readText("token").getOrElse { return warn(it) }
+}
 ```
 
 Keep secrets in a folder of their own below `state`. A log or any other shared writer that makes `state` makes it
@@ -141,16 +151,20 @@ call was given. A private writer reads only a file nobody else may change or rea
 ### Read without making anything
 
 ```kotlin
-val data = dirs.data.reader().getOrElse { return warn(it) }
-for (name in data.list("notes").getOrElse { return warn(it) }) println(name)
+dirs.data.reader().getOrElse { return warn(it) }.use { data ->
+    for (name in data.list("notes").getOrElse { return warn(it) }) println(name)
+}
 ```
 
 `reader()` answers a `Reader` with the writer's reads, under the same rules: `readText`, `readBytes`, `readPrefix`,
 `openRead`, `readSymlink`, `realName`, `info`, `list` and `root`. It never makes anything, so a missing folder is
 `NotFound`. Use it for a read-only command such as `status`. `privateReader()` reads as a private writer reads.
 
+A reader holds the folder open as a writer does. Close it once done, and its calls then answer `Closed`.
+
 A `Writer` is a `Reader`, so code that only reads can take either. Say you hold a writer and want to hand it to such
 code without letting it write. Pass `writer.reader`, a view with the same reads that cannot be cast back to a `Writer`.
+The view holds nothing of its own, so its `close()` does nothing. It answers `Closed` once its writer is closed.
 
 ### Import a file the user picked
 
@@ -182,16 +196,18 @@ with its backup a `Leftover.Backup` that `restore` puts back.
 ### Append to a log another tool rotates
 
 ```kotlin
-val state = dirs.state.writer().getOrElse { return warn(it) }
-val log = state.openAppend("app.log", Reopen.WhenMoved()).getOrElse { return warn(it) }
-log.use { it.appendLine("started") }
+dirs.state.writer().getOrElse { return warn(it) }.use { state ->
+    val log = state.openAppend("app.log", Reopen.WhenMoved()).getOrElse { return warn(it) }
+    log.use { it.appendLine("started") }
+}
 ```
 
 ### Hold a lock around some work
 
 ```kotlin
-val state = dirs.state.writer().getOrElse { return warn(it) }
-state.withLock(".sync.lock") { syncNow() }.onError { println("not synced: $it") }
+dirs.state.writer().getOrElse { return warn(it) }.use { state ->
+    state.withLock(".sync.lock") { syncNow() }.onError { println("not synced: $it") }
+}
 ```
 
 To wait by suspending instead, use `awaitLock` from [`fs-coroutines`](../../fs-coroutines/README.md).
@@ -206,7 +222,8 @@ val installed: EmptyResult<FileError> = result {
 }
 ```
 
-Nobody sees the folder half built. A failed `bind()` removes the stage.
+Nobody sees the folder half built. A failed `bind()` removes the stage. The stage writer is closed when
+`createDirectoryAtomically` returns, so a call on it after that answers `Closed`.
 
 The stage is the stage writer's boundary. A link the build makes or follows must stay inside it, so one to `..` is
 `Escapes`.
@@ -235,11 +252,12 @@ data.switchSymlink("current", Path("releases/43")).onError { println("still on t
 ### Tell a link that leads out from other failures
 
 ```kotlin
-val config = dst.writer().getOrElse { return report(it) }
-config.writeText("sub/app.toml", text).onError { failure ->
-    when (failure) {
-        is FileError.Escapes -> println("${failure.path} leads to ${failure.resolved}")
-        else -> report(failure)
+dst.writer().getOrElse { return report(it) }.use { config ->
+    config.writeText("sub/app.toml", text).onError { failure ->
+        when (failure) {
+            is FileError.Escapes -> println("${failure.path} leads to ${failure.resolved}")
+            else -> report(failure)
+        }
     }
 }
 ```
@@ -251,10 +269,11 @@ config.writeText("sub/app.toml", text).onError { failure ->
 ### Use a folder that is a link to another place
 
 ```kotlin
-val work = (notes.root / "work").writer(create = false).getOrElse { return warn(it) }
-work.writeText("todo.md", text).onError { warn(it) }
-val scan = work.leftovers().getOrElse { return warn(it) }
-for (backup in scan.oldestBackups().values) work.restore(backup).onError { warn(it) }
+(notes.root / "work").writer(create = false).getOrElse { return warn(it) }.use { work ->
+    work.writeText("todo.md", text).onError { warn(it) }
+    val scan = work.leftovers().getOrElse { return warn(it) }
+    for (backup in scan.oldestBackups().values) work.restore(backup).onError { warn(it) }
+}
 ```
 
 - In a writer on `notes`, `work -> ../dotfiles/work` leads out, so every name below it is `Escapes`.
@@ -266,27 +285,29 @@ for (backup in scan.oldestBackups().values) work.restore(backup).onError { warn(
 ### Write a config kept in a dotfiles repo
 
 ```kotlin
-val config = dirs.config.writer().getOrElse { return warn(it) }
-config.writeText(name, text).onError { refused ->
-    val linked = refused is FileError.Escapes ||
-        refused is FileError.NotRegularFile && refused.type == FileType.Symlink
-    if (!linked) return warn(refused)
-    val path = config.root / name
-    val leadsTo = path.realPath().getOrElse { missing ->
-        // Nothing there yet: follow the links at the name, at most 40 as Linux does, to the first that is none.
-        var placed = path
-        var followed = 0
-        while (followed++ < 40) {
-            val target = placed.readSymlink().getOrNull() ?: break
-            placed = if (target.isAbsolute) target else (placed.parent ?: Path(".")) / target
+dirs.config.writer().getOrElse { return warn(it) }.use { config ->
+    config.writeText(name, text).onError { refused ->
+        val linked = refused is FileError.Escapes ||
+            refused is FileError.NotRegularFile && refused.type == FileType.Symlink
+        if (!linked) return warn(refused)
+        val path = config.root / name
+        val leadsTo = path.realPath().getOrElse { missing ->
+            // Nothing there yet: follow the links at the name, at most 40 as Linux does,
+            // to the first that is none.
+            var placed = path
+            var followed = 0
+            while (followed++ < 40) {
+                val target = placed.readSymlink().getOrNull() ?: break
+                placed = if (target.isAbsolute) target else (placed.parent ?: Path(".")) / target
+            }
+            if (placed.readSymlink().getOrNull() != null) return warn(missing)
+            val folder = (placed.parent ?: placed).realPath().getOrElse { return warn(it) }
+            folder / placed.name
         }
-        if (placed.readSymlink().getOrNull() != null) return warn(missing)
-        val folder = (placed.parent ?: placed).realPath().getOrElse { return warn(it) }
-        folder / placed.name
+        val repo = dotfiles.realPath().getOrElse { return warn(it) }
+        if (leadsTo.relativeTo(repo) == null) return warn(FileError.Escapes(path, repo, leadsTo))
+        path.writeText(text, WriteMode.Replace).onError { return warn(it) }
     }
-    val repo = dotfiles.realPath().getOrElse { return warn(it) }
-    if (leadsTo.relativeTo(repo) == null) return warn(FileError.Escapes(path, repo, leadsTo))
-    path.writeText(text, WriteMode.Replace).onError { return warn(it) }
 }
 ```
 
@@ -304,12 +325,14 @@ config.writeText(name, text).onError { refused ->
 ### Hand part of the folder to other code
 
 ```kotlin
-val plugin = data.writer("plugins/$id").getOrElse { return warn(it) }
+data.writer("plugins/$id").getOrElse { return warn(it) }.use { plugin ->
+    runPlugin(id, plugin)
+}
 ```
 
-A child writer has its own root. It keeps the boundary of the writer it was made from, so a link in it may lead up as
-far as that boundary and no further. A child of a child keeps the same one. For a stage's child the boundary is the
-stage, which its errors name as placed.
+A child writer has its own root and holds it on its own, so closing `data` leaves it open. It keeps the boundary of
+the writer it was made from, so a link in it may lead up as far as that boundary and no further. A child of a child
+keeps the same one. For a stage's child the boundary is the stage, which its errors name as placed.
 
 The parent makes the missing folders on the way to the child's root as it makes any folder. Under a shared writer
 that is `755`, or narrower as the umask says. Under a private one it is `700`.
@@ -465,5 +488,9 @@ when each one comes.
   call runs is never entered.
 - The JVM, Android and Windows reach each folder by its path and check it just before use, so a folder swapped
   for a link in that moment is followed.
-- On Windows a root replaced by another folder may go unnoticed, since the JVM there cannot tell one folder from
-  another.
+- Linux and Android hold a writer's root open as a path alone, with `O_PATH`, so a root its owner may write and enter
+  but not list still works on the JVM and Android.
+- Windows holds no folder open, since a held folder there could not be removed or renamed. The JVM there cannot tell
+  one folder from another either, so a root replaced by another folder may go unnoticed.
+- On the JVM without native access, or on a JVM off Linux, a writer holds its root by listing it. A root the process
+  may not list is then held by nothing, and one replaced may go unnoticed.

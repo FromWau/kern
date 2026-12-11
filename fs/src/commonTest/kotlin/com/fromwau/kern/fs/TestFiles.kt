@@ -9,6 +9,7 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -59,14 +60,21 @@ internal fun Path.readRaw(): String = openFileSource(this)
 
 /**
  * Deletes a tree, each symlink in it as a link, then removes the run folder once it holds no more test directories.
+ * A folder in it still held open by this process, as by a writer left unclosed, fails the test once it is deleted.
  */
 internal fun Path.deleteTree() {
+    val held = if (parent == runDir) heldFoldersBelow(this) else emptyList()
+    deleteTreeOnly()
+    check(held.isEmpty()) { "still held open: $held" }
+}
+
+private fun Path.deleteTreeOnly() {
     if (isSymlink(this)) {
         // A lookup follows links, so a dangling one would read as nothing there and be left behind.
         deleteLink(this)?.let { throw it }
     } else {
         if (followedMetadataOrNull(this)?.isDirectory == true) {
-            fileCalls.list(this).forEach { it.deleteTree() }
+            fileCalls.list(this).forEach { it.deleteTreeOnly() }
         }
         fileCalls.delete(this, mustExist = false)
     }
@@ -113,7 +121,7 @@ internal fun walkedFile(
 internal fun Result<Copied, FileError>.way(): Result<WriteWay?, FileError> = map { (it as? Written)?.way }
 
 /** Which file this name stands for, so a test can tell a file replaced by rename from one written in place. */
-internal fun Path.fileKey(): Any = checkNotNull(fileKeyOrNull(this)) { "no file key for $this" }
+internal fun Path.fileKey(): FileKey = checkNotNull(fileKeyOrNull(this)) { "no file key for $this" }
 
 /** Asserts this path's permissions are [bits] where the platform has any; Windows has none. */
 internal fun Path.assertPermissions(bits: Int) {
@@ -221,3 +229,23 @@ internal fun Path.hardLinkedTo(target: Path): Boolean {
     assertEquals(null, refused)
     return true
 }
+
+/**
+ * What this process holds open at [folder] or below it, as `/proc/self/fd` names each, one removed since included; null
+ * where there is no such folder to read, as on Apple and Windows.
+ */
+internal fun heldOpenAtOrBelow(folder: Path): List<String>? {
+    val fds = Path("/proc/self/fd").list().getOrNull() ?: return null
+    val real = folder.realPath().getOrNull() ?: folder
+    return fds
+        .mapNotNull { fd -> fd.readSymlink().getOrNull()?.toString()?.removeSuffix(" (deleted)") }
+        .filter { it == real.toString() || it.startsWith("$real/") }
+}
+
+// Files are left out: a test that stands in for a killed write leaves its temp open on purpose.
+private fun heldFoldersBelow(folder: Path): List<String> = heldOpenAtOrBelow(folder)
+    .orEmpty()
+    .filter { followedMetadataOrNull(Path(it))?.isDirectory == true }
+
+/** How many descriptors this process holds open on the folder at [path] itself, as [heldOpenAtOrBelow] reads them. */
+internal fun heldOpenCount(path: Path): Int? = heldOpenAtOrBelow(path)?.count { it == path.toString() }

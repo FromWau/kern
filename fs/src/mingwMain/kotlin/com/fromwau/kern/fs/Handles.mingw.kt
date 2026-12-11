@@ -65,24 +65,20 @@ internal fun HANDLE.deleted(): Boolean? = memScoped {
 internal fun HANDLE.readStandardInfo(info: FILE_STANDARD_INFO): Boolean =
     GetFileInformationByHandleEx(this, FileStandardInfo, info.ptr, sizeOf<FILE_STANDARD_INFO>().convert()) != 0
 
-/** What tells one file from another on Windows: the volume it is on and its index there, its device and inode. */
-internal data class FileKey(
-    val volume: ULong,
-    val idHigh: ULong,
-    val idLow: ULong,
-)
-
 /**
- * The [FileKey] of the file open here, or null when Windows refuses, with the reason in [lastWindowsError]. A file
- * system without a 128-bit id, such as FAT, gives its 64-bit index, which on NTFS is the same id's low half.
+ * The [FileKey] of the file open here: its volume's serial number and its 128-bit id there, or null when Windows
+ * refuses, with the reason in [lastWindowsError]. A file system without a 128-bit id, such as FAT, gives its 64-bit
+ * index, which on NTFS is the same id's low half.
  */
 internal fun HANDLE.fileKey(): FileKey? = memScoped {
     val id = alloc<kern_fs_file_id>()
-    if (GetFileId(this@fileKey, id.ptr) != 0) return@memScoped FileKey(id.volume, id.idHigh, id.idLow)
+    if (GetFileId(this@fileKey, id.ptr) != 0) {
+        return@memScoped FileKey(id.volume.toLong(), inode = id.idLow.toLong(), inodeHigh = id.idHigh.toLong())
+    }
     val info = alloc<BY_HANDLE_FILE_INFORMATION>()
     if (GetFileInformationByHandle(this@fileKey, info.ptr) == 0) return@memScoped null
     val index = info.nFileIndexHigh.toULong() shl 32 or info.nFileIndexLow.toULong()
-    FileKey(info.dwVolumeSerialNumber.toULong(), idHigh = 0u, idLow = index)
+    FileKey(device = info.dwVolumeSerialNumber.toLong(), inode = index.toLong())
 }
 
 /** Writes all of [bytes] through [handle], open on [path], answering why it could not. */

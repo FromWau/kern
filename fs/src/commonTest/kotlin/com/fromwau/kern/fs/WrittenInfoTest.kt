@@ -21,6 +21,7 @@ class WrittenInfoTest {
 
     @AfterTest
     fun cleanUp() {
+        writer.close()
         dir.deleteTree()
     }
 
@@ -133,6 +134,7 @@ class WrittenInfoTest {
         val written = assertIs<Written>(private.writeText("token", "t").assertSuccess())
 
         assertEquals(private.info("token").assertSuccess(), written.info)
+        private.close()
         if (dir.permissions().assertSuccess() == null) return
         assertEquals(Permissions(0b110_000_000), written.info.permissions)
     }

@@ -155,6 +155,7 @@ class StreamReadsJvmTest {
         val writer = dir.writer().assertSuccess()
 
         val read = readWhileWriting("abcdef".encodeToByteArray()) { writer.readPrefix("pipe", 4, streams = true) }
+        writer.close()
 
         assertEquals("abcd", read.assertSuccess().decodeToString())
     }
@@ -174,6 +175,7 @@ class StreamReadsJvmTest {
         val writer = dir.writer().assertSuccess()
 
         val read = readWhileWriting("x".encodeToByteArray()) { writer.readText("pipe", streams = true) }
+        writer.close()
 
         assertEquals(Ok("x"), read)
     }
@@ -181,10 +183,10 @@ class StreamReadsJvmTest {
     @Test
     fun `a writer read of a folder with streams is NotRegularFile`() {
         createDirectoriesRaw(dir / "folder")
-        val writer = dir.writer().assertSuccess()
-
-        val expected = Err(FileError.NotRegularFile(writer.root / "folder", FileType.Directory))
-        assertEquals(expected, writer.readBytes("folder", streams = true))
+        dir.writer().assertSuccess().use { writer ->
+            val expected = Err(FileError.NotRegularFile(writer.root / "folder", FileType.Directory))
+            assertEquals(expected, writer.readBytes("folder", streams = true))
+        }
     }
 
     @Test

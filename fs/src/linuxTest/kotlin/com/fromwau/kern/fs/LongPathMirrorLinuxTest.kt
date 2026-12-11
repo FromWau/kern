@@ -66,7 +66,7 @@ class LongPathMirrorLinuxTest {
     fun `a mirror of a source deeper than PATH_MAX fails the entry past it and makes the folders above it`() {
         makeDeepTree()
 
-        val report = src.mirrorTo(dst.writer().assertSuccess()).assertSuccess()
+        val report = dst.writer().assertSuccess().use { src.mirrorTo(it) }.assertSuccess()
 
         val failure = report.failures.single()
         assertEquals(SystemCause.NameTooLong, assertIs<FileError.Inaccessible>(failure.error).cause)

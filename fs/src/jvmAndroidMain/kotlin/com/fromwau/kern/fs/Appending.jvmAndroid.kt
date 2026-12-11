@@ -10,10 +10,8 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.Path as JavaPath
 
 private const val OPEN_ATTEMPTS = 4
@@ -59,10 +57,13 @@ private fun openStream(
             throw e
         }
         // Windows has no file key, so there only a missing file is noticed.
-        val kept = after == null || after != NoFile && after == before
+        val kept = after == PathKey.Untold || after is PathKey.Found && after == before
         // A stream has no call to set its file's mode, so it goes by the path, which named the open file when last
         // checked.
-        if (kept) return Ok(StreamAppendFile(path, out.withPermissionsAt(path, permissions), opened = after))
+        if (kept) {
+            val opened = (after as? PathKey.Found)?.key
+            return Ok(StreamAppendFile(path, out.withPermissionsAt(path, permissions), opened))
+        }
         // Created, moved or deleted around the open: the stream may hold a file the path no longer names.
         out.close()
     }
@@ -72,7 +73,7 @@ private fun openStream(
 private class StreamAppendFile(
     override val path: Path,
     private val out: FileOutputStream,
-    private val opened: Any?,
+    private val opened: FileKey?,
 ) : AppendFile {
     @Volatile
     private var closed = false
@@ -135,18 +136,18 @@ private class StreamAppendFile(
         } catch (e: Exception) {
             // java.nio throws a plain FileSystemException for ENOTDIR, so kern's own lookup decides missing or refused.
             when (val looked = path.metadata()) {
-                is Result.Error -> if (looked.error is FileError.NotFound) NoFile else return looked
+                is Result.Error -> if (looked.error is FileError.NotFound) PathKey.Missing else return looked
                 is Result.Success -> return Err(inaccessible(path, e))
             }
         }
         // Without file keys, as on Windows, the file is opened so that it cannot be deleted or moved while open.
-        if (opened == null) return Ok(if (now == NoFile) AppendState.Unknown else AppendState.Same)
+        if (opened == null) return Ok(if (now == PathKey.Missing) AppendState.Unknown else AppendState.Same)
         val deleted = linkCount(opened)?.let { it == 0 }
-        return Ok(appendStateOf(deleted, keyAtPath = now, opened))
+        return Ok(appendStateOf(deleted, keyAtPath = (now as? PathKey.Found)?.key, opened))
     }
 
     /** How many names the open file has, read through [descriptor]; null without `/proc`, as on macOS. */
-    private fun linkCount(key: Any): Int? = try {
+    private fun linkCount(key: FileKey): Int? = try {
         descriptor(key)?.let { Files.getAttribute(it, "unix:nlink") as? Int }
     } catch (_: Exception) {
         null
@@ -157,7 +158,7 @@ private class StreamAppendFile(
      * without `/proc`. Java hides a stream's descriptor number, so it is found by its file key, which no other file
      * can have while this one is open.
      */
-    private fun descriptor(key: Any): JavaPath? {
+    private fun descriptor(key: FileKey): JavaPath? {
         val link = descriptorLink?.takeIf { keyOrNull(it) == key } ?: findDescriptor(key)
         descriptorLink = link
         return link
@@ -205,27 +206,32 @@ private inline fun <T> uninterrupted(block: () -> T): T {
     }
 }
 
-private fun findDescriptor(key: Any): JavaPath? = try {
+private fun findDescriptor(key: FileKey): JavaPath? = try {
     Files.newDirectoryStream(Paths.get("/proc/self/fd")).use { links -> links.firstOrNull { keyOrNull(it) == key } }
 } catch (_: Exception) {
     null
 }
 
 // A descriptor closed meanwhile, or one with nothing to read, such as a socket, has no key.
-private fun keyOrNull(path: JavaPath): Any? = try {
-    keyOf(path)
+private fun keyOrNull(path: JavaPath): FileKey? = try {
+    (keyAt(path) as? PathKey.Found)?.key
 } catch (_: Exception) {
     null
 }
 
-/** Stands for a path that names nothing, where a null key means the platform has no file keys at all. */
-internal object NoFile
+/** What [keyAt] finds at a path. */
+internal sealed interface PathKey {
+    data class Found(val key: FileKey) : PathKey
 
-/** The device and inode behind [path], [NoFile] when it names nothing, or null where the platform has no keys. */
-internal fun keyAt(path: Path): Any? = try {
-    keyOf(path.toNio())
-} catch (_: NoSuchFileException) {
-    NoFile
+    /** Nothing is at the path. */
+    data object Missing : PathKey
+
+    /** This platform cannot tell files apart, as the JVM on Windows. */
+    data object Untold : PathKey
 }
 
-private fun keyOf(path: JavaPath): Any? = Files.readAttributes(path, BasicFileAttributes::class.java).fileKey()
+/** The key of the file at [path], a link at it followed. */
+internal fun keyAt(path: Path): PathKey = keyAt(path.toNio())
+
+/** The key of the file at [path], a link at it followed; throws why it could not be read, unless nothing is there. */
+internal expect fun keyAt(path: JavaPath): PathKey

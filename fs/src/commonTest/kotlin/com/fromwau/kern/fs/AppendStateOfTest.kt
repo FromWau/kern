@@ -4,7 +4,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class AppendStateOfTest {
-    private val opened = "opened"
+    private val opened = FileKey(device = 1, inode = 1)
+    private val other = FileKey(device = 1, inode = 2)
 
     @Test
     fun `a file with no name left is Deleted even where the path names it`() {
@@ -20,13 +21,13 @@ class AppendStateOfTest {
 
     @Test
     fun `a path naming another file or nothing is Moved while the file keeps a name`() {
-        assertEquals(AppendState.Moved, appendStateOf(deleted = false, keyAtPath = "other", opened))
+        assertEquals(AppendState.Moved, appendStateOf(deleted = false, keyAtPath = other, opened))
         assertEquals(AppendState.Moved, appendStateOf(deleted = false, keyAtPath = null, opened))
     }
 
     @Test
     fun `a path naming another file is Unknown where the link count cannot be read`() {
-        assertEquals(AppendState.Unknown, appendStateOf(deleted = null, keyAtPath = "other", opened))
+        assertEquals(AppendState.Unknown, appendStateOf(deleted = null, keyAtPath = other, opened))
         assertEquals(AppendState.Unknown, appendStateOf(deleted = null, keyAtPath = null, opened))
     }
 }

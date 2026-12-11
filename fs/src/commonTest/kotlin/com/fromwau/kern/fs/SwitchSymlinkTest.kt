@@ -131,7 +131,7 @@ class SwitchSymlinkTest {
 
         assertEquals(listOf<Leftover>(expected), dir.leftoversIn().assertSuccess().found)
         assertEquals(Ok(listOf<Leftover>(expected)), current.leftovers())
-        assertEquals(Ok(Unit), dir.writer().assertSuccess().discard(expected))
+        assertEquals(Ok(Unit), dir.writer().assertSuccess().use { it.discard(expected) })
         assertEquals(listOf(target), SystemFileSystem.list(dir))
         assertEquals("x", target.readRaw())
     }

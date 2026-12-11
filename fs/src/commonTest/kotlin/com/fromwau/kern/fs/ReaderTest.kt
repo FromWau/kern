@@ -53,11 +53,12 @@ class ReaderTest {
         assertEquals(Ok(Path("notes/today.md")), reader.readSymlink("current"))
         assertEquals(FileType.Symlink, reader.info("current", followLinks = false).assertSuccess().type)
         assertEquals(5L, reader.info("current").assertSuccess().size)
+        reader.close()
     }
 
     @Test
     fun `a reader can not be used as a Writer`() {
-        assertFalse(rootPath.reader().assertSuccess() is Writer)
+        assertFalse(rootPath.reader().assertSuccess().use { it is Writer })
     }
 
     @Test
@@ -65,7 +66,7 @@ class ReaderTest {
         fun names(reader: Reader) = reader.list()
         (rootPath / "a").writeRaw("a")
 
-        assertEquals(Ok(listOf("a")), names(rootPath.writer().assertSuccess()))
+        assertEquals(Ok(listOf("a")), rootPath.writer().assertSuccess().use { names(it) })
     }
 
     @Test
@@ -79,6 +80,7 @@ class ReaderTest {
         assertEquals(root, reader.root)
         assertEquals(Ok("a"), reader.readText("a"))
         assertEquals("Reader(root=$root, isPrivate=false)", reader.toString())
+        writer.close()
     }
 
     @Test
@@ -86,7 +88,7 @@ class ReaderTest {
         createDirectoriesRaw(rootPath / "notes")
         (rootPath / "notes" / "today.md").writeRaw("t")
 
-        assertEquals(Ok("notes/today.md"), rootPath.reader().assertSuccess().realName("notes/today.md"))
+        assertEquals(Ok("notes/today.md"), rootPath.reader().assertSuccess().use { it.realName("notes/today.md") })
     }
 
     @Test
@@ -94,7 +96,7 @@ class ReaderTest {
         createDirectoriesRaw(rootPath / "releases" / "43")
         (rootPath / "current").createSymlink(Path("releases/43")).assertSuccess()
 
-        assertEquals(Ok("releases/43"), rootPath.reader().assertSuccess().realName("current"))
+        assertEquals(Ok("releases/43"), rootPath.reader().assertSuccess().use { it.realName("current") })
     }
 
     @Test
@@ -103,7 +105,7 @@ class ReaderTest {
         (rootPath / "notes" / "today.md").writeRaw("t")
         (rootPath / "today").createSymlink(root / "notes" / "today.md").assertSuccess()
 
-        assertEquals(Ok("notes/today.md"), rootPath.reader().assertSuccess().realName("today"))
+        assertEquals(Ok("notes/today.md"), rootPath.reader().assertSuccess().use { it.realName("today") })
     }
 
     @Test
@@ -114,7 +116,7 @@ class ReaderTest {
         (rootPath / "live").createSymlink(Path("current")).assertSuccess()
         (rootPath / "app").createSymlink(Path("live/app")).assertSuccess()
 
-        assertEquals(Ok("releases/43/app"), rootPath.reader().assertSuccess().realName("app"))
+        assertEquals(Ok("releases/43/app"), rootPath.reader().assertSuccess().use { it.realName("app") })
     }
 
     @Test
@@ -122,7 +124,7 @@ class ReaderTest {
         createDirectoriesRaw(rootPath / "notes")
         (rootPath / "notes" / "here").createSymlink(Path(".")).assertSuccess()
 
-        assertEquals(Ok("notes"), rootPath.reader().assertSuccess().realName("notes/here"))
+        assertEquals(Ok("notes"), rootPath.reader().assertSuccess().use { it.realName("notes/here") })
     }
 
     @Test
@@ -130,14 +132,17 @@ class ReaderTest {
         createDirectoriesRaw(rootPath / "notes" / "inner")
         (rootPath / "notes" / "back").createSymlink(Path("inner/..")).assertSuccess()
 
-        assertEquals(Ok("notes"), rootPath.reader().assertSuccess().realName("notes/back"))
+        assertEquals(Ok("notes"), rootPath.reader().assertSuccess().use { it.realName("notes/back") })
     }
 
     @Test
     fun `realName of a link to dot at the root is null for the root`() {
         (rootPath / "self").createSymlink(Path(".")).assertSuccess()
 
-        assertEquals<Result<String?, FileError>>(Ok(null), rootPath.reader().assertSuccess().realName("self"))
+        assertEquals<Result<String?, FileError>>(
+            Ok(null),
+            rootPath.reader().assertSuccess().use { it.realName("self") },
+        )
     }
 
     @Test
@@ -145,7 +150,10 @@ class ReaderTest {
         createDirectoriesRaw(rootPath / "a")
         (rootPath / "a" / "up").createSymlink(Path("..")).assertSuccess()
 
-        assertEquals<Result<String?, FileError>>(Ok(null), rootPath.reader().assertSuccess().realName("a/up"))
+        assertEquals<Result<String?, FileError>>(
+            Ok(null),
+            rootPath.reader().assertSuccess().use { it.realName("a/up") },
+        )
     }
 
     @Test
@@ -154,14 +162,17 @@ class ReaderTest {
         (outside / "secret").writeRaw("s")
         (rootPath / "out").createSymlink(outside / "secret").assertSuccess()
 
-        rootPath.reader().assertSuccess().realName("out").assertError<FileError.Escapes>()
+        rootPath.reader().assertSuccess().use { it.realName("out") }.assertError<FileError.Escapes>()
     }
 
     @Test
     fun `realName of a link whose target is missing is NotFound`() {
         (rootPath / "dangling").createSymlink(Path("missing")).assertSuccess()
 
-        assertEquals(Err(FileError.NotFound(root / "dangling")), rootPath.reader().assertSuccess().realName("dangling"))
+        assertEquals(
+            Err(FileError.NotFound(root / "dangling")),
+            rootPath.reader().assertSuccess().use { it.realName("dangling") },
+        )
     }
 
     @Test
@@ -170,12 +181,12 @@ class ReaderTest {
         (outside / "secret").writeRaw("s")
         (rootPath / "out").createSymlink(outside).assertSuccess()
 
-        rootPath.reader().assertSuccess().readText("out/secret").assertError<FileError.Escapes>()
+        rootPath.reader().assertSuccess().use { it.readText("out/secret") }.assertError<FileError.Escapes>()
     }
 
     @Test
     fun `a reader refuses a name that leaves its root`() {
-        rootPath.reader().assertSuccess().readText("../x").assertError<FileError.InvalidRelativePath>()
+        rootPath.reader().assertSuccess().use { it.readText("../x") }.assertError<FileError.InvalidRelativePath>()
     }
 
     @Test
@@ -184,6 +195,7 @@ class ReaderTest {
         SystemFileSystem.atomicMove(rootPath, dir / "moved")
 
         assertEquals(Err(FileError.FolderReplaced(root)), reader.list())
+        reader.close()
     }
 
     @Test
@@ -203,21 +215,25 @@ class ReaderTest {
         rootPath.chmod(OWNER_ONLY_FOLDER).assertSuccess()
         (rootPath / "open").writeRaw("o").chmod(0b110_100_100).assertSuccess()
         (rootPath / "token").writeRaw("t").chmod(0b110_000_000).assertSuccess()
-        val reader = rootPath.privateReader().assertSuccess()
-        if (!hasPermissions()) return
-        val info = (rootPath / "open").info().assertSuccess()
+        rootPath.privateReader().assertSuccess().use { reader ->
+            if (!hasPermissions()) return
+            val info = (rootPath / "open").info().assertSuccess()
 
-        assertEquals(
-            Err(FileError.Refused(root / "open", info, RefusedBecause.OthersMayRead, root / "open")),
-            reader.readText("open"),
-        )
-        assertEquals(Ok("t"), reader.readText("token"))
+            assertEquals(
+                Err(FileError.Refused(root / "open", info, RefusedBecause.OthersMayRead, root / "open")),
+                reader.readText("open"),
+            )
+            assertEquals(Ok("t"), reader.readText("token"))
+        }
     }
 
     @Test
     fun `a private reader names its root and says it is private`() {
         rootPath.chmod(OWNER_ONLY_FOLDER).assertSuccess()
 
-        assertEquals("Reader(root=$root, isPrivate=true)", rootPath.privateReader().assertSuccess().toString())
+        assertEquals(
+            "Reader(root=$root, isPrivate=true)",
+            rootPath.privateReader().assertSuccess().use { it.toString() },
+        )
     }
 }

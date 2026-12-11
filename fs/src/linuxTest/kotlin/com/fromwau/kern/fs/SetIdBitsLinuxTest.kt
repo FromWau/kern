@@ -35,6 +35,7 @@ class SetIdBitsLinuxTest {
 
         writer.writeText(renamed.name, "new").assertSuccess()
         writer.writeText(inPlace.name, "new", inPlace = true).assertSuccess()
+        writer.close()
 
         assertEquals(listOf(0b111_101_101, 0b111_101_101), listOf(renamed.fullMode(), inPlace.fullMode()))
     }

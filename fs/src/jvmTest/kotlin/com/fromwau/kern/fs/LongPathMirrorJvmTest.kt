@@ -50,7 +50,7 @@ class LongPathMirrorJvmTest {
         }
         check(built) { "the tree deeper than PATH_MAX could not be made" }
 
-        val report = src.mirrorTo(dst.writer().assertSuccess()).assertSuccess()
+        val report = dst.writer().assertSuccess().use { src.mirrorTo(it) }.assertSuccess()
 
         val failure = report.failures.single()
         assertEquals(SystemCause.NameTooLong, assertIs<FileError.Inaccessible>(failure.error).cause)

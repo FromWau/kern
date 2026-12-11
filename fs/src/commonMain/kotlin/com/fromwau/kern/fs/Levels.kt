@@ -4,6 +4,8 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.result.Result
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.io.files.Path
 
 /**
@@ -20,7 +22,7 @@ internal interface Level : WriteFolder, HeldFolder {
     fun info(): FileInfo
 
     /** What tells this folder from any other, as [fileKeyOrNull] reads it, or null where the platform cannot tell. */
-    fun key(): Any?
+    fun key(): FileKey?
 
     /** What is at [name] itself, a link being [FileType.Symlink], or null when nothing is. */
     fun typeOf(name: String): FileType?
@@ -105,6 +107,45 @@ internal fun holdFolderByPath(path: Path): HeldFolder {
     return PathLevel(path)
 }
 
+/**
+ * Holds the folder at [path] open until closed, so its inode cannot be freed and given to a new folder there while a
+ * [Writer] still tells its root by (device, inode). Linux and Android hold it with `O_PATH`, which needs no read
+ * permission. Elsewhere it is held readable, and the JVM without FFM holds nothing in a folder it may not list.
+ * Windows holds nothing. Throws [LevelMoved] when no folder is there, or why it could not be opened.
+ */
+internal expect fun pinFolder(path: Path): FolderPin
+
+/** A folder [pinFolder] holds open until closed. */
+internal class FolderPin(
+    /** What tells the folder held from any other, as [Level.key] reads it, or null where nothing is held or read. */
+    val key: FileKey?,
+    private val release: () -> Unit,
+) : AutoCloseable {
+    override fun close() = release()
+}
+
+/** Called by each [pinFolder] of a writer's folder while it is set, with its path, once its key is read. */
+@OptIn(ExperimentalAtomicApi::class)
+internal val testBeforePin = AtomicReference<((Path) -> Unit)?>(null)
+
+/**
+ * [pinFolder] of [path], the folder whose key a writer read as [expected], so the folder it checks against is the folder
+ * it holds: [LevelMoved] when the folder held is another by now. Its key is the held folder's own, or [expected] where
+ * nothing is held.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+internal fun pinFolder(
+    path: Path,
+    expected: FileKey?,
+): FolderPin {
+    testBeforePin.load()?.invoke(path)
+    val pin = pinFolder(path)
+    val held = pin.key ?: return FolderPin(expected, pin::close)
+    if (expected == null || held == expected) return pin
+    pin.close()
+    throw LevelMoved(path)
+}
+
 /** [Level.readLinkText] as a path, which drops a trailing slash. */
 internal fun Level.readLink(name: String): Path = Path(readLinkText(name))
 
@@ -133,7 +174,7 @@ internal class PathLevel(override val path: Path) :
     WriteFolder by PathFolder(path, followLinks = false) {
     override fun info(): FileInfo = fileInfoAt(path)
 
-    override fun key(): Any? = fileKeyOrNull(path)
+    override fun key(): FileKey? = fileKeyOrNull(path)
 
     override fun typeOf(name: String): FileType? = ownFileTypeAt(pathOf(name))
 

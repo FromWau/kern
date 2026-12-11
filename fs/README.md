@@ -52,8 +52,8 @@ pages that cover each job in depth.
 ## Three habits that cover most code
 
 - Write your app's own folders through a `Writer`. `dirs.data.writer()` gives you one for the data folder. Every
-  name you pass it stays below that folder, and no symlink in it leads a write outside.
-  [Writer](docs/writer.md) covers it.
+  name you pass it stays below that folder, and no symlink in it leads a write outside. Close it once done, best
+  with `use { }`. [Writer](docs/writer.md) covers it.
 - Use the plain `Path` calls for a path the user picked, and for a config that may be a link into a dotfiles folder.
 - Read with `trusted = true` when a file must be yours alone, such as a config that runs commands. The read then
   refuses a file someone else owns, or one the group or others may write, and the same of its folder.

@@ -77,7 +77,7 @@ internal actual fun sleepMillis(millis: Long): Boolean {
 
 // No access rights: reading a file's identity needs none.
 @OptIn(ExperimentalForeignApi::class)
-public actual fun fileKeyOrNull(path: Path): Any? {
+public actual fun fileKeyOrNull(path: Path): FileKey? {
     val handle = openExisting(path, access = 0u) ?: return null
     val key = handle.fileKey()
     CloseHandle(handle)

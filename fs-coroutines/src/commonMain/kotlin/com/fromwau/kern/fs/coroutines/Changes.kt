@@ -2,6 +2,7 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileInfo
+import com.fromwau.kern.fs.FileKey
 import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.Permissions
 import com.fromwau.kern.fs.canonicalPath
@@ -231,7 +232,7 @@ private suspend fun awaitMissingFolder(
 private class MissingSpot(
     val below: Path,
     val watched: Path?,
-    val identity: Any?,
+    val identity: FileKey?,
 ) {
     fun isStillMissing(): Boolean = !below.isFolder() && watched?.let(::fileKeyOrNull) == identity
 }
@@ -275,7 +276,7 @@ private fun Path.above(): Path? = parent ?: Path(".").takeIf { !isAbsolute && it
  * The identity of the folder each path in [chain] is in, looked up through any link on the way, so a link above
  * pointed elsewhere or a folder put at its path answers another identity.
  */
-private fun Path.folderIdentities(chain: List<Path>?): List<Any?> =
+private fun Path.folderIdentities(chain: List<Path>?): List<FileKey?> =
     (chain ?: listOf(this)).map { stop -> fileKeyOrNull(stop.above() ?: stop) }
 
 /**

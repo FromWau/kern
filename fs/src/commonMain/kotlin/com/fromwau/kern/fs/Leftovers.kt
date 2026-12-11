@@ -18,12 +18,13 @@ import kotlin.uuid.Uuid
  * as worth checking rather than proving it wrong. Each kind but [UnnamedTemp] names the file as its `file`.
  *
  * ```kotlin
- * val config = dirs.config.writer().getOrElse { return warn(it) }
- * for (leftover in config.leftovers().getOrElse { return warn(it) }.found) {
- *     when (leftover) {
- *         is Leftover.Backup -> println("${leftover.file} may be cut short; its old content is in ${leftover.copy}")
- *         is Leftover.PartialBackup, is Leftover.Temp, is Leftover.UnnamedTemp, is Leftover.StagedFolder,
- *         is Leftover.StagedLink -> config.discard(leftover).onError { println("not discarded: $it") }
+ * dirs.config.writer().getOrElse { return warn(it) }.use { config ->
+ *     for (leftover in config.leftovers().getOrElse { return warn(it) }.found) {
+ *         when (leftover) {
+ *             is Leftover.Backup -> println("${leftover.file} may be cut short; old content in ${leftover.copy}")
+ *             is Leftover.PartialBackup, is Leftover.Temp, is Leftover.UnnamedTemp, is Leftover.StagedFolder,
+ *             is Leftover.StagedLink -> config.discard(leftover).onError { println("not discarded: $it") }
+ *         }
  *     }
  * }
  * ```

@@ -149,7 +149,7 @@ fun Path.writer(create: Boolean = true): Result<Writer, FileError>
 fun Path.privateWriter(create: Boolean = true): Result<Writer, FileError>
 fun Path.reader(): Result<Reader, FileError>
 fun Path.privateReader(): Result<Reader, FileError>
-interface Reader {
+interface Reader : AutoCloseable {
     val root: Path
     fun readText(
         name: String,

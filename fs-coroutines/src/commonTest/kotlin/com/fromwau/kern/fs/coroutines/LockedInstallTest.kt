@@ -70,7 +70,7 @@ class LockedInstallTest {
     @Test
     fun `the locked install waits for another install of the version and answers LockBusy after its wait`() =
         runTest {
-            (dirs.cache / "locks" / "tool").writer().assertSuccess()
+            (dirs.cache / "locks" / "tool").writer().assertSuccess().close()
             (dirs.cache / "locks" / "tool" / "1.0.lock").tryLock().assertSuccess().use {
                 val busy = dirs
                     .installLocked("tool", "1.0", mapOf("a" to "a".encodeToByteArray()))
@@ -91,10 +91,11 @@ class LockedInstallTest {
         }
         runCurrent()
 
-        (dirs.cache / "packages").writer().assertSuccess()
-            .createDirectoryAtomically("tool/1.0") { stage -> stage.writeText("a", "first").assertSuccess() }
-            .assertSuccess()
+        (dirs.cache / "packages").writer().assertSuccess().use { packages ->
+            packages.createDirectoryAtomically("tool/1.0") { stage -> stage.writeText("a", "first").assertSuccess() }
+        }.assertSuccess()
         first.close()
+        locks.close()
 
         assertEquals(Ok(Unit), waiter.await())
         assertTrue(testScheduler.currentTime > 0, "the install did not wait")
@@ -167,9 +168,10 @@ class LockedInstallTest {
     @Test
     fun `the switch of the version in use waits for another switch and answers LockBusy after its wait`() =
         runTest {
-            val locks = (dirs.cache / "locks").writer().assertSuccess()
-            locks.tryLock("tool/current.lock").assertSuccess().use {
-                assertEquals(30.seconds, dirs.useVersion("tool", "1.0").assertError<FileError.LockBusy>().waited)
+            (dirs.cache / "locks").writer().assertSuccess().use { locks ->
+                locks.tryLock("tool/current.lock").assertSuccess().use {
+                    assertEquals(30.seconds, dirs.useVersion("tool", "1.0").assertError<FileError.LockBusy>().waited)
+                }
             }
         }
 
@@ -182,8 +184,9 @@ class LockedInstallTest {
         dirs.installLocked("bar", "1.0", one).assertSuccess()
 
         assertEquals(Ok("a"), (dirs.cache / "packages" / "bar" / "1.0" / "a").readText())
-        val packages = (dirs.cache / "packages").writer().assertSuccess()
-        assertEquals(setOf(".bar.lock", "bar", "bar.lock"), packages.list().assertSuccess().toSet())
+        (dirs.cache / "packages").writer().assertSuccess().use { packages ->
+            assertEquals(setOf(".bar.lock", "bar", "bar.lock"), packages.list().assertSuccess().toSet())
+        }
     }
 }
 
@@ -194,16 +197,18 @@ internal suspend fun AppDirs.installLocked(
     files: Map<String, ByteArray>,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): EmptyResult<FileError> = result {
-    val locks = (cache / "locks").writer().bind()
-    val packages = (cache / "packages").writer().bind()
-    locks.awaitLock("$name/$version.lock", wait = 30.seconds, dispatcher = dispatcher) {
-        packages.createDirectoryAtomically("$name/$version") { stage ->
-            for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
-        }.orElse { failure ->
-            val installed = failure is FileError.AlreadyExists && failure.type == FileType.Directory
-            if (installed) Ok(Unit) else Err(failure)
-        }.bind()
-    }.bind()
+    (cache / "locks").writer().bind().use { locks ->
+        (cache / "packages").writer().bind().use { packages ->
+            locks.awaitLock("$name/$version.lock", wait = 30.seconds, dispatcher = dispatcher) {
+                packages.createDirectoryAtomically("$name/$version") { stage ->
+                    for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
+                }.orElse { failure ->
+                    val installed = failure is FileError.AlreadyExists && failure.type == FileType.Directory
+                    if (installed) Ok(Unit) else Err(failure)
+                }.bind()
+            }.bind()
+        }
+    }
 }
 
 /** The switch of the version in use from fs's docs/folders-and-moves.md, as written there. */
@@ -211,9 +216,11 @@ internal suspend fun AppDirs.useVersion(
     name: String,
     version: String,
 ): EmptyResult<FileError> = result {
-    val locks = (cache / "locks").writer().bind()
-    val packages = (cache / "packages").writer().bind()
-    locks.awaitLock("$name/current.lock", wait = 30.seconds) {
-        packages.switchSymlink("$name/current", Path(version)).bind()
-    }.bind()
+    (cache / "locks").writer().bind().use { locks ->
+        (cache / "packages").writer().bind().use { packages ->
+            locks.awaitLock("$name/current.lock", wait = 30.seconds) {
+                packages.switchSymlink("$name/current", Path(version)).bind()
+            }.bind()
+        }
+    }
 }

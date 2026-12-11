@@ -59,7 +59,10 @@ class ShortTempTest {
 
         assertEquals(
             Ok(WriteWay.Renamed),
-            dir.writer().assertSuccess().writeText(link.name, "new", replaceLink = true).way(),
+            dir.writer()
+                .assertSuccess()
+                .use { it.writeText(link.name, "new", replaceLink = true) }
+                .way(),
         )
         assertEquals(Ok(false), link.isSymlink())
         assertEquals("new", link.readRaw())
@@ -73,7 +76,7 @@ class ShortTempTest {
         val scan = dir.leftoversIn().assertSuccess()
 
         assertEquals(listOf<Leftover>(Leftover.UnnamedTemp(temp, A_WRITE_START)), scan.found)
-        assertEquals(Ok(Unit), dir.writer().assertSuccess().discard(scan.found.single()))
+        assertEquals(Ok(Unit), dir.writer().assertSuccess().use { it.discard(scan.found.single()) })
         assertEquals(emptySet(), entries())
     }
 

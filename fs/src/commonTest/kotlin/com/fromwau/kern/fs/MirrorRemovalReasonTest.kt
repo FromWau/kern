@@ -17,15 +17,17 @@ class MirrorRemovalReasonTest {
     private val links = TestLinks()
     private val root = (dir / "root").also { createDirectoriesRaw(it) }
     private val dst = dir / "dst"
+    private val outs = mutableListOf<Writer>()
     private val plans = mutableListOf<RemovalPlan>()
 
     @AfterTest
     fun cleanUp() {
+        outs.forEach { it.close() }
         links.removeAll()
         dir.deleteTree()
     }
 
-    private fun out(): Writer = dst.writer().assertSuccess()
+    private fun out(): Writer = dst.writer().assertSuccess().also { outs += it }
 
     /** An approveRemovals that records each plan it is asked about and answers what [answer] picks from it. */
     private fun recording(answer: (RemovalPlan) -> List<Removal>): (RemovalPlan) -> List<Removal> = { plan ->

@@ -126,8 +126,9 @@ it in a command-line tool's startup.
 
 ```kotlin
 dirs.runtime?.let { runtime ->
-    val run = runtime.privateWriter().getOrElse { return report(it) }
-    run.writeText("app.pid", "${currentProcessId()}\n").onError { report(it) }
+    runtime.privateWriter().getOrElse { return report(it) }.use { run ->
+        run.writeText("app.pid", "${currentProcessId()}\n").onError { report(it) }
+    }
 }
 ```
 
@@ -135,7 +136,7 @@ dirs.runtime?.let { runtime ->
 killed run left is overwritten. Logout empties the folder.
 
 If anything reads the marker as proof the app is running, remove it on a clean exit with `delete("app.pid")` on
-the writer from the lambda above. Keep that writer past the lambda for it, as the daemon in
+that writer. Keep the writer open until then, and close it after, as the daemon in
 [Whole apps](apps.md#a-daemon) keeps its `marker`.
 
 A killed run still leaves the marker behind until the next start.

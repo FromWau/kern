@@ -34,6 +34,7 @@ class WriterTest {
 
     @AfterTest
     fun cleanUp() {
+        writer.close()
         dir.chmod(0b111_000_000).assertSuccess()
         if (SystemFileSystem.exists(rootPath)) rootPath.chmod(0b111_000_000).assertSuccess()
         dir.deleteTree()
@@ -70,13 +71,14 @@ class WriterTest {
         assertEquals(Ok(FileType.Directory), (dir / "a" / "b").fileType())
         assertEquals((dir / "a" / "b").realPath().assertSuccess(), made.root)
         assertFalse(made.isPrivate)
+        made.close()
     }
 
     @Test
     fun `writer answers the real path of its root`() {
         (dir / "link").createSymlink(rootPath).assertSuccess()
 
-        assertEquals(root, (dir / "link").writer().assertSuccess().root)
+        assertEquals(root, (dir / "link").writer().assertSuccess().use { it.root })
     }
 
     @Test
@@ -90,6 +92,7 @@ class WriterTest {
         assertEquals(Ok(true), link.isSymlink())
         (dir / "made").assertPermissions(shared)
         (dir / "made" / "sub" / "data").assertPermissions(shared)
+        made.close()
     }
 
     @Test
@@ -103,6 +106,7 @@ class WriterTest {
         assertEquals(Ok(true), link.isSymlink())
         made.writeText("a.txt", "a").assertSuccess()
         assertEquals("a", (target / "a.txt").readRaw())
+        made.close()
     }
 
     @Test
@@ -116,6 +120,7 @@ class WriterTest {
         assertEquals((dir / "made" / "data").realPath().assertSuccess(), made.root)
         (dir / "made").assertPermissions(shared)
         (dir / "made" / "data").assertPermissions(0b111_000_000)
+        made.close()
     }
 
     @Test
@@ -139,6 +144,7 @@ class WriterTest {
         assertEquals((dir / "made" / "data").realPath().assertSuccess(), made.root)
         assertEquals(Ok(true), link.isSymlink())
         assertEquals(Ok(true), (dir / "next").isSymlink())
+        made.close()
     }
 
     @Test
@@ -190,9 +196,9 @@ class WriterTest {
 
     @Test
     fun `writer with create false takes a folder already there`() {
-        assertEquals(root, rootPath.writer(create = false).assertSuccess().root)
+        assertEquals(root, rootPath.writer(create = false).assertSuccess().use { it.root })
         rootPath.chmod(0b111_000_000).assertSuccess()
-        assertTrue(rootPath.privateWriter(create = false).assertSuccess().isPrivate)
+        assertTrue(rootPath.privateWriter(create = false).assertSuccess().use { it.isPrivate })
     }
 
     @Test
@@ -204,6 +210,7 @@ class WriterTest {
         assertTrue(made.isPrivate)
         (dir / "p").assertPermissions(shared)
         (dir / "p" / "q").assertPermissions(0b111_000_000)
+        made.close()
     }
 
     @Test
@@ -257,22 +264,23 @@ class WriterTest {
     fun `privateWriter takes a root only its owner may read`() {
         rootPath.chmod(0b111_000_000).assertSuccess()
 
-        assertEquals(root, rootPath.privateWriter().assertSuccess().root)
+        assertEquals(root, rootPath.privateWriter().assertSuccess().use { it.root })
     }
 
     @Test
     fun `a private writer refuses its root once others may read it`() {
         rootPath.chmod(0b111_000_000).assertSuccess()
-        val private = rootPath.privateWriter().assertSuccess()
-        rootPath.chmod(0b111_101_101).assertSuccess()
-        if (!hasPermissions()) return
-        val info = rootPath.info().assertSuccess()
+        rootPath.privateWriter().assertSuccess().use { private ->
+            rootPath.chmod(0b111_101_101).assertSuccess()
+            if (!hasPermissions()) return
+            val info = rootPath.info().assertSuccess()
 
-        assertEquals(
-            Err(FileError.Refused(root, info, RefusedBecause.OthersMayRead, root / "f")),
-            private.writeText("f", "x"),
-        )
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+            assertEquals(
+                Err(FileError.Refused(root, info, RefusedBecause.OthersMayRead, root / "f")),
+                private.writeText("f", "x"),
+            )
+            assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+        }
     }
 
     @Test
@@ -295,32 +303,36 @@ class WriterTest {
         assertTrue(child.isPrivate)
         assertEquals(Ok(Unit), child.writeText("f", "x").map { })
         (rootPath / "c" / "f").assertPermissions(0b110_000_000)
+        child.close()
+        trusted.close()
     }
 
     @Test
     fun `a private child of a writer that takes a root others may read refuses a folder others may write`() {
-        val trusted = rootPath.newWriter(RootRule.Trusted, create = false).assertSuccess()
-        createDirectoriesRaw(rootPath / "c", 0b111_111_101)
-        if (!hasPermissions()) return
-        val info = (rootPath / "c").info().assertSuccess()
+        rootPath.newWriter(RootRule.Trusted, create = false).assertSuccess().use { trusted ->
+            createDirectoriesRaw(rootPath / "c", 0b111_111_101)
+            if (!hasPermissions()) return
+            val info = (rootPath / "c").info().assertSuccess()
 
-        val refused = Err(FileError.Refused(root / "c", info, RefusedBecause.OthersMayWrite, root / "c"))
-        assertEquals(refused, trusted.privateWriter("c"))
+            val refused = Err(FileError.Refused(root / "c", info, RefusedBecause.OthersMayWrite, root / "c"))
+            assertEquals(refused, trusted.privateWriter("c"))
+        }
     }
 
     @Test
     fun `a private writer refuses its root once others may write it`() {
         rootPath.chmod(0b111_000_000).assertSuccess()
-        val private = rootPath.privateWriter().assertSuccess()
-        rootPath.chmod(0b111_111_111).assertSuccess()
-        if (!hasPermissions()) return
-        val info = rootPath.info().assertSuccess()
+        rootPath.privateWriter().assertSuccess().use { private ->
+            rootPath.chmod(0b111_111_111).assertSuccess()
+            if (!hasPermissions()) return
+            val info = rootPath.info().assertSuccess()
 
-        assertEquals(
-            Err(FileError.Refused(root, info, RefusedBecause.OthersMayWrite, root / "f")),
-            private.writeText("f", "x"),
-        )
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+            assertEquals(
+                Err(FileError.Refused(root, info, RefusedBecause.OthersMayWrite, root / "f")),
+                private.writeText("f", "x"),
+            )
+            assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+        }
     }
 
     @Test
@@ -348,6 +360,7 @@ class WriterTest {
 
         assertEquals(Err(FileError.FolderReplaced(child.root)), child.writeText("f", "x"))
         assertEquals(emptyList(), SystemFileSystem.list(rootPath / "c"))
+        child.close()
     }
 
     @Test
@@ -398,6 +411,7 @@ class WriterTest {
         assertEquals(escaped, state.readText("a"))
         val walked = stateDir.walkTopDown().assertSuccess().map { it.assertSuccess().relative }.toList()
         assertEquals(listOf(Path("a"), Path("b")), walked)
+        state.close()
     }
 
     @Test
@@ -448,6 +462,7 @@ class WriterTest {
 
         assertEquals(Ok(WriteWay.Renamed), child.writeText("up/f", "x").way())
         assertEquals("x", (rootPath / "f").readRaw())
+        child.close()
     }
 
     @Test
@@ -458,6 +473,7 @@ class WriterTest {
         val escaped = Err(FileError.Escapes(child.root / "out" / "f", boundary = root, resolved = outsideReal))
         assertEquals(escaped, child.writeText("out/f", "x"))
         assertEquals(emptyList(), SystemFileSystem.list(outside))
+        child.close()
     }
 
     // --- modes
@@ -489,6 +505,7 @@ class WriterTest {
         writer.copyFrom(dir / "secrets" / "token", "token", keepAttributes = true).assertSuccess()
 
         (rootPath / "token").assertPermissions(0b110_000_000)
+        secrets.close()
     }
 
     // --- private and trusted
@@ -516,36 +533,39 @@ class WriterTest {
         (rootPath / ".lock").assertPermissions(0b110_000_000)
         (rootPath / "c").assertPermissions(0b111_000_000)
         (rootPath / "c" / "d").assertPermissions(0b111_000_000)
+        private.close()
     }
 
     @Test
     fun `a private writer refuses to read a file others may write`() {
         rootPath.chmod(0b111_000_000).assertSuccess()
-        val private = rootPath.privateWriter().assertSuccess()
-        val file = (rootPath / "f").writeRaw("x")
-        file.chmod(0b110_110_110).assertSuccess()
-        if (!hasPermissions()) return
-        val info = file.info().assertSuccess()
+        rootPath.privateWriter().assertSuccess().use { private ->
+            val file = (rootPath / "f").writeRaw("x")
+            file.chmod(0b110_110_110).assertSuccess()
+            if (!hasPermissions()) return
+            val info = file.info().assertSuccess()
 
-        assertEquals(
-            Err(FileError.Refused(root / "f", info, RefusedBecause.OthersMayWrite, root / "f")),
-            private.readText("f"),
-        )
+            assertEquals(
+                Err(FileError.Refused(root / "f", info, RefusedBecause.OthersMayWrite, root / "f")),
+                private.readText("f"),
+            )
+        }
     }
 
     @Test
     fun `a private writer refuses to read a file others may read`() {
         rootPath.chmod(0b111_000_000).assertSuccess()
-        val private = rootPath.privateWriter().assertSuccess()
-        val file = (rootPath / "f").writeRaw("x")
-        file.chmod(0b110_100_000).assertSuccess()
-        if (!hasPermissions()) return
-        val info = file.info().assertSuccess()
+        rootPath.privateWriter().assertSuccess().use { private ->
+            val file = (rootPath / "f").writeRaw("x")
+            file.chmod(0b110_100_000).assertSuccess()
+            if (!hasPermissions()) return
+            val info = file.info().assertSuccess()
 
-        val refused = Err(FileError.Refused(root / "f", info, RefusedBecause.OthersMayRead, root / "f"))
-        assertEquals(refused, private.readText("f"))
-        assertEquals(refused, private.readBytes("f"))
-        assertEquals(refused, private.readPrefix("f", 1))
+            val refused = Err(FileError.Refused(root / "f", info, RefusedBecause.OthersMayRead, root / "f"))
+            assertEquals(refused, private.readText("f"))
+            assertEquals(refused, private.readBytes("f"))
+            assertEquals(refused, private.readPrefix("f", 1))
+        }
     }
 
     @Test
@@ -555,6 +575,7 @@ class WriterTest {
         (rootPath / "f").writeRaw("x").chmod(0b110_000_000).assertSuccess()
 
         assertEquals(Ok("x"), private.readText("f"))
+        private.close()
     }
 
     @Test
@@ -888,10 +909,10 @@ class WriterTest {
     }
 
     @Test
-    fun `a stage writer is FolderReplaced once its folder is placed`() {
+    fun `a stage writer is Closed once its folder is placed`() {
         val stage = writer.createDirectoryAtomically("s") { it }.assertSuccess()
 
-        assertEquals(Err(FileError.FolderReplaced(stage.root)), stage.writeText("late", "x"))
+        assertEquals(Err(FileError.Closed(root / "s")), stage.writeText("late", "x"))
     }
 
     @Test
@@ -908,7 +929,7 @@ class WriterTest {
         assertEquals(emptyList(), SystemFileSystem.list(rootPath))
         val staged = moved.leftoversIn().assertSuccess().found.single()
         assertEquals(Leftover.StagedFolder::class, staged::class)
-        assertEquals(Ok(Unit), moved.writer().assertSuccess().discard(staged))
+        assertEquals(Ok(Unit), moved.writer().assertSuccess().use { it.discard(staged) })
         assertEquals(emptyMap(), moved.tree())
     }
 
@@ -1080,6 +1101,7 @@ class WriterTest {
             if (swap == "loop") above.createSymlink(Path(above.name)).assertSuccess() else above.writeRaw("x")
 
             assertEquals(Err(FileError.FolderReplaced(innerRoot)), inner.writeText("a.txt", "1"), swap)
+            inner.close()
         }
     }
 
@@ -1333,6 +1355,7 @@ class WriterTest {
         val escaped = Err(FileError.Escapes(root / copy.name, boundary = root, resolved = root))
         assertEquals(escaped, child.discard(leftover))
         assertEquals("new", copy.readRaw())
+        child.close()
     }
 
     @Test
@@ -1345,7 +1368,7 @@ class WriterTest {
         val backup = notes.leftoversIn().assertSuccess().found.single() as Leftover.Backup
         assertEquals(notes / ".x.md.$A_WRITE_ID.bak", backup.copy)
 
-        assertEquals(Ok(Unit), notes.writer().assertSuccess().restore(backup))
+        assertEquals(Ok(Unit), notes.writer().assertSuccess().use { it.restore(backup) })
 
         assertEquals(mapOf("x.md" to "whole"), repo.tree())
     }
@@ -1358,7 +1381,7 @@ class WriterTest {
         (repo / ".x.md.$A_WRITE_ID.tmp").writeRaw("half")
         val temp = notes.leftoversIn().assertSuccess().found.single()
 
-        assertEquals(Ok(Unit), notes.writer().assertSuccess().discard(temp))
+        assertEquals(Ok(Unit), notes.writer().assertSuccess().use { it.discard(temp) })
 
         assertEquals(emptyList(), SystemFileSystem.list(repo))
     }

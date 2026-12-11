@@ -97,15 +97,17 @@ internal fun spawnHelperIn(
     // Each level is its own private writer, since a writer judges only its root.
     val exec = cache
         .privateWriter()
-        .flatMap { it.privateWriter("kern") }
-        .flatMap { it.privateWriter("exec") }
+        .flatMap { top -> top.use { it.privateWriter("kern") } }
+        .flatMap { kern -> kern.use { it.privateWriter("exec") } }
         .getOrElse { return Err(unusableFolder(it, folder)) }
-    val stored = when (val there = exec.info(name)) {
-        is Ok -> null
-        is Err -> if (there.error is FileError.NotFound) exec.writeBytesWith(name, helper, OWNER_READ_RUN) else there
+    val file = Path(exec.root, name)
+    val stored = exec.use {
+        when (val there = it.info(name)) {
+            is Ok -> null
+            is Err -> if (there.error is FileError.NotFound) it.writeBytesWith(name, helper, OWNER_READ_RUN) else there
+        }
     }
     if (stored is Err) return Err(unusableFolder(stored.error, folder))
-    val file = Path(exec.root, name)
     val opened = when (val answer = openHelper(file)) {
         is Ok -> answer.value
         is Err -> {

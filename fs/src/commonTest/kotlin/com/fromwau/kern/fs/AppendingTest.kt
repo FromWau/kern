@@ -217,6 +217,7 @@ class AppendingTest {
 
             it.appendLine("after").assertSuccess()
         }
+        writer.close()
         assertEquals(Ok(false), log.isSymlink())
         assertEquals("after\n", log.readRaw())
         assertEquals("", outside.readRaw())

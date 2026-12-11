@@ -69,14 +69,15 @@ public fun AppDirs.singleInstanceAttempt(name: String): Result<InstanceLock, Fil
     val lockName = lockFileName(name)
     // The pid file's name is shorter, so a name whose lock file's name passes fits both.
     (name.nameProblem() ?: lockName.nameProblem())?.let { return Err(FileError.InvalidName(state / lockName, it)) }
-    val folder = state.newWriter(RootRule.Trusted, create = true).getOrElse { return Err(it) }
-    val lock = folder.tryLock(lockName).getOrElse { return Err(it) }
-    val written = folder.writeText(pidFileName(name), "${currentProcessId()}\n", replaceLink = true)
-    if (written is Result.Error) {
-        lock.close()
-        return written
+    return state.newWriter(RootRule.Trusted, create = true).getOrElse { return Err(it) }.use { folder ->
+        val lock = folder.tryLock(lockName).getOrElse { return Err(it) }
+        val written = folder.writeText(pidFileName(name), "${currentProcessId()}\n", replaceLink = true)
+        if (written is Result.Error) {
+            lock.close()
+            return written
+        }
+        Ok(InstanceLock(folder.root / lockName, folder.root / pidFileName(name), lock))
     }
-    return Ok(InstanceLock(folder.root / lockName, folder.root / pidFileName(name), lock))
 }
 
 /**

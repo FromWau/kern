@@ -14,14 +14,16 @@ class MirrorUncleanTest {
     private val links = TestLinks()
     private val root = (dir / "root").also { createDirectoriesRaw(it) }
     private val dst = dir / "dst"
+    private val outs = mutableListOf<Writer>()
 
     @AfterTest
     fun cleanUp() {
+        outs.forEach { it.close() }
         links.removeAll()
         dir.deleteTree()
     }
 
-    private fun out(): Writer = dst.writer().assertSuccess()
+    private fun out(): Writer = dst.writer().assertSuccess().also { outs += it }
 
     @Test
     fun `a run that did all it planned has nothing unclean and is clean`() {

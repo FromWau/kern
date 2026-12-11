@@ -129,15 +129,17 @@ class SiteBuilderSnippetTest {
             dirs.singleInstance(out).bind().use {
                 dirs.clearStaleTempRuns().onError { err("old runs not cleared: $it") }
                 dirs.withRunTemp { temp ->
-                    pages.mirrorTo(
-                        out.writer().bind(),
-                        isCurrent = { source, existing -> existing.modifiedAt == source.modifiedAt },
-                        copy = { source, site, name ->
-                            render(source.path, temp, name).flatMap {
-                                site.copyFrom(temp.root / name, name, modifiedAt = source.modifiedAt)
-                            }.map { }
-                        },
-                    ).bind()
+                    out.writer().bind().use { dst ->
+                        pages.mirrorTo(
+                            dst,
+                            isCurrent = { source, existing -> existing.modifiedAt == source.modifiedAt },
+                            copy = { source, site, name ->
+                                render(source.path, temp, name).flatMap {
+                                    site.copyFrom(temp.root / name, name, modifiedAt = source.modifiedAt)
+                                }.map { }
+                            },
+                        ).bind()
+                    }
                 }.bind()
             }
         }
@@ -197,8 +199,9 @@ class SiteBuilderSnippetTest {
         val page = outFolder / "index.html"
         val published = page.info().assertSuccess()
         // Same size and time, other text: only a page left alone still holds it after the next build.
-        val out = outFolder.writer().assertSuccess()
-        out.writeText("index.html", "x", modifiedAt = published.modifiedAt).assertSuccess()
+        outFolder.writer().assertSuccess().use { out ->
+            out.writeText("index.html", "x", modifiedAt = published.modifiedAt).assertSuccess()
+        }
 
         assertEquals(0, exitOfMain())
 

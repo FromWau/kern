@@ -22,7 +22,7 @@ object UnencodableNameProgram {
         println(file.info().kind())
         println(file.writeText("a = 1").kind())
         println(file.name.nameProblem())
-        println(Path(args[0]).writer().getOrNull()?.writeText(file.name, "a = 1")?.kind())
+        println(Path(args[0]).writer().getOrNull()?.use { it.writeText(file.name, "a = 1") }?.kind())
     }
 }
 

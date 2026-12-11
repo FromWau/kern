@@ -2,12 +2,15 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.assertSuccess
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.time.Duration
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -36,6 +39,28 @@ class StagedFoldersTest {
         assertEquals("a", (target / "a.txt").readRaw())
         assertEquals(Ok(FileType.Directory), (target / "sub").fileType())
         assertEquals(listOf(target), SystemFileSystem.list(dir))
+    }
+
+    @OptIn(ExperimentalAtomicApi::class)
+    @Test
+    fun `a stage that cannot be held once made is WriteFailed at it and leaves neither it nor its claim`() {
+        val root = dir.realPath().assertSuccess()
+        var stage: Path? = null
+        testBeforePin.store { held ->
+            if (!held.name.endsWith(STAGE_SUFFIX)) return@store
+            stage = held
+            throw IllegalStateException("not held")
+        }
+
+        val made = try {
+            root.writer().assertSuccess().use { it.createDirectoryAtomically("pkg") { } }
+        } finally {
+            testBeforePin.store(null)
+        }
+
+        val failedAt = FailedAt.Temp(assertNotNull(stage))
+        assertEquals(Err(FileError.WriteFailed(root / "pkg", SystemCause.Other, null, failedAt)), made)
+        assertEquals(emptyList(), SystemFileSystem.list(dir))
     }
 
     @Test
@@ -94,6 +119,7 @@ class StagedFoldersTest {
 
         assertEquals(Err(FileError.AlreadyExists(dir.realPath().assertSuccess() / "pkg", FileType.Directory)), placed)
         assertEquals(mapOf("b.txt" to "theirs"), target.tree())
+        writer.close()
     }
 
     @Test
@@ -186,9 +212,9 @@ class StagedFoldersTest {
 
         assertEquals(Ok(LeftoverScan(listOf(expected), emptyList(), emptyList(), emptyList())), dir.leftoversIn())
         assertEquals(Ok(listOf<Leftover>(expected)), (dir / "pkg").leftovers())
-        assertEquals(Ok(Unit), dir.writer().assertSuccess().discard(expected))
+        assertEquals(Ok(Unit), dir.writer().assertSuccess().use { it.discard(expected) })
         assertEquals(emptyList(), SystemFileSystem.list(dir))
-        assertEquals(Err(FileError.NotFound(stage)), dir.writer().assertSuccess().discard(expected))
+        assertEquals(Err(FileError.NotFound(stage)), dir.writer().assertSuccess().use { it.discard(expected) })
     }
 
     @Test
@@ -200,7 +226,7 @@ class StagedFoldersTest {
             val leftover = dir.leftoversIn().assertSuccess().found.single()
             val claim = dir / "${stage.name.removeSuffix(".dir")}.lock"
 
-            val discarded = dir.writer().assertSuccess().discard(leftover)
+            val discarded = dir.writer().assertSuccess().use { it.discard(leftover) }
 
             assertEquals(Err(FileError.LockBusy(claim, currentProcessId(), Duration.ZERO)), discarded)
             assertEquals("a", (stage / "a.txt").readRaw())
@@ -220,7 +246,7 @@ class StagedFoldersTest {
         val expected = Leftover.StagedFolder(file = dir / "pkg", copy = stage, startedAt = A_WRITE_START)
 
         assertEquals(Ok(LeftoverScan(listOf(expected), emptyList(), emptyList(), emptyList())), dir.leftoversIn())
-        assertEquals(Ok(Unit), dir.writer().assertSuccess().discard(expected))
+        assertEquals(Ok(Unit), dir.writer().assertSuccess().use { it.discard(expected) })
         assertEquals(emptyList(), SystemFileSystem.list(dir))
     }
 
@@ -245,7 +271,7 @@ class StagedFoldersTest {
         val expected = Leftover.StagedFolder(file = scanned / "pkg", copy = link, startedAt = A_WRITE_START)
 
         assertEquals(listOf<Leftover>(expected), scanned.leftoversIn().assertSuccess().found)
-        assertEquals(Ok(Unit), scanned.writer().assertSuccess().discard(expected))
+        assertEquals(Ok(Unit), scanned.writer().assertSuccess().use { it.discard(expected) })
         assertEquals(emptyList(), SystemFileSystem.list(scanned))
         assertEquals("x", (outside / "x.txt").readRaw())
     }

@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
@@ -70,8 +71,10 @@ class SuspendingBlocksTest {
     }
 
     @Test
-    fun `a withRunTemp block may suspend and its folder and claim go when it returns`() = runTest {
+    fun `a suspending withRunTemp block ends with its folder and claim gone and its writer closed`() = runTest {
+        var held: Writer? = null
         val outcome = app.withRunTemp { temp ->
+            held = temp
             delay(1_000)
             temp.root.exists()
         }
@@ -79,13 +82,17 @@ class SuspendingBlocksTest {
         assertEquals(Ok(true), outcome)
         assertFalse(app.temp.exists())
         assertFalse(claim.exists())
+        val temp = checkNotNull(held)
+        assertEquals(Err(FileError.Closed(temp.root)), temp.list())
     }
 
     @Test
-    fun `a withRunTemp block cancelled midway clears its folder and lets go of its claim`() = runTest {
+    fun `a withRunTemp block cancelled midway clears its folder and claim and closes its writer`() = runTest {
         val started = CompletableDeferred<Unit>()
+        var held: Writer? = null
         val running = launch {
-            val _ = app.withRunTemp {
+            val _ = app.withRunTemp { temp ->
+                held = temp
                 started.complete(Unit)
                 awaitCancellation()
             }
@@ -97,6 +104,8 @@ class SuspendingBlocksTest {
         assertFalse(app.temp.exists())
         assertFalse(claim.exists())
         claim.tryLock().assertSuccess().close()
+        val temp = checkNotNull(held)
+        assertEquals(Err(FileError.Closed(temp.root)), temp.list())
     }
 
     @Test

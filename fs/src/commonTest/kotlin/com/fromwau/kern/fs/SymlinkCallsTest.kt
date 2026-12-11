@@ -28,7 +28,9 @@ class SymlinkCallsTest {
 
         val made = link.createSymlink(target)
         val switched = (dir / "other").switchSymlinkTo(target)
-        val written = (dir / "out").writer().assertSuccess().switchSymlink("third", target)
+        val written = (dir / "out").writer()
+            .assertSuccess()
+            .use { it.switchSymlink("third", target) }
 
         if (windowsHost) {
             val refused = Err(FileError.InvalidName(target, NameProblem.DriveRelative))

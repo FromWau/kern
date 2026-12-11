@@ -6,11 +6,13 @@ import kotlinx.io.files.Path
 
 /**
  * A read-only [Reader] on this folder, for a command that only looks: it reads as a [Writer] on the folder
- * reads, under the same rules, and never makes anything.
+ * reads, under the same rules, and never makes anything. It holds the folder open as a writer does, until
+ * [Reader.close].
  *
  * ```kotlin
- * val data = dirs.data.reader().getOrElse { return warn(it) }
- * val notes = data.list("notes").getOrElse { return warn(it) }
+ * val notes = dirs.data.reader().getOrElse { return warn(it) }.use { data ->
+ *     data.list("notes").getOrElse { return warn(it) }
+ * }
  * ```
  *
  * @return the reader, its [Reader.root] this folder's real path; [FileError.NotFound] naming this path for a
@@ -29,14 +31,18 @@ public fun Path.reader(): Result<Reader, FileError> = readOnly(rootRule = null)
 public fun Path.privateReader(): Result<Reader, FileError> = readOnly(RootRule.Private)
 
 private fun Path.readOnly(rootRule: RootRule?): Result<Reader, FileError> =
-    newWriter(rootRule, create = false).map { it.reader }
+    newWriter(rootRule, create = false).map { ReadOnlyReader(it, ownsWriter = true) }
 
 /**
  * The reads of one folder, its [root], so a name you hand it can never reach outside: a [Writer] is one, and [reader]
  * and [Writer.reader] make one that cannot write. Each call keeps the rules [Writer] lists for names, the root and
  * symlinks.
+ *
+ * Closing one made by [reader] or [privateReader] lets go of the folder it holds, and its calls then answer
+ * [FileError.Closed]. Closing [Writer.reader] does nothing, since its writer holds the folder; it answers
+ * [FileError.Closed] once that writer is closed.
  */
-public interface Reader {
+public interface Reader : AutoCloseable {
     /** The real path of the folder this reads in, with no symlink in it. */
     public val root: Path
 
@@ -157,7 +163,14 @@ public interface Reader {
     public fun realName(name: String): Result<String?, FileError>
 }
 
-/** The reads of [writer] and nothing else, so code handed it cannot write. */
-internal class ReadOnlyReader(private val writer: Writer) : Reader by writer {
+/** The reads of [writer] and nothing else, so code handed it cannot write; [close] closes [writer] if [ownsWriter]. */
+internal class ReadOnlyReader(
+    private val writer: Writer,
+    private val ownsWriter: Boolean,
+) : Reader by writer {
+    override fun close() {
+        if (ownsWriter) writer.close()
+    }
+
     override fun toString(): String = "Reader(root=$root, isPrivate=${writer.isPrivate})"
 }

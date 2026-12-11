@@ -52,9 +52,12 @@ private enum class StatxField(val offset: Long) {
     NLINK(16L),
     UID(20L),
     MODE(28L),
+    INO(32L),
     SIZE(40L),
     CTIME(96L),
     MTIME(112L),
+    DEV_MAJOR(136L),
+    DEV_MINOR(140L),
 }
 
 /** The libc calls fs makes itself on Linux, each capturing errno. */
@@ -248,32 +251,42 @@ internal class FfmFiles private constructor() {
         folder: Int,
         name: String,
         about: Path,
-    ): FileInfo = statxOrThrow(folder, name, AtFlag.SYMLINK_NOFOLLOW.bit, about)
+    ): FileInfo = statxOrThrow(folder, name, AtFlag.SYMLINK_NOFOLLOW.bit, about, MemorySegment::toFileInfo)
 
     /** What is at [path], a link followed only when [followLinks], or throws why not: NotFound for ENOTDIR too. */
     fun infoAt(
         path: Path,
         followLinks: Boolean,
-    ): FileInfo = statxOrThrow(AT_FDCWD, path.toString(), if (followLinks) 0 else AtFlag.SYMLINK_NOFOLLOW.bit, path)
+    ): FileInfo {
+        val flags = if (followLinks) 0 else AtFlag.SYMLINK_NOFOLLOW.bit
+        return statxOrThrow(AT_FDCWD, path.toString(), flags, path, MemorySegment::toFileInfo)
+    }
 
     /** What the file open as [fd] is, or throws why not; [about] names it in that. */
     fun infoOf(
         fd: Int,
         about: Path,
-    ): FileInfo = statxOrThrow(fd, "", AtFlag.EMPTY_PATH.bit, about)
+    ): FileInfo = statxOrThrow(fd, "", AtFlag.EMPTY_PATH.bit, about, MemorySegment::toFileInfo)
 
-    private fun statxOrThrow(
+    /** What tells the file open as [fd] from any other, or throws why not; [about] names it in that. */
+    fun keyOf(
+        fd: Int,
+        about: Path,
+    ): FileKey = statxOrThrow(fd, "", AtFlag.EMPTY_PATH.bit, about, MemorySegment::toFileKey)
+
+    private fun <T> statxOrThrow(
         folder: Int,
         name: String,
         flags: Int,
         about: Path,
-    ): FileInfo = Arena.ofConfined().use { arena ->
+        read: (MemorySegment) -> T,
+    ): T = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
         val buffer = arena.allocate(STATX_BYTES)
         val path = arena.allocateFrom(name, pathCharset)
         val done = statx.invokeWithArguments(state, folder, path, flags, STATX_BASIC_STATS, buffer)
         if (done as Int != 0) throw failure(state.errno(), about)
-        buffer.toFileInfo()
+        read(buffer)
     }
 
     /**
@@ -425,6 +438,15 @@ private fun MemorySegment.toFileInfo(): FileInfo {
         ownedByMe = effectiveUserId?.let { it == uid },
         links = get(JAVA_INT, StatxField.NLINK.offset),
     )
+}
+
+/** The device and inode in this `struct statx`, the device as glibc's `makedev` joins its numbers into `st_dev`. */
+private fun MemorySegment.toFileKey(): FileKey {
+    val major = get(JAVA_INT, StatxField.DEV_MAJOR.offset).toUInt().toLong()
+    val minor = get(JAVA_INT, StatxField.DEV_MINOR.offset).toUInt().toLong()
+    val device = (major and 0xfffff000L shl 32) or (major and 0xfffL shl 8) or
+        (minor and 0xffffff00L shl 12) or (minor and 0xffL)
+    return FileKey(device, inode = get(JAVA_LONG, StatxField.INO.offset))
 }
 
 private fun MemorySegment.timestampAt(offset: Long): Instant =

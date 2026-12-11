@@ -139,9 +139,6 @@ private class DescriptorAppendFile(
     }
 }
 
-/** The device and inode, which tell one file from another on a machine. */
-internal data class FileKey(val device: Long, val inode: Long)
-
 internal fun stat.key(): FileKey = FileKey(deviceId(), st_ino.convert<Long>())
 
 /** `st_dev`, whose `dev_t` is unsigned on Linux and signed on Apple, so each target converts its own. */

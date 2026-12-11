@@ -136,6 +136,7 @@ class StreamReadsLinuxTest {
         val writer = dir.writer().assertSuccess()
 
         val read = readWhileWriting("abcdef".encodeToByteArray()) { writer.readPrefix("pipe", 4, streams = true) }
+        writer.close()
 
         assertEquals("abcd", read.assertSuccess().decodeToString())
     }
@@ -152,6 +153,7 @@ class StreamReadsLinuxTest {
         val writer = dir.writer().assertSuccess()
 
         val read = readWhileWriting("x".encodeToByteArray()) { writer.readText("pipe", streams = true) }
+        writer.close()
 
         assertEquals(Ok("x"), read)
     }
@@ -159,10 +161,10 @@ class StreamReadsLinuxTest {
     @Test
     fun `a writer read of a folder with streams is NotRegularFile`() {
         createDirectoriesRaw(dir / "folder")
-        val writer = dir.writer().assertSuccess()
-
-        val expected = Err(FileError.NotRegularFile(writer.root / "folder", FileType.Directory))
-        assertEquals(expected, writer.readBytes("folder", streams = true))
+        dir.writer().assertSuccess().use { writer ->
+            val expected = Err(FileError.NotRegularFile(writer.root / "folder", FileType.Directory))
+            assertEquals(expected, writer.readBytes("folder", streams = true))
+        }
     }
 
     @Test
@@ -201,10 +203,10 @@ class StreamReadsLinuxTest {
     @Test
     fun `a writer read of a socket with streams is NotRegularFile`() {
         (dir / "sock").makeSocket()
-        val writer = dir.writer().assertSuccess()
-
-        val expected = Err(FileError.NotRegularFile(writer.root / "sock", FileType.Socket))
-        assertEquals(expected, writer.readBytes("sock", streams = true))
+        dir.writer().assertSuccess().use { writer ->
+            val expected = Err(FileError.NotRegularFile(writer.root / "sock", FileType.Socket))
+            assertEquals(expected, writer.readBytes("sock", streams = true))
+        }
     }
 
     @Test

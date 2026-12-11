@@ -78,21 +78,22 @@ class DocsTasksJvmTest {
 
     @Test
     fun `the writer's whole folder build places the version once and refuses it a second time`() {
-        val data = dirs.data.writer().assertSuccess()
+        dirs.data.writer().assertSuccess().use { data ->
+            assertEquals(Ok(Unit), install(data, "1.0", "name = \"tool\""))
+            install(data, "1.0", "name = \"tool\"").assertError<FileError.AlreadyExists>()
 
-        assertEquals(Ok(Unit), install(data, "1.0", "name = \"tool\""))
-        install(data, "1.0", "name = \"tool\"").assertError<FileError.AlreadyExists>()
-
-        assertEquals("name = \"tool\"", (dirs.data / "packages" / "1.0" / "manifest.toml").readRaw())
-        assertEquals(listOf(dirs.data / "packages" / "1.0"), SystemFileSystem.list(dirs.data / "packages"))
+            assertEquals("name = \"tool\"", (dirs.data / "packages" / "1.0" / "manifest.toml").readRaw())
+            assertEquals(listOf(dirs.data / "packages" / "1.0"), SystemFileSystem.list(dirs.data / "packages"))
+        }
     }
 
     /** The secret from docs/writer.md, as written there, keeping what it read back in [read]. */
     private fun keepSecret(token: String) {
-        val secrets = (dirs.state / "secrets").privateWriter().getOrElse { return warn(it) }
-        secrets.writeText("token", token).onError { println("token not saved: $it") }
-        val saved = secrets.readText("token").getOrElse { return warn(it) }
-        read = saved
+        (dirs.state / "secrets").privateWriter().getOrElse { return warn(it) }.use { secrets ->
+            secrets.writeText("token", token).onError { println("token not saved: $it") }
+            val saved = secrets.readText("token").getOrElse { return warn(it) }
+            read = saved
+        }
     }
 
     @Test
@@ -111,8 +112,9 @@ class DocsTasksJvmTest {
         projects: Path,
         backupDisk: Path,
     ) {
-        val backup = backupDisk.writer(create = false).getOrElse { return warn(it) }
-        val report = projects.mirrorTo(backup).getOrElse { return warn(it) }
+        val report = backupDisk.writer(create = false).getOrElse { return warn(it) }.use { backup ->
+            projects.mirrorTo(backup).getOrElse { return warn(it) }
+        }
         report.passedOver.forEach { println("not backed up, it leads out: ${it.relative}") }
         report.failures.forEach { warn(it.error) }
         report.removalsDeclined
@@ -192,7 +194,9 @@ class DocsTasksJvmTest {
         createDirectoriesRaw(disk)
         (disk / "old.md").writeRaw("o")
 
-        val report = projects.mirrorTo(disk.writer().assertSuccess(), approveRemovals = { emptyList() }).assertSuccess()
+        val report = disk.writer().assertSuccess().use { backup ->
+            projects.mirrorTo(backup, approveRemovals = { emptyList() }).assertSuccess()
+        }
 
         assertFalse(ciPasses(report))
     }
@@ -204,19 +208,19 @@ class DocsTasksJvmTest {
         (projects / "notes.md").writeRaw("n")
         (projects / "gone.md").createSymlink(Path("missing.md")).assertSuccess()
         val disk = dir / "disk"
-        val backup = disk.writer().assertSuccess()
+        disk.writer().assertSuccess().use { backup ->
+            val dangling = projects.mirrorTo(backup, symlinks = Symlinks.Inside).assertSuccess()
+            val failed = projects.mirrorTo(
+                backup,
+                symlinks = Symlinks.Inside,
+                copy = { _, _, name -> Err(FileError.NotFound(disk / name)) },
+                isCurrent = { _, _ -> false },
+            ).assertSuccess()
 
-        val dangling = projects.mirrorTo(backup, symlinks = Symlinks.Inside).assertSuccess()
-        val failed = projects.mirrorTo(
-            backup,
-            symlinks = Symlinks.Inside,
-            copy = { _, _, name -> Err(FileError.NotFound(disk / name)) },
-            isCurrent = { _, _ -> false },
-        ).assertSuccess()
-
-        assertFalse(dangling.isClean)
-        assertTrue(ciPasses(dangling))
-        assertFalse(ciPasses(failed))
+            assertFalse(dangling.isClean)
+            assertTrue(ciPasses(dangling))
+            assertFalse(ciPasses(failed))
+        }
     }
 
     /** The run from docs/walking.md that clears an earlier copy at an AlreadyEntered link, as written there. */
@@ -251,7 +255,7 @@ class DocsTasksJvmTest {
         createDirectoriesRaw(dst / "shared")
         (dst / "shared" / "x.md").writeRaw("x")
 
-        clearAlreadyEntered(site, dst.writer().assertSuccess())
+        dst.writer().assertSuccess().use { clearAlreadyEntered(site, it) }
 
         assertEquals(emptyList(), reports)
         assertEquals(listOf(Path("docs-v1", "old.md"), Path("docs-v1")), (read as MirrorReport).removed)
@@ -271,7 +275,7 @@ class DocsTasksJvmTest {
         (dst / "docs-v1" / "old.md").writeRaw("old")
         (dst / "stale.md").writeRaw("stale")
 
-        clearAlreadyEntered(site, dst.writer().assertSuccess())
+        dst.writer().assertSuccess().use { clearAlreadyEntered(site, it) }
 
         val report = read as MirrorReport
         assertEquals(listOf(Path("docs-v1", "old.md"), Path("docs-v1"), Path("stale.md")), report.removed)
@@ -287,7 +291,7 @@ class DocsTasksJvmTest {
         createDirectoriesRaw(dst / "self")
         (dst / "self" / "old.md").writeRaw("old")
 
-        clearAlreadyEntered(site, dst.writer().assertSuccess())
+        dst.writer().assertSuccess().use { clearAlreadyEntered(site, it) }
 
         assertEquals(emptyList(), reports)
         assertEquals(emptyList(), (read as MirrorReport).removed)
@@ -296,8 +300,9 @@ class DocsTasksJvmTest {
 
     /** The read-only listing from docs/writer.md, as written there. */
     private fun listNotes() {
-        val data = dirs.data.reader().getOrElse { return warn(it) }
-        for (name in data.list("notes").getOrElse { return warn(it) }) println(name)
+        dirs.data.reader().getOrElse { return warn(it) }.use { data ->
+            for (name in data.list("notes").getOrElse { return warn(it) }) println(name)
+        }
     }
 
     @Test
@@ -518,8 +523,9 @@ class DocsTasksJvmTest {
     /** The pid marker from docs/locking.md, as written there. */
     private fun markSession(dirs: AppDirs) {
         dirs.runtime?.let { runtime ->
-            val run = runtime.privateWriter().getOrElse { return report(it) }
-            run.writeText("app.pid", "${currentProcessId()}\n").onError { report(it) }
+            runtime.privateWriter().getOrElse { return report(it) }.use { run ->
+                run.writeText("app.pid", "${currentProcessId()}\n").onError { report(it) }
+            }
         }
     }
 
@@ -554,8 +560,9 @@ class DocsTasksJvmTest {
 
     /** The opening example of docs/writer.md, as written there. */
     private fun saveNote(text: String) {
-        val data = dirs.data.writer().getOrElse { return warn(it) }
-        data.writeText("notes/today.md", text).onError { println("not saved: $it") }
+        dirs.data.writer().getOrElse { return warn(it) }.use { data ->
+            data.writeText("notes/today.md", text).onError { println("not saved: $it") }
+        }
     }
 
     @Test
@@ -577,7 +584,7 @@ class DocsTasksJvmTest {
 
     @Test
     fun `the writer's write makes the folder on the way`() {
-        saveIndex(dirs.data.writer().assertSuccess(), "{}")
+        dirs.data.writer().assertSuccess().use { saveIndex(it, "{}") }
 
         assertEquals(emptyList(), printed)
         assertEquals("{}", (dirs.data / "cache" / "index.json").readRaw())
@@ -591,18 +598,18 @@ class DocsTasksJvmTest {
 
     @Test
     fun `the writer's read answers a missing config as empty and refuses one over a megabyte`() {
-        val data = dirs.data.writer().assertSuccess()
+        dirs.data.writer().assertSuccess().use { data ->
+            readConfig(data)
+            assertEquals("", read)
 
-        readConfig(data)
-        assertEquals("", read)
+            (dirs.data / "app.toml").writeRaw("a = 1")
+            readConfig(data)
+            assertEquals("a = 1", read)
 
-        (dirs.data / "app.toml").writeRaw("a = 1")
-        readConfig(data)
-        assertEquals("a = 1", read)
-
-        (dirs.data / "app.toml").writeRaw("a".repeat(1_048_577))
-        readConfig(data)
-        assertEquals(FileError.TooLarge::class, reports.single()::class)
+            (dirs.data / "app.toml").writeRaw("a".repeat(1_048_577))
+            readConfig(data)
+            assertEquals(FileError.TooLarge::class, reports.single()::class)
+        }
     }
 
     /** The import from docs/writer.md, as written there. */
@@ -617,7 +624,7 @@ class DocsTasksJvmTest {
     fun `the writer's import copies the picked file and keeps its modification time`() {
         val picked = (dir / "photo.jpg").writeRaw("jpg")
 
-        import(dirs.data.writer().assertSuccess(), picked)
+        dirs.data.writer().assertSuccess().use { import(it, picked) }
 
         assertEquals(emptyList(), printed)
         val copy = dirs.data / "imports" / "photo.jpg"
@@ -627,9 +634,10 @@ class DocsTasksJvmTest {
 
     /** The log append from docs/writer.md, as written there. */
     private fun logStart() {
-        val state = dirs.state.writer().getOrElse { return warn(it) }
-        val log = state.openAppend("app.log", Reopen.WhenMoved()).getOrElse { return warn(it) }
-        log.use { it.appendLine("started") }
+        dirs.state.writer().getOrElse { return warn(it) }.use { state ->
+            val log = state.openAppend("app.log", Reopen.WhenMoved()).getOrElse { return warn(it) }
+            log.use { it.appendLine("started") }
+        }
     }
 
     @Test
@@ -650,8 +658,9 @@ class DocsTasksJvmTest {
 
     /** The lock from docs/writer.md, as written there. */
     private fun syncLocked() {
-        val state = dirs.state.writer().getOrElse { return warn(it) }
-        state.withLock(".sync.lock") { syncNow() }.onError { println("not synced: $it") }
+        dirs.state.writer().getOrElse { return warn(it) }.use { state ->
+            state.withLock(".sync.lock") { syncNow() }.onError { println("not synced: $it") }
+        }
     }
 
     @Test
@@ -670,30 +679,40 @@ class DocsTasksJvmTest {
 
     @Test
     fun `the writer's release switch points the link at the new release`() {
-        val data = dirs.data.writer().assertSuccess()
-        data.switchSymlink("current", Path("releases/42")).assertSuccess()
+        dirs.data.writer().assertSuccess().use { data ->
+            data.switchSymlink("current", Path("releases/42")).assertSuccess()
 
-        switchRelease(data)
+            switchRelease(data)
 
-        assertEquals(emptyList(), printed)
-        assertEquals(Ok(Path("releases/43")), (dirs.data / "current").readSymlink())
+            assertEquals(emptyList(), printed)
+            assertEquals(Ok(Path("releases/43")), (dirs.data / "current").readSymlink())
+        }
     }
 
-    /** The child writer from docs/writer.md, as written there, keeping it in [read]. */
+    /** Stands in for the plugin the docs' child writer example hands its writer to, keeping the writer's root. */
+    private fun runPlugin(
+        id: String,
+        plugin: Writer,
+    ) {
+        read = id to plugin.root
+    }
+
+    /** The child writer from docs/writer.md, as written there. */
     private fun pluginWriter(
         data: Writer,
         id: String,
     ) {
-        val plugin = data.writer("plugins/$id").getOrElse { return warn(it) }
-        read = plugin
+        data.writer("plugins/$id").getOrElse { return warn(it) }.use { plugin ->
+            runPlugin(id, plugin)
+        }
     }
 
     @Test
     fun `the writer's child writer has the plugin folder as its root`() {
-        pluginWriter(dirs.data.writer().assertSuccess(), "spell")
+        dirs.data.writer().assertSuccess().use { pluginWriter(it, "spell") }
 
         assertEquals(emptyList(), reports)
-        assertEquals((dirs.data / "plugins" / "spell").realPath().assertSuccess(), (read as Writer).root)
+        assertEquals("spell" to (dirs.data / "plugins" / "spell").realPath().assertSuccess(), read)
     }
 
     /** The folder that is a link to another place from docs/writer.md, as written there. */
@@ -701,38 +720,41 @@ class DocsTasksJvmTest {
         notes: Writer,
         text: String,
     ) {
-        val work = (notes.root / "work").writer(create = false).getOrElse { return warn(it) }
-        work.writeText("todo.md", text).onError { warn(it) }
-        val scan = work.leftovers().getOrElse { return warn(it) }
-        for (backup in scan.oldestBackups().values) work.restore(backup).onError { warn(it) }
+        (notes.root / "work").writer(create = false).getOrElse { return warn(it) }.use { work ->
+            work.writeText("todo.md", text).onError { warn(it) }
+            val scan = work.leftovers().getOrElse { return warn(it) }
+            for (backup in scan.oldestBackups().values) work.restore(backup).onError { warn(it) }
+        }
     }
 
     @Test
     fun `a folder that is a link out gets a writer of its own that writes scans and restores there`() {
-        val notes = (dir / "notes").also { createDirectoriesRaw(it) }.writer().assertSuccess()
-        val work = (dir / "dotfiles" / "work").also { createDirectoriesRaw(it) }
-        (work / "plan.md").writeRaw("half")
-        (work / ".plan.md.$A_WRITE_ID.bak").writeRaw("whole")
-        (notes.root / "work").createSymlink(Path("../dotfiles/work")).assertSuccess()
-        val throughNotes = notes.writeText("work/todo.md", "x").assertError<FileError.Escapes>()
+        (dir / "notes").also { createDirectoriesRaw(it) }.writer().assertSuccess().use { notes ->
+            val work = (dir / "dotfiles" / "work").also { createDirectoriesRaw(it) }
+            (work / "plan.md").writeRaw("half")
+            (work / ".plan.md.$A_WRITE_ID.bak").writeRaw("whole")
+            (notes.root / "work").createSymlink(Path("../dotfiles/work")).assertSuccess()
+            val throughNotes = notes.writeText("work/todo.md", "x").assertError<FileError.Escapes>()
 
-        useLinkedFolder(notes, "buy milk")
+            useLinkedFolder(notes, "buy milk")
 
-        assertEquals(notes.root / "work" / "todo.md", throughNotes.path)
-        assertEquals(listOf(notes.root / "work"), notes.leftovers(depth = 1).assertSuccess().passedOver)
-        assertEquals(emptyList(), reports)
-        assertEquals(mapOf("plan.md" to "whole", "todo.md" to "buy milk"), work.tree())
+            assertEquals(notes.root / "work" / "todo.md", throughNotes.path)
+            assertEquals(listOf(notes.root / "work"), notes.leftovers(depth = 1).assertSuccess().passedOver)
+            assertEquals(emptyList(), reports)
+            assertEquals(mapOf("plan.md" to "whole", "todo.md" to "buy milk"), work.tree())
+        }
     }
 
     @Test
     fun `a folder that is a dangling link out gets no writer and nothing is made`() {
-        val notes = (dir / "notes").also { createDirectoriesRaw(it) }.writer().assertSuccess()
-        (notes.root / "work").createSymlink(Path("../dotfiles/work")).assertSuccess()
+        (dir / "notes").also { createDirectoriesRaw(it) }.writer().assertSuccess().use { notes ->
+            (notes.root / "work").createSymlink(Path("../dotfiles/work")).assertSuccess()
 
-        useLinkedFolder(notes, "buy milk")
+            useLinkedFolder(notes, "buy milk")
 
-        assertEquals(listOf<FileError>(FileError.NotFound(notes.root / "work")), reports)
-        assertFalse(SystemFileSystem.exists(dir / "dotfiles"))
+            assertEquals(listOf<FileError>(FileError.NotFound(notes.root / "work")), reports)
+            assertFalse(SystemFileSystem.exists(dir / "dotfiles"))
+        }
     }
 
     /** The config kept in a dotfiles repo from docs/writer.md, as written there. */
@@ -740,27 +762,29 @@ class DocsTasksJvmTest {
         name: String,
         text: String,
     ) {
-        val config = dirs.config.writer().getOrElse { return warn(it) }
-        config.writeText(name, text).onError { refused ->
-            val linked = refused is FileError.Escapes ||
-                refused is FileError.NotRegularFile && refused.type == FileType.Symlink
-            if (!linked) return warn(refused)
-            val path = config.root / name
-            val leadsTo = path.realPath().getOrElse { missing ->
-                // Nothing there yet: follow the links at the name, at most 40 as Linux does, to the first that is none.
-                var placed = path
-                var followed = 0
-                while (followed++ < 40) {
-                    val target = placed.readSymlink().getOrNull() ?: break
-                    placed = if (target.isAbsolute) target else (placed.parent ?: Path(".")) / target
+        dirs.config.writer().getOrElse { return warn(it) }.use { config ->
+            config.writeText(name, text).onError { refused ->
+                val linked = refused is FileError.Escapes ||
+                    refused is FileError.NotRegularFile && refused.type == FileType.Symlink
+                if (!linked) return warn(refused)
+                val path = config.root / name
+                val leadsTo = path.realPath().getOrElse { missing ->
+                    // Nothing there yet: follow the links at the name, at most 40 as Linux does,
+                    // to the first that is none.
+                    var placed = path
+                    var followed = 0
+                    while (followed++ < 40) {
+                        val target = placed.readSymlink().getOrNull() ?: break
+                        placed = if (target.isAbsolute) target else (placed.parent ?: Path(".")) / target
+                    }
+                    if (placed.readSymlink().getOrNull() != null) return warn(missing)
+                    val folder = (placed.parent ?: placed).realPath().getOrElse { return warn(it) }
+                    folder / placed.name
                 }
-                if (placed.readSymlink().getOrNull() != null) return warn(missing)
-                val folder = (placed.parent ?: placed).realPath().getOrElse { return warn(it) }
-                folder / placed.name
+                val repo = dotfiles.realPath().getOrElse { return warn(it) }
+                if (leadsTo.relativeTo(repo) == null) return warn(FileError.Escapes(path, repo, leadsTo))
+                path.writeText(text, WriteMode.Replace).onError { return warn(it) }
             }
-            val repo = dotfiles.realPath().getOrElse { return warn(it) }
-            if (leadsTo.relativeTo(repo) == null) return warn(FileError.Escapes(path, repo, leadsTo))
-            path.writeText(text, WriteMode.Replace).onError { return warn(it) }
         }
     }
 
@@ -783,7 +807,7 @@ class DocsTasksJvmTest {
         createDirectoriesRaw(dotfiles / "nvim")
         createDirectoriesRaw(dirs.config)
         (dirs.config / "nvim").createSymlink(dotfiles / "nvim").assertSuccess()
-        dirs.config.writer().assertSuccess().writeText("nvim/init.lua", "x").assertError<FileError.Escapes>()
+        dirs.config.writer().assertSuccess().use { it.writeText("nvim/init.lua", "x") }.assertError<FileError.Escapes>()
 
         saveLinkedConfig("nvim/init.lua", "new")
 
@@ -802,7 +826,7 @@ class DocsTasksJvmTest {
 
         saveLinkedConfig("app.toml", "new")
 
-        val path = dirs.config.writer().assertSuccess().root / "app.toml"
+        val path = dirs.config.writer().assertSuccess().use { it.root } / "app.toml"
         val resolved = outside.realPath().assertSuccess() / "app.toml"
         val expected = FileError.Escapes(path, dotfiles.realPath().assertSuccess(), resolved)
         assertEquals(listOf<FileError>(expected), reports)
@@ -866,63 +890,66 @@ class DocsTasksJvmTest {
 
     @Test
     fun `the writer's recovery restores a config linked into a dotfiles folder beside the link's target`() {
-        val data = dirs.data.writer().assertSuccess()
-        createDirectoriesRaw(dotfiles, mode = 0b111_101_101)
-        (dotfiles / "app.toml").writeRaw("half")
-        (dotfiles / ".app.toml.$A_WRITE_ID.bak").writeRaw("whole")
-        (dotfiles / ".app.toml.$laterWriteId.tmp").writeRaw("new")
-        (dirs.data / "app.toml").createSymlink(dotfiles / "app.toml").assertSuccess()
+        dirs.data.writer().assertSuccess().use { data ->
+            createDirectoriesRaw(dotfiles, mode = 0b111_101_101)
+            (dotfiles / "app.toml").writeRaw("half")
+            (dotfiles / ".app.toml.$A_WRITE_ID.bak").writeRaw("whole")
+            (dotfiles / ".app.toml.$laterWriteId.tmp").writeRaw("new")
+            (dirs.data / "app.toml").createSymlink(dotfiles / "app.toml").assertSuccess()
 
-        recover(data)
+            recover(data)
 
-        assertEquals(emptyList(), reports)
-        assertEquals(mapOf("app.toml" to "whole"), dotfiles.tree())
-        assertEquals(mapOf("app.toml" to "-> ${dotfiles / "app.toml"}"), dirs.data.tree())
+            assertEquals(emptyList(), reports)
+            assertEquals(mapOf("app.toml" to "whole"), dotfiles.tree())
+            assertEquals(mapOf("app.toml" to "-> ${dotfiles / "app.toml"}"), dirs.data.tree())
+        }
     }
 
     @Test
     fun `the writer's recovery restores each oldest backup and keeps the copies of a file it could not restore`() {
-        val data = dirs.data.writer().assertSuccess()
-        val later = "0192d3a4-5b6d-7d8e-9f01-23456789abcd"
-        (dirs.data / "a.toml").writeRaw("half")
-        (dirs.data / ".a.toml.$A_WRITE_ID.bak").writeRaw("whole")
-        (dirs.data / ".a.toml.$later.bak").writeRaw("later")
-        (dirs.data / ".a.toml.$later.tmp").writeRaw("new")
-        val theirs = (dir / "theirs.toml").writeRaw("theirs")
-        (dirs.data / "b.toml").createSymlink(theirs).assertSuccess()
-        (dirs.data / ".b.toml.$A_WRITE_ID.bak").writeRaw("b")
-        (dirs.data / ".b.toml.$later.tmp").writeRaw("b new")
+        dirs.data.writer().assertSuccess().use { data ->
+            val later = "0192d3a4-5b6d-7d8e-9f01-23456789abcd"
+            (dirs.data / "a.toml").writeRaw("half")
+            (dirs.data / ".a.toml.$A_WRITE_ID.bak").writeRaw("whole")
+            (dirs.data / ".a.toml.$later.bak").writeRaw("later")
+            (dirs.data / ".a.toml.$later.tmp").writeRaw("new")
+            val theirs = (dir / "theirs.toml").writeRaw("theirs")
+            (dirs.data / "b.toml").createSymlink(theirs).assertSuccess()
+            (dirs.data / ".b.toml.$A_WRITE_ID.bak").writeRaw("b")
+            (dirs.data / ".b.toml.$later.tmp").writeRaw("b new")
 
-        recover(data)
+            recover(data)
 
-        assertEquals(FileError.NotRegularFile::class, reports.single()::class)
-        assertEquals(
-            mapOf(
-                ".b.toml.$A_WRITE_ID.bak" to "b",
-                ".b.toml.$later.tmp" to "b new",
-                "a.toml" to "whole",
-                "b.toml" to "-> $theirs",
-            ),
-            dirs.data.tree(),
-        )
+            assertEquals(FileError.NotRegularFile::class, reports.single()::class)
+            assertEquals(
+                mapOf(
+                    ".b.toml.$A_WRITE_ID.bak" to "b",
+                    ".b.toml.$later.tmp" to "b new",
+                    "a.toml" to "whole",
+                    "b.toml" to "-> $theirs",
+                ),
+                dirs.data.tree(),
+            )
+        }
     }
 
     /** The restore of what may be damaged and discard of the rest from docs/leftovers.md, as written there. */
     private fun restoreDamagedDiscardRest(confirm: (String) -> Boolean) {
-        val notes = (dirs.data / "notes").writer().getOrElse { return report(it) }
-        val scan = notes.leftovers().getOrElse { return report(it) }
-        val byFile = scan.byFile(throughLinks = true)
-        for ((file, oldest) in scan.oldestBackups(throughLinks = true)) {
-            if (!confirm("restore $file?")) continue
-            notes.restore(oldest, throughLinks = true).onError {
-                report(it)
-                continue
+        (dirs.data / "notes").writer().getOrElse { return report(it) }.use { notes ->
+            val scan = notes.leftovers().getOrElse { return report(it) }
+            val byFile = scan.byFile(throughLinks = true)
+            for ((file, oldest) in scan.oldestBackups(throughLinks = true)) {
+                if (!confirm("restore $file?")) continue
+                notes.restore(oldest, throughLinks = true).onError {
+                    report(it)
+                    continue
+                }
+                val later = byFile.getValue(file).filterIsInstance<Leftover.Backup>().drop(1)
+                for (backup in later) notes.discard(backup, throughLinks = true).onError { report(it) }
             }
-            val later = byFile.getValue(file).filterIsInstance<Leftover.Backup>().drop(1)
-            for (backup in later) notes.discard(backup, throughLinks = true).onError { report(it) }
-        }
-        for (leftover in (scan.found + scan.throughLinks).filterNot { it.fileMayBeDamaged }) {
-            notes.discard(leftover, throughLinks = true).onError { report(it) }
+            for (leftover in (scan.found + scan.throughLinks).filterNot { it.fileMayBeDamaged }) {
+                notes.discard(leftover, throughLinks = true).onError { report(it) }
+            }
         }
     }
 
@@ -963,7 +990,7 @@ class DocsTasksJvmTest {
             asked.toSet(),
         )
         assertEquals("whole", (notes / "a.md").readRaw())
-        notes.writer().assertSuccess().writeText("a.md", "new").assertSuccess()
+        notes.writer().assertSuccess().use { it.writeText("a.md", "new") }.assertSuccess()
         assertEquals(mapOf("a.md" to "new", "b.md" to "b", "d.md" to "-> ${dotfiles / "d.md"}"), notes.tree())
         assertEquals(mapOf("d.md" to "d whole"), dotfiles.tree())
     }
@@ -997,18 +1024,21 @@ class DocsTasksJvmTest {
 
     /** The package cache scan from docs/leftovers.md, as written there. */
     private fun discardCutShortBuilds() {
-        val packages = (dirs.cache / "packages").writer().getOrElse { return report(it) }
-        val locks = (dirs.cache / "locks").writer().getOrElse { return report(it) }
-        val scan = packages.leftovers(depth = 1).getOrElse { return report(it) }
-        for (staged in scan.found) {
-            val discarded: EmptyResult<FileError> = when (staged) {
-                is Leftover.StagedFolder -> packages.discard(staged)
-                is Leftover.StagedLink -> result {
-                    locks.withLock("${staged.file.parent?.name}/current.lock") { packages.discard(staged).bind() }.bind()
+        (dirs.cache / "packages").writer().getOrElse { return report(it) }.use { packages ->
+            (dirs.cache / "locks").writer().getOrElse { return report(it) }.use { locks ->
+                val scan = packages.leftovers(depth = 1).getOrElse { return report(it) }
+                for (staged in scan.found) {
+                    val discarded: EmptyResult<FileError> = when (staged) {
+                        is Leftover.StagedFolder -> packages.discard(staged)
+                        is Leftover.StagedLink -> result {
+                            val lock = "${staged.file.parent?.name}/current.lock"
+                            locks.withLock(lock) { packages.discard(staged).bind() }.bind()
+                        }
+                        else -> continue
+                    }
+                    discarded.onError { if (it !is FileError.LockBusy) report(it) }
                 }
-                else -> continue
             }
-            discarded.onError { if (it !is FileError.LockBusy) report(it) }
         }
     }
 
@@ -1051,12 +1081,12 @@ class DocsTasksJvmTest {
     @Test
     fun `the package cache scan keeps the staged link of a switch that holds the lock`() {
         cutShortSwitch()
-        val locks = (dirs.cache / "locks").writer().assertSuccess()
+        (dirs.cache / "locks").writer().assertSuccess().use { locks ->
+            locks.tryLock("tool/current.lock").assertSuccess().use { discardCutShortBuilds() }
 
-        locks.tryLock("tool/current.lock").assertSuccess().use { discardCutShortBuilds() }
-
-        assertEquals(emptyList(), reports)
-        assertEquals(Ok(Path("2.0")), stagedCurrent.readSymlink())
+            assertEquals(emptyList(), reports)
+            assertEquals(Ok(Path("2.0")), stagedCurrent.readSymlink())
+        }
     }
 
     /** A file's size and modification time, as a run saw them. */
@@ -1073,23 +1103,25 @@ class DocsTasksJvmTest {
         photos: Path,
         stickFolder: Path,
     ) {
-        val stick = stickFolder.writer(create = false).getOrElse { return warn(it) }
         val copies = mutableMapOf<Path, Pair<Stamp, Stamp>>()
-        val report = photos.mirrorTo(
-            stick,
-            isCurrent = { source, existing ->
-                val stamps = Stamp(source.size, source.modifiedAt) to Stamp(existing.size, existing.modifiedAt)
-                val current = lastRun[source.relative] == stamps
-                if (current) copies[source.relative] = stamps
-                current
-            },
-            copy = { source, out, name ->
-                out.copyFrom(source.path, name, modifiedAt = source.modifiedAt).map { written ->
-                    val copy = written.info
-                    copies[source.relative] = Stamp(source.size, source.modifiedAt) to Stamp(copy.size, copy.modifiedAt)
-                }
-            },
-        ).getOrElse { return warn(it) }
+        val report = stickFolder.writer(create = false).getOrElse { return warn(it) }.use { stick ->
+            photos.mirrorTo(
+                stick,
+                isCurrent = { source, existing ->
+                    val stamps = Stamp(source.size, source.modifiedAt) to Stamp(existing.size, existing.modifiedAt)
+                    val current = lastRun[source.relative] == stamps
+                    if (current) copies[source.relative] = stamps
+                    current
+                },
+                copy = { source, out, name ->
+                    out.copyFrom(source.path, name, modifiedAt = source.modifiedAt).map { written ->
+                        val copy = written.info
+                        val stamps = Stamp(source.size, source.modifiedAt) to Stamp(copy.size, copy.modifiedAt)
+                        copies[source.relative] = stamps
+                    }
+                },
+            ).getOrElse { return warn(it) }
+        }
         val leftAlone = report.held.map { it.relative } + report.failures.map { it.relative } +
             report.removalsDeclined.map { it.path }
         for ((relative, stamps) in lastRun) {
@@ -1346,7 +1378,7 @@ class DocsTasksJvmTest {
 
     @Test
     fun `the writer's streamed export makes the folder on the way and writes every event`() {
-        exportEvents(dirs.data.writer().assertSuccess(), listOf("started", "stopped"))
+        dirs.data.writer().assertSuccess().use { exportEvents(it, listOf("started", "stopped")) }
 
         assertEquals(emptyList(), printed)
         assertEquals("started\nstopped\n", (dirs.data / "exports" / "events.log").readRaw())

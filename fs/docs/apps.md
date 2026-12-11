@@ -21,6 +21,8 @@ Part of [`fs`](../README.md).
 - Take `singleInstance` before writing anything the app owns. Clear what crashed runs left before the work.
 - `clearStaleTempRuns` is safe before `singleInstance` or after it, as [the run temp's rules](run-temp.md#rules) say,
   so the tool clears first, and the site builder clears once it holds the lock.
+- Close each writer you make once done, with `use { }`, as [Writer](writer.md#the-writer-and-its-root) says. The
+  `temp` of `withRunTemp` is closed for you when its block ends.
 
 ## Tasks
 
@@ -74,8 +76,10 @@ fun countRun(
     val runs = text.substringAfter("runs = ").substringBefore('\n').toIntOrNull() ?: 0
     writeConfig(dirs, config, "runs = ${runs + 1}\n").bind()
     temp.writeText("last-run.txt", "run ${runs + 1}\n").bind()
-    dirs.data.writer().bind().copyFrom(temp.root / "last-run.txt", "last-run.txt").bind()
-    dirs.state.writer().bind().privateWriter("secrets").bind().writeText("session", newSessionToken()).bind()
+    dirs.data.writer().bind().use { data -> data.copyFrom(temp.root / "last-run.txt", "last-run.txt").bind() }
+    dirs.state.writer().bind().use { state ->
+        state.privateWriter("secrets").bind().use { it.writeText("session", newSessionToken()).bind() }
+    }
 }
 
 /**
@@ -89,8 +93,9 @@ fun writeConfig(
 ): EmptyResult<FileError> {
     val failure = config.writeText(text, ownerOnly = true).errorOrNull() ?: return Ok(Unit)
     if (failure !is FileError.PendingBackup) return Err(failure)
-    val folder = dirs.config.writer(create = false).getOrElse { return Err(it) }
-    folder.restore(failure.backup, throughLinks = true).onError { return Err(it) }
+    dirs.config.writer(create = false).getOrElse { return Err(it) }.use { folder ->
+        folder.restore(failure.backup, throughLinks = true).onError { return Err(it) }
+    }
     return Err(failure)
 }
 
@@ -151,15 +156,18 @@ suspend fun runDaemon(
     }
     val served: EmptyResult<FileError> = result {
         dirs.singleInstance("daemon").bind().use { instance ->
-            val state = dirs.state.writer().bind()
-            recover(state, mine = setOf(dirs.state / "db" / "index.json"), err)
-            val marker = dirs.runtime?.privateWriter()?.bind()
-            marker?.writeText("daemon.pid", "${currentProcessId()}\n")?.bind()
-            val db = state.privateWriter("db").bind()
-            state.openAppend("daemon.log", Reopen.WhenMoved(), replaceLink = true).bind().use { log ->
-                serveWithConfig(instance, dirs.config / "daemon.toml", db, log, err).bind()
+            dirs.state.writer().bind().use { state ->
+                recover(state, mine = setOf(dirs.state / "db" / "index.json"), err)
+                dirs.runtime?.privateWriter()?.bind().use { marker ->
+                    marker?.writeText("daemon.pid", "${currentProcessId()}\n")?.bind()
+                    state.privateWriter("db").bind().use { db ->
+                        state.openAppend("daemon.log", Reopen.WhenMoved(), replaceLink = true).bind().use { log ->
+                            serveWithConfig(instance, dirs.config / "daemon.toml", db, log, err).bind()
+                        }
+                    }
+                    marker?.delete("daemon.pid")?.bind()
+                }
             }
-            marker?.delete("daemon.pid")?.bind()
         }
     }
     served.onError { failure ->
@@ -290,15 +298,17 @@ fun buildSite(
         dirs.singleInstance(out).bind().use {
             dirs.clearStaleTempRuns().onError { err("old runs not cleared: $it") }
             dirs.withRunTemp { temp ->
-                pages.mirrorTo(
-                    out.writer().bind(),
-                    isCurrent = { source, existing -> existing.modifiedAt == source.modifiedAt },
-                    copy = { source, site, name ->
-                        render(source.path, temp, name).flatMap {
-                            site.copyFrom(temp.root / name, name, modifiedAt = source.modifiedAt)
-                        }.map { }
-                    },
-                ).bind()
+                out.writer().bind().use { dst ->
+                    pages.mirrorTo(
+                        dst,
+                        isCurrent = { source, existing -> existing.modifiedAt == source.modifiedAt },
+                        copy = { source, site, name ->
+                            render(source.path, temp, name).flatMap {
+                                site.copyFrom(temp.root / name, name, modifiedAt = source.modifiedAt)
+                            }.map { }
+                        },
+                    ).bind()
+                }
             }.bind()
         }
     }

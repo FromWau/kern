@@ -96,18 +96,21 @@ This scans config, data, state and runtime recursively. It skips `cache`.
 ### Scan a package cache
 
 ```kotlin
-val packages = (dirs.cache / "packages").writer().getOrElse { return report(it) }
-val locks = (dirs.cache / "locks").writer().getOrElse { return report(it) }
-val scan = packages.leftovers(depth = 1).getOrElse { return report(it) }
-for (staged in scan.found) {
-    val discarded: EmptyResult<FileError> = when (staged) {
-        is Leftover.StagedFolder -> packages.discard(staged)
-        is Leftover.StagedLink -> result {
-            locks.withLock("${staged.file.parent?.name}/current.lock") { packages.discard(staged).bind() }.bind()
+(dirs.cache / "packages").writer().getOrElse { return report(it) }.use { packages ->
+    (dirs.cache / "locks").writer().getOrElse { return report(it) }.use { locks ->
+        val scan = packages.leftovers(depth = 1).getOrElse { return report(it) }
+        for (staged in scan.found) {
+            val discarded: EmptyResult<FileError> = when (staged) {
+                is Leftover.StagedFolder -> packages.discard(staged)
+                is Leftover.StagedLink -> result {
+                    val lock = "${staged.file.parent?.name}/current.lock"
+                    locks.withLock(lock) { packages.discard(staged).bind() }.bind()
+                }
+                else -> continue
+            }
+            discarded.onError { if (it !is FileError.LockBusy) report(it) }
         }
-        else -> continue
     }
-    discarded.onError { if (it !is FileError.LockBusy) report(it) }
 }
 ```
 
@@ -123,17 +126,18 @@ for (staged in scan.found) {
 ### Restore each file's oldest backup
 
 ```kotlin
-val config = dirs.config.writer().getOrElse { return report(it) }
-val scan = config.leftovers().getOrElse { return report(it) }
-for ((file, leftovers) in scan.byFile()) {
-    val backups = leftovers.filterIsInstance<Leftover.Backup>()
-    val oldest = backups.firstOrNull() ?: continue
-    if (!confirm("$file may be cut short; restore it?")) continue
-    config.restore(oldest).onError {
-        report(it)
-        continue
+dirs.config.writer().getOrElse { return report(it) }.use { config ->
+    val scan = config.leftovers().getOrElse { return report(it) }
+    for ((file, leftovers) in scan.byFile()) {
+        val backups = leftovers.filterIsInstance<Leftover.Backup>()
+        val oldest = backups.firstOrNull() ?: continue
+        if (!confirm("$file may be cut short; restore it?")) continue
+        config.restore(oldest).onError {
+            report(it)
+            continue
+        }
+        for (backup in backups.drop(1)) config.discard(backup).onError { report(it) }
     }
-    for (backup in backups.drop(1)) config.discard(backup).onError { report(it) }
 }
 ```
 
@@ -144,20 +148,21 @@ place.
 ### Restore what may be damaged, discard the rest
 
 ```kotlin
-val notes = (dirs.data / "notes").writer().getOrElse { return report(it) }
-val scan = notes.leftovers().getOrElse { return report(it) }
-val byFile = scan.byFile(throughLinks = true)
-for ((file, oldest) in scan.oldestBackups(throughLinks = true)) {
-    if (!confirm("restore $file?")) continue
-    notes.restore(oldest, throughLinks = true).onError {
-        report(it)
-        continue
+(dirs.data / "notes").writer().getOrElse { return report(it) }.use { notes ->
+    val scan = notes.leftovers().getOrElse { return report(it) }
+    val byFile = scan.byFile(throughLinks = true)
+    for ((file, oldest) in scan.oldestBackups(throughLinks = true)) {
+        if (!confirm("restore $file?")) continue
+        notes.restore(oldest, throughLinks = true).onError {
+            report(it)
+            continue
+        }
+        val later = byFile.getValue(file).filterIsInstance<Leftover.Backup>().drop(1)
+        for (backup in later) notes.discard(backup, throughLinks = true).onError { report(it) }
     }
-    val later = byFile.getValue(file).filterIsInstance<Leftover.Backup>().drop(1)
-    for (backup in later) notes.discard(backup, throughLinks = true).onError { report(it) }
-}
-for (leftover in (scan.found + scan.throughLinks).filterNot { it.fileMayBeDamaged }) {
-    notes.discard(leftover, throughLinks = true).onError { report(it) }
+    for (leftover in (scan.found + scan.throughLinks).filterNot { it.fileMayBeDamaged }) {
+        notes.discard(leftover, throughLinks = true).onError { report(it) }
+    }
 }
 ```
 
@@ -183,18 +188,19 @@ instance.use {
         onSuccess = { cleanup -> cleanup.failed.forEach { report(it.error) } },
         onError = { report(it) },
     )
-    val state = dirs.state.privateWriter().getOrElse { return report(it) }
-    val scan = state.leftovers(depth = Int.MAX_VALUE).getOrElse { failure ->
-        report(failure)
-        LeftoverScan.EMPTY
-    }
-    scan.failed.forEach { report(it.error) }
-    val oldest = scan.oldestBackups(throughLinks = true).values.filter { it.file.real() in mine }
-    for (backup in oldest) state.restore(backup, throughLinks = true).onError { report(it) }
-    (scan.throughLinks - oldest.toSet()).forEach { println("outside state, check it by hand: ${it.copy}") }
-    // Only an in-place write leaves a Backup, so one beside a file outside `mine` is not the daemon's.
-    for (leftover in scan.found - oldest.toSet()) {
-        state.discard(leftover).onError { if (it !is FileError.NotFound) report(it) }
+    dirs.state.privateWriter().getOrElse { return report(it) }.use { state ->
+        val scan = state.leftovers(depth = Int.MAX_VALUE).getOrElse { failure ->
+            report(failure)
+            LeftoverScan.EMPTY
+        }
+        scan.failed.forEach { report(it.error) }
+        val oldest = scan.oldestBackups(throughLinks = true).values.filter { it.file.real() in mine }
+        for (backup in oldest) state.restore(backup, throughLinks = true).onError { report(it) }
+        (scan.throughLinks - oldest.toSet()).forEach { println("outside state, check it by hand: ${it.copy}") }
+        // Only an in-place write leaves a Backup, so one beside a file outside `mine` is not the daemon's.
+        for (leftover in scan.found - oldest.toSet()) {
+            state.discard(leftover).onError { if (it !is FileError.NotFound) report(it) }
+        }
     }
     serve()
 }

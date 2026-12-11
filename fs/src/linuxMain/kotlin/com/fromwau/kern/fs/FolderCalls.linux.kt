@@ -20,9 +20,13 @@ import platform.linux.SYS_symlinkat
 import platform.linux.SYS_unlinkat
 import platform.linux.fstatfs
 import platform.linux.statfs
+import platform.posix.EACCES
+import platform.posix.ENOENT
 import platform.posix.ENOSYS
+import platform.posix.ENOTDIR
 import platform.posix.EPERM
 import platform.posix.O_CLOEXEC
+import platform.posix.O_DIRECTORY
 import platform.posix.O_NOFOLLOW
 import platform.posix.close
 import platform.posix.errno
@@ -139,3 +143,21 @@ private const val AT_SYMLINK_NOFOLLOW = 0x100L
 
 /** The id `fchownat` takes as "leave this one as it is", -1 as an unsigned 32-bit id. */
 private const val UNCHANGED_ID = 0xFFFFFFFFL
+
+// O_PATH holds the folder without reading it, so one its owner may enter but not list is held too.
+internal actual val TRAVERSAL_OPEN: Int = O_PATH or O_DIRECTORY or O_NOFOLLOW or O_CLOEXEC
+
+// An O_PATH descriptor refuses getdents and fsync.
+internal actual val TRAVERSAL_READS: Boolean = false
+
+// The link in /proc reopens the folder itself, which asks only for read permission on it, where a lookup of "." in it
+// asks to search it too. Without /proc, or with it refused, "." is the only way left; it answers the folder's own
+// refusal as /proc would.
+internal actual fun reopenReadable(folder: Int): Int {
+    val reopened = openAt(WORKING_DIRECTORY, "/proc/self/fd/$folder", READABLE_OPEN, 0)
+    if (reopened >= 0 || errno !in procUnreadable) return reopened
+    return openAt(folder, ".", READABLE_OPEN, 0)
+}
+
+/** The errnos with which an open through /proc/self/fd fails because /proc is missing or refused. */
+private val procUnreadable = setOf(ENOENT, ENOTDIR, EACCES, EPERM)

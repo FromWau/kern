@@ -18,7 +18,7 @@ fun AppDirs.clearStaleTempRuns(): Result<StaleCleanup, FileError>
 
 - `dirs.withRunTemp { temp -> }` claims `AppDirs.temp` from [`dirs`](../../dirs/README.md) and creates it `700`.
 - It hands the block a private [Writer](writer.md) on that folder, so everything made there is yours alone and stays
-  below it.
+  below it. That writer is closed when the block ends, so do not keep it past the block.
 - When the block returns, throws or is cancelled, the folder is cleared and its lock file deleted. Both happen while
   the claim is still held.
 - There is one run temp per `AppDirs`. A second `withRunTemp` on it while the first runs, in this process too, is

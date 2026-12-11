@@ -100,8 +100,9 @@ for (entry in entries) {
 ### Mirror a folder
 
 ```kotlin
-val dst = published.writer().getOrElse { return warn(it) }
-val report = root.mirrorTo(dst, enter = { it.path.name != ".git" }).getOrElse { return warn(it) }
+val report = published.writer().getOrElse { return warn(it) }.use { dst ->
+    root.mirrorTo(dst, enter = { it.path.name != ".git" }).getOrElse { return warn(it) }
+}
 report.failures.forEach { warn(it.error) }
 report.notRemoved.forEach { warn(it) }
 (report.held + report.passedOver).forEach { println("passed over ${it.relative}: ${it.why}") }
@@ -123,30 +124,31 @@ fun pageOutput(relative: Path): String {
     return if (relative.extension == "md") "${name.removeSuffix(".md")}.html" else name
 }
 
-val site = siteFolder.writer().getOrElse { return warn(it) }
-val report = pages.mirrorTo(
-    site,
-    symlinks = Symlinks.Inside,
-    keep = { it == Path(".git") || it == Path("CNAME") },
-    outputOf = ::pageOutput,
-    isCurrent = { source, existing ->
-        if (source.path.extension == "md") {
-            existing.modifiedAt == source.modifiedAt
-        } else {
-            existing.size == source.size && existing.modifiedAt == source.modifiedAt
-        }
-    },
-    copy = { source, out, name ->
-        val written = if (source.path.extension == "md") {
-            source.path
-                .readText(maxBytes = 1_048_576)
-                .flatMap { out.writeText(name, render(it), modifiedAt = source.modifiedAt) }
-        } else {
-            out.copyFrom(source.path, name, modifiedAt = source.modifiedAt)
-        }
-        written.map { }
-    },
-).getOrElse { return warn(it) }
+val report = siteFolder.writer().getOrElse { return warn(it) }.use { site ->
+    pages.mirrorTo(
+        site,
+        symlinks = Symlinks.Inside,
+        keep = { it == Path(".git") || it == Path("CNAME") },
+        outputOf = ::pageOutput,
+        isCurrent = { source, existing ->
+            if (source.path.extension == "md") {
+                existing.modifiedAt == source.modifiedAt
+            } else {
+                existing.size == source.size && existing.modifiedAt == source.modifiedAt
+            }
+        },
+        copy = { source, out, name ->
+            val written = if (source.path.extension == "md") {
+                source.path
+                    .readText(maxBytes = 1_048_576)
+                    .flatMap { out.writeText(name, render(it), modifiedAt = source.modifiedAt) }
+            } else {
+                out.copyFrom(source.path, name, modifiedAt = source.modifiedAt)
+            }
+            written.map { }
+        },
+    ).getOrElse { return warn(it) }
+}
 ```
 
 - `symlinks = Symlinks.Inside` renders a link to a page as the page. Made again as a link, it would lead to a `.md`
@@ -172,8 +174,9 @@ val report = pages.mirrorTo(
 ### Back up a folder with its links as links
 
 ```kotlin
-val backup = backupDisk.writer(create = false).getOrElse { return warn(it) }
-val report = projects.mirrorTo(backup).getOrElse { return warn(it) }
+val report = backupDisk.writer(create = false).getOrElse { return warn(it) }.use { backup ->
+    projects.mirrorTo(backup).getOrElse { return warn(it) }
+}
 report.passedOver.forEach { println("not backed up, it leads out: ${it.relative}") }
 report.failures.forEach { warn(it.error) }
 report.removalsDeclined
@@ -215,23 +218,25 @@ val passed = report.unclean.all { unclean ->
 /** A file's size and modification time, as a run saw them. */
 data class Stamp(val size: Long, val modifiedAt: Instant)
 
-val stick = stickFolder.writer(create = false).getOrElse { return warn(it) }
 val copies = mutableMapOf<Path, Pair<Stamp, Stamp>>()
-val report = photos.mirrorTo(
-    stick,
-    isCurrent = { source, existing ->
-        val stamps = Stamp(source.size, source.modifiedAt) to Stamp(existing.size, existing.modifiedAt)
-        val current = lastRun[source.relative] == stamps
-        if (current) copies[source.relative] = stamps
-        current
-    },
-    copy = { source, out, name ->
-        out.copyFrom(source.path, name, modifiedAt = source.modifiedAt).map { written ->
-            val copy = written.info
-            copies[source.relative] = Stamp(source.size, source.modifiedAt) to Stamp(copy.size, copy.modifiedAt)
-        }
-    },
-).getOrElse { return warn(it) }
+val report = stickFolder.writer(create = false).getOrElse { return warn(it) }.use { stick ->
+    photos.mirrorTo(
+        stick,
+        isCurrent = { source, existing ->
+            val stamps = Stamp(source.size, source.modifiedAt) to Stamp(existing.size, existing.modifiedAt)
+            val current = lastRun[source.relative] == stamps
+            if (current) copies[source.relative] = stamps
+            current
+        },
+        copy = { source, out, name ->
+            out.copyFrom(source.path, name, modifiedAt = source.modifiedAt).map { written ->
+                val copy = written.info
+                val stamps = Stamp(source.size, source.modifiedAt) to Stamp(copy.size, copy.modifiedAt)
+                copies[source.relative] = stamps
+            }
+        },
+    ).getOrElse { return warn(it) }
+}
 val leftAlone = report.held.map { it.relative } + report.failures.map { it.relative } +
     report.removalsDeclined.map { it.path }
 for ((relative, stamps) in lastRun) {
@@ -260,8 +265,9 @@ fun fewRemovals(plan: RemovalPlan): List<Removal> {
     return if (wanted.size > 50) emptyList() else wanted
 }
 
-val backup = backupDisk.writer(create = false).getOrElse { return warn(it) }
-val report = disk.mirrorTo(backup, approveRemovals = ::fewRemovals).getOrElse { return warn(it) }
+val report = backupDisk.writer(create = false).getOrElse { return warn(it) }.use { backup ->
+    disk.mirrorTo(backup, approveRemovals = ::fewRemovals).getOrElse { return warn(it) }
+}
 if (report.removalsDeclined.isNotEmpty()) {
     println("${report.removalsDeclined.size} entries kept in the backup, check $disk")
 }

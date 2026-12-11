@@ -63,15 +63,17 @@ fun AppDirs.install(
     version: String,
     files: Map<String, ByteArray>,
 ): EmptyResult<FileError> = result {
-    val packages = cache.writer().bind()
-    packages.createDirectoryAtomically("$name/$version") { stage ->
-        // A name such as ../evil is InvalidRelativePath, written nowhere, and the stage then goes.
-        for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
-    }.bind()
+    cache.writer().bind().use { packages ->
+        packages.createDirectoryAtomically("$name/$version") { stage ->
+            // A name such as ../evil is InvalidRelativePath, written nowhere, and the stage then goes.
+            for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
+        }.bind()
+    }
 }
 ```
 
-`Writer.createDirectoryAtomically` hands the block a writer on the stage. The stage is that writer's boundary too.
+`Writer.createDirectoryAtomically` hands the block a writer on the stage, and closes it when the call returns. The
+stage is that writer's boundary too.
 
 A link the build makes or follows must stay inside the stage. `stage.switchSymlink("up", Path(".."))` is `Escapes`,
 and a write through such a link is `Escapes` with nothing written. A link to a folder inside the stage works.
@@ -84,17 +86,18 @@ fun AppDirs.installLeavingOut(
     version: String,
     files: Map<String, ByteArray>,
 ): EmptyResult<FileError> = result {
-    val packages = cache.writer().bind()
-    packages.createDirectoryAtomically("$name/$version") { stage ->
-        for ((file, bytes) in files) {
-            stage.writeBytes(file, bytes).onError { failure ->
-                if (failure is FileError.NameRefused) {
-                    println("left out $file: $failure")
-                    continue
-                }
-            }.bind()
-        }
-    }.bind()
+    cache.writer().bind().use { packages ->
+        packages.createDirectoryAtomically("$name/$version") { stage ->
+            for ((file, bytes) in files) {
+                stage.writeBytes(file, bytes).onError { failure ->
+                    if (failure is FileError.NameRefused) {
+                        println("left out $file: $failure")
+                        continue
+                    }
+                }.bind()
+            }
+        }.bind()
+    }
 }
 ```
 
@@ -108,14 +111,15 @@ fun AppDirs.installLeavingOut(
 
 ```kotlin
 fun AppDirs.installHooks(hooks: Map<String, String>): EmptyResult<FileError> = result {
-    val tools = data.writer().bind()
-    tools.createDirectoryAtomically("tool") { stage ->
-        for ((name, script) in hooks) {
-            stage.writeText("hooks/$name", script, executable = true)
-                .onError { println("hooks/$name not written: $it") }
-                .bind()
-        }
-    }.bind()
+    data.writer().bind().use { tools ->
+        tools.createDirectoryAtomically("tool") { stage ->
+            for ((name, script) in hooks) {
+                stage.writeText("hooks/$name", script, executable = true)
+                    .onError { println("hooks/$name not written: $it") }
+                    .bind()
+            }
+        }.bind()
+    }
 }
 ```
 
@@ -133,16 +137,18 @@ suspend fun AppDirs.installLocked(
     version: String,
     files: Map<String, ByteArray>,
 ): EmptyResult<FileError> = result {
-    val locks = (cache / "locks").writer().bind()
-    val packages = (cache / "packages").writer().bind()
-    locks.awaitLock("$name/$version.lock", wait = 30.seconds) {
-        packages.createDirectoryAtomically("$name/$version") { stage ->
-            for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
-        }.orElse { failure ->
-            val installed = failure is FileError.AlreadyExists && failure.type == FileType.Directory
-            if (installed) Ok(Unit) else Err(failure)
-        }.bind()
-    }.bind()
+    (cache / "locks").writer().bind().use { locks ->
+        (cache / "packages").writer().bind().use { packages ->
+            locks.awaitLock("$name/$version.lock", wait = 30.seconds) {
+                packages.createDirectoryAtomically("$name/$version") { stage ->
+                    for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
+                }.orElse { failure ->
+                    val installed = failure is FileError.AlreadyExists && failure.type == FileType.Directory
+                    if (installed) Ok(Unit) else Err(failure)
+                }.bind()
+            }.bind()
+        }
+    }
 }
 ```
 
@@ -163,11 +169,13 @@ suspend fun AppDirs.useVersion(
     name: String,
     version: String,
 ): EmptyResult<FileError> = result {
-    val locks = (cache / "locks").writer().bind()
-    val packages = (cache / "packages").writer().bind()
-    locks.awaitLock("$name/current.lock", wait = 30.seconds) {
-        packages.switchSymlink("$name/current", Path(version)).bind()
-    }.bind()
+    (cache / "locks").writer().bind().use { locks ->
+        (cache / "packages").writer().bind().use { packages ->
+            locks.awaitLock("$name/current.lock", wait = 30.seconds) {
+                packages.switchSymlink("$name/current", Path(version)).bind()
+            }.bind()
+        }
+    }
 }
 ```
 
@@ -188,8 +196,9 @@ val target = (dirs.data / "current").readSymlink().getOrElse { return report(it)
 ### Point a link at a new release in one step
 
 ```kotlin
-val data = dirs.data.writer().getOrElse { return report(it) }
-data.switchSymlink("current", Path("release-43")).onError { return report(it) }
+dirs.data.writer().getOrElse { return report(it) }.use { data ->
+    data.switchSymlink("current", Path("release-43")).onError { return report(it) }
+}
 ```
 
 `Writer.switchSymlink` switches a link below a writer's root as `switchSymlinkTo` does. It refuses a folder on the

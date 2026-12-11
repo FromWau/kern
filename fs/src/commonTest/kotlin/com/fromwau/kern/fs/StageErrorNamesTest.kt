@@ -20,6 +20,7 @@ class StageErrorNamesTest {
 
     @AfterTest
     fun cleanUp() {
+        writer.close()
         links.removeAll()
         dir.deleteTree()
     }

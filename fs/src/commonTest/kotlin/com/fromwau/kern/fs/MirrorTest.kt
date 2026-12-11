@@ -26,6 +26,7 @@ class MirrorTest {
     private val links = TestLinks()
     private val root = dir / "root"
     private val dst = dir / "dst"
+    private val outs = mutableListOf<Writer>()
 
     /** A modification time no file written by a test has, for an output that must not look current. */
     private val longAgo = Instant.parse("2001-02-03T04:05:06Z")
@@ -37,6 +38,7 @@ class MirrorTest {
 
     @AfterTest
     fun cleanUp() {
+        outs.forEach { it.close() }
         links.removeAll()
         dir.deleteTree()
     }
@@ -45,7 +47,7 @@ class MirrorTest {
     private fun Path.makeFolders(): Path = also { createDirectoriesRaw(it) }
 
     /** The writer on [dst] each run mirrors into, which makes [dst] when it is missing. */
-    private fun out(): Writer = dst.writer().assertSuccess()
+    private fun out(): Writer = dst.writer().assertSuccess().also { outs += it }
 
     /** A site builder's output name: `a.md` is written as `a.html`. */
     private fun html(relative: Path): String {
@@ -1162,7 +1164,10 @@ class MirrorTest {
         (root / "docs" / "b.txt").writeRaw("b")
         val inside = root / "out"
 
-        val report = root.mirrorTo(inside.writer().assertSuccess()).assertSuccess()
+        val report = inside.writer()
+            .assertSuccess()
+            .use { root.mirrorTo(it) }
+            .assertSuccess()
 
         assertEquals(emptyList(), report.held)
         assertEquals(setOf(inside / "a.txt", inside / "docs"), SystemFileSystem.list(inside).toSet())
@@ -1175,7 +1180,10 @@ class MirrorTest {
         (root / "a.txt").writeRaw("a")
         links.make(root / "site-link", Path("out"))
         links.make(root / "sub-link", Path("out", "sub"))
-        return root.mirrorTo(inside.writer().assertSuccess(), symlinks = mode).assertSuccess()
+        return inside.writer()
+            .assertSuccess()
+            .use { root.mirrorTo(it, symlinks = mode) }
+            .assertSuccess()
     }
 
     private val linksToTheDestination = listOf(
@@ -1206,8 +1214,14 @@ class MirrorTest {
         (root / "a.txt").writeRaw("a")
         links.make(root / "site-link", Path("out"))
         links.make(root / "sub-link", Path("out", "sub"))
-        root.mirrorTo(inside.writer().assertSuccess()).assertSuccess()
-        return root.mirrorTo(inside.writer().assertSuccess(), symlinks = mode).assertSuccess()
+        inside.writer()
+            .assertSuccess()
+            .use { root.mirrorTo(it) }
+            .assertSuccess()
+        return inside.writer()
+            .assertSuccess()
+            .use { root.mirrorTo(it, symlinks = mode) }
+            .assertSuccess()
     }
 
     @Test
@@ -1251,7 +1265,10 @@ class MirrorTest {
         links.make(root / "absolute", inside)
         links.make(root / "relative", Path("out"))
 
-        val report = root.mirrorTo(inside.writer().assertSuccess()).assertSuccess()
+        val report = inside.writer()
+            .assertSuccess()
+            .use { root.mirrorTo(it) }
+            .assertSuccess()
 
         val passed = listOf(WalkEntry.Skipped(root / "absolute", Path("absolute"), WalkSkip.LeadsOutside))
         assertEquals(passed, report.passedOver)

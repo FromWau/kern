@@ -167,7 +167,7 @@ public fun Path.tryLock(): Result<FileLock, FileError> =
 @OptIn(ExperimentalAtomicApi::class)
 public class FileLock internal constructor(
     public val path: Path,
-    private val lockedKey: Any?,
+    private val lockedKey: FileKey?,
     private val heldDeleted: () -> Boolean,
     private val shown: (FileError) -> FileError,
     private val release: () -> Unit,
@@ -359,9 +359,9 @@ internal sealed interface OsLock {
      * of the path.
      */
     class Held(
-        val key: Any?,
+        val key: FileKey?,
         val deleted: () -> Boolean = { false },
-        val keyNow: (() -> Any?)? = null,
+        val keyNow: (() -> FileKey?)? = null,
         val release: () -> Unit,
     ) : OsLock
 
@@ -392,7 +392,14 @@ internal expect fun tryOsLock(
  * when nothing is there, it cannot be looked up, or the platform cannot tell files apart.
  */
 @InternalKernApi
-public expect fun fileKeyOrNull(path: Path): Any?
+public expect fun fileKeyOrNull(path: Path): FileKey?
+
+/**
+ * What tells one file from another on a machine, as POSIX defines a file's identity: its device and inode. Windows ids
+ * are 128 bits, the upper half in [inodeHigh], which is 0 everywhere else.
+ */
+@InternalKernApi
+public data class FileKey(val device: Long, val inode: Long, val inodeHigh: Long = 0)
 
 /** This process's id as the OS knows it, the one [FileError.LockBusy.holderPid] names a holder by. */
 public expect fun currentProcessId(): Long

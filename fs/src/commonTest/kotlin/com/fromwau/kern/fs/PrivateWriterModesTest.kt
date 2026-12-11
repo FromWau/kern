@@ -31,7 +31,7 @@ class PrivateWriterModesTest {
     fun `a private writer makes its root 700 and the missing levels above it as a shared writer makes them`() {
         val root = home / ".local" / "share" / "app"
 
-        root.privateWriter().assertSuccess()
+        root.privateWriter().assertSuccess().close()
 
         (home / ".local").assertPermissions(shared)
         (home / ".local" / "share").assertPermissions(shared)
@@ -42,11 +42,12 @@ class PrivateWriterModesTest {
     fun `a child private writer under a shared writer makes the levels on the way as its parent and its root 700`() {
         val data = (home / "data").writer().assertSuccess()
 
-        data.privateWriter("accounts/alice/keys").assertSuccess()
+        data.privateWriter("accounts/alice/keys").assertSuccess().close()
 
         (home / "data" / "accounts").assertPermissions(shared)
         (home / "data" / "accounts" / "alice").assertPermissions(shared)
         (home / "data" / "accounts" / "alice" / "keys").assertPermissions(ownerOnly)
+        data.close()
     }
 
     @Test
@@ -55,24 +56,26 @@ class PrivateWriterModesTest {
         val direct = home / "direct"
         createDirectoriesRaw(direct)
 
-        child.privateWriter("accounts/alice/keys").assertSuccess()
-        (direct / "accounts" / "alice" / "keys").privateWriter().assertSuccess()
+        child.privateWriter("accounts/alice/keys").assertSuccess().close()
+        (direct / "accounts" / "alice" / "keys").privateWriter().assertSuccess().close()
 
         val levels = listOf("accounts", "accounts/alice", "accounts/alice/keys")
         assertEquals(
             levels.map { Path(direct, it).permissions().assertSuccess() },
             levels.map { Path(home / "child", it).permissions().assertSuccess() },
         )
+        child.close()
     }
 
     @Test
     fun `a child private writer under a private writer makes every missing level 700`() {
         val secrets = (home / "secrets").privateWriter().assertSuccess()
 
-        secrets.privateWriter("a/b").assertSuccess()
+        secrets.privateWriter("a/b").assertSuccess().close()
 
         (home / "secrets" / "a").assertPermissions(ownerOnly)
         (home / "secrets" / "a" / "b").assertPermissions(ownerOnly)
+        secrets.close()
     }
 
     @Test
@@ -84,6 +87,8 @@ class PrivateWriterModesTest {
         (home / "secrets" / "a").assertPermissions(ownerOnly)
         (home / "secrets" / "a" / "b").assertPermissions(ownerOnly)
         assertEquals(false, child.isPrivate)
+        child.close()
+        secrets.close()
     }
 
     @Test
@@ -94,6 +99,7 @@ class PrivateWriterModesTest {
 
         (home / "secrets" / "a").assertPermissions(ownerOnly)
         (home / "secrets" / "a" / "b").assertPermissions(ownerOnly)
+        writer.close()
     }
 
     @Test
@@ -101,7 +107,7 @@ class PrivateWriterModesTest {
         val parent = (home / "parent").also { createDirectoriesRaw(it) }
         parent.chmod(0b111_101_000).assertSuccess()
 
-        (parent / "app").privateWriter().assertSuccess()
+        (parent / "app").privateWriter().assertSuccess().close()
 
         parent.assertPermissions(0b111_101_000)
         (parent / "app").assertPermissions(ownerOnly)
@@ -151,5 +157,6 @@ class PrivateWriterModesTest {
         (home / "secrets" / "old").assertPermissions(ownerReadRun)
         assertEquals("program", (home / "secrets" / "new").readRaw())
         assertEquals("after", (home / "secrets" / "old").readRaw())
+        secrets.close()
     }
 }

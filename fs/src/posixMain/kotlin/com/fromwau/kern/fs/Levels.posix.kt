@@ -28,10 +28,10 @@ import platform.posix.stat
 
 /** Opened name by name with `O_NOFOLLOW` from the root, so no link is on the way. */
 internal actual fun openLevel(path: Path): Level {
-    var current = openAt(WORKING_DIRECTORY, "/", O_RDONLY or O_DIRECTORY or O_CLOEXEC, 0)
+    var current = openAt(WORKING_DIRECTORY, "/", TRAVERSAL_OPEN, 0)
     if (current < 0) throw errnoFailure(about = path)
     for (name in path.names()) {
-        val next = openAt(current, name, FOLDER_OPEN, 0)
+        val next = openAt(current, name, TRAVERSAL_OPEN, 0)
         val moved = next < 0 && errno.meansFolderMoved()
         val failure = if (next < 0) errnoFailure(about = path) else null
         close(current)
@@ -39,24 +39,63 @@ internal actual fun openLevel(path: Path): Level {
         if (failure != null) throw failure
         current = next
     }
-    return DescriptorLevel(current, path)
+    return DescriptorLevel(current, path, readable = TRAVERSAL_READS)
 }
 
 /** [path] opened with the links on the way followed, but not one at its last name. */
 internal actual fun holdFolder(path: Path): HeldFolder {
     val opened = openAt(WORKING_DIRECTORY, path.toString(), FOLDER_OPEN, 0)
-    if (opened >= 0) return DescriptorLevel(opened, path)
+    if (opened >= 0) return DescriptorLevel(opened, path, readable = true)
     if (errno.meansFolderMoved()) throw LevelMoved(path)
     throw errnoFailure(about = path)
 }
 
-/** How a folder below an open one is opened: never through a link, and never handed to a child process. */
+internal actual fun pinFolder(path: Path): FolderPin {
+    val opened = openAt(WORKING_DIRECTORY, path.toString(), TRAVERSAL_OPEN, 0)
+    if (opened < 0) {
+        if (errno.meansFolderMoved()) throw LevelMoved(path)
+        throw errnoFailure(about = path)
+    }
+    val key = keyOf(opened) ?: run {
+        val failure = errnoFailure(about = path)
+        close(opened)
+        throw failure
+    }
+    return FolderPin(key) { close(opened) }
+}
+
+/**
+ * How a writer opens a folder to hold it or to reach the names in it: as Rust's `Dir::open_for_traversal` does, never
+ * through a link at its name.
+ */
+internal expect val TRAVERSAL_OPEN: Int
+
+/** Whether a folder opened with [TRAVERSAL_OPEN] can be listed and synced through that descriptor itself. */
+internal expect val TRAVERSAL_READS: Boolean
+
+/** How [holdFolder] opens a folder: readable, never through a link at its name, and never handed to a child process. */
 private val FOLDER_OPEN = O_RDONLY or O_DIRECTORY or O_NOFOLLOW or O_CLOEXEC
 
-/** A [Level] held open as [descriptor], every name opened in it relative to it, never through a link. */
+/** How a folder held open is opened again to read it. */
+internal val READABLE_OPEN = O_RDONLY or O_DIRECTORY or O_CLOEXEC
+
+/** A new descriptor that reads the folder open as [folder], for one opened with [TRAVERSAL_OPEN] that does not. */
+internal expect fun reopenReadable(folder: Int): Int
+
+/** What tells the file open as [descriptor] from any other, or null when its status cannot be read, errno saying why. */
+private fun keyOf(descriptor: Int): FileKey? = memScoped {
+    val info = alloc<stat>()
+    if (fstat(descriptor, info.ptr) == 0) info.key() else null
+}
+
+/**
+ * A [Level] held open as [descriptor], every name opened in it relative to it, never through a link. One not
+ * [readable] is opened again readable for the calls that read the folder itself: [list] and [sync].
+ */
 private class DescriptorLevel(
     private val descriptor: Int,
     override val path: Path,
+    private val readable: Boolean,
 ) : Level {
     override fun pathOf(name: String): Path = Path(path, name)
 
@@ -119,16 +158,17 @@ private class DescriptorLevel(
         statusAt(descriptor, name, alloc<stat>().ptr) != 0 && errno == ENOENT
     }
 
-    override fun sync(): Exception? =
-        if (retryingInterrupted { fsync(descriptor) } == 0) null else errnoFailure(about = path)
+    override fun sync(): Exception? {
+        val synced = if (readable) descriptor else reopenReadable(descriptor)
+        if (synced < 0) return errnoFailure(about = path)
+        val failure = if (retryingInterrupted { fsync(synced) } == 0) null else errnoFailure(about = path)
+        if (!readable) close(synced)
+        return failure
+    }
 
     override fun info(): FileInfo = fileInfoOf(descriptor, path)
 
-    override fun key(): Any = memScoped {
-        val info = alloc<stat>()
-        if (fstat(descriptor, info.ptr) != 0) throw errnoFailure(about = path)
-        info.key()
-    }
+    override fun key(): FileKey = keyOf(descriptor) ?: throw errnoFailure(about = path)
 
     override fun typeOf(name: String): FileType? = memScoped {
         val info = alloc<stat>()
@@ -149,8 +189,8 @@ private class DescriptorLevel(
     }
 
     override fun child(name: String): Level {
-        val opened = openAt(descriptor, name, FOLDER_OPEN, 0)
-        if (opened >= 0) return DescriptorLevel(opened, pathOf(name))
+        val opened = openAt(descriptor, name, TRAVERSAL_OPEN, 0)
+        if (opened >= 0) return DescriptorLevel(opened, pathOf(name), readable = TRAVERSAL_READS)
         if (errno.meansFolderMoved()) throw LevelMoved(pathOf(name))
         throw errnoFailure(about = pathOf(name))
     }
@@ -199,7 +239,7 @@ private class DescriptorLevel(
 
     override fun list(): List<String> {
         // fdopendir takes over the descriptor it is handed and closes it, so it gets a copy of this one.
-        val copy = dup(descriptor)
+        val copy = if (readable) dup(descriptor) else reopenReadable(descriptor)
         if (copy < 0) throw errnoFailure(about = path)
         val stream = fdopendir(copy)
         if (stream == null) {

@@ -88,13 +88,13 @@ internal fun tryOsLockAt(
 
 /** What tells the file [Opening] names from any other, a link followed only when the open would follow it. */
 @OptIn(ExperimentalForeignApi::class)
-private fun Opening.keyThere(): Any? = memScoped {
+private fun Opening.keyThere(): FileKey? = memScoped {
     val info = alloc<stat>()
     if (statThere(info)) info.key() else null
 }
 
 @OptIn(ExperimentalForeignApi::class)
-public actual fun fileKeyOrNull(path: Path): Any? = memScoped {
+public actual fun fileKeyOrNull(path: Path): FileKey? = memScoped {
     val info = alloc<stat>()
     if (stat(path.toString(), info.ptr) == 0) info.key() else null
 }

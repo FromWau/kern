@@ -1,14 +1,14 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.assertError
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.io.files.SystemFileSystem
-import platform.posix.geteuid
 
 class StagedFoldersLinuxTest {
     private val dir = newTempDir()
@@ -35,16 +35,15 @@ class StagedFoldersLinuxTest {
     }
 
     @Test
-    fun `a stage folder that cannot be entered once made is removed again`() {
-        // Root enters a folder whatever its mode, so the stage would be set up.
-        if (geteuid() == 0u) return
+    fun `a stage the umask makes 000 is held without reading it and placed as made`() {
         val writer = dir.writer().assertSuccess()
 
-        // A umask that takes every bit makes the stage `000`, which this user cannot open.
         val made = withUmask(0b111_111_111) { writer.createDirectoryAtomically("pkg") { } }
+        writer.close()
 
-        made.assertError<FileError.WriteFailed>()
-        assertEquals(emptyList(), SystemFileSystem.list(dir))
+        assertEquals(Ok(Unit), made)
+        assertEquals(0, (dir / "pkg").permissions().assertSuccess()?.bits)
+        (dir / "pkg").chmod(0b111_000_000).assertSuccess()
     }
 
     @Test

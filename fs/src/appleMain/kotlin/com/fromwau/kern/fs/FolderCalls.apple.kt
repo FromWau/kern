@@ -12,6 +12,10 @@ import platform.posix.AT_EACCESS
 import platform.posix.AT_FDCWD
 import platform.posix.AT_REMOVEDIR
 import platform.posix.AT_SYMLINK_NOFOLLOW
+import platform.posix.O_CLOEXEC
+import platform.posix.O_DIRECTORY
+import platform.posix.O_NOFOLLOW
+import platform.posix.O_RDONLY
 import platform.posix.faccessat
 import platform.posix.fchownat
 import platform.posix.fstatat
@@ -79,3 +83,10 @@ internal actual fun changeGroupAt(
     name: String,
     group: UInt,
 ): Int = fchownat(folder, name, UInt.MAX_VALUE, group, AT_SYMLINK_NOFOLLOW)
+
+// Apple has no O_PATH, so the folder is held readable, as Rust's std holds it there.
+internal actual val TRAVERSAL_OPEN: Int = O_RDONLY or O_DIRECTORY or O_NOFOLLOW or O_CLOEXEC
+
+internal actual val TRAVERSAL_READS: Boolean = true
+
+internal actual fun reopenReadable(folder: Int): Int = openAt(folder, ".", READABLE_OPEN, 0)

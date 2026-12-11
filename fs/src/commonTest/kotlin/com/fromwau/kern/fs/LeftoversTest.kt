@@ -27,9 +27,11 @@ class LeftoversTest {
     private val dir = newTempDir()
     private val other = newTempDir()
     private val links = TestLinks()
+    private val writers = mutableListOf<Writer>()
 
     @AfterTest
     fun cleanUp() {
+        writers.forEach { it.close() }
         links.removeAll()
         dir.deleteTree()
         other.deleteTree()
@@ -202,7 +204,7 @@ class LeftoversTest {
         assertEquals(Ok(listOf(Leftover.Temp(file, temp, A_WRITE_START))), file.leftovers())
     }
 
-    private fun writer(): Writer = dir.writer().assertSuccess()
+    private fun writer(): Writer = dir.writer().assertSuccess().also { writers += it }
 
     @Test
     fun `a writer discards the copy of each kind and leaves the file`() {
@@ -919,6 +921,7 @@ class LeftoversTest {
 
         val backup = writer.leftovers(depth = Int.MAX_VALUE).assertSuccess().oldestBackups().values.single()
         writer.restore(backup).assertSuccess()
+        writer.close()
 
         assertEquals("whole", token.readRaw())
         if (token.permissions().assertSuccess() != null) token.assertPermissions(0b110_000_000)

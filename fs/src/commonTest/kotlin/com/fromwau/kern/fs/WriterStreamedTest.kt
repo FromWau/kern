@@ -24,6 +24,7 @@ class WriterStreamedTest {
 
     @AfterTest
     fun cleanUp() {
+        writer.close()
         dir.deleteTree()
     }
 
@@ -150,6 +151,7 @@ class WriterStreamedTest {
                 out.writeText("new").assertSuccess()
                 replaceRoot(moved, theirs = name)
             }
+            writer.close()
 
             assertEquals(Err(FileError.FolderReplaced(root)), written, "existed $existed")
             assertEquals(mapOf(name to "theirs"), rootPath.tree(), "existed $existed")
@@ -190,6 +192,7 @@ class WriterStreamedTest {
                 error("caller failed")
             }
         }
+        private.close()
 
         assertEquals(mapOf("notes.txt" to "old"), folder.tree())
     }
@@ -241,6 +244,7 @@ class WriterStreamedTest {
             out.writeText("new").assertSuccess()
             folder.chmod(0b111_101_101).assertSuccess()
         }
+        private.close()
 
         val refused = assertIs<FileError.Refused>(assertIs<Err<FileError>>(written).error)
         assertEquals(RefusedBecause.OthersMayRead, refused.why)

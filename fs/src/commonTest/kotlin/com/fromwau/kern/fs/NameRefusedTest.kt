@@ -17,6 +17,7 @@ class NameRefusedTest {
 
     @AfterTest
     fun cleanUp() {
+        writer.close()
         links.removeAll()
         dir.deleteTree()
     }
