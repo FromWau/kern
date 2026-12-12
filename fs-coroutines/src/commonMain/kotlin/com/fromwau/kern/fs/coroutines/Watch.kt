@@ -23,12 +23,20 @@ public sealed interface TextWatch {
 /** How [changes] and [textChanges] notice that a file changed: by its [info][com.fromwau.kern.fs.info]. */
 public sealed interface Watch : TextWatch {
     /**
-     * The operating system says when the file changed. Where it will not watch, as past Linux's limit on inotify
-     * watches, on a drive that is not there, or on the JVM on macOS, whose `WatchService` only polls, a watch answers
-     * [FileError.WatchRefused] once and ends; collect again later, or use [Poll]. The one to use unless it misses
-     * changes.
+     * The operating system says when the file changed. The one to use unless it misses changes.
+     *
+     * Where it will not watch, as past Linux's limit on inotify watches, on a drive that is not there, or on the JVM
+     * on macOS, whose `WatchService` only polls, a watch answers [FileError.WatchRefused] and asks the system again
+     * [retryAfter] later, then twice as long after each refusal, up to [retryAtMost]. Once a watch is granted the
+     * file's state is answered again and watching goes on; a watch that then wakes for anything but a refusal starts
+     * the wait over at [retryAfter]. The same refusal again is no answer, another one is. Nothing looks at the file
+     * between two tries, so a change made while it is refused is told once a watch is granted. A [retryAfter] or
+     * [retryAtMost] that is not positive makes a watch answer [FileError.NotPositive] and end.
      */
-    public data object System : Watch
+    public data class System(
+        val retryAfter: Duration = 1.seconds,
+        val retryAtMost: Duration = 30.seconds,
+    ) : Watch
 
     /**
      * The file is looked up every [every], never asking the operating system to watch. Use it where that watch misses
@@ -41,10 +49,10 @@ public sealed interface Watch : TextWatch {
 
 /** [FileError.NotPositive] for [path] when the duration this watch was given is not positive, else null. */
 internal fun TextWatch.notPositiveFor(path: Path): FileError.NotPositive? {
-    val duration = when (this) {
-        Watch.System -> return null
-        is Watch.Poll -> every
-        is TextWatch.Read -> every
+    val durations = when (this) {
+        is Watch.System -> listOf(retryAfter, retryAtMost)
+        is Watch.Poll -> listOf(every)
+        is TextWatch.Read -> listOf(every)
     }
-    return if (duration.isPositive()) null else FileError.NotPositive(path, duration)
+    return durations.firstOrNull { !it.isPositive() }?.let { FileError.NotPositive(path, it) }
 }

@@ -66,7 +66,7 @@ class WatchServiceRenameJvmTest {
         file.writeText("a").assertSuccess()
         withContext(Dispatchers.Default) {
             val answers = Channel<Result<FileInfo, FileError>>(Channel.UNLIMITED)
-            val watch = launch { file.changes(Watch.System).collect { answers.send(it) } }
+            val watch = launch { file.changes(Watch.System()).collect { answers.send(it) } }
             try {
                 assertEquals(1L, withTimeout(10.seconds) { answers.receive() }.getOrNull()?.size)
                 folder.moveTo(dir / "config.old").assertSuccess()

@@ -130,6 +130,8 @@ private class KqueueWaker(
 
     override val refusal: WatchRefusal get() = refused ?: WatchRefusal.ENDED
 
+    override val refusedSoFar: WatchRefusal? get() = refused
+
     override suspend fun next(dispatcher: CoroutineDispatcher): Wake = withContext(dispatcher) {
         if (refused != null) return@withContext Wake.Refused
         val wake = waitForEvents() ?: return@withContext Wake.Quiet

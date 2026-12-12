@@ -17,7 +17,7 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 internal class FakeInotifyCalls(
     existing: Set<String>,
-    private val watchLimit: Int = Int.MAX_VALUE,
+    private var watchLimit: Int = Int.MAX_VALUE,
     private val forbidden: Set<String> = emptySet(),
     private val initErrno: Int? = null,
     private val eventfdErrno: Int? = null,
@@ -39,6 +39,8 @@ internal class FakeInotifyCalls(
     fun openFds(): Set<Int> = lock.withLock { fds.toSet() }
 
     fun create(path: String): Unit = lock.withLock { existing += path }
+
+    fun limitWatches(limit: Int): Unit = lock.withLock { watchLimit = limit }
 
     fun queue(record: InotifyRecord): Unit = lock.withLock { queued += record }
 

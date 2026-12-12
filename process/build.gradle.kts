@@ -29,8 +29,8 @@ kotlin {
         .matching { it.konanTarget.family != Family.MINGW }
         .configureEach { compilations.getByName("main").cinterops.create("signals") }
 
-    // The Linux tests fail an install's sigaction on request, from src/linuxTest/cinterop/failingSigaction.def, which
-    // replaces sigaction in the test binaries only.
+    // The Linux tests fail an install's sigaction on request, and hold a handler's write, from
+    // src/linuxTest/cinterop/failingSigaction.def, which replaces sigaction and write in the test binaries only.
     targets.withType<KotlinNativeTarget>()
         .matching { it.konanTarget.family == Family.LINUX }
         .configureEach {

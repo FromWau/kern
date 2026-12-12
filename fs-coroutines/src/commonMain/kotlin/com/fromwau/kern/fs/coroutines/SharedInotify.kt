@@ -256,6 +256,8 @@ internal class SharedInotify(private val calls: InotifyCalls) {
 
         override val refusal: WatchRefusal get() = lock.withLock { refused } ?: WatchRefusal.ENDED
 
+        override val refusedSoFar: WatchRefusal? get() = lock.withLock { refused }
+
         // Taking the news may wait for the reader's lock and add watches; only waiting for it suspends.
         override suspend fun next(dispatcher: CoroutineDispatcher): Wake {
             withContext(dispatcher) { take() }?.let { return it }

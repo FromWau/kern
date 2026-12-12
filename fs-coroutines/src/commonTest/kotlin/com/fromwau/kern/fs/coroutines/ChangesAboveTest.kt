@@ -44,7 +44,7 @@ class ChangesAboveTest {
             coroutineScope {
                 val sizes = Channel<Long?>(Channel.UNLIMITED)
                 val collector = launch {
-                    path.changes(Watch.System).collect { answer: Result<FileInfo, FileError> ->
+                    path.changes(Watch.System()).collect { answer: Result<FileInfo, FileError> ->
                         sizes.send((answer as? Result.Success)?.value?.size)
                     }
                 }

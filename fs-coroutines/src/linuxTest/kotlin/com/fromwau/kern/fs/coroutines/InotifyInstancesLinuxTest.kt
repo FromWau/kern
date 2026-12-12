@@ -40,7 +40,7 @@ class InotifyInstancesLinuxTest {
             val watching = CompletableDeferred<Map<String, Int>>()
 
             val collector = launch(Dispatchers.Default) {
-                (dir / "f0" / "app.toml").changes(Watch.System).collect {
+                (dir / "f0" / "app.toml").changes(Watch.System()).collect {
                     watching.complete(inotifyWatches() - before)
                 }
             }

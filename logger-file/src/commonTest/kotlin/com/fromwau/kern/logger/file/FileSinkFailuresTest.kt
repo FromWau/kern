@@ -182,7 +182,7 @@ class FileSinkFailuresTest {
     }
 
     @Test
-    fun `a cut batch the logger drops leaves none of its entries remembered by the sink`() {
+    fun `a cut batch the logger drops leaves none of its entries remembered by the sink`() = runTest {
         val cutShort = CutShortOnce(written = 5, SinkFailure.Drop())
         val logger = testLogger()
         try {
@@ -191,7 +191,9 @@ class FileSinkFailuresTest {
             val _ = logger.flush()
 
             assertEquals(1, installed.health.value.dropped)
-            assertEquals(0, cutShort.sink.landedCount)
+            // The logger tells the sink it gave the batch up only after settling it, which is what flush waits for.
+            val forgotten = becomesTrue(5.seconds) { cutShort.sink.landedCount == 0 }
+            assertTrue(forgotten, "landed: ${cutShort.sink.landedCount}")
         } finally {
             val _ = logger.close()
         }

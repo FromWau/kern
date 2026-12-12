@@ -15,7 +15,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /** A path no call can take is the one answer of textChanges, whichever way it watches. */
 class TextChangesPathErrorTest {
-    private val watches = listOf(Watch.System, Watch.Poll(1.seconds), TextWatch.Read(1.seconds))
+    private val watches = listOf(Watch.System(), Watch.Poll(1.seconds), TextWatch.Read(1.seconds))
 
     // Virtual time: a flow that never ends times out here instead of hanging the test.
     private suspend fun Path.answers(watch: TextWatch) = withTimeout(60.seconds) {

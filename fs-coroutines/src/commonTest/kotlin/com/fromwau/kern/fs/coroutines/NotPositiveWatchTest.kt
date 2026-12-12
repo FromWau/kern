@@ -33,6 +33,17 @@ class NotPositiveWatchTest {
     }
 
     @Test
+    fun `changes under a System backoff that is not positive answers NotPositive once and ends`() = runTest {
+        for (wait in listOf(Duration.ZERO, (-1).seconds)) {
+            val first = Watch.System(retryAfter = wait)
+            val most = Watch.System(retryAtMost = wait)
+
+            assertEquals(listOf(Err(FileError.NotPositive(file, wait))), file.changes(first).toList())
+            assertEquals(listOf(Err(FileError.NotPositive(file, wait))), file.changes(most).toList())
+        }
+    }
+
+    @Test
     fun `a FileWatcher with a Poll every that is not positive answers NotPositive once and ends`() = runTest {
         val answers = FileWatcher(file, Watch.Poll((-2).seconds)).changes.toList()
 

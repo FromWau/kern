@@ -442,6 +442,25 @@ class ShutdownLinuxTest {
     }
 
     @Test
+    fun aHandlerStillWritingWhenAFailedInstallRollsBackWritesNothingIntoAFileOpenedMeanwhile() {
+        val exit = NativeChild.start("failed install with a late handler", awaitReady = false).finish()
+
+        val expected = listOf("System(code=$EINVAL)", "held a write: true, stray bytes: 0", "main returned")
+        assertEquals(expected, exit.lines, exit.toString())
+        assertEquals(0, exit.code, exit.toString())
+    }
+
+    @Test
+    fun anInstallAfterAFailedOneWithALateHandlerHandlesItsOwnFirstRequest() {
+        val child = NativeChild.start("failed install with a late handler, then handle")
+        child.signal(SIGTERM)
+
+        val exit = child.finish()
+        assertEquals("handled Terminate", exit.lines.last(), exit.toString())
+        assertEquals(-SIGTERM, exit.code, exit.toString())
+    }
+
+    @Test
     fun aSecondInstallIsAlreadyInstalled() {
         val exit = NativeChild.start("twice", awaitReady = false).finish()
 

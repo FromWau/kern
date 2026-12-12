@@ -1,14 +1,23 @@
 package = com.fromwau.kern.process.failingsigaction
-excludedFunctions = sigaction __sigaction
+excludedFunctions = sigaction __sigaction write
 ---
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 // glibc's exported alias of sigaction, which the definition below replaces for everything linked into the test binary.
 extern int __sigaction(int signal, const struct sigaction *action, struct sigaction *previous);
 
 static int kern_process_test_failing_signal = 0;
 static int kern_process_test_raised_signal = 0;
+static int kern_process_test_late_signal = 0;
+static pthread_t kern_process_test_late_thread;
+static __thread int kern_process_test_on_late_thread = 0;
+static volatile int kern_process_test_write_held = 0;
+static volatile int kern_process_test_write_released = 0;
+static volatile int kern_process_test_held_fd = -1;
 
 // The next sigaction that sets failing_signal's action fails with EINVAL, after raising raised_signal unless it is 0,
 // as if that signal arrived while the handlers set before it were in place.
@@ -17,10 +26,51 @@ static void kern_process_test_fail_next_sigaction(int failing_signal, int raised
     kern_process_test_raised_signal = raised_signal;
 }
 
+// The next sigaction that sets failing_signal's action fails with EINVAL once late_signal's handler, raised on a
+// thread of its own, is inside its write, which waits until kern_process_test_release_late_write.
+static void kern_process_test_fail_next_sigaction_late(int failing_signal, int late_signal) {
+    kern_process_test_failing_signal = failing_signal;
+    kern_process_test_late_signal = late_signal;
+}
+
+static void *kern_process_test_raise_late(void *unused) {
+    (void) unused;
+    kern_process_test_on_late_thread = 1;
+    raise(kern_process_test_late_signal);
+    return 0;
+}
+
+// The descriptor the held write was given, or -1 when no write was held.
+static int kern_process_test_held_write_fd(void) {
+    return kern_process_test_held_fd;
+}
+
+// Lets the held write go on, and waits until its handler has returned.
+static void kern_process_test_release_late_write(void) {
+    if (!kern_process_test_write_held) return;
+    kern_process_test_write_released = 1;
+    pthread_join(kern_process_test_late_thread, 0);
+}
+
+ssize_t write(int fd, const void *buffer, size_t count) {
+    if (kern_process_test_on_late_thread && !kern_process_test_write_held) {
+        kern_process_test_held_fd = fd;
+        __sync_synchronize();
+        kern_process_test_write_held = 1;
+        while (!kern_process_test_write_released) usleep(1000);
+    }
+    return syscall(SYS_write, fd, buffer, count);
+}
+
 int sigaction(int signal, const struct sigaction *action, struct sigaction *previous) {
     if (action != 0 && signal == kern_process_test_failing_signal) {
         kern_process_test_failing_signal = 0;
         if (kern_process_test_raised_signal != 0) raise(kern_process_test_raised_signal);
+        if (kern_process_test_late_signal != 0
+            && pthread_create(&kern_process_test_late_thread, 0, kern_process_test_raise_late, 0) == 0) {
+            // At most five seconds, so a handler that never writes fails the test rather than hangs it.
+            for (int tries = 0; !kern_process_test_write_held && tries < 5000; tries++) usleep(1000);
+        }
         errno = EINVAL;
         return -1;
     }

@@ -141,7 +141,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `OutputClash(path, firstRelative: Path)` | two entries of a `mirrorTo` source go to one output |
 | `MirrorOverlap(path, dst: Path)` | `mirrorTo` was asked to mirror a folder into itself or into a folder above it |
 | `Unwatchable(path, fileSystem: PseudoFileSystem)` | a watch in `kern:fs-coroutines` was asked of a procfs or sysfs file, which no watch can follow |
-| `WatchRefused(path, cause: SystemCause, errno: Int?)` | the system would not watch the file, or ended its watch, so a watch in `kern:fs-coroutines` ended |
+| `WatchRefused(path, cause: SystemCause, errno: Int?)` | the system would not watch the file, or ended its watch; a watch in `kern:fs-coroutines` asks again |
 | `NotPositive(path, duration: Duration)` | a watch in `kern:fs-coroutines` was given a duration that is not positive, and watched nothing |
 | `NegativeDepth(path, depth: Int)` | a leftover scan was asked for a negative depth, and read nothing |
 | `RestoreFailed(path, cause: SystemCause, exception: Throwable?, backup: Path?, at: FailedAt?)` | a write failed and undoing it failed too, so the file is damaged |
@@ -225,7 +225,9 @@ The table gives the short meaning of each case. Details, below the table, has th
   times while their text moves. `changes()` and `textChanges()` under a `Watch` answer it once and end. Read such a
   file with `TextWatch.Read` instead.
 - `WatchRefused`: the system would not watch the file, or ended a watch it had begun. `changes()` and `textChanges()`
-  answer it once and end, as Rust's `notify` answers `MaxFilesWatch`; collect again later, or use `Watch.Poll`.
+  answer it and go on, asking the system again with a growing wait, as Rust's `notify` answers `MaxFilesWatch` and
+  keeps its other watches running. Once a watch is granted the file is answered again. Where the system will never
+  watch, as `Unsupported`, use `Watch.Poll`.
   `cause` is what the refusing call said and `errno` its number: the C library's errno on Linux and Apple, the Win32
   error on Windows, null on the JVM's `WatchService` and for a watch the system ended without a reason, whose cause is
   `Other`. Linux's limit on inotify watches is `NoResources`, although `inotify_add_watch` sets `ENOSPC` (28) for it,

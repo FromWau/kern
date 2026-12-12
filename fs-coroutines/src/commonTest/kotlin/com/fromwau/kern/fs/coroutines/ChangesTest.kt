@@ -65,7 +65,7 @@ class ChangesTest {
 
     // The system's watch where it watches folders here, else lookups, as on the JVM on macOS.
     private val systemOrPoll = (openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker)
-        ?.use { Watch.System }
+        ?.use { Watch.System() }
         ?: Watch.Poll(1.seconds)
 
     private fun watching(

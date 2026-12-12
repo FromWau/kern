@@ -328,8 +328,9 @@ public sealed interface FileError : ResultError {
 
     /**
      * The operating system would not watch the file at [path], or ended a watch it had begun. A watch in
-     * `kern:fs-coroutines` answers this once and ends, as Rust's `notify` answers `ErrorKind::MaxFilesWatch`; to go
-     * on, collect again later or look the file up on a timer with `Watch.Poll`.
+     * `kern:fs-coroutines` answers this and goes on, asking the system again with a growing wait until it watches,
+     * as Rust's `notify` answers `ErrorKind::MaxFilesWatch` and leaves the watches it has running. Where it will never
+     * watch, as [SystemCause.Unsupported], look the file up on a timer with `Watch.Poll`.
      *
      * @property cause what the refusing call said. Linux's limit on inotify watches or instances is
      *   [SystemCause.NoResources] or [SystemCause.TooManyOpenFiles], although `inotify_add_watch` sets `ENOSPC` for

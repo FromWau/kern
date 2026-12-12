@@ -114,6 +114,45 @@ class ThreadedTest {
     }
 
     @Test
+    fun `a write that fails under Drop while a close that gave up counts its drop is counted once`() = runTest {
+        val writing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val counted = CompletableDeferred<Unit>()
+        val closeDone = CompletableDeferred<Unit>()
+        val sink = Recorder(
+            name = "dropping",
+            onFailure = SinkFailure.Drop(backoff = 10.seconds),
+            failWith = { _, _ ->
+                writing.complete(Unit)
+                val _ = runBlockingOrNull { withTimeoutOrNull(5.seconds) { release.await() } }
+                refused
+            },
+        )
+        val installed = logger.addOrFail(sink)
+        // The write fails once the close gave up on the queue, and its drop waits between being counted and settled
+        // until the close has counted what it dropped.
+        installed.afterAbandonWake = {
+            release.complete(Unit)
+            val _ = runBlockingOrNull { withTimeoutOrNull(5.seconds) { counted.await() } }
+        }
+        installed.afterCloseDropCounted = {
+            counted.complete(Unit)
+            val _ = runBlockingOrNull { withTimeoutOrNull(5.seconds) { closeDone.await() } }
+        }
+        try {
+            logger.tag("app").i { "one" }
+            eventually { writing.isCompleted }
+
+            val closed = logger.awaitClosed(300.milliseconds)
+
+            assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 1)), closed)
+        } finally {
+            closeDone.complete(Unit)
+            release.complete(Unit)
+        }
+    }
+
+    @Test
     fun `flush from inside a sink's write reports that sink at once and waits for the others`() = runTest {
         val (flushed, took, self) = callFromInsideWrite { logger.flush(5.seconds) }
 

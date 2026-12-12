@@ -43,7 +43,8 @@ How it watches:
   folder may have moved away unseen.
 - Stopping the collection releases what it watched with.
 
-Under `Watch.System` it answers `WatchRefused` once and ends, as Rust's `notify` ends with `MaxFilesWatch`, when:
+Under `Watch.System` it answers `WatchRefused` and goes on, as Rust's `notify` answers `MaxFilesWatch` and keeps its
+other watches running, when:
 
 - the system refused to watch a folder or the file, or to open an inotify instance, as at the inotify watch limit
 - the system ended a watch it had begun, with no reason given: `cause` is `Other` and `errno` null
@@ -52,7 +53,15 @@ Under `Watch.System` it answers `WatchRefused` once and ends, as Rust's `notify`
 
 `cause` is the `SystemCause` of the call that refused and `errno` its number: the C library's errno on Linux and
 Apple, the Win32 error on Windows, null on a `WatchService`. Linux's limit on inotify watches is `NoResources`, although
-`inotify_add_watch` sets `ENOSPC` (28) for it. To go on, collect again later, or watch with `Watch.Poll`.
+`inotify_add_watch` sets `ENOSPC` (28) for it.
+
+After a refusal it asks the system again one second later, then twice as long after each refusal, up to thirty seconds;
+`Watch.System(retryAfter, retryAtMost)` sets both. Nothing looks at the file between two tries.
+
+- The same refusal again is no answer; another one is.
+- Once a watch is granted, the file's `info()` is answered again, even when it is what it was, and watching goes on.
+- A granted watch that wakes for anything but a refusal starts the wait over at one second.
+- Where the system will never watch, as `Unsupported`, it keeps asking every thirty seconds; use `Watch.Poll` there.
 
 Symlinks:
 
@@ -63,7 +72,7 @@ Symlinks:
   user's instances (often 128 at most) rather than one each. Elsewhere each collector has a system watch of its own.
 - The chain is found again after each answer, so any link in it pointed elsewhere moves the watch. A folder it no
   longer passes through is no longer watched.
-- When the system refuses any of the folders, it answers `WatchRefused` once and ends.
+- When the system refuses any of the folders, it answers `WatchRefused` and asks again, as above.
 - A link to a folder on the way, such as `app/current -> releases/v1`, is followed too. The watched folders' real paths
   are checked after each change.
 - With inotify, on Linux natively and on the JVM, each folder above is watched for the name on the way down: above
@@ -71,7 +80,7 @@ Symlinks:
   target included. So a link or folder on the way that moves is told as it happens. An idle watch then
   looks again only every five seconds, for what no event tells, as a mount. Elsewhere the real paths are also checked
   each quarter second. A folder above that inotify refuses, as one this user may not read or one past the watch limit,
-  is refused as any watched folder is: `WatchRefused`, and the flow ends.
+  is refused as any watched folder is: `WatchRefused`, and it asks again.
 - So pointing that link at `releases/v2` moves the watch there. You get an answer when the file's `info()` differs.
 
 ## Sharp edges of `changes()`
@@ -85,7 +94,7 @@ Symlinks:
 - Windows refuses to rename a folder above a watched one while the watch is open, as it does for any program
   watching it.
 - Inotify watches a file itself only when you may read it, so watching a file you cannot read answers
-  `WatchRefused(Denied)` and ends.
+  `WatchRefused(Denied)`, and it asks again.
 - The folders beyond the link's own are verified only on Linux, native and on the JVM.
 - Following a link to a folder on the way is verified on Linux, native and on the JVM.
 

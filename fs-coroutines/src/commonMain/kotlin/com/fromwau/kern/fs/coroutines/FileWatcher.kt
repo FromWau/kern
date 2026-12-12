@@ -27,7 +27,7 @@ import kotlinx.io.files.Path
  */
 public class FileWatcher(
     public val path: Path,
-    public val watch: Watch = Watch.System,
+    public val watch: Watch = Watch.System(),
     private val dispatcher: CoroutineDispatcher = WatchWaits,
 ) {
     /**

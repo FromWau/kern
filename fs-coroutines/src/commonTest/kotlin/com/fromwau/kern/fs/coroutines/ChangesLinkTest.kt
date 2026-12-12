@@ -42,7 +42,7 @@ class ChangesLinkTest {
 
     // The system's watch where it watches folders here, else lookups, as on the JVM on macOS.
     private val watch = (openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker)
-        ?.use { Watch.System }
+        ?.use { Watch.System() }
         ?: Watch.Poll(1.seconds)
 
     private class Answers(private val channel: ReceiveChannel<Result<FileInfo, FileError>>) {

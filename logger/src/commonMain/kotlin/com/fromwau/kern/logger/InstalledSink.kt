@@ -331,6 +331,9 @@ public class InstalledSink internal constructor(
     /** Runs on a close that gives up on the queue right after it wakes the worker, so a test can let the worker run. */
     internal var afterAbandonWake: () -> Unit = {}
 
+    /** Runs on the worker right after it counted a close's drop, so a test can let a close count its drop then. */
+    internal var afterCloseDropCounted: () -> Unit = {}
+
     /** Runs on a close right before it takes the sink to close it, so a test can change the sink's state first. */
     internal var beforeCloseCall: () -> Unit = {}
 
@@ -854,12 +857,14 @@ public class InstalledSink internal constructor(
      */
     private fun loseAll(batch: List<LogEntry>, byClose: Boolean = false) {
         if (!byClose) countLost(batch.size.toLong())
+        mutableHealth.update { it.copy(dropped = it.dropped + batch.size) }
+        // Settled in the step that counts it, so a close reading both never counts a drop as dropped and as pending.
         lock.withLock {
             if (byClose) droppedByClose += batch.size
             batch.forEach { gap = gap.plus(it) }
+            settle(batch.size)
         }
-        mutableHealth.update { it.copy(dropped = it.dropped + batch.size) }
-        settle(batch.size)
+        if (byClose) afterCloseDropCounted()
     }
 
     private fun countLost(count: Long) {

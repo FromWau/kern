@@ -20,7 +20,7 @@ import kotlinx.io.files.Path
  * long as you collect.
  *
  * ```kotlin
- * config.textChanges(maxBytes = 1_048_576, trusted = true, watch = Watch.System).collect { text ->
+ * config.textChanges(maxBytes = 1_048_576, trusted = true, watch = Watch.System()).collect { text ->
  *     text.onSuccess { load(it) }.onError { println("$config: $it") }
  * }
  * Path("/proc/meminfo").textChanges(maxBytes = 65_536, watch = TextWatch.Read(2.seconds)).collect { text ->
@@ -34,6 +34,8 @@ import kotlinx.io.files.Path
  * so two failures that differ only in their exception are one. So a `chmod` or a write that leaves the text as it was
  * gives no answer, and a deleted file is one [FileError.NotFound], then its text once it is back. A
  * [FileError.Refused] holds the [FileInfo] it found, so a file that changes while it is refused is refused again.
+ * Under [Watch.System] a watch the system refuses is answered with [FileError.WatchRefused] and asked for again, as
+ * [changes] does, and the text is read and answered once a watch is granted.
  *
  * An error never ends the flow, but for these, each the one answer before it ends:
  * - a path no call can take, under any watch: an empty one is [FileError.NotFound], one holding a NUL, half of a
@@ -41,8 +43,7 @@ import kotlinx.io.files.Path
  *   255 bytes is [FileError.NameTooLong];
  * - a [watch] whose duration is not positive, [FileError.NotPositive];
  * - under a [Watch], a file on procfs or sysfs, [FileError.Unwatchable], unread, since only [TextWatch.Read] can
- *   follow such a file;
- * - under [Watch.System], a watch the system refuses, [FileError.WatchRefused], as [changes] does.
+ *   follow such a file.
  *
  * Under [TextWatch.Read] the next read comes [TextWatch.Read.every] after a read ends and you have handled its answer,
  * if it gave one, so a slow read or a slow collector stretches the time between two. [TextWatch.Read.every] is not

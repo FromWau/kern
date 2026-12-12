@@ -4,6 +4,9 @@ package com.fromwau.kern.process
 
 import com.fromwau.kern.host.reportUncaught
 import com.fromwau.kern.process.failingsigaction.kern_process_test_fail_next_sigaction
+import com.fromwau.kern.process.failingsigaction.kern_process_test_fail_next_sigaction_late
+import com.fromwau.kern.process.failingsigaction.kern_process_test_held_write_fd
+import com.fromwau.kern.process.failingsigaction.kern_process_test_release_late_write
 import com.fromwau.kern.result.errorOrNull
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -18,13 +21,24 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
+import platform.posix.F_GETFD
+import platform.posix.O_CREAT
+import platform.posix.O_RDWR
+import platform.posix.O_TRUNC
+import platform.posix.SEEK_END
 import platform.posix.SIGINT
 import platform.posix.SIGPIPE
 import platform.posix.SIGTERM
 import platform.posix.SIG_BLOCK
 import platform.posix.SIG_DFL
 import platform.posix.atexit
+import platform.posix.close
+import platform.posix.dup2
+import platform.posix.fcntl
 import platform.posix.fputs
+import platform.posix.getpid
+import platform.posix.lseek
+import platform.posix.open
 import platform.posix.pause
 import platform.posix.pthread_self
 import platform.posix.pthread_sigmask
@@ -33,6 +47,7 @@ import platform.posix.signal
 import platform.posix.sigset_t
 import platform.posix.sleep
 import platform.posix.stdout
+import platform.posix.unlink
 import platform.posix.usleep
 import platform.posix.write
 
@@ -175,6 +190,17 @@ fun shutdownChildMain(args: Array<String>) {
             usleep(200_000u)
             install { request -> say("handled $request") }
         }
+        // An interrupt's handler on another thread is still writing when the failed install rolls back, and a file
+        // opened meanwhile may take the number of any descriptor the rollback closed.
+        "failed install with a late handler" -> {
+            failedInstallWithALateHandler()
+            say("main returned")
+            return
+        }
+        "failed install with a late handler, then handle" -> {
+            failedInstallWithALateHandler()
+            install { request -> say("handled $request") }
+        }
         "twice" -> {
             say("${onShutdownRequest {}.errorOrNull()}")
             say("${systemShutdownSource().onShutdownRequest {}.errorOrNull()}")
@@ -260,4 +286,20 @@ internal fun say(line: String) {
     bytes.usePinned { pinned ->
         check(write(1, pinned.addressOf(0), bytes.size.convert()) == bytes.size.toLong()) { "cannot write \"$line\"" }
     }
+}
+
+/** Fails an install while an interrupt's handler is held in its write, then says how many bytes it put in a file. */
+private fun failedInstallWithALateHandler() {
+    kern_process_test_fail_next_sigaction_late(SIGTERM, SIGINT)
+    say("${onShutdownRequest { say("handled during the failed install") }.errorOrNull()}")
+    val held = kern_process_test_held_write_fd()
+    val file = "/tmp/kern-late-write-${getpid()}"
+    val opened = open(file, O_RDWR or O_CREAT or O_TRUNC, 0x180)
+    // Where the rollback closed the held descriptor, a file opened by any thread may get its number.
+    val reused = held >= 0 && fcntl(held, F_GETFD) == -1 && dup2(opened, held) == held
+    kern_process_test_release_late_write()
+    say("held a write: ${held >= 0}, stray bytes: ${lseek(opened, 0, SEEK_END)}")
+    if (reused && held != opened) close(held)
+    close(opened)
+    unlink(file)
 }

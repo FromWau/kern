@@ -18,6 +18,7 @@ static const int kern_process_signals[] = { SIGINT, SIGTERM, SIGHUP };
 #define KERN_PROCESS_SIGNAL_COUNT KERN_PROCESS_LENGTH(kern_process_signals)
 
 static volatile int kern_process_requested = 0;
+static int kern_process_pipe_read = -1;
 static int kern_process_pipe_write = -1;
 static void (*kern_process_on_request)(int) = 0;
 static pthread_t kern_process_reader;
@@ -67,12 +68,21 @@ static void kern_process_on_signal(int signal) {
     errno = saved_errno;
 }
 
+// The first request's signal number, or 0 before one. SIGPIPE is endByBrokenPipe's claim, not a request.
+static int kern_process_request_signal(void) {
+    int signal = kern_process_requested;
+    return signal == SIGPIPE ? 0 : signal;
+}
+
+// A byte without a recorded request is from a handler that was still writing when a failed install rolled back.
 static void *kern_process_read_requests(void *read_end) {
     int pipe_read = (int) (intptr_t) read_end;
-    unsigned char signal;
+    unsigned char byte;
     for (;;) {
-        ssize_t read_count = read(pipe_read, &signal, 1);
+        ssize_t read_count = read(pipe_read, &byte, 1);
         if (read_count == 1) {
+            int signal = kern_process_request_signal();
+            if (signal == 0) continue;
             kern_process_on_request(signal);
             return 0;
         }
@@ -115,12 +125,6 @@ static int kern_process_handler_returned(int exit_code) {
     pthread_cond_broadcast(&kern_process_handler_ended);
     pthread_mutex_unlock(&kern_process_lock);
     return exit_waiting;
-}
-
-// The first request's signal number, or 0 before one. SIGPIPE is endByBrokenPipe's claim, not a request.
-static int kern_process_request_signal(void) {
-    int signal = kern_process_requested;
-    return signal == SIGPIPE ? 0 : signal;
 }
 
 static void kern_process_restore_signals(const struct sigaction previous[], const int replaced[]) {
@@ -168,30 +172,32 @@ static int kern_process_register_at_exit(void) {
 static int kern_process_install(void (*on_request)(int)) {
     int failure = kern_process_register_at_exit();
     if (failure != 0) return failure;
-    int fds[2];
-    if (pipe2(fds, O_CLOEXEC) != 0) return errno;
-    kern_process_pipe_write = fds[1];
+    // Kept open for the life of the process, through a failed install too: a handler already running on another
+    // thread when the install rolls back may still write to it, and a closed number may be another file's by then.
+    if (kern_process_pipe_write < 0) {
+        int fds[2];
+        if (pipe2(fds, O_CLOEXEC) != 0) return errno;
+        kern_process_pipe_read = fds[0];
+        kern_process_pipe_write = fds[1];
+    }
     kern_process_on_request = on_request;
 
     struct sigaction previous[KERN_PROCESS_SIGNAL_COUNT];
     int replaced[KERN_PROCESS_SIGNAL_COUNT];
     failure = kern_process_install_signals(previous, replaced);
     if (failure == 0) {
-        // Started only once every handler is in place: a request during a failed install stays unread in the pipe.
+        // Started only once every handler is in place: a request during a failed install is never handled.
         pthread_attr_t attributes;
         failure = pthread_attr_init(&attributes);
         if (failure == 0) {
             pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
-            void *read_end = (void *) (intptr_t) fds[0];
+            void *read_end = (void *) (intptr_t) kern_process_pipe_read;
             failure = pthread_create(&kern_process_reader, &attributes, kern_process_read_requests, read_end);
             pthread_attr_destroy(&attributes);
         }
         if (failure != 0) kern_process_restore_signals(previous, replaced);
     }
     if (failure != 0) {
-        close(fds[0]);
-        close(fds[1]);
-        kern_process_pipe_write = -1;
         // A request recorded during the rollback would make a later install's first request look like a second.
         kern_process_requested = 0;
         return failure;
