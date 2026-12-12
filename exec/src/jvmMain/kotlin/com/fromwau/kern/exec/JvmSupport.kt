@@ -20,8 +20,15 @@ internal val unableToStart: NativeUnavailable? by lazy {
 internal fun unsupportedSystem(osName: String?, osArch: String?): NativeUnavailable? =
     when (val unavailable = nativeUnavailable(HostOs.of(osName), osArch)) {
         NativeUnavailable.NotLinux, NativeUnavailable.UnsupportedCpu -> unavailable
-        // kern's spawn helper is built for x86_64 alone. The system and CPU check never answers the other two.
-        NativeUnavailable.NativeAccessDenied, NativeUnavailable.OldLibc, null ->
+        // kern's spawn helper is built for x86_64 alone. The system and CPU check never answers the others.
+        NativeUnavailable.NativeAccessDenied,
+        NativeUnavailable.OldLibc,
+        NativeUnavailable.Browser,
+        NativeUnavailable.Wasi,
+        NativeUnavailable.NodeWithoutFfi,
+        NativeUnavailable.FfiDenied,
+        null,
+        ->
             if (LinuxCpu.fromOrNull(osArch) == LinuxCpu.X86_64) null else NativeUnavailable.UnsupportedCpu
     }
 

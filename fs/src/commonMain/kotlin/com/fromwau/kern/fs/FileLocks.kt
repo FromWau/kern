@@ -293,7 +293,7 @@ internal fun Path.attemptLock(
     shown: (FileError) -> FileError = { it },
     osLock: () -> OsLock,
 ): Result<FileLock, FileError> {
-    if (!tryEnterGate(gate)) return Err(FileError.LockBusy(this, currentProcessId(), waited = Duration.ZERO))
+    if (!tryEnterGate(gate)) return Err(FileError.LockBusy(this, currentProcessIdOrNull(), waited = Duration.ZERO))
     repeat(LOCK_FILE_SWAPS) {
         val os = try {
             osLock()
@@ -401,8 +401,11 @@ public expect fun fileKeyOrNull(path: Path): FileKey?
 @InternalKernApi
 public data class FileKey(val device: Long, val inode: Long, val inodeHigh: Long = 0)
 
-/** This process's id as the OS knows it, the one [FileError.LockBusy.holderPid] names a holder by. */
-public expect fun currentProcessId(): Long
+/**
+ * This process's id as the OS knows it, the one [FileError.LockBusy.holderPid] names a holder by; null in a browser and
+ * under WASI, which have no process ids.
+ */
+public expect fun currentProcessIdOrNull(): Long?
 
 /** Blocks the calling thread, and answers false when it was interrupted before the time was up. */
 internal expect fun sleepMillis(millis: Long): Boolean

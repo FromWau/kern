@@ -159,7 +159,7 @@ suspend fun runDaemon(
             dirs.state.writer().bind().use { state ->
                 recover(state, mine = setOf(dirs.state / "db" / "index.json"), err)
                 dirs.runtime?.privateWriter()?.bind().use { marker ->
-                    marker?.writeText("daemon.pid", "${currentProcessId()}\n")?.bind()
+                    currentProcessIdOrNull()?.let { pid -> marker?.writeText("daemon.pid", "$pid\n")?.bind() }
                     state.privateWriter("db").bind().use { db ->
                         state.openAppend("daemon.log", Reopen.WhenMoved(), replaceLink = true).bind().use { log ->
                             serveWithConfig(instance, dirs.config / "daemon.toml", db, log, err).bind()

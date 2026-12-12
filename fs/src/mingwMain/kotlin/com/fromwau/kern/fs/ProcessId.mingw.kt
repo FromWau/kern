@@ -12,7 +12,7 @@ import platform.windows.WaitForSingleObject
 import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
 import com.fromwau.kern.fs.win32.kern_fs_OpenProcess as OpenProcess
 
-public actual fun currentProcessId(): Long = GetCurrentProcessId().toLong()
+public actual fun currentProcessIdOrNull(): Long? = GetCurrentProcessId().toLong()
 
 // An exited process opens while any handle to it is still open, so whether it is signalled decides: its exit code
 // cannot, since a process may exit with STILL_ACTIVE's 259. One this user may not open, or wait on, is there.

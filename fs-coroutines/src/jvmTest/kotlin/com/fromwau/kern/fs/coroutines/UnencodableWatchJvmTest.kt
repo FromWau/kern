@@ -40,7 +40,11 @@ class UnencodableWatchJvmTest {
     @Test
     fun `a watch of a name the JVM cannot spell under a C locale answers InvalidName and ends`() {
         val run = runToEnd(
-            javaCommand(UnencodableWatchProgram::class, dir.toString()),
+            javaCommand(
+                UnencodableWatchProgram::class,
+                dir.toString(),
+                jvmArgs = listOf("--enable-native-access=ALL-UNNAMED"),
+            ),
             environment = mapOf("LANG" to "C", "LC_ALL" to "C"),
         )
         assertEquals(0, run.code, run.output)

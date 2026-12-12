@@ -11,8 +11,16 @@ import com.fromwau.kern.text.InternalKernApi
 internal actual val unableToReach: NativeUnavailable? by lazy {
     when (val here = nativeUnavailableHere) {
         NativeUnavailable.NotLinux, NativeUnavailable.UnsupportedCpu -> here
-        // The system and CPU check never answers these: native access is tried below, and sockets need no statx.
-        NativeUnavailable.NativeAccessDenied, NativeUnavailable.OldLibc, null ->
+        // The system and CPU check never answers these: native access is tried below, sockets need no statx, and the
+        // rest are the web's.
+        NativeUnavailable.NativeAccessDenied,
+        NativeUnavailable.OldLibc,
+        NativeUnavailable.Browser,
+        NativeUnavailable.Wasi,
+        NativeUnavailable.NodeWithoutFfi,
+        NativeUnavailable.FfiDenied,
+        null,
+        ->
             NativeUnavailable.NativeAccessDenied.takeIf { nativeAccessRefused { LibC.close(-1) } }
     }
 }

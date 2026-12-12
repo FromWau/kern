@@ -10,6 +10,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -35,7 +36,7 @@ class SingleInstanceTest {
 
         app.singleInstance("mirror").assertSuccess().use {
             assertEquals(Ok(false), it.pidFile.isSymlink())
-            assertEquals("${currentProcessId()}\n", it.pidFile.readRaw())
+            assertEquals("${currentProcessIdOrNull()}\n", it.pidFile.readRaw())
             it.pidFile.assertPermissions(0b110_000_000)
         }
         assertEquals("secret", token.readRaw())
@@ -49,7 +50,7 @@ class SingleInstanceTest {
 
         app.singleInstance("mirror").assertSuccess().use {
             assertEquals(Ok(false), it.pidFile.isSymlink())
-            assertEquals("${currentProcessId()}\n", it.pidFile.readRaw())
+            assertEquals("${currentProcessIdOrNull()}\n", it.pidFile.readRaw())
         }
         assertEquals("theirs", outside.readRaw())
     }
@@ -152,16 +153,17 @@ class SingleInstanceTest {
         held.use {
             assertEquals(app.state / ".mirror.lock", it.lockFile)
             assertEquals(app.state / "mirror.pid", it.pidFile)
-            assertEquals("${currentProcessId()}\n", it.pidFile.readRaw())
+            assertEquals("${currentProcessIdOrNull()}\n", it.pidFile.readRaw())
             it.pidFile.assertPermissions(0b110_000_000)
-            assertEquals(Err(FileError.LockBusy(it.lockFile, currentProcessId(), Duration.ZERO)), it.lockFile.tryLock())
+            val busy = FileError.LockBusy(it.lockFile, currentProcessIdOrNull(), Duration.ZERO)
+            assertEquals(Err(busy), it.lockFile.tryLock())
         }
     }
 
     @Test
     fun `a second singleInstance while one is held is LockBusy naming the holder`() {
         app.singleInstance("mirror").assertSuccess().use {
-            val busy = FileError.LockBusy(app.state / ".mirror.lock", currentProcessId(), Duration.ZERO)
+            val busy = FileError.LockBusy(app.state / ".mirror.lock", currentProcessIdOrNull(), Duration.ZERO)
 
             assertEquals(Err(busy), app.singleInstance("mirror"))
         }
@@ -185,7 +187,7 @@ class SingleInstanceTest {
         (app.state / "mirror.pid").writeRaw("99999999999")
 
         app.singleInstance("mirror").assertSuccess().use {
-            assertEquals("${currentProcessId()}\n", it.pidFile.readRaw())
+            assertEquals("${currentProcessIdOrNull()}\n", it.pidFile.readRaw())
         }
     }
 
@@ -242,17 +244,17 @@ class SingleInstanceTest {
         createDirectoriesRaw(app.state)
         val pidFile = (app.state / "mirror.pid").writeRaw("$NO_SUCH_PID\n")
 
-        val named = runningPidIn(pidFile, pause = { pidFile.writeRaw("${currentProcessId()}\n") })
+        val named = runningPidIn(pidFile, pause = { pidFile.writeRaw("${currentProcessIdOrNull()}\n") })
 
-        assertEquals(currentProcessId(), named)
+        assertEquals(currentProcessIdOrNull(), named)
     }
 
     @Test
     fun `a pid file naming a running process names it without a pause`() {
         createDirectoriesRaw(app.state)
-        val pidFile = (app.state / "mirror.pid").writeRaw("${currentProcessId()}\n")
+        val pidFile = (app.state / "mirror.pid").writeRaw("${currentProcessIdOrNull()}\n")
 
-        assertEquals(currentProcessId(), runningPidIn(pidFile, pause = { error("paused for a running pid") }))
+        assertEquals(currentProcessIdOrNull(), runningPidIn(pidFile, pause = { error("paused for a running pid") }))
     }
 
     @Test
@@ -268,7 +270,7 @@ class SingleInstanceTest {
 
     @Test
     fun `this process is running and a pid no process has is not`() {
-        assertTrue(isProcessRunning(currentProcessId()))
+        assertTrue(isProcessRunning(assertNotNull(currentProcessIdOrNull())))
         assertFalse(isProcessRunning(NO_SUCH_PID))
     }
 

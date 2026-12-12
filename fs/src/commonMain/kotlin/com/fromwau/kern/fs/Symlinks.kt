@@ -245,7 +245,7 @@ public fun Path.linkChain(): List<Path>? {
     repeat(LINKS_FOLLOWED + 1) {
         val current = chain.last()
         // Checked first: reading a plain file as a link throws, and an idle watch walks this chain on every check.
-        if (!isSymlink(current)) return chain
+        if (unsupportedHere(current) != null || !isSymlink(current)) return chain
         val next = try {
             readLink(current)
         } catch (_: Exception) {
@@ -265,10 +265,12 @@ internal fun Path.linksGoRound(): Boolean = linksOnTheWay() == null
 /**
  * Every symlink looking this path up follows, at its last name and in the folders above it, in order, each spelled from
  * folders that are no links. Null when they go round, past [LINKS_FOLLOWED] links, and empty for a relative path when
- * the working directory cannot be had. For kern's modules that watch where a path leads.
+ * the working directory cannot be had, and where fs answers [FileError.Unsupported]. For kern's modules that watch
+ * where a path leads.
  */
 @InternalKernApi
 public fun Path.linksOnTheWay(): List<Path>? {
+    if (unsupportedHere(this) != null) return emptyList()
     val start = try {
         fromWorkingDirectory()
     } catch (_: Exception) {

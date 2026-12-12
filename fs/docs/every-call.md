@@ -136,7 +136,7 @@ inline fun <T> Path.withLock(
 fun Path.tryLock(): Result<FileLock, FileError>
 fun AppDirs.singleInstance(name: String): Result<InstanceLock, FileError>
 fun AppDirs.singleInstance(key: Path): Result<InstanceLock, FileError>
-fun currentProcessId(): Long
+fun currentProcessIdOrNull(): Long?
 object FileLocks {
     var onReleaseFailed: (lockFile: Path, failure: IOException) -> Unit
 }

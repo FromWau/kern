@@ -71,7 +71,9 @@ public fun AppDirs.singleInstanceAttempt(name: String): Result<InstanceLock, Fil
     (name.nameProblem() ?: lockName.nameProblem())?.let { return Err(FileError.InvalidName(state / lockName, it)) }
     return state.newWriter(RootRule.Trusted, create = true).getOrElse { return Err(it) }.use { folder ->
         val lock = folder.tryLock(lockName).getOrElse { return Err(it) }
-        val written = folder.writeText(pidFileName(name), "${currentProcessId()}\n", replaceLink = true)
+        // A runtime with no process ids has no writer either, so the pid is there by now.
+        val pid = currentProcessIdOrNull()
+        val written = pid?.let { folder.writeText(pidFileName(name), "$it\n", replaceLink = true) }
         if (written is Result.Error) {
             lock.close()
             return written

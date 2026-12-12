@@ -16,4 +16,23 @@ public enum class NativeUnavailable {
 
     /** The C library lacks a call kern needs, as glibc before 2.28 lacks `statx`: kern needs glibc 2.28 or newer. */
     OldLibc,
+
+    /** A browser page has no file system. Run the code on Node.js, which kern reaches files through. */
+    Browser,
+
+    /**
+     * kern makes no WASI file calls, since Kotlin's Node.js runner hands a WASI program no folder to open. Build the
+     * code for JS or wasmJs and run it on Node.js instead.
+     */
+    Wasi,
+
+    /**
+     * Node.js has no `node:ffi` module, so kern cannot call the C library's file lock: Node 26.1 to 26.8 need
+     * `--experimental-ffi`, Node 26.9 and newer have it unless started with `--no-experimental-ffi`, and older Node and
+     * Bun have none. Run Node 26.9 or newer.
+     */
+    NodeWithoutFfi,
+
+    /** Node.js runs with `--permission` and refuses `node:ffi`. Start it with `--allow-ffi` too. */
+    FfiDenied,
 }

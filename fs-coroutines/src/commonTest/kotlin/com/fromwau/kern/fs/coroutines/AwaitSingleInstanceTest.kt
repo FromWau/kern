@@ -6,7 +6,7 @@ import com.fromwau.kern.fs.NameProblem
 import com.fromwau.kern.fs.RefusedBecause
 import com.fromwau.kern.fs.Writer
 import com.fromwau.kern.fs.createDirectories
-import com.fromwau.kern.fs.currentProcessId
+import com.fromwau.kern.fs.currentProcessIdOrNull
 import com.fromwau.kern.fs.delete
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.div
@@ -87,7 +87,7 @@ class AwaitSingleInstanceTest {
             .assertError<FileError.LockBusy>()
 
         first.close()
-        assertEquals(currentProcessId(), busy.holderPid)
+        assertEquals(currentProcessIdOrNull(), busy.holderPid)
         assertTrue(busy.waited >= 100.milliseconds)
         assertFalse(ran)
     }
@@ -104,7 +104,7 @@ class AwaitSingleInstanceTest {
 
         first.close()
         assertEquals(first.lockFile, busy.path)
-        assertEquals(currentProcessId(), busy.holderPid)
+        assertEquals(currentProcessIdOrNull(), busy.holderPid)
         assertFalse(ran)
         assertEquals(Ok("ran"), dirs.awaitSingleInstance(out) { "ran" })
     }
@@ -120,7 +120,7 @@ class AwaitSingleInstanceTest {
     fun `the pid file holds the pid of this process while the block runs`() = runTest {
         val pid = dirs.awaitSingleInstance("app") { (dirs.state / "app.pid").readText() }
 
-        assertEquals(Ok(Ok("${currentProcessId()}\n")), pid)
+        assertEquals(Ok(Ok("${currentProcessIdOrNull()}\n")), pid)
     }
 
     @Test
@@ -206,13 +206,13 @@ class AwaitSingleInstanceTest {
             pidFile.writeText("$NO_SUCH_PID\n").assertSuccess()
             launch {
                 delay(25.milliseconds)
-                pidFile.writeText("${currentProcessId()}\n").assertSuccess()
+                pidFile.writeText("${currentProcessIdOrNull()}\n").assertSuccess()
             }
             val busy = FileError.LockBusy(dirs.state / ".app.lock", holderPid = null, waited = Duration.ZERO)
 
             val named = dirs.namingHolder("app", busy)
 
-            assertEquals(busy.copy(holderPid = currentProcessId()), named)
+            assertEquals(busy.copy(holderPid = currentProcessIdOrNull()), named)
             assertEquals(30L, testScheduler.currentTime)
         }
 
@@ -298,7 +298,7 @@ class AwaitSingleInstanceTest {
         dirs.singleInstance("mirror").assertSuccess().use { mirror(runMirror = { runs++ }, println = printed::add) }
 
         assertEquals(1, runs)
-        assertEquals(listOf("mirror still runs as pid ${currentProcessId()}"), printed)
+        assertEquals(listOf("mirror still runs as pid ${currentProcessIdOrNull()}"), printed)
     }
 
     /** The long mirror from the README, as written there, with [mirrorOnce] and [println] handed in. */

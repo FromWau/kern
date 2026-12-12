@@ -18,7 +18,7 @@ inline fun <T> Path.withLock(
 fun Path.tryLock(): Result<FileLock, FileError>
 fun AppDirs.singleInstance(name: String): Result<InstanceLock, FileError>
 fun AppDirs.singleInstance(key: Path): Result<InstanceLock, FileError>
-fun currentProcessId(): Long
+fun currentProcessIdOrNull(): Long?
 object FileLocks {
     var onReleaseFailed: (lockFile: Path, failure: IOException) -> Unit
 }
@@ -126,14 +126,15 @@ it in a command-line tool's startup.
 
 ```kotlin
 dirs.runtime?.let { runtime ->
+    val pid = currentProcessIdOrNull() ?: return
     runtime.privateWriter().getOrElse { return report(it) }.use { run ->
-        run.writeText("app.pid", "${currentProcessId()}\n").onError { report(it) }
+        run.writeText("app.pid", "$pid\n").onError { report(it) }
     }
 }
 ```
 
-`runtime` is null without `$XDG_RUNTIME_DIR`, and then no marker is written. Each start writes it again, so one a
-killed run left is overwritten. Logout empties the folder.
+`runtime` is null without `$XDG_RUNTIME_DIR`, and a browser and WASI have no pid; either way no marker is written.
+Each start writes it again, so one a killed run left is overwritten. Logout empties the folder.
 
 If anything reads the marker as proof the app is running, remove it on a clean exit with `delete("app.pid")` on
 that writer. Keep the writer open until then, and close it after, as the daemon in
@@ -196,9 +197,10 @@ You do not need this part on a first read. Come back when a lock waits, fails or
 - To name a holder there yourself, write your pid to a sibling file once you hold the lock, and read it on
   `LockBusy`. Never write it into the lock file.
 - That pid can be stale: a killed holder leaves its pid behind.
-- `currentProcessId()` is this process's pid on every platform, the one `holderPid` names.
-- A `LockBusy` whose `holderPid` is `currentProcessId()` names this process. Either another thread or coroutine of
-  this run holds the lock, or the code asking holds it already, since the lock is not reentrant.
+- `currentProcessIdOrNull()` is this process's pid, the one `holderPid` names, on every platform but a browser and
+  WASI, which have no process ids and answer null.
+- A `LockBusy` whose `holderPid` is `currentProcessIdOrNull()` names this process. Either another thread or coroutine
+  of this run holds the lock, or the code asking holds it already, since the lock is not reentrant.
 
 **`singleInstance`:**
 

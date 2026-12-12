@@ -5,7 +5,7 @@ import platform.posix.errno
 import platform.posix.getpid
 import platform.posix.kill
 
-public actual fun currentProcessId(): Long = getpid().toLong()
+public actual fun currentProcessIdOrNull(): Long? = getpid().toLong()
 
 // Signal 0 checks without sending; EPERM means a process is there that this user may not signal.
 internal actual fun isProcessRunning(pid: Long): Boolean =

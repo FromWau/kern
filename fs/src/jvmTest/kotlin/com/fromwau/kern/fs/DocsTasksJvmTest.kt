@@ -523,8 +523,9 @@ class DocsTasksJvmTest {
     /** The pid marker from docs/locking.md, as written there. */
     private fun markSession(dirs: AppDirs) {
         dirs.runtime?.let { runtime ->
+            val pid = currentProcessIdOrNull() ?: return
             runtime.privateWriter().getOrElse { return report(it) }.use { run ->
-                run.writeText("app.pid", "${currentProcessId()}\n").onError { report(it) }
+                run.writeText("app.pid", "$pid\n").onError { report(it) }
             }
         }
     }
@@ -539,7 +540,7 @@ class DocsTasksJvmTest {
         markSession(dirs)
 
         assertEquals(emptyList(), reports)
-        assertEquals("${currentProcessId()}\n", (runtime / "app.pid").readRaw())
+        assertEquals("${currentProcessIdOrNull()}\n", (runtime / "app.pid").readRaw())
         assertEquals(listOf(runtime / "app.pid"), SystemFileSystem.list(runtime))
     }
 

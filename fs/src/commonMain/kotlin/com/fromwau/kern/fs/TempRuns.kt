@@ -362,8 +362,11 @@ private fun Path.runsRoot(): Result<Path, FileError> =
  * [FileError.NotADirectory] for a symlink at this path itself, which a writer on it would follow, naming the link by
  * the real path of its folder and its own name.
  */
-private fun Path.notALink(): EmptyResult<FileError> =
-    if (isSymlink(this)) Err(FileError.NotADirectory(folderOrDot().oneName() / name, FileType.Symlink)) else Ok(Unit)
+private fun Path.notALink(): EmptyResult<FileError> {
+    unsupportedHere(this)?.let { return Err(it) }
+    if (!isSymlink(this)) return Ok(Unit)
+    return Err(FileError.NotADirectory(folderOrDot().oneName() / name, FileType.Symlink))
+}
 
 /** [run] in this real folder, its own name never resolved, so a link at it is not followed. */
 private fun Path.runPath(run: Path): Path = Path(this, run.name)

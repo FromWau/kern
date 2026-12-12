@@ -1,0 +1,40 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
+import kotlinx.io.files.Path
+
+/**
+ * Runs [call], one Node call on [path], and throws what Node threw as an [OsCallFailure] typed from the error's
+ * `code`, such as `ENOENT`, with its errno; anything thrown that is no Node error is thrown as it was.
+ */
+internal inline fun <T> nodeCall(
+    path: Path,
+    call: () -> T,
+): T = try {
+    call()
+} catch (e: JsException) {
+    throw e.asNodeFailure(path) ?: e
+}
+
+/** [OsCallFailure] for the Node error this exception carries, or null when it carries none. */
+internal fun JsException.asNodeFailure(path: Path): OsCallFailure? {
+    val error = thrownValue?.takeIf(::isNodeError)?.unsafeCast<NodeError>() ?: return null
+    val code = error.code
+    // libuv's errno is the negated C errno on POSIX, and a number of libuv's own on Windows.
+    val errno = error.errno?.let { -it }?.takeIf { hostOs != HostOs.Windows }
+    return OsCallFailure(SystemCause.ofErrnoName(code), path, error.message, errno)
+}
+
+// Node's system errors carry a string code; a TypeError for a bad argument carries an ERR_ one, which no errno names.
+private fun isNodeError(thrown: JsAny): Boolean = js("thrown instanceof Error && typeof thrown.code === 'string'")
+
+/** The fields of an error Node throws for a failed system call. */
+internal external interface NodeError : JsAny {
+    val code: String
+    val errno: Int?
+    val message: String
+}

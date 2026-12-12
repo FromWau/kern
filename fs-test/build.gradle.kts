@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
+
 plugins {
     id("kern-module")
 }
@@ -6,6 +8,13 @@ description = "Test helpers for kern:fs: a fresh scratch folder under the temp f
     "hard links, permission bits and FIFOs made with fs's typed FileError, and the leftovers a killed write leaves."
 
 kotlin {
+    // Node.js makes its files through fs's webMain; a browser and WASI answer Unsupported.
+    kernWebTargets()
+    js {
+        // The fs module's own tests are bundled as kern-fs-test, the name this module's JS file would get.
+        outputModuleName = "kern-fs-testing"
+    }
+
     // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf
     // under it. Re-applying it before the custom sets below keeps both.
     applyDefaultHierarchyTemplate()
@@ -56,3 +65,11 @@ kotlin {
         }
     }
 }
+
+// The test classes that pass on Node.js and WASI so far; the common tests join as fs on Node gains the calls they need.
+val webReadyTests = listOf(
+    "com.fromwau.kern.fs.test.BrowserHelpersTest",
+    "com.fromwau.kern.fs.test.ScratchDirNodeTest",
+    "com.fromwau.kern.fs.test.FsTestWasiTest",
+)
+tasks.withType<KotlinJsTest>().configureEach { webReadyTests.forEach(filter::includeTestsMatching) }

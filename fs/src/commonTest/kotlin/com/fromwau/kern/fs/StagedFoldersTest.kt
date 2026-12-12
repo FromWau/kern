@@ -228,7 +228,7 @@ class StagedFoldersTest {
 
             val discarded = dir.writer().assertSuccess().use { it.discard(leftover) }
 
-            assertEquals(Err(FileError.LockBusy(claim, currentProcessId(), Duration.ZERO)), discarded)
+            assertEquals(Err(FileError.LockBusy(claim, currentProcessIdOrNull(), Duration.ZERO)), discarded)
             assertEquals("a", (stage / "a.txt").readRaw())
         }
 

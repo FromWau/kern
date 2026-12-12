@@ -39,7 +39,7 @@ internal actual fun tryOsLock(
         }
     } catch (_: OverlappingFileLockException) {
         // This JVM already holds it, under a spelling of the file that passed the in-process gate.
-        OsLock.Busy(holderPid = currentProcessId())
+        OsLock.Busy(holderPid = currentProcessIdOrNull())
     } catch (e: Exception) {
         OsLock.Failed(e)
     }

@@ -58,7 +58,8 @@ public sealed interface FileError : ResultError {
 
     /**
      * kern cannot call the system's C library from this runtime, for the reason [why] gives, so no file call works
-     * here; [path] is the one this call was given. Only the JVM answers it: Linux native and Android always can.
+     * here; [path] is the one this call was given. The JVM answers it, a browser and WASI for every call, and Node.js
+     * for a lock without `node:ffi`; native targets and Android always can.
      */
     public data class Unsupported(
         override val path: Path,

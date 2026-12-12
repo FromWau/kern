@@ -354,7 +354,7 @@ class TempRunsTest {
         val second = base.forApp("app", runId).assertSuccess()
 
         val outcome = first.withRunTemp {
-            val claimed = Err(FileError.RunTempClaimed(second.realTemp, currentProcessId()))
+            val claimed = Err(FileError.RunTempClaimed(second.realTemp, currentProcessIdOrNull()))
             assertEquals(claimed, second.withRunTemp { })
             first.temp.exists() && first.claim.exists()
         }
@@ -368,7 +368,7 @@ class TempRunsTest {
 
         val inner = app.withRunTemp { app.withRunTemp { } }
 
-        assertEquals(Ok(Err(FileError.RunTempClaimed(app.realTemp, currentProcessId()))), inner)
+        assertEquals(Ok(Err(FileError.RunTempClaimed(app.realTemp, currentProcessIdOrNull()))), inner)
     }
 
     @Test
@@ -386,7 +386,7 @@ class TempRunsTest {
         createDirectoriesRaw(checkNotNull(app.temp.parent))
 
         app.claim.tryLock().assertSuccess().use {
-            assertEquals(Err(FileError.RunTempClaimed(app.realTemp, currentProcessId())), app.withRunTemp { })
+            assertEquals(Err(FileError.RunTempClaimed(app.realTemp, currentProcessIdOrNull())), app.withRunTemp { })
         }
 
         assertFalse(app.temp.exists())
@@ -582,7 +582,7 @@ class TempRunsTest {
 
         val inner = first.withRunTemp { second.withRunTemp { } }
 
-        assertEquals(Ok(Err(FileError.RunTempClaimed(second.realTemp, currentProcessId()))), inner)
+        assertEquals(Ok(Err(FileError.RunTempClaimed(second.realTemp, currentProcessIdOrNull()))), inner)
     }
 
     @Test

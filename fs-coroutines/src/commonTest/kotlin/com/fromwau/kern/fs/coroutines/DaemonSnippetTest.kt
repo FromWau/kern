@@ -9,7 +9,7 @@ import com.fromwau.kern.fs.Reopen
 import com.fromwau.kern.fs.Writer
 import com.fromwau.kern.fs.appendLine
 import com.fromwau.kern.fs.createDirectories
-import com.fromwau.kern.fs.currentProcessId
+import com.fromwau.kern.fs.currentProcessIdOrNull
 import com.fromwau.kern.fs.delete
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.discard
@@ -177,7 +177,7 @@ class DaemonSnippetTest {
                 dirs.state.writer().bind().use { state ->
                     recover(state, mine = setOf(dirs.state / "db" / "index.json"), err)
                     dirs.runtime?.privateWriter()?.bind().use { marker ->
-                        marker?.writeText("daemon.pid", "${currentProcessId()}\n")?.bind()
+                        currentProcessIdOrNull()?.let { pid -> marker?.writeText("daemon.pid", "$pid\n")?.bind() }
                         state.privateWriter("db").bind().use { db ->
                             state.openAppend("daemon.log", Reopen.WhenMoved(), replaceLink = true).bind().use { log ->
                                 serveWithConfig(instance, dirs.config / "daemon.toml", db, log, err).bind()
@@ -264,7 +264,7 @@ class DaemonSnippetTest {
         assertEquals(0, daemon())
 
         assertEquals(emptyList(), errors)
-        assertEquals(Ok("${currentProcessId()}\n"), pidWhileServing)
+        assertEquals(Ok("${currentProcessIdOrNull()}\n"), pidWhileServing)
         markerBitsWhileServing?.let { assertEquals(0b110_000_000, it) }
         assertEquals(Err(FileError.NotFound(marker)), marker.fileType())
         assertEquals(Ok("served\n"), (state / "daemon.log").readText(maxBytes = 64))

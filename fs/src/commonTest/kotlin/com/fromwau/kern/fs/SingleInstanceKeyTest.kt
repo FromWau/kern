@@ -30,7 +30,7 @@ class SingleInstanceKeyTest {
         key: Path,
     ) {
         assertEquals(
-            Err(FileError.LockBusy(first.lockFile, currentProcessId(), Duration.ZERO)),
+            Err(FileError.LockBusy(first.lockFile, currentProcessIdOrNull(), Duration.ZERO)),
             app.singleInstance(key),
         )
     }
@@ -58,7 +58,7 @@ class SingleInstanceKeyTest {
         held.use {
             assertEquals(app.state, it.lockFile.parent)
             assertEquals(app.state, it.pidFile.parent)
-            assertEquals("${currentProcessId()}\n", it.pidFile.readRaw())
+            assertEquals("${currentProcessIdOrNull()}\n", it.pidFile.readRaw())
             assertTrue(it.lockFile.name.startsWith(".out-"))
         }
     }

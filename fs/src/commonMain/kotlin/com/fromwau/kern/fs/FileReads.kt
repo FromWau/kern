@@ -362,21 +362,19 @@ internal fun Path.inaccessibleUnlessGone(failure: Exception): Result<Nothing, Fi
 }
 
 /**
- * The error every fs call answers for this path before the system sees it, or null for a path it hands on: the empty
- * path is [FileError.NotFound], since each platform reads it its own way, some as the working directory; a path
- * holding a NUL, half of a surrogate pair or a letter the platform cannot spell is [FileError.InvalidName]; and one
- * with a name in it longer than 255 bytes in UTF-8 is [FileError.NameTooLong] with [LongName.Path].
+ * The error every fs call answers for this path before the system sees it, or null for a path it hands on:
+ * [FileError.Unsupported] where kern cannot call the system's C library at all, as in a browser; the empty path is
+ * [FileError.NotFound], since each platform reads it its own way, some as the working directory; a path holding a NUL,
+ * half of a surrogate pair or a letter the platform cannot spell is [FileError.InvalidName]; and one with a name in it
+ * longer than 255 bytes in UTF-8 is [FileError.NameTooLong] with [LongName.Path].
  */
 @InternalKernApi
-public fun Path.pathError(): FileError.LookupError? =
-    if (toString().isEmpty()) FileError.NotFound(this) else refusedName()?.error
+public fun Path.pathError(): FileError.LookupError? = unsupportedHere(this)
+    ?: if (toString().isEmpty()) FileError.NotFound(this) else refusedName()?.error
 
-/**
- * [pathError] as the error result every public call returns for it, after [FileError.Unsupported] where kern cannot
- * call the system's C library at all.
- */
+/** [pathError] as the error result every public call returns for it. */
 @OptIn(InternalKernApi::class)
-internal fun Path.refusedPath(): Err<FileError.LookupError>? = (unsupportedHere(this) ?: pathError())?.let(::Err)
+internal fun Path.refusedPath(): Err<FileError.LookupError>? = pathError()?.let(::Err)
 
 /** [FileError.Unsupported] for [path] where kern cannot call the system's C library from this runtime, else null. */
 internal expect fun unsupportedHere(path: Path): FileError.Unsupported?

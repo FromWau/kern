@@ -1,4 +1,9 @@
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsEnvSpec
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsPlugin
+import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsPlugin
 import org.jetbrains.kotlin.konan.target.Family
 
 plugins {
@@ -14,6 +19,9 @@ kotlin {
     compilerOptions {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
     }
+
+    // Node.js reaches files through webMain, shared by JS and wasmJs; a browser and WASI answer Unsupported.
+    kernWebTargets()
 
     // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf
     // under it. Re-applying it before the custom sets below keeps both.
@@ -96,3 +104,20 @@ val jvmTestWithoutTempFolder = tasks.register<Test>("jvmTestWithoutTempFolder") 
     systemProperty("java.io.tmpdir", layout.buildDirectory.dir("missing-tmpdir").get().asFile.path)
 }
 tasks.named("check") { dependsOn(jvmTestWithoutTempFolder) }
+
+// Node 26.9 is the first to have node:ffi without a flag, which fs takes its locks through; Kotlin's own Node is older.
+val nodeWithFfi = "26.15.0"
+plugins.withType<NodeJsPlugin> { the<NodeJsEnvSpec>().version = nodeWithFfi }
+plugins.withType<WasmNodeJsPlugin> { the<WasmNodeJsEnvSpec>().version = nodeWithFfi }
+
+// The test classes that pass on Node.js and WASI so far; the common tests join as Node gains the calls they need.
+val webReadyTests = listOf(
+    "com.fromwau.kern.fs.BrowserGateTest",
+    "com.fromwau.kern.fs.NodeBindingsTest",
+    "com.fromwau.kern.fs.WasiGateTest",
+)
+tasks.withType<KotlinJsTest>().configureEach {
+    webReadyTests.forEach(filter::includeTestsMatching)
+    // node:ffi warns that it is experimental on first use.
+    nodeJsArgs += "--disable-warning=ExperimentalWarning"
+}
