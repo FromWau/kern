@@ -106,6 +106,18 @@ internal external interface NodeFs : JsAny {
         to: String,
     )
 
+    fun linkSync(
+        existing: String,
+        created: String,
+    )
+
+    fun fsyncSync(fd: Int)
+
+    fun accessSync(
+        path: String,
+        mode: Int,
+    )
+
     val constants: NodeFsConstants
 }
 
@@ -115,6 +127,7 @@ internal external interface NodeFsConstants : JsAny {
     val O_WRONLY: Int
     val O_RDWR: Int
     val O_CREAT: Int
+    val O_EXCL: Int
     val O_APPEND: Int
     val O_NOFOLLOW: Int?
     val O_NONBLOCK: Int?

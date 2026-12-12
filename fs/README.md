@@ -5,7 +5,7 @@ Files fail in ordinary ways. A file is missing, a name is too long, a write is c
 so you deal with a failure where it happens.
 
 **Targets:** JVM, Android, linuxX64, js and wasmJs on Node.js, and wasmWasi. In a browser and under WASI every call
-answers `Unsupported`. [Known limits](docs/known-limits.md#nodejs) says what differs on Node.js.
+with a `Result` answers `Unsupported`. [Known limits](docs/known-limits.md#nodejs) says what differs on Node.js.
 
 ## Quick start
 
@@ -76,7 +76,11 @@ dependencies {
 - KMP consumers put it in `commonMain`.
 - [`dirs`](../dirs/README.md), kern's `result` and kotlinx-io come along as `api`.
 - `Path` is `kotlinx.io.files.Path`. A file that names it imports it from there.
-- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
+- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM. On Node.js, a call
+  that takes a lock or a claim needs Node 26.9 or newer for `node:ffi` (or 26.1 to 26.8 with `--experimental-ffi`),
+  and works on Linux and macOS on x64 or arm64 only; on a Windows host, any other system or any other CPU it answers
+  `Unsupported`. Node prints an `ExperimentalWarning` the first time kern loads `node:ffi`;
+  `--disable-warning=ExperimentalWarning` silences it, as [Known limits](docs/known-limits.md#nodejs) explains.
 - On the JVM, run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in
   an executable jar's manifest. Without it the JDK prints a warning on first use. On a JDK that denies native access,
   or a glibc older than 2.28, every call answers `FileError.Unsupported` naming why.

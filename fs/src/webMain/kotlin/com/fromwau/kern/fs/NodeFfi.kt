@@ -17,6 +17,14 @@ internal val nodeLibc: NodeLibc
         LibcOutcome.NotLoaded -> throw IOException("node:ffi could not load the system's C library")
     }
 
+/** Why this Node takes no lock through `node:ffi`, or null where it does or where no C library would load. */
+internal val ffiLockUnavailable: NativeUnavailable?
+    get() = when (val outcome = libcOutcome) {
+        is LibcOutcome.Unavailable -> outcome.why
+        is LibcOutcome.Loaded -> if (outcome.libc.lock == null) NativeUnavailable.UnsupportedCpu else null
+        LibcOutcome.NotLoaded -> null
+    }
+
 /** The C library's calls where there are any to make, and null where [nodeLibc] throws. */
 internal val nodeLibcOrNull: NodeLibc? get() = (libcOutcome as? LibcOutcome.Loaded)?.libc
 
@@ -31,8 +39,9 @@ private sealed interface LibcOutcome {
 private val libcOutcome: LibcOutcome by lazy {
     val ffi = builtinModuleOrNull("node:ffi") ?: return@lazy LibcOutcome.Unavailable(NativeUnavailable.NodeWithoutFfi)
     val opening = openLibc(ffi)
+    val calls = opening.calls
     when {
-        opening.calls != null -> LibcOutcome.Loaded(opening.calls!!)
+        calls != null -> LibcOutcome.Loaded(calls)
         opening.denied -> LibcOutcome.Unavailable(NativeUnavailable.FfiDenied)
         else -> LibcOutcome.NotLoaded
     }
@@ -44,19 +53,23 @@ private external interface LibcOpening : JsAny {
     val denied: Boolean
 }
 
-/** The C library's calls kern makes through `node:ffi`, each answering as C does, -1 with [errno] set on failure. */
+/** The C library's calls kern makes through `node:ffi`. */
 internal external interface NodeLibc : JsAny {
-    /** `lockf(fd, command, 0)`: the whole file from its start, as every kern lock takes it; [command] a [Lockf]. */
-    fun lockf(
-        fd: Int,
-        command: Int,
-    ): Int
-
-    /** The calling thread's `errno`, read right after the call that set it. */
-    fun errno(): Int
+    /** The lock call, or null where this CPU has none, as on any but x64 and arm64. */
+    val lock: LockCalls?
 
     /** The exact time calls, or null where this host and CPU have none, as on Windows. */
     val times: TimeCalls?
+}
+
+/** The OS lock kern takes on a whole file; answers 0 or the errno. */
+internal external interface LockCalls : JsAny {
+    /**
+     * Takes the lock on the file open as [fd] without waiting. On Linux it is `fcntl(F_OFD_SETLK)`, a lock of the open
+     * file description that two descriptors of one process contend for. Elsewhere it is `lockf(F_TLOCK)`, which the
+     * whole process holds. Both are fcntl locks, which `lockf` and `fcntl` in other processes contend with too.
+     */
+    fun tryLock(fd: Int): Int
 }
 
 /** `futimens` and `utimensat` of a time, leaving the access time as it is; each answers 0 or the errno. */
@@ -74,24 +87,17 @@ internal external interface TimeCalls : JsAny {
     ): Int
 }
 
-/** The `lockf` commands kern gives, the same numbers in every C library. */
-internal enum class Lockf(val command: Int) {
-    /** Releases the lock. */
-    Unlock(0),
-
-    /** Takes the lock, or fails at once with `EACCES` or `EAGAIN` while another process holds it. */
-    TestAndLock(2),
-}
-
 // The process's own symbols come last: Node links the C library, glibc or musl, so they hold these calls on a Linux
-// that names its library otherwise. The lockf length is a BigInt, which C's off_t takes. A timespec is two 64-bit
-// numbers on 64-bit Linux and macOS, which is all the time calls support.
+// that names its library otherwise. Only 64-bit CPUs get calls: there off_t, lockf's length, is a BigInt, a timespec
+// is two 64-bit numbers, and struct flock is 32 bytes with l_type at 0 and l_whence at 2. fcntl is variadic, and on
+// x64 and arm64 Linux a variadic pointer passes as a fixed one does.
 private fun openLibc(ffi: JsAny): LibcOpening = js(
     """(() => {
         const mac = process.platform === 'darwin';
         const errnoCall = mac ? '__error' : '__errno_location';
         const calls = {
             lockf: { arguments: ['int32', 'int32', 'int64'], return: 'int32' },
+            fcntl: { arguments: ['int32', 'int32', 'buffer'], return: 'int32' },
             futimens: { arguments: ['int32', 'buffer'], return: 'int32' },
             utimensat: { arguments: ['int32', 'string', 'buffer', 'int32'], return: 'int32' },
         };
@@ -106,7 +112,8 @@ private fun openLibc(ffi: JsAny): LibcOpening = js(
             }
         }
         if (!c) return { calls: null, denied: false };
-        const exact = ['linux', 'darwin'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch);
+        const wide = ['x64', 'arm64'].includes(process.arch);
+        const exact = wide && ['linux', 'darwin'].includes(process.platform);
         const omit = mac ? -2 : (1 << 30) - 2;
         const here = mac ? -2 : -100;
         const times = (seconds, nanos) => {
@@ -118,12 +125,21 @@ private fun openLibc(ffi: JsAny): LibcOpening = js(
             return b;
         };
         const errno = () => ffi.getInt32(c[errnoCall](), 0);
+        // errno must be read by the very next ffi call: JS work between replaced it 30 times in 300,000 on Node 26.15.
         const failed = (result) => result === 0 ? 0 : errno();
+        const F_OFD_SETLK = 37, F_WRLCK = 1, F_TLOCK = 2;
+        const wholeFile = () => {
+            const flock = Buffer.alloc(32);
+            flock.writeInt16LE(F_WRLCK, 0);
+            return flock;
+        };
+        const tryLock = process.platform === 'linux'
+            ? (fd) => failed(c.fcntl(fd, F_OFD_SETLK, wholeFile()))
+            : (fd) => failed(c.lockf(fd, F_TLOCK, BigInt(0)));
         return {
             denied: false,
             calls: {
-                lockf: (fd, command) => c.lockf(fd, command, BigInt(0)),
-                errno,
+                lock: wide ? { tryLock } : null,
                 times: !exact ? null : {
                     futimens: (fd, seconds, nanos) => failed(c.futimens(fd, times(seconds, nanos))),
                     utimensat: (path, seconds, nanos) => failed(c.utimensat(here, path, times(seconds, nanos), 0)),

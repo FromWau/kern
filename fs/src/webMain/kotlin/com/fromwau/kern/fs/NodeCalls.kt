@@ -23,11 +23,17 @@ internal inline fun <T> nodeCall(
 /** [OsCallFailure] for the Node error this exception carries, or null when it carries none. */
 internal fun JsException.asNodeFailure(path: Path): OsCallFailure? {
     val error = nodeErrorOrNull() ?: return null
-    val code = error.code
     // libuv's errno is the negated C errno on POSIX, and a number of libuv's own on Windows.
     val errno = error.errno?.let { -it }?.takeIf { hostOs != HostOs.Windows }
-    return OsCallFailure(SystemCause.ofErrnoName(code), path, error.message, errno)
+    return OsCallFailure(error.systemCause(), path, error.message, errno)
 }
+
+/** The cause this error's `code` names, such as `ENOENT`. */
+internal fun NodeError.systemCause(): SystemCause =
+    if (code == ACCESS_DENIED) SystemCause.Denied else SystemCause.ofErrnoName(code)
+
+// The code Node's permission model gives a call it does not allow, which carries no errno.
+private const val ACCESS_DENIED = "ERR_ACCESS_DENIED"
 
 /** The Node error this exception carries, or null when it carries none. */
 internal fun JsException.nodeErrorOrNull(): NodeError? = thrownValue?.takeIf(::isNodeError)?.unsafeCast<NodeError>()

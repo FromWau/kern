@@ -25,7 +25,7 @@ Pick a module from the table. The last column says what it brings along.
 | [`logger-sentry`](logger-sentry/README.md) | `SentrySink`: entries as Sentry events, breadcrumbs and logs, each from its own level | `logger`; at runtime the Sentry KMP SDK |
 | [`logger-test`](logger-test/README.md) | test sinks: `TestSink` waits for what your code logs, `RecordingSink` records each write of a sink of your own | `logger`, coroutines, kotlin-test; at runtime atomicfu |
 | [`dirs`](dirs/README.md) | where an app's config, data, state, cache and temp belong, as `Path`s | kotlinx-io, `result`; at runtime `env`, `host`, `text` |
-| [`fs`](fs/README.md) | `Path` helpers that return typed errors: `dir / "name"`, read, write by rename or in place, append, list, walk, move, delete and lock; `mayExecute()` and `currentUserId()`; on Node.js too, where a browser and WASI answer `Unsupported` | `dirs`; at runtime `ffm`, `host`, `text` |
+| [`fs`](fs/README.md) | `Path` helpers that return typed errors: `dir / "name"`, read, write by rename or in place, append, list, walk, move, delete and lock; `mayExecute()` and `currentUserId()`; also on Node.js; a browser and WASI answer `Unsupported` | `dirs`; at runtime `ffm`, `host`, `text` |
 | [`fs-test`](fs-test/README.md) | test helpers for `fs`: `scratchDir()`, and `symlinkTo`, `hardLinkTo`, `chmod` and `mkfifo` failing with `fs`'s `FileError` | `fs`, `result-test` |
 | [`fs-coroutines`](fs-coroutines/README.md) | `awaitLock`: the `fs` file lock, waiting by suspending instead of blocking the thread; `changes()` and `textChanges()`: a flow of a file's `info()` or text each time it changes, by the system's watch, a lookup on a timer, or for `/proc` and `/sys` a read on a timer | `fs`, coroutines; at runtime `ffm`, `host` |
 | [`permissions`](permissions/README.md) | whether the app holds a runtime permission, and `request` to ask the user through Android's dialog or, on the desktop, your own prompt with the answer remembered; a permission not granted is a typed error, `requiring` runs work once every permission it needs is granted, and `grants` follows a grant as it changes | `result`, coroutines; on Android `androidx.activity`; elsewhere `dirs`, `fs`; at runtime atomicfu, and serialization-json elsewhere |
@@ -88,7 +88,7 @@ published.
   need JDK 22 or newer on the JVM.
 - Android needs `minSdk` 26 and `compileSdk` 37.
 - The native and web targets have no such requirement, except `fs`'s file locks on Node.js, which need `node:ffi`:
-  Node 26.9 or newer, or 26.1 with `--experimental-ffi`.
+  Node 26.9 or newer, or 26.1 to 26.8 with `--experimental-ffi`.
 
 ## License
 

@@ -6,10 +6,10 @@ import kotlinx.io.files.Path
 import kotlin.time.Instant
 
 /**
- * Sets the modification time of [path], a link followed, to [time], leaving the access time. Linux and macOS hosts
- * with `node:ffi` do it with `utimensat`, exact to the nanosecond. Elsewhere it is Node's `utimes`, whose one double
- * of seconds is exact to about 240 nanoseconds in this century and which sets the access time too; a time kept so
- * reads back unequal to the one set, and a mirror that compares modification times exactly copies again.
+ * Sets the modification time of [path], a link followed, to [time]. Linux and macOS hosts on x64 or arm64 with
+ * `node:ffi` do it with `utimensat`, exact to the nanosecond, leaving the access time. Elsewhere it is Node's `utimes`,
+ * whose one double of seconds is exact to about 240 nanoseconds in this century and which sets the access time too; a
+ * time kept so reads back unequal to the one set, and a mirror that compares modification times exactly copies again.
  */
 internal fun setModifiedAt(
     path: Path,

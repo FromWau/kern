@@ -1,13 +1,17 @@
-@file:OptIn(ExperimentalWasmJsInterop::class)
+@file:OptIn(ExperimentalWasmJsInterop::class, InternalKernApi::class)
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -60,6 +64,31 @@ class NodeLocksTest {
     }
 
     @Test
+    fun `a lock one descriptor holds keeps out another descriptor of this process`() {
+        if (hostOs != HostOs.Linux) return println(NO_OFD_LOCKS)
+        // Each worker thread has its own in-process gate, so two workers meet only at the OS lock, as these two do.
+        val first = tryOsLock(lockFile)
+        try {
+            assertIs<OsLock.Held>(first)
+            assertEquals(OsLock.Busy(holderPid = null), tryOsLock(lockFile))
+        } finally {
+            (first as? OsLock.Held)?.release?.invoke()
+        }
+    }
+
+    @Test
+    fun `closing another descriptor on the lock file keeps the lock held`() {
+        if (hostOs != HostOs.Linux) return println(NO_OFD_LOCKS)
+        val lock = lockFile.tryLock().assertSuccess()
+
+        nodeFs.closeSync(nodeFs.openSync(lockFile.toString(), nodeFs.constants.O_RDONLY, 0))
+
+        assertEquals("busy", lockfInAnotherProcess(lockFile.toString()))
+        lock.close()
+        assertEquals("taken", lockfInAnotherProcess(lockFile.toString()))
+    }
+
+    @Test
     fun `isProcessRunning is true for pid 1`() {
         // Run as anyone but root, this is a process the user may not signal, which kill answers with EPERM.
         assertTrue(isProcessRunning(INIT_PID))
@@ -94,16 +123,11 @@ class NodeLocksTest {
 }
 
 private const val INIT_PID = 1L
+private const val NO_OFD_LOCKS = "skipped: only Linux has locks of an open file description"
 private const val NO_PYTHON = "skipped: no python3 to hold an fcntl lock"
 private const val SLEEP_MILLIS = 120L
 private const val WAIT_TRIES = 200
 private const val WAIT_STEP_MILLIS = 50L
-
-private fun nodeMakeTempFolder(): String =
-    js("process.getBuiltinModule('fs').mkdtempSync(process.getBuiltinModule('os').tmpdir() + '/kern-fs-locks-')")
-
-private fun nodeRemoveTree(path: String): Unit =
-    js("process.getBuiltinModule('fs').rmSync(path, { recursive: true, force: true })")
 
 private const val NODE_HOLDER = """
     const ffi = process.getBuiltinModule('node:ffi'), fs = process.getBuiltinModule('fs');

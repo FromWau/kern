@@ -2,10 +2,13 @@ package com.fromwau.kern.host
 
 /** Why kern cannot call the system's C library from this runtime; each answer says what would fix it. */
 public enum class NativeUnavailable {
-    /** The JVM runs on a system other than Linux, and kern calls Linux's libc from the JVM. */
+    /** The JVM runs on a system other than Linux, where kern calls no C library from the JVM. Run it on Linux. */
     NotLinux,
 
-    /** The JVM runs on a CPU other than x86_64 or aarch64, whose constants and layouts kern does not hold. */
+    /**
+     * The JVM, or Node.js for a file lock, runs on a CPU other than x86_64 or aarch64, whose constants and layouts kern
+     * does not hold. Run on an x86_64 or aarch64 machine.
+     */
     UnsupportedCpu,
 
     /**
@@ -41,4 +44,10 @@ public enum class NativeUnavailable {
      * handle to lock. Run Node on Linux or macOS, or use kern's JVM or native targets on Windows.
      */
     NodeOnWindows,
+
+    /**
+     * Node.js runs on a system other than Linux, macOS and Windows, such as Android (Termux) or FreeBSD, where kern
+     * calls no C library through `node:ffi`. Run Node on Linux or macOS.
+     */
+    NodeOnOtherSystem,
 }

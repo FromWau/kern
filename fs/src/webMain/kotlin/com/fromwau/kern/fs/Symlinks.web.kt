@@ -6,33 +6,19 @@ import kotlinx.io.files.Path
 internal actual fun createLink(
     path: Path,
     target: Path,
-): Exception? = try {
-    nodeCall(path) { nodeFs.symlinkSync(target.toString(), path.toString()) }
-    null
-} catch (e: OsCallFailure) {
-    e
-}
+): Exception? = failureOrNull { nodeCall(path) { nodeFs.symlinkSync(target.toString(), path.toString()) } }
 
 internal actual fun isSymlink(path: Path): Boolean = typeOrNull(path, followLinks = false) == FileType.Symlink
 
 internal actual fun readLinkText(path: Path): String = nodeCall(path) { nodeFs.readlinkSync(path.toString()) }
 
-internal actual fun deleteLink(path: Path): Exception? = try {
-    nodeCall(path) { nodeFs.unlinkSync(path.toString()) }
-    null
-} catch (e: OsCallFailure) {
-    e
-}
+internal actual fun deleteLink(path: Path): Exception? =
+    failureOrNull { nodeCall(path) { nodeFs.unlinkSync(path.toString()) } }
 
 internal actual fun moveLink(
     path: Path,
     target: Path,
-): Exception? = try {
-    nodeCall(path) { nodeFs.renameSync(path.toString(), target.toString()) }
-    null
-} catch (e: OsCallFailure) {
-    e
-}
+): Exception? = failureOrNull { nodeCall(path) { nodeFs.renameSync(path.toString(), target.toString()) } }
 
 internal actual fun realPath(path: Path): Path = Path(nodeCall(path) { nodeFs.nativeRealPath(path.toString()) })
 

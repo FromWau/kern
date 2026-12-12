@@ -94,8 +94,8 @@ private val LONGEST_LOCK_PAUSE = 500.milliseconds
  * @return what [block] returned; [FileError.LockBusy] when the lock was not free in time, its `waited` the sum of the
  *   pauses; [FileError.NotRegularFile] when a folder, FIFO, device or socket is at this path, [FileError.LockFailed]
  *   when it could not be attempted, [FileError.Unsupported] on a Node that takes no lock (no `node:ffi`, FFI denied,
- *   or a Windows host), or the error creating the parent folders gave. A lock that will not be released once [block]
- *   returned does not change the answer; it goes to [FileLocks.onReleaseFailed].
+ *   a CPU other than x64 or arm64, or a Windows host), or the error creating the parent folders gave. A lock that will
+ *   not be released once [block] returned does not change the answer; it goes to [FileLocks.onReleaseFailed].
  */
 @OptIn(InternalKernApi::class)
 public inline fun <T> Path.withLock(
@@ -157,7 +157,8 @@ internal fun Path.acquireLock(
  * @return the held lock; [FileError.LockBusy] with a `waited` of zero when another holder, in this process or
  *   another, has it; [FileError.NotRegularFile] when a folder, FIFO, device or socket is at this path;
  *   [FileError.LockFailed] when it could not be attempted; [FileError.Unsupported] on a Node that takes no lock (no
- *   `node:ffi`, FFI denied, or a Windows host); or the error creating the parent folders gave.
+ *   `node:ffi`, FFI denied, a CPU other than x64 or arm64, or a Windows host); or the error creating the parent folders
+ *   gave.
  */
 public fun Path.tryLock(): Result<FileLock, FileError> =
     lockGate().flatMap { gate -> attemptLock(gate, unopened = ::lockFailed) { tryOsLock(this) } }
@@ -270,11 +271,15 @@ internal fun FileLock.deleteFileAndRelease() {
 }
 
 /**
- * Refuses anything at this path but a regular file, creates the lock file's missing folders and names its in-process
- * [gate][gateName], once ahead of every attempt.
+ * Refuses anything at this path but a regular file, and a runtime with no lock to take, which [lockUnsupported]
+ * answers, before it creates the lock file's missing folders and names its in-process [gate][gateName], once ahead of
+ * every attempt.
  */
-internal fun Path.lockGate(): Result<String, FileError> {
+internal fun Path.lockGate(
+    lockUnsupported: (Path) -> FileError.Unsupported? = ::lockUnsupportedHere,
+): Result<String, FileError> {
     refusedPath()?.let { return it }
+    lockUnsupported(this)?.let { return Err(it) }
     // Looked up first, since the OS lock takes a FIFO without complaint and refuses a folder without naming it one.
     val found = metadata().getOrNull()
     if (found != null && !found.isRegularFile) return Err(FileError.NotRegularFile(this, typeOf(found)))
@@ -282,6 +287,9 @@ internal fun Path.lockGate(): Result<String, FileError> {
     if (created is Result.Error) return created
     return Ok(gateName())
 }
+
+/** [FileError.Unsupported] for [path] where this runtime takes no OS lock at all, else null. */
+internal expect fun lockUnsupportedHere(path: Path): FileError.Unsupported?
 
 /**
  * One try at the lock on this file, entering this process's [gate] first and leaving it again unless held, the OS lock

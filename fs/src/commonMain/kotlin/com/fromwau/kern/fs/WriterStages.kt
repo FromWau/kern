@@ -44,7 +44,8 @@ import kotlinx.io.files.Path
  *   [FileError.AlreadyExists] for anything already at [name], a link included, without calling [build], or for
  *   anything that appears there while [build] runs;
  *   [FileError.NameTooLong] naming [LongName.Stage] for a name over [MAX_STAGED_NAME_BYTES]; [FileError.LockFailed]
- *   when the claim could not be locked; or [FileError.WriteFailed] when the stage could not be made or renamed.
+ *   when the claim could not be locked; [FileError.WriteFailed] when the stage could not be made or renamed; or
+ *   [FileError.Unsupported] on a Node that takes no lock, as [withLock] lists, with nothing made.
  */
 public inline fun <T> Writer.createDirectoryAtomically(
     name: String,
@@ -66,7 +67,11 @@ public inline fun <T> Writer.createDirectoryAtomically(
 
 /** A new stage beside [name] for [createDirectoryAtomically], claimed before it is made, or why there is none. */
 @PublishedApi
-internal fun Writer.makeStage(name: String): Result<WriterStage, FileError> = named(name, makes = true) { session ->
+internal fun Writer.makeStage(
+    name: String,
+    lockUnsupported: (Path) -> FileError.Unsupported? = ::lockUnsupportedHere,
+): Result<WriterStage, FileError> = named(name, makes = true) { session ->
+    lockUnsupported(root / name)?.let { return@named Err(it) }
     val spot = session.walk(name, LastName.Entry, makeFolders = true, folderMode = folderMode)
         .getOrElse { return@named Err(it) }
     val path = root / name

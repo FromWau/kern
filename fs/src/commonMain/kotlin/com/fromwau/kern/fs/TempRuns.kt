@@ -59,7 +59,8 @@ import kotlinx.io.files.Path
  *   created is [FileError.WriteFailed] naming the folder that holds the runs' folders, with the claim file as its
  *   [FailedAt.Claim], and one that is there but will not open is [FileError.LockFailed] naming that claim file; a
  *   folder this user cannot make `700` is [FileError.WriteFailed] naming it, and one that another user owns or others
- *   may write or read once it is made so is [FileError.Refused], as [privateWriter] answers.
+ *   may write or read once it is made so is [FileError.Refused], as [privateWriter] answers. It is
+ *   [FileError.Unsupported] on a Node that takes no lock, as [withLock] lists, with nothing made.
  */
 public inline fun <T> AppDirs.withRunTemp(block: (temp: Writer) -> T): Result<T, FileError> {
     val claim = when (val claimed = claimRunTemp()) {
@@ -106,6 +107,7 @@ internal class RunTempClaim(
 @PublishedApi
 internal fun AppDirs.claimRunTemp(): Result<RunTempClaim, FileError> {
     temp.runs.notALink().onError { return Err(it) }
+    lockUnsupportedHere(temp)?.let { return Err(it) }
     makeFolders(temp.runs, SHARED_FOLDER_MODE).onError { return Err(it) }
     val run = temp.runs.runsRoot().getOrElse { return Err(it) }.runPath(temp)
     val lock = when (val taken = run.runLock().acquireLock(Duration.ZERO, unopened = run.unclaimable())) {
@@ -138,7 +140,7 @@ internal fun AppDirs.claimRunTemp(): Result<RunTempClaim, FileError> {
  *   file cannot be created in it, such as when this user may not write it, which is [FileError.WriteFailed] naming that
  *   folder, with the claim file as its [FailedAt.Claim]. That folder is [FileError.Refused] when another user owns it
  *   or its group or everyone else may write it, and [FileError.NotADirectory] when it is a symlink, with nothing made
- *   in it either way.
+ *   in it either way. It is [FileError.Unsupported] on a Node that takes no lock, as [withLock] lists.
  */
 public fun AppDirs.staleTempRuns(): Result<StaleRuns, FileError> = staleTempRuns(beforeClaim = {})
 
@@ -190,7 +192,7 @@ public data class StaleFailure(
  *   [FileError.Refused] when another user owns it or its group or everyone else may write it, and
  *   [FileError.NotADirectory] when it is a symlink, with nothing made or cleared in it either way. A run folder swapped
  *   for a symlink once listed, one leading nowhere too, fails as [FileError.FolderReplaced], and the link and what it
- *   leads to are left alone.
+ *   leads to are left alone. It is [FileError.Unsupported] on a Node that takes no lock, as [withLock] lists.
  */
 public fun AppDirs.clearStaleTempRuns(): Result<StaleCleanup, FileError> = clearStaleTempRuns(beforeClaim = {})
 
@@ -259,6 +261,10 @@ private fun AppDirs.staleRuns(
     val unopened = temp.unclaimable(onUncreatable = { claimFileUncreatable = true })
     val runs = temp.runs
     runs.notALink().onError {
+        yield(StaleRun.Halted(it))
+        return@sequence
+    }
+    lockUnsupportedHere(runs)?.let {
         yield(StaleRun.Halted(it))
         return@sequence
     }

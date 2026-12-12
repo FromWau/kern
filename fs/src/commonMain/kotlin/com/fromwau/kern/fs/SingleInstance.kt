@@ -46,14 +46,14 @@ import kotlinx.io.files.Path
  *
  * @param name the app's or the task's name, one name in a folder as [nameProblem] checks it, of at most 249 bytes in
  *   UTF-8, so the lock file's name `.<name>.lock` takes at most 255.
- * @return the held lock; [FileError.LockBusy] when another holder has it, naming as its `holderPid` the holder the
- *   lock names, or else the pid in the pid file when a process with it is running, or null, and a `waited` of zero
- *   whatever the reading took; [FileError.InvalidName] naming the lock file when [name] is not one name, with
- *   [NameProblem.TooLong] when the lock file's name would take more than 255 bytes;
- *   [FileError.Refused] naming `state`'s real path, with what it found there and [FileError.Refused.why], when `state`
- *   is not yours alone to write; [FileError.Unsupported] on a Node that takes no lock (no `node:ffi`, FFI denied, or a
- *   Windows host); or what making `state`, [Writer.tryLock] or writing the pid file answers, the lock released again
- *   after a failed write.
+ * @return the held lock; [FileError.LockBusy] when another holder has it, naming as its `holderPid` the holder the lock
+ *   names, or else the pid in the pid file when a process with it is running, or null, and a `waited` of zero whatever
+ *   the reading took; [FileError.InvalidName] naming the lock file when [name] is not one name, with
+ *   [NameProblem.TooLong] when the lock file's name would take more than 255 bytes; [FileError.Refused] naming
+ *   `state`'s real path, with what it found there and [FileError.Refused.why], when `state` is not yours alone to
+ *   write; [FileError.Unsupported] on a Node that takes no lock (no `node:ffi`, FFI denied, a CPU other than x64 or
+ *   arm64, or a Windows host); or what making `state`, [Writer.tryLock] or writing the pid file answers, the lock
+ *   released again after a failed write.
  */
 @OptIn(InternalKernApi::class)
 public fun AppDirs.singleInstance(name: String): Result<InstanceLock, FileError> =
@@ -66,12 +66,20 @@ public fun AppDirs.singleInstance(name: String): Result<InstanceLock, FileError>
  * name one with [namingInstanceHolder] once they give up.
  */
 @InternalKernApi
-public fun AppDirs.singleInstanceAttempt(name: String): Result<InstanceLock, FileError> {
+public fun AppDirs.singleInstanceAttempt(name: String): Result<InstanceLock, FileError> =
+    singleInstanceAttempt(name, ::lockUnsupportedHere)
+
+/** [singleInstanceAttempt], with [lockUnsupported] telling whether this runtime takes a lock at all. */
+internal fun AppDirs.singleInstanceAttempt(
+    name: String,
+    lockUnsupported: (Path) -> FileError.Unsupported?,
+): Result<InstanceLock, FileError> {
     val lockName = lockFileName(name)
     // The pid file's name is shorter, so a name whose lock file's name passes fits both.
     (name.nameProblem() ?: lockName.nameProblem())?.let { return Err(FileError.InvalidName(state / lockName, it)) }
+    lockUnsupported(state / lockName)?.let { return Err(it) }
     return state.newWriter(RootRule.Trusted, create = true).getOrElse { return Err(it) }.use { folder ->
-        val lock = folder.tryLock(lockName).getOrElse { return Err(it) }
+        val lock = folder.tryLock(lockName, lockUnsupported).getOrElse { return Err(it) }
         // A runtime with no process ids has no writer either, so the pid is there by now.
         val pid = currentProcessIdOrNull()
         val written = pid?.let { folder.writeText(pidFileName(name), "$it\n", replaceLink = true) }

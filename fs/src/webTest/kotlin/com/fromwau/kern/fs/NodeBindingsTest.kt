@@ -2,9 +2,11 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -45,6 +47,27 @@ class NodeBindingsTest {
     }
 
     @Test
+    fun `a Node call the permission model refuses is Denied`() {
+        val file = Path(dir, "a.txt")
+
+        val failure = assertFailsWith<OsCallFailure> { nodeCall(file) { throwAccessDenied(file.toString()) } }
+
+        assertEquals(SystemCause.Denied, failure.ioCause)
+    }
+
+    @Test
+    fun `a write-only open of a FIFO no one reads is NotRegularFile`() {
+        val fifo = Path(dir, "pipe")
+        if (fifo.mkfifo() !is Result.Success) return println("skipped: no FIFO here (Windows, or no mkfifo)")
+
+        val failure = assertFailsWith<NotRegularFileFailure> {
+            openFileSink(fifo, append = true, permissions = null, followLinks = true, newMode = NEW_FILE_MODE)
+        }
+
+        assertEquals(FileType.Fifo, failure.type)
+    }
+
+    @Test
     fun `bytes cross into a Buffer and back unchanged`() {
         val bytes = ByteArray(BYTE_VALUES) { it.toByte() }
         val back = ByteArray(BYTE_VALUES + 2)
@@ -55,7 +78,8 @@ class NodeBindingsTest {
     }
 
     @Test
-    fun `a name that is not UTF-8 is listed with the replacement character and found at no path as elsewhere`() {
+    fun `a name that is not UTF-8 lists and walks on Node as on the JVM and linuxX64`() {
+        // Pins where Node stands today, not the contract: todo item 122 decides how such a name should read.
         nodeWriteFileWithByte(dir.toString(), prefix = "a", byte = 0xFF, suffix = "b")
         val listed = Path(dir, "a\uFFFDb")
 
@@ -66,19 +90,17 @@ class NodeBindingsTest {
     }
 
     @Test
-    fun `lockf through node ffi keeps another process out until it is released`() {
+    fun `the lock through node ffi keeps another process out until its descriptor closes`() {
         val file = Path(dir, "app.lock")
         val flags = nodeFs.constants.O_RDWR or nodeFs.constants.O_CREAT
         val fd = nodeCall(file) { nodeFs.openSync(file.toString(), flags, 0b110_100_100) }
         try {
-            assertEquals(0, nodeLibc.lockf(fd, Lockf.TestAndLock.command))
+            assertEquals(0, checkNotNull(nodeLibc.lock).tryLock(fd))
             assertEquals("busy", lockfInAnotherProcess(file.toString()))
-
-            assertEquals(0, nodeLibc.lockf(fd, Lockf.Unlock.command))
-            assertEquals("taken", lockfInAnotherProcess(file.toString()))
         } finally {
             nodeFs.closeSync(fd)
         }
+        assertEquals("taken", lockfInAnotherProcess(file.toString()))
     }
 }
 
@@ -86,12 +108,6 @@ class NodeBindingsTest {
 private const val ENOENT = 2
 
 private const val BYTE_VALUES = 256
-
-private fun nodeMakeTempFolder(): String =
-    js("process.getBuiltinModule('fs').mkdtempSync(process.getBuiltinModule('os').tmpdir() + '/kern-fs-node-')")
-
-private fun nodeRemoveTree(path: String): Unit =
-    js("process.getBuiltinModule('fs').rmSync(path, { recursive: true, force: true })")
 
 private fun nodeWriteFile(
     path: String,
@@ -109,20 +125,13 @@ private fun nodeWriteFileWithByte(
         "Buffer.concat([Buffer.from(folder + '/' + prefix), Buffer.from([byte]), Buffer.from(suffix)]), 'x')",
 )
 
-/** "taken" or "busy", as a second Node process answers `lockf(F_TLOCK)` of [path], which it holds no lock on. */
-private fun lockfInAnotherProcess(path: String): String = spawnNode(LOCKF_ONCE, path)
-
-private const val LOCKF_ONCE = """
-    const ffi = process.getBuiltinModule('node:ffi'), fs = process.getBuiltinModule('fs');
-    const libc = process.platform === 'darwin' ? 'libSystem.B.dylib' : 'libc.so.6';
-    const c = ffi.dlopen(libc, { lockf: { arguments: ['int32', 'int32', 'int64'], return: 'int32' } }).functions;
-    process.stdout.write(c.lockf(fs.openSync(process.argv[1], 'r+'), 2, 0n) === 0 ? 'taken' : 'busy');
-"""
-
-private fun spawnNode(
-    script: String,
-    argument: String,
-): String = js(
-    "process.getBuiltinModule('child_process')" +
-        ".spawnSync(process.execPath, ['-e', script, argument], { encoding: 'utf8', timeout: 20000 }).stdout",
+// What Node throws under --permission for a call it refuses: an Error with this code and no errno.
+private fun throwAccessDenied(path: String): Unit = js(
+    """(() => {
+        const e = new Error('Access to this API has been restricted');
+        e.code = 'ERR_ACCESS_DENIED';
+        e.permission = 'FileSystemWrite';
+        e.resource = path;
+        throw e;
+    })()""",
 )

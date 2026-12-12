@@ -44,7 +44,8 @@ import kotlinx.io.files.Path
  *   placed; otherwise [FileError.AlreadyExists], [FileError.NameTooLong] naming [LongName.Stage] for a name over
  *   [MAX_STAGED_NAME_BYTES], whose claim would be longer than 255 bytes, [FileError.WriteFailed] when the stage or
  *   its claim could not be made or the stage renamed, or [FileError.LockFailed] when the claim could not be locked,
- *   and then nothing is left at this path.
+ *   and then nothing is left at this path; or [FileError.Unsupported] on a Node that takes no lock, as [withLock]
+ *   lists, with nothing made.
  */
 public inline fun <T> Path.createDirectoryAtomically(build: (stage: Path) -> T): Result<T, FileError> =
     buildInStage(makeStage(), build)
@@ -90,6 +91,7 @@ internal class Stage(
 @PublishedApi
 internal fun Path.makeStage(osLock: (lockFile: Path) -> OsLock = { tryOsLock(it) }): Result<Stage, FileError> {
     refusedPath()?.let { return it }
+    lockUnsupportedHere(this)?.let { return Err(it) }
     existingOrUnknown()?.let { return it }
     val stage = stagedBeside(STAGE_SUFFIX, LongName.Stage).getOrElse { return Err(it) }
     val claimFile = stage.stageClaim()

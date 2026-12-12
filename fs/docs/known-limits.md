@@ -88,19 +88,32 @@ because the file is opened with share-delete. This is unverified on Windows.
 ## Node.js
 
 `fs` runs on Node.js through its `fs` module, for js and wasmJs alike. In a browser and under WASI there are no files,
-and every call answers `Unsupported` with `why` `Browser` or `Wasi`. On Node.js:
+and every call with a `Result` answers `Unsupported` with `why` `Browser` or `Wasi`. On Node.js:
 
 - **No folder is held open.** Node.js has no call that opens a name inside an open folder, and no `O_PATH`, so a
   `Writer` and a walk reach each folder by its path. The limits above for Windows apply: a folder swapped for a link
   as a call reaches it is followed, and a replaced root can go unnoticed.
-- **Locks need `node:ffi`.** It is there from Node 26.1 behind `--experimental-ffi`, and on by default from 26.9.
-  Without it, the lock is `Unsupported` with `why` `NodeWithoutFfi`; under `--permission` without `--allow-ffi`,
-  `FfiDenied`. On a Windows host every lock is `Unsupported` with `NodeOnWindows`, since Node gives no handle to lock.
-- **Modification times are exact only with `node:ffi`.** On Linux and macOS a time is set with `utimensat` or
-  `futimens`, to the nanosecond, and the access time is left alone. Without `node:ffi`, or on a Windows host, it is
-  Node's `utimes`, which takes one double of seconds: about 240 nanoseconds for today's dates, and it sets the access
-  time too. A time set that way can read back unequal, so `mirrorTo` copies those files again on each run. Reading a
-  time is exact everywhere.
+- **Locks need `node:ffi` on a 64-bit Linux or macOS.** `node:ffi` is there from Node 26.1 behind
+  `--experimental-ffi`, and on by default from 26.9. Every call that takes a lock or a claim needs it: `withLock`,
+  `tryLock`, `singleInstance`, a `Writer`'s `tryLock` and `withLock`, `createDirectoryAtomically` on a path or a
+  `Writer`, `withRunTemp`, `staleTempRuns` and `clearStaleTempRuns`. Such a call answers `Unsupported` with `why`
+  `NodeWithoutFfi` without `node:ffi`, and `FfiDenied` under `--permission` without `--allow-ffi`. On a CPU other than
+  x64 or arm64 it answers `UnsupportedCpu`. On a Windows host it answers `NodeOnWindows`, since Node gives no handle
+  to lock, and on any other system but Linux and macOS, such as Android (Termux) or FreeBSD, `NodeOnOtherSystem`. It
+  makes no folder before it answers.
+- **Worker threads on macOS can share a lock.** On Linux the lock belongs to the open file, so two worker threads of
+  one process keep each other out as two processes do. macOS has no such lock: there the whole process holds it, so a
+  second worker takes a lock the first one holds, and a worker that closes the lock file drops the lock for both.
+- **`node:ffi` prints a warning.** The first time a process loads `node:ffi`, Node prints
+  `ExperimentalWarning: FFI is an experimental feature and might change at any time` to standard error. kern loads it
+  for the first lock or claim, and for the first modification time it sets: a write with `modifiedAt`, a `copyTo`
+  with `keepAttributes`, `mirrorTo`. Start Node with `--disable-warning=ExperimentalWarning`, on the command line or in
+  `NODE_OPTIONS`, to silence it. The warning has no code of its own, so this silences every experimental warning.
+- **Modification times are exact only with `node:ffi` on a 64-bit CPU.** On Linux and macOS on x64 or arm64 a time
+  is set with `utimensat` or `futimens`, to the nanosecond, and the access time is left alone. Without `node:ffi`, on
+  another CPU, or on a Windows host, it is Node's `utimes`, which takes one double of seconds: about 240 nanoseconds
+  for today's dates, and it sets the access time too. A time set that way can read back unequal, so `mirrorTo` copies
+  those files again on each run. Reading a time is exact everywhere.
 - **Extended attributes and ACLs are not copied.** Node.js reaches neither, so a rename write drops the ones the
   replaced file had, as on Android.
 - **Tested on Linux only.** macOS and Windows hosts run the same code with their own rules, unchecked here.

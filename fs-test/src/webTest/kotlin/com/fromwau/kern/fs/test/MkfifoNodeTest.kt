@@ -38,6 +38,11 @@ private inline fun <T> withEmptyPath(block: () -> T): T {
     }
 }
 
-/** Sets this process's `PATH` to [path] and answers the one it had. */
-private fun swapPath(path: String): String =
-    js("(() => { const was = process.env.PATH; process.env.PATH = path; return was })()")
+/** Sets this process's `PATH` to [path], unset for null, and answers the one it had. */
+private fun swapPath(path: String?): String? = js(
+    """(() => {
+        const was = process.env.PATH;
+        if (path == null) delete process.env.PATH; else process.env.PATH = path;
+        return was === undefined ? null : was;
+    })()""",
+)

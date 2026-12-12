@@ -6,7 +6,8 @@ is, this process's effective user, and what a system error number means.
 It is not meant for your code. Everything in it but two types is marked `@InternalKernApi`, so using it does not
 compile without an opt-in, and it may change in any release. It is published only because the kern modules that use
 it are. The two your code does meet are `SystemCause`, why the system refused a call, carried by the errors of `fs`,
-`exec`, `socket`, `terminal` and others, and `NativeUnavailable`, why kern cannot call the C library from this JVM.
+`exec`, `socket`, `terminal` and others, and `NativeUnavailable`, why kern cannot call the system's C library from
+this JVM, or make a call on the web: a browser, WASI, or a lock call on Node.js.
 
 **Targets:** the same as [`kern:env`](../env/README.md).
 

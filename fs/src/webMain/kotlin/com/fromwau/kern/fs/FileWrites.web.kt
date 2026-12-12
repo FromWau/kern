@@ -6,12 +6,7 @@ import kotlinx.io.files.Path
 internal actual fun whyNotDeleted(
     path: Path,
     failure: Exception,
-): Exception? = try {
-    removeEntry(path)
-    null
-} catch (e: OsCallFailure) {
-    e
-}
+): Exception? = failureOrNull { removeEntry(path) }
 
 internal actual fun createFolder(
     path: Path,

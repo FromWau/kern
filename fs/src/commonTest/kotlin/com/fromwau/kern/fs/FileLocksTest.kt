@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -8,6 +9,7 @@ import com.fromwau.kern.result.getOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -21,6 +23,15 @@ class FileLocksTest {
     @AfterTest
     fun cleanUp() {
         dir.deleteTree()
+    }
+
+    @Test
+    fun `a lock this runtime cannot take makes no folders on the way`() {
+        val nested = dir / "a" / "b" / "app.lock"
+        val unsupported = FileError.Unsupported(nested, NativeUnavailable.FfiDenied)
+
+        assertEquals(Err(unsupported), nested.lockGate(lockUnsupported = { unsupported }))
+        assertFalse((dir / "a").exists())
     }
 
     @Test

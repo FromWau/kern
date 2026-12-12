@@ -239,9 +239,11 @@ The five `Writer.` calls after the class are extensions. Each needs its import, 
 Every call runs on Node.js, for js and wasmJs alike. These answer differently there, as
 [Known limits](known-limits.md#nodejs) explains:
 
-- `withLock`, `tryLock`, `singleInstance` and a `Writer`'s `tryLock` and `withLock` answer `Unsupported` where Node.js
-  has no `node:ffi`, refuses it, or runs on Windows.
-- A write's `modifiedAt` is exact only with `node:ffi` on Linux and macOS.
+- A call that takes a lock or a claim answers `Unsupported` where Node.js has no `node:ffi`, refuses it, runs on a CPU
+  other than x64 or arm64, runs on Windows, or runs on a system but Linux, macOS and Windows, such as Android
+  (Termux): `withLock`, `tryLock`, `singleInstance`, a `Writer`'s `tryLock` and `withLock`,
+  `createDirectoryAtomically` on a path or a `Writer`, `withRunTemp`, `staleTempRuns` and `clearStaleTempRuns`.
+- A write's `modifiedAt` is exact only with `node:ffi` on Linux and macOS on x64 or arm64.
 
 In a browser and under WASI every call with a `Result` answers `Unsupported`. `exists()` answers false there, and
 `currentProcessIdOrNull()` null.

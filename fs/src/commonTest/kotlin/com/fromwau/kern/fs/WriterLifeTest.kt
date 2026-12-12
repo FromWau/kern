@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -52,6 +53,22 @@ class WriterLifeTest {
 
         assertNotEquals(before, rootPath.fileKey())
         assertEquals(Err(FileError.FolderReplaced(root)), writer.writeText("notes.txt", "new"))
+    }
+
+    @Test
+    fun `a closed writer is Closed for a lock or a stage even where no lock can be taken`() {
+        writer.close()
+
+        assertEquals(closed, writer.tryLock("app.lock", ::noLockHere))
+        assertEquals(closed, writer.makeStage("pkg", ::noLockHere))
+    }
+
+    @Test
+    fun `a name that leaves the root is InvalidRelativePath for a lock even where no lock can be taken`() {
+        val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
+        val refused = FileError.InvalidRelativePath(root, "../app.lock", problem)
+
+        assertEquals(Err(refused), writer.tryLock("../app.lock", ::noLockHere))
     }
 
     @Test
@@ -236,3 +253,5 @@ private fun pinOpens(path: Path): Boolean = try {
 } catch (_: Exception) {
     false
 }
+
+private fun noLockHere(path: Path): FileError.Unsupported = FileError.Unsupported(path, NativeUnavailable.FfiDenied)

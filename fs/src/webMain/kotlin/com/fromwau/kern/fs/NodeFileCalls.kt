@@ -2,19 +2,7 @@
 
 package com.fromwau.kern.fs
 
-// Node's `fs` calls that need a number Kotlin's externals cannot spell, or that NodeFs does not declare.
-
-internal fun NodeFs.linkSync(
-    existing: String,
-    created: String,
-) = linkFiles(this, existing, created)
-
-internal fun NodeFs.fsyncSync(fd: Int) = syncFile(this, fd)
-
-internal fun NodeFs.accessSync(
-    path: String,
-    mode: Int,
-) = checkAccess(this, path, mode)
+// Node's `fs` calls whose arguments are shaped in JavaScript, beyond what NodeFs declares.
 
 /** Hands [path] to group [gid], its owner as it is (`-1`). */
 internal fun NodeFs.chgrpSync(
@@ -48,23 +36,6 @@ internal fun NodeFs.readAtSync(
 /** The `f_type` of the file system holding [path], which Linux gives a magic number. */
 internal fun NodeFs.fileSystemType(path: String): Double = typeOfFileSystem(this, path)
 
-private fun linkFiles(
-    fs: NodeFs,
-    existing: String,
-    created: String,
-): Unit = js("fs.linkSync(existing, created)")
-
-private fun syncFile(
-    fs: NodeFs,
-    fd: Int,
-): Unit = js("fs.fsyncSync(fd)")
-
-private fun checkAccess(
-    fs: NodeFs,
-    path: String,
-    mode: Int,
-): Unit = js("fs.accessSync(path, mode)")
-
 private fun changeGroup(
     fs: NodeFs,
     path: String,
@@ -95,8 +66,3 @@ private fun typeOfFileSystem(
     fs: NodeFs,
     path: String,
 ): Double = js("fs.statfsSync(path).type")
-
-/** `fs.constants.O_EXCL`, which NodeFsConstants does not declare. */
-internal fun NodeFs.exclusiveFlag(): Int = exclusiveFlagOf(this)
-
-private fun exclusiveFlagOf(fs: NodeFs): Int = js("fs.constants.O_EXCL")

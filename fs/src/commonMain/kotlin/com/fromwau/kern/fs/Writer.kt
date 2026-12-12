@@ -676,9 +676,16 @@ public class Writer internal constructor(
      * @return the held lock; [FileError.LockBusy] with a `waited` of zero when another holder has it;
      *   [FileError.NotRegularFile] for a folder or anything else that is no file at [name]; [FileError.LockFailed] when
      *   it could not be attempted; [FileError.Unsupported] on a Node that takes no lock (no `node:ffi`, FFI denied,
-     *   or a Windows host).
+     *   a CPU other than x64 or arm64, or a Windows host).
      */
-    public fun tryLock(name: String): Result<FileLock, FileError> = named(name) { session ->
+    public fun tryLock(name: String): Result<FileLock, FileError> = tryLock(name, ::lockUnsupportedHere)
+
+    /** [tryLock], with [lockUnsupported] telling whether this runtime takes a lock at all. */
+    internal fun tryLock(
+        name: String,
+        lockUnsupported: (Path) -> FileError.Unsupported?,
+    ): Result<FileLock, FileError> = named(name) { session ->
+        lockUnsupported(root / name)?.let { return@named Err(it) }
         val spot = session.fileToOpen(name, replaceLink = true).getOrElse { return@named Err(it) }
         lockIn(spot, ::lockFailed)
     }

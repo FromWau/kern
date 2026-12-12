@@ -3,9 +3,11 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.errorOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,6 +28,14 @@ class SingleInstanceTest {
     fun cleanUp() {
         links.removeAll()
         dir.deleteTree()
+    }
+
+    @Test
+    fun `an instance this runtime cannot lock makes no state folder`() {
+        val answer = app.singleInstanceAttempt("mirror") { FileError.Unsupported(it, NativeUnavailable.FfiDenied) }
+
+        assertEquals(NativeUnavailable.FfiDenied, (answer.errorOrNull() as? FileError.Unsupported)?.why)
+        assertFalse(SystemFileSystem.exists(app.state))
     }
 
     @Test

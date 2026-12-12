@@ -48,9 +48,9 @@ browser branch. S1 checks that every public call reaches the gate; one that does
 | ID | Question | Proposed |
 |---|---|---|
 | W1 | Which web runtimes get real files | **Decided A (owner, 2026-12-12).** Node (JS and wasmJs). Browser and WASI answer `Unsupported`. A real WASI port (preview1 `path_open` against preopens) is its own item: it needs a runner with preopens, such as wasmtime, which Kotlin's Node runner is not. |
-| W2 | File locks on Node (`FileLock`, `SingleInstance`, leases) | **Decided A (owner, 2026-12-12, replacing the first A for `Unsupported`).** `lockf(F_TLOCK, 0)` through `node:ffi`, the lock kern takes everywhere; `LockFileEx` from kernel32 on Windows. A held lock is `LockBusy(path, holderPid = null, 0)`, null as on the JVM. `Unsupported` only without FFI: `NodeWithoutFfi` (below 26.1, `--no-experimental-ffi`, Bun; on 26.1 to 26.8 run with `--experimental-ffi`) and `FfiDenied` (`--permission` without `--allow-ffi`). See "Locks on Node". |
+| W2 | File locks on Node (`FileLock`, `SingleInstance`, leases) | **Decided A (owner, 2026-12-12, replacing the first A for `Unsupported`).** `lockf(F_TLOCK, 0)` through `node:ffi`, the lock kern takes everywhere; `LockFileEx` from kernel32 on Windows. A held lock is `LockBusy(path, holderPid = null, 0)`, null as on the JVM. `Unsupported` only without FFI: `NodeWithoutFfi` (below 26.1, `--no-experimental-ffi`, Bun; on 26.1 to 26.8 run with `--experimental-ffi`) and `FfiDenied` (`--permission` without `--allow-ffi`). See "Locks on Node". **Amended by controller ruling 2026-12-12, pending the owner's review:** Linux hosts take `fcntl(fd, F_OFD_SETLK)` on the whole file, a lock of the open file description, so two worker threads of one process exclude each other and closing another descriptor keeps it; it still contends with the classic fcntl locks of the JVM, native kern and `lockf`. macOS keeps `lockf(F_TLOCK, 0)`, where two workers of one process can share a lock. Windows hosts answer `Unsupported(NodeOnWindows)` in place of `LockFileEx`, which needs a handle Node's descriptors do not give (todo 120). Only x64 and arm64 take locks; another CPU answers `Unsupported(UnsupportedCpu)`. |
 | W3 | Node on macOS and Windows | **Decided A (owner, 2026-12-12): CI tests what we cannot.** Same code, the host's rules (`hostOs`), as `dirs` on Node does; tested on Linux only until item 83's web job gains those runners. |
-| W4 | The `why` of each `Unsupported` | **Decided A (owner, 2026-12-12): runtime names, each stating its fix.** New `NativeUnavailable` entries: `Browser`, `Wasi`, and from W2 `NodeWithoutFfi` and `FfiDenied`. |
+| W4 | The `why` of each `Unsupported` | **Decided A (owner, 2026-12-12): runtime names, each stating its fix.** New `NativeUnavailable` entries: `Browser`, `Wasi`, and from W2 `NodeWithoutFfi` and `FfiDenied`. **Amended by controller ruling 2026-12-12, pending the owner's review:** a fifth, `NodeOnWindows`, from the W2 amendment; Node on a CPU other than x64 or arm64 reuses `UnsupportedCpu`. |
 
 ## Locks on Node (researched 2026-12-12)
 
@@ -86,8 +86,8 @@ Grounding, per the two-source rule (2026-12-12):
 
 How Node reports `node:ffi` (`process.getBuiltinModule('node:ffi')` then `dlopen`): default 26.15 works;
 `--no-experimental-ffi` and Bun give no module; `--permission` throws `ERR_ACCESS_DENIED` at `dlopen`, and
-`--allow-ffi` lifts it. Not run here: Node below 26.1 (the docs say the module is missing), macOS, and Windows
-(`LockFileEx` from kernel32), which CI covers per W3.
+`--allow-ffi` lifts it. Not run here: Node below 26.1 (the docs say the module is missing), macOS, and Windows, which answers
+`NodeOnWindows` per the W2 amendment.
 
 ## Plan
 
@@ -115,3 +115,25 @@ WASI files (W1).
   Node is a finding for `bug-proofing`, not a skip: a skip needs a reason Node itself gives.
 - **Names that are not UTF-8.** Node turns a string path into UTF-8; a listing read as strings loses bad bytes. fs
   lists with `{encoding: 'buffer'}` and reports such a name as the other platforms do.
+
+## Rulings made during implementation (2026-12-12 and 13, for the owner's review)
+
+Made by the controller of the subagent-driven run, each with what it costs if wrong. W2 and W4 above carry the two
+that amend the owner's decisions.
+
+| # | Ruling | Cost if wrong |
+|---|---|---|
+| R1 | Tasks 3 and 4 ran in parallel git worktrees, at most two builds at once; serial tasks committed on dev. | Merge rework. |
+| R2 | fs pins Node 26.15.0 for its web tests, since Kotlin's default Node lacks node:ffi on by default. | fs tests run on a newer Node than other modules. |
+| R3 | The gate (`unsupportedHere`) also runs in linkChain, linksOnTheWay, the run-temp link check and pathError, so the JVM without FFM answers Unsupported there too, and fs-test's chmod and setModifiedAt answer it off Node. | A JVM-without-FFM answer changed. |
+| R4 | `currentProcessId(): Long` became `currentProcessIdOrNull(): Long?`, null in a browser and under WASI. | 16 call sites renamed. |
+| R5 | WalkHoldsTest, WalkLookupsTest and WriterLifeTest's held-folder assertions are gated where no folder is held (Node, mingw). | Less coverage on path-based targets. |
+| R6 | Node copies no xattrs or ACLs on a rename write (as mingw); todo 119 proposes them through node:ffi. | A rename write on Node Linux drops them. |
+| R7 | Exact file times through node:ffi (utimensat, futimens) on Linux and macOS, 64-bit; utimes (about 240 ns, access time set) elsewhere and on Windows hosts. | Per-OS constants to keep right. |
+| R8 | Node on Windows answers Unsupported(NodeOnWindows) for locks (todo 120). Amends W2. | No Node locks on Windows until todo 120. |
+| R9 | Linux locks with F_OFD_SETLK so worker threads and other descriptors of one process exclude each other; macOS keeps lockf and documents that two workers can share it. Amends W2. | A variadic fcntl on Linux x64 and arm64. |
+| R10 | The node:ffi ExperimentalWarning is documented with how to silence it; kern does not patch process.emitWarning. | One stderr line per process for users who do not silence it. |
+| R11 | host's web `Errno.valueHere()` answers Node's `os.constants.errno` numbers. | Web code that relied on null errnos changes. |
+| R12 | Node locks on Android (Termux), FreeBSD and other systems answer the new `NodeOnOtherSystem`; NotLinux means the JVM only. | One more public enum entry. |
+| R13 | A folder name that is not UTF-8 is a defect on every target, not Node's: todo 122. | None now. |
+| R14 | The finish ran as deslop, review, fix waves (the owner's override of SDD's single wave), ending at wave 5 with no findings. | None. |

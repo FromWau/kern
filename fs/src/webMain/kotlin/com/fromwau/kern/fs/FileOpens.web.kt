@@ -71,7 +71,7 @@ internal actual fun createHeldFile(
     newMode: Int,
 ): HeldFile {
     val constants = nodeFs.constants
-    val fd = openNodeFile(path, constants.O_RDWR or constants.O_CREAT or nodeFs.exclusiveFlag(), permissions ?: newMode)
+    val fd = openNodeFile(path, constants.O_RDWR or constants.O_CREAT or constants.O_EXCL, permissions ?: newMode)
         .withNodePermissions(path, permissions)
     return DescriptorFile(path, fd)
 }
