@@ -104,3 +104,9 @@ private fun writesToAClosedPipe() {
         exitProcess(if (written.isSuccess()) 0 else 1)
     }
 }
+
+private fun endingAfterTheLastWrite() {
+    val terminal = defaultTerminal()
+    terminal.out("done\n")
+    terminal.afterWrites { written -> exit(if (written is Result.Success) 0 else 1) }
+}

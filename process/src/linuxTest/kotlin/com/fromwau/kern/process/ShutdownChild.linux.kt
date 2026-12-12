@@ -58,6 +58,10 @@ private val mainExiting = AtomicBoolean(false)
 /** The program [ShutdownLinuxTest] signals: installs a handler as `args[0]` says, prints `ready`, then waits. */
 fun shutdownChildMain(args: Array<String>) {
     when (args.single()) {
+        "exit 300" -> {
+            say("exiting")
+            exit(300)
+        }
         "handle" -> install { request -> say("handled $request on ${threadKind(request)}") }
         // Long enough for a second request to end the process first, short enough to print when it does not.
         "block" -> install { request ->

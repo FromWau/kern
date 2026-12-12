@@ -38,7 +38,7 @@ internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, Sh
 
 private fun onProcessSignal(name: String, listener: () -> Unit): Unit = js("{ process.on(name, listener); }")
 
-private fun processExit(code: Int): Unit = js("process.exit(code)")
+internal fun processExit(code: Int): Unit = js("process.exit(code)")
 
 private fun onProcessExit(listener: () -> Unit): Unit = js("{ process.on('exit', listener); }")
 

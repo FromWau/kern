@@ -13,6 +13,6 @@ public actual class BaseDirsFactory(private val strict: Boolean = false) {
         val variable = CheckedVariables(SystemVariables::get)
         // Rust's home_dir reads these two, in this order, and never HOME.
         val home = variable("USERPROFILE") ?: platformAccountHome()
-        return windowsBaseDir(variable, userHome = home).withIgnored(variable, strict)
+        return windowsBaseDir(variable::invoke, userHome = home).withIgnored(variable, strict)
     }
 }

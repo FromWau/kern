@@ -15,6 +15,7 @@ kotlin {
 
     // exec, which builds linuxArm64 where opted in, depends on dirs.
     kernLinuxArm64()
+    kernWebTargets()
 
     // The account's profile folder is asked for in C, src/nativeInterop/cinterop/win32.def, which links userenv and reads
     // GetLastError before Kotlin runs.
@@ -28,11 +29,13 @@ kotlin {
 
     sourceSets {
         // Every target but Android, whose factory needs a Context, so BaseDirs.current() can make one without it.
-        val jvmNativeMain = create("jvmNativeMain") {
+        val withoutContextMain = create("withoutContextMain") {
             dependsOn(commonMain.get())
         }
-        jvmMain.get().dependsOn(jvmNativeMain)
-        nativeMain.get().dependsOn(jvmNativeMain)
+        jvmMain.get().dependsOn(withoutContextMain)
+        nativeMain.get().dependsOn(withoutContextMain)
+        webMain.get().dependsOn(withoutContextMain)
+        wasmWasiMain.get().dependsOn(withoutContextMain)
 
         // Linux and Apple tell a private folder by its owner and mode bits, which Windows does not keep.
         val posixMain = create("posixMain") {

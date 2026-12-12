@@ -11,6 +11,10 @@ description = "Environment variables for Kotlin Multiplatform: read one by name 
     "through an interface a test can replace."
 
 kotlin {
+    // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf under
+    // it. Re-applying it before the custom set below keeps both.
+    applyDefaultHierarchyTemplate()
+
     kernAllTargets()
 
     // The tests run on the host JVM against android.jar too, where Os is a stub, so its System.getenv fallback runs.
@@ -24,8 +28,12 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // Which OS this is, the JVM's user and Node, answered once for every kern module.
-            implementation(project(":host"))
+            // api: WorkingDirectoryError.Refused carries host's SystemCause. Which OS this is, the JVM's user and Node,
+            // answered once for every kern module.
+            api(project(":host"))
+            // api: workingDirectory returns a Result of a kotlinx-io Path.
+            api(project(":result"))
+            api(libs.kotlinx.io.core)
             // Values decoded as every kern module decodes text.
             implementation(project(":text"))
         }
@@ -33,6 +41,14 @@ kotlin {
         commonTest.dependencies {
             implementation(project(":test-support"))
         }
+
+        // Every native target but Windows asks getcwd; Windows has its own call.
+        val posixMain = create("posixMain") {
+            dependsOn(nativeMain.get())
+        }
+        linuxMain.get().dependsOn(posixMain)
+        whenPresent("androidNativeMain") { dependsOn(posixMain) }
+        whenPresent("appleMain") { dependsOn(posixMain) }
     }
 }
 

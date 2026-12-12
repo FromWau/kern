@@ -46,7 +46,6 @@ val optIn = KernOptIn(
     mingw = flag("kern.mingwTarget", default = false),
     androidNative = flag("kern.androidNativeTargets", default = false),
     linuxArm64 = flag("kern.linuxArm64Target", default = false),
-    web = flag("kern.webTargets", default = false),
 )
 
 // A module with no Android implementation sets `kern.androidTarget=false`.

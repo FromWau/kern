@@ -115,8 +115,9 @@ public data class BaseDirs(
         /**
          * This account's own home, which [current] takes when `HOME` is unset, blank or relative, and on Windows native
          * `USERPROFILE`: the account database's on Linux native, Foundation's `NSHomeDirectory()` on macOS native,
-         * `user.home` on the JVM and the profile folder `GetUserProfileDirectoryW` names on Windows native. Null where
-         * the platform has no such home, as on Android and iOS, or when it is not an absolute path. Pass it to [fromXdg]
+         * `user.home` on the JVM, `os.homedir()` on Node and the profile folder `GetUserProfileDirectoryW` names on
+         * Windows native. Null where the platform has no such home, as on Android, iOS, WASI and in a browser, or when it
+         * is not an absolute path. Pass it to [fromXdg]
          * to resolve a variable map as [current] resolves the real environment.
          *
          * ```kotlin

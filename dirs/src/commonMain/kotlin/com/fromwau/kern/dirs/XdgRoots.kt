@@ -11,12 +11,12 @@ import kotlinx.io.files.Path
  * that way, or by [privateFolder] or [rootList], is kept in [ignored], once per name and value, in the order it was
  * first read.
  */
-internal class CheckedVariables(private val env: (String) -> String?) : (String) -> String? {
+internal class CheckedVariables(private val env: (String) -> String?) {
     private val rejected = LinkedHashMap<Pair<String, String>, IgnoredVariable>()
 
     val ignored: List<IgnoredVariable> get() = rejected.values.toList()
 
-    override fun invoke(name: String): String? {
+    operator fun invoke(name: String): String? {
         val value = valueOf(name) ?: return null
         return rootOrIgnored(name, value)
     }

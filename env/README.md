@@ -2,9 +2,9 @@
 
 Read environment variables from Kotlin Multiplatform: one by name, or all of them. Code that reads them takes a
 `Variables`, so the program hands it the real environment and a test hands it a fake from
-[`env-test`](../env-test/README.md).
+[`env-test`](../env-test/README.md). It also names the process's [working directory](#the-working-directory).
 
-**Targets:** JVM, Android, linuxX64.
+**Targets:** JVM, Android, linuxX64, js, wasmJs and wasmWasi.
 
 ## Quick start
 
@@ -43,7 +43,7 @@ dependencies {
 ```
 
 - KMP consumers put it in `commonMain`.
-- `Variables` and `SystemVariables` are in the package `com.fromwau.kern.env`.
+- `Variables`, `SystemVariables` and `workingDirectory` are in the package `com.fromwau.kern.env`.
 - Needs what [every kern module needs](../README.md#requirements).
 
 ## How it behaves
@@ -51,7 +51,7 @@ dependencies {
 - `variables[name]` is the value, or null when the variable is not set. A variable set to nothing is `""`. In
   `SystemVariables` a name that is empty or holds `=` or NUL is never set.
 - `all()` is every variable that is set, by name.
-- Nothing here fails: a variable is set or it is not, so there is no `Result` to handle.
+- Reading a variable never fails: it is set or it is not, so there is no `Result` to handle.
 - `SystemVariables` reads the environment anew on every call, except on the JVM, so a variable set since the start is
   seen where the platform lets a process set one. The JVM reads the copy the JDK takes once, by its first read of the
   environment; Android reads the live one.
@@ -71,6 +71,29 @@ dependencies {
   has it.
 - On Linux, Android and Apple systems `SystemVariables` reads the environment without a lock, as `getenv` does: do not run it while
   another thread changes the environment with `setenv`, `putenv`, `unsetenv` or Android's `Os.setenv`.
+
+## The working directory
+
+`workingDirectory()` names the folder a relative path is read from, as Rust's `std::env::current_dir` does. It returns
+a `Result` of a kotlinx-io `Path`:
+
+```kotlin
+import com.fromwau.kern.env.workingDirectory
+import com.fromwau.kern.result.getOrElse
+import kotlinx.io.files.Path
+
+val folder: Path = workingDirectory().getOrElse { Path(".") }
+```
+
+- Linux, Android native and Apple ask `getcwd` on every call. A folder deleted since the process moved into it is
+  `WorkingDirectoryError.Deleted`. Windows asks `GetCurrentDirectoryW`, and keeps a process's working directory from
+  being deleted.
+- The JVM and Android answer `user.dir`, set at start, even after the folder is deleted. Node keeps the name it last
+  read and reads again after `process.chdir`, so it still names a folder deleted after that read.
+- WASI has no working directory, only the folders its host pre-opens, and a browser page has no process: both answer
+  `WorkingDirectoryError.Unsupported`.
+- Any other refusal is `WorkingDirectoryError.Refused`, with the system's cause and error number.
+- A name that is not valid UTF-8, or UTF-16 on Windows, reads with `�` (U+FFFD) in place of each bad sequence.
 
 ## License
 

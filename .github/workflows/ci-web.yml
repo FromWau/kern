@@ -41,7 +41,6 @@ jobs:
       - name: Run web tests
         run: >-
           ./gradlew jsTest wasmJsTest wasmWasiTest
-          -Pkern.webTargets=true
           --continue
 
       - name: Upload test reports

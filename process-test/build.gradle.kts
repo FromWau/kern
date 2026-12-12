@@ -8,12 +8,9 @@ description = "A test ShutdownSource for kern:process: FakeShutdownSource sends 
 kotlin {
     // The same targets as process, so the tests of anything that takes ShutdownSource can use this one.
     kernTerminalTargets()
-    if (kernOptIn.web) {
-        js {
-            // The process module's own tests are bundled as kern-process-test, the name this module's JS file would
-            // get.
-            outputModuleName = "kern-process-testing"
-        }
+    js {
+        // The process module's own tests are bundled as kern-process-test, the name this module's JS file would get.
+        outputModuleName = "kern-process-testing"
     }
 
     sourceSets {

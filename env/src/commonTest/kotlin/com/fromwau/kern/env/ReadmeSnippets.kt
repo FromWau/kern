@@ -1,8 +1,10 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.result.getOrElse
+import kotlinx.io.files.Path
 import kotlin.test.Test
 
-// The README's quick start, run so it keeps matching the API.
+// The README's samples, run so they keep matching the API.
 class ReadmeSnippets {
     private fun locale(variables: Variables): String? = variables["LC_ALL"] ?: variables["LANG"]
 
@@ -16,5 +18,11 @@ class ReadmeSnippets {
     @Test
     fun `the quick start prints the locale and how many variables are set`() {
         quickStartMain()
+    }
+
+    @Test
+    fun `the working directory sample falls back to the relative folder`() {
+        val folder: Path = workingDirectory().getOrElse { Path(".") }
+        println("working directory: $folder")
     }
 }

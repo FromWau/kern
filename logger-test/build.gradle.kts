@@ -8,12 +8,10 @@ description = "Test sinks for kern:logger: TestSink records every entry and wait
 kotlin {
     // The same targets as logger, so the tests of anything that logs can use these sinks.
     kernLoggerTargets()
-    if (kernOptIn.web) {
-        js {
-            // The logger's own tests, which use this module, are bundled as kern-logger-test, the name this module's
-            // JS file would get.
-            outputModuleName = "kern-logger-testing"
-        }
+    js {
+        // The logger's own tests, which use this module, are bundled as kern-logger-test, the name this module's JS
+        // file would get.
+        outputModuleName = "kern-logger-testing"
     }
 
     sourceSets {

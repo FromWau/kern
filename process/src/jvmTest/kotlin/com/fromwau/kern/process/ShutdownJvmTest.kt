@@ -461,7 +461,7 @@ class ShutdownJvmTest {
     }
 }
 
-private class Child(private val process: Process, private val stderrFile: File) {
+internal class Child(private val process: Process, private val stderrFile: File) {
     private val stdout = process.inputStream.bufferedReader()
     private val seen = mutableListOf<String>()
     private val killed = AtomicBoolean(false)

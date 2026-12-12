@@ -30,7 +30,10 @@ For an app named `myapp`:
 | Windows | `%APPDATA%\myapp` | same as config | `%LOCALAPPDATA%\myapp` | `%LOCALAPPDATA%\myapp\cache` | `%TEMP%\myapp\<run id>` |
 | Android | `filesDir/myapp` | same as config | `noBackupFilesDir/myapp` | `cacheDir/myapp` | `cacheDir/tmp/myapp/<run id>` |
 
-- **XDG on macOS.** `BaseDirsFactory(DirLayout.Xdg)` on the JVM gives macOS the Linux row's config, data, state and
+- **The web.** Node.js gives the row of the system it runs on, as the JVM does, home from `os.homedir()`. WASI gives
+  the Linux row from the variables its host passes in, with `$HOME` as home, since it has no account database. A
+  browser page has neither, and `current()` is `UnableToResolve(Home)` there.
+- **XDG on macOS.** `BaseDirsFactory(DirLayout.Xdg)` on the JVM or Node gives macOS the Linux row's config, data, state and
   cache. A command-line tool's files then sit in `~/.config`, as gh's and Neovim's do. Temp stays the system's, and
   `runtime` stays null. Windows and Android have one convention each and take no layout.
 - **Roaming on Windows.** Config and data sit in the roaming `%APPDATA%`. A roaming profile carries it to every
@@ -88,6 +91,8 @@ when `$XDG_RUNTIME_DIR` names a folder this user owns and nobody else may enter.
   existing folder that this user owns with access mode exactly 0700. A link is followed.
 - Otherwise `runtime` is null. The variable is listed in `ignored` as `Blank` when blank, `HoldsNul` when it holds a
   NUL, `NotAbsolute` when relative, else `NotPrivateFolder`.
+- On Node.js running on Linux the same check runs, through `fs.statSync`. WASI keeps no owner or mode bits, so there an
+  absolute `$XDG_RUNTIME_DIR` is always `NotPrivateFolder`.
 - `runtime` is also null when the variable is unset, and on every other platform. A fallback of your own has none of
   these guarantees.
 

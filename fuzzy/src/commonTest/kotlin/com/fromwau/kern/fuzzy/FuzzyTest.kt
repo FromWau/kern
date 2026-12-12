@@ -54,7 +54,7 @@ class FuzzyTest {
 
     @Test
     fun `a lone high surrogate suggests nothing`() {
-        assertNull(didYouMean("\uD83D", listOf("😀", "a")))
+        assertNull(didYouMean("${Char(0xD83D)}", listOf("😀", "a")))
     }
 
     @Test

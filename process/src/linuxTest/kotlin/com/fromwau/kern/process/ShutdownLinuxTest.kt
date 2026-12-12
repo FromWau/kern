@@ -470,7 +470,7 @@ class ShutdownLinuxTest {
 
 private const val WAIT_MILLIS = 30_000
 
-private class NativeChild(
+internal class NativeChild(
     private val shell: CPointer<FILE>,
     private val stderrPath: String,
 ) {

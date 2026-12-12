@@ -50,10 +50,10 @@ internal fun baseDirFor(
     val home = userHome?.asRoot()
     val dirs = when (os) {
         HostOs.MacOs -> when (layout) {
-            DirLayout.Native -> macosBaseDir(pathVariable, home)
-            DirLayout.Xdg -> return macosXdgBaseDir(env, { home }, strict, ::tempRoot)
+            DirLayout.Native -> macosBaseDir(pathVariable::invoke, home)
+            DirLayout.Xdg -> return macosXdgBaseDir(env, { home }, strict) { tempRoot(it::invoke) }
         }
-        HostOs.Windows -> windowsBaseDir(pathVariable, home)
+        HostOs.Windows -> windowsBaseDir(pathVariable::invoke, home)
         else -> return linuxBaseDir(env, { home }, strict, isPrivateFolder)
     }
     return dirs.withIgnored(pathVariable, strict)
@@ -146,7 +146,8 @@ internal fun linuxBaseDir(
     isPrivateFolder: (Path) -> Boolean = ::isPrivateFolder,
 ): Result<BaseDirs, DirsError> {
     val variables = CheckedVariables(env)
-    return resolveXdg(variables, accountHome, { tempRoot(variables) }, isPrivateFolder).withIgnored(variables, strict)
+    return resolveXdg(variables, accountHome, { tempRoot(variables::invoke) }, isPrivateFolder)
+        .withIgnored(variables, strict)
 }
 
 /**

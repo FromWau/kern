@@ -4,7 +4,7 @@ Every platform keeps an app's config, data, state, cache and temp files in place
 places on each of its targets and hands them to you as `Path`s. Ask `BaseDirs.current()` for them once
 at startup and pass the `AppDirs` down. Reading, writing and locking files under them is [`fs`](../fs/README.md).
 
-**Targets:** JVM, Android, linuxX64.
+**Targets:** JVM, Android, linuxX64, js, wasmJs and wasmWasi.
 
 ## Quick start
 
@@ -69,6 +69,9 @@ dependencies {
   `Blank`, `HoldsNul` or `NotAbsolute`. An unset variable is not listed. With `strict = true` a listed one is an error
   instead.
 - `runtime` is null unless `$XDG_RUNTIME_DIR` names a private folder on Linux.
+- On the web, Node.js gives the roots of the system it runs on, as the JVM does. WASI reads Linux's rules from the
+  variables its host passes in. A browser page has no environment and no home, so `current()` there is
+  `UnableToResolve(Home)`.
 - `dataDirs` and `configDirs` are the system folders to search after `data` and `config`. They are empty on Android.
 - Where a lock goes is in [Locking](../fs/docs/locking.md#reference).
 
@@ -111,7 +114,10 @@ val factory = BaseDirsFactory(DirLayout.Xdg)
 // every other target
 val factory = BaseDirsFactory()
 
-// JVM and Linux: a relative XDG_CONFIG_HOME=cfg is an error
+// jsMain or wasmJsMain under Node.js: the XDG layout on macOS, as on the JVM
+val factory = BaseDirsFactory(DirLayout.Xdg)
+
+// JVM, Linux, Node and WASI: a relative XDG_CONFIG_HOME=cfg is an error
 val factory = BaseDirsFactory(strict = true)
 
 // jvmMain: the XDG layout on macOS, and a relative XDG_CONFIG_HOME=cfg an error

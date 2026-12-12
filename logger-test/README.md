@@ -5,7 +5,7 @@
 Logging is behaviour too, and a test should be able to check it. This module gives you test sinks for
 [`kern:logger`](../logger/README.md): `TestSink` keeps every entry your code logs and waits for the next one.
 
-**Targets:** JVM, Android, linuxX64, the same as `kern:logger`.
+**Targets:** JVM, Android, linuxX64, js, wasmJs, the same as `kern:logger`.
 
 ```kotlin
 testImplementation("com.fromwau.kern:logger-test:$kernVersion")

@@ -35,7 +35,7 @@ fun main() {
 
 `onError` comes from [`kern:result`](../result/README.md#consuming-one).
 
-**Targets:** JVM, Android, linuxX64. Sentry only sends from Android and the JVM. See
+**Targets:** JVM, Android, linuxX64, js, wasmJs. Sentry only sends from Android and the JVM. See
 [where it sends](#where-it-sends).
 
 The rest of this page covers where Sentry sends, the three destinations, grouping into issues, consent and

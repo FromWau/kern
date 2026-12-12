@@ -8,7 +8,7 @@ A signal handler is a hard place to run code. Almost nothing is safe to call in 
 signals differently. This module takes the request out of the signal handler. It gives it to your code on a thread of
 its own, the same way on every target that has signals.
 
-**Targets:** JVM, Android, linuxX64.
+**Targets:** JVM, Android, js, wasmJs, wasmWasi, linuxX64.
 
 ## Quick start
 
@@ -207,6 +207,35 @@ fun main() {
 | Linux | installs the handler: `Ok` | dies by `SIGPIPE` |
 | JVM | nothing to do, the JVM catches both signals itself: `Ok` | `Unsupported` |
 | Android app | nothing to do, the runtime blocks `SIGPIPE`: `Ok` | `Unsupported` |
+
+## Ending the process
+
+`exit(code)` ends the process with `code`, as Rust's `std::process::exit` does. It never returns, so nothing after it
+runs: no `finally` block, no other coroutine or thread. What the platform runs at exit still runs: the JVM's shutdown
+hooks, and the C library's `atexit` handlers natively.
+
+```kotlin
+import com.fromwau.kern.process.exit
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.terminal.defaultTerminal
+
+fun main() {
+    val terminal = defaultTerminal()
+    terminal.out("done\n")
+    terminal.afterWrites { written -> exit(if (written is Result.Success) 0 else 1) }
+}
+```
+
+- The code goes to the system as it is. Linux and macOS keep its low 8 bits, so `exit(300)` ends with 44; Windows
+  keeps all 32.
+- Under Node, output still on its way to a pipe is lost when the process exits. `afterWrites` from
+  [`kern:terminal`](../terminal/README.md) calls its block once Node has answered every write, so end from there, as
+  above. Everywhere else a write has landed when it returns, and the block runs at once.
+- WASI ends with `proc_exit`. Under Node, the loader Kotlin generates for WASI lets `proc_exit` unwind as an exception
+  instead: a `catch` of `Throwable` catches it and the code after it runs on, and uncaught it ends Node with 1. A WASI
+  runtime such as wasmtime ends the process with the code.
+- A browser page has no process to end, so there `exit` throws `UnsupportedOperationException`, as Rust aborts on a
+  target without a process.
 
 ## In a library
 

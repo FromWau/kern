@@ -179,6 +179,6 @@ class DisplayColumnsTest {
 
     /** The tag characters spelling [spec] (lowercase letters and digits), then CANCEL TAG, as a tag flag ends. */
     private fun tags(spec: String): String = spec
-        .map { "\uDB40${Char(0xDC00 + it.code)}" }
+        .map { "${Char(0xDB40)}${Char(0xDC00 + it.code)}" }
         .joinToString("", postfix = "󠁿")
 }

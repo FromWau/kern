@@ -24,13 +24,13 @@ fun KotlinMultiplatformExtension.kernEveryTarget() {
     androidNativeX64()
     androidNativeArm32()
     androidNativeX86()
-    jsAndWasm()
-    wasiOnNode()
+    kernWebTargets()
 }
 
-/** JS and Wasm, for the browser and Node.js, where opted in. */
+/** JS, Wasm and WASI, for the browser and Node.js, their tests run on Node.js. */
 fun KotlinMultiplatformExtension.kernWebTargets() {
-    if (kernOptIn.web) jsAndWasm()
+    jsAndWasm()
+    wasiOnNode()
 }
 
 private fun KotlinMultiplatformExtension.jsAndWasm() {
@@ -49,28 +49,27 @@ private fun KotlinMultiplatformExtension.jsAndWasm() {
 
 /** kern:logger's targets on top of the kern-module convention's, which kern:logger-test shares. */
 fun KotlinMultiplatformExtension.kernLoggerTargets() {
-    kernWebTargets()
+    jsAndWasm()
 }
 
 /**
  * kern:terminal's targets on top of the kern-module convention's, which kern:terminal-test shares: every target a
- * command-line program may run on, Android's NDK ones where opted in.
+ * command-line program may run on, the web on Node.js among them, Android's NDK ones where opted in.
  */
 fun KotlinMultiplatformExtension.kernTerminalTargets() {
     kernLinuxArm64()
     kernWebTargets()
-    kernWasiTarget()
     kernAndroidNativeTargets()
 }
 
 /**
  * Every target on top of the kern-module convention's, for the modules the others build on: kern:host, kern:env,
- * kern:env-test and kern:test-support. Android's NDK, tvOS and watchOS where opted in.
+ * kern:env-test and kern:test-support. The web always, as kern:terminal builds it; Android's NDK, tvOS and watchOS
+ * where opted in.
  */
 fun KotlinMultiplatformExtension.kernAllTargets() {
     kernLinuxArm64()
     kernWebTargets()
-    kernWasiTarget()
     kernAndroidNativeTargets()
     if (kernOptIn.apple) {
         tvosArm64()
@@ -107,8 +106,6 @@ class KernOptIn(
     val androidNative: Boolean,
     /** `kern.linuxArm64Target`: linuxArm64, whose tests qemu-user runs but cannot vouch for threads and signals. */
     val linuxArm64: Boolean,
-    /** `kern.webTargets`: JS, Wasm and WASI, tested on Node.js. */
-    val web: Boolean,
 )
 
 /** The [KernOptIn] the kern-module convention read for this module. */
@@ -123,11 +120,6 @@ fun NamedDomainObjectContainer<KotlinSourceSet>.whenPresent(
     name: String,
     configure: KotlinSourceSet.() -> Unit,
 ) = matching { it.name == name }.configureEach(configure)
-
-/** WASI where opted in. */
-private fun KotlinMultiplatformExtension.kernWasiTarget() {
-    if (kernOptIn.web) wasiOnNode()
-}
 
 /** WASI on Node.js, whose test run silences every Node `ExperimentalWarning`, WASI's own among them. */
 @OptIn(ExperimentalWasmDsl::class)

@@ -170,6 +170,6 @@ jobs:
           MAVEN_TOKEN: ${{ secrets.MAVEN_TOKEN }}
         run: >-
           ./gradlew "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8"
-          -Pkern.appleTargets=true -Pkern.mingwTarget=true -Pkern.linuxArm64Target=true -Pkern.webTargets=true
+          -Pkern.appleTargets=true -Pkern.mingwTarget=true -Pkern.linuxArm64Target=true
           -Pkern.spawnHelper=${{ runner.temp }}/spawn-helper/spawn-helper
           publishAllPublicationsToVpsRepository

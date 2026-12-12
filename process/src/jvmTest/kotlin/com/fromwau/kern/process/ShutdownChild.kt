@@ -13,6 +13,10 @@ object ShutdownChild {
     @JvmStatic
     fun main(args: Array<String>) {
         when (args.single()) {
+            "exit 300" -> {
+                println("exiting")
+                exit(300)
+            }
             "handle" -> install { request -> println("handled $request on ${Thread.currentThread().name}") }
             // Long enough for a second request to end the process first, short enough to print when it does not.
             "block" -> install { request ->

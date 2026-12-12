@@ -48,7 +48,7 @@ class WideInputTest {
 
     @Test
     fun `the first half of a pair at the end of the input comes as the replacement character`() {
-        val read = bytesOf(WideInput(console("a${"😀"[0]}")))
+        val read = bytesOf(WideInput(console("a${Char(0xD83D)}")))
 
         val replacement = listOf(0xEF, 0xBF, 0xBD).map(Int::toByte)
         assertEquals(listOf('a'.code.toByte()) + replacement, (read as Result.Success).value.toList())
@@ -56,7 +56,7 @@ class WideInputTest {
 
     @Test
     fun `the end after a lone first half of a pair comes without another console read`() {
-        val reads = ArrayDeque(listOf("a${"😀"[0]}", "", "typed after the end"))
+        val reads = ArrayDeque(listOf("a${Char(0xD83D)}", "", "typed after the end"))
         var calls = 0
         val input = WideInput { chars ->
             calls++
