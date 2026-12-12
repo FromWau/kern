@@ -19,6 +19,7 @@ internal actual val unableToReach: NativeUnavailable? by lazy {
         NativeUnavailable.Wasi,
         NativeUnavailable.NodeWithoutFfi,
         NativeUnavailable.FfiDenied,
+        NativeUnavailable.NodeOnWindows,
         null,
         ->
             NativeUnavailable.NativeAccessDenied.takeIf { nativeAccessRefused { LibC.close(-1) } }

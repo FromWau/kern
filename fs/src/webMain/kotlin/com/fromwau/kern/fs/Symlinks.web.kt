@@ -6,20 +6,35 @@ import kotlinx.io.files.Path
 internal actual fun createLink(
     path: Path,
     target: Path,
-): Exception? = TODO("Node: Task 3")
+): Exception? = try {
+    nodeCall(path) { nodeFs.symlinkSync(target.toString(), path.toString()) }
+    null
+} catch (e: OsCallFailure) {
+    e
+}
 
-internal actual fun isSymlink(path: Path): Boolean = TODO("Node: Task 3")
+internal actual fun isSymlink(path: Path): Boolean = typeOrNull(path, followLinks = false) == FileType.Symlink
 
-internal actual fun readLinkText(path: Path): String = TODO("Node: Task 3")
+internal actual fun readLinkText(path: Path): String = nodeCall(path) { nodeFs.readlinkSync(path.toString()) }
 
-internal actual fun deleteLink(path: Path): Exception? = TODO("Node: Task 3")
+internal actual fun deleteLink(path: Path): Exception? = try {
+    nodeCall(path) { nodeFs.unlinkSync(path.toString()) }
+    null
+} catch (e: OsCallFailure) {
+    e
+}
 
 internal actual fun moveLink(
     path: Path,
     target: Path,
-): Exception? = TODO("Node: Task 3")
+): Exception? = try {
+    nodeCall(path) { nodeFs.renameSync(path.toString(), target.toString()) }
+    null
+} catch (e: OsCallFailure) {
+    e
+}
 
-internal actual fun realPath(path: Path): Path = TODO("Node: Task 3")
+internal actual fun realPath(path: Path): Path = Path(nodeCall(path) { nodeFs.nativeRealPath(path.toString()) })
 
 @InternalKernApi
-public actual fun Path.systemName(): String = TODO("Node: Task 3")
+public actual fun Path.systemName(): String = toString()

@@ -3,6 +3,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -52,6 +55,17 @@ class NodeBindingsTest {
     }
 
     @Test
+    fun `a name that is not UTF-8 is listed with the replacement character and found at no path as elsewhere`() {
+        nodeWriteFileWithByte(dir.toString(), prefix = "a", byte = 0xFF, suffix = "b")
+        val listed = Path(dir, "a\uFFFDb")
+
+        assertEquals(Ok(listOf(listed)), dir.list())
+        assertEquals(Err(FileError.NotFound(listed)), listed.info())
+        val gone = WalkEntry.Skipped(listed, Path(listed.name), WalkSkip.Gone)
+        assertEquals(listOf(Ok(gone)), dir.walkTopDown().assertSuccess().toList())
+    }
+
+    @Test
     fun `lockf through node ffi keeps another process out until it is released`() {
         val file = Path(dir, "app.lock")
         val flags = nodeFs.constants.O_RDWR or nodeFs.constants.O_CREAT
@@ -84,6 +98,17 @@ private fun nodeWriteFile(
     text: String,
 ): Unit = js("process.getBuiltinModule('fs').writeFileSync(path, text)")
 
+/** Writes a file in [folder] named [prefix], the single [byte], then [suffix], so its name need not be UTF-8. */
+private fun nodeWriteFileWithByte(
+    folder: String,
+    prefix: String,
+    byte: Int,
+    suffix: String,
+): Unit = js(
+    "process.getBuiltinModule('fs').writeFileSync(" +
+        "Buffer.concat([Buffer.from(folder + '/' + prefix), Buffer.from([byte]), Buffer.from(suffix)]), 'x')",
+)
+
 /** "taken" or "busy", as a second Node process answers `lockf(F_TLOCK)` of [path], which it holds no lock on. */
 private fun lockfInAnotherProcess(path: String): String = spawnNode(LOCKF_ONCE, path)
 
@@ -99,5 +124,5 @@ private fun spawnNode(
     argument: String,
 ): String = js(
     "process.getBuiltinModule('child_process')" +
-        ".spawnSync(process.execPath, ['-e', script, argument], { encoding: 'utf8' }).stdout",
+        ".spawnSync(process.execPath, ['-e', script, argument], { encoding: 'utf8', timeout: 20000 }).stdout",
 )

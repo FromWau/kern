@@ -35,4 +35,10 @@ public enum class NativeUnavailable {
 
     /** Node.js runs with `--permission` and refuses `node:ffi`. Start it with `--allow-ffi` too. */
     FfiDenied,
+
+    /**
+     * Node.js runs on Windows, where kern's file lock is `LockFileEx` on a handle, and Node's file descriptors give no
+     * handle to lock. Run Node on Linux or macOS, or use kern's JVM or native targets on Windows.
+     */
+    NodeOnWindows,
 }

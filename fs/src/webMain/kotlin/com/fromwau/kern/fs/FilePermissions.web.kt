@@ -3,19 +3,44 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 
-internal actual fun mayExecuteAt(path: Path): Boolean = TODO("Node: Task 4")
+internal actual fun mayExecuteAt(path: Path): Boolean = try {
+    nodeFs.accessSync(path.toString(), EXECUTE_ACCESS)
+    true
+} catch (_: JsException) {
+    false
+}
 
-internal actual fun permissionBits(path: Path): Int? = TODO("Node: Task 2")
+internal actual fun permissionBits(path: Path): Int? = fileInfoAt(path).permissions?.bits
 
 @InternalKernApi
 public actual fun setFilePermissions(
     path: Path,
     bits: Int,
-): Unit = TODO("Node: Task 2")
+): Unit = nodeCall(path) { nodeFs.chmodSync(path.toString(), bits) }
 
-internal actual fun restrictToOwner(path: Path): Unit = TODO("Node: Task 4")
+internal actual fun restrictToOwner(path: Path) = setFilePermissions(path, OWNER_ONLY_FOLDER)
 
 internal actual fun copyGroup(
     from: Path,
     to: Path,
-): Boolean = TODO("Node: Task 4")
+): Boolean {
+    val source = try {
+        nodeCall(from) { nodeFs.statSync(from.toString(), bigintStats) }
+    } catch (_: Exception) {
+        return false
+    }
+    return try {
+        val group = source.gid.toLongBits().toDouble()
+        val copy = nodeCall(to) { nodeFs.statSync(to.toString(), bigintStats) }
+        // Asked only when the groups differ: a file system without groups, such as FAT, refuses any chown.
+        copy.gid.toLongBits().toDouble() == group || run {
+            nodeCall(to) { nodeFs.chgrpSync(to.toString(), group) }
+            true
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+// X_OK of POSIX's access(2), the same number on every host.
+private const val EXECUTE_ACCESS = 1

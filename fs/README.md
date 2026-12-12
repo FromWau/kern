@@ -4,7 +4,8 @@ Files fail in ordinary ways. A file is missing, a name is too long, a write is c
 `fs` gives you `Path` helpers for Kotlin Multiplatform that hand those failures back as typed errors. Nothing throws,
 so you deal with a failure where it happens.
 
-**Targets:** JVM, Android, linuxX64.
+**Targets:** JVM, Android, linuxX64, js and wasmJs on Node.js, and wasmWasi. In a browser and under WASI every call
+answers `Unsupported`. [Known limits](docs/known-limits.md#nodejs) says what differs on Node.js.
 
 ## Quick start
 
@@ -183,7 +184,7 @@ Each page covers one job in depth.
 | [Types](docs/types.md) | `FileError` and its causes, `FileType`, every other type | `FileError`, `SystemCause`, `FileType` |
 | [Path names](docs/path-names.md) | how `/`, `extension`, `relativeTo`, `canonicalPath()` and the name checks treat edge cases | `div`, `relativeTo`, `canonicalPath` |
 | [Every call](docs/every-call.md) | every public call, by signature | all of them |
-| [Known limits](docs/known-limits.md) | what the library cannot promise: a full disk, durability, concurrent writes, a killed write, Windows | `writeText`, `createDirectoryAtomically`, `Writer` |
+| [Known limits](docs/known-limits.md) | what the library cannot promise: a full disk, durability, concurrent writes, a killed write, Windows, Node.js | `writeText`, `createDirectoryAtomically`, `Writer` |
 
 ## License
 

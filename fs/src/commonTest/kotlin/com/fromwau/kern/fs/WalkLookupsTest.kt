@@ -946,6 +946,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under AsLinks with something excluded a file named as an excluded one is resolved and asked if a link`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val expected = mapOf(
             // Where each link is, against the links in exclude, and `skip`, excluded, never listed.
             "." to rootFollowingNoLink(folders = 1, between = listOf(Lookup.RealPath, Lookup.RealPath)),
@@ -961,6 +962,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under NoLinks with something excluded a file named as an excluded one is resolved and asked if a link`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val expected = mapOf(
             "." to rootFollowingNoLink(folders = 1, between = listOf(Lookup.RealPath, Lookup.RealPath)),
             "real" to folderAskedAgain,
@@ -984,6 +986,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Inside with something excluded an excluded file is resolved once and a namesake asked if a link`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val expected = mapOf(
             "." to rootHeld,
             "real" to realFolderAndItsLink,
@@ -998,6 +1001,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Anywhere with something excluded an excluded file is resolved once and a namesake asked if a link`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val expected = mapOf(
             "." to rootHeld,
             "real" to realFolderAndItsLink,
@@ -1024,6 +1028,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Inside each entry is looked at itself once and a link resolved and asked again once followed`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val expected = mapOf(
             "." to rootHeld,
             "real" to realFolderAndItsLink,
@@ -1037,6 +1042,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Anywhere each entry is looked at itself once and a link resolved and asked again once followed`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val expected = mapOf(
             "." to rootHeld,
             "real" to realFolderAndItsLink,
@@ -1055,6 +1061,7 @@ class WalkLookupsTest {
 
     @Test
     fun `a folder swapped for a link while its entries are looked up has them looked up in the folder listed`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val sub = dir / "sub"
         createDirectoriesRaw(sub)
         (sub / "x").writeRaw("abc")
@@ -1071,6 +1078,7 @@ class WalkLookupsTest {
 
     @Test
     fun `a folder swapped for a link while a FIFO in it is looked up yields nothing from where the link leads`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val sub = dir / "sub"
         createDirectoriesRaw(sub)
         if ((sub / "x").mkfifo() !is Result.Success) return
@@ -1088,6 +1096,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Anywhere a link retargeted while its entries are looked up has them looked up where it led`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         createDirectoriesRaw(outside / "a")
         createDirectoriesRaw(outside / "b")
         (outside / "a" / "x").writeRaw("abc")
@@ -1102,6 +1111,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Anywhere a folder below a link retargeted while its entries are looked up is Changed`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         createDirectoriesRaw(outside / "a" / "sub")
         createDirectoriesRaw(outside / "b" / "sub")
         (outside / "a" / "sub" / "x").writeRaw("abc")

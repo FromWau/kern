@@ -11,17 +11,19 @@ a cause.
 - Linux: `NoSpace` for the calls this library makes itself, such as an append, a write's temp file or an in-place
   write.
 - JVM and Android: `Other`, because Java raises a bare `IOException` for `ENOSPC`.
+- Node.js: `NoSpace`, from the error's `code`.
 
 **Long paths.** A walk or a mirror that meets a path past the system's limit reports that entry as a failure.
 [Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS and the JVM, and
-fails there on Android and Windows.
+fails there on Android, Windows and Node.js.
 
-**Removing a tree another user can change.** On Android and Windows `deleteRecursively()` reaches each folder by its
-path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to is removed.
-Linux, macOS, iOS and the JVM hold each folder open instead, so the link's target is left alone.
+**Removing a tree another user can change.** On Android, Windows and Node.js `deleteRecursively()` reaches each
+folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to
+is removed. Linux, macOS, iOS and the JVM hold each folder open instead, so the link's target is left alone.
 
 **Durability.** kotlinx-io forces nothing to disk on its own, so an in-place write survives a crashed process but not a
-power cut. A rename write forces the temp file and then the folder: `fsync` on Linux, `FileChannel.force` on the JVM.
+power cut. A rename write forces the temp file and then the folder: `fsync` on Linux and Node.js, `FileChannel.force`
+on the JVM.
 Windows has no call that forces a folder, so a power cut just after a rename write can leave the old file at the name,
 never a half-written one.
 
@@ -53,17 +55,19 @@ copy of your own such as `.app.toml.before-my-edit.bak` is never counted.
 - Both are created afresh, never over a file at their name. They get the file's permissions, or `600` with
   `ownerOnly`, before any content goes in.
 
-**A `Writer` on the JVM, Android and Windows** can follow a folder swapped for a link just as a call reaches it.
+**A `Writer` on the JVM, Android, Windows and Node.js** can follow a folder swapped for a link just as a call reaches
+it.
 
 - A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows holds no
-  folder open, since a held folder there could not be removed or renamed, so a root replaced there can go unnoticed.
+  folder open, since a held folder there could not be removed or renamed, and Node.js has no call that holds one, so a
+  root replaced there can go unnoticed.
 - On the JVM without native access, or off Linux, a root the process may not list is held by nothing, so a replaced
   root can go unnoticed there too.
 - [Writer](writer.md#permissions-and-platforms) says more.
 
-**`createDirectoryAtomically` on the JVM and Android** can replace an empty folder made at the path between the last
-check and the rename. java.nio has no rename that refuses one. A folder with entries, a file or a link there is
-`AlreadyExists`.
+**`createDirectoryAtomically` on the JVM, Android and Node.js** can replace an empty folder made at the path between
+the last check and the rename, since java.nio and Node.js have no rename that refuses one. A folder with entries, a
+file or a link there is `AlreadyExists`.
 
 - Linux native refuses it, with `RENAME_NOREPLACE`.
 - The exception is Linux before 3.15, or a file system without that flag.
@@ -80,3 +84,23 @@ Windows as written.
 
 **Run temps on Windows.** `withRunTemp` deletes its lock file while still holding the lock. Windows allows that only
 because the file is opened with share-delete. This is unverified on Windows.
+
+## Node.js
+
+`fs` runs on Node.js through its `fs` module, for js and wasmJs alike. In a browser and under WASI there are no files,
+and every call answers `Unsupported` with `why` `Browser` or `Wasi`. On Node.js:
+
+- **No folder is held open.** Node.js has no call that opens a name inside an open folder, and no `O_PATH`, so a
+  `Writer` and a walk reach each folder by its path. The limits above for Windows apply: a folder swapped for a link
+  as a call reaches it is followed, and a replaced root can go unnoticed.
+- **Locks need `node:ffi`.** It is there from Node 26.1 behind `--experimental-ffi`, and on by default from 26.9.
+  Without it, the lock is `Unsupported` with `why` `NodeWithoutFfi`; under `--permission` without `--allow-ffi`,
+  `FfiDenied`. On a Windows host every lock is `Unsupported` with `NodeOnWindows`, since Node gives no handle to lock.
+- **Modification times are exact only with `node:ffi`.** On Linux and macOS a time is set with `utimensat` or
+  `futimens`, to the nanosecond, and the access time is left alone. Without `node:ffi`, or on a Windows host, it is
+  Node's `utimes`, which takes one double of seconds: about 240 nanoseconds for today's dates, and it sets the access
+  time too. A time set that way can read back unequal, so `mirrorTo` copies those files again on each run. Reading a
+  time is exact everywhere.
+- **Extended attributes and ACLs are not copied.** Node.js reaches neither, so a rename write drops the ones the
+  replaced file had, as on Android.
+- **Tested on Linux only.** macOS and Windows hosts run the same code with their own rules, unchecked here.

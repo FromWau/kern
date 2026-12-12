@@ -189,9 +189,9 @@ The parts go into the temp, and the file is replaced once the block returns, as
 [Writing](writing.md#write-a-large-file-a-piece-at-a-time) describes for a path. A root replaced while the block runs is
 `FolderReplaced`, or `RestoreFailed` when an `inPlace` file could not be put back, with nothing placed in the new root.
 A private or trusted writer whose root no longer passes its check by then answers `Refused`, with nothing placed. On
-Linux, macOS and iOS a replaced root's write is undone in the folder the root went to. On the JVM, Android and Windows,
-which reach a writer's folders by path, it stays there: the temp as a `Leftover.Temp`, and an `inPlace` file as written,
-with its backup a `Leftover.Backup` that `restore` puts back.
+Linux, macOS and iOS a replaced root's write is undone in the folder the root went to. On the JVM, Android, Windows
+and Node.js, which reach a writer's folders by path, it stays there: the temp as a `Leftover.Temp`, and an `inPlace`
+file as written, with its backup a `Leftover.Backup` that `restore` puts back.
 
 ### Append to a log another tool rotates
 
@@ -486,11 +486,13 @@ when each one comes.
   so files kern's base directories hold are private there all the same.
 - Linux opens each folder on the way one at a time without following a link, so a folder swapped for a link while a
   call runs is never entered.
-- The JVM, Android and Windows reach each folder by its path and check it just before use, so a folder swapped
-  for a link in that moment is followed.
+- The JVM, Android, Windows and Node.js reach each folder by its path and check it just before use, so a folder
+  swapped for a link in that moment is followed.
 - Linux and Android hold a writer's root open as a path alone, with `O_PATH`, so a root its owner may write and enter
   but not list still works on the JVM and Android.
 - Windows holds no folder open, since a held folder there could not be removed or renamed. The JVM there cannot tell
   one folder from another either, so a root replaced by another folder may go unnoticed.
+- Node.js has no call that holds a folder open, so its writer holds nothing. It tells a replaced root by its inode,
+  which a new folder can reuse, so a replacement may go unnoticed there too.
 - On the JVM without native access, or on a JVM off Linux, a writer holds its root by listing it. A root the process
   may not list is then held by nothing, and one replaced may go unnoticed.

@@ -31,8 +31,18 @@ internal fun builtinModuleOrNull(name: String): JsAny? = js(
 
 /** The part of Node's `fs` module kern calls. */
 internal external interface NodeFs : JsAny {
+    fun statSync(
+        path: String,
+        options: JsAny,
+    ): NodeStats
+
     fun lstatSync(
         path: String,
+        options: JsAny,
+    ): NodeStats
+
+    fun fstatSync(
+        fd: Int,
         options: JsAny,
     ): NodeStats
 
@@ -44,13 +54,70 @@ internal external interface NodeFs : JsAny {
 
     fun closeSync(fd: Int)
 
+    /** Reads up to [length] bytes at the file's current position into [buffer] from [offset]; answers how many. */
+    fun readSync(
+        fd: Int,
+        buffer: NodeBuffer,
+        offset: Int,
+        length: Int,
+    ): Int
+
+    /** Writes up to [length] bytes of [buffer] from [offset] at the file's current position; answers how many. */
+    fun writeSync(
+        fd: Int,
+        buffer: NodeBuffer,
+        offset: Int,
+        length: Int,
+    ): Int
+
+    fun ftruncateSync(
+        fd: Int,
+        length: Int,
+    )
+
+    fun fchmodSync(
+        fd: Int,
+        mode: Int,
+    )
+
+    fun chmodSync(
+        path: String,
+        mode: Int,
+    )
+
+    fun mkdirSync(
+        path: String,
+        mode: Int,
+    )
+
+    fun symlinkSync(
+        target: String,
+        path: String,
+    )
+
+    fun readlinkSync(path: String): String
+
+    fun unlinkSync(path: String)
+
+    fun rmdirSync(path: String)
+
+    fun renameSync(
+        from: String,
+        to: String,
+    )
+
     val constants: NodeFsConstants
 }
 
-/** The `fs.constants` kern opens files with. */
+/** The `fs.constants` kern opens files with; the two a Windows host lacks are null there. */
 internal external interface NodeFsConstants : JsAny {
+    val O_RDONLY: Int
+    val O_WRONLY: Int
     val O_RDWR: Int
     val O_CREAT: Int
+    val O_APPEND: Int
+    val O_NOFOLLOW: Int?
+    val O_NONBLOCK: Int?
 }
 
 /** What `lstatSync(path, { bigint: true })` answers: every number a BigInt, the times to the nanosecond. */
@@ -63,6 +130,7 @@ internal external interface NodeStats : JsAny {
     val gid: JsBigInt
     val size: JsBigInt
     val mtimeNs: JsBigInt
+    val ctimeNs: JsBigInt
 }
 
 /** This BigInt's low 64 bits as a Long; Kotlin/JS's own `toLong` reads a BigInt only where its Longs are BigInts. */
@@ -92,3 +160,26 @@ internal external interface NodePath : JsAny {
 internal external interface NodeBuffer : JsAny {
     val length: Int
 }
+
+/** A Node `Buffer` of [size] bytes, not cleared, for Node to read into. */
+internal fun allocateNodeBuffer(size: Int): NodeBuffer = js("Buffer.allocUnsafe(size)")
+
+/**
+ * The names in the folder at [path], decoded as UTF-8 from the bytes the folder holds, `.` and `..` not among them.
+ * They cross as one string since no name holds a NUL, which costs one call on Kotlin/Wasm instead of one per name.
+ */
+internal fun NodeFs.folderNames(path: String): List<String> =
+    joinedFolderNames(this, path).let { if (it.isEmpty()) emptyList() else it.split(NUL) }
+
+private fun joinedFolderNames(
+    fs: NodeFs,
+    path: String,
+): String = js("fs.readdirSync(path, { encoding: 'buffer' }).map(name => name.toString('utf8')).join('\\u0000')")
+
+/** The absolute path [path] reaches with every link followed, as the C library's `realpath` gives it. */
+internal fun NodeFs.nativeRealPath(path: String): String = realPathOf(this, path)
+
+private fun realPathOf(
+    fs: NodeFs,
+    path: String,
+): String = js("fs.realpathSync.native(path)")

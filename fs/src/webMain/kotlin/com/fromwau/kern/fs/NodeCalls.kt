@@ -22,12 +22,15 @@ internal inline fun <T> nodeCall(
 
 /** [OsCallFailure] for the Node error this exception carries, or null when it carries none. */
 internal fun JsException.asNodeFailure(path: Path): OsCallFailure? {
-    val error = thrownValue?.takeIf(::isNodeError)?.unsafeCast<NodeError>() ?: return null
+    val error = nodeErrorOrNull() ?: return null
     val code = error.code
     // libuv's errno is the negated C errno on POSIX, and a number of libuv's own on Windows.
     val errno = error.errno?.let { -it }?.takeIf { hostOs != HostOs.Windows }
     return OsCallFailure(SystemCause.ofErrnoName(code), path, error.message, errno)
 }
+
+/** The Node error this exception carries, or null when it carries none. */
+internal fun JsException.nodeErrorOrNull(): NodeError? = thrownValue?.takeIf(::isNodeError)?.unsafeCast<NodeError>()
 
 // Node's system errors carry a string code; a TypeError for a bad argument carries an ERR_ one, which no errno names.
 private fun isNodeError(thrown: JsAny): Boolean = js("thrown instanceof Error && typeof thrown.code === 'string'")

@@ -1,4 +1,8 @@
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsEnvSpec
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsPlugin
 import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsPlugin
 
 plugins {
     id("kern-module")
@@ -41,11 +45,12 @@ kotlin {
         linuxTest.get().dependsOn(posixTest)
         whenPresent("appleTest") { dependsOn(posixTest) }
 
-        // Where mkfifo makes a FIFO: Linux, Apple, and the JVM through the mkfifo command. Windows has none.
+        // Where mkfifo makes a FIFO: Linux, Apple, and the JVM and Node through the mkfifo command. Windows has none.
         val fifoTest = create("fifoTest") {
             dependsOn(commonTest.get())
         }
         jvmTest.get().dependsOn(fifoTest)
+        webTest.get().dependsOn(fifoTest)
         linuxTest.get().dependsOn(fifoTest)
         whenPresent("appleTest") { dependsOn(fifoTest) }
 
@@ -66,10 +71,21 @@ kotlin {
     }
 }
 
-// The test classes that pass on Node.js and WASI so far; the common tests join as fs on Node gains the calls they need.
-val webReadyTests = listOf(
+// Node 26.9 is the first to have node:ffi without a flag, which fs takes its locks and exact times through.
+val nodeWithFfi = "26.15.0"
+plugins.withType<NodeJsPlugin> { the<NodeJsEnvSpec>().version = nodeWithFfi }
+plugins.withType<WasmNodeJsPlugin> { the<WasmNodeJsEnvSpec>().version = nodeWithFfi }
+
+// WASI has no files: every file test would answer Unsupported there, so only the gate tests run on it.
+val gateTests = listOf(
     "com.fromwau.kern.fs.test.BrowserHelpersTest",
-    "com.fromwau.kern.fs.test.ScratchDirNodeTest",
     "com.fromwau.kern.fs.test.FsTestWasiTest",
 )
-tasks.withType<KotlinJsTest>().configureEach { webReadyTests.forEach(filter::includeTestsMatching) }
+// Node runs on the build host, and a Windows host has no mkfifo command to make a FIFO with.
+val hostHasMkfifo = !providers.systemProperty("os.name").get().startsWith("Windows")
+tasks.withType<KotlinJsTest>().configureEach {
+    if ("Wasi" in name) gateTests.forEach(filter::includeTestsMatching)
+    if (!hostHasMkfifo) filter.excludeTestsMatching("com.fromwau.kern.fs.test.MkfifoTest")
+    // node:ffi warns that it is experimental on first use.
+    nodeJsArgs += "--disable-warning=ExperimentalWarning"
+}

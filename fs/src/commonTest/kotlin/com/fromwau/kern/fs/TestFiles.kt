@@ -247,5 +247,15 @@ private fun heldFoldersBelow(folder: Path): List<String> = heldOpenAtOrBelow(fol
     .orEmpty()
     .filter { followedMetadataOrNull(Path(it))?.isDirectory == true }
 
-/** How many descriptors this process holds open on the folder at [path] itself, as [heldOpenAtOrBelow] reads them. */
-internal fun heldOpenCount(path: Path): Int? = heldOpenAtOrBelow(path)?.count { it == path.toString() }
+/**
+ * How many descriptors this process holds open on the folder at [path] itself, as [heldOpenAtOrBelow] reads them; null
+ * where there is nothing to count, as where no folder is [held open][foldersHeldOpen].
+ */
+internal fun heldOpenCount(path: Path): Int? =
+    if (foldersHeldOpen) heldOpenAtOrBelow(path)?.count { it == path.toString() } else null
+
+/** Whether kern holds a folder open while it works in it; Node and Windows hold none and reach each by its path. */
+internal val foldersHeldOpen: Boolean by lazy { pinFolder(runDir).use { it.key != null } }
+
+/** Why a test of what kern holds open checks nothing where [foldersHeldOpen] is false. */
+internal const val NO_FOLDER_HELD = "skipped: kern holds no folder open here, it reaches each by its path"

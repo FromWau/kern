@@ -37,7 +37,7 @@ class DeleteHeldFoldersTest {
 
     @Test
     fun `a folder swapped for a link while its entries are removed leaves what the link leads to alone`() {
-        if (!holdsFoldersOpen()) return
+        if (!holdsFoldersOpen()) return println(NO_FOLDER_HELD)
         val victim = dir / "victim"
         val tree = dir / "tree"
         createDirectoriesRaw(victim)
@@ -65,7 +65,7 @@ class DeleteHeldFoldersTest {
 
     @Test
     fun `a tree deeper than PATH_MAX is removed`() {
-        if (!holdsFoldersOpen()) return
+        if (!holdsFoldersOpen()) return println(NO_FOLDER_HELD)
         createDirectoriesRaw(chain(upper))
         val deepest = chain(lower)
         createDirectoriesRaw(deepest / "inner")

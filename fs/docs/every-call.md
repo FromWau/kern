@@ -233,3 +233,15 @@ fun Writer.restore(backup: Leftover.Backup, throughLinks: Boolean = false): Empt
 
 The five `Writer.` calls after the class are extensions. Each needs its import, such as
 `com.fromwau.kern.fs.restore`, or the star import `com.fromwau.kern.fs.*`.
+
+## On Node.js and in a browser
+
+Every call runs on Node.js, for js and wasmJs alike. These answer differently there, as
+[Known limits](known-limits.md#nodejs) explains:
+
+- `withLock`, `tryLock`, `singleInstance` and a `Writer`'s `tryLock` and `withLock` answer `Unsupported` where Node.js
+  has no `node:ffi`, refuses it, or runs on Windows.
+- A write's `modifiedAt` is exact only with `node:ffi` on Linux and macOS.
+
+In a browser and under WASI every call with a `Result` answers `Unsupported`. `exists()` answers false there, and
+`currentProcessIdOrNull()` null.

@@ -51,8 +51,9 @@ import kotlinx.io.files.Path
  *   whatever the reading took; [FileError.InvalidName] naming the lock file when [name] is not one name, with
  *   [NameProblem.TooLong] when the lock file's name would take more than 255 bytes;
  *   [FileError.Refused] naming `state`'s real path, with what it found there and [FileError.Refused.why], when `state`
- *   is not yours alone to write; or what making `state`, [Writer.tryLock] or writing the pid file answers, the lock
- *   released again after a failed write.
+ *   is not yours alone to write; [FileError.Unsupported] on a Node that takes no lock (no `node:ffi`, FFI denied, or a
+ *   Windows host); or what making `state`, [Writer.tryLock] or writing the pid file answers, the lock released again
+ *   after a failed write.
  */
 @OptIn(InternalKernApi::class)
 public fun AppDirs.singleInstance(name: String): Result<InstanceLock, FileError> =

@@ -34,7 +34,11 @@ class WalkHoldsTest {
         while (entries.next().assertSuccess().path != dir / "sub" / "a") continue
 
         // The folder being listed is open while enter is asked, so the count sees a held folder.
-        assertTrue(whileListing > before, "while listing $whileListing, before $before")
+        if (foldersHeldOpen) {
+            assertTrue(whileListing > before, "while listing $whileListing, before $before")
+        } else {
+            println(NO_FOLDER_HELD)
+        }
         assertEquals(before, openDescriptors())
     }
 }

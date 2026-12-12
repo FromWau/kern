@@ -115,8 +115,9 @@ public fun Path.chmod(bits: Int): EmptyResult<FileError> = changed { setFilePerm
 
 /**
  * Makes a FIFO, a named pipe, at this path, with the permissions the umask leaves of `666`, and the missing folders on
- * the way first, as `createDirectories` makes them. The JVM runs the `mkfifo` command, so it needs one on the `PATH`.
- * Windows has no FIFOs, so on Windows native this is [FileError.WriteFailed] for every path fs would accept.
+ * the way first, as `createDirectories` makes them. The JVM and Node run the `mkfifo` command, so they need one on the
+ * `PATH`; Node without one answers [FileError.WriteFailed] with [SystemCause.Unsupported]. Windows has no FIFOs, so on
+ * Windows native this is [FileError.WriteFailed] for every path fs would accept.
  *
  * @return [FileError.AlreadyExists] when anything is at this path; [FileError.InvalidName], [FileError.NameTooLong]
  *   or [FileError.NotFound] for a path an fs call would refuse; [FileError.NotFound] naming this path's folder when a
@@ -128,8 +129,10 @@ public expect fun Path.mkfifo(): EmptyResult<FileError>
 /**
  * Sets when what this path reaches, following symlinks, was last written to [at], as `info().modifiedAt` then reads
  * it, such as to make a copy look older than its source. Linux and Apple keep it to the microsecond and set the access
- * time to it too; the JVM and Windows keep what the file system keeps. The JVM and Android need read access to the
- * file, so there a file of yours with mode `000` is [FileError.WriteFailed].
+ * time to it too; the JVM and Windows keep what the file system keeps. Node on Linux and macOS sets it to the
+ * nanosecond through `node:ffi`, leaving the access time; without `node:ffi`, or on a Windows host, it keeps about 240
+ * nanoseconds and sets the access time too. The JVM and Android need read access to the file, so there a file of yours
+ * with mode `000` is [FileError.WriteFailed].
  *
  * @return [FileError.NotFound] when nothing is at this path, and for an empty path; [FileError.InvalidName] or
  *   [FileError.NameTooLong] for a path an fs call would refuse; or [FileError.WriteFailed], with the cause an fs call

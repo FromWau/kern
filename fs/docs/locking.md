@@ -27,7 +27,7 @@ object FileLocks {
 ## Rules
 
 - `lockFile.withLock { work() }` runs the work holding an exclusive lock, so two runs never overlap, whether they are
-  threads of one process or two processes, JVM and native alike.
+  threads of one process or two processes, JVM, native and Node.js alike.
 - The lock keeps out other `withLock`, `tryLock` and `awaitLock` calls. On Linux and macOS it is advisory and
   keeps out nothing else. On Windows it is mandatory: reading or writing the lock file is refused while it is held,
   to another process and to the holding process itself through any handle but the one that holds the lock.
@@ -167,7 +167,9 @@ You do not need this part on a first read. Come back when a lock waits, fails or
 **Mechanism and waiting:**
 
 - It is `fcntl` on Linux and macOS, the primitive the JVM's `FileChannel.lock` also uses. On Windows it is
-  `LockFileEx`.
+  `LockFileEx`. Node.js takes the same lock with libc's `lockf` through `node:ffi`, so it needs Node 26.9 or newer, or
+  26.1 with `--experimental-ffi`. Without `node:ffi`, with it refused under `--permission`, or on a Windows host, every
+  lock is `Unsupported`, its `why` naming the fix.
 - Between attempts it pauses 10 ms, then twice as long each time, at most 500 ms.
 - The last pause is cut short so the pauses add up to `wait`. Their sum is the `waited` a `LockBusy` reports.
 - `wait = Duration.INFINITE` waits until the holder lets go.
@@ -193,7 +195,7 @@ You do not need this part on a first read. Come back when a lock waits, fails or
 
 - `LockBusy.holderPid` is this process's own pid for a holder in this process.
 - Another process is named on native Linux and Apple, where the system says who holds it. It is null on the JVM,
-  Android and Windows, except from `singleInstance`.
+  Android, Windows and Node.js, except from `singleInstance`.
 - To name a holder there yourself, write your pid to a sibling file once you hold the lock, and read it on
   `LockBusy`. Never write it into the lock file.
 - That pid can be stale: a killed holder leaves its pid behind.

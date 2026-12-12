@@ -110,14 +110,14 @@ val nodeWithFfi = "26.15.0"
 plugins.withType<NodeJsPlugin> { the<NodeJsEnvSpec>().version = nodeWithFfi }
 plugins.withType<WasmNodeJsPlugin> { the<WasmNodeJsEnvSpec>().version = nodeWithFfi }
 
-// The test classes that pass on Node.js and WASI so far; the common tests join as Node gains the calls they need.
-val webReadyTests = listOf(
+// WASI has no files: every file test would answer Unsupported there, so only the gate tests run on it.
+val gateTests = listOf(
     "com.fromwau.kern.fs.BrowserGateTest",
     "com.fromwau.kern.fs.NodeBindingsTest",
     "com.fromwau.kern.fs.WasiGateTest",
 )
 tasks.withType<KotlinJsTest>().configureEach {
-    webReadyTests.forEach(filter::includeTestsMatching)
+    if ("Wasi" in name) gateTests.forEach(filter::includeTestsMatching)
     // node:ffi warns that it is experimental on first use.
     nodeJsArgs += "--disable-warning=ExperimentalWarning"
 }

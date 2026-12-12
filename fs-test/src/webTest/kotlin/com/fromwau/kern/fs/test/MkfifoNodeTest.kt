@@ -1,0 +1,43 @@
+package com.fromwau.kern.fs.test
+
+import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.div
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.errorOrNull
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+class MkfifoNodeTest {
+    private val dir = scratchDir()
+
+    @AfterTest
+    fun cleanUp() {
+        dir.deleteRecursively().assertSuccess()
+    }
+
+    @Test
+    fun `mkfifo with no mkfifo command to run is WriteFailed as Unsupported`() {
+        val fifo = dir / "pipe"
+
+        val failed = withEmptyPath { fifo.mkfifo() }
+
+        assertEquals(SystemCause.Unsupported, assertIs<FileError.WriteFailed>(failed.errorOrNull()).cause)
+    }
+}
+
+private inline fun <T> withEmptyPath(block: () -> T): T {
+    val path = swapPath("")
+    try {
+        return block()
+    } finally {
+        val _ = swapPath(path)
+    }
+}
+
+/** Sets this process's `PATH` to [path] and answers the one it had. */
+private fun swapPath(path: String): String =
+    js("(() => { const was = process.env.PATH; process.env.PATH = path; return was })()")

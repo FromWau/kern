@@ -27,6 +27,7 @@ internal fun unsupportedSystem(osName: String?, osArch: String?): NativeUnavaila
         NativeUnavailable.Wasi,
         NativeUnavailable.NodeWithoutFfi,
         NativeUnavailable.FfiDenied,
+        NativeUnavailable.NodeOnWindows,
         null,
         ->
             if (LinuxCpu.fromOrNull(osArch) == LinuxCpu.X86_64) null else NativeUnavailable.UnsupportedCpu

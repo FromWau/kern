@@ -66,7 +66,7 @@ private val LONGEST_LOCK_PAUSE = 500.milliseconds
 
 /**
  * Runs [block] holding an exclusive lock on this file, so it never runs at the same time as another [withLock]
- * on the same file, from another thread of this process or from another process, JVM and native alike.
+ * on the same file, from another thread of this process or from another process, JVM, native and Node alike.
  *
  * ```kotlin
  * (dirs.state / ".mirror.lock").withLock { runMirror() }.onError { println("mirror not run: $it") }
@@ -93,8 +93,9 @@ private val LONGEST_LOCK_PAUSE = 500.milliseconds
  *   Waiting for the lock blocks the thread; `awaitLock` from kern:fs-coroutines waits by suspending.
  * @return what [block] returned; [FileError.LockBusy] when the lock was not free in time, its `waited` the sum of the
  *   pauses; [FileError.NotRegularFile] when a folder, FIFO, device or socket is at this path, [FileError.LockFailed]
- *   when it could not be attempted, or the error creating the parent folders gave. A lock that will not be released
- *   once [block] returned does not change the answer; it goes to [FileLocks.onReleaseFailed].
+ *   when it could not be attempted, [FileError.Unsupported] on a Node that takes no lock (no `node:ffi`, FFI denied,
+ *   or a Windows host), or the error creating the parent folders gave. A lock that will not be released once [block]
+ *   returned does not change the answer; it goes to [FileLocks.onReleaseFailed].
  */
 @OptIn(InternalKernApi::class)
 public inline fun <T> Path.withLock(
@@ -155,7 +156,8 @@ internal fun Path.acquireLock(
  *
  * @return the held lock; [FileError.LockBusy] with a `waited` of zero when another holder, in this process or
  *   another, has it; [FileError.NotRegularFile] when a folder, FIFO, device or socket is at this path;
- *   [FileError.LockFailed] when it could not be attempted, or the error creating the parent folders gave.
+ *   [FileError.LockFailed] when it could not be attempted; [FileError.Unsupported] on a Node that takes no lock (no
+ *   `node:ffi`, FFI denied, or a Windows host); or the error creating the parent folders gave.
  */
 public fun Path.tryLock(): Result<FileLock, FileError> =
     lockGate().flatMap { gate -> attemptLock(gate, unopened = ::lockFailed) { tryOsLock(this) } }
@@ -347,7 +349,7 @@ private fun OsLock.Held.releaseQuietly() {
 internal fun lockFailed(
     lockFile: Path,
     failure: Exception,
-): FileError = FileError.LockFailed(lockFile, failure.causeAt(lockFile), failure)
+): FileError = failure.unsupportedAt(lockFile) ?: FileError.LockFailed(lockFile, failure.causeAt(lockFile), failure)
 
 /** What one try at the OS lock came to. */
 internal sealed interface OsLock {
