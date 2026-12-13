@@ -70,8 +70,8 @@ private class DescriptorAppendFile(
     override fun finish(): EmptyResult<FileError> {
         if (closed) return Err(FileError.Closed(path))
         closed = true
-        val syncFailure = failureOf { wasiCall(path) { fdSync(fd) } }
-        val closeFailure = failureOf { closeFd(fd, path) }
+        val syncFailure = failureOrNull { wasiCall(path) { fdSync(fd) } }
+        val closeFailure = failureOrNull { closeFd(fd, path) }
         val failure = syncFailure ?: closeFailure ?: return Ok(Unit)
         return Err(writeFailed(path, failure))
     }
@@ -114,11 +114,4 @@ private class DescriptorAppendFile(
         closed = true
         closeQuietly(fd)
     }
-}
-
-private inline fun failureOf(call: () -> Unit): Exception? = try {
-    call()
-    null
-} catch (e: OsCallFailure) {
-    e
 }

@@ -1,0 +1,92 @@
+package = com.fromwau.kern.time.icu
+compilerOpts = -DUNICODE -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00
+---
+#include <windows.h>
+#include <stdint.h>
+#include <string.h>
+
+// Kotlin/Native's MinGW toolchain ships no icu.h, so the few ICU C functions are declared here by their signatures in
+// ICU's ucal.h and found by name in icu.dll, which has no import library either. Windows 10 version 1903 and newer
+// export them unversioned.
+typedef void* kern_UCalendar;
+typedef int kern_UErrorCode;
+typedef int8_t kern_UBool;
+
+#define KERN_U_FAILURE(code) ((code) > 0)
+#define KERN_UCAL_GREGORIAN 1
+#define KERN_UCAL_ZONE_OFFSET 15
+#define KERN_UCAL_DST_OFFSET 16
+#define KERN_ZONE_ID_CAPACITY 128
+
+typedef int32_t (*kern_ucal_getCanonicalTimeZoneID_t)(
+    const WCHAR*, int32_t, WCHAR*, int32_t, kern_UBool*, kern_UErrorCode*);
+typedef kern_UCalendar (*kern_ucal_open_t)(const WCHAR*, int32_t, const char*, int, kern_UErrorCode*);
+typedef void (*kern_ucal_close_t)(kern_UCalendar);
+typedef int32_t (*kern_ucal_getTimeZoneID_t)(const kern_UCalendar, WCHAR*, int32_t, kern_UErrorCode*);
+typedef void (*kern_ucal_setMillis_t)(kern_UCalendar, double, kern_UErrorCode*);
+typedef int32_t (*kern_ucal_get_t)(const kern_UCalendar, int, kern_UErrorCode*);
+
+static kern_ucal_getCanonicalTimeZoneID_t kern_icu_getCanonicalTimeZoneID;
+static kern_ucal_open_t kern_icu_open;
+static kern_ucal_close_t kern_icu_close;
+static kern_ucal_getTimeZoneID_t kern_icu_getTimeZoneID;
+static kern_ucal_setMillis_t kern_icu_setMillis;
+static kern_ucal_get_t kern_icu_get;
+
+static INIT_ONCE kern_icu_once = INIT_ONCE_STATIC_INIT;
+static int kern_icu_loaded = 0;
+
+static BOOL CALLBACK kern_icu_load(PINIT_ONCE once, PVOID parameter, PVOID* context) {
+    HMODULE icu = LoadLibraryExW(L"icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (icu == NULL) return TRUE;
+    kern_icu_getCanonicalTimeZoneID =
+        (kern_ucal_getCanonicalTimeZoneID_t) GetProcAddress(icu, "ucal_getCanonicalTimeZoneID");
+    kern_icu_open = (kern_ucal_open_t) GetProcAddress(icu, "ucal_open");
+    kern_icu_close = (kern_ucal_close_t) GetProcAddress(icu, "ucal_close");
+    kern_icu_getTimeZoneID = (kern_ucal_getTimeZoneID_t) GetProcAddress(icu, "ucal_getTimeZoneID");
+    kern_icu_setMillis = (kern_ucal_setMillis_t) GetProcAddress(icu, "ucal_setMillis");
+    kern_icu_get = (kern_ucal_get_t) GetProcAddress(icu, "ucal_get");
+    kern_icu_loaded = kern_icu_getCanonicalTimeZoneID && kern_icu_open && kern_icu_close && kern_icu_getTimeZoneID
+        && kern_icu_setMillis && kern_icu_get;
+    return TRUE;
+}
+
+// 1 when icu.dll is there with every function kern calls, else 0.
+static inline int kern_icu_available(void) {
+    InitOnceExecuteOnce(&kern_icu_once, kern_icu_load, NULL, NULL);
+    return kern_icu_loaded;
+}
+
+// 1 when ICU has a zone of exactly this name, in this casing, else 0.
+static inline int kern_icu_hasZone(const WCHAR* name, int32_t length) {
+    if (!kern_icu_available()) return 0;
+    WCHAR canonical[KERN_ZONE_ID_CAPACITY];
+    kern_UBool system = 0;
+    kern_UErrorCode status = 0;
+    kern_icu_getCanonicalTimeZoneID(name, length, canonical, KERN_ZONE_ID_CAPACITY, &system, &status);
+    if (KERN_U_FAILURE(status) || !system) return 0;
+
+    status = 0;
+    kern_UCalendar calendar = kern_icu_open(name, length, "en_US", KERN_UCAL_GREGORIAN, &status);
+    if (KERN_U_FAILURE(status)) return 0;
+    WCHAR known[KERN_ZONE_ID_CAPACITY];
+    int32_t knownLength = kern_icu_getTimeZoneID(calendar, known, KERN_ZONE_ID_CAPACITY, &status);
+    kern_icu_close(calendar);
+    return !KERN_U_FAILURE(status) && knownLength == length && memcmp(known, name, length * sizeof(WCHAR)) == 0;
+}
+
+// 1 and the zone's offset from UTC in milliseconds, daylight saving included, at this time in milliseconds since 1970.
+// Each call opens its own calendar, which ICU does not let two threads share.
+static inline int kern_icu_offsetMillis(const WCHAR* name, int32_t length, double millis, int32_t* offset) {
+    if (!kern_icu_available()) return 0;
+    kern_UErrorCode status = 0;
+    kern_UCalendar calendar = kern_icu_open(name, length, "en_US", KERN_UCAL_GREGORIAN, &status);
+    if (KERN_U_FAILURE(status)) return 0;
+    kern_icu_setMillis(calendar, millis, &status);
+    int32_t zone = kern_icu_get(calendar, KERN_UCAL_ZONE_OFFSET, &status);
+    int32_t daylight = kern_icu_get(calendar, KERN_UCAL_DST_OFFSET, &status);
+    kern_icu_close(calendar);
+    if (KERN_U_FAILURE(status)) return 0;
+    *offset = zone + daylight;
+    return 1;
+}

@@ -35,3 +35,5 @@ private fun spawnNode(
     "process.getBuiltinModule('child_process')" +
         ".spawnSync(process.execPath, ['-e', script, argument], { encoding: 'utf8', timeout: 20000 }).stdout",
 )
+
+internal actual val programsRunHere: Boolean = true

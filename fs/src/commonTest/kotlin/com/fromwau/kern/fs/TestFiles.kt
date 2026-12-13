@@ -297,6 +297,12 @@ internal val exactTimesHere: Boolean by lazy {
 /** Why a test that needs a file time finer than the second checks nothing where [exactTimesHere] is false. */
 internal const val NO_EXACT_TIMES = "skipped: Node's WASI keeps a file time to the second"
 
+/** Whether this runtime can run a program at all, which WASI cannot. */
+internal expect val programsRunHere: Boolean
+
+/** Why a test of whether a file may be run checks nothing where [programsRunHere] is false. */
+internal const val NO_PROGRAMS = "skipped: WASI has no execute bit and no call that runs a program"
+
 /** Whether `.` resolves here; WASI pre-opens no folder above its working directory `/`, so it is NotFound there. */
 internal val workingDirectoryHere: Boolean by lazy { Path(".").realPath() is Result.Success }
 

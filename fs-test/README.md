@@ -199,7 +199,10 @@ These differ by platform. Check them when a test passes on one target and fails 
 - **Windows native** keeps only whether the owner may write. `chmod` sets that as the file's read-only flag.
 - Making a symlink on Windows needs Developer Mode or the right to make links.
 - CI runs the Windows native tests on Windows Server 2025 (`mingwX64Test`). The JVM on Windows is not tested there.
-- **Node.js is tested on Linux only.** A browser and WASI make no files: every helper answers `Unsupported` there.
+- **Node.js is tested on Linux only.** A browser makes no files: every helper answers `Unsupported` there.
+- **WASI** works in the folders the host pre-opened, so pre-open the temp folder `scratchDir()` uses. It has no
+  permission bits and no FIFOs, so `chmod` and `mkfifo` are `WriteFailed` with the cause `Unsupported`. Node's WASI
+  keeps `setModifiedAt` to the second and makes `symlinkTo` only to a relative target that does not start with `..`.
 
 ## License
 

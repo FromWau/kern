@@ -25,7 +25,7 @@ Pick a module from the table. The last column says what it brings along.
 | [`logger-sentry`](logger-sentry/README.md) | `SentrySink`: entries as Sentry events, breadcrumbs and logs, each from its own level | `logger`; at runtime the Sentry KMP SDK |
 | [`logger-test`](logger-test/README.md) | test sinks: `TestSink` waits for what your code logs, `RecordingSink` records each write of a sink of your own | `logger`, coroutines, kotlin-test; at runtime atomicfu |
 | [`dirs`](dirs/README.md) | where an app's config, data, state, cache and temp belong, as `Path`s | kotlinx-io, `result`; at runtime `env`, `host`, `text` |
-| [`fs`](fs/README.md) | `Path` helpers that return typed errors: `dir / "name"`, read, write by rename or in place, append, list, walk, move, delete and lock; `mayExecute()` and `currentUserId()`; also on Node.js; a browser and WASI answer `Unsupported` | `dirs`; at runtime `ffm`, `host`, `text` |
+| [`fs`](fs/README.md) | `Path` helpers that return typed errors: `dir / "name"`, read, write by rename or in place, append, list, walk, move, delete and lock; `mayExecute()` and `currentUserId()`; also on Node.js and WASI; a browser answers `Unsupported` | `dirs`; at runtime `ffm`, `host`, `text` |
 | [`fs-test`](fs-test/README.md) | test helpers for `fs`: `scratchDir()`, and `symlinkTo`, `hardLinkTo`, `chmod` and `mkfifo` failing with `fs`'s `FileError` | `fs`, `result-test` |
 | [`fs-coroutines`](fs-coroutines/README.md) | `awaitLock`: the `fs` file lock, waiting by suspending instead of blocking the thread; `changes()` and `textChanges()`: a flow of a file's `info()` or text each time it changes, by the system's watch, a lookup on a timer, or for `/proc` and `/sys` a read on a timer | `fs`, coroutines; at runtime `ffm`, `host` |
 | [`permissions`](permissions/README.md) | whether the app holds a runtime permission, and `request` to ask the user through Android's dialog or, on the desktop, your own prompt with the answer remembered; a permission not granted is a typed error, `requiring` runs work once every permission it needs is granted, and `grants` follows a grant as it changes | `result`, coroutines; on Android `androidx.activity`; elsewhere `dirs`, `fs`; at runtime atomicfu, and serialization-json elsewhere |
@@ -40,6 +40,7 @@ Pick a module from the table. The last column says what it brings along.
 | [`env-test`](env-test/README.md) | `FakeVariables`: a test `Variables` that holds exactly the variables you give it | `env` |
 | [`fuzzy`](fuzzy/README.md) | `didYouMean`: the name someone most likely meant by a word that is not one, and `editDistance` | nothing |
 | [`number`](number/README.md) | numbers read the same on every target where the standard library differs: `hexFloatToDoubleOrNull` reads a C hex float such as `1.8p1`, which `toDouble()` refuses on JS and Wasm | nothing |
+| [`time`](time/README.md) | `timeZoneOf(name)`: a time zone by its IANA name, `UTC` or an offset, alike on every target for IANA's zone names from the host's own database, `Intl` on JS and wasmJs; WASI knows only `UTC` and offsets | `host`, `result`, kotlinx-datetime |
 
 `fs-test`'s `scratchDir()` makes a fresh folder under `TMPDIR` when that is an absolute path. Otherwise it uses the
 platform's temp folder.
@@ -71,8 +72,10 @@ code for them: linuxArm64, Windows native (mingwX64), and macOS, iOS, tvOS and w
   on each compiler backend here: the JVM, Kotlin/Native on linuxX64, and Node.js for JS, Wasm and WASI.
 - `exec`, `exec-coroutines` and `exec-test` build for the JVM, linuxX64 and linuxArm64; `socket` for the JVM and
   linuxX64 only.
-- `fs` and `fs-test` build the web targets too, and make files only on Node.js; a browser and WASI answer
-  `Unsupported`.
+- `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
+  pre-opened; a browser answers `Unsupported`.
+- `time` builds the web targets too, and finds region zones through `Intl` on JS and wasmJs; WASI answers
+  `Unsupported` for them.
 - `process` has no Apple targets, and `permissions` no iOS ones.
 
 A local build leaves the extra targets off; one line in `gradle.properties` turns each group on:

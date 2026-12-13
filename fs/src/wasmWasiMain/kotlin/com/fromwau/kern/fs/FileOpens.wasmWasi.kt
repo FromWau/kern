@@ -133,7 +133,7 @@ internal fun writeSome(
 
 private const val WRITE_CHUNK_BYTES = 65536
 
-/** A sink writing straight to [fd], open on [path]; [beforeWrite] runs before each write, [onClose] on the first close. */
+/** A sink writing straight to [fd], open on [path]; [beforeWrite] runs before each write, [onClose] on first close. */
 internal class DescriptorSink(
     private val path: Path,
     private val fd: Int,
@@ -166,10 +166,7 @@ internal class DescriptorSink(
         )?.let { throw it.failure }
     }
 
-    override fun setModifiedTime(time: Instant) {
-        val nanos = time.preview1Nanos(path)
-        wasiCall(path) { fdFilestatSetTimes(fd, 0L, nanos, FstFlag.MTIM.bit) }
-    }
+    override fun setModifiedTime(time: Instant) = setModifiedTimeOf(fd, path, time)
 
     // Preview1 files have no modes.
     override fun permissionBits(): Int? = null

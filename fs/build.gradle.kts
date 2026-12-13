@@ -20,7 +20,8 @@ kotlin {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
     }
 
-    // Node.js reaches files through webMain, shared by JS and wasmJs; a browser and WASI answer Unsupported.
+    // Node.js reaches files through webMain, shared by JS and wasmJs, and WASI through wasmWasiMain's preview1 calls; a
+    // browser answers Unsupported.
     kernWebTargets()
 
     // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf

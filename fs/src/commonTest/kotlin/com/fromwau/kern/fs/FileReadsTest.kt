@@ -445,7 +445,11 @@ class FileReadsTest {
         val target = (dir / "a.txt").writeRaw("abc")
         val link = links.make(dir / "link.txt", Path("a.txt"))
 
-        val read = link.readWhole(maxBytes = null, accept = { true }, onOpened = { fileCalls.delete(target, mustExist = true) })
+        val read = link.readWhole(
+            maxBytes = null,
+            accept = { true },
+            onOpened = { fileCalls.delete(target, mustExist = true) },
+        )
 
         assertEquals("abc", read.assertSuccess().decodeToString())
     }

@@ -23,10 +23,12 @@ internal fun linkThenUnlink(
     }
     if (type == FileType.Directory || type == FileType.Symlink) return NoReplaceRename.Unavailable
     createHardLink(path = to, target = from)?.let { failure ->
-        return when ((failure as? OsCallFailure)?.errno) {
+        val errno = (failure as? OsCallFailure)?.errno
+        return when (errno) {
             Errno.EEXIST.wasi -> NoReplaceRename.TargetTaken
             in NO_HARD_LINKS -> NoReplaceRename.Unavailable
-            else -> NoReplaceRename.Failed(failure)
+            // The call names [to]; a failed rename names the file it could not move.
+            else -> NoReplaceRename.Failed(if (errno == null) failure else wasiFailure(from, errno))
         }
     }
     return try {

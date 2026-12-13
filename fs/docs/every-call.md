@@ -234,7 +234,7 @@ fun Writer.restore(backup: Leftover.Backup, throughLinks: Boolean = false): Empt
 The five `Writer.` calls after the class are extensions. Each needs its import, such as
 `com.fromwau.kern.fs.restore`, or the star import `com.fromwau.kern.fs.*`.
 
-## On Node.js and in a browser
+## On Node.js, under WASI and in a browser
 
 Every call runs on Node.js, for js and wasmJs alike. These answer differently there, as
 [Known limits](known-limits.md#nodejs) explains:
@@ -247,5 +247,10 @@ Every call runs on Node.js, for js and wasmJs alike. These answer differently th
 - A write by rename keeps the replaced file's ACL and extended attributes only with `node:ffi` on Linux on x64 or
   arm64.
 
-In a browser and under WASI every call with a `Result` answers `Unsupported`. `exists()` answers false there, and
+Every call runs under WASI too, on the folders the host pre-opened, and answers there as
+[Known limits](known-limits.md#wasi) explains. The calls above that take a lock or a claim answer `Unsupported` with
+`why` `Wasi`, as does every call when the host pre-opened no folder; `mayExecute()` answers false, and
+`currentProcessIdOrNull()` null.
+
+In a browser every call with a `Result` answers `Unsupported`. `exists()` answers false there, and
 `currentProcessIdOrNull()` null.

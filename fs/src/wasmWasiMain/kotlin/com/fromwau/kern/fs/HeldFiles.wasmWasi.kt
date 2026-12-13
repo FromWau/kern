@@ -59,10 +59,7 @@ private class DescriptorFile(
         )
     }
 
-    override fun setModifiedTime(time: Instant) {
-        val nanos = time.preview1Nanos(path)
-        wasiCall(path) { fdFilestatSetTimes(fd, 0L, nanos, FstFlag.MTIM.bit) }
-    }
+    override fun setModifiedTime(time: Instant) = setModifiedTimeOf(fd, path, time)
 
     override fun sync() = wasiCall(path) { fdSync(fd) }
 
@@ -80,13 +77,6 @@ private class DescriptorFile(
         closed = true
         closeFd(fd, path)
     }
-}
-
-/** WASI preview1's `whence`: what an `fd_seek` offset counts from. */
-internal enum class Whence(val value: Int) {
-    SET(0),
-    CUR(1),
-    END(2),
 }
 
 /** Moves the position of [fd], open on [path], to [offset] from [whence]. */

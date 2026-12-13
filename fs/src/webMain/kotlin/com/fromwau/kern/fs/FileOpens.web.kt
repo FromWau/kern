@@ -114,14 +114,6 @@ internal fun closeQuietly(fd: Int) {
     }
 }
 
-/** The failure [call] threw as a typed Node failure, or null when it passed. */
-internal inline fun failureOrNull(call: () -> Unit): Exception? = try {
-    call()
-    null
-} catch (e: OsCallFailure) {
-    e
-}
-
 /** One open of [path] with [flags], over Node's file descriptors; Node has no way to clear `O_NONBLOCK` again. */
 private class NodeOpening(
     private val path: Path,

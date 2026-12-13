@@ -11,12 +11,18 @@ import kotlinx.io.files.Path
 internal actual fun createLink(
     path: Path,
     target: Path,
-): Exception? = failureOf {
+): Exception? = failureOrNull { symlinkAt(path, target.toString()) }
+
+/** Makes [path] a symlink holding [text] as it is. */
+internal fun symlinkAt(
+    path: Path,
+    text: String,
+) {
     val at = path.wasiPath()
     withScopedMemoryAllocator { allocator ->
-        val text = allocator.utf8(target.toString())
+        val target = allocator.utf8(text)
         val name = allocator.utf8(at.relative)
-        wasiCall(path) { pathSymlink(text.address, text.length, at.fd, name.address, name.length) }
+        wasiCall(path) { pathSymlink(target.address, target.length, at.fd, name.address, name.length) }
     }
 }
 
@@ -25,7 +31,7 @@ internal actual fun createLink(
 public actual fun createHardLink(
     path: Path,
     target: Path,
-): Exception? = failureOf {
+): Exception? = failureOrNull {
     val source = target.wasiPath()
     val at = path.wasiPath()
     withScopedMemoryAllocator { allocator ->
@@ -88,12 +94,12 @@ private const val FIRST_LINK_BUFFER_BYTES = 256
 private const val LONGEST_LINK_BYTES = 4096
 
 internal actual fun deleteLink(path: Path): Exception? =
-    failureOf { path.callAt { fd, name, length -> pathUnlinkFile(fd, name, length) } }
+    failureOrNull { path.callAt { fd, name, length -> pathUnlinkFile(fd, name, length) } }
 
 internal actual fun moveLink(
     path: Path,
     target: Path,
-): Exception? = failureOf { fileCalls.move(path, target) }
+): Exception? = failureOrNull { fileCalls.move(path, target) }
 
 // Preview1 has no realpath, so each name is looked up without following and a link's text put in its place.
 internal actual fun realPath(path: Path): Path = resolveReal(path, ::entryAt)
@@ -164,14 +170,6 @@ internal fun resolveReal(
 private fun String.namesIn(): List<String> = split('/').filter { it.isNotEmpty() }
 
 private fun List<String>.asPath(): Path = Path("/${joinToString("/")}")
-
-/** The [OsCallFailure] [call] threw, or null when it passed. */
-private inline fun failureOf(call: () -> Unit): Exception? = try {
-    call()
-    null
-} catch (e: OsCallFailure) {
-    e
-}
 
 @InternalKernApi
 public actual fun Path.systemName(): String = toString()

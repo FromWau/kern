@@ -8,8 +8,9 @@ import kotlinx.io.files.Path
 
 /**
  * Every public fs call that answers a [Result], made on [path] and [other], by name with its answer: what a runtime
- * that refuses every file call, such as a browser or WASI, must answer [FileError.Unsupported] to. A [Reader],
- * [Writer], [ReadFile] or [AppendFile] is only had through one of these, so their own calls are not listed.
+ * that refuses every file call, such as a browser or WASI with no folder pre-opened, must answer
+ * [FileError.Unsupported] to. A [Reader], [Writer], [ReadFile] or [AppendFile] is only had through one of these, so
+ * their own calls are not listed.
  */
 internal fun everyResultCall(
     path: Path,

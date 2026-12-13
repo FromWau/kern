@@ -41,6 +41,16 @@ public actual fun setLastModified(
     }
 }
 
+/** Sets the modification time of the file open at [fd], opened on [path], to [time]. */
+internal fun setModifiedTimeOf(
+    fd: Int,
+    path: Path,
+    time: Instant,
+) {
+    val nanos = time.preview1Nanos(path)
+    wasiCall(path) { fdFilestatSetTimes(fd, 0L, nanos, FstFlag.MTIM.bit) }
+}
+
 /** [this] as the unsigned nanoseconds since the epoch preview1 takes; a time it cannot hold is invalid input. */
 internal fun Instant.preview1Nanos(path: Path): Long {
     if (epochSeconds !in 0..MAX_EPOCH_SECONDS) {

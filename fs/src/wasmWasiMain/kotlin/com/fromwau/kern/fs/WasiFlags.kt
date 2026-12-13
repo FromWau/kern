@@ -36,6 +36,13 @@ internal enum class FstFlag(val bit: Int) {
     MTIM_NOW(8),
 }
 
+/** WASI preview1's `whence`: what an `fd_seek` offset counts from. */
+internal enum class Whence(val value: Int) {
+    SET(0),
+    CUR(1),
+    END(2),
+}
+
 /** WASI preview1's `filetype`, as a `filestat` or `dirent` holds it, and the [FileType] kern names it by. */
 internal enum class WasiFileType(
     val value: Int,

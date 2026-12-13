@@ -87,8 +87,8 @@ because the file is opened with share-delete. This is unverified on Windows.
 
 ## Node.js
 
-`fs` runs on Node.js through its `fs` module, for js and wasmJs alike. In a browser and under WASI there are no files,
-and every call with a `Result` answers `Unsupported` with `why` `Browser` or `Wasi`. On Node.js:
+`fs` runs on Node.js through its `fs` module, for js and wasmJs alike. In a browser there are no files, and every
+call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) has files of its own. On Node.js:
 
 - **No folder is held open.** Node.js has no call that opens a name inside an open folder, and no `O_PATH`, so a
   `Writer` and a walk reach each folder by its path. The limits above for Windows apply: a folder swapped for a link
@@ -120,3 +120,37 @@ and every call with a `Result` answers `Unsupported` with `why` `Browser` or `Wa
   rename write gives the new file the replaced file's ACL and extended attributes, as on native Linux. Without
   `node:ffi`, on another CPU, or on another system, a rename write drops them, as on Android and macOS.
 - **Tested on Linux only.** macOS and Windows hosts run the same code with their own rules, unchecked here.
+
+## WASI
+
+`fs` runs on WASI preview1, the WASI that Kotlin/Wasm builds for, through its own calls. It is tested on Node.js's
+`node:wasi` on Linux.
+
+- **Only what the host pre-opened is there.** A WASI program sees the folders its host hands it, and nothing above
+  them. Node's `WASI` takes them as `preopens`, such as
+  `new WASI({ version: "preview1", preopens: { "/tmp": "/tmp" } })`, and wasmtime as `--dir`, such as `--dir /tmp`.
+  A path belongs to the pre-opened folder that is the longest whole-name prefix of it, as wasi-libc decides, so with
+  `/a` and `/a/b` pre-opened `/a/b/c` is in `/a/b`. A path under no pre-opened folder is not found, `ENOENT` as in
+  wasi-libc, and with no folder pre-opened at all every call answers `Unsupported` with `why` `Wasi`.
+- **A relative path is read from `/`**, the working directory wasi-libc starts in and `kern:env`'s
+  `workingDirectory()` answers there, so `notes/a.txt` is `/notes/a.txt`. Unless `/` itself is pre-opened,
+  `Path(".").realPath()` is `NotFound`.
+- **No folder is held open.** A `Writer` and a walk reach each folder by its path, as on Node.js, with the same limits.
+- **No locks.** Preview1 has no lock call, so every call that takes a lock or a claim answers `Unsupported` with `why`
+  `Wasi`: `withLock`, `tryLock`, `singleInstance`, a `Writer`'s `tryLock` and `withLock`, `createDirectoryAtomically`
+  on a path or a `Writer`, `withRunTemp`, `staleTempRuns` and `clearStaleTempRuns`. `currentProcessIdOrNull()` is null.
+- **No permission bits and no owners.** `info().permissions` and `permissions()` are null, `ownerOnly`, `executable`
+  and the bits a write is given are ignored, as on Windows, and a trusted read refuses nothing for its mode or owner.
+  `mayExecute()` answers false for every file, since WASI runs no program.
+- **No FIFOs, extended attributes or ACLs.** Preview1 has no call for any of them, so a write by rename drops a
+  file's extended attributes and ACL, as on Android and macOS.
+- **Modification times are kept to the second**, since Node's WASI drops the fraction it is given, so `mirrorTo`
+  copies a file again on each run when the source's time has one. A time before 1970 is refused as invalid input,
+  since preview1 holds none.
+- **Node's WASI makes a link only to a relative target that does not start with `..`.** It refuses an absolute target
+  with `EPERM` and a target starting with `..` with `ENOTCAPABLE`, wherever the link is: `createSymlink` answers
+  `WriteFailed` with the cause `Denied`.
+- **Node's WASI opens a link's target where it was asked not to.** So a read that must not follow a link looks at the
+  name first, and a link swapped in between the look and the open is followed.
+- **Node's WASI lists no folder on a Windows or Android host**, where its `fd_readdir` is `ENOSYS`, so `list()` and a
+  walk fail there. This is unverified here.

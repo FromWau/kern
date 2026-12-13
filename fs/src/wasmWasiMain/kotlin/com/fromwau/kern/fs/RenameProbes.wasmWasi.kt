@@ -45,12 +45,7 @@ internal actual fun syncDirectory(directory: Path): Exception? {
     } catch (e: OsCallFailure) {
         return e
     }
-    val failure = try {
-        wasiCall(directory) { fdSync(fd) }
-        null
-    } catch (e: OsCallFailure) {
-        e
-    }
+    val failure = failureOrNull { wasiCall(directory) { fdSync(fd) } }
     closeQuietly(fd)
     return failure
 }

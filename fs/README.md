@@ -4,8 +4,9 @@ Files fail in ordinary ways. A file is missing, a name is too long, a write is c
 `fs` gives you `Path` helpers for Kotlin Multiplatform that hand those failures back as typed errors. Nothing throws,
 so you deal with a failure where it happens.
 
-**Targets:** JVM, Android, linuxX64, js and wasmJs on Node.js, and wasmWasi. In a browser and under WASI every call
-with a `Result` answers `Unsupported`. [Known limits](docs/known-limits.md#nodejs) says what differs on Node.js.
+**Targets:** JVM, Android, linuxX64, js and wasmJs on Node.js, and wasmWasi on the folders the host pre-opened. In a
+browser every call with a `Result` answers `Unsupported`. [Known limits](docs/known-limits.md#nodejs) says what
+differs on Node.js and [under WASI](docs/known-limits.md#wasi), which takes no lock and has no permission bits.
 
 ## Quick start
 

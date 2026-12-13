@@ -58,7 +58,7 @@ private fun folderEntries(folder: Path): List<String> {
         readNames(fd, folder)
     } catch (e: Throwable) {
         // The listing's failure is the one worth reporting, so a close that also fails is not.
-        fdClose(fd)
+        closeQuietly(fd)
         throw e
     }
     closeFd(fd, folder)
@@ -99,16 +99,10 @@ private fun readNames(
 
 private const val READDIR_BUFFER_BYTES = 4096
 
-// The removal is tried again where the failure is typed by its errno, which kotlinx-io's exception is not.
 internal actual fun whyNotDeleted(
     path: Path,
     failure: Exception,
-): Exception? = try {
-    removeEntry(path)
-    null
-} catch (e: OsCallFailure) {
-    e
-}
+): Exception? = failure
 
 // Preview1 has no mode for a new folder, so [mode] is not used.
 internal actual fun createFolder(

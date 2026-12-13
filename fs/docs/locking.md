@@ -170,7 +170,8 @@ You do not need this part on a first read. Come back when a lock waits, fails or
   `LockFileEx`. Node.js takes an `fcntl` lock too, through `node:ffi`: on Linux one held by the open file
   (`F_OFD_SETLK`), on macOS `lockf`. It needs Node 26.9 or newer, or 26.1 to 26.8 with `--experimental-ffi`, on x64 or
   arm64. Without `node:ffi`, with it refused under `--permission`, on another CPU, on a Windows host, or on a system
-  but Linux, macOS and Windows, every lock is `Unsupported`, its `why` naming the fix.
+  but Linux, macOS and Windows, every lock is `Unsupported`, its `why` naming the fix. WASI preview1 has no lock
+  call, so there every lock is `Unsupported` with `why` `Wasi`.
 - Between attempts it pauses 10 ms, then twice as long each time, at most 500 ms.
 - The last pause is cut short so the pauses add up to `wait`. Their sum is the `waited` a `LockBusy` reports.
 - `wait = Duration.INFINITE` waits until the holder lets go.

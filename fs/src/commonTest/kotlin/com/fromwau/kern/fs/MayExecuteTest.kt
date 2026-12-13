@@ -11,8 +11,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-private const val NO_PROGRAMS = "skipped: WASI has no execute bit and no call that runs a program"
-
 class MayExecuteTest {
     private val dir = newTempDir()
     private val file = dir / "tool"
@@ -24,7 +22,7 @@ class MayExecuteTest {
 
     @Test
     fun `a file written executable may be run`() {
-        if (!chmodHere) return println(NO_PROGRAMS)
+        if (!programsRunHere) return println(NO_PROGRAMS)
         file.writeText("#!/bin/sh\n", executable = true).assertSuccess()
 
         assertEquals(Ok(true), file.mayExecute())
@@ -32,7 +30,7 @@ class MayExecuteTest {
 
     @Test
     fun `a regular file without an execute bit may not be run where files have one`() {
-        if (!chmodHere) return println(NO_PROGRAMS)
+        if (!programsRunHere) return println(NO_PROGRAMS)
         file.writeText("#!/bin/sh\n").assertSuccess()
 
         // Windows has no execute bit, so any regular file there may run.
@@ -51,7 +49,7 @@ class MayExecuteTest {
 
     @Test
     fun `a link to an executable file may be run`() {
-        if (!chmodHere) return println(NO_PROGRAMS)
+        if (!programsRunHere) return println(NO_PROGRAMS)
         file.writeText("#!/bin/sh\n", executable = true).assertSuccess()
         val link = dir / "link"
         if (link.createSymlink(file) !is Result.Success) return

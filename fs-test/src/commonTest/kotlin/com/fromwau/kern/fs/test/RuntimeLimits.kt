@@ -50,3 +50,6 @@ private fun probing(probe: (Path) -> Boolean): Boolean {
         dir.deleteRecursively().assertSuccess()
     }
 }
+
+/** Whether the tests run under WASI, where the probes above answer false. */
+internal expect val underWasi: Boolean

@@ -89,3 +89,5 @@ internal fun systemMessage(errno: Errno): String {
     val message = strerror.invokeWithArguments(errno.linuxNumber) as MemorySegment
     return message.reinterpret(Long.MAX_VALUE).getString(0)
 }
+
+internal actual val programsRunHere: Boolean = true

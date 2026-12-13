@@ -57,8 +57,9 @@ public sealed interface FileError : ResultError {
     }
 
     /**
-     * kern cannot call the system's C library from this runtime, for the reason [why] gives, so no file call works
-     * here; [path] is the one this call was given. The JVM answers it, and a browser and WASI for every call. Node.js
+     * kern cannot make this call from this runtime, for the reason [why] gives; [path] is the one this call was
+     * given. The JVM answers it where it cannot call the system's C library, and a browser for every call. WASI answers
+     * it for a call that takes a lock or a claim, and for every call when the host pre-opened no folder. Node.js
      * answers it for a call that takes a lock or a claim where it has no `node:ffi`, refuses it, runs on a CPU other
      * than x64 or arm64, or runs on a Windows host. Native targets and Android always can.
      */
@@ -831,4 +832,12 @@ internal class OsCallFailure(
 
     // Printed where a caller shows a FileError, which should not name a class internal to this library.
     override fun toString(): String = message
+}
+
+/** The [OsCallFailure] [call] threw, or null when it passed. */
+internal inline fun failureOrNull(call: () -> Unit): Exception? = try {
+    call()
+    null
+} catch (e: OsCallFailure) {
+    e
 }

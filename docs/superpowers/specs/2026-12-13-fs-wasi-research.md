@@ -199,3 +199,23 @@ The call: `./gradlew :fs:wasmWasiNodeTest` (or a wasmtime task).
   kern's test binary (proposal flags `function-references,gc,exceptions`).
 - KT-65179's current state: YouTrack did not render; only kotlinx-io's TODO comment names it.
 - Node on Windows or macOS hosts.
+
+## Rulings made during implementation (2026-12-13, owner away; for the owner's review)
+
+Made by the controller of the subagent-driven run, each with what it costs if wrong.
+
+| # | Ruling | Cost if wrong |
+|---|---|---|
+| R1 | `mayExecute()` on WASI answers false: WASI runs no program. | One Boolean. |
+| R2 | `Errno.linux` became `Int?` for the WASI-only `ENOTCAPABLE`; `EXDEV` and `EMLINK` added. | Callers of `.linux` handle null. |
+| R3 | fs-test's hard links go through a common `@InternalKernApi createHardLink` in fs with an actual on every target (no public declaration in a platform-only source set); fs-test's per-platform copies are gone. | fs-test depends on an fs internal-API call everywhere. |
+| R4 | `realPath` on WASI resolves links itself (component by component, a 40-link cap, absolute from `/`); a name with no preopen above it is NotFound, as wasi-libc answers. | A relative missing name is NotFound on WASI only. |
+| R5 | File times on WASI are kept to the second: Node's uvwasi has no nanosecond precision. | None: the runtime's limit. |
+| R6 | `fileIdentity` on WASI answers as mingw's does (link count, owned, no attributes), not null. | An owner or attribute check WASI cannot make is assumed fine, as on Windows. |
+| R7 | kotlinx-io's WASI file system crashes once a descriptor above 3 is open: every common use and the test helpers go through kern's own calls on WASI. | None known. |
+| R8 | chmod, owners, locks and FIFOs answer `Unsupported` (chmod and mkfifo as `WriteFailed` with cause `Unsupported`, as Node without mkfifo); tests skip them per test with the reason. | None: preview1 has no such calls. |
+| R9 | Behaviour probes that decide test skips are pinned per target, so a regression on the JVM, Linux or Node fails instead of skipping. | None. |
+| R10 | The finish ran as deslop, review, fix waves, ending at wave 2 with no findings. | None. |
+
+Pending the owner: adding the wasmtime CI job now (about a third of fs's WASI tests skip under Node's WASI); whether the
+runtime-limit test predicates get one public home in fs-test; the fs-coroutines `ConfigRecipeJvmTest` that failed once.
