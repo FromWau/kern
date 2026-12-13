@@ -132,8 +132,8 @@ This is what each `WriteMode` does to a file that already exists:
 - A rename gives the new file the old one's ACL and extended attributes, an SELinux label included, and takes off
   any the folder's default ACL gave it. One that cannot be copied makes `Auto` write in place and `Atomic` refuse
   with `AtomicRefused(Attributes)`. `Replace` renames anyway and loses it.
-- That copy runs on Linux. The JVM copies only `user.*`, as it cannot see an ACL. Android and Node.js do not copy,
-  nor does any target copy `chattr` flags, so a rename loses those.
+- That copy runs on Linux, on the JVM there, and on Node.js there with `node:ffi` on x64 or arm64. Android, macOS and
+  Node.js without `node:ffi` do not copy, nor does any target copy `chattr` flags, so a rename loses those.
 
 To pick one:
 

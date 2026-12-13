@@ -2,7 +2,9 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.host.hostOs
 import kotlinx.io.IOException
 
 /**
@@ -25,6 +27,11 @@ internal val ffiLockUnavailable: NativeUnavailable?
         LibcOutcome.NotLoaded -> null
     }
 
+/** The CPUs `process.arch` names where kern's `node:ffi` calls are laid out. */
+internal val WIDE_CPUS: Set<String> = setOf("x64", "arm64")
+
+internal fun nodeProcessArch(): String = js("process.arch")
+
 /** The C library's calls where there are any to make, and null where [nodeLibc] throws. */
 internal val nodeLibcOrNull: NodeLibc? get() = (libcOutcome as? LibcOutcome.Loaded)?.libc
 
@@ -38,7 +45,9 @@ private sealed interface LibcOutcome {
 
 private val libcOutcome: LibcOutcome by lazy {
     val ffi = builtinModuleOrNull("node:ffi") ?: return@lazy LibcOutcome.Unavailable(NativeUnavailable.NodeWithoutFfi)
-    val opening = openLibc(ffi)
+    val wide = nodeProcessArch() in WIDE_CPUS
+    val exact = wide && (hostOs == HostOs.Linux || hostOs == HostOs.MacOs)
+    val opening = openLibc(ffi, wide, exact, hostOs == HostOs.Linux, hostOs == HostOs.MacOs)
     val calls = opening.calls
     when {
         calls != null -> LibcOutcome.Loaded(calls)
@@ -60,6 +69,9 @@ internal external interface NodeLibc : JsAny {
 
     /** The exact time calls, or null where this host and CPU have none, as on Windows. */
     val times: TimeCalls?
+
+    /** The extended attribute calls, or null on any host but Linux on x64 or arm64. */
+    val attributes: AttributeCalls?
 }
 
 /** The OS lock kern takes on a whole file; answers 0 or the errno. */
@@ -87,13 +99,50 @@ internal external interface TimeCalls : JsAny {
     ): Int
 }
 
+/**
+ * `listxattr`, `getxattr`, `setxattr` and `removexattr` of the file at a path, a link there followed; each answers 0
+ * or the errno, a read its bytes too.
+ */
+internal external interface AttributeCalls : JsAny {
+    /** The attribute names, each ended by a NUL. */
+    fun list(path: String): AttributeRead
+
+    fun get(
+        path: String,
+        name: String,
+    ): AttributeRead
+
+    fun set(
+        path: String,
+        name: String,
+        value: NodeBuffer,
+    ): Int
+
+    fun remove(
+        path: String,
+        name: String,
+    ): Int
+}
+
+/** The [bytes] an attribute call read, or null with its [errno]. */
+internal external interface AttributeRead : JsAny {
+    val errno: Int
+    val bytes: NodeBuffer?
+}
+
 // The process's own symbols come last: Node links the C library, glibc or musl, so they hold these calls on a Linux
-// that names its library otherwise. Only 64-bit CPUs get calls: there off_t, lockf's length, is a BigInt, a timespec
-// is two 64-bit numbers, and struct flock is 32 bytes with l_type at 0 and l_whence at 2. fcntl is variadic, and on
-// x64 and arm64 Linux a variadic pointer passes as a fixed one does.
-private fun openLibc(ffi: JsAny): LibcOpening = js(
+// that names its library otherwise. Only 64-bit CPUs get calls: there off_t, lockf's length, and size_t, an xattr
+// size, are BigInts, a timespec is two 64-bit numbers, and struct flock is 32 bytes with l_type at 0 and l_whence at 2.
+// fcntl is variadic, and on x64 and arm64 Linux a variadic pointer passes as a fixed one does. macOS's xattr calls take
+// two arguments more, and kern copies no attribute there, as its native build does not.
+private fun openLibc(
+    ffi: JsAny,
+    wide: Boolean,
+    exact: Boolean,
+    linux: Boolean,
+    mac: Boolean,
+): LibcOpening = js(
     """(() => {
-        const mac = process.platform === 'darwin';
         const errnoCall = mac ? '__error' : '__errno_location';
         const calls = {
             lockf: { arguments: ['int32', 'int32', 'int64'], return: 'int32' },
@@ -102,6 +151,12 @@ private fun openLibc(ffi: JsAny): LibcOpening = js(
             utimensat: { arguments: ['int32', 'string', 'buffer', 'int32'], return: 'int32' },
         };
         calls[errnoCall] = { arguments: [], return: 'pointer' };
+        if (!mac) {
+            calls.listxattr = { arguments: ['string', 'buffer', 'int64'], return: 'int64' };
+            calls.getxattr = { arguments: ['string', 'string', 'buffer', 'int64'], return: 'int64' };
+            calls.setxattr = { arguments: ['string', 'string', 'buffer', 'int64', 'int32'], return: 'int32' };
+            calls.removexattr = { arguments: ['string', 'string'], return: 'int32' };
+        }
         let c = null;
         for (const library of [mac ? 'libSystem.B.dylib' : 'libc.so.6', null]) {
             try {
@@ -112,8 +167,6 @@ private fun openLibc(ffi: JsAny): LibcOpening = js(
             }
         }
         if (!c) return { calls: null, denied: false };
-        const wide = ['x64', 'arm64'].includes(process.arch);
-        const exact = wide && ['linux', 'darwin'].includes(process.platform);
         const omit = mac ? -2 : (1 << 30) - 2;
         const here = mac ? -2 : -100;
         const times = (seconds, nanos) => {
@@ -133,9 +186,19 @@ private fun openLibc(ffi: JsAny): LibcOpening = js(
             flock.writeInt16LE(F_WRLCK, 0);
             return flock;
         };
-        const tryLock = process.platform === 'linux'
+        const tryLock = linux
             ? (fd) => failed(c.fcntl(fd, F_OFD_SETLK, wholeFile()))
             : (fd) => failed(c.lockf(fd, F_TLOCK, BigInt(0)));
+        // A null buffer of size 0 asks for the size a read needs.
+        const read = (call) => {
+            const size = call(null, BigInt(0));
+            if (size < 0) return { errno: errno(), bytes: null };
+            if (size === BigInt(0)) return { errno: 0, bytes: Buffer.alloc(0) };
+            const bytes = Buffer.alloc(Number(size));
+            const got = call(bytes, size);
+            if (got < 0) return { errno: errno(), bytes: null };
+            return { errno: 0, bytes: bytes.subarray(0, Number(got)) };
+        };
         return {
             denied: false,
             calls: {
@@ -143,6 +206,12 @@ private fun openLibc(ffi: JsAny): LibcOpening = js(
                 times: !exact ? null : {
                     futimens: (fd, seconds, nanos) => failed(c.futimens(fd, times(seconds, nanos))),
                     utimensat: (path, seconds, nanos) => failed(c.utimensat(here, path, times(seconds, nanos), 0)),
+                },
+                attributes: !(wide && linux) ? null : {
+                    list: (path) => read((buffer, size) => c.listxattr(path, buffer, size)),
+                    get: (path, name) => read((buffer, size) => c.getxattr(path, name, buffer, size)),
+                    set: (path, name, value) => failed(c.setxattr(path, name, value, BigInt(value.length), 0)),
+                    remove: (path, name) => failed(c.removexattr(path, name)),
                 },
             },
         };

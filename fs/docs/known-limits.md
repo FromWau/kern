@@ -106,14 +106,17 @@ and every call with a `Result` answers `Unsupported` with `why` `Browser` or `Wa
   second worker takes a lock the first one holds, and a worker that closes the lock file drops the lock for both.
 - **`node:ffi` prints a warning.** The first time a process loads `node:ffi`, Node prints
   `ExperimentalWarning: FFI is an experimental feature and might change at any time` to standard error. kern loads it
-  for the first lock or claim, and for the first modification time it sets: a write with `modifiedAt`, a `copyTo`
-  with `keepAttributes`, `mirrorTo`. Start Node with `--disable-warning=ExperimentalWarning`, on the command line or in
-  `NODE_OPTIONS`, to silence it. The warning has no code of its own, so this silences every experimental warning.
+  for the first lock or claim, for the first modification time it sets (a write with `modifiedAt`, a `copyTo` with
+  `keepAttributes`, `mirrorTo`), and, on Linux on x64 or arm64 only, for the first write over a
+  file that exists, to read its attributes.
+  Start Node with `--disable-warning=ExperimentalWarning`, on the command line or in `NODE_OPTIONS`, to silence it.
+  The warning has no code of its own, so this silences every experimental warning.
 - **Modification times are exact only with `node:ffi` on a 64-bit CPU.** On Linux and macOS on x64 or arm64 a time
   is set with `utimensat` or `futimens`, to the nanosecond, and the access time is left alone. Without `node:ffi`, on
   another CPU, or on a Windows host, it is Node's `utimes`, which takes one double of seconds: about 240 nanoseconds
   for today's dates, and it sets the access time too. A time set that way can read back unequal, so `mirrorTo` copies
   those files again on each run. Reading a time is exact everywhere.
-- **Extended attributes and ACLs are not copied.** Node.js reaches neither, so a rename write drops the ones the
-  replaced file had, as on Android.
+- **Extended attributes and ACLs are copied only with `node:ffi` on a 64-bit Linux.** On Linux on x64 or arm64 a
+  rename write gives the new file the replaced file's ACL and extended attributes, as on native Linux. Without
+  `node:ffi`, on another CPU, or on another system, a rename write drops them, as on Android and macOS.
 - **Tested on Linux only.** macOS and Windows hosts run the same code with their own rules, unchecked here.

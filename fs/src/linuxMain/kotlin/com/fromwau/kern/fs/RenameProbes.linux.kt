@@ -34,11 +34,7 @@ private class XattrStore(private val path: String) : AttributeStore {
         val names = allocArray<ByteVar>(size)
         val read = syscall(SYS_listxattr.toLong(), path.cstr.ptr, names, size)
         if (read < 0L) return@memScoped null
-        names
-            .readBytes(read.toInt())
-            .decodeToString()
-            .split('\u0000')
-            .filter { it.isNotEmpty() }
+        names.readBytes(read.toInt()).attributeNames()
     }
 
     override fun value(name: String): ByteArray? = memScoped {

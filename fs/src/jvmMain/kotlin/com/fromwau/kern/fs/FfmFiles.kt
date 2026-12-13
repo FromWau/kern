@@ -160,9 +160,7 @@ internal class FfmFiles private constructor() {
             names
                 .asSlice(0, read)
                 .toArray(JAVA_BYTE)
-                .decodeToString()
-                .split('\u0000')
-                .filter { it.isNotEmpty() }
+                .attributeNames()
         }
 
         override fun value(name: String): ByteArray? = Arena.ofConfined().use { arena ->

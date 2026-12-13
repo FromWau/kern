@@ -1,16 +1,59 @@
+@file:OptIn(ExperimentalWasmJsInterop::class, InternalKernApi::class)
+
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 
-// Node reaches no extended attribute or ACL, so it neither copies them nor sees any, as on Windows native.
+// Only Linux on x64 or arm64 with node:ffi reaches the attributes. Elsewhere none is copied or seen, as on macOS and
+// Windows native.
 internal actual fun copyAttributes(
     from: Path,
     to: Path,
-): Boolean = true
+): Boolean {
+    val calls = attributeCalls ?: return true
+    return copyAttributes(XattrStore(calls, from.toString()), XattrStore(calls, to.toString()))
+}
 
-internal actual fun fileIdentity(path: Path): FileIdentity? = identityFromInfo(path)
+internal actual fun fileIdentity(path: Path): FileIdentity? = identityFromInfo(path, ::carriesAttributes)
+
+private fun carriesAttributes(path: Path): Boolean =
+    attributeCalls?.let { XattrStore(it, path.toString()).carriesAttributes() } ?: false
+
+private val attributeCalls: AttributeCalls? get() = nodeAttributeCalls()
+
+/** The attribute calls where this host takes them, and null without loading `node:ffi` anywhere else. */
+internal fun nodeAttributeCalls(
+    os: HostOs = hostOs,
+    arch: String = nodeProcessArch(),
+    libc: () -> NodeLibc? = { nodeLibcOrNull },
+): AttributeCalls? = if (os == HostOs.Linux && arch in WIDE_CPUS) libc()?.attributes else null
+
+/** The attributes of the file at [path], through [calls]. */
+private class XattrStore(
+    private val calls: AttributeCalls,
+    private val path: String,
+) : AttributeStore {
+    override fun names(): List<String>? {
+        val read = calls.list(path)
+        val names = read.bytes ?: return if (Errno.hereOrNull(read.errno) == Errno.ENOTSUP) emptyList() else null
+        return names.toByteArray().attributeNames()
+    }
+
+    override fun value(name: String): ByteArray? = calls.get(path, name).bytes?.toByteArray()
+
+    override fun set(
+        name: String,
+        value: ByteArray,
+    ): Boolean = calls.set(path, name, value.toNodeBuffer()) == 0
+
+    override fun remove(name: String): Boolean = calls.remove(path, name) == 0
+}
+
+private fun NodeBuffer.toByteArray(): ByteArray = ByteArray(length).also { copyInto(it) }
 
 internal actual fun isSameFile(
     first: Path,

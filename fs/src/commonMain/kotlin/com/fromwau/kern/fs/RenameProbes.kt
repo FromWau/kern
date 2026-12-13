@@ -13,7 +13,7 @@ internal data class FileIdentity(
 
 /**
  * Gives [to] the ACL and extended attributes of [from], following symlinks, and takes off any [from] does not have.
- * False when one could not be read, set or taken off.
+ * False when one could not be read, set or taken off; true, copying nothing, where this platform reaches none.
  */
 internal expect fun copyAttributes(
     from: Path,
@@ -53,6 +53,11 @@ internal fun copyAttributes(
 
 /** Whether the file holds an attribute besides its security labels; true where they cannot be read, to be safe. */
 internal fun AttributeStore.carriesAttributes(): Boolean = names()?.holdsMoreThanSecurityLabels() ?: true
+
+/** The names in a `listxattr` list, each ended by a NUL. */
+internal fun ByteArray.attributeNames(): List<String> = decodeToString()
+    .split('\u0000')
+    .filter { it.isNotEmpty() }
 
 /** Whether these attribute names hold one besides `security.*`, which SELinux puts on every file. */
 internal fun List<String>.holdsMoreThanSecurityLabels(): Boolean = any { !it.startsWith("security.") }

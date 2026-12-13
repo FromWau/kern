@@ -244,6 +244,8 @@ Every call runs on Node.js, for js and wasmJs alike. These answer differently th
   (Termux): `withLock`, `tryLock`, `singleInstance`, a `Writer`'s `tryLock` and `withLock`,
   `createDirectoryAtomically` on a path or a `Writer`, `withRunTemp`, `staleTempRuns` and `clearStaleTempRuns`.
 - A write's `modifiedAt` is exact only with `node:ffi` on Linux and macOS on x64 or arm64.
+- A write by rename keeps the replaced file's ACL and extended attributes only with `node:ffi` on Linux on x64 or
+  arm64.
 
 In a browser and under WASI every call with a `Result` answers `Unsupported`. `exists()` answers false there, and
 `currentProcessIdOrNull()` null.
