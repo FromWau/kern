@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.linuxNumber
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.JAVA_BYTE
@@ -110,7 +111,7 @@ class FolderListingJvmTest {
             fill = { buffer ->
                 answers.removeFirstOrNull() ?: left.removeFirstOrNull()?.let { buffer.writeRecords(it) } ?: 0L
             },
-            errno = { Errno.EINTR.linux },
+            errno = { Errno.EINTR.linuxNumber },
         )
 
         assertEquals(listOf("a", "b"), stream.names())
@@ -118,11 +119,11 @@ class FolderListingJvmTest {
 
     @Test
     fun `a failed read answers the errno that read left`() {
-        val stream = fakeStream(listOf(listOf("a")), last = -1L) { Errno.EIO.linux }
+        val stream = fakeStream(listOf(listOf("a")), last = -1L) { Errno.EIO.linuxNumber }
 
         val failed = assertFailsWith<IllegalStateException> { stream.names() }
 
-        assertEquals("errno ${Errno.EIO.linux}", failed.message)
+        assertEquals("errno ${Errno.EIO.linuxNumber}", failed.message)
     }
 }
 

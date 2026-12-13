@@ -76,15 +76,19 @@ val nodeWithFfi = "26.15.0"
 plugins.withType<NodeJsPlugin> { the<NodeJsEnvSpec>().version = nodeWithFfi }
 plugins.withType<WasmNodeJsPlugin> { the<WasmNodeJsEnvSpec>().version = nodeWithFfi }
 
-// WASI has no files: every file test would answer Unsupported there, so only the gate tests run on it.
-val gateTests = listOf(
-    "com.fromwau.kern.fs.test.BrowserHelpersTest",
+// The WASI tests get /tmp pre-opened, which is where TMPDIR points.
+wasiTestPreopen()
+
+// The test classes WASI runs, by name: those whose calls fs makes on WASI.
+val wasiReadyTests = listOf(
     "com.fromwau.kern.fs.test.FsTestWasiTest",
+    "com.fromwau.kern.fs.test.FsTestTest.scratchDir*",
+    "com.fromwau.kern.fs.test.FsTestTest.the temp root*",
 )
 // Node runs on the build host, and a Windows host has no mkfifo command to make a FIFO with.
 val hostHasMkfifo = !providers.systemProperty("os.name").get().startsWith("Windows")
 tasks.withType<KotlinJsTest>().configureEach {
-    if ("Wasi" in name) gateTests.forEach(filter::includeTestsMatching)
+    if ("Wasi" in name) wasiReadyTests.forEach(filter::includeTestsMatching)
     if (!hostHasMkfifo) filter.excludeTestsMatching("com.fromwau.kern.fs.test.MkfifoTest")
     // node:ffi warns that it is experimental on first use.
     nodeJsArgs += "--disable-warning=ExperimentalWarning"

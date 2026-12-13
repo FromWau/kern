@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.channels.Channel
@@ -71,8 +72,8 @@ internal class FakeInotifyCalls(
     ): AddedWatch = lock.withLock {
         val path = sameAs[path] ?: path
         if (path !in existing) return AddedWatch.Missing
-        if (path in forbidden) return addedWatch(-1, Errno.EACCES.linux)
-        if (path !in watches && watches.size >= watchLimit) return addedWatch(-1, Errno.ENOSPC.linux)
+        if (path in forbidden) return addedWatch(-1, Errno.EACCES.linuxNumber)
+        if (path !in watches && watches.size >= watchLimit) return addedWatch(-1, Errno.ENOSPC.linuxNumber)
         val wd = watches[path] ?: generateSequence(1) { it + 1 }.first { it !in watches.values }
         watches[path] = wd
         AddedWatch.Added(wd)

@@ -1,6 +1,7 @@
 package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.test.support.linuxNumber
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -80,5 +81,5 @@ class AwaitChildTest {
         assertEquals(137, Waited.Ended(cldKilled, Signal.Kill.number).exitCode)
     }
 
-    private fun failed(errno: Errno) = Waited.Failed(errno.linux)
+    private fun failed(errno: Errno) = Waited.Failed(errno.linuxNumber)
 }

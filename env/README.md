@@ -91,8 +91,8 @@ val folder: Path = workingDirectory().getOrElse { Path(".") }
   being deleted.
 - The JVM and Android answer `user.dir`, set at start, even after the folder is deleted. Node keeps the name it last
   read and reads again after `process.chdir`, so it still names a folder deleted after that read.
-- WASI has no working directory, only the folders its host pre-opens, and a browser page has no process: both answer
-  `WorkingDirectoryError.Unsupported`.
+- WASI answers `/`, the folder C and Rust on wasip1 read a relative path from. A browser page has no process and
+  answers `WorkingDirectoryError.Unsupported`.
 - Any other refusal is `WorkingDirectoryError.Refused`, with the system's cause and error number.
 - A name that is not valid UTF-8, or UTF-16 on Windows, reads with `�` (U+FFFD) in place of each bad sequence.
 

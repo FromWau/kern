@@ -3,6 +3,7 @@ package com.fromwau.kern.socket
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -24,7 +25,7 @@ class SystemSocketTest {
 
     @Test
     fun `a receive cut short by a signal is made again`() {
-        calls.messages.receives += listOf(Answer(-Errno.EINTR.linux.toLong()), Answer(3))
+        calls.messages.receives += listOf(Answer(-Errno.EINTR.linuxNumber.toLong()), Answer(3))
 
         assertEquals(Received.Bytes(3), connection().receive(ByteArray(8), mutableListOf()))
         assertEquals(2, calls.messages.lengths.size)
@@ -40,16 +41,16 @@ class SystemSocketTest {
     @Test
     fun `a receive that fails is judged by its errno`() {
         calls.messages.receives += listOf(
-            Answer(-Errno.EAGAIN.linux.toLong()),
-            Answer(-Errno.ECONNRESET.linux.toLong()),
-            Answer(-Errno.ENOBUFS.linux.toLong()),
+            Answer(-Errno.EAGAIN.linuxNumber.toLong()),
+            Answer(-Errno.ECONNRESET.linuxNumber.toLong()),
+            Answer(-Errno.ENOBUFS.linuxNumber.toLong()),
         )
         val connection = connection()
 
         assertEquals(Received.NothingYet, connection.receive(ByteArray(8), mutableListOf()))
         assertEquals(Received.HungUp, connection.receive(ByteArray(8), mutableListOf()))
         assertEquals(
-            Received.Failed(SocketCall.Receive.failed(Errno.ENOBUFS.linux)),
+            Received.Failed(SocketCall.Receive.failed(Errno.ENOBUFS.linuxNumber)),
             connection.receive(ByteArray(8), mutableListOf()),
         )
     }
@@ -77,7 +78,7 @@ class SystemSocketTest {
 
     @Test
     fun `a send cut short by a signal is made again with the descriptors encoded`() {
-        calls.messages.sends += listOf(-Errno.EINTR.linux.toLong(), 4L)
+        calls.messages.sends += listOf(-Errno.EINTR.linuxNumber.toLong(), 4L)
         val bytes = ByteArray(SEND_BYTES * 2)
 
         val sent = connection().send(bytes, from = 1, fds = listOf(OwnedFd(41)))
@@ -98,30 +99,30 @@ class SystemSocketTest {
     @Test
     fun `a send that fails is judged by its errno`() {
         calls.messages.sends += listOf(
-            -Errno.EAGAIN.linux.toLong(),
-            -Errno.EPIPE.linux.toLong(),
-            -Errno.ENOBUFS.linux.toLong(),
+            -Errno.EAGAIN.linuxNumber.toLong(),
+            -Errno.EPIPE.linuxNumber.toLong(),
+            -Errno.ENOBUFS.linuxNumber.toLong(),
         )
         val connection = connection()
 
         assertEquals(Sent.NothingYet, connection.send(ByteArray(1), 0, emptyList()))
         assertEquals(Sent.Failed(SocketError.Closed), connection.send(ByteArray(1), 0, emptyList()))
         assertEquals(
-            Sent.Failed(SocketCall.Send.failed(Errno.ENOBUFS.linux)),
+            Sent.Failed(SocketCall.Send.failed(Errno.ENOBUFS.linuxNumber)),
             connection.send(ByteArray(1), 0, emptyList()),
         )
     }
 
     @Test
     fun `finishing sending that fails names shutdown and its errno`() {
-        calls.shutdownAnswer = -Errno.ENOBUFS.linux
+        calls.shutdownAnswer = -Errno.ENOBUFS.linuxNumber
 
-        assertEquals(Err(SocketCall.Shutdown.failed(Errno.ENOBUFS.linux)), connection().finishSending())
+        assertEquals(Err(SocketCall.Shutdown.failed(Errno.ENOBUFS.linuxNumber)), connection().finishSending())
     }
 
     @Test
     fun `a connect waits out a full backlog until the listener answers`() = runBlocking<Unit> {
-        calls.connects += listOf(-Errno.EAGAIN.linux, -Errno.EAGAIN.linux, 0)
+        calls.connects += listOf(-Errno.EAGAIN.linuxNumber, -Errno.EAGAIN.linuxNumber, 0)
 
         val connection = connectTo(PATH, calls, poller).assertSuccess().also(::keep)
 
@@ -132,7 +133,7 @@ class SystemSocketTest {
 
     @Test
     fun `a connect refused after a full backlog closes its socket`() = runBlocking<Unit> {
-        calls.connects += listOf(-Errno.EAGAIN.linux, -Errno.ECONNREFUSED.linux)
+        calls.connects += listOf(-Errno.EAGAIN.linuxNumber, -Errno.ECONNREFUSED.linuxNumber)
 
         assertEquals(Err(SocketError.Refused(PATH)), connectTo(PATH, calls, poller))
         assertEquals(listOf(FakeSocketCalls.SOCKET), calls.closed)
@@ -140,22 +141,22 @@ class SystemSocketTest {
 
     @Test
     fun `a socket the system will not open fails the connect before any attempt`() = runBlocking<Unit> {
-        calls.openAnswer = -Errno.EMFILE.linux
+        calls.openAnswer = -Errno.EMFILE.linuxNumber
 
-        assertEquals(Err(SocketCall.Socket.failed(Errno.EMFILE.linux)), connectTo(PATH, calls, poller))
+        assertEquals(Err(SocketCall.Socket.failed(Errno.EMFILE.linuxNumber)), connectTo(PATH, calls, poller))
         assertEquals(0, calls.connectAttempts)
     }
 
     @Test
     fun `a pair the system will not make names socketpair`() {
-        calls.pairAnswer = -Errno.EMFILE.linux
+        calls.pairAnswer = -Errno.EMFILE.linuxNumber
 
-        assertEquals(Err(SocketCall.SocketPair.failed(Errno.EMFILE.linux)), connectedPair(calls, poller))
+        assertEquals(Err(SocketCall.SocketPair.failed(Errno.EMFILE.linuxNumber)), connectedPair(calls, poller))
     }
 
     @Test
     fun `a bind that fails closes the socket and names no listen`() {
-        calls.bindAnswer = -Errno.ENOENT.linux
+        calls.bindAnswer = -Errno.ENOENT.linuxNumber
 
         assertEquals(Err(ListenError.NotFound(PATH)), listenAt(PATH, calls, poller))
         assertEquals(listOf(FakeSocketCalls.SOCKET), calls.closed)
@@ -164,15 +165,15 @@ class SystemSocketTest {
 
     @Test
     fun `a listen that fails closes the socket and names listen`() {
-        calls.listenAnswer = -Errno.ENOBUFS.linux
+        calls.listenAnswer = -Errno.ENOBUFS.linuxNumber
 
-        assertEquals(Err(SocketCall.Listen.listenFailed(Errno.ENOBUFS.linux)), listenAt(PATH, calls, poller))
+        assertEquals(Err(SocketCall.Listen.listenFailed(Errno.ENOBUFS.linuxNumber)), listenAt(PATH, calls, poller))
         assertEquals(listOf(FakeSocketCalls.SOCKET), calls.closed)
     }
 
     @Test
     fun `an accept cut short by a signal is made again`() = runBlocking<Unit> {
-        calls.accepts += listOf(-Errno.EINTR.linux, CLIENT)
+        calls.accepts += listOf(-Errno.EINTR.linuxNumber, CLIENT)
         val listener = listenAt(PATH, calls, poller).assertSuccess().also(::keep)
 
         assertIs<SystemConnection>(listener.accept().assertSuccess().also(::keep))
@@ -181,10 +182,10 @@ class SystemSocketTest {
 
     @Test
     fun `an accept that fails otherwise names accept4 and its errno`() = runBlocking<Unit> {
-        calls.accepts += -Errno.EMFILE.linux
+        calls.accepts += -Errno.EMFILE.linuxNumber
         val listener = listenAt(PATH, calls, poller).assertSuccess().also(::keep)
 
-        assertEquals(Err(SocketCall.Accept.failed(Errno.EMFILE.linux)), listener.accept())
+        assertEquals(Err(SocketCall.Accept.failed(Errno.EMFILE.linuxNumber)), listener.accept())
     }
 
     private fun connection(): Connection = calls.connection(FakeSocketCalls.SOCKET, poller).assertSuccess().also(::keep)

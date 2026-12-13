@@ -5,6 +5,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -23,7 +24,7 @@ class ReceiveTest {
 
     @Test
     fun `a receive that fails for a reason other than a reset ends readToEnd with that failure`() = runBlocking<Unit> {
-        val failed = SocketError.Failed(SocketCall.Receive, SystemCause.NoResources, Errno.ENOMEM.linux)
+        val failed = SocketError.Failed(SocketCall.Receive, SystemCause.NoResources, Errno.ENOMEM.linuxNumber)
         val socket = UnixSocket(ScriptedConnection(Arrived(byteArrayOf(1)), Received.Failed(failed)))
 
         assertEquals(Err(failed), socket.readToEnd())
@@ -31,7 +32,9 @@ class ReceiveTest {
 
     @Test
     fun `a receive cut by a reset is the end of the stream`() = runBlocking<Unit> {
-        val socket = UnixSocket(ScriptedConnection(Arrived(byteArrayOf(1)), failedReceive(Errno.ECONNRESET.linux)))
+        val socket = UnixSocket(
+            ScriptedConnection(Arrived(byteArrayOf(1)), failedReceive(Errno.ECONNRESET.linuxNumber)),
+        )
 
         assertContentEquals(byteArrayOf(1), (socket.readToEnd() as Ok).value)
     }

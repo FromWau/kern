@@ -1,0 +1,147 @@
+@file:OptIn(UnsafeWasmMemoryApi::class)
+
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
+import kotlin.time.Instant
+import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
+import kotlin.wasm.unsafe.withScopedMemoryAllocator
+import kotlinx.io.files.Path
+
+/** The errno a preview1 call answers when it succeeded. */
+internal const val SUCCESS = 0
+
+/** The [OsCallFailure] for the [errno] a preview1 call on [path] answered. */
+internal fun wasiFailure(
+    path: Path,
+    errno: Int,
+): OsCallFailure = OsCallFailure(
+    SystemCause.ofErrno(errno),
+    path,
+    Errno.hereOrNull(errno)?.name ?: "errno $errno",
+    errno,
+)
+
+/** Runs [call], one preview1 call on [path], throwing its [wasiFailure] when it answers an errno. */
+internal inline fun wasiCall(
+    path: Path,
+    call: () -> Int,
+) {
+    val errno = call()
+    if (errno != SUCCESS) throw wasiFailure(path, errno)
+}
+
+/**
+ * Opens [path] with `path_open`, a symlink at its last name followed when [follow], and answers the open fd; [rights]
+ * are asked both for it and for what is opened through it.
+ */
+internal fun openAt(
+    path: Path,
+    oflags: Int,
+    rights: Long,
+    fdflags: Int,
+    follow: Boolean,
+): Int {
+    val at = path.wasiPath()
+    return withScopedMemoryAllocator { allocator ->
+        val name = allocator.utf8(at.relative)
+        val opened = allocator.allocate(Int.SIZE_BYTES)
+        wasiCall(path) {
+            pathOpen(
+                fd = at.fd,
+                lookupFlags = LookupFlag.following(follow),
+                path = name.address,
+                pathLength = name.length,
+                openFlags = oflags,
+                rightsBase = rights,
+                rightsInheriting = rights,
+                fdFlags = fdflags,
+                opened = opened.address.toInt(),
+            )
+        }
+        opened.loadInt()
+    }
+}
+
+/** Runs [call], one preview1 call that names [this] as a folder fd, a name pointer and a name length. */
+internal inline fun Path.callAt(call: (fd: Int, name: Int, length: Int) -> Int) {
+    val at = wasiPath()
+    withScopedMemoryAllocator { allocator ->
+        val name = allocator.utf8(at.relative)
+        wasiCall(this) { call(at.fd, name.address, name.length) }
+    }
+}
+
+/** Closes [fd], opened on [path]. */
+internal fun closeFd(
+    fd: Int,
+    path: Path,
+): Unit = wasiCall(path) { fdClose(fd) }
+
+/** The `filestat` of [path], a symlink at its last name followed when [follow]. */
+internal fun statAt(
+    path: Path,
+    follow: Boolean,
+): WasiStat {
+    val at = path.wasiPath()
+    return withScopedMemoryAllocator { allocator ->
+        val name = allocator.utf8(at.relative)
+        val stat = allocator.allocate(FILESTAT_SIZE)
+        wasiCall(path) {
+            pathFilestatGet(at.fd, LookupFlag.following(follow), name.address, name.length, stat.address.toInt())
+        }
+        stat.filestat()
+    }
+}
+
+/** The `filestat` of the file open at [fd], opened on [path]. */
+internal fun statOf(
+    fd: Int,
+    path: Path,
+): WasiStat = withScopedMemoryAllocator { allocator ->
+    val stat = allocator.allocate(FILESTAT_SIZE)
+    wasiCall(path) { fdFilestatGet(fd, stat.address.toInt()) }
+    stat.filestat()
+}
+
+/**
+ * A preview1 `filestat`: device [dev], inode [ino], [filetype] as [WasiFileType] numbers it, [nlink] links, [size]
+ * bytes, and the access, modification and change times in nanoseconds since the epoch, unsigned.
+ */
+internal data class WasiStat(
+    val dev: Long,
+    val ino: Long,
+    val filetype: Int,
+    val nlink: Long,
+    val size: Long,
+    val atim: Long,
+    val mtim: Long,
+    val ctim: Long,
+)
+
+/** What kern says is there; preview1 holds no permission bits and no owner, so both are null. */
+internal fun WasiStat.toFileInfo(): FileInfo = FileInfo(
+    type = fileType(),
+    size = size,
+    modifiedAt = mtim.asInstant(),
+    changedAt = ctim.asInstant(),
+    permissions = null,
+    ownedByMe = null,
+    links = nlink.toInt(),
+)
+
+internal fun WasiStat.fileType(): FileType = WasiFileType.fromOrNull(filetype)?.fileType ?: FileType.Other
+
+internal fun WasiStat.fileKey(): FileKey = FileKey(device = dev, inode = ino)
+
+// Unsigned, so a time past 2262 is not read as one before 1970.
+private fun Long.asInstant(): Instant {
+    val nanos = toULong()
+    return Instant.fromEpochSeconds(
+        (nanos / NANOS_PER_SECOND).toLong(),
+        (nanos % NANOS_PER_SECOND).toInt(),
+    )
+}
+
+private const val NANOS_PER_SECOND = 1_000_000_000uL

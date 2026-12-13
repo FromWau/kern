@@ -5,6 +5,7 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.linuxNumber
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,6 +49,6 @@ class StagedFoldersLinuxTest {
 
     @Test
     fun `EINVAL from renameat2 is Unavailable as a file system that does not take the flag`() {
-        assertEquals(NoReplaceRename.Unavailable, noReplaceFailure(Errno.EINVAL.linux, dir / "pkg"))
+        assertEquals(NoReplaceRename.Unavailable, noReplaceFailure(Errno.EINVAL.linuxNumber, dir / "pkg"))
     }
 }

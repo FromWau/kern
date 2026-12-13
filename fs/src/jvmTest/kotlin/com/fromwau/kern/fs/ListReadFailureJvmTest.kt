@@ -4,6 +4,7 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.linuxNumber
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,7 +24,7 @@ class ListReadFailureJvmTest {
         var reads = 0
         // Three entries, `.` and `..` among them, then a failure.
         val failing = FfmFileCalls { stream ->
-            if (++reads <= 3) calls.readEntry(stream) else FolderRead.Failed(Errno.EIO.linux)
+            if (++reads <= 3) calls.readEntry(stream) else FolderRead.Failed(Errno.EIO.linuxNumber)
         }
 
         val refused = dir.listWith(failing).assertError<FileError.Inaccessible>()

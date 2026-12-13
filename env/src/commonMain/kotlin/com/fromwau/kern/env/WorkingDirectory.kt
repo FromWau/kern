@@ -17,8 +17,8 @@ import kotlinx.io.files.Path
  * [WorkingDirectoryError.Deleted]; Windows asks `GetCurrentDirectoryW`, and keeps a process's working directory from
  * being deleted. The JVM and Android answer `user.dir`, set at start. Node keeps the name it last read and reads again
  * after `process.chdir`, so it still names a folder deleted after that read. A name that is not valid UTF-8, or UTF-16
- * on Windows, reads with U+FFFD (`�`) in place of each bad sequence. WASI and a browser page have no working directory:
- * [WorkingDirectoryError.Unsupported].
+ * on Windows, reads with U+FFFD (`�`) in place of each bad sequence. WASI answers `/`, the folder C and Rust on
+ * wasip1 read a relative path from; a browser page has no working directory: [WorkingDirectoryError.Unsupported].
  */
 public fun workingDirectory(): Result<Path, WorkingDirectoryError> = workingDirectoryHere()
 
@@ -27,7 +27,7 @@ public sealed interface WorkingDirectoryError : ResultError {
     /** The working directory was deleted since the process moved into it (`ENOENT`). */
     public data object Deleted : WorkingDirectoryError
 
-    /** There is none: WASI has only the folders its host pre-opens, and a browser page has no process. */
+    /** There is none: a browser page has no process. */
     public data object Unsupported : WorkingDirectoryError
 
     /**

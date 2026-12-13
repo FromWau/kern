@@ -68,7 +68,7 @@ internal fun programFileOf(
  */
 internal fun Command.lookUp(program: String, path: String?): Result<String, ExecError.StartError> {
     if ('/' in program) return Ok(program)
-    if (program.encodeUtf8().size > NAME_MAX) return Err(startFailed(Errno.ENAMETOOLONG.linux))
+    if (program.encodeUtf8().size > NAME_MAX) return Err(startFailed(PassedOver.ENAMETOOLONG.linux))
     if (path == null) return Err(ExecError.ProgramNotFound(program))
     var seenNotExecutable = false
     for (folder in path.split(':')) {

@@ -40,7 +40,7 @@ internal fun createDirectoriesRaw(
         .toList()
         .asReversed()
     missing.forEach { val _ = makeFolder(it, mode) }
-    missing.forEach { it.chmod(mode).assertSuccess() }
+    missing.filter { permissionBits(it) != null }.forEach { it.chmod(mode).assertSuccess() }
 }
 
 // The helpers below use fs's lowest calls rather than its public ones, so a test's setup never depends on the code

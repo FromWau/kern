@@ -8,6 +8,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.linuxNumber
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -283,11 +284,16 @@ class SpawnHelperJvmTest {
     fun `a helper the system will not start for now fails that start alone`() {
         val argv = listOf("true")
 
-        val limited = helperSpawnFailed(argv, IoPath("/h"), Errno.EAGAIN.linux)
-        val denied = helperSpawnFailed(argv, IoPath("/h"), Errno.EACCES.linux)
+        val limited = helperSpawnFailed(argv, IoPath("/h"), Errno.EAGAIN.linuxNumber)
+        val denied = helperSpawnFailed(argv, IoPath("/h"), Errno.EACCES.linuxNumber)
 
-        assertEquals(ExecError.StartFailed(argv, SystemCause.WouldBlock, Errno.EAGAIN.linux), limited)
-        val notRunnable = unusable(HelperProblem.NotRunnable, IoPath("/h"), SystemCause.Denied, Errno.EACCES.linux)
+        assertEquals(ExecError.StartFailed(argv, SystemCause.WouldBlock, Errno.EAGAIN.linuxNumber), limited)
+        val notRunnable = unusable(
+            HelperProblem.NotRunnable,
+            IoPath("/h"),
+            SystemCause.Denied,
+            Errno.EACCES.linuxNumber,
+        )
         assertEquals(notRunnable, denied)
     }
 

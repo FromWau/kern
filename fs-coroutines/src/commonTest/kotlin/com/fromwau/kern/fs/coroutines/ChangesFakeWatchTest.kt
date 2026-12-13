@@ -18,6 +18,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -44,7 +45,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-private val REFUSED = WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linux)
+private val REFUSED = WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linuxNumber)
 
 // The operating system's watch is replaced here, so these run on virtual time and say when changes() looks.
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -384,7 +385,7 @@ class ChangesFakeWatchTest {
     @Test
     fun `another refusal on a retry is answered`() = runTest {
         file.writeText("a = 1").assertSuccess()
-        val denied = WatchRefusal(SystemCause.Denied, Errno.EACCES.linux)
+        val denied = WatchRefusal(SystemCause.Denied, Errno.EACCES.linuxNumber)
         val answers = answers(Opener(REFUSED, denied))
         answers.takeRefusal()
 
@@ -450,7 +451,7 @@ class ChangesFakeWatchTest {
                 .produceIn(backgroundScope)
             runCurrent()
 
-            val refused = FileError.WatchRefused(file, SystemCause.NoResources, Errno.ENOSPC.linux)
+            val refused = FileError.WatchRefused(file, SystemCause.NoResources, Errno.ENOSPC.linuxNumber)
             assertEquals(Err(refused), answers.tryReceive().getOrNull())
             answers.assertQuietAndOpen()
             assertEquals(emptySet(), kernel.watched())
@@ -470,7 +471,7 @@ class ChangesFakeWatchTest {
                 .produceIn(backgroundScope)
             runCurrent()
 
-            val refused = FileError.WatchRefused(file, SystemCause.Denied, Errno.EACCES.linux)
+            val refused = FileError.WatchRefused(file, SystemCause.Denied, Errno.EACCES.linuxNumber)
             assertEquals(Err(refused), answers.tryReceive().getOrNull())
             answers.assertQuietAndOpen()
             assertEquals(emptySet(), kernel.watched())
@@ -490,7 +491,7 @@ class ChangesFakeWatchTest {
         runCurrent()
 
         assertEquals(5, answers.size())
-        val refused = FileError.WatchRefused(file, SystemCause.NoResources, Errno.ENOSPC.linux)
+        val refused = FileError.WatchRefused(file, SystemCause.NoResources, Errno.ENOSPC.linuxNumber)
         assertEquals(Err(refused), answers.tryReceive().getOrNull())
         wait(1.seconds)
         answers.assertQuietAndOpen()
@@ -506,7 +507,7 @@ class ChangesFakeWatchTest {
             .produceIn(backgroundScope)
         runCurrent()
         assertEquals(5, answers.size())
-        answers.takeRefusal(why = WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linux))
+        answers.takeRefusal(why = WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linuxNumber))
         wait(1.seconds)
 
         kernel.limitWatches(Int.MAX_VALUE)
@@ -527,7 +528,7 @@ class ChangesFakeWatchTest {
             .produceIn(backgroundScope)
         runCurrent()
 
-        val refused = FileError.WatchRefused(file, SystemCause.Denied, Errno.EACCES.linux)
+        val refused = FileError.WatchRefused(file, SystemCause.Denied, Errno.EACCES.linuxNumber)
         val seen = generateSequence { answers.tryReceive().getOrNull() }.toList()
         assertEquals(Err(refused), seen.lastOrNull(), "answers: $seen")
         wait(1.seconds)

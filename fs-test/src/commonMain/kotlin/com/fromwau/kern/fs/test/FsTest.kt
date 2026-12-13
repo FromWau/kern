@@ -7,6 +7,7 @@ import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.of
 import com.fromwau.kern.fs.pathError
+import com.fromwau.kern.fs.permissions
 import com.fromwau.kern.fs.setFilePermissions
 import com.fromwau.kern.fs.setLastModified
 import com.fromwau.kern.host.SystemCause
@@ -24,9 +25,10 @@ import kotlinx.io.files.SystemTemporaryDirectory
 /**
  * A new, empty folder of its own for a test, `kern-scratch-<uuid>` directly under the temp folder: `$TMPDIR` when it
  * names an absolute path, on every platform, and the platform's own temp folder otherwise. The path answered is the
- * temp folder's real one, with its links resolved, so it equals what `realPath()` gives for the scratch folder. It is
- * `755` whatever the umask, so a test that checks who may write a folder sees the same one on every machine. Nothing
- * removes it, so delete it with `deleteRecursively()` when the test is done.
+ * temp folder's real one, with its links resolved, so it equals what `realPath()` gives for the scratch folder. Where
+ * the platform has permissions it is `755` whatever the umask, so a test that checks who may write a folder sees the
+ * same one on every machine; WASI has none, so it keeps what the host gave it. Nothing removes it, so delete it
+ * with `deleteRecursively()` when the test is done.
  *
  * ```kotlin
  * val dir = scratchDir()
@@ -43,7 +45,9 @@ public fun scratchDir(): Path {
     val root = tempRoot(SystemVariables::get).canonicalPath()
     check(root is Result.Success) { "no temp folder for a scratch folder: $root" }
     val dir = Path(root.value, "kern-scratch-${Uuid.random()}")
-    val created = dir.createDirectories().flatMap { dir.chmod(SCRATCH_MODE) }
+    val created = dir.createDirectories().flatMap {
+        dir.permissions().flatMap { if (it == null) Ok(Unit) else dir.chmod(SCRATCH_MODE) }
+    }
     check(created is Result.Success) { "no scratch folder at $dir: $created" }
     return dir
 }

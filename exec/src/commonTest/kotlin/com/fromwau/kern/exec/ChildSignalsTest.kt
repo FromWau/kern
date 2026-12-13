@@ -4,6 +4,7 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.linuxNumber
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -72,7 +73,7 @@ class ChildSignalsTest {
 
         assertTrue(events.none { it is ChildEvent.Exited }, "$events")
         val failed = assertIs<ExecError.WaitFailed>(events.filterIsInstance<ChildEvent.Failed>().single().error)
-        assertEquals(SystemCause.NoChild to Errno.ECHILD.linux, failed.cause to failed.errno)
+        assertEquals(SystemCause.NoChild to Errno.ECHILD.linuxNumber, failed.cause to failed.errno)
     }
 
     @Test

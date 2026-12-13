@@ -2,6 +2,7 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,9 +47,9 @@ class StreamPlanTest {
 
     @Test
     fun `an inherited output this process has closed is dev null and no other failure is replaced`() {
-        assertEquals(StreamPlan.DevNull(write = true), StreamPlan.Inherited(1).instead(Errno.EBADF.linux))
-        assertEquals(null, StreamPlan.Inherited(1).instead(Errno.EMFILE.linux))
-        assertEquals(null, StreamPlan.Dup(7).instead(Errno.EBADF.linux))
+        assertEquals(StreamPlan.DevNull(write = true), StreamPlan.Inherited(1).instead(Errno.EBADF.linuxNumber))
+        assertEquals(null, StreamPlan.Inherited(1).instead(Errno.EMFILE.linuxNumber))
+        assertEquals(null, StreamPlan.Dup(7).instead(Errno.EBADF.linuxNumber))
     }
 
     @Test
@@ -86,8 +87,13 @@ class StreamPlanTest {
         val command = Command(argv, stderr = Output.File(Path("err.log")))
 
         assertEquals(
-            ExecError.OutputFileFailed(Path("err.log"), ChildStream.Stderr, SystemCause.Denied, Errno.EACCES.linux),
-            command.stderrPlan(childStdout = 7).failure(command, Errno.EACCES.linux),
+            ExecError.OutputFileFailed(
+                Path("err.log"),
+                ChildStream.Stderr,
+                SystemCause.Denied,
+                Errno.EACCES.linuxNumber,
+            ),
+            command.stderrPlan(childStdout = 7).failure(command, Errno.EACCES.linuxNumber),
         )
     }
 
@@ -103,7 +109,7 @@ class StreamPlanTest {
             Command(argv, stdout = Output.Inherit).stdoutPlan(),
         )
 
-        val tooMany = ExecError.StartFailed(argv, SystemCause.TooManyOpenFiles, Errno.EMFILE.linux)
-        plans.forEach { assertEquals(tooMany, it.failure(command, Errno.EMFILE.linux)) }
+        val tooMany = ExecError.StartFailed(argv, SystemCause.TooManyOpenFiles, Errno.EMFILE.linuxNumber)
+        plans.forEach { assertEquals(tooMany, it.failure(command, Errno.EMFILE.linuxNumber)) }
     }
 }

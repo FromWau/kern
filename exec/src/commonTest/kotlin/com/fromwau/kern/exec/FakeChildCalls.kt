@@ -1,6 +1,7 @@
 package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.test.support.linuxNumber
 
 /** One call a [FakeChildCalls] took, with its arguments. */
 sealed interface FakeCall {
@@ -23,7 +24,7 @@ internal class FakeChildCalls(vararg waits: Waited) : ChildCalls {
 
     override fun waitid(idType: Int, id: Int, options: Int): Waited {
         calls += FakeCall.Waitid(idType, id, options)
-        return waits.removeFirstOrNull() ?: Waited.Failed(Errno.ECHILD.linux)
+        return waits.removeFirstOrNull() ?: Waited.Failed(Errno.ECHILD.linuxNumber)
     }
 
     override fun kill(pid: Int, signal: Int): Int {

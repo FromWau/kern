@@ -3,6 +3,7 @@ package com.fromwau.kern.socket
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.test.support.linuxNumber
 
 /** A path of 108 bytes, one more than a socket address holds with its NUL. */
 internal val TOO_LONG_PATH: String = "/" + "s".repeat(107)
@@ -15,7 +16,7 @@ internal suspend fun pathTooLongAtLimitReport(): String {
     // A JVM reads each class from a file when first used, which it cannot at the limit: these use them all first.
     val _ = UnixSocket.connect(TOO_LONG_PATH)
     val _ = UnixSocketServer.listen(TOO_LONG_PATH)
-    val _ = SocketCall.Duplicate.failed(Errno.EMFILE.linux)
+    val _ = SocketCall.Duplicate.failed(Errno.EMFILE.linuxNumber)
     val (readEnd, writeEnd) = pipe()
     val held = mutableListOf<OwnedFd>()
     while (true) held += readEnd.dup().getOrElse { break }

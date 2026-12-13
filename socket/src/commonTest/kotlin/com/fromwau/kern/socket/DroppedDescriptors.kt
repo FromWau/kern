@@ -4,6 +4,7 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.map
+import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
@@ -20,7 +21,7 @@ internal suspend fun droppedDescriptorsReport(): String {
     peer.readExactly(1).assertSuccess()
     peer.takeReceivedFds(1).forEach(OwnedFd::close)
     val _ = peer.readExactly(-1)
-    val _ = SocketCall.Duplicate.failed(Errno.EMFILE.linux)
+    val _ = SocketCall.Duplicate.failed(Errno.EMFILE.linuxNumber)
     val _ = SocketError.DescriptorsDropped.toString()
 
     client.write(byteArrayOf(7), listOf(writeEnd)).assertSuccess()

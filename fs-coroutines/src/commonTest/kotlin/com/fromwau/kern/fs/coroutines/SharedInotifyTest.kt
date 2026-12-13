@@ -2,6 +2,7 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -96,7 +97,7 @@ class SharedInotifyTest {
 
         val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"), Path("/w/y") to setOf("a")))
 
-        assertEquals(WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linux), watch)
+        assertEquals(WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linuxNumber), watch)
         assertEquals(emptySet(), kernel.watched())
     }
 
@@ -106,27 +107,27 @@ class SharedInotifyTest {
 
         val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"), Path("/w/y") to setOf("a")))
 
-        assertEquals(WatchRefusal(SystemCause.Denied, Errno.EACCES.linux), watch)
+        assertEquals(WatchRefusal(SystemCause.Denied, Errno.EACCES.linuxNumber), watch)
         assertEquals(emptySet(), kernel.watched())
     }
 
     @Test
     fun `an instance the system will not open is Refused with its errno`() {
-        val kernel = FakeInotifyCalls(existing = setOf("/w/x"), initErrno = Errno.EMFILE.linux)
+        val kernel = FakeInotifyCalls(existing = setOf("/w/x"), initErrno = Errno.EMFILE.linuxNumber)
 
         val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")))
 
-        assertEquals(WatchRefusal(SystemCause.TooManyOpenFiles, Errno.EMFILE.linux), watch)
+        assertEquals(WatchRefusal(SystemCause.TooManyOpenFiles, Errno.EMFILE.linuxNumber), watch)
         assertEquals(emptySet(), kernel.openFds())
     }
 
     @Test
     fun `a wake the system will not open closes the instance and is Refused with its errno`() {
-        val kernel = FakeInotifyCalls(existing = setOf("/w/x"), eventfdErrno = Errno.EMFILE.linux)
+        val kernel = FakeInotifyCalls(existing = setOf("/w/x"), eventfdErrno = Errno.EMFILE.linuxNumber)
 
         val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")))
 
-        assertEquals(WatchRefusal(SystemCause.TooManyOpenFiles, Errno.EMFILE.linux), watch)
+        assertEquals(WatchRefusal(SystemCause.TooManyOpenFiles, Errno.EMFILE.linuxNumber), watch)
         assertEquals(emptySet(), kernel.openFds())
         assertEquals(emptySet(), kernel.watched())
     }
@@ -137,7 +138,7 @@ class SharedInotifyTest {
         val watch = assertIs<FolderWaker>(SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a"))))
 
         assertEquals(Wake.Refused, watch.next(WatchWaits))
-        assertEquals(WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linux), watch.refusal)
+        assertEquals(WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linuxNumber), watch.refusal)
         watch.close()
     }
 
@@ -210,7 +211,7 @@ class SharedInotifyTest {
 
         val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")), above = mapOf(Path("/w") to setOf("x")))
 
-        assertEquals(WatchRefusal(SystemCause.Denied, Errno.EACCES.linux), watch)
+        assertEquals(WatchRefusal(SystemCause.Denied, Errno.EACCES.linuxNumber), watch)
         assertEquals(emptySet(), kernel.watched())
     }
 
@@ -222,7 +223,7 @@ class SharedInotifyTest {
 
         val watch = SharedInotify(kernel).subscribe(mapOf(Path("/w/x") to setOf("a")), above)
 
-        assertEquals(WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linux), watch)
+        assertEquals(WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linuxNumber), watch)
         assertEquals(emptySet(), kernel.watched())
     }
 
@@ -238,7 +239,7 @@ class SharedInotifyTest {
 
         assertEquals(Wake.Changed, watch.nextNews())
         assertEquals(Wake.Refused, watch.next(WatchWaits))
-        assertEquals(WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linux), watch.refusal)
+        assertEquals(WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linuxNumber), watch.refusal)
         watch.close()
     }
 

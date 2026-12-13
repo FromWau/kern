@@ -12,6 +12,7 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.javaCommand
+import com.fromwau.kern.test.support.linuxNumber
 import com.fromwau.kern.test.support.runToEnd
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -202,7 +203,7 @@ class FolderWakerJvmTest {
 
             val watch = openFolderWaker(mapOf(locked to setOf("app.toml")))
 
-            assertEquals(WatchRefusal(SystemCause.Denied, Errno.EACCES.linux), watch)
+            assertEquals(WatchRefusal(SystemCause.Denied, Errno.EACCES.linuxNumber), watch)
         } finally {
             locked.chmod(0b111_000_000).assertSuccess()
             dir.deleteRecursively().assertSuccess()

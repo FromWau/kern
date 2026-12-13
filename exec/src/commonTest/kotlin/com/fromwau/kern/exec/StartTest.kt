@@ -4,6 +4,7 @@ import com.fromwau.kern.env.NameProblem
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
+import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -56,7 +57,7 @@ class StartTest {
         assertTrue(ChildEvent.Exited(0) in sh("printf 'echo hi\\n' > \"$1\" && chmod 755 \"$1\"", script).events())
 
         assertEquals(
-            Err(ExecError.StartFailed(listOf(script), SystemCause.NotExecutable, Errno.ENOEXEC.linux)),
+            Err(ExecError.StartFailed(listOf(script), SystemCause.NotExecutable, Errno.ENOEXEC.linuxNumber)),
             SystemStarter.start(Command(listOf(script))),
         )
     }
@@ -81,7 +82,7 @@ class StartTest {
 
             val started = SystemStarter.start(Command(listOf("/bin/echo"), workingDirectory = shut))
 
-            val denied = ExecError.StartFailed(listOf("/bin/echo"), SystemCause.Denied, Errno.EACCES.linux)
+            val denied = ExecError.StartFailed(listOf("/bin/echo"), SystemCause.Denied, Errno.EACCES.linuxNumber)
             assertEquals(Err(denied), started)
         }
 
@@ -96,7 +97,7 @@ class StartTest {
             try {
                 val started = SystemStarter.start(Command(listOf("/bin/echo"), workingDirectory = inside))
 
-                val denied = ExecError.StartFailed(listOf("/bin/echo"), SystemCause.Denied, Errno.EACCES.linux)
+                val denied = ExecError.StartFailed(listOf("/bin/echo"), SystemCause.Denied, Errno.EACCES.linuxNumber)
                 assertEquals(Err(denied), started)
             } finally {
                 val _ = sh("chmod 700 \"$1\"", Path(folder, "shut").toString()).events()
@@ -191,7 +192,7 @@ class StartTest {
 
         val argv = listOf("tool")
         assertEquals(
-            Err(ExecError.StartFailed(argv, SystemCause.Loop, Errno.ELOOP.linux)),
+            Err(ExecError.StartFailed(argv, SystemCause.Loop, Errno.ELOOP.linuxNumber)),
             SystemStarter.start(Command(argv, Environment.Exactly(mapOf("PATH" to "$loop:$open")))),
         )
     }
@@ -208,7 +209,7 @@ class StartTest {
     fun `a bare name longer than a file name may be is StartFailed NameTooLong`() {
         val argv = listOf("a".repeat(256))
         assertEquals(
-            Err(ExecError.StartFailed(argv, SystemCause.NameTooLong, Errno.ENAMETOOLONG.linux)),
+            Err(ExecError.StartFailed(argv, SystemCause.NameTooLong, Errno.ENAMETOOLONG.linuxNumber)),
             SystemStarter.start(Command(argv)),
         )
     }

@@ -6,7 +6,6 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import kotlinx.io.files.Path
 
-// fs makes no file calls on WASI, so neither do its helpers.
 public actual fun Path.hardLinkTo(target: Path): EmptyResult<FileError> =
     Err(FileError.Unsupported(this, NativeUnavailable.Wasi))
 

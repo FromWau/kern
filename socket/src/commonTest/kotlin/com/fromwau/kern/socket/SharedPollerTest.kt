@@ -9,6 +9,7 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
 import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineStart
@@ -100,8 +101,8 @@ class SharedPollerTest {
 
     @Test
     fun `an epoll that will not open is the error and starts no thread`() {
-        val tooMany = SocketError.Failed(SocketCall.EpollCreate, SystemCause.TooManyOpenFiles, Errno.EMFILE.linux)
-        kernel.epollCreateErrno = Errno.EMFILE.linux
+        val tooMany = SocketError.Failed(SocketCall.EpollCreate, SystemCause.TooManyOpenFiles, Errno.EMFILE.linuxNumber)
+        kernel.epollCreateErrno = Errno.EMFILE.linuxNumber
 
         assertEquals(Err(tooMany), poller.register(SOCKET).map { })
         assertEquals(0, kernel.running())
@@ -109,8 +110,8 @@ class SharedPollerTest {
 
     @Test
     fun `an eventfd that will not open closes the epoll and is the error`() {
-        val tooMany = SocketError.Failed(SocketCall.EventFd, SystemCause.TooManyOpenFiles, Errno.EMFILE.linux)
-        kernel.eventfdErrno = Errno.EMFILE.linux
+        val tooMany = SocketError.Failed(SocketCall.EventFd, SystemCause.TooManyOpenFiles, Errno.EMFILE.linuxNumber)
+        kernel.eventfdErrno = Errno.EMFILE.linuxNumber
 
         assertEquals(Err(tooMany), poller.register(SOCKET).map { })
         assertEquals(1, kernel.opened)
@@ -120,8 +121,8 @@ class SharedPollerTest {
 
     @Test
     fun `a wake the epoll will not hold closes both and is the error`() {
-        val noMemory = SocketError.Failed(SocketCall.EpollCtl, SystemCause.NoResources, Errno.ENOMEM.linux)
-        kernel.addWakeErrno = Errno.ENOMEM.linux
+        val noMemory = SocketError.Failed(SocketCall.EpollCtl, SystemCause.NoResources, Errno.ENOMEM.linuxNumber)
+        kernel.addWakeErrno = Errno.ENOMEM.linuxNumber
 
         assertEquals(Err(noMemory), poller.register(SOCKET).map { })
         assertEquals(1, kernel.opened)
@@ -131,7 +132,7 @@ class SharedPollerTest {
 
     @Test
     fun `a thread that will not start closes the epoll it was for`() {
-        val noThread = SocketError.Failed(SocketCall.ThreadCreate, SystemCause.NoResources, Errno.EAGAIN.linux)
+        val noThread = SocketError.Failed(SocketCall.ThreadCreate, SystemCause.NoResources, Errno.EAGAIN.linuxNumber)
         kernel.threadFailure = noThread
 
         assertEquals(Err(noThread), poller.register(SOCKET).map { })
@@ -145,7 +146,7 @@ class SharedPollerTest {
             val waiting = async(Dispatchers.Default) { readiness.awaitReadable() }
             eventually { SOCKET in kernel.armed() }
 
-            val badFd = SocketError.Failed(SocketCall.EpollWait, SystemCause.BadDescriptor, Errno.EBADF.linux)
+            val badFd = SocketError.Failed(SocketCall.EpollWait, SystemCause.BadDescriptor, Errno.EBADF.linuxNumber)
             kernel.failWait(badFd)
 
             assertEquals(Err(badFd), withTimeout(SETTLE) { waiting.await() })

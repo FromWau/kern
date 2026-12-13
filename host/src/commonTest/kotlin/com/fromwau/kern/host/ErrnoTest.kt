@@ -19,4 +19,10 @@ class ErrnoTest {
         assertEquals(Errno.entries, Errno.entries.map { Errno.namedOrNull(it.name) })
         assertNull(Errno.namedOrNull("ENOTANAME"))
     }
+
+    @Test
+    fun `Linux numbers a cross-device rename and too many links and has no ENOTCAPABLE`() = assertEquals(
+        listOf(18, 31, null),
+        listOf(Errno.EXDEV.linux, Errno.EMLINK.linux, Errno.ENOTCAPABLE.linux),
+    )
 }

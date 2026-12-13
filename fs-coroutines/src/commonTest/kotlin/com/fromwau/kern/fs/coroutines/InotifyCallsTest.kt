@@ -2,6 +2,7 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.test.support.linuxNumber
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -10,14 +11,14 @@ class InotifyCallsTest {
     @Test
     fun `a watch added is Added and a refused one carries its cause and errno`() {
         assertEquals(AddedWatch.Added(3), addedWatch(3, 0))
-        assertEquals(AddedWatch.Missing, addedWatch(-1, Errno.ENOENT.linux))
-        assertEquals(AddedWatch.Missing, addedWatch(-1, Errno.ENOTDIR.linux))
+        assertEquals(AddedWatch.Missing, addedWatch(-1, Errno.ENOENT.linuxNumber))
+        assertEquals(AddedWatch.Missing, addedWatch(-1, Errno.ENOTDIR.linuxNumber))
         assertEquals(WatchRefusal(SystemCause.Denied, EACCES), addedWatch(-1, EACCES))
     }
 
     @Test
     fun `the watch limit inotify_add_watch tells as ENOSPC is NoResources and not a full disk`() {
-        assertEquals(WatchRefusal(SystemCause.NoResources, 28), addedWatch(-1, Errno.ENOSPC.linux))
+        assertEquals(WatchRefusal(SystemCause.NoResources, 28), addedWatch(-1, Errno.ENOSPC.linuxNumber))
     }
 
     @Test
@@ -40,14 +41,14 @@ class InotifyCallsTest {
         assertEquals(InotifyWait.Ready, inotifyWait(ready = 1, wakeRevents = 0, errno = 0))
         assertEquals(InotifyWait.Quiet, inotifyWait(ready = 1, wakeRevents = 1, errno = 0))
         assertEquals(InotifyWait.Quiet, inotifyWait(ready = 0, wakeRevents = 0, errno = 0))
-        assertEquals(InotifyWait.Quiet, inotifyWait(ready = -1, wakeRevents = 0, errno = Errno.EINTR.linux))
+        assertEquals(InotifyWait.Quiet, inotifyWait(ready = -1, wakeRevents = 0, errno = Errno.EINTR.linuxNumber))
         assertEquals(InotifyWait.Failed, inotifyWait(ready = -1, wakeRevents = 0, errno = EBADF))
     }
 
     @Test
     fun `a read with nothing yet or interrupted is empty and any other failure is none`() {
-        assertEquals(emptyList(), failedRead(Errno.EAGAIN.linux))
-        assertEquals(emptyList(), failedRead(Errno.EINTR.linux))
+        assertEquals(emptyList(), failedRead(Errno.EAGAIN.linuxNumber))
+        assertEquals(emptyList(), failedRead(Errno.EINTR.linuxNumber))
         assertEquals(null, failedRead(EBADF))
     }
 

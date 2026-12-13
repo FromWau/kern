@@ -20,6 +20,7 @@ import platform.posix.EIO as EIO_HERE
 import platform.posix.EISDIR as EISDIR_HERE
 import platform.posix.ELOOP as ELOOP_HERE
 import platform.posix.EMFILE as EMFILE_HERE
+import platform.posix.EMLINK as EMLINK_HERE
 import platform.posix.ENAMETOOLONG as ENAMETOOLONG_HERE
 import platform.posix.ENFILE as ENFILE_HERE
 import platform.posix.ENOBUFS as ENOBUFS_HERE
@@ -36,6 +37,7 @@ import platform.posix.EPIPE as EPIPE_HERE
 import platform.posix.EROFS as EROFS_HERE
 import platform.posix.ESRCH as ESRCH_HERE
 import platform.posix.ETXTBSY as ETXTBSY_HERE
+import platform.posix.EXDEV as EXDEV_HERE
 
 // Darwin numbers several of these its own way, so each is read from its headers.
 @OptIn(ExperimentalForeignApi::class)
@@ -57,6 +59,7 @@ public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.ENOMEM -> ENOMEM_HERE
     Errno.EACCES -> EACCES_HERE
     Errno.EEXIST -> EEXIST_HERE
+    Errno.EXDEV -> EXDEV_HERE
     Errno.EINVAL -> EINVAL_HERE
     Errno.ENFILE -> ENFILE_HERE
     Errno.EMFILE -> EMFILE_HERE
@@ -64,6 +67,7 @@ public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.EFBIG -> EFBIG_HERE
     Errno.ENOSPC -> ENOSPC_HERE
     Errno.EROFS -> EROFS_HERE
+    Errno.EMLINK -> EMLINK_HERE
     Errno.EPIPE -> EPIPE_HERE
     Errno.EBUSY -> EBUSY_HERE
     Errno.ENAMETOOLONG -> ENAMETOOLONG_HERE
@@ -75,4 +79,5 @@ public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.ELOOP -> ELOOP_HERE
     Errno.ENOBUFS -> ENOBUFS_HERE
     Errno.EDQUOT -> EDQUOT_HERE
+    Errno.ENOTCAPABLE -> null
 }

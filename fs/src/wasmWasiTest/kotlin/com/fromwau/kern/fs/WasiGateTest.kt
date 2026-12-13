@@ -1,21 +1,27 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.result.Err
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlinx.io.files.Path
 
 class WasiGateTest {
-    private val path = Path("/tmp/kern-wasi/a.txt")
-
     @Test
-    fun `every call answers Unsupported Wasi`() {
-        val answers = answersOf(everyResultCall(path, other = Path("/tmp/kern-wasi/b.txt")))
-        assertEquals(emptyMap(), notUnsupported(answers, NativeUnavailable.Wasi))
+    fun `no preopen at all answers Unsupported Wasi`() {
+        val path = Path("/tmp/kern-wasi/a.txt")
+        assertEquals(FileError.Unsupported(path, NativeUnavailable.Wasi), unsupportedFor(emptyList(), path))
     }
 
     @Test
-    fun `the calls with no error channel answer as for a path that cannot be looked up`() {
-        assertEquals(plainAnswersWithoutFiles(path), answersOf(everyPlainCall(path)))
+    fun `a path under no preopen is NotFound`() {
+        val path = Path("/elsewhere/a.txt")
+        assertEquals(Err(FileError.NotFound(path)), path.info())
+    }
+
+    @Test
+    fun `the gate lets a pre-opened path through`() {
+        assertNull(unsupportedHere(Path("/tmp/kern-wasi/a.txt")))
     }
 }

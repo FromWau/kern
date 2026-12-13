@@ -4,14 +4,14 @@ import com.fromwau.kern.text.InternalKernApi
 
 /**
  * The error numbers kern tells apart, each with the [cause] it stands for and its value on Linux and in WASI preview1.
- * Linux numbers them the same on every CPU Linux and Android run on. WASI preview1 numbers them by their place in the
- * `errno` enum of wasi_snapshot_preview1's `typenames.witx`. Other systems number them their own way, as [valueHere]
- * answers.
+ * Linux numbers them the same on every CPU Linux and Android run on, and has no [linux] number for a WASI-only one.
+ * WASI preview1 numbers them by their place in the `errno` enum of wasi_snapshot_preview1's `typenames.witx`. Other
+ * systems number them their own way, as [valueHere] answers.
  */
 @InternalKernApi
 public enum class Errno(
     public val cause: SystemCause,
-    public val linux: Int,
+    public val linux: Int?,
     public val wasi: Int,
 ) {
     EPERM(SystemCause.Denied, 1, 63),
@@ -29,6 +29,7 @@ public enum class Errno(
     EACCES(SystemCause.Denied, 13, 2),
     EBUSY(SystemCause.Busy, 16, 10),
     EEXIST(SystemCause.AlreadyExists, 17, 20),
+    EXDEV(SystemCause.Other, 18, 75),
 
     /** A folder on the way is a file: the path cannot resolve, so nothing is there. */
     ENOTDIR(SystemCause.NotFound, 20, 54),
@@ -40,6 +41,7 @@ public enum class Errno(
     EFBIG(SystemCause.FileTooLarge, 27, 22),
     ENOSPC(SystemCause.NoSpace, 28, 51),
     EROFS(SystemCause.ReadOnly, 30, 69),
+    EMLINK(SystemCause.Other, 31, 34),
     EPIPE(SystemCause.Other, 32, 64),
     ENAMETOOLONG(SystemCause.NameTooLong, 36, 37),
     ENOSYS(SystemCause.Unsupported, 38, 52),
@@ -52,6 +54,9 @@ public enum class Errno(
     ENOBUFS(SystemCause.NoResources, 105, 42),
     ECONNREFUSED(SystemCause.Other, 111, 14),
     EDQUOT(SystemCause.NoSpace, 122, 19),
+
+    /** A WASI host refuses a path or right outside what it granted, such as a path leaving a pre-opened folder. */
+    ENOTCAPABLE(SystemCause.Denied, linux = null, wasi = 76),
     ;
 
     public companion object {

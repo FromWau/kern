@@ -19,6 +19,7 @@ import platform.posix.EIO
 import platform.posix.EISDIR
 import platform.posix.ELOOP
 import platform.posix.EMFILE
+import platform.posix.EMLINK
 import platform.posix.ENAMETOOLONG
 import platform.posix.ENFILE
 import platform.posix.ENOBUFS
@@ -35,6 +36,7 @@ import platform.posix.EPIPE
 import platform.posix.EROFS
 import platform.posix.ESRCH
 import platform.posix.ETXTBSY
+import platform.posix.EXDEV
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -53,9 +55,10 @@ class ErrnoLinuxTest {
             Errno.ECONNREFUSED to ECONNREFUSED, Errno.EBUSY to EBUSY,
             Errno.EDQUOT to EDQUOT, Errno.ENXIO to ENXIO, Errno.ENOTDIR to ENOTDIR, Errno.ESRCH to ESRCH,
             Errno.ENOEXEC to ENOEXEC, Errno.EPIPE to EPIPE, Errno.ECONNRESET to ECONNRESET,
-            Errno.EISDIR to EISDIR, Errno.ENOSYS to ENOSYS, Errno.ENOTSUP to ENOTSUP,
+            Errno.EISDIR to EISDIR, Errno.ENOSYS to ENOSYS, Errno.ENOTSUP to ENOTSUP, Errno.EXDEV to EXDEV,
+            Errno.EMLINK to EMLINK,
         )
-        assertEquals(Errno.entries.toSet(), system.keys)
+        assertEquals(Errno.entries.filter { it.linux != null }.toSet(), system.keys)
         system.forEach { (name, value) -> assertEquals(value, name.linux, "$name") }
     }
 }

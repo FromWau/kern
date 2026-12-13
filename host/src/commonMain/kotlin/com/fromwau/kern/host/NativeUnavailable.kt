@@ -24,8 +24,9 @@ public enum class NativeUnavailable {
     Browser,
 
     /**
-     * kern makes no WASI file calls, since Kotlin's Node.js runner hands a WASI program no folder to open. Build the
-     * code for JS or wasmJs and run it on Node.js instead.
+     * A WASI host cannot do what was asked. Either it pre-opened no folder, so no path can be reached: pass one, such
+     * as wasmtime's `--dir` or the `preopens` of Node's `WASI`. Or WASI preview1 has no such call, as for file locks,
+     * permission bits and FIFOs: build the code for JS or wasmJs and run it on Node.js instead.
      */
     Wasi,
 

@@ -88,6 +88,11 @@ kotlin {
             implementation(project(":result-test"))
             implementation(libs.kotlinx.coroutines.test)
         }
+
+        wasmWasiTest.dependencies {
+            // The WASI preopen driver test reads TMPDIR.
+            implementation(project(":env"))
+        }
     }
 }
 
@@ -110,14 +115,23 @@ val nodeWithFfi = "26.15.0"
 plugins.withType<NodeJsPlugin> { the<NodeJsEnvSpec>().version = nodeWithFfi }
 plugins.withType<WasmNodeJsPlugin> { the<WasmNodeJsEnvSpec>().version = nodeWithFfi }
 
-// WASI has no files: every file test would answer Unsupported there, so only the gate tests run on it.
-val gateTests = listOf(
-    "com.fromwau.kern.fs.BrowserGateTest",
-    "com.fromwau.kern.fs.NodeBindingsTest",
+// The WASI tests get /tmp pre-opened, which is where TMPDIR points.
+wasiTestPreopen()
+
+// The test classes WASI runs, by name: those whose calls fs makes on WASI.
+val wasiReadyTests = listOf(
+    "com.fromwau.kern.fs.PreopensTest",
+    "com.fromwau.kern.fs.WasiCallsTest",
     "com.fromwau.kern.fs.WasiGateTest",
+    "com.fromwau.kern.fs.WasiPreopenDriverTest",
+    "com.fromwau.kern.fs.WasiFilesTest",
+    "com.fromwau.kern.fs.PathNamesTest",
+    "com.fromwau.kern.fs.EmptyPathTest",
+    "com.fromwau.kern.fs.FolderNamesTest",
+    "com.fromwau.kern.fs.PermissionsTest",
 )
 tasks.withType<KotlinJsTest>().configureEach {
-    if ("Wasi" in name) gateTests.forEach(filter::includeTestsMatching)
+    if ("Wasi" in name) wasiReadyTests.forEach(filter::includeTestsMatching)
     // node:ffi warns that it is experimental on first use.
     nodeJsArgs += "--disable-warning=ExperimentalWarning"
 }
