@@ -156,10 +156,11 @@ public interface Terminal {
 
     /**
      * Calls [block] once with [writeResult], once every write so far has landed or failed: the form of
-     * [awaitWriteResult] for code that does not suspend, such as a Kotlin/Native `main`.
+     * [awaitWriteResult] for code that does not suspend, such as a Kotlin/Native `main`. The example ends the process
+     * with kern:process's `exit`, which every target has.
      *
      * ```kotlin
-     * terminal.afterWrites { written -> exitProcess(if (written is Result.Success) 0 else 1) }
+     * terminal.afterWrites { written -> exit(if (written is Result.Success) 0 else 1) }
      * ```
      *
      * Make it your last call. On the JVM, Android, Kotlin/Native and WASI [block] runs before this returns, so code

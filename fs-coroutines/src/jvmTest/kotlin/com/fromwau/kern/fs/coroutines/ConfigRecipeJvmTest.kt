@@ -84,6 +84,10 @@ class ConfigRecipeJvmTest {
 
     private suspend fun ReceiveChannel<String>.next(): String = withTimeout(10.seconds) { receive() }
 
+    private suspend fun ReceiveChannel<String>.nextOtherThan(repeated: String): String {
+        while (true) next().let { if (it != repeated) return it }
+    }
+
     /** Whether nothing more came for a while. */
     private suspend fun ReceiveChannel<String>.quiet(): Boolean =
         withTimeoutOrNull(300.milliseconds) { receive() } == null
@@ -240,7 +244,9 @@ class ConfigRecipeJvmTest {
         watching(config) {
             assertEquals("$config is not yours alone", printed.next())
             config.delete().assertSuccess()
-            assertEquals("$config is not there, so nothing new is loaded", printed.next())
+            // A read woken mid-unlink can still open the file, now with no links: a change, so it is refused again.
+            val afterDelete = printed.nextOtherThan("$config is not yours alone")
+            assertEquals("$config is not there, so nothing new is loaded", afterDelete)
             // A rename puts the unsafe config back in one step, so no change ever sees it safe.
             Files.move(Paths.get(unsafeCopy.toString()), Paths.get(config.toString()))
             assertEquals("$config is not yours alone", printed.next())

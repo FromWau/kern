@@ -14,9 +14,22 @@ package com.fromwau.kern.process
  * terminal.afterWrites { written -> exit(if (written is Result.Success) 0 else 1) }
  * ```
  *
- * WASI ends with `proc_exit`. Under Node, the loader Kotlin generates for WASI lets `proc_exit` unwind as an
- * exception instead: a `catch` of `Throwable` catches it and the code after it runs on, and uncaught it ends Node with
- * 1. A WASI runtime such as wasmtime ends the process with [code].
+ * WASI ends with `proc_exit`. A WASI runtime such as wasmtime ends the process with [code], and so does Node when its
+ * `WASI` is made with `returnOnExit: false`. The loader Kotlin generates for Node leaves that option out, and there
+ * [code] is lost: Node ends with 0. Inside a `try` that catches `Throwable`, that `catch` receives the exit as an
+ * exception and the program runs on. A `suspend fun main` that calls a suspend function runs its whole body inside such
+ * a `catch`, so Node ends with 1 and an uncaught `WebAssembly.Exception`. Under Node, run the module with a loader of
+ * your own:
+ *
+ * ```js
+ * import { WASI } from 'node:wasi';
+ * import { argv, env } from 'node:process';
+ * import { readFileSync } from 'node:fs';
+ *
+ * const wasi = new WASI({ version: 'preview1', args: argv.slice(1), env, returnOnExit: false });
+ * const module = new WebAssembly.Module(readFileSync(new URL('./your-app.wasm', import.meta.url)));
+ * wasi.start(new WebAssembly.Instance(module, wasi.getImportObject()));
+ * ```
  *
  * A browser page has no process to end: there it throws [UnsupportedOperationException], as Rust aborts on a target
  * without one.

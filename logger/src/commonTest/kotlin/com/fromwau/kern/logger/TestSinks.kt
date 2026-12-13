@@ -34,6 +34,7 @@ internal class Recorder(
     val messages: List<String>
         get() = entries.map { it.message }
 
+    /** Writes begun, counted before the entry is recorded: to read what a write put in, wait on [entries] instead. */
     val attempts: Int
         get() = lock.withLock { attemptCount }
 
@@ -87,6 +88,7 @@ internal class BatchRecorder(
     val batches: List<List<LogEntry>>
         get() = lock.withLock { recorded.toList() }
 
+    /** Calls begun, counted before the batch is recorded: to read what a call wrote, wait on [batches] instead. */
     val calls: Int
         get() = lock.withLock { callCount }
 

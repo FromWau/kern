@@ -101,7 +101,8 @@ public class InstalledSink internal constructor(
     private val waiters = AtomicInt(0)
     private val progress = MutableStateFlow(0L)
 
-    // Guards the gap, which a close dropping entries and the worker both move, and the throws reported.
+    // Guards the gap, which a close dropping entries, the worker and a fold of what overflowed all move, and the
+    // throws reported.
     private val lock = reentrantLock()
     private var gap: Gap? = null
 
@@ -336,6 +337,9 @@ public class InstalledSink internal constructor(
 
     /** Runs on a close right before it takes the sink to close it, so a test can change the sink's state first. */
     internal var beforeCloseCall: () -> Unit = {}
+
+    /** Runs as a fold takes what a full queue dropped, before health counts it, so a test can read health then. */
+    internal var afterOverflowTaken: () -> Unit = {}
 
     /** Runs on the worker right after its close of a removed, drained sink, so a test can add the sink back then. */
     internal var afterRetiringClose: () -> Unit = {}
@@ -817,21 +821,24 @@ public class InstalledSink internal constructor(
 
     /** Moves what a full queue dropped into the pending gap and [SinkHealth.dropped]. */
     private fun foldOverflow() {
-        if (overflowed.load() == 0L) return
-        val count = overflowed.exchange(0)
-        if (count == 0L) return
-        // A drop racing this fold may lend its time to one fold and its count to the next.
-        val from = overflowFrom.exchange(NO_TIME)
-        val to = overflowTo.exchange(NO_TIME)
-        val first = from.takeIf { it != NO_TIME } ?: to
-        val last = to.takeIf { it != NO_TIME } ?: from
-        val span = if (first == NO_TIME) {
-            Clock.System.now().let { Gap(count, it, it) }
-        } else {
-            Gap(count, minOf(first, last).toInstant(), maxOf(first, last).toInstant())
+        // Whole under the lock: a reader finding the count already taken waits until health shows it.
+        lock.withLock {
+            val count = overflowed.exchange(0)
+            if (count == 0L) return
+            afterOverflowTaken()
+            // A drop racing this fold may lend its time to one fold and its count to the next.
+            val from = overflowFrom.exchange(NO_TIME)
+            val to = overflowTo.exchange(NO_TIME)
+            val first = from.takeIf { it != NO_TIME } ?: to
+            val last = to.takeIf { it != NO_TIME } ?: from
+            val span = if (first == NO_TIME) {
+                Clock.System.now().let { Gap(count, it, it) }
+            } else {
+                Gap(count, minOf(first, last).toInstant(), maxOf(first, last).toInstant())
+            }
+            gap = span.plus(gap)
+            mutableHealth.update { it.copy(dropped = it.dropped + count) }
         }
-        lock.withLock { gap = span.plus(gap) }
-        mutableHealth.update { it.copy(dropped = it.dropped + count) }
     }
 
     /** Takes the pending gap, what a full queue dropped included, leaving none. */

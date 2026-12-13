@@ -628,6 +628,36 @@ class ThreadedTest {
     }
 
     @Test
+    fun `health read while the worker counts what a full queue dropped includes that drop`() = runTest {
+        val release = Gate()
+        val sink = Recorder(
+            capacity = 1,
+            drop = DropPolicy.NEWEST,
+            onWrite = { if (it.message == "first") release.await() },
+        )
+        val installed = logger.addOrFail(sink)
+        logger.tag("app").i { "first" }
+        eventually { sink.attempts == 1 }
+        logger.tag("app").i { "queued" }
+        logger.tag("app").i { "dropped" }
+        val counting = Gate()
+        val resume = Gate()
+        installed.afterOverflowTaken = {
+            counting.open()
+            resume.await()
+        }
+        release.open()
+        counting.await()
+
+        val read = async(Dispatchers.Default) { installed.health.value.dropped }
+        // A read that returns while the worker is still counting would report the drop as missing.
+        val _ = withTimeoutOrNull(200.milliseconds) { read.await() }
+        resume.open()
+
+        assertEquals(1L, read.await())
+    }
+
+    @Test
     fun `a Retry write still running when close gives up is pending and dropped once it fails`() = runTest {
         val release = Gate()
         val sink = Recorder(
@@ -882,7 +912,7 @@ class ThreadedTest {
         assertEquals(Ok(Flushed.FullyWritten), withContext(Dispatchers.Default) { logger.flush(5.seconds) })
 
         logger.tag("app").i { "lone" }
-        eventually { sink.calls == 3 }
+        eventually { sink.batches.size == 3 }
 
         val messages = sink.batches.map { batch -> batch.map { it.message } }
         assertEquals(listOf(listOf("first"), List(5) { "queued $it" }, listOf("lone")), messages)
@@ -936,7 +966,7 @@ class ThreadedTest {
 
         val flushed = withContext(Dispatchers.Default) { logger.flush(5.seconds) }
         logger.tag("app").i { "after" }
-        eventually { sink.calls == 3 }
+        eventually { sink.batches.size == 2 }
 
         assertEquals(Err(FlushError.Lost(mapOf(installed.name to 5L), emptyMap())), flushed)
         assertEquals(5, installed.health.value.dropped)
