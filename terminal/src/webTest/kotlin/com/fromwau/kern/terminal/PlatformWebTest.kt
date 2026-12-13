@@ -16,6 +16,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /** Runs under Node, where the test task's output is captured rather than a terminal. */
 class PlatformWebTest {
@@ -55,6 +56,73 @@ class PlatformWebTest {
             assertEquals(Ok(Unit), terminal.writeResult(Stream.Err))
         } finally {
             forgetStdoutError()
+        }
+    }
+
+    @Test
+    fun `a pipe whose reader has gone is a broken pipe at once without yielding to Node`() {
+        // Windows has no FIFO to open without blocking.
+        if (isWindows()) return
+        pointStdoutAt(pipeWithoutReader(), queued = false)
+        try {
+            val terminal = defaultTerminal()
+            terminal.out("lost\n")
+
+            assertEquals(Err(WriteError.BrokenPipe(Stream.Out)), terminal.writeResult(Stream.Out))
+            assertEquals(0, stdoutChunksWritten())
+        } finally {
+            restoreStdoutStream()
+            removePipe()
+        }
+    }
+
+    @Test
+    fun `a full pipe holds the writer until another process has read all of it`() = runTest {
+        if (isWindows()) return@runTest
+        pointStdoutAt(pipeReadByAnotherProcess(), queued = false)
+        try {
+            val text = "kern äöü €\n".repeat(100_000)
+            val terminal = defaultTerminal()
+            terminal.out(text)
+
+            assertEquals(Ok(Unit), terminal.writeResult(Stream.Out))
+            assertEquals(0, stdoutChunksWritten())
+            val copied = suspendCoroutine { read -> endPipeAndAwaitWhatWasRead { read.resume(it) } }
+            assertEquals(text.length, copied.length)
+            assertTrue(copied == text, "the copy differs from the text written")
+        } finally {
+            restoreStdoutStream()
+            removePipe()
+        }
+    }
+
+    @Test
+    fun `text after text the stream still holds is written through the stream to keep the order`() {
+        if (isWindows()) return
+        pointStdoutAt(pipeWithoutReader(), queued = true)
+        try {
+            val terminal = defaultTerminal()
+            terminal.out("in order\n")
+
+            assertEquals(Ok(Unit), terminal.writeResult(Stream.Out))
+            assertEquals(1, stdoutChunksWritten())
+        } finally {
+            restoreStdoutStream()
+            removePipe()
+        }
+    }
+
+    @Test
+    fun `a stream with no descriptor of its own as in a worker thread is written through the stream`() {
+        pointStdoutAt(NO_DESCRIPTOR, queued = false)
+        try {
+            val terminal = defaultTerminal()
+            terminal.out("through the stream\n")
+
+            assertEquals(Ok(Unit), terminal.writeResult(Stream.Out))
+            assertEquals(1, stdoutChunksWritten())
+        } finally {
+            restoreStdoutStream()
         }
     }
 
@@ -291,22 +359,114 @@ private fun closeQuietPipe(): Unit = js(
     }""",
 )
 
+// The write end of a pipe whose only reader has closed, so every write to it fails with EPIPE.
+private fun pipeWithoutReader(): Int = js(
+    """(() => {
+        const fs = process.getBuiltinModule('fs');
+        const fifo = process.getBuiltinModule('path').join(
+            process.getBuiltinModule('os').tmpdir(), 'kern-terminal-gone-' + process.pid + '-' + Date.now());
+        process.getBuiltinModule('child_process').execFileSync('mkfifo', [fifo]);
+        const reader = fs.openSync(fifo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+        const writer = fs.openSync(fifo, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
+        fs.closeSync(reader);
+        globalThis.kernPipe = { fifo, writer, reader: -1 };
+        return writer;
+    })()""",
+)
+
+// The write end of a pipe that a cat in another process copies to a file, so a write larger than the pipe holds
+// must wait for it to read.
+private fun pipeReadByAnotherProcess(): Int = js(
+    """(() => {
+        const fs = process.getBuiltinModule('fs');
+        const base = process.getBuiltinModule('path').join(
+            process.getBuiltinModule('os').tmpdir(), 'kern-terminal-read-' + process.pid + '-' + Date.now());
+        const pipe = { fifo: base + '.fifo', copy: base + '.txt', writer: -1, reader: -1 };
+        process.getBuiltinModule('child_process').execFileSync('mkfifo', [pipe.fifo]);
+        globalThis.kernPipe = pipe;
+        pipe.reader = fs.openSync(pipe.fifo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+        pipe.writer = fs.openSync(pipe.fifo, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
+        const out = fs.openSync(pipe.copy, 'w');
+        try {
+            pipe.cat = process.getBuiltinModule('child_process')
+                .spawn('cat', [pipe.fifo], { stdio: ['ignore', out, 'inherit'] });
+        } finally {
+            fs.closeSync(out);
+        }
+        return pipe.writer;
+    })()""",
+)
+
+// Closes the pipe's write end, so the cat reaches its end, and hands [read] what it copied once it has exited.
+private fun endPipeAndAwaitWhatWasRead(read: (String) -> Unit): Unit = js(
+    """{
+        const fs = process.getBuiltinModule('fs');
+        const pipe = globalThis.kernPipe;
+        fs.closeSync(pipe.writer);
+        pipe.writer = -1;
+        pipe.cat.on('exit', () => read(fs.readFileSync(pipe.copy, 'utf8')));
+    }""",
+)
+
+private const val NO_DESCRIPTOR = -1
+
+// Standard output as a stream on [fd], or on none when it is [NO_DESCRIPTOR], that is not a terminal, with text still
+// held by the stream when [queued]. Its write counts the chunks written through the stream.
+private fun pointStdoutAt(fd: Int, queued: Boolean): Unit = js(
+    """{
+        const s = process.stdout;
+        s.kernRealFd = s.fd;
+        s.fd = fd < 0 ? undefined : fd;
+        s.isTTY = undefined;
+        Object.defineProperty(s, 'writableLength', { value: queued ? 1 : 0, configurable: true });
+        s.kernRealWrite = s.write;
+        s.kernChunks = 0;
+        s.write = function (chunk) {
+            if (chunk.length > 0) s.kernChunks++;
+            return true;
+        };
+    }""",
+)
+
+private fun restoreStdoutStream(): Unit = js(
+    """{
+        const s = process.stdout;
+        s.write = s.kernRealWrite;
+        delete s.writableLength;
+        s.fd = s.kernRealFd;
+    }""",
+)
+
+private fun removePipe(): Unit = js(
+    """{
+        const fs = process.getBuiltinModule('fs');
+        const pipe = globalThis.kernPipe;
+        if (pipe.writer >= 0) fs.closeSync(pipe.writer);
+        if (pipe.reader >= 0) fs.closeSync(pipe.reader);
+        if (pipe.cat) pipe.cat.kill();
+        if (pipe.copy) fs.rmSync(pipe.copy, { force: true });
+        fs.rmSync(pipe.fifo);
+        delete globalThis.kernPipe;
+    }""",
+)
+
 private fun setStdoutIsTty(value: Boolean): Unit = js("{ process.stdout.isTTY = value ? true : undefined; }")
 
 // As Node does when the reader of a pipe has gone: an error event after the write returned.
 private fun emitStdoutError(code: String): Unit =
     js("{ const e = new Error('write ' + code); e.code = code; process.stdout.emit('error', e); }")
 
-// As Node does for a full disk or a closed pipe: the write returns, and the failure, a system error with its errno
-// name as code and libuv's negated number as errno, comes later, to the callback of every write still waiting and
-// then as the stream's error event. Callbacks run in the order the writes were made. Only text fails, so an empty
-// write learns of the failure only by waiting for the one before it. Nothing reaches the real standard output, and
-// once restoreStdoutWrite puts the double away, its late callbacks do nothing, so a test that ends before them
-// cannot leave a failure for the next one.
+// As Node does on a terminal it writes later, Windows' console: the write returns, and the failure, a system error with
+// its errno name as code and libuv's negated number as errno, comes later, to the callback of every write still waiting
+// and then as the stream's error event. Callbacks run in the order the writes were made. Only text fails, so an empty
+// write learns of the failure only by waiting for the one before it. Nothing reaches the real standard output, and once
+// restoreStdoutWrite puts the double away, its late callbacks do nothing, so a test that ends before them cannot leave
+// a failure for the next one.
 private fun failStdoutWritesLater(code: String, errno: Int): Unit = js(
     """{
         const s = process.stdout;
         s.kernRealWrite = s.write;
+        s.isTTY = true;
         let failure = null;
         let previous = Promise.resolve();
         let putAway = false;
@@ -331,11 +491,13 @@ private fun failStdoutWritesLater(code: String, errno: Int): Unit = js(
     }""",
 )
 
-// Like Node, each write is answered later, in order; it notes a chunk written while an earlier write is unanswered.
+// Like Node on a terminal it writes later, each write is answered later, in order; it notes a chunk written while an
+// earlier write is unanswered.
 private fun answerStdoutWritesLater(): Unit = js(
     """{
         const s = process.stdout;
         s.kernRealWrite = s.write;
+        s.isTTY = true;
         let previous = Promise.resolve();
         let unanswered = 0;
         let putAway = false;
@@ -397,7 +559,7 @@ private fun forgetStderrError(): Unit = js("{ process.stderr[Symbol.for('kern.te
 
 private fun restoreStdoutWrite(): Unit = js(
     "{ const s = process.stdout; if (s.kernPutDoubleAway) s.kernPutDoubleAway(); delete s.kernPutDoubleAway; " +
-        "s.write = s.kernRealWrite; }",
+        "s.write = s.kernRealWrite; s.isTTY = undefined; }",
 )
 
 private fun forgetStdoutError(): Unit = js("{ process.stdout[Symbol.for('kern.terminal.writeError')] = null; }")

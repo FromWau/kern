@@ -11,9 +11,10 @@ import com.fromwau.kern.result.Result
 import kotlin.js.ExperimentalWasmJsInterop
 
 /**
- * Node's process streams when running under Node, and the console in a browser, which is never a terminal. Node
- * reports a broken pipe as an `error` event after the write returns, which would end the process unhandled; it is
- * kept instead and reported from the next write on.
+ * Node's process streams when running under Node, and the console in a browser, which is never a terminal. Under
+ * Node a pipe or a file is written synchronously, so a closed pipe fails the write itself and a full one holds the
+ * writer, as on every other platform. A stream's own failure comes as an `error` event after the write returns, which
+ * would end the process unhandled, so it is kept instead and reported from the next write on.
  */
 internal actual fun platformIo(): PlatformIo = if (isNode()) nodePlatformIo() else browserPlatformIo()
 
@@ -108,10 +109,38 @@ private fun nodeIsTty(stdout: Boolean): Boolean = js("(stdout ? process.stdout :
 
 private fun nodeColumns(): Int = js("process.stdout.columns || process.stderr.columns || 0")
 
+// The stream writes a pipe on Linux and macOS later, so a writer that never yields would queue without end and never
+// see the reader go. Anything but a terminal is written with writeSync instead, which fails at once, waiting out the
+// EAGAIN of a full pipe the stream made non-blocking. The stream still writes while it holds text, to keep the order,
+// and when it has no fd of its own, as in a worker thread.
 /** Writes [text] to standard output or error, and whether the write threw, keeping what it threw at [THROWN_ERROR]. */
 private fun nodeWriteThrew(stdout: Boolean, text: String): Boolean = js(
-    "(() => { const s = stdout ? process.stdout : process.stderr; try { s.write(text); return false; } " +
-        "catch (e) { s[Symbol.for('kern.terminal.thrownError')] = e; return true; } })()",
+    """(() => {
+        const s = stdout ? process.stdout : process.stderr;
+        try {
+            const fd = !s.isTTY && s.writableLength === 0 && typeof s.fd === 'number' ? s.fd : -1;
+            if (fd < 0) {
+                s.write(text);
+                return false;
+            }
+            const fs = typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('fs') : require('fs');
+            const bytes = Buffer.from(text, 'utf8');
+            let pause = null;
+            for (let at = 0; at < bytes.length;) {
+                try {
+                    at += fs.writeSync(fd, bytes, at, bytes.length - at);
+                } catch (e) {
+                    if (e == null || e.code !== 'EAGAIN') throw e;
+                    pause = pause || new Int32Array(new SharedArrayBuffer(4));
+                    Atomics.wait(pause, 0, 0, 1);
+                }
+            }
+            return false;
+        } catch (e) {
+            s[Symbol.for('kern.terminal.thrownError')] = e;
+            return true;
+        }
+    })()""",
 )
 
 // Process-wide, like the streams: one listener each, however many terminals are made, keeping the first error.
