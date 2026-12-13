@@ -99,8 +99,9 @@ class LeftoverNameTest {
     }
 
     @Test
-    fun `tryLock refuses to make a lock file with a leftover name`() = assertRefusedToMake { name ->
-        writer.tryLock(name).map { it.close() }
+    fun `tryLock refuses to make a lock file with a leftover name`() {
+        if (!locksHere) return println(NO_LOCKS)
+        assertRefusedToMake { name -> writer.tryLock(name).map { it.close() } }
     }
 
     @Test

@@ -15,7 +15,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class AppendingTest {
     private val dir = newTempDir()
@@ -91,7 +90,7 @@ class AppendingTest {
         val opened = nested.openAppend().assertSuccess()
         opened.close()
 
-        assertTrue(SystemFileSystem.exists(nested))
+        assertTrue(followedExists(nested))
         assertEquals(nested, opened.path)
     }
 
@@ -111,7 +110,7 @@ class AppendingTest {
         val path = Path(logs, "new", "..")
 
         assertEquals(Err(FileError.NotRegularFile(path, FileType.Directory)), path.openAppend())
-        assertFalse(SystemFileSystem.exists(logs / "new"))
+        assertFalse(followedExists(logs / "new"))
     }
 
     @Test
@@ -180,6 +179,7 @@ class AppendingTest {
 
     @Test
     fun `ownerOnly narrows a log others may read before the first append`() {
+        if (!chmodHere) return println(NO_CHMOD)
         file.writeRaw("old\n")
         file.chmod(0b110_100_100).assertSuccess()
 
@@ -195,7 +195,7 @@ class AppendingTest {
     fun `a reopen with ownerOnly creates the new log only its owner may read and write`() {
         file.openAppend(Reopen.WhenMoved(), ownerOnly = true).assertSuccess().use {
             it.appendLine("before").assertSuccess()
-            SystemFileSystem.atomicMove(file, dir / "app.log.1")
+            fileCalls.move(file, dir / "app.log.1")
             it.appendLine("after").assertSuccess()
         }
 
@@ -205,6 +205,7 @@ class AppendingTest {
 
     @Test
     fun `a writer reopen with replaceLink replaces a link put at the name and leaves what it led to alone`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val inside = (dir / "inside").also { createDirectoriesRaw(it) }
         val outside = (dir / "outside.log").writeRaw("")
         val log = inside / "app.log"
@@ -212,7 +213,7 @@ class AppendingTest {
         val writer = inside.writer().assertSuccess()
         writer.openAppend("app.log", Reopen.WhenMoved(), replaceLink = true).assertSuccess().use {
             it.appendLine("before").assertSuccess()
-            SystemFileSystem.atomicMove(log, inside / "app.log.1")
+            fileCalls.move(log, inside / "app.log.1")
             links.make(log, outside)
 
             it.appendLine("after").assertSuccess()

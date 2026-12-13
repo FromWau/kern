@@ -22,7 +22,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class WriterTest {
     private val dir = newTempDir()
@@ -35,8 +34,8 @@ class WriterTest {
     @AfterTest
     fun cleanUp() {
         writer.close()
-        dir.chmod(0b111_000_000).assertSuccess()
-        if (SystemFileSystem.exists(rootPath)) rootPath.chmod(0b111_000_000).assertSuccess()
+        if (chmodHere) dir.chmod(0b111_000_000).assertSuccess()
+        if (chmodHere && followedExists(rootPath)) rootPath.chmod(0b111_000_000).assertSuccess()
         dir.deleteTree()
     }
 
@@ -76,6 +75,7 @@ class WriterTest {
 
     @Test
     fun `writer answers the real path of its root`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (dir / "link").createSymlink(rootPath).assertSuccess()
 
         assertEquals(root, (dir / "link").writer().assertSuccess().use { it.root })
@@ -97,6 +97,7 @@ class WriterTest {
 
     @Test
     fun `writer on a dangling link with an absolute target makes that target and its missing folders`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val target = dir / "far" / "data"
         val link = (dir / "link").also { it.createSymlink(target).assertSuccess() }
 
@@ -130,7 +131,7 @@ class WriterTest {
         assertEquals(Err(FileError.NotFound(link)), link.writer(create = false))
         assertEquals(Err(FileError.NotFound(link)), link.privateWriter(create = false))
         assertEquals(Err(FileError.NotFound(link)), link.reader())
-        assertFalse(SystemFileSystem.exists(dir / "made"))
+        assertFalse(followedExists(dir / "made"))
         assertEquals(Ok(true), link.isSymlink())
     }
 
@@ -153,7 +154,7 @@ class WriterTest {
         val link = (dir / "link").also { it.createSymlink(Path("gone/data")).assertSuccess() }
 
         assertEquals(Err(FileError.WriteFailed(dir / "gone", SystemCause.AlreadyExists, null)), link.writer())
-        assertFalse(SystemFileSystem.exists(dir / "nowhere"))
+        assertFalse(followedExists(dir / "nowhere"))
     }
 
     @Test
@@ -183,7 +184,7 @@ class WriterTest {
     fun `writer with create false makes nothing and is NotFound for a missing folder`() {
         assertEquals(Err(FileError.NotFound(dir / "a" / "b")), (dir / "a" / "b").writer(create = false))
         assertEquals(Err(FileError.NotFound(dir / "a" / "b")), (dir / "a" / "b").privateWriter(create = false))
-        assertFalse(SystemFileSystem.exists(dir / "a"))
+        assertFalse(followedExists(dir / "a"))
     }
 
     @Test
@@ -196,6 +197,7 @@ class WriterTest {
 
     @Test
     fun `writer with create false takes a folder already there`() {
+        if (!chmodHere) return println(NO_CHMOD)
         assertEquals(root, rootPath.writer(create = false).assertSuccess().use { it.root })
         rootPath.chmod(0b111_000_000).assertSuccess()
         assertTrue(rootPath.privateWriter(create = false).assertSuccess().use { it.isPrivate })
@@ -215,6 +217,7 @@ class WriterTest {
 
     @Test
     fun `privateWriter refuses a root anybody may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_111_111).assertSuccess()
         if (!hasPermissions()) return
         val info = rootPath.info().assertSuccess()
@@ -227,6 +230,7 @@ class WriterTest {
 
     @Test
     fun `privateWriter refuses a root its group may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_111_101).assertSuccess()
         if (!hasPermissions()) return
         val info = rootPath.info().assertSuccess()
@@ -239,6 +243,7 @@ class WriterTest {
 
     @Test
     fun `privateWriter refuses a root others may read`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_101_101).assertSuccess()
         if (!hasPermissions()) return
         val info = rootPath.info().assertSuccess()
@@ -250,6 +255,7 @@ class WriterTest {
 
     @Test
     fun `privateWriter refuses a root only its group may read`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_100_000).assertSuccess()
         if (!hasPermissions()) return
         val info = rootPath.info().assertSuccess()
@@ -262,6 +268,7 @@ class WriterTest {
 
     @Test
     fun `privateWriter takes a root only its owner may read`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_000_000).assertSuccess()
 
         assertEquals(root, rootPath.privateWriter().assertSuccess().use { it.root })
@@ -269,6 +276,7 @@ class WriterTest {
 
     @Test
     fun `a private writer refuses its root once others may read it`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_000_000).assertSuccess()
         rootPath.privateWriter().assertSuccess().use { private ->
             rootPath.chmod(0b111_101_101).assertSuccess()
@@ -279,7 +287,7 @@ class WriterTest {
                 Err(FileError.Refused(root, info, RefusedBecause.OthersMayRead, root / "f")),
                 private.writeText("f", "x"),
             )
-            assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+            assertEquals(emptyList(), fileCalls.list(rootPath))
         }
     }
 
@@ -321,6 +329,7 @@ class WriterTest {
 
     @Test
     fun `a private writer refuses its root once others may write it`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_000_000).assertSuccess()
         rootPath.privateWriter().assertSuccess().use { private ->
             rootPath.chmod(0b111_111_111).assertSuccess()
@@ -331,35 +340,36 @@ class WriterTest {
                 Err(FileError.Refused(root, info, RefusedBecause.OthersMayWrite, root / "f")),
                 private.writeText("f", "x"),
             )
-            assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+            assertEquals(emptyList(), fileCalls.list(rootPath))
         }
     }
 
     @Test
     fun `a root moved away is FolderReplaced`() {
-        SystemFileSystem.atomicMove(rootPath, dir / "moved")
+        fileCalls.move(rootPath, dir / "moved")
 
         assertEquals(Err(FileError.FolderReplaced(root)), writer.writeText("f", "x"))
-        assertEquals(emptyList(), SystemFileSystem.list(dir / "moved"))
+        assertEquals(emptyList(), fileCalls.list(dir / "moved"))
     }
 
     @Test
     fun `a root replaced by a link to itself is FolderReplaced`() {
-        SystemFileSystem.atomicMove(rootPath, dir / "moved")
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        fileCalls.move(rootPath, dir / "moved")
         rootPath.createSymlink(dir / "moved").assertSuccess()
 
         assertEquals(Err(FileError.FolderReplaced(root)), writer.writeText("f", "x"))
-        assertEquals(emptyList(), SystemFileSystem.list(dir / "moved"))
+        assertEquals(emptyList(), fileCalls.list(dir / "moved"))
     }
 
     @Test
     fun `a child writer whose folder was replaced is FolderReplaced`() {
         val child = writer.writer("c").assertSuccess()
-        SystemFileSystem.atomicMove(rootPath / "c", rootPath / "old")
+        fileCalls.move(rootPath / "c", rootPath / "old")
         createDirectoriesRaw(rootPath / "c")
 
         assertEquals(Err(FileError.FolderReplaced(child.root)), child.writeText("f", "x"))
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath / "c"))
+        assertEquals(emptyList(), fileCalls.list(rootPath / "c"))
         child.close()
     }
 
@@ -383,6 +393,7 @@ class WriterTest {
 
     @Test
     fun `an absolute link on the way leading inside is followed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(rootPath / "real")
         (rootPath / "in").createSymlink(root / "real").assertSuccess()
 
@@ -392,16 +403,18 @@ class WriterTest {
 
     @Test
     fun `a link that steps above the root and comes back is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(rootPath / "real")
         (rootPath / "back").createSymlink(Path("../root/real")).assertSuccess()
 
         val escaped = Err(FileError.Escapes(root / "back" / "f", boundary = root, resolved = root / "real"))
         assertEquals(escaped, writer.writeText("back/f", "x"))
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath / "real"))
+        assertEquals(emptyList(), fileCalls.list(rootPath / "real"))
     }
 
     @Test
     fun `a link that leaves its folder and comes back is Escapes for a writer and followed by an Inside walk`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val stateDir = (dir / "state").also { createDirectoriesRaw(it) }
         (stateDir / "b").writeRaw("b")
         (stateDir / "a").createSymlink(Path("../state/b")).assertSuccess()
@@ -416,6 +429,7 @@ class WriterTest {
 
     @Test
     fun `a link whose target ends in a slash is NotADirectory naming the file it names`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (rootPath / "f").writeRaw("x")
         (rootPath / "l").symlinkHolding("f/")
         (rootPath / "up").symlinkHolding("$root/f/")
@@ -457,6 +471,7 @@ class WriterTest {
 
     @Test
     fun `a child writer follows a link up to the root of its parent`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val child = writer.writer("c").assertSuccess()
         (rootPath / "c" / "up").createSymlink(Path("..")).assertSuccess()
 
@@ -467,12 +482,13 @@ class WriterTest {
 
     @Test
     fun `a child writer refuses a link leading out of the root of its parent`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val child = writer.writer("c").assertSuccess()
         (rootPath / "c" / "out").createSymlink(Path("../../outside")).assertSuccess()
 
         val escaped = Err(FileError.Escapes(child.root / "out" / "f", boundary = root, resolved = outsideReal))
         assertEquals(escaped, child.writeText("out/f", "x"))
-        assertEquals(emptyList(), SystemFileSystem.list(outside))
+        assertEquals(emptyList(), fileCalls.list(outside))
         child.close()
     }
 
@@ -512,6 +528,7 @@ class WriterTest {
 
     @Test
     fun `a private writer makes files and folders for its owner alone`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_000_000).assertSuccess()
         val private = rootPath.privateWriter().assertSuccess()
         val source = (dir / "source").writeRaw("copied")
@@ -538,6 +555,7 @@ class WriterTest {
 
     @Test
     fun `a private writer refuses to read a file others may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_000_000).assertSuccess()
         rootPath.privateWriter().assertSuccess().use { private ->
             val file = (rootPath / "f").writeRaw("x")
@@ -554,6 +572,7 @@ class WriterTest {
 
     @Test
     fun `a private writer refuses to read a file others may read`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_000_000).assertSuccess()
         rootPath.privateWriter().assertSuccess().use { private ->
             val file = (rootPath / "f").writeRaw("x")
@@ -570,6 +589,7 @@ class WriterTest {
 
     @Test
     fun `a private writer reads a file only its owner may read`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_000_000).assertSuccess()
         val private = rootPath.privateWriter().assertSuccess()
         (rootPath / "f").writeRaw("x").chmod(0b110_000_000).assertSuccess()
@@ -580,6 +600,7 @@ class WriterTest {
 
     @Test
     fun `a trusted read of a shared writer takes a file others may read`() {
+        if (!chmodHere) return println(NO_CHMOD)
         (rootPath / "f").writeRaw("x").chmod(0b110_100_100).assertSuccess()
 
         assertEquals(Ok("x"), writer.readText("f", trusted = true))
@@ -587,6 +608,7 @@ class WriterTest {
 
     @Test
     fun `a shared writer reads a file others may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = (rootPath / "f").writeRaw("x")
         file.chmod(0b110_110_110).assertSuccess()
 
@@ -595,6 +617,7 @@ class WriterTest {
 
     @Test
     fun `a trusted read refuses a file others may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = (rootPath / "f").writeRaw("x")
         file.chmod(0b110_100_110).assertSuccess()
         if (!hasPermissions()) return
@@ -607,6 +630,7 @@ class WriterTest {
 
     @Test
     fun `a trusted read refuses a folder on the way others may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val open = (rootPath / "open").also { createDirectoriesRaw(it) }
         (open / "f").writeRaw("x").chmod(0b110_100_100).assertSuccess()
         open.chmod(0b111_111_111).assertSuccess()
@@ -623,6 +647,7 @@ class WriterTest {
 
     @Test
     fun `a trusted read refuses a root others may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         (rootPath / "f").writeRaw("x").chmod(0b110_100_100).assertSuccess()
         rootPath.chmod(0b111_111_111).assertSuccess()
         if (!hasPermissions()) return
@@ -636,6 +661,7 @@ class WriterTest {
 
     @Test
     fun `a trusted read takes a file only its owner may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         (rootPath / "f").writeRaw("x").chmod(0b110_100_100).assertSuccess()
 
         assertEquals(Ok("x"), writer.readText("f", trusted = true))
@@ -664,6 +690,7 @@ class WriterTest {
 
     @Test
     fun `an in-place write with replaceLink replaces a link at the name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val theirs = (outside / "theirs").writeRaw("theirs")
         (rootPath / "x").createSymlink(theirs).assertSuccess()
 
@@ -776,6 +803,7 @@ class WriterTest {
 
     @Test
     fun `createDirectoryAtomically hands a stage writer bounded by the stage`() {
+        if (!locksHere) return println(NO_LOCKS)
         var stageRoot: Path? = null
         val built = writer.createDirectoryAtomically("s") { stage ->
             stageRoot = stage.root
@@ -791,12 +819,13 @@ class WriterTest {
         assertEquals(Ok(Triple(Ok(WriteWay.Renamed), up, out)), built.map { (f, g, h) -> Triple(f.way(), g, h) })
         assertEquals(root, stage.parent)
         assertEquals("x", (rootPath / "s" / "f").readRaw())
-        assertFalse(SystemFileSystem.exists(rootPath / "g"))
-        assertEquals(emptyList(), SystemFileSystem.list(outside))
+        assertFalse(followedExists(rootPath / "g"))
+        assertEquals(emptyList(), fileCalls.list(outside))
     }
 
     @Test
     fun `a stage writer refuses a link the build points above the stage as Escapes`() {
+        if (!locksHere) return println(NO_LOCKS)
         var stageRoot: Path? = null
         val switched = writer.createDirectoryAtomically("v1") { stage ->
             stageRoot = stage.root
@@ -808,11 +837,12 @@ class WriterTest {
         val up2 = Err(FileError.Escapes(placed / "up2", boundary = placed, resolved = checkNotNull(root.parent)))
         assertEquals(Ok(up to up2), switched)
         assertTrue(checkNotNull(stageRoot).name.endsWith(".dir"))
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath / "v1"))
+        assertEquals(emptyList(), fileCalls.list(rootPath / "v1"))
     }
 
     @Test
     fun `a stage writer never writes beside the folder it builds through a link to its parent`() {
+        if (!locksHere) return println(NO_LOCKS)
         var stageRoot: Path? = null
         val written = writer.createDirectoryAtomically("v1") { stage ->
             stageRoot = stage.root
@@ -824,11 +854,12 @@ class WriterTest {
         val escaped = Err(FileError.Escapes(placed / "up" / "other" / "pwned", boundary = placed, resolved = root))
         assertEquals(Ok(escaped), written)
         assertTrue(checkNotNull(stageRoot).name.endsWith(".dir"))
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+        assertEquals(emptyList(), fileCalls.list(rootPath))
     }
 
     @Test
     fun `a stage writer names a bad name by the folder it builds`() {
+        if (!locksHere) return println(NO_LOCKS)
         val refused = writer.createDirectoryAtomically("pkg/1.0") { stage -> stage.writeText("../x", "y") }
 
         val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
@@ -837,6 +868,7 @@ class WriterTest {
 
     @Test
     fun `a stage writer names a failed write by the folder it builds with the stage path at the spot refused`() {
+        if (!locksHere) return println(NO_LOCKS)
         var lib: Path? = null
         val written = writer.createDirectoryAtomically("pkg/1.0") { stage ->
             stage.createDirectories("lib").assertSuccess()
@@ -859,6 +891,7 @@ class WriterTest {
 
     @Test
     fun `a stage writer root is the stage while it builds`() {
+        if (!locksHere) return println(NO_LOCKS)
         val stageRoot = writer.createDirectoryAtomically("pkg") { stage -> stage.root }.assertSuccess()
 
         assertEquals(root, stageRoot.parent)
@@ -867,6 +900,7 @@ class WriterTest {
 
     @Test
     fun `a stage writer follows a link it makes to a folder inside the stage`() {
+        if (!locksHere) return println(NO_LOCKS)
         val built = writer.createDirectoryAtomically("v1") { stage ->
             stage.createDirectories("real").assertSuccess()
             stage.switchSymlink("current", Path("real")).assertSuccess()
@@ -880,14 +914,16 @@ class WriterTest {
 
     @Test
     fun `createDirectoryAtomically places nothing when the build answers an Err`() {
+        if (!locksHere) return println(NO_LOCKS)
         val gaveUp = Err(FileError.NotFound(dir / "x"))
 
         assertEquals(Ok(gaveUp), writer.createDirectoryAtomically("s") { gaveUp })
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+        assertEquals(emptyList(), fileCalls.list(rootPath))
     }
 
     @Test
     fun `createDirectoryAtomically of a name already taken is AlreadyExists and never calls the build`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(rootPath / "folder", mode = 0b111_101_101)
         (rootPath / "file").writeRaw("f")
         (rootPath / "link").createSymlink(Path("missing")).assertSuccess()
@@ -910,6 +946,7 @@ class WriterTest {
 
     @Test
     fun `a stage writer is Closed once its folder is placed`() {
+        if (!locksHere) return println(NO_LOCKS)
         val stage = writer.createDirectoryAtomically("s") { it }.assertSuccess()
 
         assertEquals(Err(FileError.Closed(root / "s")), stage.writeText("late", "x"))
@@ -917,16 +954,17 @@ class WriterTest {
 
     @Test
     fun `a build whose folder is replaced is FolderReplaced and leaves its stage where the folder went`() {
+        if (!locksHere) return println(NO_LOCKS)
         val moved = dir / "moved"
 
         val built = writer.createDirectoryAtomically("pkg") { stage ->
             stage.writeText("a.txt", "a").assertSuccess()
-            SystemFileSystem.atomicMove(rootPath, moved)
+            fileCalls.move(rootPath, moved)
             createDirectoriesRaw(rootPath)
         }
 
         assertEquals(Err(FileError.FolderReplaced(root)), built)
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+        assertEquals(emptyList(), fileCalls.list(rootPath))
         val staged = moved.leftoversIn().assertSuccess().found.single()
         assertEquals(Leftover.StagedFolder::class, staged::class)
         assertEquals(Ok(Unit), moved.writer().assertSuccess().use { it.discard(staged) })
@@ -950,6 +988,7 @@ class WriterTest {
 
     @Test
     fun `switchSymlink judges the target by its names so a target that is a link leading out is switched to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (outside / "x.txt").writeRaw("outside")
         (rootPath / "9.9").createSymlink(outside).assertSuccess()
 
@@ -961,6 +1000,7 @@ class WriterTest {
 
     @Test
     fun `switchSymlink takes a target inside the root`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(Ok(Unit), writer.switchSymlink("current", Path("releases", "43")))
         assertEquals(Ok(Unit), writer.switchSymlink("sub/up", Path("..", "releases")))
         assertEquals(Ok(Unit), writer.switchSymlink("absolute", Path(root.toString(), "releases")))
@@ -972,7 +1012,7 @@ class WriterTest {
     @Test
     fun `switchSymlink takes a missing target inside the root`() {
         assertEquals(Ok(Unit), writer.switchSymlink("current", Path("releases", "44")))
-        assertFalse(SystemFileSystem.exists(rootPath / "releases"))
+        assertFalse(followedExists(rootPath / "releases"))
     }
 
     @Test
@@ -1015,6 +1055,7 @@ class WriterTest {
 
     @Test
     fun `switchSymlink judges a target from the real folder a link on the way leads to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(rootPath / "deep" / "er")
         (rootPath / "in").createSymlink(Path("deep", "er")).assertSuccess()
 
@@ -1024,6 +1065,7 @@ class WriterTest {
 
     @Test
     fun `the target check of switchSymlink and a walk following a link with that target agree`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (rootPath / "data.txt").writeRaw("in")
         val outsideFile = (outside / "data.txt").writeRaw("out")
         createDirectoriesRaw(rootPath / "sub")
@@ -1063,6 +1105,7 @@ class WriterTest {
 
     @Test
     fun `readSymlink answers the target a link holds`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         writer.switchSymlink("current", Path("releases", "43")).assertSuccess()
         (rootPath / "out").createSymlink(outside).assertSuccess()
 
@@ -1097,7 +1140,7 @@ class WriterTest {
             createDirectoriesRaw(above / "root")
             val inner = (above / "root").writer().assertSuccess()
             val innerRoot = (above / "root").realPath().assertSuccess()
-            SystemFileSystem.atomicMove(above, dir / "moved-$swap")
+            fileCalls.move(above, dir / "moved-$swap")
             if (swap == "loop") above.createSymlink(Path(above.name)).assertSuccess() else above.writeRaw("x")
 
             assertEquals(Err(FileError.FolderReplaced(innerRoot)), inner.writeText("a.txt", "1"), swap)
@@ -1129,6 +1172,7 @@ class WriterTest {
 
     @Test
     fun `info without following links describes a link leading out`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (rootPath / "out").createSymlink(outside).assertSuccess()
 
         assertEquals(Ok(FileType.Symlink), writer.info("out", followLinks = false).map { it.type })
@@ -1159,6 +1203,7 @@ class WriterTest {
 
     @Test
     fun `deleteRecursively removes links inside as links`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (outside / "kept").writeRaw("kept")
         createDirectoriesRaw(rootPath / "t")
         (rootPath / "t" / "out").createSymlink(outside).assertSuccess()
@@ -1186,6 +1231,7 @@ class WriterTest {
 
     @Test
     fun `a reopen refuses a link put at the name and keeps the line for the next append`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val theirs = (outside / "theirs.log").writeRaw("theirs\n")
         writer.openAppend("app.log", Reopen.WhenMoved()).assertSuccess().use { log ->
             log.appendLine("first").assertSuccess()
@@ -1216,7 +1262,7 @@ class WriterTest {
     @Test
     fun `copyFrom of a missing source is NotFound naming the source`() {
         assertEquals(Err(FileError.NotFound(dir / "nothing")), writer.copyFrom(dir / "nothing", "copy"))
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+        assertEquals(emptyList(), fileCalls.list(rootPath))
     }
 
     // --- listing
@@ -1245,6 +1291,7 @@ class WriterTest {
 
     @Test
     fun `list answers each entry as itself and leftovers too`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (rootPath / "real").writeRaw("x")
         (rootPath / "link").createSymlink(Path("real")).assertSuccess()
         (rootPath / "out").createSymlink(outside).assertSuccess()
@@ -1266,6 +1313,7 @@ class WriterTest {
 
     @Test
     fun `list through a link leading out is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (outside / "theirs").writeRaw("x")
         (rootPath / "out").createSymlink(outside).assertSuccess()
 
@@ -1321,7 +1369,7 @@ class WriterTest {
         val leftover = writer.leftovers().assertSuccess().found.single()
 
         assertEquals(Ok(Unit), writer.discard(leftover))
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+        assertEquals(emptyList(), fileCalls.list(rootPath))
     }
 
     @Test
@@ -1336,6 +1384,7 @@ class WriterTest {
 
     @Test
     fun `restore refuses a link at the name of the file and keeps the backup`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val theirs = (rootPath / "theirs.md").writeRaw("theirs")
         (rootPath / "p.md").createSymlink(theirs).assertSuccess()
         val copy = (rootPath / ".p.md.$A_WRITE_ID.bak").writeRaw("whole")
@@ -1360,6 +1409,7 @@ class WriterTest {
 
     @Test
     fun `restore puts back a backup a scan named through a linked folder`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val repo = (dir / "repo-notes").also { createDirectoriesRaw(it) }
         createDirectoriesRaw(dir / "app")
         val notes = (dir / "app" / "notes").also { it.createSymlink(Path("..", "repo-notes")).assertSuccess() }
@@ -1375,6 +1425,7 @@ class WriterTest {
 
     @Test
     fun `discard removes a temp a scan named through a linked folder`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val repo = (dir / "repo-notes").also { createDirectoriesRaw(it) }
         createDirectoriesRaw(dir / "app")
         val notes = (dir / "app" / "notes").also { it.createSymlink(Path("..", "repo-notes")).assertSuccess() }
@@ -1383,11 +1434,12 @@ class WriterTest {
 
         assertEquals(Ok(Unit), notes.writer().assertSuccess().use { it.discard(temp) })
 
-        assertEquals(emptyList(), SystemFileSystem.list(repo))
+        assertEquals(emptyList(), fileCalls.list(repo))
     }
 
     @Test
     fun `restore refuses a backup a link inside the root leads out to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (rootPath / "away").createSymlink(outside).assertSuccess()
         (outside / "p.md").writeRaw("half")
         val copy = (outside / ".p.md.$A_WRITE_ID.bak").writeRaw("whole")

@@ -17,7 +17,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class SuspendingBlocksTest {
     private val dir = newTempDir()
@@ -67,11 +66,12 @@ class SuspendingBlocksTest {
         running.cancelAndJoin()
 
         assertEquals("old", file.readRaw())
-        assertEquals(emptyList(), SystemFileSystem.list(dir).filter { it.name.endsWith(".tmp") })
+        assertEquals(emptyList(), fileCalls.list(dir).filter { it.name.endsWith(".tmp") })
     }
 
     @Test
     fun `a suspending withRunTemp block ends with its folder and claim gone and its writer closed`() = runTest {
+        if (!locksHere) return@runTest println(NO_LOCKS)
         var held: Writer? = null
         val outcome = app.withRunTemp { temp ->
             held = temp
@@ -88,6 +88,7 @@ class SuspendingBlocksTest {
 
     @Test
     fun `a withRunTemp block cancelled midway clears its folder and claim and closes its writer`() = runTest {
+        if (!locksHere) return@runTest println(NO_LOCKS)
         val started = CompletableDeferred<Unit>()
         var held: Writer? = null
         val running = launch {
@@ -110,6 +111,7 @@ class SuspendingBlocksTest {
 
     @Test
     fun `a withLock block may suspend and the lock is free once it returns`() = runTest {
+        if (!locksHere) return@runTest println(NO_LOCKS)
         val outcome = lockFile.withLock {
             delay(1_000)
             "done"
@@ -121,6 +123,7 @@ class SuspendingBlocksTest {
 
     @Test
     fun `a withLock block cancelled midway lets go of the lock`() = runTest {
+        if (!locksHere) return@runTest println(NO_LOCKS)
         val started = CompletableDeferred<Unit>()
         val running = launch {
             val _ = lockFile.withLock {

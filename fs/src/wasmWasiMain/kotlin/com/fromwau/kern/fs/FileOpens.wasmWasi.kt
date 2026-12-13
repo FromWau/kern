@@ -31,9 +31,10 @@ internal actual fun openFileSink(
     followLinks: Boolean,
     newMode: Int,
 ): FileSink {
-    if (append) TODO("WASI: Task 6")
     refuseLinkUnless(followLinks, path)
-    val fd = openAt(path, OpenFlag.CREAT.bit or OpenFlag.TRUNC.bit, Right.WRITE_FILE, fdflags = 0, follow = followLinks)
+    val oflags = if (append) OpenFlag.CREAT.bit else OpenFlag.CREAT.bit or OpenFlag.TRUNC.bit
+    val fdflags = if (append) FdFlag.APPEND.bit else 0
+    val fd = openAt(path, oflags, Right.WRITE_FILE, fdflags, follow = followLinks)
     val type = try {
         statOf(fd, path).fileType()
     } catch (e: OsCallFailure) {
@@ -62,7 +63,7 @@ private fun refuseLinkUnless(
     if (ownFileTypeAt(path) == FileType.Symlink) throw wasiFailure(path, Errno.ELOOP.wasi)
 }
 
-private fun closeQuietly(fd: Int) {
+internal fun closeQuietly(fd: Int) {
     fdClose(fd)
 }
 
@@ -95,7 +96,7 @@ private class WasiOpening(
 private const val UNKNOWN_ERRNO = -1
 
 // One iovec per chunk: the buffer is in memory the scope owns, so it is copied out before the scope ends.
-private fun readSome(
+internal fun readSome(
     fd: Int,
     path: Path,
     chunk: ByteArray,
@@ -112,7 +113,7 @@ private fun readSome(
     count
 }
 
-private fun writeSome(
+internal fun writeSome(
     fd: Int,
     path: Path,
     bytes: ByteArray,
@@ -130,15 +131,14 @@ private fun writeSome(
     written.loadInt()
 }
 
-// An iovec is a pointer and a length, 4 bytes each.
-private const val IOVEC_SIZE = 8
-
 private const val WRITE_CHUNK_BYTES = 65536
 
-/** A sink writing straight to [fd], open on [path]. */
-private class DescriptorSink(
+/** A sink writing straight to [fd], open on [path]; [beforeWrite] runs before each write, [onClose] on the first close. */
+internal class DescriptorSink(
     private val path: Path,
     private val fd: Int,
+    private val beforeWrite: () -> Unit = {},
+    private val onClose: () -> Unit = { closeFd(fd, path) },
 ) : FileSink {
     private var closed = false
 
@@ -149,6 +149,7 @@ private class DescriptorSink(
         require(byteCount >= 0L) { "byteCount: $byteCount" }
         check(!closed) { "closed" }
         val bytes = source.readByteArray(byteCount.toInt())
+        beforeWrite()
         var failure: OsCallFailure? = null
         writeEvery(
             bytes.size,
@@ -166,7 +167,7 @@ private class DescriptorSink(
     }
 
     override fun setModifiedTime(time: Instant) {
-        val nanos = time.epochSeconds * NANOS_PER_SECOND + time.nanosecondsOfSecond
+        val nanos = time.preview1Nanos(path)
         wasiCall(path) { fdFilestatSetTimes(fd, 0L, nanos, FstFlag.MTIM.bit) }
     }
 
@@ -182,8 +183,6 @@ private class DescriptorSink(
     override fun close() {
         if (closed) return
         closed = true
-        closeFd(fd, path)
+        onClose()
     }
 }
-
-private const val NANOS_PER_SECOND = 1_000_000_000L

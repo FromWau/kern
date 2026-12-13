@@ -31,6 +31,7 @@ class StageErrorNamesTest {
 
     @Test
     fun `a leftovers scan in a stage names a folder it could not list by the placed path`() {
+        if (!locksHere) return println(NO_LOCKS)
         val failed = inStage { stage ->
             stage.createDirectories("lib").assertSuccess()
             val lib = stage.root / "lib"
@@ -47,6 +48,7 @@ class StageErrorNamesTest {
 
     @Test
     fun `a stage discard of a copy outside it names the placed folder as the boundary`() {
+        if (!locksHere) return println(NO_LOCKS)
         val copy = (other / ".app.toml.$A_WRITE_ID.bak").writeRaw("a = 1")
         val backup = Leftover.Backup(other / "app.toml", copy, A_WRITE_START, via = null)
 
@@ -58,6 +60,7 @@ class StageErrorNamesTest {
 
     @Test
     fun `a stage discard through a link that leads elsewhere names the placed folder as the boundary`() {
+        if (!locksHere) return println(NO_LOCKS)
         val copy = (other / ".app.toml.$A_WRITE_ID.bak").writeRaw("a = 1")
         val unrelated = (dir / "unrelated").also { createDirectoriesRaw(it) }
 
@@ -73,6 +76,7 @@ class StageErrorNamesTest {
 
     @Test
     fun `an append file a stage opened names the placed path once closed`() {
+        if (!locksHere) return println(NO_LOCKS)
         val appended = inStage { stage ->
             val log = stage.openAppend("app.log").assertSuccess()
             log.close()
@@ -84,6 +88,7 @@ class StageErrorNamesTest {
 
     @Test
     fun `an append file a stage opened to reopen names the placed path once closed`() {
+        if (!locksHere) return println(NO_LOCKS)
         val appended = inStage { stage ->
             val log = stage.openAppend("app.log", Reopen.WhenMoved()).assertSuccess()
             log.close()
@@ -95,6 +100,7 @@ class StageErrorNamesTest {
 
     @Test
     fun `a read file a stage opened names the placed path once closed`() {
+        if (!locksHere) return println(NO_LOCKS)
         val read = inStage { stage ->
             stage.writeText("notes.txt", "a").assertSuccess()
             val notes = stage.openRead("notes.txt").assertSuccess()
@@ -107,6 +113,7 @@ class StageErrorNamesTest {
 
     @Test
     fun `a lock a stage took names the placed path once its file is gone`() {
+        if (!locksHere) return println(NO_LOCKS)
         val checked = inStage { stage ->
             stage.tryLock("build.lock").assertSuccess().use { lock ->
                 stage.delete("build.lock").assertSuccess()
@@ -119,6 +126,7 @@ class StageErrorNamesTest {
 
     @Test
     fun `a stage in a stage names each path as placed in both`() {
+        if (!locksHere) return println(NO_LOCKS)
         val refused = inStage { stage ->
             stage.createDirectoryAtomically("lib") { inner -> inner.writeText("../x", "y") }.assertSuccess()
         }
@@ -129,6 +137,7 @@ class StageErrorNamesTest {
 
     @Test
     fun `a stage written to through a link in the root names the placed folder by its real path`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(rootPath / "releases" / "43")
         links.make(rootPath / "current", Path("releases/43"))
 

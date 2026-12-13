@@ -40,6 +40,7 @@ class CanonicalPathTest {
 
     @Test
     fun `a relative path is resolved against the working directory`() {
+        if (!workingDirectoryHere) return println(NO_WORKING_DIRECTORY)
         val name = "kern-missing-${dir.name}"
 
         assertEquals(Ok(Path(".").realPath().assertSuccess() / name), Path(name).canonicalPath())
@@ -89,6 +90,7 @@ class CanonicalPathTest {
 
     @Test
     fun `a dangling link to an absolute target is followed there`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(dir / "abs", real / "elsewhere" / "deep")
 
         assertEquals(Ok(real / "elsewhere" / "deep" / "x"), (dir / "abs" / "x").canonicalPath())
@@ -96,6 +98,7 @@ class CanonicalPathTest {
 
     @Test
     fun `a dot dot after a dangling link is taken from its target`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "sub")
         links.make(dir / "sub" / "dl", Path("../gone/inner"))
 

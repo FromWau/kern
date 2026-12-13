@@ -49,6 +49,17 @@ internal actual fun createLink(
     e
 }
 
+@InternalKernApi
+public actual fun createHardLink(
+    path: Path,
+    target: Path,
+): Exception? = try {
+    Files.createLink(path.toNio(), target.toNio())
+    null
+} catch (e: Exception) {
+    e
+}
+
 // java.nio follows links on every platform, Windows included, where kotlinx-io's resolve may not.
 internal actual fun realPath(path: Path): Path = Path(path.toNio().toRealPath().toString())
 

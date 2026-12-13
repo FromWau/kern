@@ -27,7 +27,6 @@ import kotlinx.io.RawSink
 import kotlinx.io.RawSource
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
 import kotlinx.io.readString
 import kotlinx.io.writeString
@@ -103,6 +102,7 @@ class FileWritesTest {
 
     @Test
     fun `executable adds an execute bit for each class that may read an existing file in every mode`() {
+        if (!chmodHere) return println(NO_CHMOD)
         for (mode in listOf(WriteMode.Auto, WriteMode.Atomic, WriteMode.Replace, WriteMode.InPlace)) {
             val file = (dir / "run-$mode.sh").writeRaw("old")
             setFilePermissions(file, 0b110_100_000)
@@ -117,6 +117,7 @@ class FileWritesTest {
 
     @Test
     fun `executable with ownerOnly leaves a new or an existing file 700`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val existing = (dir / "old.sh").writeRaw("old")
         setFilePermissions(existing, 0b110_100_100)
         if (existing.bits() == null) return
@@ -157,6 +158,7 @@ class FileWritesTest {
 
     @Test
     fun `a write without executable keeps the execute bits of an existing file`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = (dir / "run.sh").writeRaw("old")
         setFilePermissions(file, 0b111_101_101)
         if (file.bits() == null) return
@@ -169,6 +171,7 @@ class FileWritesTest {
 
     @Test
     fun `copyTo with executable adds the execute bits to the mode keepAttributes keeps`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val source = (dir / "source.sh").writeRaw("content")
         setFilePermissions(source, 0b110_100_000)
         if (source.bits() == null) return
@@ -195,7 +198,7 @@ class FileWritesTest {
 
         file.writeText("new").assertSuccess()
         assertEquals("new", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -204,7 +207,7 @@ class FileWritesTest {
 
         assertEquals(Ok(WriteWay.Renamed), file.writeText("a = 1", WriteMode.Auto).way())
         assertEquals("a = 1", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -213,15 +216,16 @@ class FileWritesTest {
 
         assertEquals(Ok(WriteWay.Renamed), file.writeText("a = 1", WriteMode.Atomic).way())
         assertEquals("a = 1", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
     fun `a write in place into a folder that may not be written names the backup it was refused`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val folder = dir / "locked"
         createDirectoriesRaw(folder)
         val file = (folder / "a.toml").writeRaw("old")
-        val probe = { runCatching { SystemFileSystem.sink(folder / "probe").close() }.isSuccess }
+        val probe = { runCatching { openFileSink(folder / "probe", append = false).close() }.isSuccess }
 
         folder.withMode(0b101_000_000, stillWorks = probe) {
             val failure = file.writeText("new", WriteMode.InPlace).assertError<FileError.WriteFailed>()
@@ -236,10 +240,11 @@ class FileWritesTest {
 
     @Test
     fun `deleting a file or folder in a folder that may not be written is WriteFailed Denied`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val folder = dir / "locked"
         createDirectoriesRaw(folder / "sub")
         val file = (folder / "a.toml").writeRaw("old")
-        val probe = { runCatching { SystemFileSystem.sink(folder / "probe").close() }.isSuccess }
+        val probe = { runCatching { openFileSink(folder / "probe", append = false).close() }.isSuccess }
 
         folder.withMode(0b101_000_000, stillWorks = probe) {
             assertEquals(Err(FileError.WriteFailed(file, SystemCause.Denied, null)), file.delete())
@@ -255,7 +260,7 @@ class FileWritesTest {
 
         assertEquals(Ok(WriteWay.InPlace), file.writeText("a = 1", WriteMode.InPlace).way())
         assertEquals("a = 1", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -264,7 +269,7 @@ class FileWritesTest {
 
         assertEquals(Ok(WriteWay.Renamed), file.writeText("new", WriteMode.Atomic).way())
         assertEquals("new", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -273,7 +278,7 @@ class FileWritesTest {
 
         assertEquals(Ok(WriteWay.InPlace), file.writeText("new", WriteMode.InPlace).way())
         assertEquals("new", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -290,8 +295,7 @@ class FileWritesTest {
         val bytes = byteArrayOf(0, 1, 0xFF.toByte())
 
         assertEquals(Ok(WriteWay.Renamed), file.writeBytes(bytes).way())
-        val written = SystemFileSystem
-            .source(file)
+        val written = openFileSource(file)
             .buffered()
             .use { it.readByteArray() }
         assertContentEquals(bytes, written)
@@ -303,7 +307,7 @@ class FileWritesTest {
         createDirectoriesRaw(target)
 
         assertEquals(Err(FileError.NotRegularFile(target, FileType.Directory)), target.writeText("new"))
-        assertEquals(listOf(target), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(target), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -312,7 +316,7 @@ class FileWritesTest {
 
         assertEquals(Ok(Unit), nested.createDirectories())
         assertEquals(Ok(Unit), nested.createDirectories())
-        assertTrue(SystemFileSystem.metadataOrNull(nested)?.isDirectory == true)
+        assertTrue(followedMetadataOrNull(nested)?.isDirectory == true)
     }
 
     @Test
@@ -331,6 +335,7 @@ class FileWritesTest {
 
     @Test
     fun `createDirectories at or below a dangling symlink is WriteFailed naming the link and makes nothing`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val link = links.make(dir / "link", dir / "missing")
         val refused = Err(FileError.WriteFailed(link, SystemCause.AlreadyExists, null))
 
@@ -341,6 +346,7 @@ class FileWritesTest {
 
     @Test
     fun `createDirectories with ownerOnly at a dangling symlink fails with the cause it has without`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val link = links.make(dir / "link", dir / "missing")
 
         val plain = assertIs<FileError.WriteFailed>(link.createDirectories().assertError())
@@ -395,7 +401,7 @@ class FileWritesTest {
         val missing = dir / "missing"
 
         assertEquals(Err(FileError.NotFound(missing)), missing.moveTo(dir / "new" / "sub" / "x.txt"))
-        assertEquals(emptyList<Path>(), SystemFileSystem.list(dir).toList())
+        assertEquals(emptyList<Path>(), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -426,7 +432,7 @@ class FileWritesTest {
 
         assertEquals(Err(FileError.NotRegularFile(folder, FileType.Directory)), from.moveTo(folder))
         assertEquals("a", from.readRaw())
-        assertEquals(emptyList<Path>(), SystemFileSystem.list(folder).toList())
+        assertEquals(emptyList<Path>(), fileCalls.list(folder).toList())
     }
 
     @Test
@@ -454,17 +460,19 @@ class FileWritesTest {
 
     @Test
     fun `moveTo of a folder onto a dangling symlink is NotADirectory naming the link and moves nothing`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val folder = dir / "folder"
         createDirectoriesRaw(folder)
         val link = links.make(dir / "link", dir / "missing")
 
         assertEquals(Err(FileError.NotADirectory(link, FileType.Symlink)), folder.moveTo(link))
-        assertTrue(SystemFileSystem.exists(folder))
+        assertTrue(followedExists(folder))
         assertEquals(Ok(dir / "missing"), link.readSymlink())
     }
 
     @Test
     fun `moveTo of a folder onto a symlink to a folder is NotADirectory naming the link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val folder = dir / "folder"
         val other = dir / "other"
         createDirectoriesRaw(folder)
@@ -472,7 +480,7 @@ class FileWritesTest {
         val link = links.make(dir / "link", other)
 
         assertEquals(Err(FileError.NotADirectory(link, FileType.Symlink)), folder.moveTo(link))
-        assertTrue(SystemFileSystem.exists(folder))
+        assertTrue(followedExists(folder))
         assertEquals(Ok(other), link.readSymlink())
     }
 
@@ -486,6 +494,7 @@ class FileWritesTest {
 
     @Test
     fun `delete removes a read-only file`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = (dir / "a.txt").writeRaw("a")
         setFilePermissions(file, 0b100_100_100)
 
@@ -551,6 +560,7 @@ class FileWritesTest {
 
     @Test
     fun `deleteRecursively removes a read-only file in the tree`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val outer = dir / "outer"
         createDirectoriesRaw(outer)
         val file = (outer / "a.txt").writeRaw("a")
@@ -584,7 +594,7 @@ class FileWritesTest {
 
         assertEquals(Ok(WriteWay.Renamed), file.writeText("a = 1", WriteMode.Replace).way())
         assertEquals("a = 1", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -593,7 +603,7 @@ class FileWritesTest {
 
         assertEquals(Ok(WriteWay.Renamed), file.writeText("new", WriteMode.Replace).way())
         assertEquals("new", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -615,23 +625,21 @@ class FileWritesTest {
         assertEquals(Ok(WriteWay.InPlace), source.copyTo(target, WriteMode.InPlace).way())
 
         assertEquals("new", target.readRaw())
-        assertEquals(setOf(source, target), SystemFileSystem.list(dir).toSet())
+        assertEquals(setOf(source, target), fileCalls.list(dir).toSet())
     }
 
     @Test
     fun `copyTo copies every byte of a file larger than one buffer`() {
         val bytes = ByteArray(1_000_000) { (it % 251).toByte() }
         val source = dir / "big.bin"
-        SystemFileSystem
-            .sink(source)
+        openFileSink(source, append = false)
             .buffered()
             .use { it.write(bytes) }
         val target = dir / "copy.bin"
 
         assertEquals(Ok(WriteWay.Renamed), source.copyTo(target).way())
 
-        val copied = SystemFileSystem
-            .source(target)
+        val copied = openFileSource(target)
             .buffered()
             .use { it.readByteArray() }
         assertContentEquals(bytes, copied)
@@ -643,7 +651,7 @@ class FileWritesTest {
         val target = dir / "copies" / "b.txt"
 
         assertEquals(Err(FileError.NotFound(missing)), missing.copyTo(target))
-        assertEquals(emptyList<Path>(), SystemFileSystem.list(dir).toList())
+        assertEquals(emptyList<Path>(), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -765,7 +773,7 @@ class FileWritesTest {
 
         assertNull(undoFailure(Undo.Remove, PathFolder(target.parent), target.name))
 
-        assertFalse(SystemFileSystem.exists(target))
+        assertFalse(followedExists(target))
     }
 
     @Test
@@ -798,7 +806,7 @@ class FileWritesTest {
         assertNull(undoFailure(Undo.Restore(backupPath, backup), PathFolder(target.parent), target.name))
 
         assertEquals("old", target.readRaw())
-        assertFalse(SystemFileSystem.exists(backupPath))
+        assertFalse(followedExists(backupPath))
     }
 
     @Test
@@ -895,7 +903,7 @@ class FileWritesTest {
         assertEquals(Err(FileError.AtomicRefused(file, AtomicRefusal.OtherHardLinks)), refused)
         assertEquals("old", file.readRaw())
         assertEquals("old", other.readRaw())
-        assertEquals(setOf(file, other), SystemFileSystem.list(dir).toSet())
+        assertEquals(setOf(file, other), fileCalls.list(dir).toSet())
     }
 
     @Test
@@ -927,7 +935,7 @@ class FileWritesTest {
 
         assertEquals(before, file.fileKey())
         assertEquals("whole", other.readRaw())
-        assertEquals(setOf(file, other), SystemFileSystem.list(dir).toSet())
+        assertEquals(setOf(file, other), fileCalls.list(dir).toSet())
     }
 }
 

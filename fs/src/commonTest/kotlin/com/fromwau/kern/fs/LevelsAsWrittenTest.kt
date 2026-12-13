@@ -5,7 +5,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class LevelsAsWrittenTest {
     private val dir = newTempDir()
@@ -25,7 +24,7 @@ class LevelsAsWrittenTest {
 
         assertEquals(Ok(WriteWay.Renamed), target.writeBytes(bytes).way())
         assertEquals(true, (stage / "a").isFolder())
-        assertEquals(listOf(stage / "a", stage / "inside"), SystemFileSystem.list(stage).sortedBy { it.name })
+        assertEquals(listOf(stage / "a", stage / "inside"), fileCalls.list(stage).sortedBy { it.name })
     }
 
     @Test
@@ -64,7 +63,7 @@ class LevelsAsWrittenTest {
     fun `createDirectories makes every named level of a path with dot and dot dot in the middle`() {
         assertEquals(Ok(Unit), (stage / "b" / "c" / "." / ".." / "d" / "..").createDirectories())
 
-        val made = SystemFileSystem.list(stage / "b").sortedBy { it.name }
+        val made = fileCalls.list(stage / "b").sortedBy { it.name }
         assertEquals(listOf(stage / "b" / "c", stage / "b" / "d"), made)
     }
 

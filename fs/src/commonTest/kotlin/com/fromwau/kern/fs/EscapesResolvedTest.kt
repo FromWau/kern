@@ -31,6 +31,7 @@ class EscapesResolvedTest {
 
     @Test
     fun `a link at the name to a folder outside resolves to that folder`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "current", outside)
 
         assertEquals(escapes("current", outside), writer.readText("current"))
@@ -38,6 +39,7 @@ class EscapesResolvedTest {
 
     @Test
     fun `a link at the name to a file outside resolves to that file`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "host", hostname)
 
         assertEquals(escapes("host", hostname), writer.readText("host"))
@@ -45,6 +47,7 @@ class EscapesResolvedTest {
 
     @Test
     fun `a relative link at the name resolves to its target read from the folder of the link by name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "host", Path("../outside/./hostname"))
 
         assertEquals(escapes("host", Path(checkNotNull(root.parent), "outside", "hostname")), writer.readText("host"))
@@ -52,6 +55,7 @@ class EscapesResolvedTest {
 
     @Test
     fun `a chain at the name whose last link leads out resolves to where that link leads`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "a", Path("b"))
         links.make(rootPath / "b", hostname)
 
@@ -60,6 +64,7 @@ class EscapesResolvedTest {
 
     @Test
     fun `a link on the way resolves to the folder it names`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "out", outside)
 
         assertEquals(escapes("out/hostname", outside.realPath().assertSuccess()), writer.readText("out/hostname"))
@@ -76,6 +81,7 @@ class EscapesResolvedTest {
 
     @Test
     fun `a link on the way that cannot be resolved resolves to its target read by name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "up", Path("../outside/hostname/.."))
 
         assertEquals(escapes("up/f", Path(checkNotNull(root.parent), "outside")), writer.realName("up/f"))

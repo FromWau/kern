@@ -118,20 +118,7 @@ plugins.withType<WasmNodeJsPlugin> { the<WasmNodeJsEnvSpec>().version = nodeWith
 // The WASI tests get /tmp pre-opened, which is where TMPDIR points.
 wasiTestPreopen()
 
-// The test classes WASI runs, by name: those whose calls fs makes on WASI.
-val wasiReadyTests = listOf(
-    "com.fromwau.kern.fs.PreopensTest",
-    "com.fromwau.kern.fs.WasiCallsTest",
-    "com.fromwau.kern.fs.WasiGateTest",
-    "com.fromwau.kern.fs.WasiPreopenDriverTest",
-    "com.fromwau.kern.fs.WasiFilesTest",
-    "com.fromwau.kern.fs.PathNamesTest",
-    "com.fromwau.kern.fs.EmptyPathTest",
-    "com.fromwau.kern.fs.FolderNamesTest",
-    "com.fromwau.kern.fs.PermissionsTest",
-)
 tasks.withType<KotlinJsTest>().configureEach {
-    if ("Wasi" in name) wasiReadyTests.forEach(filter::includeTestsMatching)
     // node:ffi warns that it is experimental on first use.
     nodeJsArgs += "--disable-warning=ExperimentalWarning"
 }

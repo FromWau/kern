@@ -208,6 +208,16 @@ internal expect fun createLink(
     target: Path,
 ): Exception?
 
+/**
+ * Makes [path] a second name for the file at [target], a hard link, without replacing anything; null, or the failure
+ * that kept it, typed by its cause. For kern's modules that need a hard link on a platform they cannot reach directly.
+ */
+@InternalKernApi
+public expect fun createHardLink(
+    path: Path,
+    target: Path,
+): Exception?
+
 /** Whether [path] is itself a symlink, rather than what it points at. */
 internal expect fun isSymlink(path: Path): Boolean
 

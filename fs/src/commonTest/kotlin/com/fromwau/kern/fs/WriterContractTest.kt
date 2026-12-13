@@ -14,7 +14,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /**
  * The rules every [Writer] call keeps, one test per call and rule: a bad name touches nothing, a link on the way that
@@ -80,6 +79,7 @@ class WriterContractTest {
 
     /** Runs [op] on `sub/f`, `sub` a link leading out of the root, and checks it is Escapes with nothing outside. */
     private fun assertLinkOutOnTheWayEscapes(op: (Writer, String) -> Result<Any?, FileError>) {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "sub", Path("../outside"))
         (outside / "f").writeRaw("theirs")
         (rootPath / "present").writeRaw("present")
@@ -101,7 +101,7 @@ class WriterContractTest {
         (rootPath / "present").writeRaw("present")
         val done = op(writer, "x")
         assertEquals("theirs", theirs.readRaw())
-        assertEquals(listOf(theirs), SystemFileSystem.list(outside))
+        assertEquals(listOf(theirs), fileCalls.list(outside))
         return done
     }
 
@@ -121,7 +121,7 @@ class WriterContractTest {
 
     /** Moves the root away and makes a new folder at its path, then checks [op] is FolderReplaced and does nothing. */
     private fun assertReplacedRootDoesNothing(op: (Writer, String) -> Result<Any?, FileError>) {
-        SystemFileSystem.atomicMove(rootPath, dir / "moved")
+        fileCalls.move(rootPath, dir / "moved")
         createDirectoriesRaw(rootPath)
         val before = dir.tree()
 
@@ -145,12 +145,14 @@ class WriterContractTest {
 
     @Test
     fun `writeText refuses a link at the name and touches nothing`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(refusedLink, withLinkAtName(writeText))
         assertLinkKept()
     }
 
     @Test
     fun `writeText with replaceLink replaces a link at the name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val replaced = withLinkAtName { w, name -> w.writeText(name, "new", replaceLink = true) }
         assertEquals(WriteWay.Renamed, assertIs<Written>(replaced.assertSuccess()).way)
         assertLinkReplacedByFile()
@@ -176,12 +178,14 @@ class WriterContractTest {
 
     @Test
     fun `writeBytes refuses a link at the name and touches nothing`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(refusedLink, withLinkAtName(writeBytes))
         assertLinkKept()
     }
 
     @Test
     fun `writeBytes with replaceLink replaces a link at the name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val replaced = withLinkAtName { w, name -> w.writeBytes(name, "new".encodeToByteArray(), replaceLink = true) }
         assertEquals(WriteWay.Renamed, assertIs<Written>(replaced.assertSuccess()).way)
         assertLinkReplacedByFile()
@@ -206,12 +210,14 @@ class WriterContractTest {
 
     @Test
     fun `copyFrom refuses a link at the name and touches nothing`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(refusedLink, withLinkAtName(copyFrom))
         assertLinkKept()
     }
 
     @Test
     fun `copyFrom with replaceLink replaces a link at the name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val replaced = withLinkAtName { w, name -> w.copyFrom(source, name, replaceLink = true) }
         assertEquals(WriteWay.Renamed, assertIs<Written>(replaced.assertSuccess()).way)
         assertLinkReplacedByFile()
@@ -237,12 +243,14 @@ class WriterContractTest {
 
     @Test
     fun `writeStreamed refuses a link at the name and touches nothing`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(refusedLink, withLinkAtName(writeStreamed))
         assertLinkKept()
     }
 
     @Test
     fun `writeStreamed with replaceLink replaces a link at the name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val replaced = withLinkAtName { w, name -> w.writeStreamed(name, replaceLink = true) { it.writeNew() } }
         assertEquals(WriteWay.Renamed, assertIs<Written>(replaced.assertSuccess()).way)
         assertLinkReplacedByFile()
@@ -270,6 +278,7 @@ class WriterContractTest {
 
     @Test
     fun `readText of a link at the name leading out is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(escapesAtName, withLinkAtName(readText))
     }
 
@@ -293,6 +302,7 @@ class WriterContractTest {
 
     @Test
     fun `readBytes of a link at the name leading out is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(escapesAtName, withLinkAtName(readBytes))
     }
 
@@ -316,6 +326,7 @@ class WriterContractTest {
 
     @Test
     fun `readPrefix of a link at the name leading out is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(escapesAtName, withLinkAtName(readPrefix))
     }
 
@@ -339,6 +350,7 @@ class WriterContractTest {
 
     @Test
     fun `openRead of a link at the name leading out is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(escapesAtName, withLinkAtName(openRead))
     }
 
@@ -362,6 +374,7 @@ class WriterContractTest {
 
     @Test
     fun `info of a link at the name leading out is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(escapesAtName, withLinkAtName(info))
     }
 
@@ -385,12 +398,14 @@ class WriterContractTest {
 
     @Test
     fun `openAppend refuses a link at the name and touches nothing`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(refusedLink, withLinkAtName(append))
         assertLinkKept()
     }
 
     @Test
     fun `openAppend with replaceLink replaces a link at the name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val appended = withLinkAtName { w, name ->
             w.openAppend(name, replaceLink = true).flatMap { file -> file.use { it.appendLine("line") } }
         }
@@ -410,7 +425,7 @@ class WriterContractTest {
         (rootPath / "d.txt").writeRaw("gone")
 
         assertEquals(Ok(Unit), writer.delete("d.txt"))
-        assertFalse(SystemFileSystem.exists(rootPath / "d.txt"))
+        assertFalse(followedExists(rootPath / "d.txt"))
     }
 
     @Test
@@ -421,8 +436,9 @@ class WriterContractTest {
 
     @Test
     fun `delete removes a link at the name and not its target`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(Ok(Unit), withLinkAtName(delete))
-        assertEquals(listOf(rootPath / "present"), SystemFileSystem.list(rootPath))
+        assertEquals(listOf(rootPath / "present"), fileCalls.list(rootPath))
     }
 
     @Test
@@ -436,7 +452,7 @@ class WriterContractTest {
         (rootPath / "t" / "u" / "f.txt").writeRaw("gone")
 
         assertEquals(Ok(Unit), writer.deleteRecursively("t"))
-        assertFalse(SystemFileSystem.exists(rootPath / "t"))
+        assertFalse(followedExists(rootPath / "t"))
     }
 
     @Test
@@ -448,8 +464,9 @@ class WriterContractTest {
 
     @Test
     fun `deleteRecursively removes a link at the name and not its target`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(Ok(Unit), withLinkAtName(deleteRecursively))
-        assertEquals(listOf(rootPath / "present"), SystemFileSystem.list(rootPath))
+        assertEquals(listOf(rootPath / "present"), fileCalls.list(rootPath))
     }
 
     @Test
@@ -463,7 +480,7 @@ class WriterContractTest {
 
         assertEquals(Ok(Unit), writer.move("m.txt", "n/o/m.txt"))
         assertEquals("moved", (rootPath / "n" / "o" / "m.txt").readRaw())
-        assertFalse(SystemFileSystem.exists(rootPath / "m.txt"))
+        assertFalse(followedExists(rootPath / "m.txt"))
     }
 
     @Test
@@ -480,12 +497,14 @@ class WriterContractTest {
 
     @Test
     fun `move moves a link at the name as a link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(Ok(Unit), withLinkAtName(moveFrom))
         assertEquals(theirs, readLink(rootPath / "moved"))
     }
 
     @Test
     fun `move replaces a link at the target name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(Ok(Unit), withLinkAtName(moveTo))
         assertLinkReplacedByFile()
         assertEquals("present", (rootPath / "x").readRaw())
@@ -511,10 +530,11 @@ class WriterContractTest {
 
     @Test
     fun `createDirectories of a link at the name leading out is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "x", outside)
 
         assertEquals(escapes("x"), writer.createDirectories("x"))
-        assertEquals(listOf(theirs), SystemFileSystem.list(outside))
+        assertEquals(listOf(theirs), fileCalls.list(outside))
     }
 
     @Test
@@ -539,7 +559,7 @@ class WriterContractTest {
 
         val at = FailedAt.Temp(checkNotNull(staged))
         assertEquals(Err(writeFailed(root / "current", IOException("refused"), at = at)), switched)
-        assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+        assertEquals(emptyList(), fileCalls.list(rootPath))
     }
 
     @Test
@@ -550,6 +570,7 @@ class WriterContractTest {
 
     @Test
     fun `switchSymlink switches a link at the name and leaves its old target`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(Ok(Unit), withLinkAtName(switchSymlink))
         assertEquals(Path("elsewhere"), readLink(rootPath / "x"))
     }
@@ -561,6 +582,7 @@ class WriterContractTest {
 
     @Test
     fun `createDirectoryAtomically builds a folder inside`() {
+        if (!locksHere) return println(NO_LOCKS)
         assertEquals(Ok(Ok(WriteWay.Renamed)), createDirectoryAtomically(writer, "s/built").map { it.way() })
         assertEquals("x", (rootPath / "s" / "built" / "inner").readRaw())
     }
@@ -575,6 +597,7 @@ class WriterContractTest {
 
     @Test
     fun `createDirectoryAtomically refuses a link at the name and leaves its target`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val refused = withLinkAtName(createDirectoryAtomically)
 
         assertEquals(Err(FileError.AlreadyExists(root / "x", FileType.Symlink)), refused)
@@ -588,6 +611,7 @@ class WriterContractTest {
 
     @Test
     fun `tryLock locks a file inside`() {
+        if (!locksHere) return println(NO_LOCKS)
         val lock = writer.tryLock("locks/.app.lock").assertSuccess()
         lock.use { writer.tryLock("locks/.app.lock").assertError<FileError.LockBusy>() }
         assertEquals(Ok(FileType.Regular), (rootPath / "locks" / ".app.lock").fileType())
@@ -601,6 +625,7 @@ class WriterContractTest {
 
     @Test
     fun `tryLock replaces a link at the name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(Ok(Unit), withLinkAtName(tryLock))
         assertLinkReplacedByFile()
     }
@@ -612,6 +637,7 @@ class WriterContractTest {
 
     @Test
     fun `withLock runs the block holding a lock inside`() {
+        if (!locksHere) return println(NO_LOCKS)
         val ran = writer.withLock(".app.lock") {
             writer.tryLock(".app.lock").assertError<FileError.LockBusy>()
             "held"
@@ -628,6 +654,7 @@ class WriterContractTest {
 
     @Test
     fun `withLock replaces a link at the name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(Ok("held"), withLinkAtName(withLock))
         assertLinkReplacedByFile()
     }
@@ -655,6 +682,7 @@ class WriterContractTest {
 
     @Test
     fun `writer of a link at the name leading out is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "x", outside)
 
         assertEquals(escapes("x"), writer.writer("x"))
@@ -683,6 +711,7 @@ class WriterContractTest {
 
     @Test
     fun `privateWriter of a link at the name leading out is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "x", outside)
 
         assertEquals(escapes("x"), writer.privateWriter("x"))

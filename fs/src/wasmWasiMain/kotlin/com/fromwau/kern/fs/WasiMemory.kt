@@ -22,6 +22,9 @@ internal fun MemoryAllocator.utf8(text: String): WasiString {
 /** The [length] bytes from this pointer on. */
 internal fun Pointer.bytes(length: Int): ByteArray = ByteArray(length) { (this + it).loadByte() }
 
+/** The bytes of a preview1 `iovec` or `ciovec`: a pointer and a length, 4 bytes each. */
+internal const val IOVEC_SIZE = 8
+
 /** The bytes of a preview1 `filestat`. */
 internal const val FILESTAT_SIZE = 64
 

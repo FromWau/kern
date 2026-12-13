@@ -108,6 +108,7 @@ class LeftoverKindTest {
 
     @Test
     fun `a Temp left at a link goes beside the file the link leads to as the temp of a write does`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         linkToTarget()
 
         val copy = link.leaveLeftover(LeftoverKind.Temp)
@@ -118,6 +119,7 @@ class LeftoverKindTest {
 
     @Test
     fun `a Backup and a PartialBackup left at a link go beside the file the link leads to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         linkToTarget()
 
         val copies = listOf(LeftoverKind.Backup, LeftoverKind.PartialBackup).map { link.leaveLeftover(it) }
@@ -128,6 +130,7 @@ class LeftoverKindTest {
 
     @Test
     fun `an UnnamedTemp left at a link goes beside the file the link leads to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         linkToTarget()
 
         val copy = link.leaveLeftover(LeftoverKind.UnnamedTemp)
@@ -138,6 +141,7 @@ class LeftoverKindTest {
 
     @Test
     fun `a StagedFolder left at a link goes beside the link as a folder build stages it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         linkToTarget()
 
         val copy = link.leaveLeftover(LeftoverKind.StagedFolder)
@@ -148,6 +152,7 @@ class LeftoverKindTest {
 
     @Test
     fun `a StagedLink left at a link goes beside the link as a switch stages it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         linkToTarget()
 
         val copy = link.leaveLeftover(LeftoverKind.StagedLink)

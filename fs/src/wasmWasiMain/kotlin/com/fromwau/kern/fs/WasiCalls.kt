@@ -23,6 +23,9 @@ internal fun wasiFailure(
     errno,
 )
 
+internal actual fun Throwable.platformCause(): SystemCause =
+    if (this is NativeUnavailableFailure) SystemCause.Unsupported else SystemCause.Other
+
 /** Runs [call], one preview1 call on [path], throwing its [wasiFailure] when it answers an errno. */
 internal inline fun wasiCall(
     path: Path,

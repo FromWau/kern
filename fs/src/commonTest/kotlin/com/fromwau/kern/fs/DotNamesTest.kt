@@ -6,7 +6,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class DotNamesTest {
     private val dir = newTempDir()
@@ -27,7 +26,7 @@ class DotNamesTest {
         assertEquals(refused, target.writeText("x"))
         assertEquals(refused, target.writeBytes(byteArrayOf(1), mode = WriteMode.InPlace))
         assertEquals(refused, source.copyTo(target))
-        assertEquals(emptyList(), SystemFileSystem.list(dst / "a"))
+        assertEquals(emptyList(), fileCalls.list(dst / "a"))
     }
 
     @Test
@@ -39,7 +38,7 @@ class DotNamesTest {
         assertEquals(Err(FileError.NotFound(missing)), missing.writeText("x"))
         assertEquals(Err(FileError.NotFound(gone)), gone.writeText("x"))
         assertEquals(Err(FileError.NotFound(gone)), source.copyTo(gone))
-        assertEquals(emptyList(), SystemFileSystem.list(dst))
+        assertEquals(emptyList(), fileCalls.list(dst))
     }
 
     @Test
@@ -53,7 +52,7 @@ class DotNamesTest {
         assertEquals(refused, throughFile.writeBytes(byteArrayOf(1), mode = WriteMode.InPlace))
         assertEquals(refused, source.copyTo(throughFile))
         assertEquals("kept", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dst))
+        assertEquals(listOf(file), fileCalls.list(dst))
     }
 
     @Test
@@ -65,7 +64,7 @@ class DotNamesTest {
         assertEquals(Err(FileError.InvalidName(up, NameProblem.DotName)), up.delete())
         assertEquals(Err(FileError.InvalidName(here, NameProblem.DotName)), here.delete())
         assertEquals(Err(FileError.InvalidName(Path("."), NameProblem.DotName)), Path(".").delete())
-        assertEquals(listOf(dst / "tree" / "inner"), SystemFileSystem.list(dst / "tree"))
+        assertEquals(listOf(dst / "tree" / "inner"), fileCalls.list(dst / "tree"))
     }
 
     @Test
@@ -91,7 +90,7 @@ class DotNamesTest {
         assertEquals(Err(FileError.InvalidName(here, NameProblem.DotName)), source.moveTo(here))
         assertEquals(Err(FileError.InvalidName(up, NameProblem.DotName)), source.moveTo(up))
         assertEquals("x", source.readRaw())
-        assertEquals(listOf(dst / "tree" / "inner"), SystemFileSystem.list(dst / "tree"))
+        assertEquals(listOf(dst / "tree" / "inner"), fileCalls.list(dst / "tree"))
     }
 
     @Test
@@ -100,6 +99,6 @@ class DotNamesTest {
         (dst / "tree" / "a.txt").writeRaw("a")
 
         assertEquals(Ok(Unit), (dst / "tree" / "." / "a.txt").delete())
-        assertEquals(emptyList(), SystemFileSystem.list(dst / "tree"))
+        assertEquals(emptyList(), fileCalls.list(dst / "tree"))
     }
 }

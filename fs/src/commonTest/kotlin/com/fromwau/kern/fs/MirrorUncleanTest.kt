@@ -48,6 +48,7 @@ class MirrorUncleanTest {
 
     @Test
     fun `a stale destination folder that could not be read is unclean as NotRemoved`() {
+        if (!chmodHere) return println(NO_CHMOD)
         (root / "a.txt").writeRaw("a")
         val old = (dst / "old").also { createDirectoriesRaw(it) }
         (old / "x.txt").writeRaw("x")
@@ -76,6 +77,7 @@ class MirrorUncleanTest {
 
     @Test
     fun `the copy at a link leading out that the default keeps is unclean as Kept at the passed over place`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val outside = (dir / "outside").also { createDirectoriesRaw(it) }
         (outside / "secret.txt").writeRaw("s")
         createDirectoriesRaw(dst)
@@ -91,6 +93,7 @@ class MirrorUncleanTest {
 
     @Test
     fun `a dangling link held under Inside is unclean as Held`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (root / "a.txt").writeRaw("a")
         links.make(root / "gone.txt", dir / "missing")
 
@@ -121,6 +124,7 @@ class MirrorUncleanTest {
 
     @Test
     fun `a link leading out that AsLinks did not make is unclean as LinkNotMade`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val outside = (dir / "outside").also { createDirectoriesRaw(it) }
         (root / "a.txt").writeRaw("a")
         links.make(root / "absolute", outside)
@@ -135,6 +139,7 @@ class MirrorUncleanTest {
 
     @Test
     fun `a link leading out passed over under Inside is not unclean`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val outside = (dir / "outside").also { createDirectoriesRaw(it) }
         (root / "a.txt").writeRaw("a")
         links.make(root / "absolute", outside)

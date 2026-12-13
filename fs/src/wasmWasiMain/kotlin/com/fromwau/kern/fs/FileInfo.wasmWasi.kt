@@ -1,5 +1,13 @@
+@file:OptIn(UnsafeWasmMemoryApi::class)
+
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.text.InternalKernApi
+import kotlin.time.Instant
+import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
+import kotlin.wasm.unsafe.withScopedMemoryAllocator
 import kotlinx.io.files.Path
 
 internal actual fun fileInfoAt(path: Path): FileInfo = statAt(path, follow = true).toFileInfo()
@@ -9,3 +17,39 @@ internal actual fun ownFileInfoAt(path: Path): FileInfo = statAt(path, follow = 
 internal actual fun ownFileTypeAt(path: Path): FileType? = notFoundAsNull { statAt(path, follow = false).fileType() }
 
 internal actual fun probePath(path: Path): PathProbe = probeByInfo { fileInfoAt(path) }
+
+@InternalKernApi
+public actual fun setLastModified(
+    path: Path,
+    time: Instant,
+) {
+    val at = path.wasiPath()
+    val nanos = time.preview1Nanos(path)
+    withScopedMemoryAllocator { allocator ->
+        val name = allocator.utf8(at.relative)
+        wasiCall(path) {
+            pathFilestatSetTimes(
+                fd = at.fd,
+                lookupFlags = LookupFlag.following(true),
+                path = name.address,
+                pathLength = name.length,
+                accessed = 0L,
+                modified = nanos,
+                fstFlags = FstFlag.MTIM.bit,
+            )
+        }
+    }
+}
+
+/** [this] as the unsigned nanoseconds since the epoch preview1 takes; a time it cannot hold is invalid input. */
+internal fun Instant.preview1Nanos(path: Path): Long {
+    if (epochSeconds !in 0..MAX_EPOCH_SECONDS) {
+        throw OsCallFailure(SystemCause.InvalidInput, path, "$this is not a time preview1 holds", Errno.EINVAL.wasi)
+    }
+    return epochSeconds * NANOS_PER_SECOND + nanosecondsOfSecond
+}
+
+private const val NANOS_PER_SECOND = 1_000_000_000L
+
+// The seconds that still fit the 64 unsigned bits of nanoseconds, kept in a signed Long.
+private const val MAX_EPOCH_SECONDS = Long.MAX_VALUE / NANOS_PER_SECOND - 1

@@ -16,14 +16,6 @@ import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.files.Path
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
-import java.nio.file.Files
-import java.nio.file.Paths
-
-public actual fun Path.hardLinkTo(target: Path): EmptyResult<FileError> {
-    (pathError() ?: target.pathError())?.let { return Err(it) }
-    parentsMade()?.let { return Err(it) }
-    return made(this) { Files.createLink(Paths.get(toString()), Paths.get(target.toString())) }
-}
 
 public actual fun Path.mkfifo(): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }

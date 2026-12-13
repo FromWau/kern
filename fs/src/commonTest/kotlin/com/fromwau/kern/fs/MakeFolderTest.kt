@@ -27,6 +27,7 @@ class MakeFolderTest {
 
     @Test
     fun `makeFolder answers false for a link to a folder already there`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val link = links.make(dir / "link", dir)
 
         assertFalse(makeFolder(link, FOLDER_MODE))

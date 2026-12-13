@@ -14,7 +14,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class WriterStreamedTest {
     private val dir = newTempDir()
@@ -74,8 +73,8 @@ class WriterStreamedTest {
         val moved = dir / "moved"
         // The old root goes, so a begin held in it fails; the new one has a file where the folder would go.
         testBeforeBegin.store {
-            SystemFileSystem.atomicMove(rootPath, moved)
-            SystemFileSystem.delete(moved)
+            fileCalls.move(rootPath, moved)
+            fileCalls.delete(moved, mustExist = true)
             createDirectoriesRaw(rootPath)
             (rootPath / "sub").writeRaw("a file")
         }
@@ -94,7 +93,7 @@ class WriterStreamedTest {
     fun `an in-place write begun after the root was replaced never touches the new root`() {
         val moved = dir / "moved"
         testBeforeBegin.store {
-            SystemFileSystem.atomicMove(rootPath, moved)
+            fileCalls.move(rootPath, moved)
             createDirectoriesRaw(rootPath)
             (rootPath / "notes.txt").writeRaw("theirs")
         }
@@ -115,7 +114,7 @@ class WriterStreamedTest {
     fun `a write whose file could not be put back answers RestoreFailed over a replaced root`() {
         val damaged = FileError.RestoreFailed(root / "notes.txt", SystemCause.Denied, null, backup = null)
         val other = FileError.WriteFailed(root / "notes.txt", SystemCause.NoSpace, null)
-        SystemFileSystem.atomicMove(rootPath, dir / "moved")
+        fileCalls.move(rootPath, dir / "moved")
         createDirectoriesRaw(rootPath)
 
         assertEquals(damaged, writer.failedWrite(damaged))
@@ -128,7 +127,7 @@ class WriterStreamedTest {
 
         val written = writer.writeStreamed("notes.txt") { out ->
             out.writeText("new").assertSuccess()
-            SystemFileSystem.atomicMove(rootPath, moved)
+            fileCalls.move(rootPath, moved)
             createDirectoriesRaw(rootPath)
         }
 
@@ -181,6 +180,7 @@ class WriterStreamedTest {
 
     @Test
     fun `a throw out of an inPlace fill puts the file back when its root is refused but still the same folder`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val folder = rootPath / "p"
         val private = writer.privateWriter("p").assertSuccess()
         (folder / "notes.txt").writeRaw("old")
@@ -223,7 +223,7 @@ class WriterStreamedTest {
             assertFailsWith<IllegalStateException> {
                 writer.writeStreamed("sub-$existed/notes.txt", inPlace = true) { out ->
                     out.writeText("new").assertSuccess()
-                    SystemFileSystem.atomicMove(sub, rootPath / "moved-$existed")
+                    fileCalls.move(sub, rootPath / "moved-$existed")
                     createDirectoriesRaw(sub)
                     (sub / "notes.txt").writeRaw("theirs")
                     error("caller failed")
@@ -236,6 +236,7 @@ class WriterStreamedTest {
 
     @Test
     fun `a private root others may read once fill returns is Refused and places nothing`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val folder = rootPath / "p"
         val private = writer.privateWriter("p").assertSuccess()
         (folder / "notes.txt").writeRaw("old")
@@ -256,13 +257,14 @@ class WriterStreamedTest {
         moved: Path,
         theirs: String,
     ) {
-        SystemFileSystem.atomicMove(rootPath, moved)
+        fileCalls.move(rootPath, moved)
         createDirectoriesRaw(rootPath)
         (rootPath / theirs).writeRaw("theirs")
     }
 
     @Test
     fun `a FileOut handed out by the writer of a stage names the placed path once its block ended`() {
+        if (!locksHere) return println(NO_LOCKS)
         var kept: FileOut? = null
         var late: Any? = null
 

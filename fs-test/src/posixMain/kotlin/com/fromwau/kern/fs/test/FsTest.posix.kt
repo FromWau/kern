@@ -16,14 +16,7 @@ import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import platform.posix.EEXIST
 import platform.posix.errno
-import platform.posix.link
 import platform.posix.strerror
-
-public actual fun Path.hardLinkTo(target: Path): EmptyResult<FileError> {
-    (pathError() ?: target.pathError())?.let { return Err(it) }
-    parentsMade()?.let { return Err(it) }
-    return made(link(target.toString(), toString()))
-}
 
 public actual fun Path.mkfifo(): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }

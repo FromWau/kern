@@ -6,10 +6,13 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
+import kotlinx.io.RawSource
 import kotlinx.io.files.Path
 
 // Read before the gate, so it makes no preview1 call until one is used.
 internal actual val fileCalls: FileCalls = object : FileCalls {
+    override fun source(path: Path): RawSource = openFileSource(path)
+
     override fun list(folder: Path): Collection<Path> = folderEntries(folder).map { Path(folder, it) }
 
     override fun delete(
@@ -51,11 +54,15 @@ internal fun removeEntry(path: Path) {
 /** The names in [folder], `.` and `..` left out. */
 private fun folderEntries(folder: Path): List<String> {
     val fd = openAt(folder, OpenFlag.DIRECTORY.bit, Right.FOLDER, fdflags = 0, follow = true)
-    try {
-        return readNames(fd, folder)
-    } finally {
-        closeFd(fd, folder)
+    val names = try {
+        readNames(fd, folder)
+    } catch (e: Throwable) {
+        // The listing's failure is the one worth reporting, so a close that also fails is not.
+        fdClose(fd)
+        throw e
     }
+    closeFd(fd, folder)
+    return names
 }
 
 // Whole and partial entries fill the buffer, so a read that fills it all is asked again from the last whole entry.

@@ -12,7 +12,7 @@ description = "Test helpers for kern:fs: a fresh scratch folder under the temp f
     "hard links, permission bits and FIFOs made with fs's typed FileError, and the leftovers a killed write leaves."
 
 kotlin {
-    // Node.js makes its files through fs's webMain; a browser and WASI answer Unsupported.
+    // Node.js makes its files through fs's webMain and WASI through fs's preview1 calls; a browser answers Unsupported.
     kernWebTargets()
     js {
         // The fs module's own tests are bundled as kern-fs-test, the name this module's JS file would get.
@@ -24,14 +24,14 @@ kotlin {
     applyDefaultHierarchyTemplate()
 
     sourceSets {
-        // JVM and Android make hard links through java.nio and FIFOs through the mkfifo command.
+        // JVM and Android make FIFOs through the mkfifo command.
         val jvmAndroidMain = create("jvmAndroidMain") {
             dependsOn(commonMain.get())
         }
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
 
-        // Linux and Apple make hard links and FIFOs through the same POSIX link and mkfifo.
+        // Linux and Apple make FIFOs through the same POSIX mkfifo.
         val posixMain = create("posixMain") {
             dependsOn(nativeMain.get())
         }
@@ -79,16 +79,9 @@ plugins.withType<WasmNodeJsPlugin> { the<WasmNodeJsEnvSpec>().version = nodeWith
 // The WASI tests get /tmp pre-opened, which is where TMPDIR points.
 wasiTestPreopen()
 
-// The test classes WASI runs, by name: those whose calls fs makes on WASI.
-val wasiReadyTests = listOf(
-    "com.fromwau.kern.fs.test.FsTestWasiTest",
-    "com.fromwau.kern.fs.test.FsTestTest.scratchDir*",
-    "com.fromwau.kern.fs.test.FsTestTest.the temp root*",
-)
 // Node runs on the build host, and a Windows host has no mkfifo command to make a FIFO with.
 val hostHasMkfifo = !providers.systemProperty("os.name").get().startsWith("Windows")
 tasks.withType<KotlinJsTest>().configureEach {
-    if ("Wasi" in name) wasiReadyTests.forEach(filter::includeTestsMatching)
     if (!hostHasMkfifo) filter.excludeTestsMatching("com.fromwau.kern.fs.test.MkfifoTest")
     // node:ffi warns that it is experimental on first use.
     nodeJsArgs += "--disable-warning=ExperimentalWarning"

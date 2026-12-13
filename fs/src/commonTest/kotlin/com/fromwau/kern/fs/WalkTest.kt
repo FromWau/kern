@@ -14,7 +14,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.time.Instant
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class WalkTest {
     private val dir = newTempDir()
@@ -109,6 +108,7 @@ class WalkTest {
 
     @Test
     fun `a folder below that cannot be listed is a WalkFailure naming it and where it sits below the root`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val locked = dir / "a" / "locked"
         createDirectoriesRaw(locked)
 
@@ -132,7 +132,7 @@ class WalkTest {
         createDirectoriesRaw(root)
         val walk = root.walkTopDown().assertSuccess()
         assertEquals(emptyList(), walk.toList())
-        SystemFileSystem.delete(root)
+        fileCalls.delete(root, mustExist = true)
 
         val failure = WalkFailure(root, Path(""), FileError.NotFound(root))
         assertEquals(listOf(Err(failure)), walk.toList())
@@ -165,7 +165,7 @@ class WalkTest {
         val gone = (dir / "a.txt").writeRaw("a")
         val kept = (dir / "b.txt").writeRaw("b")
         val walk = dir.walkTopDown().assertSuccess()
-        SystemFileSystem.delete(gone)
+        fileCalls.delete(gone, mustExist = true)
 
         val expected = listOf(
             WalkEntry.Skipped(gone, Path("a.txt"), WalkSkip.Gone),
@@ -190,6 +190,7 @@ class WalkTest {
 
     @Test
     fun `a file entry carries its size and whether a symlink led to it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (dir / "a.txt").writeRaw("abc")
         val link = (dir / "b.txt").linkTo(file)
 
@@ -202,6 +203,7 @@ class WalkTest {
 
     @Test
     fun `a file entry carries the modification time info reads also for a file a symlink leads to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (dir / "a.txt").writeRaw("abc")
         val old = Instant.parse("2001-02-03T04:05:06Z")
         openFileSink(file, append = true).use { it.setModifiedTime(old) }
@@ -261,6 +263,7 @@ class WalkTest {
 
     @Test
     fun `a link to a folder already walked names the relative path that folder was walked under`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val real = dir / "c"
         createDirectoriesRaw(real)
         (real / "x").writeRaw("x")
@@ -278,6 +281,7 @@ class WalkTest {
 
     @Test
     fun `a folder enter refuses under one path is walked under the next path that reaches it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val real = dir / "c"
         createDirectoriesRaw(real)
         (real / "x").writeRaw("x")
@@ -298,6 +302,7 @@ class WalkTest {
 
     @Test
     fun `an entry below a followed link names the path under the link the walk took`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val root = dir / "root"
         val real = dir / "c"
         createDirectoriesRaw(root)
@@ -318,6 +323,7 @@ class WalkTest {
 
     @Test
     fun `a folder link back to an ancestor under Anywhere is AlreadyEntered rather than LinkLoop`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "a")
         (dir / "a" / "up").linkTo(Path(".."))
 
@@ -333,6 +339,7 @@ class WalkTest {
 
     @Test
     fun `Inside walks links to a folder and to a file inside the root as Anywhere does`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val root = dir / "root"
         createDirectoriesRaw(root / "real")
         (root / "real" / "x.txt").writeRaw("x")
@@ -347,6 +354,7 @@ class WalkTest {
 
     @Test
     fun `Inside passes over a link to a folder or a file outside the root as LeadsOutside`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val root = dir / "root"
         val outside = dir / "outside"
         createDirectoriesRaw(root)
@@ -364,6 +372,7 @@ class WalkTest {
 
     @Test
     fun `Inside follows a chain of links that leaves the root and comes back by where it ends`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val root = dir / "root"
         createDirectoriesRaw(root / "real")
         (root / "real" / "x.txt").writeRaw("x")
@@ -380,6 +389,7 @@ class WalkTest {
 
     @Test
     fun `the default walk follows links inside the root and passes over one leading outside`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val root = dir / "root"
         val outside = dir / "outside"
         createDirectoriesRaw(root / "real")
@@ -403,6 +413,7 @@ class WalkTest {
 
     @Test
     fun `Inside follows a link that leaves the root and comes back in`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val state = dir / "state"
         createDirectoriesRaw(state)
         (state / "b").writeRaw("b")
@@ -417,6 +428,7 @@ class WalkTest {
 
     @Test
     fun `NoLinks passes over every link as Link whatever it leads to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "real")
         (dir / "real" / "x.txt").writeRaw("x")
         (dir / "file").linkTo(dir / "real" / "x.txt")
@@ -435,6 +447,7 @@ class WalkTest {
 
     @Test
     fun `AsLinks yields every link as a Link holding its target as written and follows none`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "real")
         (dir / "real" / "x.txt").writeRaw("x")
         (dir / "file").linkTo(Path("real/x.txt"))
@@ -479,6 +492,7 @@ class WalkTest {
 
     @Test
     fun `exclude matches a folder by its real path whichever way either is spelled`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "a" / "deep")
         (dir / "a" / "deep" / "x").writeRaw("x")
         val spelledThroughLink = dir / "via" / "deep"
@@ -499,6 +513,7 @@ class WalkTest {
 
     @Test
     fun `under Anywhere a link to an excluded folder is Excluded as the folder is`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "c")
         (dir / "c" / "x").writeRaw("x")
         (dir / "a").linkTo(dir / "c")
@@ -517,6 +532,7 @@ class WalkTest {
 
     @Test
     fun `under Inside a link to an excluded folder is Excluded as the folder is`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "c")
         (dir / "c" / "x").writeRaw("x")
         (dir / "a").linkTo(dir / "c")
@@ -535,6 +551,7 @@ class WalkTest {
 
     @Test
     fun `under AsLinks a link to an excluded folder or a file in one is yielded as a Link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "c")
         (dir / "c" / "x").writeRaw("x")
         (dir / "a").linkTo(dir / "c")
@@ -632,11 +649,13 @@ class WalkTest {
 
     @Test
     fun `under Anywhere a link to a folder below an excluded folder is Excluded and nothing below it is yielded`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         walkFolderLinkBelowExcluded(Symlinks.Anywhere)
     }
 
     @Test
     fun `under Inside a link to a folder below an excluded folder is Excluded and nothing below it is yielded`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         walkFolderLinkBelowExcluded(Symlinks.Inside)
     }
 
@@ -667,16 +686,19 @@ class WalkTest {
 
     @Test
     fun `under Anywhere a link to a file in or below an excluded folder is Excluded`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         walkFileLinksIntoExcluded(Symlinks.Anywhere)
     }
 
     @Test
     fun `under Inside a link to a file in or below an excluded folder is Excluded`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         walkFileLinksIntoExcluded(Symlinks.Inside)
     }
 
     @Test
     fun `a file in exclude is skipped as Excluded and so is a link to it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val skipped = (dir / "a.tmp").writeRaw("a")
         val kept = (dir / "b.txt").writeRaw("b")
         (dir / "c.tmp").linkTo(skipped)
@@ -737,6 +759,7 @@ class WalkTest {
 
     @Test
     fun `under Anywhere an excluded file in a folder outside the root entered through a link is Excluded`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val outside = newTempDir()
         try {
             val excluded = (outside / "x").writeRaw("x")

@@ -10,7 +10,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class MirrorRemovalReasonTest {
     private val dir = newTempDir()
@@ -44,13 +43,14 @@ class MirrorRemovalReasonTest {
         createDirectoriesRaw(root / "photos")
         (root / "photos" / "a.jpg").writeRaw("a")
         root.mirrorTo(out()).assertSuccess()
-        SystemFileSystem.delete(root / "photos" / "a.jpg")
-        SystemFileSystem.delete(root / "photos")
+        fileCalls.delete(root / "photos" / "a.jpg", mustExist = true)
+        fileCalls.delete(root / "photos", mustExist = true)
         links.make(root / "photos", dir / "share" / "photos")
     }
 
     @Test
     fun `by default a source folder now a link leading out removes nothing and lists the removals declined`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         photosNowALinkOut()
 
         val report = root.mirrorTo(out()).assertSuccess()
@@ -64,6 +64,7 @@ class MirrorRemovalReasonTest {
 
     @Test
     fun `a source folder now a link leading out plans its old copy as removals at a passed over entry`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         photosNowALinkOut()
 
         val report = root.mirrorTo(out(), approveRemovals = recording { it.removals }).assertSuccess()
@@ -167,8 +168,8 @@ class MirrorRemovalReasonTest {
         (root / "b.txt").writeRaw("b")
         (root / "old.txt").writeRaw("old")
         root.mirrorTo(out()).assertSuccess()
-        SystemFileSystem.delete(root / "old.txt")
-        SystemFileSystem.delete(root / "a.txt")
+        fileCalls.delete(root / "old.txt", mustExist = true)
+        fileCalls.delete(root / "a.txt", mustExist = true)
         if ((root / "a.txt").mkfifo() !is Result.Success) return
 
         val report = root.mirrorTo(out()).assertSuccess()
@@ -181,9 +182,10 @@ class MirrorRemovalReasonTest {
 
     @Test
     fun `by default a folder now a link leading out keeps its copy while a stale file goes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (root / "old.txt").writeRaw("old")
         photosNowALinkOut()
-        SystemFileSystem.delete(root / "old.txt")
+        fileCalls.delete(root / "old.txt", mustExist = true)
 
         val report = root.mirrorTo(out()).assertSuccess()
 
@@ -275,8 +277,8 @@ class MirrorRemovalReasonTest {
         createDirectoriesRaw(root / "docs-v1")
         (root / "docs-v1" / "g.txt").writeRaw("g")
         root.mirrorTo(out()).assertSuccess()
-        SystemFileSystem.delete(root / "docs-v1" / "g.txt")
-        SystemFileSystem.delete(root / "docs-v1")
+        fileCalls.delete(root / "docs-v1" / "g.txt", mustExist = true)
+        fileCalls.delete(root / "docs-v1", mustExist = true)
         links.make(root / "docs-v1", Path("docs"))
 
         val kept = root.mirrorTo(out(), symlinks = Symlinks.Inside).assertSuccess()

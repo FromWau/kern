@@ -33,6 +33,7 @@ class LeftoverViaTest {
 
     @Test
     fun `a link at the name is the via of a Path write and of leftovers and a restore through links uses it`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = leaveBackupInDotfiles()
         val link = links.make(root() / "l.md", Path("../dotfiles/b/l.md"))
 
@@ -49,6 +50,7 @@ class LeftoverViaTest {
 
     @Test
     fun `a link at the folder is the via of a Path write and of leftovers and a restore through links uses it`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = leaveBackupInDotfiles()
         val folder = links.make(root() / "config", Path("../dotfiles/b"))
 
@@ -65,6 +67,7 @@ class LeftoverViaTest {
 
     @Test
     fun `a link at the folder is the via of a Writer write and a restore through links goes through it`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = leaveBackupInDotfiles()
         createDirectoriesRaw(root() / "a")
         links.make(root() / "a" / "b", Path("../../dotfiles/b"))
@@ -83,6 +86,7 @@ class LeftoverViaTest {
 
     @Test
     fun `a link two levels up is no via and a writer of the passed over link restores the backup`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = leaveBackupInDotfiles()
         val link = links.make(root() / "x", Path("../dotfiles"))
         val inLink = Path("x") / "b" / "l.md"
@@ -107,6 +111,7 @@ class LeftoverViaTest {
 
     @Test
     fun `leftovers of a link to a folder name no via since its copies lie beside the folder`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "dotfiles")
         (dir / ".dotfiles.$A_WRITE_ID.tmp").writeRaw("x")
         val link = links.make(root() / "dotfiles", Path("../dotfiles"))

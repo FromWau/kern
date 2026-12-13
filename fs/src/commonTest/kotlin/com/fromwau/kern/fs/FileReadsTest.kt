@@ -18,7 +18,6 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.io.buffered
 import kotlinx.io.files.FileMetadata
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class FileReadsTest {
     private val dir = newTempDir()
@@ -122,8 +121,7 @@ class FileReadsTest {
     fun `readBytes returns the bytes of the file as they are`() {
         val file = dir / "a.bin"
         val bytes = byteArrayOf(0x68, 0xFF.toByte(), 0x69, 0x00)
-        SystemFileSystem
-            .sink(file)
+        openFileSink(file, append = false)
             .buffered()
             .use { it.write(bytes) }
 
@@ -195,8 +193,7 @@ class FileReadsTest {
     @Test
     fun `readText decodes bytes that are not UTF-8 as the replacement character`() {
         val file = dir / "a.bin"
-        SystemFileSystem
-            .sink(file)
+        openFileSink(file, append = false)
             .buffered()
             .use { it.write(byteArrayOf(0x68, 0xFF.toByte(), 0x69)) }
 
@@ -417,7 +414,7 @@ class FileReadsTest {
                 given += info
                 true
             },
-            onOpened = { SystemFileSystem.delete(file) },
+            onOpened = { fileCalls.delete(file, mustExist = true) },
         )
 
         assertEquals("abc", read.assertSuccess().decodeToString())
@@ -436,7 +433,7 @@ class FileReadsTest {
                 given += info
                 true
             },
-            onOpened = { SystemFileSystem.atomicMove(swapped, file) },
+            onOpened = { fileCalls.move(swapped, file) },
         )
 
         assertEquals("abc", read.assertSuccess().decodeToString())
@@ -448,13 +445,14 @@ class FileReadsTest {
         val target = (dir / "a.txt").writeRaw("abc")
         val link = links.make(dir / "link.txt", Path("a.txt"))
 
-        val read = link.readWhole(maxBytes = null, accept = { true }, onOpened = { SystemFileSystem.delete(target) })
+        val read = link.readWhole(maxBytes = null, accept = { true }, onOpened = { fileCalls.delete(target, mustExist = true) })
 
         assertEquals("abc", read.assertSuccess().decodeToString())
     }
 
     @Test
     fun `copyTo from a file this user may not read is Inaccessible for Denied and creates nothing`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = (dir / "a.toml").writeRaw("old")
         val copy = dir / "copy.toml"
         val readable = { runCatching { file.readRaw() }.isSuccess }
@@ -465,7 +463,7 @@ class FileReadsTest {
             assertEquals(file, failure.path)
             assertEquals(SystemCause.Denied, failure.cause)
         }
-        assertFalse(SystemFileSystem.exists(copy))
+        assertFalse(followedExists(copy))
     }
 }
 

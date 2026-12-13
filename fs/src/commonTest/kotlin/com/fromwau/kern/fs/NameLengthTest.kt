@@ -8,7 +8,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /**
  * An in-place backup `.<name>.<id>.bak.part` is 47 bytes longer than the name, so with names of at most 255 bytes an
@@ -25,7 +24,7 @@ class NameLengthTest {
 
     private fun named(bytes: Int): Path = dir / "a".repeat(bytes)
 
-    private fun entries(): Set<Path> = SystemFileSystem.list(dir).toSet()
+    private fun entries(): Set<Path> = fileCalls.list(dir).toSet()
 
     @Test
     fun `MAX_STAGED_NAME_BYTES is 212`() {
@@ -34,6 +33,7 @@ class NameLengthTest {
 
     @Test
     fun `a link switch and a stage take a name of MAX_STAGED_NAME_BYTES and refuse one a byte longer`() {
+        if (!locksHere) return println(NO_LOCKS)
         val writer = dir.writer().assertSuccess()
         val fits = "a".repeat(MAX_STAGED_NAME_BYTES)
         val over = "b".repeat(MAX_STAGED_NAME_BYTES + 1)
@@ -58,6 +58,7 @@ class NameLengthTest {
 
     @Test
     fun `a stage and a link switch refuse exactly the names nameProblem with staged calls TooLongToStage`() {
+        if (!locksHere) return println(NO_LOCKS)
         dir.writer().assertSuccess().use { writer ->
             for (name in listOf("é".repeat(106), "é".repeat(106) + "a", "€".repeat(71), "a".repeat(255))) {
                 val tooLong = name.nameProblem(staged = true) == NameProblem.TooLongToStage
@@ -82,8 +83,8 @@ class NameLengthTest {
             val file = dir / "sub" / "a".repeat(bytes)
 
             assertEquals(Ok(WriteWay.Renamed), file.writeText("new", mode = WriteMode.Replace).way())
-            assertEquals(listOf(file), SystemFileSystem.list(dir / "sub"))
-            SystemFileSystem.delete(file)
+            assertEquals(listOf(file), fileCalls.list(dir / "sub"))
+            fileCalls.delete(file, mustExist = true)
         }
     }
 
@@ -105,7 +106,7 @@ class NameLengthTest {
             assertEquals(Err(FileError.NameTooLong(file, LongName.PartialBackup, bytes = bytes + 47)), written)
             assertEquals("old", file.readRaw())
             assertEquals(setOf(file), entries())
-            SystemFileSystem.delete(file)
+            fileCalls.delete(file, mustExist = true)
         }
     }
 
@@ -204,7 +205,7 @@ class NameLengthTest {
             assertEquals(Ok(WriteWay.Renamed), file.writeText("new").way())
             assertEquals("new", file.readRaw())
             assertEquals(setOf(file), entries())
-            SystemFileSystem.delete(file)
+            fileCalls.delete(file, mustExist = true)
         }
     }
 
@@ -218,7 +219,7 @@ class NameLengthTest {
             assertEquals(Err(FileError.NameTooLong(file, LongName.PartialBackup, bytes = bytes + 47)), written)
             assertEquals("old", file.readRaw())
             assertEquals(setOf(file), entries())
-            SystemFileSystem.delete(file)
+            fileCalls.delete(file, mustExist = true)
         }
     }
 }

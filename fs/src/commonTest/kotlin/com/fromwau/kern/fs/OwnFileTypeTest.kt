@@ -21,6 +21,7 @@ class OwnFileTypeTest {
 
     @Test
     fun `fileType without following links names a link to a file or a folder Symlink`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (dir / "a.txt").writeRaw("a")
         val toFile = links.make(dir / "to-file", file)
         val toFolder = links.make(dir / "to-folder", dir)
@@ -33,6 +34,7 @@ class OwnFileTypeTest {
 
     @Test
     fun `fileType without following links names a dangling link and a loop Symlink`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val dangling = links.make(dir / "dangling", dir / "missing")
         val loop = links.make(dir / "self", Path("self"))
 
@@ -61,6 +63,7 @@ class OwnFileTypeTest {
 
     @Test
     fun `fileType without following links follows a link among the folders above`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "real")
         (dir / "real" / "a.txt").writeRaw("a")
         links.make(dir / "linked", dir / "real")

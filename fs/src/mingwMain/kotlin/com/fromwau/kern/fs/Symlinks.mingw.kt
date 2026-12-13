@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -39,6 +40,7 @@ import platform.windows.VOLUME_NAME_NT
 import platform.windows.WCHARVar
 import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
 import com.fromwau.kern.fs.win32.kern_fs_CreateDirectoryW as CreateDirectoryW
+import com.fromwau.kern.fs.win32.kern_fs_CreateHardLinkW as CreateHardLinkW
 import com.fromwau.kern.fs.win32.kern_fs_CreateSymbolicLinkW as CreateSymbolicLinkW
 import com.fromwau.kern.fs.win32.kern_fs_DeleteFileW as DeleteFileW
 import com.fromwau.kern.fs.win32.kern_fs_DeletePosix as DeletePosix
@@ -260,6 +262,18 @@ internal actual fun createLink(
     // The target is stored as written, and kotlinx-io joins paths with `/`, which a link's target does not split on.
     return makeSymlink(path, target.toString().replace('/', '\\'), isFolder)
 }
+
+@InternalKernApi
+@OptIn(ExperimentalForeignApi::class)
+public actual fun createHardLink(
+    path: Path,
+    target: Path,
+): Exception? =
+    if (CreateHardLinkW(path.windowsName(), target.windowsName(), null) != 0) {
+        null
+    } else {
+        windowsFailure(lastWindowsError(), path)
+    }
 
 /** Makes [path] a symlink storing [stored], one to a [folder] or to a file; null once made, else why not. */
 @OptIn(ExperimentalForeignApi::class)

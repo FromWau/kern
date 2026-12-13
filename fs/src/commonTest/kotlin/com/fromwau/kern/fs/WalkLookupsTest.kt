@@ -157,6 +157,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under AsLinks a link that is a file as its target is read and a link to a folder after is never entered`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "elsewhere")
         (dir / "elsewhere" / "x").writeRaw("x")
         val link = (dir / "a").linkTo(Path("missing"))
@@ -381,6 +382,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Anywhere a folder swapped for a link once looked at and back before its listing is Changed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (outside / "z").writeRaw("z")
         val folder = dir / "b"
         createDirectoriesRaw(folder)
@@ -396,6 +398,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Inside a link retargeted once the walk read what it leads to pairs no file with the path of another`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (outside / "t").writeRaw("abc")
         (dir / "u").writeRaw("x")
         val link = (dir / "a").linkTo(outside / "t")
@@ -423,6 +426,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Inside a link retargeted outside once the walk resolved it pairs no file with the path of another`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (dir / "t").writeRaw("abc")
         (outside / "u").writeRaw("x")
         val link = (dir / "a").linkTo(Path("t"))
@@ -495,16 +499,19 @@ class WalkLookupsTest {
 
     @Test
     fun `under Inside a linked folder retargeted outside once judged at its turn is never listed there`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertOneOf(linkedFolderAnswers(), linkedFolderRetargetedOutside(resolvedTimes = 2))
     }
 
     @Test
     fun `under Inside a linked folder retargeted outside once asked again before its listing is never listed there`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertOneOf(linkedFolderAnswers(), linkedFolderRetargetedOutside(resolvedTimes = 3))
     }
 
     @Test
     fun `under Inside a folder below a linked folder retargeted outside before its listing is never listed there`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "d" / "s")
         (dir / "d" / "s" / "w").writeRaw("w")
         createDirectoriesRaw(outside / "s")
@@ -591,6 +598,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Inside from a relative root a folder below a followed link removed before its listing is Changed`() {
+        if (!workingDirectoryHere) return println(NO_WORKING_DIRECTORY)
         createDirectoriesRaw(dir / "d" / "s")
         val root = dir.fromWorkingDirectoryRelatively()
         val link = root / "a"
@@ -636,16 +644,19 @@ class WalkLookupsTest {
 
     @Test
     fun `under AsLinks a folder whose folder above is swapped for a link before it is listed is Changed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(bBelowAChanged, folderBelowAFolderSwappedForALink(Symlinks.AsLinks))
     }
 
     @Test
     fun `under NoLinks a folder whose folder above is swapped for a link before it is listed is Changed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(bBelowAChanged, folderBelowAFolderSwappedForALink(Symlinks.NoLinks))
     }
 
     @Test
     fun `under Inside a folder whose folder above is swapped for a link outside before it is listed is Changed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(bBelowAChanged, folderBelowAFolderSwappedForALink(Symlinks.Inside))
     }
 
@@ -669,6 +680,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Inside a file swapped for a link once looked at is the file or the file of the link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val walked = fileSwappedForALinkOnceLookedAt(Symlinks.Inside)
 
         assertOneOf(listOf(fileA(size = 1, viaLink = false), fileA(size = 3, viaLink = true)), walked)
@@ -676,6 +688,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Anywhere a file swapped for a link once looked at is the file or the file of the link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val walked = fileSwappedForALinkOnceLookedAt(Symlinks.Anywhere)
 
         assertOneOf(listOf(fileA(size = 1, viaLink = false), fileA(size = 3, viaLink = true)), walked)
@@ -728,6 +741,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Inside a namesake swapped for a link and back is a file as it was or Changed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val walked = namesakeSwappedForALinkAndBack(Symlinks.Inside)
 
         assertOneOf(listOf(fileA(size = 1, viaLink = false), changedAt(dir / "a")), walked)
@@ -735,6 +749,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under Anywhere a namesake swapped for a link and back is a file as it was or Changed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val walked = namesakeSwappedForALinkAndBack(Symlinks.Anywhere)
 
         assertOneOf(listOf(fileA(size = 1, viaLink = false), changedAt(dir / "a")), walked)
@@ -796,6 +811,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under AsLinks a file swapped for a link to a folder once the walk looked at it is never entered`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "elsewhere")
         val file = (dir / "a").writeRaw("x")
         val before = walkedFile(file, Path("a"), size = 1, viaLink = false)
@@ -811,6 +827,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under AsLinks a file swapped for a link to a file once the walk looked at it is the file or the link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val target = (dir / "t").writeRaw("abc")
         val file = (dir / "a").writeRaw("x")
         val before = walkedFile(file, Path("a"), size = 1, viaLink = false)
@@ -833,6 +850,7 @@ class WalkLookupsTest {
 
     @Test
     fun `under NoLinks a file swapped for a link once the walk looked at it is the file or a passed over link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val target = (dir / "t").writeRaw("abc")
         val file = (dir / "a").writeRaw("x")
         val before = walkedFile(file, Path("a"), size = 1, viaLink = false)
@@ -1067,7 +1085,7 @@ class WalkLookupsTest {
         (sub / "x").writeRaw("abc")
         (outside / "x").writeRaw("longer")
         lookups.before(Lookup.OwnInfo, sub / "x") {
-            SystemFileSystem.atomicMove(sub, dir / "sub.old")
+            fileCalls.move(sub, dir / "sub.old")
             createLink(sub, outside)?.let { throw it }
         }
 
@@ -1084,7 +1102,7 @@ class WalkLookupsTest {
         if ((sub / "x").mkfifo() !is Result.Success) return
         (outside / "x").writeRaw("longer")
         lookups.before(Lookup.OwnInfo, sub / "x") {
-            SystemFileSystem.atomicMove(sub, dir / "sub.old")
+            fileCalls.move(sub, dir / "sub.old")
             createLink(sub, outside)?.let { throw it }
         }
 

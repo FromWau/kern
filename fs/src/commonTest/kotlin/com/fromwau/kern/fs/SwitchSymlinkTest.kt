@@ -10,7 +10,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class SwitchSymlinkTest {
     private val dir = newTempDir()
@@ -32,7 +31,7 @@ class SwitchSymlinkTest {
         assertEquals(Ok(Unit), current.switchSymlinkTo(Path("release-2")))
 
         assertEquals(Ok(Path("release-2")), current.readSymlink())
-        assertEquals(setOf(current, dir / "release-1", dir / "release-2"), SystemFileSystem.list(dir).toSet())
+        assertEquals(setOf(current, dir / "release-1", dir / "release-2"), fileCalls.list(dir).toSet())
     }
 
     @Test
@@ -43,7 +42,7 @@ class SwitchSymlinkTest {
         assertEquals(Ok(Unit), current.switchSymlinkTo(Path("release-2")))
 
         assertEquals(Ok(Path("release-2")), current.readSymlink())
-        assertEquals(setOf(current, dir / "release-1"), SystemFileSystem.list(dir).toSet())
+        assertEquals(setOf(current, dir / "release-1"), fileCalls.list(dir).toSet())
     }
 
     @Test
@@ -70,7 +69,7 @@ class SwitchSymlinkTest {
         val at = FailedAt.Temp(checkNotNull(staged))
         assertEquals(Err(writeFailed(current, IOException("refused"), at = at)), switched)
         assertEquals(Ok(Path("release-1")), current.readSymlink())
-        assertEquals(setOf(current, dir / "release-1"), SystemFileSystem.list(dir).toSet())
+        assertEquals(setOf(current, dir / "release-1"), fileCalls.list(dir).toSet())
     }
 
     @Test
@@ -92,7 +91,7 @@ class SwitchSymlinkTest {
 
         assertEquals(Err(FileError.NotRegularFile(current, FileType.Directory)), current.switchSymlinkTo(Path("x")))
 
-        assertEquals(listOf(current), SystemFileSystem.list(dir))
+        assertEquals(listOf(current), fileCalls.list(dir))
     }
 
     @Test
@@ -102,7 +101,7 @@ class SwitchSymlinkTest {
         assertEquals(Err(FileError.AlreadyExists(current, FileType.Regular)), current.switchSymlinkTo(Path("x")))
 
         assertEquals("kept", current.readRaw())
-        assertEquals(listOf(current), SystemFileSystem.list(dir))
+        assertEquals(listOf(current), fileCalls.list(dir))
     }
 
     @Test
@@ -110,7 +109,7 @@ class SwitchSymlinkTest {
         val long = dir / "a".repeat(213)
 
         assertEquals(Err(FileError.NameTooLong(long, LongName.StagedLink, 256)), long.switchSymlinkTo(Path("x")))
-        assertEquals(emptyList(), SystemFileSystem.list(dir))
+        assertEquals(emptyList(), fileCalls.list(dir))
     }
 
     @Test
@@ -132,7 +131,7 @@ class SwitchSymlinkTest {
         assertEquals(listOf<Leftover>(expected), dir.leftoversIn().assertSuccess().found)
         assertEquals(Ok(listOf<Leftover>(expected)), current.leftovers())
         assertEquals(Ok(Unit), dir.writer().assertSuccess().use { it.discard(expected) })
-        assertEquals(listOf(target), SystemFileSystem.list(dir))
+        assertEquals(listOf(target), fileCalls.list(dir))
         assertEquals("x", target.readRaw())
     }
 }

@@ -7,7 +7,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.time.Duration
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /** A native call reads a name only up to a NUL, so each path here would reach `new` if the platform saw it. */
 class InvalidNameTest {
@@ -23,7 +22,7 @@ class InvalidNameTest {
 
     private fun invalid(path: Path) = Err(FileError.InvalidName(path, NameProblem.Nul))
 
-    private fun entries(): Set<Path> = SystemFileSystem.list(dir).toSet()
+    private fun entries(): Set<Path> = fileCalls.list(dir).toSet()
 
     @Test
     fun `a write to a path holding a NUL is InvalidName and creates nothing`() {

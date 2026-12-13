@@ -7,7 +7,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class NameRefusedTest {
     private val dir = newTempDir()
@@ -22,7 +21,7 @@ class NameRefusedTest {
         dir.deleteTree()
     }
 
-    private fun assertNothingMade() = assertEquals(emptyList(), SystemFileSystem.list(rootPath))
+    private fun assertNothingMade() = assertEquals(emptyList(), fileCalls.list(rootPath))
 
     @Test
     fun `a Writer refusing a name that is no relative path below its root answers NameRefused`() {
@@ -34,13 +33,14 @@ class NameRefusedTest {
 
     @Test
     fun `a Writer refusing a name a link takes out of its root answers NameRefused`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "outside")
         links.make(rootPath / "out", Path("../outside"))
 
         val refused = writer.writeText("out/a.txt", "a").assertError<FileError.NameRefused>()
 
         assertIs<FileError.Escapes>(refused)
-        assertEquals(emptyList(), SystemFileSystem.list(dir / "outside"))
+        assertEquals(emptyList(), fileCalls.list(dir / "outside"))
     }
 
     @Test

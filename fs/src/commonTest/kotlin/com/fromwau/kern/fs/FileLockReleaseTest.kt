@@ -10,7 +10,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /** A lock whose OS release throws, as `FileChannel.close` can on the JVM. */
 @OptIn(InternalKernApi::class)
@@ -33,11 +32,13 @@ class FileLockReleaseTest {
 
     @Test
     fun `closing a lock the OS will not release does not throw`() {
+        if (!locksHere) return println(NO_LOCKS)
         lockThatWillNotRelease().close()
     }
 
     @Test
     fun `a block that returns while the release fails answers its value and reports the failure`() {
+        if (!locksHere) return println(NO_LOCKS)
         val reported = reportedReleaseFailures {
             assertEquals("ran", lockThatWillNotRelease().runThenRelease { "ran" })
         }
@@ -48,6 +49,7 @@ class FileLockReleaseTest {
 
     @Test
     fun `a return out of the block while the release fails reports the failure`() {
+        if (!locksHere) return println(NO_LOCKS)
         val lock = lockThatWillNotRelease()
 
         val reported = reportedReleaseFailures { assertEquals("early", returnedFrom(lock)) }
@@ -77,6 +79,7 @@ class FileLockReleaseTest {
 
     @Test
     fun `a throw from the block is rethrown as it is and its failed release is not reported`() {
+        if (!locksHere) return println(NO_LOCKS)
         val boom = Boom()
 
         val reported = reportedReleaseFailures {
@@ -89,6 +92,7 @@ class FileLockReleaseTest {
 
     @Test
     fun `a cancelled block stays cancelled when the release fails`() {
+        if (!locksHere) return println(NO_LOCKS)
         val cancelled = CancellationException("cancelled")
 
         val thrown = assertFailsWith<CancellationException> {
@@ -100,6 +104,7 @@ class FileLockReleaseTest {
 
     @Test
     fun `a throw from a build is rethrown as it is when the claim of its stage will not release`() {
+        if (!locksHere) return println(NO_LOCKS)
         val boom = Boom()
         val site = dir / "site"
 
@@ -108,6 +113,6 @@ class FileLockReleaseTest {
         }
 
         assertSame(boom, thrown)
-        assertEquals(emptyList(), SystemFileSystem.list(dir))
+        assertEquals(emptyList(), fileCalls.list(dir))
     }
 }

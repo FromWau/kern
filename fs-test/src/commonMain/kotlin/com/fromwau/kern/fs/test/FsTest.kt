@@ -2,8 +2,10 @@ package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.alreadyExists
 import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.createDirectories
+import com.fromwau.kern.fs.createHardLink
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.of
 import com.fromwau.kern.fs.pathError
@@ -103,12 +105,20 @@ internal fun Path.parentsMade(): FileError? {
  *   [FileError.WriteFailed] when the link could not be made otherwise, with the cause an fs call gives, such as
  *   [SystemCause.NotFound] when [target] is missing.
  */
-public expect fun Path.hardLinkTo(target: Path): EmptyResult<FileError>
+@OptIn(InternalKernApi::class)
+public fun Path.hardLinkTo(target: Path): EmptyResult<FileError> {
+    (pathError() ?: target.pathError())?.let { return Err(it) }
+    parentsMade()?.let { return Err(it) }
+    val failure = createHardLink(this, target) ?: return Ok(Unit)
+    val cause = SystemCause.of(failure)
+    return Err(if (cause == SystemCause.AlreadyExists) alreadyExists() else FileError.WriteFailed(this, cause, failure))
+}
 
 /**
  * Sets the permission bits of what this path reaches, following symlinks, to [bits], such as `0b110_000_000` for
  * `600`, setuid, setgid and sticky included. Windows native keeps only whether the owner may write, as the file's
- * read-only flag.
+ * read-only flag. WASI has no permission bits, so there every path fs would accept is [FileError.WriteFailed] with
+ * [SystemCause.Unsupported].
  *
  * @return [FileError.NotFound] when nothing is at this path; [FileError.InvalidName], [FileError.NameTooLong] or
  *   [FileError.NotFound] for a path an fs call would refuse; or [FileError.WriteFailed], with the cause an fs call
@@ -120,8 +130,9 @@ public fun Path.chmod(bits: Int): EmptyResult<FileError> = changed { setFilePerm
 /**
  * Makes a FIFO, a named pipe, at this path, with the permissions the umask leaves of `666`, and the missing folders on
  * the way first, as `createDirectories` makes them. The JVM and Node run the `mkfifo` command, so they need one on the
- * `PATH`; Node without one answers [FileError.WriteFailed] with [SystemCause.Unsupported]. Windows has no FIFOs, so on
- * Windows native this is [FileError.WriteFailed] for every path fs would accept.
+ * `PATH`; Node without one answers [FileError.WriteFailed] with [SystemCause.Unsupported], as WASI, which has no FIFOs,
+ * does for every path fs would accept. Windows has no FIFOs either, so on Windows native this is
+ * [FileError.WriteFailed] for every path fs would accept.
  *
  * @return [FileError.AlreadyExists] when anything is at this path; [FileError.InvalidName], [FileError.NameTooLong]
  *   or [FileError.NotFound] for a path an fs call would refuse; [FileError.NotFound] naming this path's folder when a
@@ -135,8 +146,8 @@ public expect fun Path.mkfifo(): EmptyResult<FileError>
  * such as to make a copy look older than its source. Linux and Apple keep it to the microsecond and set the access time
  * to it too; the JVM and Windows keep what the file system keeps. Node on Linux and macOS on x64 or arm64 sets it to
  * the nanosecond through `node:ffi`, leaving the access time; without `node:ffi`, on another CPU, or on a Windows host,
- * it keeps about 240 nanoseconds and sets the access time too. The JVM and Android need read access to the file, so
- * there a file of yours with mode `000` is [FileError.WriteFailed].
+ * it keeps about 240 nanoseconds and sets the access time too. Node's WASI keeps it to the second. The JVM and
+ * Android need read access to the file, so there a file of yours with mode `000` is [FileError.WriteFailed].
  *
  * @return [FileError.NotFound] when nothing is at this path, and for an empty path; [FileError.InvalidName] or
  *   [FileError.NameTooLong] for a path an fs call would refuse; or [FileError.WriteFailed], with the cause an fs call

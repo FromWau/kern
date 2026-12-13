@@ -11,7 +11,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class ReaderTest {
     private val dir = newTempDir()
@@ -27,7 +26,7 @@ class ReaderTest {
     fun `reader of a missing folder is NotFound and makes nothing`() {
         assertEquals(Err(FileError.NotFound(dir / "a" / "b")), (dir / "a" / "b").reader())
         assertEquals(Err(FileError.NotFound(dir / "a" / "b")), (dir / "a" / "b").privateReader())
-        assertFalse(SystemFileSystem.exists(dir / "a"))
+        assertFalse(followedExists(dir / "a"))
     }
 
     @Test
@@ -101,6 +100,7 @@ class ReaderTest {
 
     @Test
     fun `realName follows an absolute link inside the root`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(rootPath / "notes")
         (rootPath / "notes" / "today.md").writeRaw("t")
         (rootPath / "today").createSymlink(root / "notes" / "today.md").assertSuccess()
@@ -147,6 +147,7 @@ class ReaderTest {
 
     @Test
     fun `realName of a link to dot dot in a folder at the root is null for the root`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(rootPath / "a")
         (rootPath / "a" / "up").createSymlink(Path("..")).assertSuccess()
 
@@ -158,6 +159,7 @@ class ReaderTest {
 
     @Test
     fun `realName of a link leading out of the root is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val outside = (dir / "outside").also { createDirectoriesRaw(it) }
         (outside / "secret").writeRaw("s")
         (rootPath / "out").createSymlink(outside / "secret").assertSuccess()
@@ -177,6 +179,7 @@ class ReaderTest {
 
     @Test
     fun `a reader refuses a link leading out of its root as Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val outside = (dir / "outside").also { createDirectoriesRaw(it) }
         (outside / "secret").writeRaw("s")
         (rootPath / "out").createSymlink(outside).assertSuccess()
@@ -192,7 +195,7 @@ class ReaderTest {
     @Test
     fun `a reader whose root moved away is FolderReplaced`() {
         val reader = rootPath.reader().assertSuccess()
-        SystemFileSystem.atomicMove(rootPath, dir / "moved")
+        fileCalls.move(rootPath, dir / "moved")
 
         assertEquals(Err(FileError.FolderReplaced(root)), reader.list())
         reader.close()
@@ -200,6 +203,7 @@ class ReaderTest {
 
     @Test
     fun `privateReader refuses a root others may read`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(0b111_101_101).assertSuccess()
         if (!hasPermissions()) return
         val info = rootPath.info().assertSuccess()
@@ -212,6 +216,7 @@ class ReaderTest {
 
     @Test
     fun `privateReader refuses a file others may read and reads one only its owner may`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(OWNER_ONLY_FOLDER).assertSuccess()
         (rootPath / "open").writeRaw("o").chmod(0b110_100_100).assertSuccess()
         (rootPath / "token").writeRaw("t").chmod(0b110_000_000).assertSuccess()
@@ -229,6 +234,7 @@ class ReaderTest {
 
     @Test
     fun `a private reader names its root and says it is private`() {
+        if (!chmodHere) return println(NO_CHMOD)
         rootPath.chmod(OWNER_ONLY_FOLDER).assertSuccess()
 
         assertEquals(

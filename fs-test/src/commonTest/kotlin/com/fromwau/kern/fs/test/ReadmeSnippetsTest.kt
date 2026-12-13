@@ -21,6 +21,7 @@ class ReadmeSnippetsTest {
 
     @Test
     fun `the quick start loads a config only its owner may read from a scratch folder`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val config = dir / "app.toml"
         config.writeText("a = 1").assertSuccess()
         config.chmod(0b110_000_000).assertSuccess()

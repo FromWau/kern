@@ -13,7 +13,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.time.Duration
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class StagedFoldersTest {
     private val dir = newTempDir()
@@ -27,6 +26,7 @@ class StagedFoldersTest {
 
     @Test
     fun `a built folder appears whole at its path and leaves no stage`() {
+        if (!locksHere) return println(NO_LOCKS)
         val target = dir / "pkg"
 
         val built = target.createDirectoryAtomically { stage ->
@@ -38,12 +38,13 @@ class StagedFoldersTest {
         assertEquals(Ok(42), built)
         assertEquals("a", (target / "a.txt").readRaw())
         assertEquals(Ok(FileType.Directory), (target / "sub").fileType())
-        assertEquals(listOf(target), SystemFileSystem.list(dir))
+        assertEquals(listOf(target), fileCalls.list(dir))
     }
 
     @OptIn(ExperimentalAtomicApi::class)
     @Test
     fun `a stage that cannot be held once made is WriteFailed at it and leaves neither it nor its claim`() {
+        if (!locksHere) return println(NO_LOCKS)
         val root = dir.realPath().assertSuccess()
         var stage: Path? = null
         testBeforePin.store { held ->
@@ -60,11 +61,12 @@ class StagedFoldersTest {
 
         val failedAt = FailedAt.Temp(assertNotNull(stage))
         assertEquals(Err(FileError.WriteFailed(root / "pkg", SystemCause.Other, null, failedAt)), made)
-        assertEquals(emptyList(), SystemFileSystem.list(dir))
+        assertEquals(emptyList(), fileCalls.list(dir))
     }
 
     @Test
     fun `a folder that exists is AlreadyExists and build never runs`() {
+        if (!locksHere) return println(NO_LOCKS)
         val target = dir / "pkg"
         createDirectoriesRaw(target)
         var ran = false
@@ -73,11 +75,12 @@ class StagedFoldersTest {
         assertEquals(exists, target.createDirectoryAtomically { ran = true })
 
         assertFalse(ran)
-        assertEquals(listOf(target), SystemFileSystem.list(dir))
+        assertEquals(listOf(target), fileCalls.list(dir))
     }
 
     @Test
     fun `a file or a dangling link at the path is AlreadyExists too`() {
+        if (!locksHere) return println(NO_LOCKS)
         val file = (dir / "file").writeRaw("f")
         val link = links.make(dir / "link", dir / "missing")
 
@@ -87,6 +90,7 @@ class StagedFoldersTest {
 
     @Test
     fun `a folder that appears while build runs is AlreadyExists and the stage is removed`() {
+        if (!locksHere) return println(NO_LOCKS)
         val target = dir / "pkg"
 
         val built = target.createDirectoryAtomically { stage ->
@@ -95,12 +99,13 @@ class StagedFoldersTest {
         }
 
         assertEquals(Err(FileError.AlreadyExists(target, FileType.Directory)), built)
-        assertEquals(emptyList(), SystemFileSystem.list(target))
-        assertEquals(listOf(target), SystemFileSystem.list(dir))
+        assertEquals(emptyList(), fileCalls.list(target))
+        assertEquals(listOf(target), fileCalls.list(dir))
     }
 
     @Test
     fun `a folder with files made between the check of a writer and its rename is AlreadyExists and kept`() {
+        if (!locksHere) return println(NO_LOCKS)
         val writer = dir.writer().assertSuccess()
         val target = dir / "pkg"
         val stage = writer.makeStage("pkg").assertSuccess()
@@ -124,6 +129,7 @@ class StagedFoldersTest {
 
     @Test
     fun `what build throws is rethrown and the stage is removed`() {
+        if (!locksHere) return println(NO_LOCKS)
         val target = dir / "pkg"
 
         assertFailsWith<IllegalStateException> {
@@ -133,7 +139,7 @@ class StagedFoldersTest {
             }
         }
 
-        assertEquals(emptyList(), SystemFileSystem.list(dir))
+        assertEquals(emptyList(), fileCalls.list(dir))
     }
 
     private fun buildThenReturn(target: Path): String {
@@ -146,13 +152,15 @@ class StagedFoldersTest {
 
     @Test
     fun `a return out of build removes the stage`() {
+        if (!locksHere) return println(NO_LOCKS)
         assertEquals("left early", buildThenReturn(dir / "pkg"))
 
-        assertEquals(emptyList(), SystemFileSystem.list(dir))
+        assertEquals(emptyList(), fileCalls.list(dir))
     }
 
     @Test
     fun `a labeled return of an Err from build places nothing and answers that Err`() {
+        if (!locksHere) return println(NO_LOCKS)
         val target = dir / "pkg"
         val failure = Err(FileError.NotFound(dir / "missing"))
 
@@ -162,11 +170,12 @@ class StagedFoldersTest {
         }
 
         assertEquals(Ok(failure), built)
-        assertEquals(emptyList(), SystemFileSystem.list(dir))
+        assertEquals(emptyList(), fileCalls.list(dir))
     }
 
     @Test
     fun `an Ok from build puts the folder in place`() {
+        if (!locksHere) return println(NO_LOCKS)
         val target = dir / "pkg"
 
         val built = target.createDirectoryAtomically { stage ->
@@ -176,11 +185,12 @@ class StagedFoldersTest {
 
         assertEquals(Ok(Ok("done")), built)
         assertEquals("a", (target / "a.txt").readRaw())
-        assertEquals(listOf(target), SystemFileSystem.list(dir))
+        assertEquals(listOf(target), fileCalls.list(dir))
     }
 
     @Test
     fun `a labeled return of a plain value from build is its answer and puts the folder in place`() {
+        if (!locksHere) return println(NO_LOCKS)
         val target = dir / "pkg"
 
         val built = target.createDirectoryAtomically { stage ->
@@ -190,21 +200,23 @@ class StagedFoldersTest {
 
         assertEquals(Ok("left early"), built)
         assertEquals("a", (target / "a.txt").readRaw())
-        assertEquals(listOf(target), SystemFileSystem.list(dir))
+        assertEquals(listOf(target), fileCalls.list(dir))
     }
 
     @Test
     fun `a name whose stage claim would pass 255 bytes is NameTooLong for the stage`() {
+        if (!locksHere) return println(NO_LOCKS)
         val fits = dir / "f".repeat(212)
         val target = dir / "x".repeat(213)
 
         assertEquals(Ok(Unit), fits.createDirectoryAtomically { })
         assertEquals(Err(FileError.NameTooLong(target, LongName.Stage, 256)), target.createDirectoryAtomically { })
-        assertEquals(listOf(fits), SystemFileSystem.list(dir))
+        assertEquals(listOf(fits), fileCalls.list(dir))
     }
 
     @Test
     fun `a stage left by a killed build is a StagedFolder that a writer discards whole`() {
+        if (!locksHere) return println(NO_LOCKS)
         val stage = dir / ".pkg.$A_WRITE_ID.dir"
         createDirectoriesRaw(stage / "sub")
         (stage / "sub" / "a.txt").writeRaw("a")
@@ -213,12 +225,13 @@ class StagedFoldersTest {
         assertEquals(Ok(LeftoverScan(listOf(expected), emptyList(), emptyList(), emptyList())), dir.leftoversIn())
         assertEquals(Ok(listOf<Leftover>(expected)), (dir / "pkg").leftovers())
         assertEquals(Ok(Unit), dir.writer().assertSuccess().use { it.discard(expected) })
-        assertEquals(emptyList(), SystemFileSystem.list(dir))
+        assertEquals(emptyList(), fileCalls.list(dir))
         assertEquals(Err(FileError.NotFound(stage)), dir.writer().assertSuccess().use { it.discard(expected) })
     }
 
     @Test
     fun `discarding the stage of a build still running is LockBusy and the stage keeps its files`() {
+        if (!locksHere) return println(NO_LOCKS)
         val target = dir / "pkg"
 
         val built = target.createDirectoryAtomically { stage ->
@@ -234,11 +247,12 @@ class StagedFoldersTest {
 
         assertEquals(Ok(Unit), built)
         assertEquals("a", (target / "a.txt").readRaw())
-        assertEquals(listOf(target), SystemFileSystem.list(dir))
+        assertEquals(listOf(target), fileCalls.list(dir))
     }
 
     @Test
     fun `a stage and its claim left by a killed build are one StagedFolder that a writer discards both of`() {
+        if (!locksHere) return println(NO_LOCKS)
         val stage = dir / ".pkg.$A_WRITE_ID.dir"
         createDirectoriesRaw(stage)
         (stage / "a.txt").writeRaw("a")
@@ -247,7 +261,7 @@ class StagedFoldersTest {
 
         assertEquals(Ok(LeftoverScan(listOf(expected), emptyList(), emptyList(), emptyList())), dir.leftoversIn())
         assertEquals(Ok(Unit), dir.writer().assertSuccess().use { it.discard(expected) })
-        assertEquals(emptyList(), SystemFileSystem.list(dir))
+        assertEquals(emptyList(), fileCalls.list(dir))
     }
 
     @Test
@@ -262,6 +276,7 @@ class StagedFoldersTest {
 
     @Test
     fun `a link named like a stage is listed as a StagedFolder and a writer discards only the link`() {
+        if (!locksHere) return println(NO_LOCKS)
         val outside = dir / "outside"
         createDirectoriesRaw(outside)
         (outside / "x.txt").writeRaw("x")
@@ -272,7 +287,7 @@ class StagedFoldersTest {
 
         assertEquals(listOf<Leftover>(expected), scanned.leftoversIn().assertSuccess().found)
         assertEquals(Ok(Unit), scanned.writer().assertSuccess().use { it.discard(expected) })
-        assertEquals(emptyList(), SystemFileSystem.list(scanned))
+        assertEquals(emptyList(), fileCalls.list(scanned))
         assertEquals("x", (outside / "x.txt").readRaw())
     }
 }

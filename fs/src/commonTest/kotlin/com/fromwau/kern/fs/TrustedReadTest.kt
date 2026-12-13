@@ -26,11 +26,14 @@ class TrustedReadTest {
     private val links = TestLinks()
 
     init {
-        config.chmod(0b111_000_000).assertSuccess()
-        dotfiles.chmod(0b111_000_000).assertSuccess()
-        real.chmod(0b110_000_000).assertSuccess()
-        link.createSymlink(real).assertSuccess()
-        (config / "rel.toml").createSymlink(Path("../dotfiles/app.toml")).assertSuccess()
+        // Every test sets permission bits, so where none can be set each skips and needs no setup.
+        if (chmodHere) {
+            config.chmod(0b111_000_000).assertSuccess()
+            dotfiles.chmod(0b111_000_000).assertSuccess()
+            real.chmod(0b110_000_000).assertSuccess()
+            link.createSymlink(real).assertSuccess()
+            (config / "rel.toml").createSymlink(Path("../dotfiles/app.toml")).assertSuccess()
+        }
     }
 
     @AfterTest
@@ -46,12 +49,14 @@ class TrustedReadTest {
 
     @Test
     fun `a trusted read loads a link to a file only you may change in a folder only you may change`() {
+        if (!chmodHere) return println(NO_CHMOD)
         assertEquals(Ok("a = 1"), link.readText(trusted = true))
         assertContentEquals("a = 1".encodeToByteArray(), link.readBytes(trusted = true).assertSuccess())
     }
 
     @Test
     fun `a trusted read refuses a file others may write through a link naming the file and the link asked`() {
+        if (!chmodHere) return println(NO_CHMOD)
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
         val target = real.realPath().assertSuccess()
@@ -65,6 +70,7 @@ class TrustedReadTest {
 
     @Test
     fun `a trusted read of a file too large that others may write is Refused as the read of a writer is`() {
+        if (!chmodHere) return println(NO_CHMOD)
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
         val reader = dir.writer().assertSuccess()
@@ -81,6 +87,7 @@ class TrustedReadTest {
 
     @Test
     fun `openRead and readPrefix with trusted refuse what readBytes with trusted refuses`() {
+        if (!chmodHere) return println(NO_CHMOD)
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
         val refused = Err(link.readBytes(trusted = true).assertError<FileError.Refused>())
@@ -93,6 +100,7 @@ class TrustedReadTest {
 
     @Test
     fun `openRead and readPrefix with trusted refuse a link that sits in a folder the group may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         config.chmod(0b111_111_000).assertSuccess()
         if (!hasPermissions()) return
         val refused = Err(link.readBytes(trusted = true).assertError<FileError.Refused>())
@@ -104,6 +112,7 @@ class TrustedReadTest {
 
     @Test
     fun `a reader reading trusted refuses a file others may write through a link naming the file and the link asked`() {
+        if (!chmodHere) return println(NO_CHMOD)
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
         val reader = dir.reader().assertSuccess()
@@ -125,6 +134,7 @@ class TrustedReadTest {
 
     @Test
     fun `a private reader refuses a file the group may read through a link naming the file and the link asked`() {
+        if (!chmodHere) return println(NO_CHMOD)
         dir.chmod(0b111_000_000).assertSuccess()
         real.chmod(0b110_100_000).assertSuccess()
         if (!hasPermissions()) return
@@ -145,6 +155,7 @@ class TrustedReadTest {
 
     @Test
     fun `the trusted read of a reader refuses a link into a folder the group may write naming that folder`() {
+        if (!chmodHere) return println(NO_CHMOD)
         dotfiles.chmod(0b111_111_000).assertSuccess()
         if (!hasPermissions()) return
         val reader = dir.reader().assertSuccess()
@@ -164,6 +175,7 @@ class TrustedReadTest {
 
     @Test
     fun `a private reader refuses a link into a folder the group may write naming that folder`() {
+        if (!chmodHere) return println(NO_CHMOD)
         dir.chmod(0b111_000_000).assertSuccess()
         dotfiles.chmod(0b111_111_000).assertSuccess()
         if (!hasPermissions()) return
@@ -184,6 +196,7 @@ class TrustedReadTest {
 
     @Test
     fun `a trusted read through a folder link names the real file it refused and the path asked`() {
+        if (!chmodHere) return println(NO_CHMOD)
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
         val linked = links.make(dir / "linked", Path("dotfiles"))
@@ -199,6 +212,7 @@ class TrustedReadTest {
 
     @Test
     fun `the trusted read of a writer through a folder link names the real file it refused and the name asked`() {
+        if (!chmodHere) return println(NO_CHMOD)
         dir.chmod(0b111_000_000).assertSuccess()
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
@@ -217,6 +231,7 @@ class TrustedReadTest {
 
     @Test
     fun `a trusted read refuses a plain file others may write naming it as the path asked`() {
+        if (!chmodHere) return println(NO_CHMOD)
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
         val refused = Err(FileError.Refused(real, real.info().assertSuccess(), RefusedBecause.OthersMayWrite, real))
@@ -227,6 +242,7 @@ class TrustedReadTest {
 
     @Test
     fun `a trusted read refuses a link to a file in a folder the group may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         dotfiles.chmod(0b111_111_000).assertSuccess()
         if (!hasPermissions()) return
         val folder = dotfiles.realPath().assertSuccess()
@@ -240,6 +256,7 @@ class TrustedReadTest {
 
     @Test
     fun `a trusted read refuses a link that sits in a folder the group may write`() {
+        if (!chmodHere) return println(NO_CHMOD)
         config.chmod(0b111_111_000).assertSuccess()
         if (!hasPermissions()) return
         val refused = Err(FileError.Refused(config, config.info().assertSuccess(), RefusedBecause.OthersMayWrite, link))
@@ -251,6 +268,7 @@ class TrustedReadTest {
 
     @Test
     fun `accept is not asked about a file a trusted read refused`() {
+        if (!chmodHere) return println(NO_CHMOD)
         real.chmod(0b110_110_110).assertSuccess()
         if (!hasPermissions()) return
         var asked = false
@@ -266,6 +284,7 @@ class TrustedReadTest {
 
     @Test
     fun `accept still refuses a file a trusted read took`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val refused = link.readText(trusted = true) { false }
 
         assertEquals(RefusedBecause.Accept, (refused.errorOrNull() as FileError.Refused).why)

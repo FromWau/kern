@@ -16,7 +16,6 @@ import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class DaemonStartupSnippetTest {
     private val dir = newTempDir()
@@ -84,6 +83,7 @@ class DaemonStartupSnippetTest {
     @OptIn(ExperimentalUuidApi::class)
     @Test
     fun `the daemon startup restores the oldest backup and discards every other leftover in state`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(dirs.state / "db")
         val db = (dirs.state / "db" / "index.json").writeRaw("{")
         val older = Uuid.generateV7NonMonotonicAt(Instant.fromEpochMilliseconds(1_000))
@@ -98,16 +98,17 @@ class DaemonStartupSnippetTest {
         assertEquals(emptyList(), reports)
         assertTrue(served)
         assertEquals("{\"a\": 1, \"b\": 2}", db.readRaw())
-        assertEquals(listOf(db), SystemFileSystem.list(dirs.state / "db"))
+        assertEquals(listOf(db), fileCalls.list(dirs.state / "db"))
         assertEquals(
             setOf(dirs.state / ".daemon.lock", dirs.state / "daemon.pid", dirs.state / "db"),
-            SystemFileSystem.list(dirs.state).toSet(),
+            fileCalls.list(dirs.state).toSet(),
         )
     }
 
     @OptIn(ExperimentalUuidApi::class)
     @Test
     fun `the daemon startup restores through a link the oldest backup of its file outside state`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val elsewhere = dir / "elsewhere"
         createDirectoriesRaw(elsewhere)
         createDirectoriesRaw(dirs.state / "db")
@@ -124,13 +125,14 @@ class DaemonStartupSnippetTest {
         assertEquals(1, printed.count { it.startsWith("outside state, check it by hand: ") })
         assertTrue(printed.single().endsWith(later.name), printed.toString())
         assertEquals("{\"a\": 1, \"b\": 2}", db.readRaw())
-        assertEquals(setOf(db, later), SystemFileSystem.list(elsewhere).toSet())
+        assertEquals(setOf(db, later), fileCalls.list(elsewhere).toSet())
         assertEquals(Ok(true), (dirs.state / "db" / "index.json").isSymlink())
     }
 
     @OptIn(ExperimentalUuidApi::class)
     @Test
     fun `the daemon startup names the backups of a file outside state that is not in mine and leaves them`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val elsewhere = dir / "elsewhere"
         createDirectoriesRaw(elsewhere)
         val notes = (elsewhere / "notes.md").writeRaw("n")
@@ -142,12 +144,13 @@ class DaemonStartupSnippetTest {
         assertEquals(emptyList(), reports)
         assertEquals(1, printed.count { it.startsWith("outside state, check it by hand: ") })
         assertEquals("n", notes.readRaw())
-        assertEquals(2, SystemFileSystem.list(elsewhere).size)
+        assertEquals(2, fileCalls.list(elsewhere).size)
     }
 
     @OptIn(ExperimentalUuidApi::class)
     @Test
     fun `the daemon startup restores the oldest backup of a file in mine that links to a file in state`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dirs.state / "db")
         createDirectoriesRaw(dirs.state / "data")
         val db = (dirs.state / "data" / "index.json").writeRaw("{")
@@ -162,7 +165,7 @@ class DaemonStartupSnippetTest {
         assertEquals(emptyList(), reports)
         assertEquals(emptyList(), printed)
         assertEquals("{\"a\": 1, \"b\": 2}", db.readRaw())
-        assertEquals(listOf(db), SystemFileSystem.list(dirs.state / "data"))
+        assertEquals(listOf(db), fileCalls.list(dirs.state / "data"))
     }
 
     @Test
@@ -180,6 +183,7 @@ class DaemonStartupSnippetTest {
 
     @Test
     fun `the daemon startup discards a backup beside an append-only log and the log keeps its lines`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(dirs.state)
         val log = (dirs.state / "events.log").writeRaw("one\ntwo\n")
         val _ = log.leaveLeftover(LeftoverKind.Backup, content = "one\n")
@@ -191,12 +195,13 @@ class DaemonStartupSnippetTest {
         assertEquals("one\ntwo\n", log.readRaw())
         assertEquals(
             setOf(dirs.state / ".daemon.lock", dirs.state / "daemon.pid", log),
-            SystemFileSystem.list(dirs.state).toSet(),
+            fileCalls.list(dirs.state).toSet(),
         )
     }
 
     @Test
     fun `a Writer write of a file goes through once the daemon startup discarded its stray backup`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(dirs.state)
         val queue = (dirs.state / "queue.json").writeRaw("[1]")
         val _ = queue.leaveLeftover(LeftoverKind.Backup, content = "[")
@@ -211,6 +216,7 @@ class DaemonStartupSnippetTest {
 
     @Test
     fun `the daemon startup discards a killed stage in state with the temp inside it and reports nothing`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(dirs.state)
         val stage = (dirs.state / "cache").leaveLeftover(LeftoverKind.StagedFolder)
         (stage / "z.txt").leaveLeftover(LeftoverKind.Temp, content = "z")
@@ -220,7 +226,7 @@ class DaemonStartupSnippetTest {
         assertEquals(emptyList(), reports)
         assertEquals(
             setOf(dirs.state / ".daemon.lock", dirs.state / "daemon.pid"),
-            SystemFileSystem.list(dirs.state).toSet(),
+            fileCalls.list(dirs.state).toSet(),
         )
     }
 }

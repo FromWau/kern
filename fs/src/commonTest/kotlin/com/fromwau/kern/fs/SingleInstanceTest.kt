@@ -17,7 +17,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.io.files.SystemFileSystem
 
 class SingleInstanceTest {
     private val dir = newTempDir()
@@ -35,11 +34,12 @@ class SingleInstanceTest {
         val answer = app.singleInstanceAttempt("mirror") { FileError.Unsupported(it, NativeUnavailable.FfiDenied) }
 
         assertEquals(NativeUnavailable.FfiDenied, (answer.errorOrNull() as? FileError.Unsupported)?.why)
-        assertFalse(SystemFileSystem.exists(app.state))
+        assertFalse(followedExists(app.state))
     }
 
     @Test
     fun `a pid file that is a link to a file in state is replaced by a file of its own`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(app.state)
         val token = (app.state / "token").writeRaw("secret")
         links.make(app.state / "mirror.pid", token)
@@ -54,6 +54,7 @@ class SingleInstanceTest {
 
     @Test
     fun `a pid file that is a link leading out of state is replaced and what it leads to is left alone`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(app.state)
         val outside = (dir / "outside.txt").writeRaw("theirs")
         links.make(app.state / "mirror.pid", outside)
@@ -67,6 +68,7 @@ class SingleInstanceTest {
 
     @Test
     fun `a lock file that is a link leading out of state is replaced and nothing is made where it led`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(app.state)
         val outside = dir / "outside"
         createDirectoriesRaw(outside)
@@ -75,11 +77,12 @@ class SingleInstanceTest {
         app.singleInstance("mirror").assertSuccess().close()
 
         assertEquals(Ok(false), lockFile.isSymlink())
-        assertEquals(emptyList(), SystemFileSystem.list(outside))
+        assertEquals(emptyList(), fileCalls.list(outside))
     }
 
     @Test
     fun `singleInstance makes a missing state folder for its owner alone`() {
+        if (!locksHere) return println(NO_LOCKS)
         app.singleInstance("mirror").assertSuccess().close()
 
         app.state.assertPermissions(0b111_000_000)
@@ -87,6 +90,7 @@ class SingleInstanceTest {
 
     @Test
     fun `singleInstance refuses a state folder anybody may write and locks and writes nothing`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(app.state)
         app.state.chmod(0b111_111_111).assertSuccess()
         val info = app.state.info().assertSuccess()
@@ -96,11 +100,12 @@ class SingleInstanceTest {
         val refused = Err(FileError.Refused(app.state, info, RefusedBecause.OthersMayWrite, app.state))
         assertEquals(refused, app.singleInstance("mirror"))
         assertEquals(refused, app.singleInstance(dir / "out"))
-        assertEquals(emptyList(), SystemFileSystem.list(app.state))
+        assertEquals(emptyList(), fileCalls.list(app.state))
     }
 
     @Test
     fun `singleInstance takes a state folder others may read and keeps its mode and makes its files for you alone`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(app.state)
         app.state.chmod(0b111_101_101).assertSuccess()
 
@@ -114,6 +119,7 @@ class SingleInstanceTest {
 
     @Test
     fun `singleInstance refuses a state folder its group may write`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(app.state)
         for (bits in listOf(0b111_111_000, 0b111_111_101)) {
             app.state.chmod(bits).assertSuccess()
@@ -123,11 +129,12 @@ class SingleInstanceTest {
             val refused = Err(FileError.Refused(app.state, info, RefusedBecause.OthersMayWrite, app.state))
             assertEquals(refused, app.singleInstance("mirror"), "$bits")
         }
-        assertEquals(emptyList(), SystemFileSystem.list(app.state))
+        assertEquals(emptyList(), fileCalls.list(app.state))
     }
 
     @Test
     fun `singleInstance takes the lock in an existing state folder only its owner may use`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(app.state)
         app.state.chmod(0b111_000_000).assertSuccess()
 
@@ -138,10 +145,11 @@ class SingleInstanceTest {
 
     @Test
     fun `an instance whose lock file is deleted while held has lost its lock`() {
+        if (!locksHere) return println(NO_LOCKS)
         app.singleInstance("mirror").assertSuccess().use {
             assertEquals(Ok(Unit), it.check())
 
-            SystemFileSystem.delete(it.lockFile)
+            fileCalls.delete(it.lockFile, mustExist = true)
 
             assertEquals(Err(FileError.LockLost(it.lockFile)), it.check())
         }
@@ -149,6 +157,7 @@ class SingleInstanceTest {
 
     @Test
     fun `an instance whose state folder is removed while held has lost its lock`() {
+        if (!locksHere) return println(NO_LOCKS)
         app.singleInstance("mirror").assertSuccess().use {
             app.state.deleteRecursively().assertSuccess()
 
@@ -158,6 +167,7 @@ class SingleInstanceTest {
 
     @Test
     fun `singleInstance locks a dot lock file in state and leaves the pid of this process beside it for you alone`() {
+        if (!locksHere) return println(NO_LOCKS)
         val held = app.singleInstance("mirror").assertSuccess()
 
         held.use {
@@ -172,6 +182,7 @@ class SingleInstanceTest {
 
     @Test
     fun `a second singleInstance while one is held is LockBusy naming the holder`() {
+        if (!locksHere) return println(NO_LOCKS)
         app.singleInstance("mirror").assertSuccess().use {
             val busy = FileError.LockBusy(app.state / ".mirror.lock", currentProcessIdOrNull(), Duration.ZERO)
 
@@ -181,18 +192,20 @@ class SingleInstanceTest {
 
     @Test
     fun `closing the instance lock releases it and leaves the lock file and the pid file`() {
+        if (!locksHere) return println(NO_LOCKS)
         val first = app.singleInstance("mirror").assertSuccess()
         first.close()
 
         val second = app.singleInstance("mirror")
         second.assertSuccess().close()
 
-        assertTrue(SystemFileSystem.exists(first.lockFile))
-        assertTrue(SystemFileSystem.exists(first.pidFile))
+        assertTrue(followedExists(first.lockFile))
+        assertTrue(followedExists(first.pidFile))
     }
 
     @Test
     fun `a pid file left by an earlier run is replaced`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(app.state)
         (app.state / "mirror.pid").writeRaw("99999999999")
 
@@ -207,11 +220,12 @@ class SingleInstanceTest {
             Err(FileError.InvalidName(app.state / ".a/b.lock", NameProblem.Separator)),
             app.singleInstance("a/b"),
         )
-        assertFalse(SystemFileSystem.exists(app.state))
+        assertFalse(followedExists(app.state))
     }
 
     @Test
     fun `a name whose lock file takes 255 bytes is locked`() {
+        if (!locksHere) return println(NO_LOCKS)
         val name = "a".repeat(249)
 
         app.singleInstance(name).assertSuccess().use {
@@ -227,11 +241,12 @@ class SingleInstanceTest {
             Err(FileError.InvalidName(app.state / ".$name.lock", NameProblem.TooLong)),
             app.singleInstance(name),
         )
-        assertFalse(SystemFileSystem.exists(app.state))
+        assertFalse(followedExists(app.state))
     }
 
     @Test
     fun `an instance lock in a folder that cannot be made is the error making it gave`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(dir / "state")
         val blocker = (dir / "state" / "app").writeRaw("a file where the state folder goes")
 
@@ -261,6 +276,7 @@ class SingleInstanceTest {
 
     @Test
     fun `a pid file naming a running process names it without a pause`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(app.state)
         val pidFile = (app.state / "mirror.pid").writeRaw("${currentProcessIdOrNull()}\n")
 
@@ -280,6 +296,7 @@ class SingleInstanceTest {
 
     @Test
     fun `this process is running and a pid no process has is not`() {
+        if (!locksHere) return println(NO_LOCKS)
         assertTrue(isProcessRunning(assertNotNull(currentProcessIdOrNull())))
         assertFalse(isProcessRunning(NO_SUCH_PID))
     }

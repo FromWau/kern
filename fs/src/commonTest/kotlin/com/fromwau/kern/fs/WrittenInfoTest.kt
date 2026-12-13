@@ -109,6 +109,13 @@ class WrittenInfoTest {
     fun `a writer copy answers the info of the copy`() {
         assertDescribes("c.txt", 7, WriteWay.Renamed, writer.copyFrom(source, "c.txt"))
         assertDescribes("k.txt", 7, WriteWay.Renamed, writer.copyFrom(source, "k.txt", keepAttributes = true))
+    }
+
+    @Test
+    fun `a writer copy with keepAttributes keeps the modification time of its source`() {
+        if (!exactTimesHere) return println(NO_EXACT_TIMES)
+        writer.copyFrom(source, "k.txt", keepAttributes = true).assertSuccess()
+
         assertEquals(source.info().assertSuccess().modifiedAt, (dir / "k.txt").info().assertSuccess().modifiedAt)
     }
 

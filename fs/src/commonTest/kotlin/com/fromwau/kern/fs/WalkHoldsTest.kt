@@ -6,7 +6,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /** Which folders a walk keeps open, counted as this process's open descriptors. */
 class WalkHoldsTest {
@@ -17,10 +16,13 @@ class WalkHoldsTest {
         dir.deleteTree()
     }
 
-    private fun openDescriptors(): Int = SystemFileSystem.list(Path("/proc/self/fd")).size
+    private val descriptors = Path("/proc/self/fd")
+
+    private fun openDescriptors(): Int = fileCalls.list(descriptors).size
 
     @Test
     fun `a walk paused at an entry holds no folder open`() {
+        if (!followedExists(descriptors)) return println("skipped: no /proc/self/fd here to count open descriptors in")
         createDirectoriesRaw(dir / "sub" / "inner")
         (dir / "sub" / "a").writeRaw("a")
         // A first walk loads what it needs, such as a class from a jar the JVM then keeps open, before the count.

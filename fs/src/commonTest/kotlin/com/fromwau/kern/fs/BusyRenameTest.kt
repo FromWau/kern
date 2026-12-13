@@ -8,7 +8,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 // Linux answers EBUSY for a rename over a file that is a mount point, such as one bind-mounted into a container.
 class BusyRenameTest {
@@ -35,7 +34,7 @@ class BusyRenameTest {
 
         assertEquals(WriteWay.InPlace, written.way)
         assertEquals("new", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir))
+        assertEquals(listOf(file), dir.list().assertSuccess().toList())
     }
 
     @Test
@@ -49,7 +48,7 @@ class BusyRenameTest {
 
         assertEquals(listOf(SystemCause.Busy, SystemCause.Busy), failed)
         assertEquals("old", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir))
+        assertEquals(listOf(file), dir.list().assertSuccess().toList())
     }
 }
 

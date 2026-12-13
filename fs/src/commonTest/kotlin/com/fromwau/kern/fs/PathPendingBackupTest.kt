@@ -65,6 +65,7 @@ class PathPendingBackupTest {
 
     @Test
     fun `a Path write through a folder link is PendingBackup with that link as the via of the backup`() {
+        if (!chmodHere) return println(NO_CHMOD)
         leaveBackupInDotfiles()
         val folder = links.make(dir / "config", Path("dotfiles"))
 
@@ -76,6 +77,7 @@ class PathPendingBackupTest {
 
     @Test
     fun `a Writer write through a folder link is PendingBackup with that link as the via of the backup`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "elsewhere" / "b")
         createDirectoriesRaw(dir / "a")
         (dir / "elsewhere" / "b" / "x.md").writeRaw("half")
@@ -105,6 +107,7 @@ class PathPendingBackupTest {
 
     @Test
     fun `a writer discards through links the backup a Path write met through a folder link leading out of its root`() {
+        if (!chmodHere) return println(NO_CHMOD)
         leaveBackupInDotfiles()
         createDirectoriesRaw(dir / "root")
         val folder = links.make(dir / "root" / "config", Path("../dotfiles"))

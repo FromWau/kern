@@ -10,6 +10,7 @@ import kotlinx.cinterop.readBytes
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import platform.posix.PATH_MAX
+import platform.posix.link
 import platform.posix.rename
 import platform.posix.symlink
 import platform.posix.unlink
@@ -43,6 +44,12 @@ internal actual fun createLink(
     path: Path,
     target: Path,
 ): Exception? = if (symlink(target.toString(), path.toString()) == 0) null else errnoFailure(about = path)
+
+@InternalKernApi
+public actual fun createHardLink(
+    path: Path,
+    target: Path,
+): Exception? = if (link(target.toString(), path.toString()) == 0) null else errnoFailure(about = path)
 
 // kotlinx-io resolves with realpath here, which follows links.
 internal actual fun realPath(path: Path): Path = SystemFileSystem.resolve(path)

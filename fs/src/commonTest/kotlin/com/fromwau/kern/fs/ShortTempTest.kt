@@ -8,7 +8,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class ShortTempTest {
     private val dir = newTempDir()
@@ -22,7 +21,7 @@ class ShortTempTest {
 
     private fun named(bytes: Int): Path = dir / "a".repeat(bytes)
 
-    private fun entries(): Set<Path> = SystemFileSystem.list(dir).toSet()
+    private fun entries(): Set<Path> = fileCalls.list(dir).toSet()
 
     @Test
     fun `an atomic or replacing write to a name of up to 255 bytes renames and leaves nothing beside it`() {
@@ -33,13 +32,14 @@ class ShortTempTest {
             assertEquals(Ok(WriteWay.Renamed), named(bytes - 1).writeText("new", mode = WriteMode.Replace).way())
             assertEquals("new", file.readRaw())
             assertEquals(setOf(file, named(bytes - 1)), entries())
-            SystemFileSystem.delete(file)
-            SystemFileSystem.delete(named(bytes - 1))
+            fileCalls.delete(file, mustExist = true)
+            fileCalls.delete(named(bytes - 1), mustExist = true)
         }
     }
 
     @Test
     fun `a copy onto a name of 255 bytes keeps the attributes it is asked to`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val source = (dir / "source.txt").writeRaw("content")
         val longAgo = Instant.fromEpochSeconds(1_000_000_000)
         openFileSink(source, append = true).use { it.setModifiedTime(longAgo) }
@@ -54,6 +54,7 @@ class ShortTempTest {
 
     @Test
     fun `a writer write with replaceLink onto a link of 255 bytes replaces the link and leaves its target`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val real = (dir / "real.txt").writeRaw("old")
         val link = links.make(named(255), real)
 

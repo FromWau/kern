@@ -130,6 +130,7 @@ class FsTestTest {
 
     @Test
     fun `chmod sets the permission bits where the platform has them`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = dir / "a.txt"
         file.writeText("a").assertSuccess()
 
@@ -143,6 +144,7 @@ class FsTestTest {
 
     @Test
     fun `chmod of a path holding a NUL is InvalidName and leaves the path before the NUL alone`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val file = dir / "a.txt"
         file.writeText("a").assertSuccess()
         file.chmod(0b110_000_000).assertSuccess()
@@ -155,6 +157,7 @@ class FsTestTest {
 
     @Test
     fun `setModifiedAt sets the time info reads back`() {
+        if (!exactTimesHere) return println(NO_EXACT_TIMES)
         val file = dir / "a.txt"
         file.writeText("a").assertSuccess()
         val at = Instant.parse("2001-02-03T04:05:06.123456Z")

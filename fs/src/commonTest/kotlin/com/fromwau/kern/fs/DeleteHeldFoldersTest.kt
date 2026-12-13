@@ -10,7 +10,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /** deleteRecursively, mostly where it holds each folder open: Linux, iOS and the JVM. */
 class DeleteHeldFoldersTest {
@@ -28,7 +27,7 @@ class DeleteHeldFoldersTest {
     @AfterTest
     fun cleanUp() {
         links.removeAll()
-        if (SystemFileSystem.exists(lowerMoved)) SystemFileSystem.atomicMove(lowerMoved, lower)
+        if (followedExists(lowerMoved)) fileCalls.move(lowerMoved, lower)
         dir.deleteTree()
     }
 
@@ -50,7 +49,7 @@ class DeleteHeldFoldersTest {
         val swapSub = { listed: Path ->
             if (!swapped && listed == tree / "sub") {
                 swapped = true
-                SystemFileSystem.atomicMove(tree / "sub", dir / "moved")
+                fileCalls.move(tree / "sub", dir / "moved")
                 links.make(tree / "sub", victim)
             }
         }
@@ -60,7 +59,7 @@ class DeleteHeldFoldersTest {
         assertTrue(swapped)
         assertEquals("kept", (victim / "a.txt").readRaw())
         assertEquals("kept", (victim / "b.txt").readRaw())
-        assertEquals(emptyList(), SystemFileSystem.list(dir / "moved"))
+        assertEquals(emptyList(), fileCalls.list(dir / "moved"))
     }
 
     @Test
@@ -72,11 +71,11 @@ class DeleteHeldFoldersTest {
         (deepest / "f").writeRaw("f")
         (deepest / "inner" / "g").writeRaw("g")
         // Each path handed to the system stays short: the move names both ends by paths under PATH_MAX.
-        SystemFileSystem.atomicMove(lower, lowerMoved)
+        fileCalls.move(lower, lowerMoved)
         assertTrue(chain(lowerMoved).toString().encodeToByteArray().size > PATH_MAX_BYTES)
 
         assertEquals(Ok(Unit), upper.deleteRecursively())
-        assertFalse(SystemFileSystem.exists(upper))
+        assertFalse(followedExists(upper))
     }
 
     @Test
@@ -92,9 +91,9 @@ class DeleteHeldFoldersTest {
 
         val removed = tree.deleteRecursively()
 
-        if (SystemFileSystem.exists(locked)) locked.chmod(0b111_000_000).assertSuccess()
+        if (followedExists(locked)) locked.chmod(0b111_000_000).assertSuccess()
         assertEquals(Ok(Unit), removed)
-        assertFalse(SystemFileSystem.exists(tree))
+        assertFalse(followedExists(tree))
     }
 
     /** [inner], at [at], that calls [afterList] with each folder's path once it has listed it. */

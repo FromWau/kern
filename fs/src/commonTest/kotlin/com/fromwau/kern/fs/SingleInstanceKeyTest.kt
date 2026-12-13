@@ -37,6 +37,7 @@ class SingleInstanceKeyTest {
 
     @Test
     fun `a key spelled with dot dot and a trailing slash is the same instance as the folder`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(out)
         createDirectoriesRaw(dir / "src")
 
@@ -45,6 +46,7 @@ class SingleInstanceKeyTest {
 
     @Test
     fun `a key that is a link to the folder is the same instance as the folder`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(out)
         val link = links.make(dir / "link", out)
 
@@ -53,6 +55,7 @@ class SingleInstanceKeyTest {
 
     @Test
     fun `a key not made yet takes an instance and leaves its lock and pid file in state`() {
+        if (!locksHere) return println(NO_LOCKS)
         val held = app.singleInstance(dir / "later" / "out").assertSuccess()
 
         held.use {
@@ -65,6 +68,7 @@ class SingleInstanceKeyTest {
 
     @Test
     fun `two keys with one last name are two instances`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(dir / "a" / "out")
         createDirectoriesRaw(dir / "b" / "out")
 
@@ -96,6 +100,7 @@ class SingleInstanceKeyTest {
 
     @Test
     fun `a key whose last name is long takes an instance`() {
+        if (!locksHere) return println(NO_LOCKS)
         app.singleInstance(dir / "a".repeat(250)).assertSuccess().use {
             assertTrue(it.lockFile.name.encodeToByteArray().size <= LONGEST_NAME_BYTES)
         }

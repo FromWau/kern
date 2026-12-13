@@ -76,6 +76,7 @@ class WalkLinkOrderTest {
 
     @Test
     fun `a link to a folder deeper in another branch is AlreadyEntered naming the path of that folder itself`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(root / "a")
         createDirectoriesRaw(root / "b" / "c")
         (root / "b" / "c" / "x").writeRaw("x")
@@ -87,6 +88,7 @@ class WalkLinkOrderTest {
 
     @Test
     fun `under Anywhere a link to a folder outside the root is walked under its own name after the real tree`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val outside = dir / "outside"
         createDirectoriesRaw(outside)
         (outside / "f").writeRaw("f")
@@ -107,6 +109,7 @@ class WalkLinkOrderTest {
 
     @Test
     fun `a link to a folder it lies in is AlreadyEntered naming that folder and nothing is walked twice`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(root / "sub")
         (root / "sub" / "x").writeRaw("x")
         (root / "sub" / "loop").linkTo(Path("../sub"))

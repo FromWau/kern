@@ -9,7 +9,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class SymlinkCallsTest {
     private val dir = newTempDir()
@@ -35,7 +34,7 @@ class SymlinkCallsTest {
         if (windowsHost) {
             val refused = Err(FileError.InvalidName(target, NameProblem.DriveRelative))
             assertEquals(listOf(refused, refused, refused), listOf(made, switched, written))
-            assertEquals(listOf(dir / "out"), SystemFileSystem.list(dir).toList())
+            assertEquals(listOf(dir / "out"), fileCalls.list(dir).toList())
         } else {
             assertEquals(listOf(Ok(Unit), Ok(Unit), Ok(Unit)), listOf(made, switched, written))
             assertEquals(Ok(target), link.readSymlink())
@@ -56,6 +55,7 @@ class SymlinkCallsTest {
 
     @Test
     fun `a link made to an absolute target reads back as written`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val target = (dir / "a.txt").writeRaw("a")
 
         assertEquals(Ok(Unit), link.createSymlink(target))
@@ -65,6 +65,7 @@ class SymlinkCallsTest {
 
     @Test
     fun `a link may be made to a target that does not exist`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val missing = dir / "missing"
 
         assertEquals(Ok(Unit), link.createSymlink(missing))
@@ -94,7 +95,7 @@ class SymlinkCallsTest {
         assertEquals(Ok(Unit), staged.moveTo(link))
 
         assertEquals(Ok(Path("release-2")), link.readSymlink())
-        assertEquals(setOf(link, dir / "release-1"), SystemFileSystem.list(dir).toSet())
+        assertEquals(setOf(link, dir / "release-1"), fileCalls.list(dir).toSet())
     }
 
     @Test
@@ -109,6 +110,7 @@ class SymlinkCallsTest {
 
     @Test
     fun `a link over a folder or another link is AlreadyExists naming what is there`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val folder = (dir / "folder").also { createDirectoriesRaw(it) }
         assertEquals(Ok(Unit), link.createSymlink(dir / "missing"))
 
@@ -146,6 +148,7 @@ class SymlinkCallsTest {
 
     @Test
     fun `canonicalPath resolves a missing chain through a symlinked folder`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val real = dir / "real"
         createDirectoriesRaw(real)
         val _ = link.createSymlink(real)

@@ -259,3 +259,46 @@ internal val foldersHeldOpen: Boolean by lazy { pinFolder(runDir).use { it.key !
 
 /** Why a test of what kern holds open checks nothing where [foldersHeldOpen] is false. */
 internal const val NO_FOLDER_HELD = "skipped: kern holds no folder open here, it reaches each by its path"
+
+/** Whether this runtime takes an OS lock on a file, which WASI does not. */
+internal val locksHere: Boolean by lazy { lockUnsupportedHere(runDir) == null }
+
+/** Why a test that takes a lock checks nothing where [locksHere] is false. */
+internal const val NO_LOCKS = "skipped: this runtime takes no file lock"
+
+/** Whether this runtime sets permission bits, which WASI has none of. */
+internal val chmodHere: Boolean by lazy { runDir.chmod(0b111_101_101) is Result.Success }
+
+/** Why a test that sets permission bits checks nothing where [chmodHere] is false. */
+internal const val NO_CHMOD = "skipped: WASI has no permission bits to set"
+
+/** Whether this runtime makes a symlink to any target, which Node's WASI does not. */
+internal val anyLinkTargetHere: Boolean by lazy {
+    val probe = runDir / "link-probe-${Uuid.random()}"
+    val made = probe.createSymlink(runDir) is Result.Success
+    if (made) probe.delete().assertSuccess()
+    made
+}
+
+/** Why a test that makes a link leading out of its folder checks nothing where [anyLinkTargetHere] is false. */
+internal const val NO_LINK_OUT =
+    "skipped: Node's WASI refuses a symlink to an absolute target, EPERM, and to one starting with .., ENOTCAPABLE"
+
+/** Whether this runtime keeps a file time finer than the second, which Node's WASI does not. */
+internal val exactTimesHere: Boolean by lazy {
+    val probe = (runDir / "time-probe-${Uuid.random()}").writeRaw("")
+    val time = Instant.fromEpochSeconds(1_000_000_000, 500_000_000)
+    setLastModified(probe, time)
+    val kept = probe.modifiedAt() == Ok(time)
+    probe.delete().assertSuccess()
+    kept
+}
+
+/** Why a test that needs a file time finer than the second checks nothing where [exactTimesHere] is false. */
+internal const val NO_EXACT_TIMES = "skipped: Node's WASI keeps a file time to the second"
+
+/** Whether `.` resolves here; WASI pre-opens no folder above its working directory `/`, so it is NotFound there. */
+internal val workingDirectoryHere: Boolean by lazy { Path(".").realPath() is Result.Success }
+
+/** Why a test of a path read from the working directory checks nothing where [workingDirectoryHere] is false. */
+internal const val NO_WORKING_DIRECTORY = "skipped: WASI pre-opens no folder above the working directory /"

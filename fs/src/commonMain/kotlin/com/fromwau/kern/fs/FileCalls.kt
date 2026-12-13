@@ -1,10 +1,14 @@
 package com.fromwau.kern.fs
 
+import kotlinx.io.RawSource
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
-/** The listing, removal and rename calls fs makes by path, which each throw what the platform said. */
+/** The listing, removal, rename and plain read calls fs makes by path, which each throw what the platform said. */
 internal interface FileCalls {
+    /** The bytes of the file at [path], for a read that needs none of [openFileSource]'s checks. */
+    fun source(path: Path): RawSource = SystemFileSystem.source(path)
+
     fun list(folder: Path): Collection<Path>
 
     fun delete(

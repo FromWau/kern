@@ -104,6 +104,7 @@ class PrivateWriterModesTest {
 
     @Test
     fun `a private writer leaves a parent already there as it is`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val parent = (home / "parent").also { createDirectoriesRaw(it) }
         parent.chmod(0b111_101_000).assertSuccess()
 
@@ -115,6 +116,7 @@ class PrivateWriterModesTest {
 
     @Test
     fun `singleInstance in a fresh home makes the state levels above the app folder 755 and that folder 700`() {
+        if (!locksHere) return println(NO_LOCKS)
         val app = app()
 
         app.singleInstance("mirror").assertSuccess().close()
@@ -126,6 +128,7 @@ class PrivateWriterModesTest {
 
     @Test
     fun `withRunTemp makes the levels above the run folder 755`() {
+        if (!locksHere) return println(NO_LOCKS)
         val app = BaseDirs.under(dir / "base").forApp("app").assertSuccess()
 
         app.withRunTemp { }.assertSuccess()
@@ -137,6 +140,7 @@ class PrivateWriterModesTest {
 
     @Test
     fun `withRunTemp makes the run folder 700`() {
+        if (!locksHere) return println(NO_LOCKS)
         val app = BaseDirs.under(dir / "base").forApp("app").assertSuccess()
 
         app.withRunTemp { writer -> writer.root.assertPermissions(ownerOnly) }.assertSuccess()

@@ -105,6 +105,7 @@ class SymlinkLoopTest {
 
     @Test
     fun `locking a symlink loop is LockFailed for Loop`() {
+        if (!locksHere) return println(NO_LOCKS)
         val self = selfLoop().tryLock().assertError<FileError.LockFailed>()
         val two = twoLinkLoop().tryLock().assertError<FileError.LockFailed>()
 
@@ -139,6 +140,7 @@ class SymlinkLoopTest {
 
     @Test
     fun `the links on the way are each spelled from folders that are no links in the order they are followed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val real = dir.realPath().assertSuccess()
         (real / "b").also { createDirectoriesRaw(it) }
         (real / "b" / "f").writeRaw("x")

@@ -14,7 +14,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class WriterLifeTest {
     private val dir = newTempDir()
@@ -25,7 +24,7 @@ class WriterLifeTest {
     @AfterTest
     fun cleanUp() {
         writer.close()
-        if (SystemFileSystem.exists(rootPath)) rootPath.chmod(0b111_000_000).assertSuccess()
+        if (chmodHere && followedExists(rootPath)) rootPath.chmod(0b111_000_000).assertSuccess()
         dir.deleteTree()
     }
 
@@ -48,7 +47,7 @@ class WriterLifeTest {
     @Test
     fun `a removed root keeps its file key from a new folder at its path while the writer lives`() {
         val before = root.fileKey()
-        SystemFileSystem.delete(rootPath)
+        fileCalls.delete(rootPath, mustExist = true)
         createDirectoriesRaw(rootPath)
 
         assertNotEquals(before, rootPath.fileKey())
@@ -127,6 +126,7 @@ class WriterLifeTest {
 
     @Test
     fun `a placed stage holds its folder no more`() {
+        if (!locksHere) return println(NO_LOCKS)
         val placed = writer.createDirectoryAtomically("pkg") { stage ->
             heldOpenCount(stage.root)?.let { assertEquals(1, it) }
             stage.writeText("manifest", "v1")
@@ -138,6 +138,7 @@ class WriterLifeTest {
 
     @Test
     fun `an abandoned stage holds its folder no more`() {
+        if (!locksHere) return println(NO_LOCKS)
         var stageRoot: Path? = null
         val abandoned = writer.createDirectoryAtomically("pkg") { stage ->
             stageRoot = stage.root
@@ -181,7 +182,7 @@ class WriterLifeTest {
 
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         pinFolder(sub).use { pin ->
-            SystemFileSystem.delete(sub)
+            fileCalls.delete(sub, mustExist = true)
             createDirectoriesRaw(sub)
 
             assertEquals(before, pin.key)
@@ -219,7 +220,7 @@ class WriterLifeTest {
         testBeforePin.store { held ->
             if (held != real) return@store
             testBeforePin.store(null)
-            SystemFileSystem.atomicMove(path, dir / "held")
+            fileCalls.move(path, dir / "held")
             createDirectoriesRaw(path)
         }
         return try {
@@ -233,6 +234,7 @@ class WriterLifeTest {
 
     @Test
     fun `a writer works in a root it may write and enter but not list`() {
+        if (!chmodHere) return println(NO_CHMOD)
         // Apple has no O_PATH, so it cannot even hold a folder it may not read.
         val untestable = { rootPath.list() is Result.Success || !pinOpens(root) }
         rootPath.withMode(0b011_000_000, stillWorks = untestable) {

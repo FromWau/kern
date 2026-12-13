@@ -8,7 +8,6 @@ import com.fromwau.kern.result.flatMap
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.SystemFileSystem
 
 // eCryptfs takes names of about 143 bytes, and some FUSE file systems fewer than 255.
 class ShortNameMaxTest {
@@ -40,7 +39,7 @@ class ShortNameMaxTest {
 
         assertEquals(WriteWay.Renamed, written.way)
         assertEquals("new", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir))
+        assertEquals(listOf(file), fileCalls.list(dir))
     }
 
     @Test
@@ -50,7 +49,7 @@ class ShortNameMaxTest {
         val backupBytes = file.name.length + 47
         assertEquals(Err(FileError.NameTooLong(file, LongName.PartialBackup, backupBytes)), written)
         assertEquals("old", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir))
+        assertEquals(listOf(file), fileCalls.list(dir))
     }
 }
 

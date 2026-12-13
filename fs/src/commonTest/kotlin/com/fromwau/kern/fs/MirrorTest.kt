@@ -18,7 +18,6 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 @OptIn(InternalKernApi::class)
 class MirrorTest {
@@ -122,6 +121,7 @@ class MirrorTest {
 
     @Test
     fun `a source file made unreadable with its size and time unchanged is current and keeps its old output`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val asset = (root.makeFolders() / "logo.png").writeRaw("png")
         asset.untouchedSince()
         root.mirrorTo(out()).assertSuccess()
@@ -224,6 +224,7 @@ class MirrorTest {
 
     @Test
     fun `a mirror copies onto a link in the destination without writing through it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (root / "sub").makeFolders()
         (root / "sub" / "a.txt").writeRaw("new")
         (dst / "sub").makeFolders()
@@ -251,6 +252,7 @@ class MirrorTest {
 
     @Test
     fun `a mirror whose own copy writes through the writer replaces a link at the output of a file`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         root.makeFolders()
         (root / "a.txt").writeRaw("new")
         dst.makeFolders()
@@ -270,6 +272,7 @@ class MirrorTest {
 
     @Test
     fun `a mirror whose approveRemovals answers no removal keeps a link at the output of a file and fails that file`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         root.makeFolders()
         (root / "a.txt").writeRaw("new")
         dst.makeFolders()
@@ -298,12 +301,13 @@ class MirrorTest {
         val failed = listOf("docs", "docs/a.md").map { WalkFailure(root / it, Path(it), refused) }
         assertEquals(failed, report.failures)
         assertEquals(emptyList(), report.copied)
-        assertEquals(emptyList(), SystemFileSystem.list(dst / "other"))
+        assertEquals(emptyList(), fileCalls.list(dst / "other"))
         assertFalse(report.isClean)
     }
 
     @Test
     fun `a mirror puts a real folder in place of a folder link planted in the destination`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (root / "sub").makeFolders()
         (root / "sub" / "a.png").writeRaw("a")
         val outside = (dir / "outside").makeFolders()
@@ -313,7 +317,7 @@ class MirrorTest {
         val report = root.mirrorTo(out()).assertSuccess()
 
         assertEquals(emptyList(), report.failures)
-        assertEquals(emptyList(), SystemFileSystem.list(outside))
+        assertEquals(emptyList(), fileCalls.list(outside))
         assertEquals(Ok(FileType.Directory), (dst / "sub").fileType(followLinks = false))
         assertEquals("a", (dst / "sub" / "a.png").readRaw())
     }
@@ -328,7 +332,7 @@ class MirrorTest {
 
         val report = root.mirrorTo(out()).assertSuccess()
 
-        assertEquals(setOf(dst / "a.txt", dst / "empty"), SystemFileSystem.list(dst).toSet())
+        assertEquals(setOf(dst / "a.txt", dst / "empty"), fileCalls.list(dst).toSet())
         val removed = listOf(Path("old", "deeper", "c.txt"), Path("old", "deeper"), Path("old"), Path("stale.txt"))
         assertEquals(removed, report.removed)
         assertEquals(emptyList(), report.notRemoved)
@@ -387,7 +391,7 @@ class MirrorTest {
 
         assertEquals("ref", (dst / ".git" / "HEAD").readRaw())
         assertEquals("example.org", (dst / "CNAME").readRaw())
-        assertEquals(setOf(dst / ".git", dst / "CNAME", dst / "a.txt"), SystemFileSystem.list(dst).toSet())
+        assertEquals(setOf(dst / ".git", dst / "CNAME", dst / "a.txt"), fileCalls.list(dst).toSet())
         assertEquals(setOf(Path(".git"), Path("CNAME"), Path("stale.txt")), asked.toSet())
         assertEquals(listOf(mirrored("a.txt")), report.copied)
         assertEquals(listOf(Path("stale.txt")), report.removed)
@@ -445,12 +449,13 @@ class MirrorTest {
 
     @Test
     fun `under Inside a held file keeps what the destination has under its name and under its output`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         root.makeFolders()
         (root / "a.md").writeRaw("a")
         (root / "b.txt").writeRaw("b")
         root.mirrorTo(out(), symlinks = Symlinks.Inside, outputOf = ::html).assertSuccess()
         (dst / "a.md").writeRaw("old")
-        SystemFileSystem.delete(root / "a.md")
+        fileCalls.delete(root / "a.md", mustExist = true)
         links.make(root / "a.md", dir / "gone")
 
         val report = root.mirrorTo(out(), symlinks = Symlinks.Inside, outputOf = ::html).assertSuccess()
@@ -462,6 +467,7 @@ class MirrorTest {
 
     @Test
     fun `under Inside a mirror removes what the destination holds at a folder link leading outside once approved`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val elsewhere = (dir / "elsewhere").makeFolders()
         (elsewhere / "x.txt").writeRaw("x")
         root.makeFolders()
@@ -474,11 +480,12 @@ class MirrorTest {
 
         assertEquals(emptyList(), report.held)
         assertEquals(listOf(Path("linked", "y.txt"), Path("linked")), report.removed)
-        assertEquals(listOf(dst / "a.txt"), SystemFileSystem.list(dst))
+        assertEquals(listOf(dst / "a.txt"), fileCalls.list(dst))
     }
 
     @Test
     fun `under Inside a mirror removes the copy made through a link now leading outside once approved`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val outside = (dir / "outside").makeFolders()
         (outside / "secret.txt").writeRaw("s")
         root.makeFolders()
@@ -492,12 +499,13 @@ class MirrorTest {
         assertEquals(emptyList(), report.held)
         assertEquals(listOf(Path("leak.txt") to WalkSkip.LeadsOutside), report.passedOver.map { it.relative to it.why })
         assertEquals(listOf(Path("leak.txt")), report.removed)
-        assertEquals(listOf(dst / "a.txt"), SystemFileSystem.list(dst))
+        assertEquals(listOf(dst / "a.txt"), fileCalls.list(dst))
         assertTrue(report.isClean, report.toString())
     }
 
     @Test
     fun `under Inside a mirror lists a link leading outside as passed over and is clean with nothing at its place`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val outside = (dir / "outside").makeFolders()
         (outside / "secret.txt").writeRaw("s")
         root.makeFolders()
@@ -586,12 +594,13 @@ class MirrorTest {
         assertEquals(emptyList(), report.held)
         assertEquals(listOf(Path("b.txt") to WalkSkip.Link), report.passedOver.map { it.relative to it.why })
         assertEquals(listOf(Path("b.txt")), report.removed)
-        assertEquals(listOf(dst / "a.txt"), SystemFileSystem.list(dst))
+        assertEquals(listOf(dst / "a.txt"), fileCalls.list(dst))
         assertTrue(report.isClean, report.toString())
     }
 
     @Test
     fun `a mirror under AsLinks makes each link in the destination with its target as written`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (root / "sub").makeFolders()
         (root / "sub" / "b.txt").writeRaw("b")
         links.make(root / "current", Path("sub/b.txt"))
@@ -643,6 +652,7 @@ class MirrorTest {
 
     @Test
     fun `under AsLinks a link leading out of the source is not made and is passed over and the run not clean`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val outside = (dir / "outside").makeFolders()
         root.makeFolders()
         (root / "a.txt").writeRaw("a")
@@ -722,6 +732,7 @@ class MirrorTest {
 
     @Test
     fun `a mirror keeps what a source folder it could not read holds in the destination`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val locked = (root / "locked").makeFolders()
         (locked / "a.txt").writeRaw("new")
         (dst / "locked" / "deeper").makeFolders()
@@ -739,6 +750,7 @@ class MirrorTest {
 
     @Test
     fun `a mirror reports a stale destination folder it could not read once and leaves it`() {
+        if (!chmodHere) return println(NO_CHMOD)
         root.makeFolders()
         (root / "a.txt").writeRaw("a")
         val old = (dst / "old").makeFolders()
@@ -755,6 +767,7 @@ class MirrorTest {
 
     @Test
     fun `a mirror leaves a stale folder holding one it could not read out of the planned removals`() {
+        if (!chmodHere) return println(NO_CHMOD)
         root.makeFolders()
         (root / "a.txt").writeRaw("a")
         val inner = (dst / "old" / "inner").makeFolders()
@@ -814,7 +827,7 @@ class MirrorTest {
         assertEquals(listOf(planned), asked)
         assertEquals(planned, report.removed)
         assertEquals(emptyList(), report.removalsDeclined)
-        assertEquals(listOf(dst / "a.txt"), SystemFileSystem.list(dst))
+        assertEquals(listOf(dst / "a.txt"), fileCalls.list(dst))
     }
 
     @Test
@@ -908,7 +921,7 @@ class MirrorTest {
 
         assertEquals(60, report.removalsDeclined.size)
         assertEquals(emptyList(), report.removed)
-        assertEquals(61, SystemFileSystem.list(dst).size)
+        assertEquals(61, fileCalls.list(dst).size)
     }
 
     @Test
@@ -957,11 +970,12 @@ class MirrorTest {
 
     @Test
     fun `under Inside a mirror keeps the renamed output of a source it could not read or passed over`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val pages = (root / "pages").makeFolders()
         (pages / "a.md").writeRaw("a")
         (root / "b.md").writeRaw("b")
         root.mirrorTo(out(), symlinks = Symlinks.Inside, outputOf = ::html).assertSuccess()
-        SystemFileSystem.delete(root / "b.md")
+        fileCalls.delete(root / "b.md", mustExist = true)
         links.make(root / "b.md", dir / "gone")
 
         pages.withMode(0b100_000_000, stillWorks = { (pages / "a.md").info() is Result.Success }) {
@@ -976,6 +990,7 @@ class MirrorTest {
 
     @Test
     fun `a mirror keeps what a source folder it could not read holds under its own name`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val folder = (root / "x.md").makeFolders()
         (folder / "a.md").writeRaw("a")
         (root / "b.md").writeRaw("b")
@@ -1010,16 +1025,17 @@ class MirrorTest {
         val next = root.mirrorTo(out()).assertSuccess()
 
         assertEquals(listOf(Path("b.txt")), next.removed)
-        assertEquals(listOf(dst / "a"), SystemFileSystem.list(dst))
+        assertEquals(listOf(dst / "a"), fileCalls.list(dst))
     }
 
     @Test
     fun `a mirror asks isCurrent only about a regular file at the target and leaves a current one alone`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         root.makeFolders()
         (root / "a.txt").writeRaw("a")
         (root / "linked.txt").writeRaw("l")
         root.mirrorTo(out()).assertSuccess()
-        SystemFileSystem.delete(dst / "linked.txt")
+        fileCalls.delete(dst / "linked.txt", mustExist = true)
         links.make(dst / "linked.txt", (dir / "theirs.txt").writeRaw("l"))
         (root / "new.txt").writeRaw("n")
         val asked = mutableListOf<Path>()
@@ -1056,7 +1072,7 @@ class MirrorTest {
 
         assertEquals(listOf(WalkFailure(root / "a.txt", Path("a.txt"), refused)), report.failures)
         assertEquals(listOf(mirrored("b.txt")), report.copied)
-        assertEquals(setOf(dst / "a.txt", dst / "b.txt"), SystemFileSystem.list(dst).toSet())
+        assertEquals(setOf(dst / "a.txt", dst / "b.txt"), fileCalls.list(dst).toSet())
         assertEquals("old", (dst / "a.txt").readRaw())
     }
 
@@ -1070,8 +1086,8 @@ class MirrorTest {
         assertEquals(Err(FileError.MirrorOverlap(inner, dst)), inner.mirrorTo(out()))
         assertEquals(Err(FileError.MirrorOverlap(dst, dst)), dst.mirrorTo(out()))
 
-        assertEquals(setOf(dst / "inner", dst / "b.txt"), SystemFileSystem.list(dst).toSet())
-        assertEquals(listOf(dst / "inner" / "a.txt"), SystemFileSystem.list(dst / "inner"))
+        assertEquals(setOf(dst / "inner", dst / "b.txt"), fileCalls.list(dst).toSet())
+        assertEquals(listOf(dst / "inner" / "a.txt"), fileCalls.list(dst / "inner"))
     }
 
     @Test
@@ -1082,7 +1098,7 @@ class MirrorTest {
 
         assertEquals(Err(FileError.NotADirectory(file, FileType.Regular)), file.mirrorTo(out()))
 
-        assertEquals(listOf(dst / "b.txt"), SystemFileSystem.list(dst))
+        assertEquals(listOf(dst / "b.txt"), fileCalls.list(dst))
     }
 
     @Test
@@ -1123,7 +1139,7 @@ class MirrorTest {
 
         assertEquals(listOf(Path("sub", "b.txt"), Path("sub"), Path("a.txt")), report.removed)
         assertTrue(report.isClean)
-        assertEquals(emptyList(), SystemFileSystem.list(dst))
+        assertEquals(emptyList(), fileCalls.list(dst))
     }
 
     @Test
@@ -1170,7 +1186,7 @@ class MirrorTest {
             .assertSuccess()
 
         assertEquals(emptyList(), report.held)
-        assertEquals(setOf(inside / "a.txt", inside / "docs"), SystemFileSystem.list(inside).toSet())
+        assertEquals(setOf(inside / "a.txt", inside / "docs"), fileCalls.list(inside).toSet())
         assertEquals("b", (inside / "docs" / "b.txt").readRaw())
     }
 
@@ -1246,6 +1262,7 @@ class MirrorTest {
 
     @Test
     fun `under Inside a source link to a destination outside the source leads outside and is not held`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         root.makeFolders()
         (root / "a.txt").writeRaw("a")
         links.make(root / "site-link", dst)
@@ -1260,6 +1277,7 @@ class MirrorTest {
 
     @Test
     fun `under AsLinks a link to a destination inside the source is made by a relative target and not an absolute`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val inside = (root / "out").makeFolders()
         (root / "a.txt").writeRaw("a")
         links.make(root / "absolute", inside)
@@ -1341,6 +1359,7 @@ class MirrorTest {
 
     @Test
     fun `under Inside a mirror with a failure or a declined removal or a dangling link is not clean`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         root.makeFolders()
         (root / "a.txt").writeRaw("a")
         (dst / "stale.txt").makeFolders()
@@ -1365,7 +1384,7 @@ class MirrorTest {
         val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
         val refused = FileError.InvalidRelativePath(dst, "..", problem)
         assertEquals(listOf(WalkFailure(root / "a.txt", Path("a.txt"), refused)), report.failures)
-        assertEquals(emptyList(), SystemFileSystem.list(dst))
+        assertEquals(emptyList(), fileCalls.list(dst))
     }
 
     @Test
@@ -1415,13 +1434,14 @@ class MirrorTest {
 
     @Test
     fun `under Inside the old copy at a link to a file whose target became a folder goes once approved`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (root / "assets").makeFolders()
         (root / "blog").makeFolders()
         (root / "assets" / "logo.png").writeRaw("logo")
         links.make(root / "blog" / "logo-link.png", Path("../assets/logo.png"))
         root.mirrorTo(out(), symlinks = Symlinks.Inside).assertSuccess()
         assertEquals("logo", (dst / "blog" / "logo-link.png").readRaw())
-        SystemFileSystem.delete(root / "assets" / "logo.png")
+        fileCalls.delete(root / "assets" / "logo.png", mustExist = true)
         (root / "assets" / "logo.png").makeFolders()
         (root / "assets" / "logo.png" / "x.png").writeRaw("x")
 

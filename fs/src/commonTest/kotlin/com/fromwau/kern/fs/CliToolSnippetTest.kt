@@ -24,7 +24,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /** The command-line tool from docs/apps.md, as written there, with the process's own calls stood in for. */
 class CliToolSnippetTest {
@@ -147,6 +146,7 @@ class CliToolSnippetTest {
 
     @Test
     fun `the tool counts each run in its config and notes it in data and keeps its token in state`() {
+        if (!locksHere) return println(NO_LOCKS)
         assertEquals(0, exitOfMain())
         assertEquals(0, exitOfMain())
 
@@ -179,11 +179,12 @@ class CliToolSnippetTest {
 
         val refused = DirsError.NotAbsolute("XDG_STATE_HOME", "state")
         assertEquals(listOf("tool: $refused; fix the variable and run again\n"), errors)
-        assertFalse(SystemFileSystem.exists(dir / "state"))
+        assertFalse(followedExists(dir / "state"))
     }
 
     @Test
     fun `the tool runs with a runtime variable that names no private folder`() {
+        if (!locksHere) return println(NO_LOCKS)
         val runtime = IgnoredVariable("XDG_RUNTIME_DIR", "/run/user/0", IgnoredBecause.NotPrivateFolder)
         environment = Ok(base.copy(ignored = listOf(runtime)))
 
@@ -194,6 +195,7 @@ class CliToolSnippetTest {
 
     @Test
     fun `a second run while the first holds the instance exits 3`() {
+        if (!locksHere) return println(NO_LOCKS)
         var second = -1
         sessionToken = {
             second = exitOfMain()
@@ -208,6 +210,7 @@ class CliToolSnippetTest {
 
     @Test
     fun `a state folder others may write exits 4 and runs nothing`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val state = dir / "state" / "tool"
         createDirectoriesRaw(state)
         state.chmod(0b111_111_111).assertSuccess()
@@ -216,11 +219,12 @@ class CliToolSnippetTest {
         assertEquals(4, exitOfMain())
 
         assertTrue(errors.single().startsWith("tool: Refused("), errors.toString())
-        assertFalse(SystemFileSystem.exists(config / "tool.toml"))
+        assertFalse(followedExists(config / "tool.toml"))
     }
 
     @Test
     fun `a config linked into a dotfiles folder with the backup of a killed write is put back and the run exits 6`() {
+        if (!chmodHere) return println(NO_CHMOD)
         createDirectoriesRaw(dotfiles)
         createDirectoriesRaw(config)
         val target = (dotfiles / "tool.toml").writeRaw("runs = 4")
@@ -231,7 +235,7 @@ class CliToolSnippetTest {
         assertEquals(6, exitOfMain())
         assertTrue(errors.single().startsWith("tool: PendingBackup("), errors.toString())
         assertEquals("runs = 7\n", target.readRaw())
-        assertFalse(SystemFileSystem.exists(backup))
+        assertFalse(followedExists(backup))
         errors.clear()
 
         assertEquals(0, exitOfMain())

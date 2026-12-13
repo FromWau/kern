@@ -18,7 +18,6 @@ import kotlinx.io.Buffer
 import kotlinx.io.IOException
 import kotlinx.io.RawSink
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class StreamedWritesTest {
     private val dir = newTempDir()
@@ -28,7 +27,7 @@ class StreamedWritesTest {
         dir.deleteTree()
     }
 
-    private fun names(folder: Path = dir): Set<String> = SystemFileSystem.list(folder).map { it.name }.toSet()
+    private fun names(folder: Path = dir): Set<String> = fileCalls.list(folder).map { it.name }.toSet()
 
     @Test
     fun `a streamed write lands whole by rename on a new and an existing file`() {
@@ -158,8 +157,8 @@ class StreamedWritesTest {
 
         val written = file.writeStreamed(WriteMode.Replace) { out ->
             out.writeText("new").assertSuccess()
-            val temp = SystemFileSystem.list(dir).single { it.name.endsWith(".tmp") }
-            SystemFileSystem.delete(temp)
+            val temp = fileCalls.list(dir).single { it.name.endsWith(".tmp") }
+            fileCalls.delete(temp, mustExist = true)
         }
 
         assertIs<FailedAt.Temp>(written.assertError<FileError.WriteFailed>().at)

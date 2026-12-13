@@ -7,7 +7,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /** What a walk that follows links makes of a folder whose real path is longer than PATH_MAX, reached by a link. */
 class WalkPastPathMaxTest {
@@ -26,19 +25,20 @@ class WalkPastPathMaxTest {
     @AfterTest
     fun cleanUp() {
         links.removeAll()
-        if (SystemFileSystem.exists(lowerMoved)) SystemFileSystem.atomicMove(lowerMoved, lower)
+        if (followedExists(lowerMoved)) fileCalls.move(lowerMoved, lower)
         dir.deleteTree()
     }
 
     @Test
     fun `under Anywhere a folder deeper than PATH_MAX reached by a short link is listed with its entries`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(chain(upper))
         val deepest = chain(lower)
         createDirectoriesRaw(deepest / "inner")
         (deepest / "f").writeRaw("f")
         (deepest / "inner" / "g").writeRaw("g")
         // Each path handed to the system stays short: the move names both ends by paths under PATH_MAX.
-        SystemFileSystem.atomicMove(lower, lowerMoved)
+        fileCalls.move(lower, lowerMoved)
         val hop = links.make(dir / "hop", chain(upper))
         createDirectoriesRaw(root)
         val deep = links.make(root / "deep", Path("..", hop.name, "lower", *Array(LEVELS) { name }))

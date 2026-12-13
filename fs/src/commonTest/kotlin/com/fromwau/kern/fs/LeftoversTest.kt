@@ -21,7 +21,6 @@ import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class LeftoversTest {
     private val dir = newTempDir()
@@ -217,7 +216,7 @@ class LeftoversTest {
 
         assertEquals(List(3) { Ok(Unit) }, leftovers.map { writer().discard(it) })
 
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -237,7 +236,7 @@ class LeftoversTest {
         assertEquals(Ok(Unit), writer().restore(Leftover.Backup(file, backup, A_WRITE_START)))
 
         assertEquals("a = 1\nb = 2", file.readRaw())
-        assertFalse(SystemFileSystem.exists(backup))
+        assertFalse(followedExists(backup))
     }
 
     @Test
@@ -248,7 +247,7 @@ class LeftoversTest {
         assertEquals(Ok(Unit), writer().restore(Leftover.Backup(file, backup, A_WRITE_START)))
 
         assertEquals("a = 1", file.readRaw())
-        assertFalse(SystemFileSystem.exists(backup))
+        assertFalse(followedExists(backup))
     }
 
     @Test
@@ -306,6 +305,7 @@ class LeftoversTest {
 
     @Test
     fun `a writer restore of a backup found through a link is Escapes without throughLinks`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (other / "app.toml").writeRaw("a = 1\nb =")
         val backup = backupThroughLink(file)
 
@@ -315,30 +315,33 @@ class LeftoversTest {
 
     @Test
     fun `a writer restore with throughLinks puts a backup found through a link back and keeps the link a link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (other / "app.toml").writeRaw("a = 1\nb =")
         val backup = backupThroughLink(file)
 
         assertEquals(Ok(Unit), writer().restore(backup, throughLinks = true))
 
         assertEquals("a = 1\nb = 2", file.readRaw())
-        assertFalse(SystemFileSystem.exists(backup.copy))
+        assertFalse(followedExists(backup.copy))
         assertEquals(Ok(true), (dir / "app.toml").isSymlink())
     }
 
     @Test
     fun `a writer discard with throughLinks removes a copy found through a link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (other / "app.toml").writeRaw("a = 1")
         val backup = backupThroughLink(file)
 
         assertIs<FileError.Escapes>(writer().discard(backup).errorOrNull())
         assertEquals(Ok(Unit), writer().discard(backup, throughLinks = true))
 
-        assertFalse(SystemFileSystem.exists(backup.copy))
+        assertFalse(followedExists(backup.copy))
         assertEquals("a = 1", file.readRaw())
     }
 
     @Test
     fun `a writer restore with throughLinks refuses a folder others may write`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (other / "app.toml").writeRaw("a =")
         val backup = backupThroughLink(file)
         other.chmod(0b111_111_111).assertSuccess()
@@ -356,6 +359,7 @@ class LeftoversTest {
 
     @Test
     fun `a writer restore with throughLinks of a backup whose link is not below the root is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (other / "app.toml").writeRaw("a =")
         val copy = (other / ".app.toml.$A_WRITE_ID.bak").writeRaw("a = 1")
         val link = (other / "link.toml").linkTo(file)
@@ -382,6 +386,7 @@ class LeftoversTest {
 
     @Test
     fun `a writer discard with throughLinks of a copy whose via leads to another folder is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val copy = (other / ".app.toml.$A_WRITE_ID.bak").writeRaw("a = 1")
         val unrelated = other / "unrelated"
         createDirectoriesRaw(unrelated)
@@ -397,6 +402,7 @@ class LeftoversTest {
 
     @Test
     fun `a writer discard with throughLinks of a copy whose via is a link to another folder is Escapes`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val copy = (other / ".app.toml.$A_WRITE_ID.bak").writeRaw("a = 1")
         val unrelated = other / "unrelated"
         createDirectoriesRaw(unrelated)
@@ -412,13 +418,14 @@ class LeftoversTest {
 
     @Test
     fun `a writer discard with throughLinks removes a copy in the folder its via link leads to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val copy = (other / ".app.toml.$A_WRITE_ID.bak").writeRaw("a = 1")
         val link = (dir / "conf").linkTo(other)
         val backup = Leftover.Backup(other / "app.toml", copy, A_WRITE_START, via = link)
 
         assertEquals(Ok(Unit), writer().discard(backup, throughLinks = true))
 
-        assertFalse(SystemFileSystem.exists(copy))
+        assertFalse(followedExists(copy))
     }
 
     @Test
@@ -428,6 +435,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn finds through a link the temp a crashed write left beside the file it leads to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (other / "app.toml").writeRaw("a = 1")
         val temp = (other / ".app.toml.$A_WRITE_ID.tmp").writeRaw("a = 2")
         val link = (dir / "app.toml").linkTo(file)
@@ -444,6 +452,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn finds through a dangling link the temp of a first save`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = other / "new.toml"
         val temp = (other / ".new.toml.$A_WRITE_ID.tmp").writeRaw("half")
         val link = (dir / "new.toml").linkTo(file)
@@ -462,6 +471,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn finds a leftover beside a file two links lead to once through the first link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = other / "new.toml"
         val temp = (other / ".new.toml.$A_WRITE_ID.tmp").writeRaw("half")
         val first = (dir / "a.toml").linkTo(file)
@@ -472,6 +482,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn keeps a leftover in the folder apart from one found through a link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val inside = (dir / ".app.toml.$A_WRITE_ID.tmp").writeRaw("a = 2")
         val file = other / "new.toml"
         val outside = (other / ".new.toml.$A_WRITE_ID.tmp").writeRaw("half")
@@ -514,6 +525,7 @@ class LeftoversTest {
 
     @Test
     fun `oldestBackups names the backup of a file a link leads to only when asked through links`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (other / "app.toml").writeRaw("a = 1")
         val backup = (other / ".app.toml.$A_WRITE_ID.bak").writeRaw("a = 0")
         val link = (dir / "app.toml").linkTo(file)
@@ -528,6 +540,7 @@ class LeftoversTest {
 
     @Test
     fun `oldestBackups through links names a file reached directly and through a link once by its oldest backup`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val earlier = Instant.fromEpochMilliseconds(1_000)
         val later = Instant.fromEpochMilliseconds(2_000)
         val file = (other / "app.toml").writeRaw("a = 1")
@@ -580,6 +593,7 @@ class LeftoversTest {
 
     @Test
     fun `byFile groups the copies of a file found directly and through a link only when asked through links`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val earlier = Instant.fromEpochMilliseconds(1_000)
         val later = Instant.fromEpochMilliseconds(2_000)
         val file = (other / "app.toml").writeRaw("a = 1")
@@ -607,6 +621,7 @@ class LeftoversTest {
 
     @Test
     fun `oldestBackups through links keys a file as byFile keys it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val earlier = Instant.fromEpochMilliseconds(1_000)
         val later = Instant.fromEpochMilliseconds(2_000)
         val file = (other / "app.toml").writeRaw("a = 1")
@@ -651,6 +666,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn does not look into a folder a link in it leads to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (other / ".app.toml.$A_WRITE_ID.tmp").writeRaw("a = 2")
         (dir / "linked").linkTo(other)
 
@@ -659,6 +675,7 @@ class LeftoversTest {
 
     @Test
     fun `leftovers of a link names the link as the way to them and leftovers of a file names none`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (other / "app.toml").writeRaw("a = 1")
         (other / ".app.toml.$A_WRITE_ID.tmp").writeRaw("a = 2")
         val link = (dir / "app.toml").linkTo(file)
@@ -679,6 +696,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn of a folder that is a link names that link as the way to the copies directly in it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val work = linkedWorkFolder()
 
         val backup = assertIs<Leftover.Backup>(work.leftoversIn().assertSuccess().found.single())
@@ -691,6 +709,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn of a folder that is a link names no way to the copies in a folder below it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val work = linkedWorkFolder()
 
         val found = work.leftoversIn(depth = 1).assertSuccess().found
@@ -771,6 +790,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn does not enter a folder a link leads to and lists the link as passed over`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (other / ".app.toml.$A_WRITE_ID.tmp").writeRaw("a = 2")
         createDirectoriesRaw(dir / "sub")
         val link = (dir / "sub" / "linked").linkTo(other)
@@ -782,6 +802,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn with depth 1 passes over a link to a folder at the root and not one a level below`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         (other / ".app.toml.$A_WRITE_ID.tmp").writeRaw("a = 2")
         createDirectoriesRaw(dir / "sub")
         val atRoot = (dir / "linked").linkTo(other)
@@ -794,6 +815,7 @@ class LeftoversTest {
 
     @Test
     fun `leftovers of an app lists a folder link below it as passed over once`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val app = BaseDirs.under(dir).forApp("app").assertSuccess().let { it.copy(data = it.config) }
         createDirectoriesRaw(app.config)
         val link = (app.config / "linked").linkTo(other)
@@ -803,6 +825,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn with unlimited depth lists a leftover a link in a folder below leads back to once in found`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val file = (dir / "app.toml").writeRaw("a = 1")
         val temp = (dir / ".app.toml.$A_WRITE_ID.tmp").writeRaw("a = 2")
         createDirectoriesRaw(dir / "sub")
@@ -814,6 +837,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn with unlimited depth puts a folder below it cannot list into failed and scans the others`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val locked = dir / "notes" / "locked"
         createDirectoriesRaw(locked)
         createDirectoriesRaw(dir / "notes" / "ok")
@@ -832,6 +856,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn with unlimited depth puts an entry whose type it cannot look up into failed`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val notes = dir / "notes"
         val sub = notes / "sub"
         createDirectoriesRaw(sub)
@@ -846,6 +871,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn puts an entry it cannot tell from a link into failed`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val notes = dir / "notes"
         val entry = (notes / "app.toml").also { createDirectoriesRaw(notes) }.writeRaw("a = 1")
 
@@ -857,6 +883,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn of a folder it cannot list is the error of the call`() {
+        if (!chmodHere) return println(NO_CHMOD)
         dir.whileUnlistable {
             val denied = Err(FileError.Inaccessible(dir, SystemCause.Denied, null))
             assertEquals(denied, dir.leftoversIn(depth = Int.MAX_VALUE))
@@ -865,6 +892,7 @@ class LeftoversTest {
 
     @Test
     fun `leftovers of an app puts a folder below it cannot list into failed and scans on`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val app = BaseDirs.under(dir).forApp("app").assertSuccess()
         val locked = app.state / "locked"
         createDirectoriesRaw(locked)
@@ -911,6 +939,7 @@ class LeftoversTest {
 
     @Test
     fun `a shared writer scans and restores a backup in a private folder below its root`() {
+        if (!chmodHere) return println(NO_CHMOD)
         val secrets = (dir / "secrets").also { createDirectoriesRaw(it) }
         secrets.chmod(0b111_000_000).assertSuccess()
         val token = (secrets / "token").writeRaw("half")

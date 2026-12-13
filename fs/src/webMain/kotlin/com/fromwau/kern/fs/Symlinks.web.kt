@@ -8,6 +8,12 @@ internal actual fun createLink(
     target: Path,
 ): Exception? = failureOrNull { nodeCall(path) { nodeFs.symlinkSync(target.toString(), path.toString()) } }
 
+@InternalKernApi
+public actual fun createHardLink(
+    path: Path,
+    target: Path,
+): Exception? = failureOrNull { nodeCall(path) { nodeFs.linkSync(target.toString(), path.toString()) } }
+
 internal actual fun isSymlink(path: Path): Boolean = typeOrNull(path, followLinks = false) == FileType.Symlink
 
 internal actual fun readLinkText(path: Path): String = nodeCall(path) { nodeFs.readlinkSync(path.toString()) }

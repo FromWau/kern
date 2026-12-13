@@ -69,6 +69,7 @@ class LockPausesTest {
 
     @Test
     fun `withLock on a held lock waits the sum of its pauses`() {
+        if (!locksHere) return println(NO_LOCKS)
         lockFile.tryLock().assertSuccess().use {
             val busy = lockFile.withLock(wait = 25.milliseconds) { }.assertError<FileError.LockBusy>()
 

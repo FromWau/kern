@@ -10,7 +10,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertFalse
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 class LinkAtTheNameTest {
     private val dir = newTempDir()
@@ -29,6 +28,7 @@ class LinkAtTheNameTest {
 
     @Test
     fun `a path write writes through a link into the file it leads to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val theirs = (outside / "theirs.txt").writeRaw("theirs")
         val link = (dir / "a.txt").linkTo(theirs)
 
@@ -40,6 +40,7 @@ class LinkAtTheNameTest {
 
     @Test
     fun `a path copy onto a link to the source itself is Unchanged`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val source = (dir / "source.txt").writeRaw("content")
         val link = (dir / "copy.txt").linkTo(source)
 
@@ -66,6 +67,7 @@ class LinkAtTheNameTest {
 
     @Test
     fun `an in-place writer write refuses a link to a file in another folder and leaves both alone`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val theirs = (outside / "theirs.txt").writeRaw("dotfile")
         val link = (dir / "a.txt").linkTo(theirs)
         val writer = dir.writer().assertSuccess()
@@ -80,6 +82,7 @@ class LinkAtTheNameTest {
 
     @Test
     fun `a writer write with replaceLink puts a regular file in place of a link and leaves the file it led to alone`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val theirs = (outside / "theirs.txt").writeRaw("theirs")
         val link = (dir / "a.txt").linkTo(theirs)
 
@@ -94,11 +97,12 @@ class LinkAtTheNameTest {
         assertEquals(Ok(false), link.isSymlink())
         assertEquals("mine", link.readRaw())
         assertEquals("theirs", theirs.readRaw())
-        assertEquals(listOf(link), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(link), fileCalls.list(dir).toList())
     }
 
     @Test
     fun `a writer write with replaceLink onto a dangling link replaces the link and creates nothing where it led`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val link = (dir / "a.txt").linkTo(outside / "missing" / "theirs.txt")
 
         assertEquals(
@@ -110,11 +114,12 @@ class LinkAtTheNameTest {
         )
 
         assertEquals("mine", link.readRaw())
-        assertFalse(SystemFileSystem.exists(outside / "missing"))
+        assertFalse(followedExists(outside / "missing"))
     }
 
     @Test
     fun `a writer write with replaceLink onto a link to a folder replaces the link and leaves the folder alone`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val folder = outside / "folder"
         createDirectoriesRaw(folder)
         val link = (dir / "a.txt").linkTo(folder)
@@ -133,6 +138,7 @@ class LinkAtTheNameTest {
 
     @Test
     fun `a private writer with replaceLink makes the file 600 and leaves the mode of the file the link led to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val theirs = (outside / "theirs.txt").writeRaw("theirs")
         val before = theirs.permissions()
         val link = (dir / "a.txt").linkTo(theirs)
@@ -149,6 +155,7 @@ class LinkAtTheNameTest {
 
     @Test
     fun `a writer copy with replaceLink onto a link to the source itself replaces the link with a copy`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val source = (dir / "source.txt").writeRaw("content")
         val link = (dir / "copy.txt").linkTo(source)
 

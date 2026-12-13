@@ -6,7 +6,6 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
 
 /**
@@ -34,7 +33,7 @@ internal fun <T> waitingOutLeases(
 
 /** How long Linux lets a lease holder take to let go, from `/proc/sys/fs/lease-break-time`; its default 45 s unread. */
 private fun leaseBreakTime(): Duration = try {
-    SystemFileSystem
+    fileCalls
         .source(Path("/proc/sys/fs/lease-break-time"))
         .buffered()
         .use { it.readString() }

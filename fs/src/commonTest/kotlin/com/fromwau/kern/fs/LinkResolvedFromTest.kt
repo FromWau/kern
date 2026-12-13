@@ -51,18 +51,21 @@ class LinkResolvedFromTest {
 
     @Test
     fun `a link up and down the tree resolves as realPath resolves it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertAsRealPath(links.make(places / "up.png", Path("../apps/app.png")))
         assertAsRealPath(links.make(places / "dots.png", Path("./.././apps/./app.png")))
     }
 
     @Test
     fun `a link to a link resolves as realPath resolves it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val first = links.make(apps / "first.png", Path("app.png"))
         assertAsRealPath(links.make(places / "second.png", Path("../apps/${first.name}")))
     }
 
     @Test
     fun `a link through a link to a folder resolves as realPath resolves it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(themes / "current", Path("48x48"))
         assertAsRealPath(links.make(places / "through.png", Path("../../current/apps/app.png")))
         assertAsRealPath(links.make(places / "back.png", Path("../../current/../48x48/apps/app.png")))
@@ -70,22 +73,26 @@ class LinkResolvedFromTest {
 
     @Test
     fun `a link to a folder resolves as realPath resolves it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertAsRealPath(links.make(places / "folder", Path("../apps")))
     }
 
     @Test
     fun `a link to an absolute path resolves as realPath resolves it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertAsRealPath(links.make(places / "absolute.png", real))
     }
 
     @Test
     fun `a link above the root of the file system stays at the root`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val depth = places.realPath().assertSuccess().segments().size
         assertAsRealPath(links.make(places / "high", Path(List(depth + 2) { ".." }.joinToString("/"))))
     }
 
     @Test
     fun `a link reached through a folder link pointed elsewhere is read in the folder it was listed in`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val a = dir / "out" / "a"
         val b = dir / "out" / "b"
         createDirectoriesRaw(a)
@@ -104,11 +111,13 @@ class LinkResolvedFromTest {
 
     @Test
     fun `a link whose target ends in a slash resolves to a folder as realPath resolves it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertAsRealPath(links.makeHolding(places / "apps-slash", "../apps/"))
     }
 
     @Test
     fun `a link to a file whose target ends in a slash answers null as realPath fails for it`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertNull(resolved(links.makeHolding(apps / "slash.png", "app.png/")))
         assertNull(resolved(links.makeHolding(places / "absolute-slash.png", "$real/")))
     }
@@ -129,6 +138,7 @@ class LinkResolvedFromTest {
 
     @Test
     fun `a dangling link a loop and a name through a file answer null`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertNull(resolved(links.make(places / "dangling.png", Path("missing.png"))))
         links.make(places / "ping", Path("pong"))
         assertNull(resolved(links.make(places / "pong", Path("ping"))))

@@ -116,3 +116,18 @@ internal enum class Right(val bit: Int) {
             rights.fold(this) { left, right -> left and right.mask.inv() }
     }
 }
+
+/** WASI preview1's `clockid`: which clock a clock call or a clock subscription reads. */
+internal enum class ClockId(val id: Int) {
+    REALTIME(0),
+    MONOTONIC(1),
+    PROCESS_CPUTIME_ID(2),
+    THREAD_CPUTIME_ID(3),
+}
+
+/** WASI preview1's `eventtype`: what a `poll_oneoff` subscription waits for, the tag of its union. */
+internal enum class EventType(val tag: Byte) {
+    CLOCK(0),
+    FD_READ(1),
+    FD_WRITE(2),
+}

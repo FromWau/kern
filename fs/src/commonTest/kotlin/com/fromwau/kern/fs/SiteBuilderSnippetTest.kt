@@ -20,7 +20,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /** The site builder from docs/apps.md, as written there, with the process's own calls stood in for. */
 class SiteBuilderSnippetTest {
@@ -156,10 +155,11 @@ class SiteBuilderSnippetTest {
 
     @Test
     fun `the builder publishes the pages and removes what the site no longer has`() {
+        if (!locksHere) return println(NO_LOCKS)
         (pagesFolder / "index.html").writeRaw("i")
         (pagesFolder / "old.html").writeRaw("o")
         assertEquals(0, exitOfMain())
-        SystemFileSystem.delete(pagesFolder / "old.html")
+        fileCalls.delete(pagesFolder / "old.html", mustExist = true)
 
         assertEquals(0, exitOfMain())
 
@@ -169,6 +169,7 @@ class SiteBuilderSnippetTest {
 
     @Test
     fun `the builder publishes the pages in subfolders`() {
+        if (!locksHere) return println(NO_LOCKS)
         createDirectoriesRaw(pagesFolder / "docs" / "guide")
         (pagesFolder / "docs" / "guide" / "start.html").writeRaw("s")
 
@@ -180,6 +181,7 @@ class SiteBuilderSnippetTest {
 
     @Test
     fun `a pages folder that cannot be read keeps its old pages and the build exits 1`() {
+        if (!locksHere) return println(NO_LOCKS)
         (pagesFolder / "index.html").writeRaw("i")
         val secret = (pagesFolder / "secret").also { createDirectoriesRaw(it) }
         (secret / "s.html").writeRaw("s")
@@ -195,6 +197,7 @@ class SiteBuilderSnippetTest {
 
     @Test
     fun `the builder leaves a page that did not change alone`() {
+        if (!locksHere) return println(NO_LOCKS)
         assertEquals(0, exitOfABuild())
         val page = outFolder / "index.html"
         val published = page.info().assertSuccess()
@@ -211,6 +214,7 @@ class SiteBuilderSnippetTest {
 
     @Test
     fun `a second build of the same folder while the first runs exits 3`() {
+        if (!locksHere) return println(NO_LOCKS)
         assertEquals(3, exitOfASecondBuild())
 
         assertTrue(errors.single().startsWith("site: LockBusy("), errors.toString())
@@ -218,6 +222,7 @@ class SiteBuilderSnippetTest {
 
     @Test
     fun `a link leading out of the pages is not published and the build exits 1`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         assertEquals(1, exitOfABuildWithALinkLeadingOut())
 
         assertTrue(errors.single().startsWith("site: not published: LinkNotMade("), errors.toString())
@@ -226,9 +231,10 @@ class SiteBuilderSnippetTest {
 
     @Test
     fun `the copy at the place of a FIFO the default keeps is accepted and the build exits 0`() {
+        if (!locksHere) return println(NO_LOCKS)
         (pagesFolder / "feed").writeRaw("f")
         assertEquals(0, exitOfMain())
-        SystemFileSystem.delete(pagesFolder / "feed")
+        fileCalls.delete(pagesFolder / "feed", mustExist = true)
         val fifo = (pagesFolder / "feed").mkfifo()
 
         val code = exitOfMain()
@@ -253,6 +259,6 @@ class SiteBuilderSnippetTest {
         assertEquals(2, exitOfMain(arrayOf("$pagesFolder", "$outFolder", "extra")))
 
         assertEquals(listOf("usage: site <pages> <out>\n", "usage: site <pages> <out>\n"), errors)
-        assertFalse(SystemFileSystem.exists(outFolder))
+        assertFalse(followedExists(outFolder))
     }
 }

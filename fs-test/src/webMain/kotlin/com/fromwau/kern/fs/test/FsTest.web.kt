@@ -15,12 +15,6 @@ import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
 
-public actual fun Path.hardLinkTo(target: Path): EmptyResult<FileError> {
-    (pathError() ?: target.pathError())?.let { return Err(it) }
-    parentsMade()?.let { return Err(it) }
-    return made(this, linkSync(target.toString(), toString()))
-}
-
 public actual fun Path.mkfifo(): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }
     // The command says why it failed only in words, so what is already there is asked of kern:fs first.
@@ -42,22 +36,6 @@ private fun made(
     NO_MKFIFO -> Err(FileError.WriteFailed(path, SystemCause.Unsupported, IOException("$path: no mkfifo command")))
     else -> Err(FileError.WriteFailed(path, SystemCause.ofErrnoName(failure), IOException("$path: $failure")))
 }
-
-// The error's code, or null when the link was made; a failure with no code is an I/O error.
-private fun linkSync(
-    target: String,
-    path: String,
-): String? = js(
-    """(() => {
-        try {
-            const fs = typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('fs') : require('fs');
-            fs.linkSync(target, path);
-            return null;
-        } catch (e) {
-            return typeof e.code === 'string' ? e.code : 'EIO';
-        }
-    })()""",
-)
 
 // The mkfifo command, as the JVM runs it: null when it passed, [missing] when there is no such command, else the code
 // of its spawn error, or EIO.
