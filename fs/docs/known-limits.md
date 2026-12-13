@@ -124,7 +124,7 @@ call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) h
 ## WASI
 
 `fs` runs on WASI preview1, the WASI that Kotlin/Wasm builds for, through its own calls. It is tested on Node.js's
-`node:wasi` on Linux.
+`node:wasi` and on wasmtime, on Linux.
 
 - **Only what the host pre-opened is there.** A WASI program sees the folders its host hands it, and nothing above
   them. Node's `WASI` takes them as `preopens`, such as
@@ -144,12 +144,15 @@ call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) h
   `mayExecute()` answers false for every file, since WASI runs no program.
 - **No FIFOs, extended attributes or ACLs.** Preview1 has no call for any of them, so a write by rename drops a
   file's extended attributes and ACL, as on Android and macOS.
-- **Modification times are kept to the second**, since Node's WASI drops the fraction it is given, so `mirrorTo`
-  copies a file again on each run when the source's time has one. A time before 1970 is refused as invalid input,
-  since preview1 holds none.
-- **Node's WASI makes a link only to a relative target that does not start with `..`.** It refuses an absolute target
-  with `EPERM` and a target starting with `..` with `ENOTCAPABLE`, wherever the link is: `createSymlink` answers
-  `WriteFailed` with the cause `Denied`.
+- **Node's WASI keeps modification times to the second**, since it drops the fraction it is given, so `mirrorTo`
+  copies a file again on each run when the source's time has one. wasmtime keeps the whole time. A time before 1970
+  is refused as invalid input, since preview1 holds none.
+- **No link to an absolute target.** Node's WASI refuses one with `EPERM`, and wasmtime refuses one as cap-std
+  does, so that no program on the host follows it out of the sandbox: `createSymlink` answers `WriteFailed` with the
+  cause `Denied`. Node's WASI also refuses a target starting with `..` with `ENOTCAPABLE`, wherever the link is;
+  wasmtime makes it.
+- **wasmtime syncs no folder.** Its preview1 `fd_sync` takes only a file's descriptor, so a write by rename is not
+  followed by a sync of its folder there, as on Windows.
 - **Node's WASI opens a link's target where it was asked not to.** So a read that must not follow a link looks at the
   name first, and a link swapped in between the look and the open is followed.
 - **Node's WASI lists no folder on a Windows or Android host**, where its `fd_readdir` is `ENOSYS`, so `list()` and a

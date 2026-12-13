@@ -90,4 +90,4 @@ internal fun systemMessage(errno: Errno): String {
     return message.reinterpret(Long.MAX_VALUE).getString(0)
 }
 
-internal actual val programsRunHere: Boolean = true
+internal actual val wasiRuntime: WasiRuntime? = null

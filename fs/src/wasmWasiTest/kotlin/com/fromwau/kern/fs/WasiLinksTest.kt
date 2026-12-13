@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -17,9 +18,9 @@ class WasiLinksTest {
     @AfterTest
     fun cleanUp() = dir.deleteTree()
 
-    /** Node's WASI (uvwasi) refuses a symlink whose target starts with `/` with `EPERM`. */
+    /** Node's WASI (uvwasi) refuses a symlink whose target starts with `/`, and so does wasmtime (cap-std). */
     @Test
-    fun `a symlink to an absolute target answers Denied on Node`() {
+    fun `a symlink to an absolute target answers Denied`() {
         val link = dir / "link"
         val error = assertIs<FileError.WriteFailed>(link.createSymlink(Path("/tmp")).errorOrNull())
         assertEquals(SystemCause.Denied, error.cause)
@@ -27,11 +28,16 @@ class WasiLinksTest {
 
     /** Node's WASI reads a new link's target from the preopen, not from the link's folder, so `..` leaves it. */
     @Test
-    fun `a symlink to a target starting with dot dot answers Denied on Node`() {
+    fun `a symlink to a target starting with dot dot answers Denied on Node and is made on wasmtime`() {
         createDirectoriesRaw(dir / "sub")
         val link = dir / "sub" / "link"
-        val error = assertIs<FileError.WriteFailed>(link.createSymlink(Path("../a.txt")).errorOrNull())
-        assertEquals(SystemCause.Denied, error.cause)
+        val made = link.createSymlink(Path("../a.txt"))
+        if (wasiRuntime == WasiRuntime.Node) {
+            assertEquals(SystemCause.Denied, assertIs<FileError.WriteFailed>(made.errorOrNull()).cause)
+        } else {
+            made.assertSuccess()
+            assertEquals("../a.txt", readLinkText(link))
+        }
     }
 
     @Test

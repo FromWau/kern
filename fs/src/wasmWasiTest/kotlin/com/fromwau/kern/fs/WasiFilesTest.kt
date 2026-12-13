@@ -218,7 +218,7 @@ class WasiFilesTest {
     }
 
     @Test
-    fun `a folder syncs through its own descriptor`() {
+    fun `a folder sync fails on neither runtime though wasmtime cannot sync a folder`() {
         assertNull(syncDirectory(dir))
         assertNull(syncDirectory(Path("/tmp")))
     }

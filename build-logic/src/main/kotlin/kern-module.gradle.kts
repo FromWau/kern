@@ -175,9 +175,9 @@ kotlin.targets.withType<KotlinNativeTarget>()
 // Tests reach native code through the FFM API, which the JDK warns about on every run unless it is enabled.
 tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }
 
-// The Kotlin plugin adds its own repositories for Node.js, Yarn and Binaryen, which settings.gradle.kts forbids and
-// declares itself instead.
-// Every EnvSpec loses its download URL, so D8, Wasmtime and Swc need their repository added to settings before use.
+// The Kotlin plugin adds its own repositories for Node.js, Yarn, Binaryen and wasmtime, which settings.gradle.kts
+// forbids and declares itself instead.
+// Every EnvSpec loses its download URL, so D8 and Swc need their repository added to settings before use.
 gradle.projectsEvaluated {
     listOf(project, rootProject).forEach { owner ->
         owner.extensions.extensionsSchema

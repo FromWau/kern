@@ -15,11 +15,12 @@ class RuntimeProbesTest {
     }
 
     @Test
-    fun `every probe answers true everywhere but WASI`() {
-        val everywhereButWasi = programsRunHere
-        assertEquals(everywhereButWasi, chmodHere, "chmodHere")
-        assertEquals(everywhereButWasi, anyLinkTargetHere, "anyLinkTargetHere")
-        assertEquals(everywhereButWasi, exactTimesHere, "exactTimesHere")
-        assertEquals(everywhereButWasi, locksHere, "locksHere")
+    fun `every probe answers true off WASI and as its runtime does on WASI`() {
+        val offWasi = wasiRuntime == null
+        assertEquals(offWasi, chmodHere, "chmodHere")
+        assertEquals(offWasi, anyLinkTargetHere, "anyLinkTargetHere")
+        assertEquals(wasiRuntime != WasiRuntime.Node, exactTimesHere, "exactTimesHere")
+        assertEquals(offWasi, locksHere, "locksHere")
+        assertEquals(offWasi, workingDirectoryHere, "workingDirectoryHere")
     }
 }

@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   web-tests:
-    name: JS, Wasm and WASI tests on Node.js
+    name: JS, Wasm and WASI tests on Node.js, WASI's also on wasmtime
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -35,12 +35,20 @@ jobs:
         with:
           # MIT-licensed actions/cache provider; the default "enhanced" one is only a free preview for private repos.
           cache-provider: basic
-          # Node, Yarn and Binaryen resolve through Gradle's ivy repositories, so the caches dir already holds them.
+          # Node, Yarn, Binaryen and wasmtime resolve through Gradle's ivy repositories, so the caches dir already
+          # holds them.
           cache-read-only: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/dev' }}
 
       - name: Run web tests
         run: >-
-          ./gradlew jsTest wasmJsTest wasmWasiTest
+          ./gradlew jsTest wasmJsTest wasmWasiNodeTest
+          --continue
+
+      # wasmtime runs the WASI tests Node's WASI refuses: a link to a `..` target, file times finer than the second.
+      - name: Run WASI tests on wasmtime
+        if: ${{ !cancelled() }}
+        run: >-
+          ./gradlew wasmWasiWasmtimeTest
           --continue
 
       - name: Upload test reports

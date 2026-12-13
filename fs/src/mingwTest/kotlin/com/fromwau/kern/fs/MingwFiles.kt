@@ -64,4 +64,4 @@ private fun junctionData(
 private const val MOUNT_POINT_TAG = 0xA000_0003u
 private const val MOUNT_POINT_FIELDS_BYTES = 8
 
-internal actual val programsRunHere: Boolean = true
+internal actual val wasiRuntime: WasiRuntime? = null

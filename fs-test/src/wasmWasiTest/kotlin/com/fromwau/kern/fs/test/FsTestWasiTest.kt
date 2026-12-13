@@ -57,12 +57,13 @@ class FsTestWasiTest {
     }
 
     @Test
-    fun `setModifiedAt keeps the time to the second`() {
+    fun `setModifiedAt keeps the time to the second on Node and whole on wasmtime`() {
         val file = dir / "a.txt"
         file.writeText("one").assertSuccess()
 
         file.setModifiedAt(Instant.parse("2001-02-03T04:05:06.123456Z")).assertSuccess()
 
-        assertEquals(Instant.parse("2001-02-03T04:05:06Z"), file.info().assertSuccess().modifiedAt)
+        val kept = if (wasiRuntime == WasiRuntime.Node) "2001-02-03T04:05:06Z" else "2001-02-03T04:05:06.123456Z"
+        assertEquals(Instant.parse(kept), file.info().assertSuccess().modifiedAt)
     }
 }

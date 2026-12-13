@@ -33,8 +33,9 @@ dependencyResolutionManagement {
         }
         mavenCentral()
 
-        // The tools the JS and Wasm tests run with. The Kotlin plugin would add these repositories to the project,
-        // which the mode above forbids, so they are declared here and the kern-module convention turns the plugin's off.
+        // The tools the JS, Wasm and WASI tests run with. The Kotlin plugin would add these repositories to the
+        // project, which the mode above forbids, so they are declared here and the kern-module convention turns the
+        // plugin's off.
         ivy("https://nodejs.org/dist") {
             patternLayout { artifact("v[revision]/[artifact]-v[revision]-[classifier].[ext]") }
             metadataSources { artifact() }
@@ -49,6 +50,11 @@ dependencyResolutionManagement {
             patternLayout { artifact("version_[revision]/binaryen-version_[revision]-[classifier].[ext]") }
             metadataSources { artifact() }
             content { includeModule("com.github.webassembly", "binaryen") }
+        }
+        ivy("https://github.com/bytecodealliance/wasmtime/releases/download") {
+            patternLayout { artifact("v[revision]/[artifact]-v[revision]-[classifier].[ext]") }
+            metadataSources { artifact() }
+            content { includeModule("bytecodealliance.wasmtime", "wasmtime") }
         }
     }
 }

@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlinx.io.files.Path
@@ -45,9 +46,10 @@ internal actual fun syncDirectory(directory: Path): Exception? {
     } catch (e: OsCallFailure) {
         return e
     }
-    val failure = failureOrNull { wasiCall(directory) { fdSync(fd) } }
+    val errno = fdSync(fd)
     closeQuietly(fd)
-    return failure
+    // wasmtime's preview1 fd_sync takes only a file's descriptor: a folder cannot be synced there, as on Windows.
+    return if (errno == SUCCESS || errno == Errno.EBADF.wasi) null else wasiFailure(directory, errno)
 }
 
 internal actual fun renameOver(

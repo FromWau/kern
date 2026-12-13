@@ -10,14 +10,27 @@ private const val DRIVER_MARKER = "env, });"
 private const val DRIVER_REWRITE = "env: { ...env, TMPDIR: '/tmp' }, preopens: { '/tmp': %s } });"
 
 /**
- * Makes the WASI tests of this module run with `/tmp` pre-opened onto `<build>/wasi-root` and `TMPDIR` set to `/tmp`:
- * Kotlin's generated Node driver gives `new WASI(...)` no preopens.
+ * Makes the WASI tests of this module run with `/tmp` pre-opened onto `<build>/wasi-root` and `TMPDIR` set to `/tmp`,
+ * on Node.js and on wasmtime: Kotlin's generated Node driver gives `new WASI(...)` no preopens, and its wasmtime runner
+ * passes no `--dir`.
  */
 fun Project.wasiTestPreopen() {
     val root = layout.buildDirectory.dir("wasi-root").get().asFile
     val drivers = layout.buildDirectory.dir("compileSync/wasmWasi/test/testDevelopmentExecutable/kotlin").get().asFile
-    tasks.withType(KotlinJsTest::class.java).matching { "Wasi" in it.name }.configureEach {
+    tasks.withType(KotlinJsTest::class.java).matching { it.name == "wasmWasiNodeTest" }.configureEach {
         doFirst(PreopenDriverAction(root, drivers))
+    }
+    tasks.withType(KotlinJsTest::class.java).matching { it.name == "wasmWasiWasmtimeTest" }.configureEach {
+        doFirst(MakeFolderAction(root))
+        wasmtimeArgs.addAll("--dir", "${root.absolutePath}::/tmp")
+        // Not `--env`: wasmtime lists the inherited variables first, and kern takes a name's first value.
+        environment("TMPDIR", "/tmp")
+    }
+}
+
+private class MakeFolderAction(private val folder: File) : Action<Task> {
+    override fun execute(task: Task) {
+        folder.mkdirs()
     }
 }
 

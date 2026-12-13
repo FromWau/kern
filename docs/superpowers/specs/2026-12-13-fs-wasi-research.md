@@ -217,5 +217,29 @@ Made by the controller of the subagent-driven run, each with what it costs if wr
 | R9 | Behaviour probes that decide test skips are pinned per target, so a regression on the JVM, Linux or Node fails instead of skipping. | None. |
 | R10 | The finish ran as deslop, review, fix waves, ending at wave 2 with no findings. | None. |
 
-Pending the owner: adding the wasmtime CI job now (about a third of fs's WASI tests skip under Node's WASI); whether the
-runtime-limit test predicates get one public home in fs-test; the fs-coroutines `ConfigRecipeJvmTest` that failed once.
+Pending the owner: whether the runtime-limit test predicates get one public home in fs-test; the fs-coroutines
+`ConfigRecipeJvmTest` that failed once.
+
+## wasmtime (item 124, 2026-12-13)
+
+Every module's WASI tests also run on wasmtime 46.0.1 as `wasmWasiWasmtimeTest`, locally in `check` and in CI's web
+job. Run here unless marked otherwise.
+
+- Kotlin's `wasmtime()` subtarget downloads wasmtime through Gradle (the ivy repository is in settings). Its runner
+  (`KotlinWasmtime.kt`) passes only `-W function-references,gc,exceptions --invoke startUnitTests <module>` and the
+  test filters; `wasmtimeRunArgs` reaches the run task, not the test task. kern's `wasmtimeArgs` puts `--dir` and
+  `-S inherit-env` before the module by wrapping Kotlin's test framework. `TMPDIR` is set in the task's environment,
+  not with `--env`: wasmtime lists inherited variables first and kern takes a name's first value, so a host `TMPDIR`
+  would win.
+- With `--invoke`, wasmtime 46.0.1 hands the program the module's file name and then the words after the module,
+  though `wasmtime run --help` says they go to the function. Kotlin's test runner skips the first two words, Node's
+  path and the script's under Node, so it skipped `--include` and `--dryRun` and ran every test; kern repeats the
+  module's path after the module, so `--tests` narrows a wasmtime run, a dry run runs no test, and `arguments()`
+  answers the module's path and then the filters, as it answers the script's path under Node.
+- wasmtime refuses a symlink to an absolute target as cap-std does (`cap-primitives/src/fs/symlink.rs`,
+  `escape_attempt`), so the link tests that need one still skip there; it makes a `..` target that Node refuses.
+- wasmtime keeps file times whole: the second-only times are Node's alone.
+- wasmtime's preview1 `fd_sync` takes only a file's descriptor (`crates/wasi/src/p1.rs`, `get_file_fd`): a folder's
+  answers `EBADF`, so `syncDirectory` treats that as a folder it cannot sync, as on Windows.
+- The tests learn the runtime from `KERN_WASI_RUNTIME`, which the build sets per test task, so a probe pinned per
+  runtime fails instead of skipping when a runtime changes.

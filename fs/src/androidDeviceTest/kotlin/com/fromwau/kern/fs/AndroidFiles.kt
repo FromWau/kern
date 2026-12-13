@@ -5,4 +5,4 @@ import kotlinx.io.files.Path
 
 internal actual fun Path.symlinkHolding(target: String): Path = also { Os.symlink(target, toString()) }
 
-internal actual val programsRunHere: Boolean = true
+internal actual val wasiRuntime: WasiRuntime? = null

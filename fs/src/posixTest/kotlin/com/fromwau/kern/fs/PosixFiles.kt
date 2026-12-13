@@ -8,4 +8,4 @@ import platform.posix.symlink
 @IgnorableReturnValue
 internal actual fun Path.symlinkHolding(target: String): Path = also { check(symlink(target, toString()) == 0) }
 
-internal actual val programsRunHere: Boolean = true
+internal actual val wasiRuntime: WasiRuntime? = null
