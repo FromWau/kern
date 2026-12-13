@@ -2,7 +2,8 @@
 
 Read environment variables from Kotlin Multiplatform: one by name, or all of them. Code that reads them takes a
 `Variables`, so the program hands it the real environment and a test hands it a fake from
-[`env-test`](../env-test/README.md). It also names the process's [working directory](#the-working-directory).
+[`env-test`](../env-test/README.md). It also names the process's [working directory](#the-working-directory) and
+reads the program's [arguments](#the-arguments) outside `main`.
 
 **Targets:** JVM, Android, linuxX64, js, wasmJs and wasmWasi.
 
@@ -43,7 +44,7 @@ dependencies {
 ```
 
 - KMP consumers put it in `commonMain`.
-- `Variables`, `SystemVariables` and `workingDirectory` are in the package `com.fromwau.kern.env`.
+- `Variables`, `SystemVariables`, `workingDirectory` and `arguments` are in the package `com.fromwau.kern.env`.
 - Needs what [every kern module needs](../README.md#requirements).
 
 ## How it behaves
@@ -94,6 +95,32 @@ val folder: Path = workingDirectory().getOrElse { Path(".") }
   `WorkingDirectoryError.Unsupported`.
 - Any other refusal is `WorkingDirectoryError.Refused`, with the system's cause and error number.
 - A name that is not valid UTF-8, or UTF-16 on Windows, reads with `�` (U+FFFD) in place of each bad sequence.
+
+## The arguments
+
+`arguments()` reads the program's arguments without its own name, the words Kotlin hands `main(args)`, as Rust's
+`std::env::args().skip(1)` does, from anywhere. Its use is the targets where Kotlin leaves `main(args)` empty: wasmJs
+and WASI always, and JS unless the build passes them with `nodejs { passCliArgumentsToMainFunction() }`.
+
+```kotlin
+import com.fromwau.kern.env.arguments
+import com.fromwau.kern.result.getOrElse
+
+fun main(args: Array<String>) {
+    val words = args.toList().ifEmpty { arguments().getOrElse { emptyList() } }
+}
+```
+
+- Linux and Android native read `/proc/self/cmdline`. Apple asks Foundation's `NSProcessInfo.arguments`, which
+  decodes them itself. Windows splits the Unicode `GetCommandLineW` with `CommandLineToArgvW`.
+- Node answers `process.argv` without Node's path and the script's, on JS and wasmJs. WASI answers `args_get`
+  without its first word, the program's name. Kotlin's own Node.js loader for WASI passes Node's whole `process.argv`
+  as the WASI arguments, so under it the script's path comes first.
+- The JVM and Android hand the arguments to `main` alone, and a browser page has none: both answer
+  `ArgumentsError.Unsupported`. Any other refusal is `ArgumentsError.Refused`, with the system's cause and error
+  number.
+- A word that is not valid UTF-8, or UTF-16 on Windows, reads with one `�` (U+FFFD) for each bad sequence, a lone
+  surrogate on Windows included, except on Apple, where Foundation decodes it.
 
 ## License
 
