@@ -2,7 +2,6 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.FileLocks
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.realPath
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.fs.test.scratchDir
@@ -11,7 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

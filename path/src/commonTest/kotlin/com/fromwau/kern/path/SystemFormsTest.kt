@@ -1,0 +1,52 @@
+package com.fromwau.kern.path
+
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class SystemFormsTest {
+    private fun bytes(vararg units: Int): ByteArray = ByteArray(units.size) { units[it].toByte() }
+
+    @Test
+    fun `a C string is the units and one NUL`() {
+        assertContentEquals(bytes(0x61, 0x2F, 0x2E, 0x2F, 0x62, 0x00), Path("a/./b").toCBytesOrNull())
+        assertContentEquals(bytes(0x00), Path("").toCBytesOrNull())
+    }
+
+    @Test
+    fun `a path holding a NUL has no C string`() = assertNull(Path("a\u0000b").toCBytesOrNull())
+
+    @Test
+    fun `the encoded bytes are a copy`() {
+        val path = Path("ab")
+        path.encodedBytes()[0] = 0x7A
+
+        assertContentEquals(bytes(0x61, 0x62), path.encodedBytes())
+    }
+
+    @Test
+    fun `the UTF-16 text of a Windows path keeps a lone surrogate`() {
+        val text = "C:\\x" + Char(0xD800) + "y"
+        val path = Path(text, Flavour.Windows)
+
+        assertEquals(text, path.toWideString())
+        assertContentEquals(path.encodedBytes(), Path(path.toWideString(), Flavour.Windows).encodedBytes())
+        assertEquals("😀", OsString("😀").toWideString())
+    }
+
+    @Test
+    fun `an error prints a path that is not text escaped`() {
+        val name = bytes(0x2F, 0x74, 0x6D, 0x70, 0x2F, 0x63, 0x61, 0x66, 0xE9, 0x2E, 0x74, 0x78, 0x74)
+        val path = Path(osStringOrNull(name, Flavour.Posix)!!, Flavour.Posix)
+
+        assertEquals("/tmp/caf\\xE9.txt", path.toEscapedString())
+    }
+
+    @Test
+    fun `an error prints a Windows path with a lone surrogate escaped`() {
+        val path = Path("C:\\x" + Char(0xD800), Flavour.Windows)
+
+        assertEquals("C:\\\\x\\u{d800}", path.toEscapedString())
+    }
+}

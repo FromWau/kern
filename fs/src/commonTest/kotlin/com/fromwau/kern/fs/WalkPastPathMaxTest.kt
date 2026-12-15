@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlinx.io.files.Path
 
 /** What a walk that follows links makes of a folder whose real path is longer than PATH_MAX, reached by a link. */
 class WalkPastPathMaxTest {
@@ -41,7 +41,7 @@ class WalkPastPathMaxTest {
         fileCalls.move(lower, lowerMoved)
         val hop = links.make(dir / "hop", chain(upper))
         createDirectoriesRaw(root)
-        val deep = links.make(root / "deep", Path("..", hop.name, "lower", *Array(LEVELS) { name }))
+        val deep = links.make(root / "deep", Path("..", hop.nameOrEmpty().toString(), "lower", *Array(LEVELS) { name }))
         assertTrue((chain(lowerMoved).toString()).encodeToByteArray().size > PATH_MAX_BYTES)
 
         val walked = root.walkTopDown(Symlinks.Anywhere).assertSuccess().toList()

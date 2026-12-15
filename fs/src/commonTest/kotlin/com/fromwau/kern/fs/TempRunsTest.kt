@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -17,7 +18,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 import kotlinx.io.IOException
-import kotlinx.io.files.Path
 
 class TempRunsTest {
     private val dir = newTempDir()
@@ -38,13 +38,13 @@ class TempRunsTest {
     private fun run(): AppDirs = base.forApp("app", Uuid.random()).assertSuccess()
 
     /** The folder holding the runs' folders by its real path, as kern names it in a writer's root and its errors. */
-    private val AppDirs.realRuns: Path get() = checkNotNull(temp.parent).realPath().assertSuccess()
+    private val AppDirs.realRuns: Path get() = checkNotNull(temp.parentOrNull()).realPath().assertSuccess()
 
     /** A run's temp folder in [realRuns], its own name never followed. */
-    private val AppDirs.realTemp: Path get() = realRuns / temp.name
+    private val AppDirs.realTemp: Path get() = realRuns / temp.nameOrEmpty()
 
     /** The lock file beside a run's temp folder that claims it. */
-    private val AppDirs.claim: Path get() = checkNotNull(temp.parent) / ".${temp.name}.lock"
+    private val AppDirs.claim: Path get() = checkNotNull(temp.parentOrNull()) / ".${temp.nameOrEmpty()}.lock"
 
     /** What a run that was killed leaves: its folder, and a lock file nobody holds. */
     private fun AppDirs.leftBehind(): AppDirs = also {
@@ -144,7 +144,7 @@ class TempRunsTest {
         if (!locksHere) return println(NO_LOCKS)
         val starting = run()
         val doctor = run()
-        createDirectoriesRaw(checkNotNull(starting.temp.parent))
+        createDirectoriesRaw(checkNotNull(starting.temp.parentOrNull()))
 
         starting.claim.tryLock().assertSuccess().use {
             assertEquals(Ok(NONE_STALE), doctor.staleTempRuns())
@@ -226,7 +226,7 @@ class TempRunsTest {
     @Test
     fun `clearing a stale run folder that is gone is NotFound and makes nothing`() {
         val gone = run()
-        createDirectoriesRaw(checkNotNull(gone.temp.parent))
+        createDirectoriesRaw(checkNotNull(gone.temp.parentOrNull()))
 
         assertEquals(Err(FileError.NotFound(gone.realTemp)), gone.realTemp.clearStaleRun())
         assertFalse(gone.temp.exists())
@@ -298,7 +298,7 @@ class TempRunsTest {
     fun `clearStaleTempRuns leaves a lock file whose folder is already gone`() {
         if (!locksHere) return println(NO_LOCKS)
         val orphan = run()
-        createDirectoriesRaw(checkNotNull(orphan.temp.parent))
+        createDirectoriesRaw(checkNotNull(orphan.temp.parentOrNull()))
         orphan.claim.writeRaw("")
 
         assertEquals(Ok(StaleCleanup(emptyList(), emptyList())), run().clearStaleTempRuns())
@@ -309,7 +309,7 @@ class TempRunsTest {
     fun `a folder or file not named like a run id is not a stale run`() {
         if (!locksHere) return println(NO_LOCKS)
         val crashed = run().leftBehind()
-        val runs = checkNotNull(crashed.temp.parent)
+        val runs = checkNotNull(crashed.temp.parentOrNull())
         createDirectoriesRaw(runs / "not-a-uuid")
         createDirectoriesRaw(runs / Uuid.random().toString().uppercase())
         (runs / "notes.txt").writeRaw("notes")
@@ -321,7 +321,7 @@ class TempRunsTest {
     fun `clearStaleTempRuns leaves a folder or file not named like a run id`() {
         if (!locksHere) return println(NO_LOCKS)
         val crashed = run().leftBehind()
-        val runs = checkNotNull(crashed.temp.parent)
+        val runs = checkNotNull(crashed.temp.parentOrNull())
         val folder = runs / "not-a-uuid"
         createDirectoriesRaw(folder)
         val kept = (folder / "kept.txt").writeRaw("kept")
@@ -336,7 +336,7 @@ class TempRunsTest {
 
     /** A symlink named like a run id in the folder holding the runs, to a folder `victim/` outside it with a file. */
     private fun AppDirs.runNamedLinkToVictim(): Pair<Path, Path> {
-        val runs = checkNotNull(temp.parent)
+        val runs = checkNotNull(temp.parentOrNull())
         createDirectoriesRaw(runs)
         val victim = dir / "victim"
         createDirectoriesRaw(victim)
@@ -366,7 +366,7 @@ class TempRunsTest {
         assertEquals(Ok(NONE_CLEARED), app.clearStaleTempRuns())
         assertEquals(Ok(true), link.isSymlink())
         assertEquals("kept", file.readRaw())
-        assertFalse((checkNotNull(link.parent) / ".${link.name}.lock").exists())
+        assertFalse((checkNotNull(link.parentOrNull()) / ".${link.nameOrEmpty()}.lock").exists())
     }
 
     @Test
@@ -409,7 +409,7 @@ class TempRunsTest {
     fun `a claim that is busy is RunTempClaimed and creates no folder`() {
         if (!locksHere) return println(NO_LOCKS)
         val app = run()
-        createDirectoriesRaw(checkNotNull(app.temp.parent))
+        createDirectoriesRaw(checkNotNull(app.temp.parentOrNull()))
 
         app.claim.tryLock().assertSuccess().use {
             assertEquals(Err(FileError.RunTempClaimed(app.realTemp, currentProcessIdOrNull())), app.withRunTemp { })
@@ -429,7 +429,7 @@ class TempRunsTest {
     fun `claiming a run whose path is a symlink is NotADirectory and leaves the folder it leads to alone`() {
         if (!locksHere) return println(NO_LOCKS)
         val app = run()
-        createDirectoriesRaw(checkNotNull(app.temp.parent))
+        createDirectoriesRaw(checkNotNull(app.temp.parentOrNull()))
         val (victim, file) = victim()
         app.temp.createSymlink(victim).assertSuccess()
 
@@ -514,8 +514,8 @@ class TempRunsTest {
      * folder named like a run id; answers the victim and what it holds.
      */
     private fun AppDirs.runsLinkedToVictim(): Pair<Path, Set<Path>> {
-        val runs = checkNotNull(temp.parent)
-        createDirectoriesRaw(checkNotNull(runs.parent))
+        val runs = checkNotNull(temp.parentOrNull())
+        createDirectoriesRaw(checkNotNull(runs.parentOrNull()))
         val (victim, _) = victim()
         createDirectoriesRaw(victim / Uuid.random().toString(), OWNER_ONLY_FOLDER)
         runs.createSymlink(victim).assertSuccess()
@@ -525,8 +525,8 @@ class TempRunsTest {
     /** What every run call answers for a symlink at the folder holding the runs' folders: its real place. */
     private val AppDirs.linkedRuns: Err<FileError>
         get() {
-            val runs = checkNotNull(temp.parent)
-            val place = checkNotNull(runs.parent).realPath().assertSuccess() / runs.name
+            val runs = checkNotNull(temp.parentOrNull())
+            val place = checkNotNull(runs.parentOrNull()).realPath().assertSuccess() / runs.nameOrEmpty()
             return Err(FileError.NotADirectory(place, FileType.Symlink))
         }
 
@@ -635,7 +635,7 @@ class TempRunsTest {
 
     /** The folder holding the runs' folders made `777`, its info, or null on Windows, which keeps no permissions. */
     private fun AppDirs.runsAnybodyMayWrite(): FileInfo? {
-        val runs = checkNotNull(temp.parent)
+        val runs = checkNotNull(temp.parentOrNull())
         createDirectoriesRaw(runs)
         runs.chmod(0b111_111_111).assertSuccess()
         return runs.info().assertSuccess().takeIf { it.permissions != null }
@@ -643,7 +643,7 @@ class TempRunsTest {
 
     /** What every run call answers for a folder holding the runs' folders that anybody may write. */
     private fun AppDirs.refusedRuns(info: FileInfo): Err<FileError> {
-        val runs = checkNotNull(temp.parent)
+        val runs = checkNotNull(temp.parentOrNull())
         return Err(FileError.Refused(realRuns, info, RefusedBecause.OthersMayWrite, runs))
     }
 
@@ -654,7 +654,7 @@ class TempRunsTest {
         val info = app.runsAnybodyMayWrite() ?: return
 
         assertEquals(app.refusedRuns(info), app.withRunTemp { })
-        assertEquals(emptyList(), fileCalls.list(checkNotNull(app.temp.parent)))
+        assertEquals(emptyList(), fileCalls.list(checkNotNull(app.temp.parentOrNull())))
     }
 
     @Test
@@ -663,10 +663,10 @@ class TempRunsTest {
         val crashed = run().leftBehind()
         val app = run()
         val info = app.runsAnybodyMayWrite() ?: return
-        val before = fileCalls.list(checkNotNull(app.temp.parent)).toSet()
+        val before = fileCalls.list(checkNotNull(app.temp.parentOrNull())).toSet()
 
         assertEquals(app.refusedRuns(info), app.staleTempRuns())
-        assertEquals(before, fileCalls.list(checkNotNull(app.temp.parent)).toSet())
+        assertEquals(before, fileCalls.list(checkNotNull(app.temp.parentOrNull())).toSet())
         assertTrue(crashed.temp.exists())
     }
 
@@ -677,10 +677,10 @@ class TempRunsTest {
         (crashed.temp / "a.txt").writeRaw("a")
         val app = run()
         val info = app.runsAnybodyMayWrite() ?: return
-        val before = fileCalls.list(checkNotNull(app.temp.parent)).toSet()
+        val before = fileCalls.list(checkNotNull(app.temp.parentOrNull())).toSet()
 
         assertEquals(app.refusedRuns(info), app.clearStaleTempRuns())
-        assertEquals(before, fileCalls.list(checkNotNull(app.temp.parent)).toSet())
+        assertEquals(before, fileCalls.list(checkNotNull(app.temp.parentOrNull())).toSet())
         assertEquals("a", (crashed.temp / "a.txt").readRaw())
     }
 
@@ -689,7 +689,7 @@ class TempRunsTest {
         if (!locksHere) return println(NO_LOCKS)
         val crashed = run().leftBehind()
         val app = run()
-        checkNotNull(app.temp.parent).chmod(0b111_101_101).assertSuccess()
+        checkNotNull(app.temp.parentOrNull()).chmod(0b111_101_101).assertSuccess()
 
         assertEquals(Ok(StaleRuns(listOf(crashed.realTemp), failed = emptyList())), app.staleTempRuns())
         assertEquals(Ok(StaleCleanup(listOf(crashed.realTemp), failed = emptyList())), app.clearStaleTempRuns())

@@ -1,5 +1,6 @@
 package com.fromwau.kern.process
 
+import com.fromwau.kern.test.support.WasiRuntime
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
@@ -10,15 +11,14 @@ import kotlin.test.fail
 class ExitWasiJvmTest {
     @Test
     fun `exit in a suspend main ends wasmtime with the code and runs nothing after it`() {
-        val run = run(env("KERN_WASMTIME"), "run", "-W", "function-references,gc,exceptions", child)
+        val run = run(WasiRuntime.Wasmtime.command(child))
 
         assertEquals(Exit(3, listOf("exiting")), run.exit, run.stderr)
     }
 
     @Test
     fun `exit in a suspend main ends Node with the code under a loader that turns returnOnExit off`() {
-        val node = env("KERN_NODE")
-        val run = run(node, "--disable-warning=ExperimentalWarning", "--input-type=module", "--eval", LOADER, child)
+        val run = run(WasiRuntime.Node.command(child))
 
         assertEquals(Exit(3, listOf("exiting")), run.exit, run.stderr)
     }
@@ -32,9 +32,9 @@ class ExitWasiJvmTest {
     private fun env(name: String): String =
         System.getenv(name) ?: fail("$name is not set: run the tests through Gradle")
 
-    private fun run(vararg command: String): Run {
+    private fun run(command: List<String>): Run {
         val stderr = File.createTempFile("kern-wasi-exit", ".err").apply { deleteOnExit() }
-        val process = ProcessBuilder(*command).redirectError(stderr).start()
+        val process = ProcessBuilder(command).redirectError(stderr).start()
         if (!process.waitFor(60, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             fail("${command.first()} did not end within 60 s")
@@ -43,14 +43,3 @@ class ExitWasiJvmTest {
         return Run(Exit(process.exitValue(), lines), stderr.readText())
     }
 }
-
-// The loader exit's KDoc shows, taking the module's path as its first argument.
-private val LOADER = """
-    import { WASI } from 'node:wasi';
-    import { argv, env } from 'node:process';
-    import { readFileSync } from 'node:fs';
-
-    const wasi = new WASI({ version: 'preview1', args: argv.slice(1), env, returnOnExit: false });
-    const module = new WebAssembly.Module(readFileSync(argv[1]));
-    wasi.start(new WebAssembly.Instance(module, wasi.getImportObject()));
-""".trimIndent()

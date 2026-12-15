@@ -1,10 +1,19 @@
+@file:OptIn(ExperimentalForeignApi::class)
+
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.cName
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.memScoped
 import platform.posix.openat
 
 internal actual fun openAt(
     folder: Int,
-    name: String,
+    name: OsString,
     flags: Int,
     mode: Int,
-): Int = retryingInterrupted { openat(folder, name, flags, mode) }
+): Int = memScoped {
+    val cName = cName(name)
+    retryingInterrupted { openat(folder, cName, flags, mode) }
+}

@@ -5,11 +5,11 @@ package com.fromwau.kern.fs.test
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.io.files.Path
 
 public actual fun Path.mkfifo(): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }

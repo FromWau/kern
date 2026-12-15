@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
@@ -8,7 +9,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 @OptIn(InternalKernApi::class)
 class UnchangedSinceTest {
@@ -73,7 +73,7 @@ class UnchangedSinceTest {
         file.writeRaw("")
 
         file.writeText("new", unchangedSince = stamp).assertError<FileError.ChangedSince>()
-        assertEquals(mapOf("f.toml" to "", backup.name to "old"), dir.tree())
+        assertEquals(mapOf("f.toml" to "", backup.nameOrEmpty().toString() to "old"), dir.tree())
     }
 
     @Test
@@ -98,7 +98,9 @@ class UnchangedSinceTest {
         val file = (dir / "f.toml").writeRaw("old")
         val stamp = file.stamp().assertSuccess()
         val writtenMeanwhile = { from: Path, to: Path, ownerOnly: Boolean ->
-            PathFolder(from.parent).copyFile(from.name, to.name, ownerOnly).also { from.writeRaw("theirs") }
+            PathFolder(from.parentOrNull())
+                .copyFile(from.nameOrEmpty(), to.nameOrEmpty(), ownerOnly)
+                .also { from.writeRaw("theirs") }
         }
 
         val written = file.write(WriteMode.InPlace, backUp = writtenMeanwhile, unchangedSince = stamp) {

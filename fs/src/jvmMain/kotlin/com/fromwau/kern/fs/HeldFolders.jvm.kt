@@ -2,6 +2,9 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.AT_FDCWD
 import com.fromwau.kern.ffm.OpenFlag
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import java.io.IOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.DirectoryStream
@@ -11,18 +14,17 @@ import java.nio.file.NotDirectoryException
 import java.nio.file.SecureDirectoryStream
 import java.nio.file.attribute.BasicFileAttributeView
 import java.nio.file.Path as JavaPath
-import kotlinx.io.files.Path
 
 internal actual fun holdFolder(path: Path): HeldFolder {
     val calls = FfmFiles.here ?: return holdFolderByPath(path)
-    return openHeld(calls, AT_FDCWD, path.toString(), path)
+    return openHeld(calls, AT_FDCWD, path.encodedBytes(), path)
 }
 
 /** The folder [name] in the folder open as [folder], at [path], held open; [LevelMoved] when no folder is there. */
 private fun openHeld(
     calls: FfmFiles,
     folder: Int,
-    name: String,
+    name: ByteArray,
     path: Path,
 ): HeldFolder = when (val opened = calls.openAt(folder, name, FOLDER_OPEN)) {
     is Opened.Fd -> FdHeldFolder(calls, opened.fd, path)
@@ -37,9 +39,10 @@ private class FdHeldFolder(
     private val fd: Int,
     private val path: Path,
 ) : HeldFolder {
-    override fun list(): List<String> {
+    override fun list(): List<OsString> {
         // A read moves its descriptor's offset, so each listing reads one of its own from the start.
-        val own = when (val opened = calls.openAt(fd, ".", OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit)) {
+        val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit
+        val own = when (val opened = calls.openAt(fd, CURRENT_DIR.encodedBytes(), flags)) {
             is Opened.Fd -> opened.fd
             is Opened.Failed -> throw calls.failure(opened.errno, path)
         }
@@ -51,12 +54,12 @@ private class FdHeldFolder(
         }
     }
 
-    override fun child(name: String): HeldFolder = openHeld(calls, fd, name, Path(path, name))
+    override fun child(name: OsString): HeldFolder = openHeld(calls, fd, name.encodedBytes(), path / name)
 
     override fun remove(
-        name: String,
+        name: OsString,
         folder: Boolean,
-    ) = calls.removeAt(fd, name, folder, about = Path(path, name))
+    ) = calls.removeAt(fd, name.encodedBytes(), folder, about = path / name)
 
     override fun close() {
         calls.close(fd)
@@ -65,7 +68,7 @@ private class FdHeldFolder(
 
 internal actual fun pinFolder(path: Path): FolderPin {
     val calls = FfmFiles.here ?: return pinByStream(path)
-    return when (val opened = calls.openAt(AT_FDCWD, path.toString(), PIN_OPEN)) {
+    return when (val opened = calls.openAt(AT_FDCWD, path.encodedBytes(), PIN_OPEN)) {
         is Opened.Fd -> {
             val key = try {
                 calls.keyOf(opened.fd, path)

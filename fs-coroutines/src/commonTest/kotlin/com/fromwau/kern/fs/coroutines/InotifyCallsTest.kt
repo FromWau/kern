@@ -2,6 +2,7 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.test.support.linuxNumber
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,9 +61,9 @@ class InotifyCallsTest {
 
         assertEquals(
             listOf(
-                InotifyRecord(1, 0x100, "app.toml"),
+                InotifyRecord(1, 0x100, OsString("app.toml")),
                 InotifyRecord(2, 0x400, null),
-                InotifyRecord(0x01020304, 0x40000002, "Grüße"),
+                InotifyRecord(0x01020304, 0x40000002, OsString("Grüße")),
             ),
             inotifyRecords(events + ByteArray(5), events.size),
         )
@@ -70,15 +71,20 @@ class InotifyCallsTest {
 
     @Test
     fun `a name that fills its length without a NUL is read whole`() {
-        assertEquals(listOf(InotifyRecord(7, 0x2, "abcd")), inotifyRecords(event(7, 0x2, "abcd", padTo = 4), 20))
+        assertEquals(
+            listOf(InotifyRecord(7, 0x2, OsString("abcd"))),
+            inotifyRecords(event(7, 0x2, "abcd", padTo = 4), 20),
+        )
     }
 
     @Test
-    fun `a name that is not UTF-8 is read with a replacement character for each bad byte`() {
+    fun `a name that is not UTF-8 is read as its bytes`() {
+        val name = OsString.fromEncodedBytesOrNull(byteArrayOf(0x61, 0xFF.toByte(), 0x62))
+            ?: return println("names not in UTF-8 are not names on this host")
         val record = event(3, 0x8, name = null) + byteArrayOf(0x61, 0xFF.toByte(), 0x62, 0, 0, 0, 0, 0)
         record[12] = 8
 
-        assertEquals(listOf(InotifyRecord(3, 0x8, "a\uFFFDb")), inotifyRecords(record, record.size))
+        assertEquals(listOf(InotifyRecord(3, 0x8, name)), inotifyRecords(record, record.size))
     }
 
     @Test

@@ -2,6 +2,8 @@ package com.fromwau.kern.socket
 
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.createDirectories
+import com.fromwau.kern.fs.folderOrNull
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
@@ -14,7 +16,6 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.io.files.Path
 
 /** Why [UnixSocketServer.Companion.listenPrivately] could not listen. */
 public sealed interface PrivateListenError : ResultError {
@@ -52,9 +53,9 @@ public suspend fun UnixSocketServer.Companion.listenPrivately(
     path: Path,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): Result<UnixSocketServer, PrivateListenError> {
-    val folder = path.parent?.let { withContext(dispatcher) { it.createDirectories(ownerOnly = true) } }
+    val folder = path.folderOrNull()?.let { withContext(dispatcher) { it.createDirectories(ownerOnly = true) } }
     folder?.onError { return Err(PrivateListenError.NoFolder(it)) }
-    return listen(path.toString(), dispatcher).mapError { PrivateListenError.NoListening(it) }
+    return listen(path, dispatcher).mapError { PrivateListenError.NoListening(it) }
 }
 
 /**

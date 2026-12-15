@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -9,7 +10,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.io.files.Path
 
 class MirrorRemovalReasonTest {
     private val dir = newTempDir()
@@ -215,7 +215,10 @@ class MirrorRemovalReasonTest {
         (dst / "y.txt").writeRaw("y")
 
         val report = root
-            .mirrorTo(out(), approveRemovals = { plan -> plan.removals.filter { it.path.name == "x.txt" } })
+            .mirrorTo(
+                out(),
+                approveRemovals = { plan -> plan.removals.filter { it.path.nameOrEmpty().toString() == "x.txt" } },
+            )
             .assertSuccess()
 
         assertEquals(listOf(Path("x.txt")), report.removed)
@@ -232,7 +235,10 @@ class MirrorRemovalReasonTest {
         (dst / "old" / "y.txt").writeRaw("y")
 
         val report = root
-            .mirrorTo(out(), approveRemovals = { plan -> plan.removals.filter { it.path.name != "y.txt" } })
+            .mirrorTo(
+                out(),
+                approveRemovals = { plan -> plan.removals.filter { it.path.nameOrEmpty().toString() != "y.txt" } },
+            )
             .assertSuccess()
 
         assertEquals(listOf(Path("old", "x.txt")), report.removed)

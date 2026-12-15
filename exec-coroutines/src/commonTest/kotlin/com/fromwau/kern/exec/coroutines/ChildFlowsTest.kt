@@ -24,7 +24,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,7 +36,7 @@ import kotlin.time.Duration.Companion.seconds
 private suspend fun exists(path: Path, within: Duration): Boolean {
     var waited = 0L
     while (waited <= within.inWholeMilliseconds) {
-        if (SystemFileSystem.exists(path)) return true
+        if (SystemFileSystem.exists(path.io)) return true
         delay(50)
         waited += 50
     }
@@ -46,7 +46,7 @@ private suspend fun exists(path: Path, within: Duration): Boolean {
 private suspend fun gone(path: Path, within: Duration): Boolean {
     var waited = 0L
     while (waited <= within.inWholeMilliseconds) {
-        if (!SystemFileSystem.exists(path)) return true
+        if (!SystemFileSystem.exists(path.io)) return true
         delay(50)
         waited += 50
     }
@@ -84,7 +84,7 @@ class ChildFlowsTest {
             job.cancelAndJoin()
             assertTrue(exists(marker, 3.seconds), "the child was stopped")
             assertEquals(null, child.next())
-            SystemFileSystem.delete(marker, mustExist = false)
+            SystemFileSystem.delete(marker.io, mustExist = false)
         }
     }
 
@@ -96,7 +96,7 @@ class ChildFlowsTest {
             child.events().takeWhile { false }.toList()
             assertEquals(null, child.next())
             assertTrue(exists(marker, 3.seconds), "the child was stopped")
-            SystemFileSystem.delete(marker, mustExist = false)
+            SystemFileSystem.delete(marker.io, mustExist = false)
         }
     }
 
@@ -108,7 +108,7 @@ class ChildFlowsTest {
             child.events().first()
             assertEquals(null, child.next())
             assertTrue(exists(marker, 3.seconds), "the child was stopped")
-            SystemFileSystem.delete(marker, mustExist = false)
+            SystemFileSystem.delete(marker.io, mustExist = false)
         }
     }
 
@@ -122,7 +122,7 @@ class ChildFlowsTest {
             job.cancelAndJoin()
             assertEquals(null, child.next())
             assertTrue(exists(marker, 3.seconds), "the child was stopped")
-            SystemFileSystem.delete(marker, mustExist = false)
+            SystemFileSystem.delete(marker.io, mustExist = false)
         }
     }
 
@@ -138,7 +138,7 @@ class ChildFlowsTest {
             assertEquals(null, answered)
             assertEquals(null, child.next())
             assertTrue(exists(marker, 3.seconds), "the child was stopped")
-            SystemFileSystem.delete(marker, mustExist = false)
+            SystemFileSystem.delete(marker.io, mustExist = false)
         }
     }
 

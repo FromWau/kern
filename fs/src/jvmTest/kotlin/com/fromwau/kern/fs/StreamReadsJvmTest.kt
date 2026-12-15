@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -20,7 +21,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.fail
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
@@ -192,7 +192,7 @@ class StreamReadsJvmTest {
     @Test
     fun `the terminal read with streams by a process without one is Inaccessible`() {
         val terminal = Path("/dev/tty")
-        assumeTrue(SystemFileSystem.exists(terminal), "no /dev/tty")
+        assumeTrue(SystemFileSystem.exists(terminal.io), "no /dev/tty")
         // Opens to the controlling terminal, so only a process without one sees the open fail.
         val hasTerminal = runCatching { RandomAccessFile(terminal.toString(), "r").close() }.isSuccess
         assumeTrue(!hasTerminal, "this process has a controlling terminal")

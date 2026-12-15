@@ -1,8 +1,10 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
-import kotlinx.io.files.Path
 
 /**
  * A read-only [Reader] on this folder, for a command that only looks: it reads as a [Writer] on the folder
@@ -68,9 +70,25 @@ public interface Reader : AutoCloseable {
         streams: Boolean = false,
     ): Result<String, FileError>
 
+    /** [readText] for a name [list] gave, which may not be text. */
+    public fun readText(
+        name: OsString,
+        maxBytes: Long? = null,
+        trusted: Boolean = false,
+        streams: Boolean = false,
+    ): Result<String, FileError>
+
     /** [readText] as raw bytes, with the same rules and answers. */
     public fun readBytes(
         name: String,
+        maxBytes: Long? = null,
+        trusted: Boolean = false,
+        streams: Boolean = false,
+    ): Result<ByteArray, FileError>
+
+    /** [readBytes] for a name [list] gave, which may not be text. */
+    public fun readBytes(
+        name: OsString,
         maxBytes: Long? = null,
         trusted: Boolean = false,
         streams: Boolean = false,
@@ -87,6 +105,14 @@ public interface Reader : AutoCloseable {
      */
     public fun readPrefix(
         name: String,
+        maxBytes: Long,
+        trusted: Boolean = false,
+        streams: Boolean = false,
+    ): Result<ByteArray, FileError>
+
+    /** [readPrefix] for a name [list] gave, which may not be text. */
+    public fun readPrefix(
+        name: OsString,
         maxBytes: Long,
         trusted: Boolean = false,
         streams: Boolean = false,
@@ -115,6 +141,13 @@ public interface Reader : AutoCloseable {
         streams: Boolean = false,
     ): Result<ReadFile, FileError>
 
+    /** [openRead] for a name [list] gave, which may not be text. */
+    public fun openRead(
+        name: OsString,
+        trusted: Boolean = false,
+        streams: Boolean = false,
+    ): Result<ReadFile, FileError>
+
     /**
      * The target the symlink [name] holds, as it was written: a relative one is read from the link's folder. The link
      * itself is looked at, so its target may lie anywhere, or nowhere. [realName] answers where it leads below the
@@ -125,16 +158,29 @@ public interface Reader : AutoCloseable {
      */
     public fun readSymlink(name: String): Result<Path, FileError>
 
+    /** [readSymlink] for a name [list] gave, which may not be text. */
+    public fun readSymlink(name: OsString): Result<Path, FileError>
+
     /**
      * The names in the folder [folder], or in the root when it is null, in name order, each a name below the root that
-     * the other calls take: `pkgs/a` for `a` in `pkgs`, and a bare `a` at the root. Each entry is listed as it is, so
-     * a symlink is listed and not followed, and a leftover is listed too. A symlink on the way, or at [folder] itself,
-     * is followed under the rules.
+     * the other calls take: `pkgs/a` for `a` in `pkgs`, and a bare `a` at the root. Each name is as the system holds
+     * it, which may not be text, so hand it back to the calls that take an [OsString]. Each entry is listed as it is,
+     * so a symlink is listed and not followed, and a leftover is listed too. A symlink on the way, or at [folder]
+     * itself, is followed under the rules.
+     *
+     * ```kotlin
+     * for (name in reader.list().getOrElse { return warn(it) }) {
+     *     reader.readText(name).onSuccess { println("$name: $it") }
+     * }
+     * ```
      *
      * @return the names; [FileError.NotFound] when nothing is at [folder]; [FileError.NotADirectory] when it is no
      *   folder; [FileError.Escapes] when a link leads out; or [FileError.Inaccessible] when it may not be listed.
      */
-    public fun list(folder: String? = null): Result<List<String>, FileError>
+    public fun list(folder: String? = null): Result<List<OsString>, FileError>
+
+    /** [list] for a folder [list] gave, which may not be text. */
+    public fun list(folder: OsString): Result<List<OsString>, FileError>
 
     /**
      * What is at [name], as [info] describes it.
@@ -149,6 +195,12 @@ public interface Reader : AutoCloseable {
         followLinks: Boolean = true,
     ): Result<FileInfo, FileError>
 
+    /** [info] for a name [list] gave, which may not be text. */
+    public fun info(
+        name: OsString,
+        followLinks: Boolean = true,
+    ): Result<FileInfo, FileError>
+
     /**
      * The name below the root of what is really at [name], each symlink on the way and at [name] itself followed as
      * [readText] follows it: `releases/43` for `current` when `current -> releases/43`. A [name] with no link on the
@@ -160,7 +212,10 @@ public interface Reader : AutoCloseable {
      *   the way is no folder; [FileError.Refused] for a private writer or reader when the root or a folder on the way
      *   is one someone besides you may change, as `trusted` refuses it for [readText]; or [FileError.Inaccessible].
      */
-    public fun realName(name: String): Result<String?, FileError>
+    public fun realName(name: String): Result<OsString?, FileError>
+
+    /** [realName] for a name [list] gave, which may not be text. */
+    public fun realName(name: OsString): Result<OsString?, FileError>
 }
 
 /** The reads of [writer] and nothing else, so code handed it cannot write; [close] closes [writer] if [ownsWriter]. */
@@ -172,5 +227,5 @@ internal class ReadOnlyReader(
         if (ownsWriter) writer.close()
     }
 
-    override fun toString(): String = "Reader(root=$root, isPrivate=${writer.isPrivate})"
+    override fun toString(): String = printed("Reader", "root" to root, "isPrivate" to writer.isPrivate)
 }

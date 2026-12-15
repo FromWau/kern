@@ -2,7 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.valueHere
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs

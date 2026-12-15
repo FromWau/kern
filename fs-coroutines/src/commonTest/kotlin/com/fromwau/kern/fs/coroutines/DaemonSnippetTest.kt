@@ -13,7 +13,6 @@ import com.fromwau.kern.fs.currentProcessIdOrNull
 import com.fromwau.kern.fs.delete
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.discard
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.fs.leftovers
 import com.fromwau.kern.fs.permissions
@@ -27,6 +26,7 @@ import com.fromwau.kern.fs.test.leaveLeftover
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.fs.writer
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -53,7 +53,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
 
 /** The daemon from fs/docs/apps.md, as written there, with the process's own calls stood in for. */
 class DaemonSnippetTest {
@@ -288,8 +287,11 @@ class DaemonSnippetTest {
         assertEquals(emptyList(), errors)
         assertEquals(Ok("{\"a\": 1}"), seen)
         state.writer().assertSuccess().use { left ->
-            assertEquals(listOf("db/index.json"), left.list("db").assertSuccess())
-            assertEquals(listOf(".daemon.lock", "daemon.log", "daemon.pid", "db"), left.list().assertSuccess())
+            assertEquals(listOf("db/index.json"), left.list("db").assertSuccess().map { it.toString() })
+            assertEquals(
+                listOf(".daemon.lock", "daemon.log", "daemon.pid", "db"),
+                left.list().assertSuccess().map { it.toString() },
+            )
         }
     }
 
@@ -305,7 +307,7 @@ class DaemonSnippetTest {
 
         assertEquals(emptyList(), errors)
         assertEquals(Ok("new"), settings.readText(maxBytes = 64))
-        val left = state.writer().assertSuccess().use { it.list() }.assertSuccess()
+        val left = state.writer().assertSuccess().use { it.list() }.assertSuccess().map { it.toString() }
         assertEquals(listOf(".daemon.lock", "daemon.log", "daemon.pid", "db", "settings.json"), left)
     }
 

@@ -4,13 +4,14 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.io.files.Path
 import platform.posix.ENOENT
 import platform.posix.O_CLOEXEC
 import platform.posix.O_DIRECTORY
@@ -28,9 +29,9 @@ import platform.posix.stat
 
 /** Opened name by name with `O_NOFOLLOW` from the root, so no link is on the way. */
 internal actual fun openLevel(path: Path): Level {
-    var current = openAt(WORKING_DIRECTORY, "/", TRAVERSAL_OPEN, 0)
+    var current = openAt(WORKING_DIRECTORY, OsString("/"), TRAVERSAL_OPEN, 0)
     if (current < 0) throw errnoFailure(about = path)
-    for (name in path.names()) {
+    for (name in path.steps()) {
         val next = openAt(current, name, TRAVERSAL_OPEN, 0)
         val moved = next < 0 && errno.meansFolderMoved()
         val failure = if (next < 0) errnoFailure(about = path) else null
@@ -44,14 +45,14 @@ internal actual fun openLevel(path: Path): Level {
 
 /** [path] opened with the links on the way followed, but not one at its last name. */
 internal actual fun holdFolder(path: Path): HeldFolder {
-    val opened = openAt(WORKING_DIRECTORY, path.toString(), FOLDER_OPEN, 0)
+    val opened = openAt(WORKING_DIRECTORY, path.toOsString(), FOLDER_OPEN, 0)
     if (opened >= 0) return DescriptorLevel(opened, path, readable = true)
     if (errno.meansFolderMoved()) throw LevelMoved(path)
     throw errnoFailure(about = path)
 }
 
 internal actual fun pinFolder(path: Path): FolderPin {
-    val opened = openAt(WORKING_DIRECTORY, path.toString(), TRAVERSAL_OPEN, 0)
+    val opened = openAt(WORKING_DIRECTORY, path.toOsString(), TRAVERSAL_OPEN, 0)
     if (opened < 0) {
         if (errno.meansFolderMoved()) throw LevelMoved(path)
         throw errnoFailure(about = path)
@@ -97,64 +98,67 @@ private class DescriptorLevel(
     override val path: Path,
     private val readable: Boolean,
 ) : Level {
-    override fun pathOf(name: String): Path = Path(path, name)
+    override fun pathOf(name: OsString): Path = path / name
 
-    private fun opening(name: String): Opening = Opening(pathOf(name), descriptor, name, followLinks = false)
+    private fun opening(name: OsString): Opening =
+        Opening(pathOf(name), descriptor, name, followLinks = false)
 
     override fun openSource(
-        name: String,
+        name: OsString,
         streams: Boolean,
     ): FileSource = openSourceAt(opening(name), streams)
 
     override fun openSink(
-        name: String,
+        name: OsString,
         append: Boolean,
         permissions: Int?,
         newMode: Int,
     ): FileSink = openSinkAt(opening(name), append, permissions, newMode)
 
-    override fun checkWritable(name: String) = checkWritableAt(opening(name))
+    override fun checkWritable(name: OsString) = checkWritableAt(opening(name))
 
     override fun createHeldFile(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): HeldFile = createHeldFileAt(opening(name), permissions, newMode)
 
-    override fun permissionBits(name: String): Int = ownStatus(name) { it.st_mode.toInt() and PERMISSION_BITS }
+    override fun permissionBits(name: OsString): Int = ownStatus(name) { it.st_mode.toInt() and PERMISSION_BITS }
 
     override fun copyGroup(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
     ): Boolean = memScoped {
         val source = alloc<stat>()
         val copy = alloc<stat>()
-        val looked = statusAt(descriptor, from, source.ptr) == 0 && statusAt(descriptor, to, copy.ptr) == 0
+        val looked = statusAt(descriptor, from, source.ptr) == 0 &&
+            statusAt(descriptor, to, copy.ptr) == 0
         if (!looked) return@memScoped false
         // Asked only when the groups differ: a file system without groups, such as FAT, refuses any chown.
         source.st_gid == copy.st_gid || changeGroupAt(descriptor, to, source.st_gid) == 0
     }
 
     override fun backUp(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
         ownerOnly: Boolean,
     ): HeldFile = copyFile(from, to, ownerOnly)
 
     override fun rename(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
     ) {
-        if (renameAt(descriptor, from, descriptor, to) != 0) throw errnoFailure(about = pathOf(from))
+        val renamed = renameAt(descriptor, from, descriptor, to)
+        if (renamed != 0) throw errnoFailure(about = pathOf(from))
     }
 
-    override fun delete(name: String) {
+    override fun delete(name: OsString) {
         if (removeAt(descriptor, name, isFolder = false) != 0 && errno != ENOENT) {
             throw errnoFailure(about = pathOf(name))
         }
     }
 
-    override fun isGone(name: String): Boolean = memScoped {
+    override fun isGone(name: OsString): Boolean = memScoped {
         statusAt(descriptor, name, alloc<stat>().ptr) != 0 && errno == ENOENT
     }
 
@@ -170,17 +174,17 @@ private class DescriptorLevel(
 
     override fun key(): FileKey = keyOf(descriptor) ?: throw errnoFailure(about = path)
 
-    override fun typeOf(name: String): FileType? = memScoped {
+    override fun typeOf(name: OsString): FileType? = memScoped {
         val info = alloc<stat>()
         if (statusAt(descriptor, name, info.ptr) == 0) return@memScoped fileTypeOfMode(info.st_mode.toInt())
         if (errno == ENOENT) null else throw errnoFailure(about = pathOf(name))
     }
 
-    override fun infoOf(name: String): FileInfo = ownStatus(name) { it.toFileInfo() }
+    override fun infoOf(name: OsString): FileInfo = ownStatus(name) { it.toFileInfo() }
 
     /** What [read] takes from the status of [name] itself, throwing why it could not be looked up. */
     private fun <T> ownStatus(
-        name: String,
+        name: OsString,
         read: (stat) -> T,
     ): T = memScoped {
         val info = alloc<stat>()
@@ -188,7 +192,7 @@ private class DescriptorLevel(
         read(info)
     }
 
-    override fun child(name: String): Level {
+    override fun child(name: OsString): Level {
         val opened = openAt(descriptor, name, TRAVERSAL_OPEN, 0)
         if (opened >= 0) return DescriptorLevel(opened, pathOf(name), readable = TRAVERSAL_READS)
         if (errno.meansFolderMoved()) throw LevelMoved(pathOf(name))
@@ -196,7 +200,7 @@ private class DescriptorLevel(
     }
 
     override fun makeFolder(
-        name: String,
+        name: OsString,
         mode: Int,
     ): Boolean {
         val made = if (makeFolderAt(descriptor, name, mode) == 0) {
@@ -207,37 +211,39 @@ private class DescriptorLevel(
         return made.madeOrThere { typeOf(name) == FileType.Directory }
     }
 
-    override fun readLinkText(name: String): String = readLinkIn(descriptor, name, about = pathOf(name))
+    override fun readLinkTarget(name: OsString): OsString =
+        readLinkIn(descriptor, name, about = pathOf(name))
 
     override fun createLink(
-        name: String,
+        name: OsString,
         target: Path,
     ) {
-        if (symlinkAt(target.toString(), descriptor, name) != 0) throw errnoFailure(about = pathOf(name))
+        if (symlinkAt(target, descriptor, name) != 0) throw errnoFailure(about = pathOf(name))
     }
 
     override fun remove(
-        name: String,
+        name: OsString,
         folder: Boolean,
     ) {
         if (removeAt(descriptor, name, folder) != 0) throw errnoFailure(about = pathOf(name))
     }
 
     override fun move(
-        from: String,
+        from: OsString,
         to: Level,
-        toName: String,
+        toName: OsString,
     ) {
         val toFolder = (to as DescriptorLevel).descriptor
-        if (renameAt(descriptor, from, toFolder, toName) != 0) throw errnoFailure(about = pathOf(from))
+        val renamed = renameAt(descriptor, from, toFolder, toName)
+        if (renamed != 0) throw errnoFailure(about = pathOf(from))
     }
 
     override fun renameNoReplace(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
     ): NoReplaceRename = renameNoReplaceAt(descriptor, from, to, about = pathOf(from))
 
-    override fun list(): List<String> {
+    override fun list(): List<OsString> {
         // fdopendir takes over the descriptor it is handed and closes it, so it gets a copy of this one.
         val copy = if (readable) dup(descriptor) else reopenReadable(descriptor)
         if (copy < 0) throw errnoFailure(about = path)
@@ -257,13 +263,13 @@ private class DescriptorLevel(
     }
 
     override fun openAppend(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): Result<AppendFile, FileError> = openAppendFileAt(opening(name), permissions, newMode)
 
     override fun tryLock(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): OsLock = tryOsLockAt(opening(name), permissions, newMode)
@@ -276,8 +282,8 @@ private class DescriptorLevel(
 /** [renameNoReplace] of [from] to [to] in the folder open as [folder], [about] naming the file in a failure. */
 internal fun renameNoReplaceAt(
     folder: Int,
-    from: String,
-    to: String,
+    from: OsString,
+    to: OsString,
     about: Path,
 ): NoReplaceRename {
     val failed = renameExclusiveAt(folder, from, to)
@@ -302,8 +308,8 @@ internal fun noReplaceFailure(
 /** Renames [from] to [to] in the folder open as [folder] in one step that refuses a taken [to]: 0, or the errno. */
 internal expect fun renameExclusiveAt(
     folder: Int,
-    from: String,
-    to: String,
+    from: OsString,
+    to: OsString,
 ): Int
 
 /** The errno besides the [SystemCause.Unsupported] ones with which [renameExclusiveAt] refuses its flag, if any. */

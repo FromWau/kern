@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -16,8 +17,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.io.buffered
-import kotlinx.io.files.FileMetadata
-import kotlinx.io.files.Path
 
 class FileReadsTest {
     private val dir = newTempDir()
@@ -60,23 +59,6 @@ class FileReadsTest {
     }
 
     @Test
-    fun `a path seen as neither file nor folder by a lookup that missed its deletion is NotFound`() {
-        val gone = dir / "gone.txt"
-
-        assertEquals(Err(FileError.NotFound(gone)), gone.metadata(lookUp = { tornLookup }))
-    }
-
-    @Test
-    fun `a folder or file seen as neither by a lookup that missed a change is what is there now`() {
-        val folder = dir / "folder"
-        createDirectoriesRaw(folder)
-        val file = (dir / "a.txt").writeRaw("a")
-
-        assertTrue(folder.metadata(lookUp = { tornLookup }).assertSuccess().isDirectory)
-        assertTrue(file.metadata(lookUp = { tornLookup }).assertSuccess().isRegularFile)
-    }
-
-    @Test
     fun `a read that types the opened file looks nothing up before the open and refuses as one that looks first`() {
         val file = (dir / "a.txt").writeRaw("a")
         val folder = dir / "folder"
@@ -85,7 +67,7 @@ class FileReadsTest {
         val looked = mutableListOf<Path>()
         val lookUp = { path: Path ->
             looked += path
-            followedMetadataOrNull(path)
+            probePath(path)
         }
         val open = { path: Path, typeFirst: Boolean ->
             path.openJudged(trusted = false, streams = false, accept = null, typeFirst = typeFirst, lookUp = lookUp)
@@ -470,6 +452,3 @@ class FileReadsTest {
         assertFalse(followedExists(copy))
     }
 }
-
-// kotlinx-io's JVM lookup asks exists() and then isFile(), so a file deleted in between reads this way.
-private val tornLookup = FileMetadata(isRegularFile = false, isDirectory = false, size = -1)

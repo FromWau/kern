@@ -1,16 +1,17 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
-import kotlinx.io.files.Path
 
 /** The entry [name] in [level], where a [Writer]'s walk to a name ended; `.` when it ended on the folder itself. */
 internal class Spot(
     val level: Level,
-    val name: String,
+    val name: OsString,
 )
 
 /** What a walk does with the last name it is given. */
@@ -48,17 +49,17 @@ internal class WriterSession(
      * names passed that way below the spot's folder are added to it.
      */
     fun walk(
-        name: String,
+        name: OsString,
         last: LastName,
         makeFolders: Boolean,
         folderMode: Int = FOLDER_MODE,
         trusted: Boolean = false,
-        unmade: MutableList<String>? = null,
+        unmade: MutableList<OsString>? = null,
         lastFolderMode: Int = folderMode,
     ): Result<Spot, FileError> {
         val asked = writer.root / name
         val stack = base.toMutableList()
-        val names = ArrayDeque(name.split('/'))
+        val names = ArrayDeque(name.namesBetweenSlashes())
         var link: FollowedLink? = null
         var followed = 0
         return try {
@@ -66,18 +67,18 @@ internal class WriterSession(
             while (names.isNotEmpty()) {
                 val next = names.removeFirst()
                 val level = stack.last()
-                if (next.isEmpty() || next == ".") continue
+                if (next.isEmpty() || next == CURRENT_DIR) continue
                 val isLast = names.isEmpty()
                 if (!unmade.isNullOrEmpty()) {
                     // Below a missing folder nothing is there to look at, so each name is taken as it reads.
                     when {
-                        next == ".." -> unmade.removeAt(unmade.lastIndex)
+                        next == PARENT_DIR -> unmade.removeAt(unmade.lastIndex)
                         isLast && last != LastName.Folder -> return Ok(Spot(level, next))
                         else -> unmade += next
                     }
                     continue
                 }
-                if (next == "..") {
+                if (next == PARENT_DIR) {
                     if (stack.size == 1) return Err(escapes(asked, link))
                     stack.removeAt(stack.lastIndex)
                     continue
@@ -104,20 +105,20 @@ internal class WriterSession(
                     }
                 }
                 if (++followed > LINKS_FOLLOWED) return Err(FileError.Inaccessible(asked, SystemCause.Loop, null))
-                val written = level.readLinkText(next)
+                val written = level.readLinkTarget(next)
                 val target = Path(written)
                 link = FollowedLink(linkedPath(level.pathOf(next), target), toFile = isLast && last != LastName.Folder)
                 val rest = if (target.isAbsolute) {
-                    val below = target.segments().belowOrNull(writer.boundary.segments())
+                    val below = target.namesBelowOrNull(writer.boundary)
                         ?: return Err(escapes(asked, link))
                     stack.subList(1, stack.size).clear()
                     below
                 } else {
-                    target.names()
+                    target.steps()
                 }
                 names.addAll(0, rest + folderOnlyEnd(written))
             }
-            Ok(Spot(stack.last(), "."))
+            Ok(Spot(stack.last(), CURRENT_DIR))
         } catch (e: Exception) {
             Err(inaccessible(asked, e))
         }
@@ -127,17 +128,20 @@ internal class WriterSession(
      * The real path the entry [name] gets once a walk made the missing folders on the way, found without making any;
      * or what that walk answers.
      */
-    fun plannedEntry(name: String): Result<Path, FileError> {
-        val unmade = mutableListOf<String>()
+    fun plannedEntry(name: OsString): Result<Path, FileError> {
+        val unmade = mutableListOf<OsString>()
         return when (val walked = walk(name, LastName.Entry, makeFolders = false, unmade = unmade)) {
-            is Result.Success -> Ok(Path(walked.value.level.path, *unmade.toTypedArray(), walked.value.name))
+            is Result.Success -> {
+                val names = unmade + walked.value.name
+                Ok(names.fold(walked.value.level.path) { path, each -> path / each })
+            }
             is Result.Error -> walked
         }
     }
 
     /** The folder [walk] with [LastName.Folder] reaches at [name], held open. */
     fun folder(
-        name: String,
+        name: OsString,
         makeFolders: Boolean,
         folderMode: Int = FOLDER_MODE,
         lastFolderMode: Int = folderMode,
@@ -155,7 +159,7 @@ internal class WriterSession(
      */
     private fun enter(
         level: Level,
-        name: String,
+        name: OsString,
         asked: Path,
         makeFolders: Boolean,
         folderMode: Int,
@@ -233,18 +237,17 @@ internal fun linkedNamesBelow(
     boundary: Path,
     from: Path,
     target: Path,
-): List<String>? {
-    val boundaryNames = boundary.segments()
+): List<OsString>? {
     val names = if (target.isAbsolute) {
-        target.segments().belowOrNull(boundaryNames)
+        target.namesBelowOrNull(boundary)
     } else {
-        from.segments().belowOrNull(boundaryNames)?.plus(target.names())
+        from.namesBelowOrNull(boundary)?.plus(target.steps())
     }
-    val below = mutableListOf<String>()
+    val below = mutableListOf<OsString>()
     for (name in names ?: return null) {
-        when (name) {
-            "", "." -> Unit
-            ".." -> below.removeLastOrNull() ?: return null
+        when {
+            name.isEmpty() || name == CURRENT_DIR -> Unit
+            name == PARENT_DIR -> below.removeLastOrNull() ?: return null
             else -> below += name
         }
     }

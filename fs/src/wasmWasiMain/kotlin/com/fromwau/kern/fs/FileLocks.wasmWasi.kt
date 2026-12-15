@@ -3,13 +3,13 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
-import kotlinx.io.files.Path
 
 // Preview1 has no call to lock a file, and the gate refuses every lock before this is reached.
 internal actual fun tryOsLock(

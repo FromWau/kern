@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.fold
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlinx.io.files.Path
 
 /**
  * A link resolved from the real path of its folder lands where [realPath] says it does, with the info [info] gives
@@ -35,7 +35,7 @@ class LinkResolvedFromTest {
 
     /** What [resolvedFrom] answers for [link], given its folder's real path. */
     private fun resolved(link: Path): Resolved? =
-        resolvedFrom(RealFolder(checkNotNull(link.parent).realPath().assertSuccess()), link)
+        resolvedFrom(RealFolder(checkNotNull(link.parentOrNull()).realPath().assertSuccess()), link)
 
     private fun assertAsRealPath(link: Path) {
         val resolved = resolved(link)
@@ -60,7 +60,7 @@ class LinkResolvedFromTest {
     fun `a link to a link resolves as realPath resolves it`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val first = links.make(apps / "first.png", Path("app.png"))
-        assertAsRealPath(links.make(places / "second.png", Path("../apps/${first.name}")))
+        assertAsRealPath(links.make(places / "second.png", Path("../apps/${first.nameOrEmpty()}")))
     }
 
     @Test
@@ -86,7 +86,7 @@ class LinkResolvedFromTest {
     @Test
     fun `a link above the root of the file system stays at the root`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
-        val depth = places.realPath().assertSuccess().segments().size
+        val depth = places.realPath().assertSuccess().components().size
         assertAsRealPath(links.make(places / "high", Path(List(depth + 2) { ".." }.joinToString("/"))))
     }
 

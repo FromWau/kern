@@ -3,9 +3,9 @@ package com.fromwau.kern.exec
 import com.fromwau.kern.env.NameProblem
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.test.support.linuxNumber
-import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -49,6 +49,17 @@ class StartTest {
             Err(ExecError.InterpreterMissing(script)),
             SystemStarter.start(Command(listOf(script))),
         )
+    }
+
+    @Test
+    fun `a program named with a lone surrogate starts by the name it was checked by`() = withFolder { folder ->
+        makeTool(folder)
+        // Through xargs, since dash puts a byte 81 into an expansion holding these bytes.
+        val rename = "printf '%s/run\\355\\240\\200\\0' \"$1\" | xargs -0 mv \"$1/tool\""
+        assertTrue(ChildEvent.Exited(0) in sh(rename, folder.toString()).events())
+
+        val program = "$folder/run" + Char(0xD800)
+        assertEquals("tool\n", Command(listOf(program)).events().text(ChildStream.Stdout))
     }
 
     @Test

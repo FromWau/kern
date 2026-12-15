@@ -2,7 +2,9 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.text.decodeUtf8
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 
 /**
  * The inotify system calls, as Kotlin/Native and the JVM's FFM each reach them; [fd] is an instance's inotify
@@ -18,7 +20,7 @@ internal interface InotifyCalls {
     /** Watches the file or folder at [path] for the events in [mask]. */
     fun addWatch(
         fd: Int,
-        path: String,
+        path: Path,
         mask: Int,
     ): AddedWatch
 
@@ -109,7 +111,7 @@ internal enum class InotifyWait {
 internal data class InotifyRecord(
     val wd: Int,
     val mask: Int,
-    val name: String?,
+    val name: OsString?,
 )
 
 // Room for many events at once; one event is at most its header and a name of NAME_MAX + 1 bytes.
@@ -131,7 +133,11 @@ internal fun inotifyRecords(
     while (offset < length) {
         val nameStart = offset + EVENT_HEADER_BYTES
         val nameEnd = nameStart + buffer.littleEndianIntAt(offset + 12)
-        val name = if (nameEnd == nameStart) null else buffer.decodeUtf8(nameStart, buffer.firstNul(nameStart, nameEnd))
+        val name = if (nameEnd == nameStart) {
+            null
+        } else {
+            OsString.fromSystemBytes(buffer.copyOfRange(nameStart, buffer.firstNul(nameStart, nameEnd)))
+        }
         records += InotifyRecord(buffer.littleEndianIntAt(offset), buffer.littleEndianIntAt(offset + 4), name)
         offset = nameEnd
     }

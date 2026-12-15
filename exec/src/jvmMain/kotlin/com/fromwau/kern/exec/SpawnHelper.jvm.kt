@@ -11,6 +11,8 @@ import com.fromwau.kern.fs.Permissions
 import com.fromwau.kern.fs.privateWriter
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -22,7 +24,6 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.io.files.Path
 
 /** Where in the jar kern's spawn helper for x86_64 Linux lies. */
 internal const val SPAWN_HELPER_RESOURCE = "kern/exec/linux-x86_64/spawn-helper"
@@ -159,7 +160,7 @@ private class CallFailed(val errno: Int) : ResultError
 private fun openHelper(file: Path): Result<Pair<Int, String>, CallFailed> = Arena.ofConfined().use { arena ->
     val state = CapturedErrno.allocate(arena)
     val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit
-    val opened = Libc.open.invokeWithArguments(state, cString(arena, file.toString()), flags, 0) as Int
+    val opened = Libc.open.invokeWithArguments(state, cString(arena, file.encodedBytes()), flags, 0) as Int
     if (opened < 0) return Err(CallFailed(CapturedErrno.of(state)))
     val fd = aboveStandardStreams(opened, state)
     if (fd < 0) return Err(CallFailed(CapturedErrno.of(state)))

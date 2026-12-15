@@ -24,11 +24,13 @@ kotlin {
             api(project(":result"))
             // api: reads suspend, and lines() is a Flow.
             api(libs.kotlinx.coroutines.core)
-            // api: a folder listenPrivately cannot make is fs's FileError, and paths are kotlinx-io's Path.
+            // api: a folder listenPrivately cannot make is fs's FileError.
             api(project(":fs"))
+            // api: a socket's address is a kern Path.
+            api(project(":path"))
             // api: Unsupported says why with host's NativeUnavailable.
             api(project(":host"))
-            // Socket paths and lines follow kern's one UTF-8 rule.
+            // Lines follow kern's one UTF-8 rule.
             implementation(project(":text"))
             // The locks around each socket's queue and the shared epoll.
             implementation(libs.kotlinx.atomicfu)

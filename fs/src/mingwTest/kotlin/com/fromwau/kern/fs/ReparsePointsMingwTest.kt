@@ -1,8 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
-import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,7 +25,7 @@ class ReparsePointsMingwTest {
         assertEquals(Ok(FileType.Symlink), junction.fileType(followLinks = false))
         assertEquals(Ok(FileType.Directory), junction.fileType())
         assertEquals(Ok(true), junction.isSymlink())
-        assertEquals(Ok(Path(inKotlinxSpelling(target.windowsName()))), junction.readSymlink())
+        assertEquals(Ok(Path(plainSpelling(target.windowsName()))), junction.readSymlink())
     }
 
     @Test

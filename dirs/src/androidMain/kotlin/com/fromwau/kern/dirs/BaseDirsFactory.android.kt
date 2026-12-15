@@ -1,9 +1,9 @@
 package com.fromwau.kern.dirs
 
 import android.content.Context
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 
 public actual class BaseDirsFactory(private val context: Context) {
     public actual fun create(): Result<BaseDirs, DirsError> {

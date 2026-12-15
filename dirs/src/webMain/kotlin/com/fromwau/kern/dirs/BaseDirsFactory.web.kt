@@ -3,8 +3,10 @@ package com.fromwau.kern.dirs
 import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.host.isNode
+import com.fromwau.kern.path.NodeBuffer
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 
 /**
  * Node's roots by the rules of the system it runs on, as the JVM's: Linux's XDG layout, macOS's own or Windows'. A
@@ -32,12 +34,12 @@ public actual class BaseDirsFactory(
 internal actual fun currentPlatformFactory(strict: Boolean): BaseDirsFactory = BaseDirsFactory(strict = strict)
 
 // The home Node's os module names, from the account database on POSIX and the profile folder on Windows.
-internal actual fun platformAccountHome(): String? = if (isNode()) nodeHomedir()?.asRoot() else null
+internal actual fun platformAccountHome(): Path? = if (isNode()) nodeHomedir()?.let(::Path)?.asRoot() else null
 
 internal actual fun folderStatusOrNull(path: Path): FolderStatus? {
     if (!isNode()) return null
     // "<0 or 1 for a folder> <owner's uid> <mode>", or null when the path cannot be read.
-    val fields = nodeStatus(path.toString())?.split(' ') ?: return null
+    val fields = nodeStatus(path.toNodeBuffer())?.split(' ') ?: return null
     return FolderStatus(isDirectory = fields[0] == "1", ownerId = fields[1].toLong(), mode = fields[2].toInt())
 }
 
@@ -47,7 +49,7 @@ private fun nodeHomedir(): String? = js(
         "process.getBuiltinModule('os') : require('os'); return os.homedir() } catch (e) { return null } })()",
 )
 
-private fun nodeStatus(path: String): String? = js(
+private fun nodeStatus(path: NodeBuffer): String? = js(
     "(() => { try { const fs = typeof process.getBuiltinModule === 'function' ? " +
         "process.getBuiltinModule('fs') : require('fs'); const s = fs.statSync(path); " +
         "return (s.isDirectory() ? '1' : '0') + ' ' + s.uid + ' ' + s.mode } catch (e) { return null } })()",

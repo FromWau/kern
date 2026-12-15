@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -13,7 +14,6 @@ import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.value
-import kotlinx.io.files.Path
 import platform.windows.BY_HANDLE_FILE_INFORMATION
 import platform.windows.ERROR_INSUFFICIENT_BUFFER
 import platform.windows.EqualSid

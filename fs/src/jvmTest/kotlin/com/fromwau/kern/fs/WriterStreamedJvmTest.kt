@@ -23,7 +23,7 @@ class WriterStreamedJvmTest {
     }
 
     private fun replaceRoot() {
-        SystemFileSystem.atomicMove(rootPath, moved)
+        SystemFileSystem.atomicMove(rootPath.io, moved.io)
         createDirectoriesRaw(rootPath)
     }
 

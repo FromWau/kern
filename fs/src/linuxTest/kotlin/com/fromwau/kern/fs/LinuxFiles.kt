@@ -24,7 +24,8 @@ import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import kotlinx.io.files.SystemFileSystem
 import platform.linux.sockaddr_un
 import platform.posix.AF_UNIX
@@ -117,7 +118,10 @@ internal fun Path.makeSocket(): Path = also { path ->
 }
 
 /** The first block device in `/dev`, or null when this machine shows none, as in some containers. */
-internal fun firstBlockDevice(): Path? = SystemFileSystem.list(Path("/dev")).firstOrNull { device ->
+internal fun firstBlockDevice(): Path? = SystemFileSystem
+    .list(Path("/dev").io)
+    .map { it.toKernPath() }
+    .firstOrNull { device ->
     memScoped {
         val info = alloc<stat>()
         stat(device.toString(), info.ptr) == 0 && info.st_mode.toInt() and S_IFMT == S_IFBLK
@@ -333,7 +337,7 @@ internal fun holdLockInChild(
         while (true) pause()
     }
     repeat(LOCK_HOLDER_START_POLLS) {
-        if (SystemFileSystem.exists(marker)) return pid
+        if (SystemFileSystem.exists(marker.io)) return pid
         check(waitpid(pid, null, WNOHANG) == 0) { "the lock holder died" }
         usleep(LOCK_HOLDER_POLL_MICROS.convert())
     }

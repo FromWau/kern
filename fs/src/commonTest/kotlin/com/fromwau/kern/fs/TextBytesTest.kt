@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
@@ -32,7 +33,7 @@ class TextBytesTest {
     }
 
     @Test
-    fun `a name holding half of a surrogate pair is no name on any platform`() {
+    fun `a name typed as a String holding half of a surrogate pair is no name on any platform`() {
         val high = Char(0xD800)
 
         assertEquals(
@@ -42,10 +43,15 @@ class TextBytesTest {
     }
 
     @Test
-    fun `a path holding half of a surrogate pair is refused before the system sees it`() {
-        val file = dir / "x${Char(0xD800)}" / "notes"
+    fun `a name typed with half of a surrogate pair is refused by a writer before the system sees it`() {
+        val half = "x${Char(0xD800)}"
+        val problem = RelativePathProblem.BadName(0, OsString(half), NameProblem.UnpairedSurrogate)
 
-        assertEquals(Err(FileError.InvalidName(file, NameProblem.UnpairedSurrogate)), file.writeText("a"))
-        assertEquals(false, file.exists())
+        dir.writer().assertSuccess().use { writer ->
+            val refused = FileError.InvalidRelativePath(writer.root, OsString("$half/notes"), problem)
+            assertEquals(Err(refused), writer.writeText("$half/notes", "a"))
+        }
+
+        assertEquals(emptyList(), fileCalls.list(dir))
     }
 }

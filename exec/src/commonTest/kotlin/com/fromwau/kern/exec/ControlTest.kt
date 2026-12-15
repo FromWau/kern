@@ -1,8 +1,8 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -115,10 +115,11 @@ class ControlTest {
         withChild(sh("sleep 30 & exit 0")) { child ->
             assertEquals(ChildEvent.Exited(0), child.next())
             // Held, so the pid cannot go to another process group that stop would then signal.
-            assertTrue(SystemFileSystem.exists(Path("/proc/${child.pid}")), "the child was reaped with its output open")
+            val process = Path("/proc/${child.pid}").io
+            assertTrue(SystemFileSystem.exists(process), "the child was reaped with its output open")
             assertEquals(Ok(Unit), child.stop(Signal.Kill))
             assertEquals(listOf(ChildEvent.OutputClosed), child.eventsWithin(2.seconds))
-            assertTrue(eventually(2.seconds) { !SystemFileSystem.exists(Path("/proc/${child.pid}")) }, "not reaped")
+            assertTrue(eventually(2.seconds) { !SystemFileSystem.exists(process) }, "not reaped")
         }
     }
 
@@ -138,8 +139,8 @@ class ControlTest {
             val command = sh("head -c 10485760 /dev/zero; echo done > \"$1\"", marker)
             val child = SystemStarter.start(command).assertSuccess()
             child.detach()
-            assertTrue(eventually(10.seconds) { SystemFileSystem.exists(Path(marker)) }, "no marker within 10 s")
-            assertTrue(eventually(2.seconds) { !SystemFileSystem.exists(Path("/proc/${child.pid}")) }, "not reaped")
+            assertTrue(eventually(10.seconds) { SystemFileSystem.exists(Path(marker).io) }, "no marker within 10 s")
+            assertTrue(eventually(2.seconds) { !SystemFileSystem.exists(Path("/proc/${child.pid}").io) }, "not reaped")
         } finally {
             folder.removeAll()
         }
@@ -154,16 +155,16 @@ class ControlTest {
     @Test
     fun `stop after detach ends the child`() = withChild(Command(listOf("sleep", "5"))) { child ->
         child.detach()
-        assertTrue(SystemFileSystem.exists(Path("/proc/${child.pid}")), "the child ended before stop")
+        assertTrue(SystemFileSystem.exists(Path("/proc/${child.pid}").io), "the child ended before stop")
         assertEquals(Ok(Unit), child.stop())
-        assertTrue(eventually(2.seconds) { !SystemFileSystem.exists(Path("/proc/${child.pid}")) }, "still running")
+        assertTrue(eventually(2.seconds) { !SystemFileSystem.exists(Path("/proc/${child.pid}").io) }, "still running")
     }
 
     @Test
     fun `detach leaves the child running`() = withChild(Command(listOf("sleep", "5"))) { child ->
         child.detach()
         val _ = sh("sleep 0.3").events()
-        assertTrue(SystemFileSystem.exists(Path("/proc/${child.pid}")), "detach ended the child")
+        assertTrue(SystemFileSystem.exists(Path("/proc/${child.pid}").io), "detach ended the child")
     }
 
     @Test
@@ -174,7 +175,7 @@ class ControlTest {
         detached.detach()
 
         for (pid in listOf(read.pid, detached.pid)) {
-            assertTrue(eventually(2.seconds) { !SystemFileSystem.exists(Path("/proc/$pid")) }, "$pid is still there")
+            assertTrue(eventually(2.seconds) { !SystemFileSystem.exists(Path("/proc/$pid").io) }, "$pid is still there")
         }
     }
 

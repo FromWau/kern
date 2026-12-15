@@ -8,6 +8,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -22,7 +23,6 @@ import kotlin.time.TestTimeSource
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.convert
 import kotlinx.coroutines.test.runTest
-import kotlinx.io.files.Path
 import platform.posix.F_OK
 import platform.posix.access
 import platform.posix.chmod

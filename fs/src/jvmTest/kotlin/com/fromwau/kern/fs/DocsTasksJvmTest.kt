@@ -22,7 +22,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.Component
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.toKernPath
 import kotlinx.io.files.SystemFileSystem
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -58,8 +61,8 @@ class DocsTasksJvmTest {
     private fun warn(failure: FileError) = report(failure)
 
     /** Stands in for the `println` the docs' examples call, so a test can read what they print. */
-    private fun println(message: String) {
-        printed += message
+    private fun println(message: Any?) {
+        printed += message.toString()
     }
 
     /** The folder built whole from docs/writer.md, as written there. */
@@ -83,7 +86,8 @@ class DocsTasksJvmTest {
             install(data, "1.0", "name = \"tool\"").assertError<FileError.AlreadyExists>()
 
             assertEquals("name = \"tool\"", (dirs.data / "packages" / "1.0" / "manifest.toml").readRaw())
-            assertEquals(listOf(dirs.data / "packages" / "1.0"), SystemFileSystem.list(dirs.data / "packages"))
+            val packages = dirs.data / "packages"
+            assertEquals(listOf(packages / "1.0"), SystemFileSystem.list(packages.io).map { it.toKernPath() })
         }
     }
 
@@ -153,7 +157,7 @@ class DocsTasksJvmTest {
         assertEquals(listOf("not backed up, it leads out: shared"), printed)
         assertEquals(Ok(Path("releases/43")), (disk / "current").readSymlink())
         assertEquals("app", (disk / "releases" / "43" / "app").readRaw())
-        assertFalse(SystemFileSystem.exists(disk / "shared"))
+        assertFalse(SystemFileSystem.exists((disk / "shared").io))
     }
 
     @Test
@@ -166,9 +170,9 @@ class DocsTasksJvmTest {
         val disk = dir / "disk"
         createDirectoriesRaw(disk)
         backUp(projects, disk)
-        SystemFileSystem.delete(projects / "photos" / "a.jpg")
-        SystemFileSystem.delete(projects / "photos")
-        SystemFileSystem.delete(projects / "old.md")
+        SystemFileSystem.delete((projects / "photos" / "a.jpg").io)
+        SystemFileSystem.delete((projects / "photos").io)
+        SystemFileSystem.delete((projects / "old.md").io)
         (projects / "photos").createSymlink(Path("/nonexistent/share/photos")).assertSuccess()
 
         backUp(projects, disk)
@@ -179,7 +183,7 @@ class DocsTasksJvmTest {
             printed,
         )
         assertEquals("a", (disk / "photos" / "a.jpg").readRaw())
-        assertFalse(SystemFileSystem.exists(disk / "old.md"))
+        assertFalse(SystemFileSystem.exists((disk / "old.md").io))
         val report = read as MirrorReport
         assertFalse(report.isClean)
         assertTrue(ciPasses(report))
@@ -259,7 +263,7 @@ class DocsTasksJvmTest {
 
         assertEquals(emptyList(), reports)
         assertEquals(listOf(Path("docs-v1", "old.md"), Path("docs-v1")), (read as MirrorReport).removed)
-        assertFalse(SystemFileSystem.exists(dst / "docs-v1"))
+        assertFalse(SystemFileSystem.exists((dst / "docs-v1").io))
         assertEquals("x", (dst / "shared" / "x.md").readRaw())
         assertEquals("a", (dst / "docs" / "a.md").readRaw())
     }
@@ -309,7 +313,7 @@ class DocsTasksJvmTest {
     fun `the writer's read-only listing prints each note and makes nothing for a missing folder`() {
         listNotes()
         assertEquals(listOf<FileError>(FileError.NotFound(dirs.data)), reports)
-        assertFalse(SystemFileSystem.exists(dirs.data))
+        assertFalse(SystemFileSystem.exists(dirs.data.io))
 
         createDirectoriesRaw(dirs.data / "notes")
         (dirs.data / "notes" / "a.md").writeRaw("a")
@@ -541,7 +545,7 @@ class DocsTasksJvmTest {
 
         assertEquals(emptyList(), reports)
         assertEquals("${currentProcessIdOrNull()}\n", (runtime / "app.pid").readRaw())
-        assertEquals(listOf(runtime / "app.pid"), SystemFileSystem.list(runtime))
+        assertEquals(listOf(runtime / "app.pid"), SystemFileSystem.list(runtime.io).map { it.toKernPath() })
     }
 
     /** The shared lock with the run temp from docs/run-temp.md, as written there. */
@@ -618,7 +622,8 @@ class DocsTasksJvmTest {
         data: Writer,
         picked: Path,
     ) {
-        data.copyFrom(picked, "imports/${picked.name}", keepAttributes = true).onError { println("not imported: $it") }
+        val name = picked.nameOrNull() ?: return println("$picked names no file")
+        data.copyFrom(picked, OsString("imports/") + name, keepAttributes = true).onError { println("not imported: $it") }
     }
 
     @Test
@@ -754,7 +759,7 @@ class DocsTasksJvmTest {
             useLinkedFolder(notes, "buy milk")
 
             assertEquals(listOf<FileError>(FileError.NotFound(notes.root / "work")), reports)
-            assertFalse(SystemFileSystem.exists(dir / "dotfiles"))
+            assertFalse(SystemFileSystem.exists((dir / "dotfiles").io))
         }
     }
 
@@ -776,14 +781,18 @@ class DocsTasksJvmTest {
                     var followed = 0
                     while (followed++ < 40) {
                         val target = placed.readSymlink().getOrNull() ?: break
-                        placed = if (target.isAbsolute) target else (placed.parent ?: Path(".")) / target
+                        placed = if (target.isAbsolute) target else (placed.parentOrNull() ?: Path(".")) / target
                     }
                     if (placed.readSymlink().getOrNull() != null) return warn(missing)
-                    val folder = (placed.parent ?: placed).realPath().getOrElse { return warn(it) }
-                    folder / placed.name
+                    val above = placed.parentOrNull() ?: placed
+                    val folder = above.realPath().getOrElse { return warn(it) }
+                    folder / checkNotNull(placed.relativeToOrNull(above))
                 }
                 val repo = dotfiles.realPath().getOrElse { return warn(it) }
-                if (leadsTo.relativeTo(repo) == null) return warn(FileError.Escapes(path, repo, leadsTo))
+                // relativeToOrNull keeps a `..`, which leads back out of the repo.
+                val rest = leadsTo.relativeToOrNull(repo)
+                val outside = rest == null || Component.ParentDir in rest.components()
+                if (outside) return warn(FileError.Escapes(path, repo, leadsTo))
                 path.writeText(text, WriteMode.Replace).onError { return warn(it) }
             }
         }
@@ -835,6 +844,20 @@ class DocsTasksJvmTest {
     }
 
     @Test
+    fun `the config kept in a dotfiles repo is not written through a link to the folder above the repo`() {
+        createDirectoriesRaw(dotfiles)
+        createDirectoriesRaw(dirs.config)
+        val link = (dirs.config / "app.toml").also { it.createSymlink(dotfiles / "..").assertSuccess() }
+
+        // Unsearchable, the repo lets realPath resolve itself but not its `..`, so the recipe takes the missing branch.
+        dotfiles.withMode(0, stillWorks = { link.realPath() is Result.Success }) {
+            saveLinkedConfig("app.toml", "new")
+
+            assertTrue(reports.single() is FileError.Escapes, "$reports")
+        }
+    }
+
+    @Test
     fun `the config kept in a dotfiles repo is not written through a dangling link leading out of the repo`() {
         val outside = (dir / "outside").also { createDirectoriesRaw(it) }
         createDirectoriesRaw(dotfiles)
@@ -844,7 +867,7 @@ class DocsTasksJvmTest {
         saveLinkedConfig("app.toml", "new")
 
         assertTrue(reports.single() is FileError.Escapes, "$reports")
-        assertEquals(emptyList(), SystemFileSystem.list(outside))
+        assertEquals(emptyList(), SystemFileSystem.list(outside.io).map { it.toKernPath() })
     }
 
     @Test
@@ -858,7 +881,7 @@ class DocsTasksJvmTest {
         saveLinkedConfig("app.toml", "new")
 
         assertTrue(reports.single() is FileError.Escapes, "$reports")
-        assertEquals(emptyList(), SystemFileSystem.list(outside))
+        assertEquals(emptyList(), SystemFileSystem.list(outside.io).map { it.toKernPath() })
     }
 
     @Test
@@ -1032,7 +1055,7 @@ class DocsTasksJvmTest {
                     val discarded: EmptyResult<FileError> = when (staged) {
                         is Leftover.StagedFolder -> packages.discard(staged)
                         is Leftover.StagedLink -> result {
-                            val lock = "${staged.file.parent?.name}/current.lock"
+                            val lock = "${staged.file.parentOrNull()?.nameOrNull()}/current.lock"
                             locks.withLock(lock) { packages.discard(staged).bind() }.bind()
                         }
                         else -> continue
@@ -1126,7 +1149,7 @@ class DocsTasksJvmTest {
         val leftAlone = report.held.map { it.relative } + report.failures.map { it.relative } +
             report.removalsDeclined.map { it.path }
         for ((relative, stamps) in lastRun) {
-            if (generateSequence(relative) { it.parent }.any { it in leftAlone }) copies[relative] = stamps
+            if (generateSequence(relative) { it.parentOrNull() }.any { it in leftAlone }) copies[relative] = stamps
         }
         read = report
         lastRun = copies
@@ -1195,7 +1218,7 @@ class DocsTasksJvmTest {
         (photos / "b.jpg").writeRaw("bbb")
         backUpToStick(photos, stick)
         val recorded = lastRun.getValue(Path("album", "a.jpg"))
-        SystemFileSystem.delete(photos / "b.jpg")
+        SystemFileSystem.delete((photos / "b.jpg").io)
 
         album.withMode(0, stillWorks = { album.list() is Result.Success }) {
             backUpToStick(photos, stick)
@@ -1217,7 +1240,7 @@ class DocsTasksJvmTest {
         (photos / "b.jpg").writeRaw("bbb")
         backUpToStick(photos, stick)
         val recorded = lastRun
-        for (name in listOf("a.jpg", "b.jpg")) SystemFileSystem.atomicMove(photos / name, aside / name)
+        for (name in listOf("a.jpg", "b.jpg")) SystemFileSystem.atomicMove((photos / name).io, (aside / name).io)
 
         backUpToStick(photos, stick)
         val emptyRun = read as MirrorReport
@@ -1225,7 +1248,7 @@ class DocsTasksJvmTest {
         assertEquals(2, emptyRun.unclean.filterIsInstance<MirrorReport.Unclean.Kept>().size, "${emptyRun.unclean}")
         assertEquals(recorded, lastRun)
 
-        for (name in listOf("a.jpg", "b.jpg")) SystemFileSystem.atomicMove(aside / name, photos / name)
+        for (name in listOf("a.jpg", "b.jpg")) SystemFileSystem.atomicMove((aside / name).io, (photos / name).io)
         backUpToStick(photos, stick)
 
         assertEquals(emptyList(), reports)
@@ -1323,7 +1346,8 @@ class DocsTasksJvmTest {
         script: Path,
         backup: Path,
     ) {
-        when (script.copyTo(backup / script.name, keepAttributes = true).getOrElse { return report(it) }) {
+        val name = script.nameOrNull() ?: return println("$script names no file")
+        when (script.copyTo(backup / name, keepAttributes = true).getOrElse { return report(it) }) {
             is Written -> println("backed up $script")
             is Copied.Unchanged -> println("$script is its own backup already")
         }
@@ -1362,7 +1386,7 @@ class DocsTasksJvmTest {
 
         assertEquals(emptyList(), reports)
         assertEquals("a,1\nb,2\n", export.readRaw())
-        assertEquals(listOf(export), SystemFileSystem.list(folder))
+        assertEquals(listOf(export), SystemFileSystem.list(folder.io).map { it.toKernPath() })
     }
 
     /** The streamed export from docs/writer.md, as written there. */

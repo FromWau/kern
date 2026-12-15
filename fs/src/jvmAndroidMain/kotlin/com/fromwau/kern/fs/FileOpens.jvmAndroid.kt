@@ -5,7 +5,7 @@ import kotlinx.io.RawSink
 import kotlinx.io.RawSource
 import kotlinx.io.asSink
 import kotlinx.io.asSource
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlin.time.Instant
 import java.io.Closeable
 import java.io.InputStream
@@ -34,7 +34,7 @@ private fun refuseNotRegular(
 }
 
 /** The option that keeps an open from following a link at the last name, when it may not. */
-private fun linkOptions(followLinks: Boolean): Array<LinkOption> =
+internal fun linkOptions(followLinks: Boolean): Array<LinkOption> =
     if (followLinks) emptyArray() else arrayOf(LinkOption.NOFOLLOW_LINKS)
 
 internal actual fun openFileSink(

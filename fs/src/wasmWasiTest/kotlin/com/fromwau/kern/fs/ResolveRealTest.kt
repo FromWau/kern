@@ -1,10 +1,11 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlinx.io.files.Path
 
 /** [resolveReal] over a made-up tree, for the cases Node's WASI cannot make, such as a link to an absolute target. */
 class ResolveRealTest {
@@ -12,10 +13,10 @@ class ResolveRealTest {
         "/a" to Entry.Folder,
         "/a/b" to Entry.Folder,
         "/a/f.txt" to Entry.Other,
-        "/a/abs" to Entry.Link("/a/b"),
-        "/a/up" to Entry.Link("../a/f.txt"),
-        "/a/slash" to Entry.Link("f.txt/"),
-        "/a/empty" to Entry.Link(""),
+        "/a/abs" to Entry.Link(OsString("/a/b")),
+        "/a/up" to Entry.Link(OsString("../a/f.txt")),
+        "/a/slash" to Entry.Link(OsString("f.txt/")),
+        "/a/empty" to Entry.Link(OsString("")),
     )
 
     private fun resolve(path: String): Path = resolveReal(Path(path)) { entryOf(it) }

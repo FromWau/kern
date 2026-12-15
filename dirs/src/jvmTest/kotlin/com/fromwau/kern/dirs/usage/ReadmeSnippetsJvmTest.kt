@@ -3,11 +3,11 @@ package com.fromwau.kern.dirs.usage
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.BaseDirsFactory
 import com.fromwau.kern.dirs.current
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.result.onSuccess
-import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

@@ -4,16 +4,18 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 import kotlinx.io.RawSource
-import kotlinx.io.files.Path
 
 // Read before the gate, so it makes no preview1 call until one is used.
 internal actual val fileCalls: FileCalls = object : FileCalls {
     override fun source(path: Path): RawSource = openFileSource(path)
 
-    override fun list(folder: Path): Collection<Path> = folderEntries(folder).map { Path(folder, it) }
+    override fun list(folder: Path): Collection<Path> = folderEntries(folder).map { folder / it }
 
     override fun delete(
         path: Path,
@@ -33,8 +35,8 @@ internal actual val fileCalls: FileCalls = object : FileCalls {
         val source = from.wasiPath()
         val target = to.wasiPath()
         withScopedMemoryAllocator { allocator ->
-            val oldName = allocator.utf8(source.relative)
-            val newName = allocator.utf8(target.relative)
+            val oldName = allocator.units(source.relative)
+            val newName = allocator.units(target.relative)
             wasiCall(from) {
                 pathRename(source.fd, oldName.address, oldName.length, target.fd, newName.address, newName.length)
             }
@@ -52,7 +54,7 @@ internal fun removeEntry(path: Path) {
 }
 
 /** The names in [folder], `.` and `..` left out. */
-private fun folderEntries(folder: Path): List<String> {
+private fun folderEntries(folder: Path): List<OsString> {
     val fd = openAt(folder, OpenFlag.DIRECTORY.bit, Right.FOLDER, fdflags = 0, follow = true)
     val names = try {
         readNames(fd, folder)
@@ -69,10 +71,10 @@ private fun folderEntries(folder: Path): List<String> {
 private fun readNames(
     fd: Int,
     folder: Path,
-): List<String> = withScopedMemoryAllocator { allocator ->
+): List<OsString> = withScopedMemoryAllocator { allocator ->
     val buffer = allocator.allocate(READDIR_BUFFER_BYTES)
     val used = allocator.allocate(Int.SIZE_BYTES)
-    val names = mutableListOf<String>()
+    val names = mutableListOf<OsString>()
     var cookie = 0L
     var more = true
     while (more) {
@@ -84,7 +86,7 @@ private fun readNames(
             val entry = (buffer + offset).dirent()
             val end = offset + DIRENT_SIZE + entry.nameLength
             if (end > filled) break
-            val name = (buffer + offset + DIRENT_SIZE).bytes(entry.nameLength).decodeToString()
+            val name = OsString.fromSystemBytes((buffer + offset + DIRENT_SIZE).bytes(entry.nameLength))
             if (!name.isDotName()) names += name
             cookie = entry.next
             offset = end
@@ -98,11 +100,6 @@ private fun readNames(
 }
 
 private const val READDIR_BUFFER_BYTES = 4096
-
-internal actual fun whyNotDeleted(
-    path: Path,
-    failure: Exception,
-): Exception? = failure
 
 // Preview1 has no mode for a new folder, so [mode] is not used.
 internal actual fun createFolder(

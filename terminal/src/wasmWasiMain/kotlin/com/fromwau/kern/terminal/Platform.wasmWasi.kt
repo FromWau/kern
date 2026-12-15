@@ -76,7 +76,8 @@ internal class WasiStream(
 
 /**
  * Writes every byte of [bytes] with [fdWriteCall], however many calls the host takes, asking again after an
- * interrupted one. Returns the WASI errno, 0 on success, or [WROTE_NONE] when a call took none of them.
+ * interrupted one and, when the host answered EAGAIN, after [fd] could take more or a 1 ms sleep. Returns the WASI
+ * errno, 0 on success, or [WROTE_NONE] when a call took none of them.
  */
 private fun writeAll(
     fd: Int,
@@ -93,12 +94,47 @@ private fun writeAll(
         val errno = fdWriteCall(fd, iovec.address.toInt(), 1, written.address.toInt())
         // Interrupted before it took any byte, so asking again loses nothing.
         if (errno == Errno.EINTR.wasi) continue
+        // Under Node a standard stream may be a non-blocking pipe, which answers EAGAIN while its reader lags behind.
+        if (errno == Errno.EAGAIN.wasi) {
+            waitUntilWritable(fd)
+            continue
+        }
         if (errno != SUCCESS) return@withScopedMemoryAllocator errno
         // Asked again, it would take nothing again, forever.
         if (written.loadInt() == 0) return@withScopedMemoryAllocator WROTE_NONE
         offset += written.loadInt()
     }
     SUCCESS
+}
+
+/**
+ * Waits until the host says [fd] can take more bytes, or its reader went, which the next write reports. When the host
+ * cannot say, or answers with an error (Node's answer for a reader that went, on Linux), it sleeps a millisecond
+ * instead, so the caller asks again without spinning.
+ */
+private fun waitUntilWritable(fd: Int) {
+    val waited = pollOne { subscription ->
+        (subscription + 8).storeByte(EventType.FdWrite.tag)
+        (subscription + 16).storeInt(fd)
+    }
+    if (waited) return
+    val _ = pollOne { subscription ->
+        (subscription + 8).storeByte(EventType.Clock.tag)
+        (subscription + 16).storeInt(CLOCKID_MONOTONIC)
+        (subscription + 24).storeLong(ONE_MILLISECOND_IN_NANOSECONDS)
+    }
+}
+
+/** Calls `poll_oneoff` with the one subscription [describe] writes; whether it answered one event, without error. */
+private fun pollOne(describe: (subscription: Pointer) -> Unit): Boolean = withScopedMemoryAllocator { allocator ->
+    val subscription = allocator.allocate(SUBSCRIPTION_SIZE)
+    val event = allocator.allocate(EVENT_SIZE)
+    val eventCount = allocator.allocate(4)
+    for (index in 0 until SUBSCRIPTION_SIZE) (subscription + index).storeByte(0)
+    describe(subscription)
+    pollOneoff(subscription.address.toInt(), event.address.toInt(), 1, eventCount.address.toInt()) == SUCCESS &&
+        eventCount.loadInt() == 1 &&
+        (event + 8).loadShort().toInt() == SUCCESS
 }
 
 // The test wasi-libc's isatty makes: a character device that can neither seek nor tell.
@@ -121,6 +157,9 @@ internal typealias FdWrite = (fd: Int, iovs: Int, iovsLength: Int, written: Int)
 @WasmImport("wasi_snapshot_preview1", "fd_write")
 private external fun fdWrite(fd: Int, iovs: Int, iovsLength: Int, written: Int): Int
 
+@WasmImport("wasi_snapshot_preview1", "poll_oneoff")
+private external fun pollOneoff(subscriptions: Int, events: Int, count: Int, eventCount: Int): Int
+
 @WasmImport("wasi_snapshot_preview1", "fd_read")
 private external fun fdRead(fd: Int, iovs: Int, iovsLength: Int, read: Int): Int
 
@@ -138,6 +177,19 @@ private const val FDSTAT_SIZE = 24
 private const val FILETYPE_CHARACTER_DEVICE: Byte = 2
 private const val RIGHT_FD_SEEK = 1L shl 2
 private const val RIGHT_FD_TELL = 1L shl 5
+
+// The layouts of poll_oneoff's subscription and event, in wasi_snapshot_preview1's typenames.witx.
+private const val SUBSCRIPTION_SIZE = 48
+private const val EVENT_SIZE = 32
+
+/** What a `poll_oneoff` subscription waits for, by the [tag] WASI gives it. */
+private enum class EventType(val tag: Byte) {
+    Clock(0),
+    FdWrite(2),
+}
+
+private const val CLOCKID_MONOTONIC = 1
+private const val ONE_MILLISECOND_IN_NANOSECONDS = 1_000_000L
 
 private val queue = AfterWritesQueue()
 

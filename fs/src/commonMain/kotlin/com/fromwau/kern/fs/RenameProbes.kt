@@ -1,6 +1,6 @@
 package com.fromwau.kern.fs
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 /** What decides whether a write may replace a file with a renamed copy without losing anything. */
 internal data class FileIdentity(

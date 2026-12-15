@@ -1,7 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.io.files.Path
 import platform.windows.ERROR_ALREADY_EXISTS
 import platform.windows.ERROR_FILE_EXISTS
 import com.fromwau.kern.fs.win32.kern_fs_MoveFileExW as MoveFileExW

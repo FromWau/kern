@@ -1,7 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.PseudoFileSystem
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 /**
  * The pseudo file system [path] is on, judged by the nearest of it and its folders that exists, or null for any other

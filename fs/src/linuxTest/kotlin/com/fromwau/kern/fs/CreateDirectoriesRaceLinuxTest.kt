@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import kotlin.native.concurrent.ObsoleteWorkersApi
 import kotlin.native.concurrent.TransferMode
@@ -7,7 +8,6 @@ import kotlin.native.concurrent.Worker
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 @OptIn(ObsoleteWorkersApi::class)
 class CreateDirectoriesRaceLinuxTest {

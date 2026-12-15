@@ -56,6 +56,8 @@ kotlin {
         jvmAndroidMain.dependencies {
             // The JVM's libc calls, and the open flags, numbered per Linux CPU, that Android's OsConstants lacks.
             implementation(project(":ffm"))
+            // java.nio resolves a relative path against its lossy user.dir, so fs starts it from the system's own.
+            implementation(project(":env"))
         }
 
         // Linux and Apple lock a file with fcntl, which Windows does not have; mingw keeps its own LockFileEx.
@@ -80,6 +82,8 @@ kotlin {
             // api: AppDirs and Path appear in the public signatures, and FileError is a ResultError.
             api(project(":dirs"))
             api(project(":result"))
+            api(project(":path"))
+            // api: reads and writes stream through kotlinx-io's Buffer, RawSource and RawSink.
             api(libs.kotlinx.io.core)
         }
 

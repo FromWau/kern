@@ -3,6 +3,8 @@ package com.fromwau.kern.socket
 import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.ResultError
 
 /** Why a socket could not be reached or used, or stopped being usable. */
@@ -12,7 +14,9 @@ public sealed interface SocketError : ResultError {
      *
      * @property path the path as given.
      */
-    public data class NotFound(val path: String) : SocketError
+    public data class NotFound(val path: Path) : SocketError {
+        override fun toString(): String = printed("NotFound", "path" to path)
+    }
 
     /**
      * [path] names no socket any system call could reach, as [problem] says; nothing was asked of the system.
@@ -20,7 +24,9 @@ public sealed interface SocketError : ResultError {
      * @property path the path as given.
      * @property problem what is wrong with it.
      */
-    public data class InvalidPath(val path: String, val problem: PathProblem) : SocketError
+    public data class InvalidPath(val path: Path, val problem: PathProblem) : SocketError {
+        override fun toString(): String = printed("InvalidPath", "path" to path, "problem" to problem)
+    }
 
     /** The other end hung up or reset the connection, or this end was closed, before the read or write was done. */
     public data object Closed : SocketError
@@ -39,7 +45,9 @@ public sealed interface SocketError : ResultError {
      *
      * @property path the path as given.
      */
-    public data class Refused(val path: String) : SocketError
+    public data class Refused(val path: Path) : SocketError {
+        override fun toString(): String = printed("Refused", "path" to path)
+    }
 
     /**
      * This user may not connect to the socket at [path]: it lacks write permission on the socket file, or search
@@ -47,14 +55,18 @@ public sealed interface SocketError : ResultError {
      *
      * @property path the path as given.
      */
-    public data class Denied(val path: String) : SocketError
+    public data class Denied(val path: Path) : SocketError {
+        override fun toString(): String = printed("Denied", "path" to path)
+    }
 
     /**
-     * [path] is too long for a socket address, which holds 107 bytes of UTF-8; nothing was asked of the system.
+     * [path] is too long for a socket address, which holds 107 bytes; nothing was asked of the system.
      *
      * @property path the path as given.
      */
-    public data class PathTooLong(val path: String) : SocketError
+    public data class PathTooLong(val path: Path) : SocketError {
+        override fun toString(): String = printed("PathTooLong", "path" to path)
+    }
 
     /** A read was asked for while another read of the same socket was still running; the running one goes on. */
     public data object ReadInProgress : SocketError
@@ -113,7 +125,9 @@ public sealed interface ListenError : ResultError {
      *
      * @property path the path as given.
      */
-    public data class InUse(val path: String) : ListenError
+    public data class InUse(val path: Path) : ListenError {
+        override fun toString(): String = printed("InUse", "path" to path)
+    }
 
     /**
      * Something a server may not replace is at [path]: a file, folder or link, or a socket file that could not be
@@ -123,14 +137,18 @@ public sealed interface ListenError : ResultError {
      * @property type what is there, read without following a link, so any link is [FileType.Symlink]; it is
      *   [FileType.Other] when it could no longer be looked up.
      */
-    public data class AlreadyExists(val path: String, val type: FileType) : ListenError
+    public data class AlreadyExists(val path: Path, val type: FileType) : ListenError {
+        override fun toString(): String = printed("AlreadyExists", "path" to path, "type" to type)
+    }
 
     /**
      * The folder [path] goes in is missing, or a folder on the way is a file.
      *
      * @property path the path as given.
      */
-    public data class NotFound(val path: String) : ListenError
+    public data class NotFound(val path: Path) : ListenError {
+        override fun toString(): String = printed("NotFound", "path" to path)
+    }
 
     /**
      * [path] names no file a socket could be made at, as [SocketError.InvalidPath] says.
@@ -138,7 +156,9 @@ public sealed interface ListenError : ResultError {
      * @property path the path as given.
      * @property problem what is wrong with it.
      */
-    public data class InvalidPath(val path: String, val problem: PathProblem) : ListenError
+    public data class InvalidPath(val path: Path, val problem: PathProblem) : ListenError {
+        override fun toString(): String = printed("InvalidPath", "path" to path, "problem" to problem)
+    }
 
     /**
      * This user may not make a socket file at [path]: it lacks write permission on the folder, or search permission
@@ -146,14 +166,18 @@ public sealed interface ListenError : ResultError {
      *
      * @property path the path as given.
      */
-    public data class Denied(val path: String) : ListenError
+    public data class Denied(val path: Path) : ListenError {
+        override fun toString(): String = printed("Denied", "path" to path)
+    }
 
     /**
      * [path] is too long for a socket address, as [SocketError.PathTooLong] says.
      *
      * @property path the path as given.
      */
-    public data class PathTooLong(val path: String) : ListenError
+    public data class PathTooLong(val path: Path) : ListenError {
+        override fun toString(): String = printed("PathTooLong", "path" to path)
+    }
 
     /**
      * This JVM cannot reach the system's sockets, as [SocketError.Unsupported] says.
@@ -181,12 +205,6 @@ public enum class PathProblem {
 
     /** The path holds a NUL, where the system would end it, so it would reach another file. */
     Nul,
-
-    /**
-     * The path holds half of a surrogate pair standing alone, which UTF-8 has no bytes for, so the file made would
-     * be named otherwise, and kern fs could not remove it.
-     */
-    Unpaired,
 }
 
 /** A C call a socket makes, by its name in [cName]. */

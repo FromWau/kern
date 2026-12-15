@@ -8,7 +8,7 @@ import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.readBytes
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlin.test.assertEquals
 import platform.posix.PATH_MAX
 import platform.posix.close

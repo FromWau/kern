@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
@@ -49,9 +50,9 @@ class MakeFolderTest {
     fun `a level makes a folder once and throws for a file in the way`() {
         (dir / "file").writeRaw("x")
         openLevel(dir).use { level ->
-            assertTrue(level.makeFolder("made", FOLDER_MODE))
-            assertFalse(level.makeFolder("made", FOLDER_MODE))
-            assertFailsWith<Exception> { level.makeFolder("file", FOLDER_MODE) }
+            assertTrue(level.makeFolder(OsString("made"), FOLDER_MODE))
+            assertFalse(level.makeFolder(OsString("made"), FOLDER_MODE))
+            assertFailsWith<Exception> { level.makeFolder(OsString("file"), FOLDER_MODE) }
         }
     }
 

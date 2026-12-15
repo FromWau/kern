@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import java.nio.file.Files
@@ -10,7 +12,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.writeString
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -51,7 +52,10 @@ class AclJvmTest {
         var backupMode: String? = null
 
         file.write(WriteMode.InPlace) { sink ->
-            val backup = SystemFileSystem.list(dir).single { it.name.endsWith(".bak") }
+            val backup = SystemFileSystem
+                .list(dir.io)
+                .map { it.toKernPath() }
+                .single { it.nameOrEmpty().endsWithText(".bak") }
             backupMode = PosixFilePermissions.toString(Files.getPosixFilePermissions(Paths.get(backup.toString())))
             sink.writeString("new")
         }.assertSuccess()

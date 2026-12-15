@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -13,7 +14,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlin.time.measureTimedValue
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import platform.posix.S_IRUSR
 import platform.posix.S_IWUSR
@@ -33,7 +33,7 @@ class AppendingLinuxTest {
         val opened = file.openAppend().assertSuccess()
         val before = opened.state()
 
-        SystemFileSystem.atomicMove(file, dir / "app.log.1")
+        SystemFileSystem.atomicMove(file.io, (dir / "app.log.1").io)
         val after = opened.state()
         opened.close()
 
@@ -45,7 +45,7 @@ class AppendingLinuxTest {
     fun `a new file at the path does not make a moved one Same`() {
         val opened = file.openAppend().assertSuccess()
 
-        SystemFileSystem.atomicMove(file, dir / "app.log.1")
+        SystemFileSystem.atomicMove(file.io, (dir / "app.log.1").io)
         file.writeRaw("")
         val state = opened.state()
         opened.close()
@@ -57,7 +57,7 @@ class AppendingLinuxTest {
     fun `a deleted file is Deleted`() {
         val opened = file.openAppend().assertSuccess()
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         val state = opened.state()
         opened.close()
 
@@ -69,7 +69,7 @@ class AppendingLinuxTest {
         val states = mutableListOf<AppendState>()
         val log = file.openAppend(Reopen.WhenMoved(onReopen = { _, state -> states += state })).assertSuccess()
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         log.append("x".encodeToByteArray()).assertSuccess()
         log.close()
 
@@ -81,7 +81,7 @@ class AppendingLinuxTest {
         val states = mutableListOf<AppendState>()
         val log = file.openAppend(Reopen.WhenMoved(onReopen = { _, state -> states += state })).assertSuccess()
 
-        SystemFileSystem.atomicMove(file, dir / "app.log.1")
+        SystemFileSystem.atomicMove(file.io, (dir / "app.log.1").io)
         log.append("x".encodeToByteArray()).assertSuccess()
         log.close()
 
@@ -93,7 +93,7 @@ class AppendingLinuxTest {
         val opened = file.openAppend().assertSuccess()
         val _ = (dir / "app.log.1").rawHardLinkTo(file)
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         val state = opened.state()
         opened.close()
 
@@ -105,7 +105,7 @@ class AppendingLinuxTest {
         val opened = file.openAppend().assertSuccess()
         assertEquals(Ok(Unit), opened.append("line\n".encodeToByteArray()))
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         val last = opened.lastByte()
         opened.close()
 

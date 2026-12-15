@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -13,7 +14,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlinx.io.files.Path
 
 class WriterStreamedTest {
     private val dir = newTempDir()

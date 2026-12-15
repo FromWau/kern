@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.hardLinkTo
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -17,7 +19,6 @@ import kotlin.test.assertTrue
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
 import kotlinx.io.RawSink
-import kotlinx.io.files.Path
 
 class StreamedWritesTest {
     private val dir = newTempDir()
@@ -27,7 +28,10 @@ class StreamedWritesTest {
         dir.deleteTree()
     }
 
-    private fun names(folder: Path = dir): Set<String> = fileCalls.list(folder).map { it.name }.toSet()
+    private fun names(folder: Path = dir): Set<String> = fileCalls
+        .list(folder)
+        .map { it.nameOrEmpty().toString() }
+        .toSet()
 
     @Test
     fun `a streamed write lands whole by rename on a new and an existing file`() {
@@ -157,7 +161,7 @@ class StreamedWritesTest {
 
         val written = file.writeStreamed(WriteMode.Replace) { out ->
             out.writeText("new").assertSuccess()
-            val temp = fileCalls.list(dir).single { it.name.endsWith(".tmp") }
+            val temp = fileCalls.list(dir).single { it.nameOrEmpty().endsWithText(".tmp") }
             fileCalls.delete(temp, mustExist = true)
         }
 
@@ -243,7 +247,7 @@ class StreamedWritesTest {
 
         val backup = assertNotNull(failure.backup)
         assertEquals("old", backup.readRaw())
-        assertEquals(setOf("a.txt", backup.name), names())
+        assertEquals(setOf("a.txt", backup.nameOrEmpty().toString()), names())
     }
 
     @Test
@@ -270,7 +274,7 @@ class StreamedWritesTest {
     ): WritePlan = WritePlan(
         path = file,
         folder = folder,
-        name = file.name,
+        name = file.nameOrEmpty(),
         mode = WriteMode.Replace,
         ownerOnly = false,
         keptPermissions = null,
@@ -287,7 +291,7 @@ private class Unrestorable(private val folder: WriteFolder) : WriteFolder by fol
     private var opened = false
 
     override fun openSink(
-        name: String,
+        name: OsString,
         append: Boolean,
         permissions: Int?,
         newMode: Int,
@@ -304,7 +308,7 @@ private class HeldSinks(
     private val sinkOf: (HeldFile) -> RawSink,
 ) : WriteFolder by folder {
     override fun createHeldFile(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): HeldFile {
@@ -326,7 +330,7 @@ private class FailingFolder(private val folder: WriteFolder) : WriteFolder by fo
     }
 
     override fun createHeldFile(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): HeldFile {
@@ -337,7 +341,7 @@ private class FailingFolder(private val folder: WriteFolder) : WriteFolder by fo
     }
 
     override fun openSink(
-        name: String,
+        name: OsString,
         append: Boolean,
         permissions: Int?,
         newMode: Int,

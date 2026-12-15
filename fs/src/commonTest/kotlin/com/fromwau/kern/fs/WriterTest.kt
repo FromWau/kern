@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.LeftoverKind
 import com.fromwau.kern.fs.test.hardLinkTo
@@ -21,7 +22,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 class WriterTest {
     private val dir = newTempDir()
@@ -377,7 +378,10 @@ class WriterTest {
     fun `an absolute name is InvalidRelativePath`() {
         val refused = writer.writeText("/etc/passwd", "x")
 
-        assertEquals(Err(FileError.InvalidRelativePath(root, "/etc/passwd", RelativePathProblem.Absolute)), refused)
+        assertEquals(
+            Err(FileError.InvalidRelativePath(root, OsString("/etc/passwd"), RelativePathProblem.Absolute)),
+            refused,
+        )
     }
 
     // --- links below the root
@@ -447,7 +451,7 @@ class WriterTest {
         (rootPath / "l").symlinkHolding("real/")
 
         assertEquals(Ok("inside"), writer.readText("l/f"))
-        assertEquals(Ok("real/f"), writer.realName("l/f"))
+        assertEquals(Ok(OsString("real/f")), writer.realName("l/f"))
     }
 
     @Test
@@ -703,7 +707,7 @@ class WriterTest {
     private fun leaveBackupOfP(): Leftover.Backup {
         (rootPath / "p.md").writeRaw("half")
         val copy = (rootPath / ".p.md.$A_WRITE_ID.bak").writeRaw("whole")
-        return Leftover.Backup(root / "p.md", root / copy.name, A_WRITE_START)
+        return Leftover.Backup(root / "p.md", root / copy.nameOrEmpty(), A_WRITE_START)
     }
 
     @Test
@@ -722,10 +726,10 @@ class WriterTest {
     @Test
     fun `a write of a missing file whose backup is beside it is PendingBackup`() {
         val copy = (rootPath / ".p.md.$A_WRITE_ID.bak").writeRaw("whole")
-        val backup = Leftover.Backup(root / "p.md", root / copy.name, A_WRITE_START)
+        val backup = Leftover.Backup(root / "p.md", root / copy.nameOrEmpty(), A_WRITE_START)
 
         assertEquals(Err(FileError.PendingBackup(root / "p.md", backup)), writer.writeText("p.md", "new"))
-        assertEquals(mapOf(copy.name to "whole"), rootPath.tree())
+        assertEquals(mapOf(copy.nameOrEmpty().toString() to "whole"), rootPath.tree())
     }
 
     @Test
@@ -734,8 +738,8 @@ class WriterTest {
         val running = (rootPath / "p.md").leaveLeftover(LeftoverKind.Backup, content = "whole")
 
         val pending = writer.writeText("p.md", "new").assertError<FileError.PendingBackup>()
-        assertEquals(root / running.name, pending.backup.copy)
-        assertEquals(mapOf("p.md" to "half", running.name to "whole"), rootPath.tree())
+        assertEquals(root / running.nameOrEmpty(), pending.backup.copy)
+        assertEquals(mapOf("p.md" to "half", running.nameOrEmpty().toString() to "whole"), rootPath.tree())
     }
 
     @Test
@@ -769,7 +773,7 @@ class WriterTest {
         val running = (rootPath / "p.md").leaveLeftover(LeftoverKind.Temp, content = "theirs")
 
         assertEquals(Ok(WriteWay.Renamed), writer.writeText("p.md", "new").way())
-        assertEquals(left + mapOf("p.md" to "new", running.name to "theirs"), rootPath.tree())
+        assertEquals(left + mapOf("p.md" to "new", running.nameOrEmpty().toString() to "theirs"), rootPath.tree())
     }
 
     @Test
@@ -794,8 +798,8 @@ class WriterTest {
         writer.writeText("b", "b").assertSuccess()
 
         openLevel(root).use { level ->
-            assertEquals(listOf("a", "b"), level.list().sorted())
-            assertEquals(listOf("a", "b"), level.list().sorted())
+            assertEquals(osNames("a", "b"), level.list().sorted())
+            assertEquals(osNames("a", "b"), level.list().sorted())
         }
     }
 
@@ -817,7 +821,7 @@ class WriterTest {
         val up = Err(FileError.Escapes(placed / "up" / "g", boundary = placed, resolved = root))
         val out = Err(FileError.Escapes(placed / "out" / "h", boundary = placed, resolved = outsideReal))
         assertEquals(Ok(Triple(Ok(WriteWay.Renamed), up, out)), built.map { (f, g, h) -> Triple(f.way(), g, h) })
-        assertEquals(root, stage.parent)
+        assertEquals(root, stage.parentOrNull())
         assertEquals("x", (rootPath / "s" / "f").readRaw())
         assertFalse(followedExists(rootPath / "g"))
         assertEquals(emptyList(), fileCalls.list(outside))
@@ -834,9 +838,11 @@ class WriterTest {
 
         val placed = root / "v1"
         val up = Err(FileError.Escapes(placed / "up", boundary = placed, resolved = root))
-        val up2 = Err(FileError.Escapes(placed / "up2", boundary = placed, resolved = checkNotNull(root.parent)))
+        val up2 = Err(
+            FileError.Escapes(placed / "up2", boundary = placed, resolved = checkNotNull(root.parentOrNull())),
+        )
         assertEquals(Ok(up to up2), switched)
-        assertTrue(checkNotNull(stageRoot).name.endsWith(".dir"))
+        assertTrue(checkNotNull(stageRoot).nameOrEmpty().endsWithText(".dir"))
         assertEquals(emptyList(), fileCalls.list(rootPath / "v1"))
     }
 
@@ -853,7 +859,7 @@ class WriterTest {
         val placed = root / "v1"
         val escaped = Err(FileError.Escapes(placed / "up" / "other" / "pwned", boundary = placed, resolved = root))
         assertEquals(Ok(escaped), written)
-        assertTrue(checkNotNull(stageRoot).name.endsWith(".dir"))
+        assertTrue(checkNotNull(stageRoot).nameOrEmpty().endsWithText(".dir"))
         assertEquals(emptyList(), fileCalls.list(rootPath))
     }
 
@@ -862,8 +868,8 @@ class WriterTest {
         if (!locksHere) return println(NO_LOCKS)
         val refused = writer.createDirectoryAtomically("pkg/1.0") { stage -> stage.writeText("../x", "y") }
 
-        val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
-        assertEquals(Ok(Err(FileError.InvalidRelativePath(root / "pkg" / "1.0", "../x", problem))), refused)
+        val problem = RelativePathProblem.BadName(0, OsString(".."), NameProblem.DotDot)
+        assertEquals(Ok(Err(FileError.InvalidRelativePath(root / "pkg" / "1.0", OsString("../x"), problem))), refused)
     }
 
     @Test
@@ -886,7 +892,7 @@ class WriterTest {
         val failure = assertIs<FileError.WriteFailed>(failed.errorOrNull())
         assertEquals(root / "pkg" / "1.0" / "lib" / "up", failure.path)
         assertEquals(SystemCause.Denied, failure.cause)
-        assertEquals(checkNotNull(lib), assertIs<FailedAt.Temp>(failure.at).path.parent)
+        assertEquals(checkNotNull(lib), assertIs<FailedAt.Temp>(failure.at).path.parentOrNull())
     }
 
     @Test
@@ -894,8 +900,8 @@ class WriterTest {
         if (!locksHere) return println(NO_LOCKS)
         val stageRoot = writer.createDirectoryAtomically("pkg") { stage -> stage.root }.assertSuccess()
 
-        assertEquals(root, stageRoot.parent)
-        assertTrue(stageRoot.name.startsWith(".pkg.") && stageRoot.name.endsWith(".dir"))
+        assertEquals(root, stageRoot.parentOrNull())
+        assertTrue(stageRoot.nameOrEmpty().startsWithText(".pkg.") && stageRoot.nameOrEmpty().endsWithText(".dir"))
     }
 
     @Test
@@ -1027,7 +1033,7 @@ class WriterTest {
     fun `switchSymlink refuses a target that steps above the root as Escapes`() {
         val target = Path("..", "..", "..", "home")
 
-        val resolved = Path(checkNotNull(root.parent?.parent?.parent), "home")
+        val resolved = Path(checkNotNull(root.parentOrNull()?.parentOrNull()?.parentOrNull()), "home")
         val escaped = Err(FileError.Escapes(root / "current", root, resolved))
         assertEquals(escaped, writer.switchSymlink("current", target))
         assertEquals(emptyMap(), rootPath.tree())
@@ -1035,7 +1041,7 @@ class WriterTest {
 
     @Test
     fun `switchSymlink refuses a target that leaves the root and comes back as Escapes`() {
-        val target = Path("..", root.name, "releases")
+        val target = Path("..", root.nameOrEmpty().toString(), "releases")
 
         val escaped = Err(FileError.Escapes(root / "current", root, root / "releases"))
         assertEquals(escaped, writer.switchSymlink("current", target))
@@ -1046,7 +1052,7 @@ class WriterTest {
         val target = Path("..", "..", "..", "x")
         val folder = root / "a" / "b"
 
-        val escaped = Err(FileError.Escapes(folder / "current", root, Path(checkNotNull(root.parent), "x")))
+        val escaped = Err(FileError.Escapes(folder / "current", root, Path(checkNotNull(root.parentOrNull()), "x")))
         assertEquals(escaped, writer.switchSymlink("a/b/current", target))
         val itself = Err(FileError.InvalidName(root / "s" / "current", NameProblem.LinksToItself))
         assertEquals(itself, writer.switchSymlink("s/current", Path("current")))
@@ -1071,9 +1077,9 @@ class WriterTest {
         createDirectoriesRaw(rootPath / "sub")
         val targets = mapOf(
             "inside" to Path("..", "data.txt"),
-            "outAndBack" to Path("..", "..", root.name, "data.txt"),
+            "outAndBack" to Path("..", "..", root.nameOrEmpty().toString(), "data.txt"),
             "absoluteInside" to Path(root.toString(), "data.txt"),
-            "absoluteOutside" to Path(outsideReal.toString(), outsideFile.name),
+            "absoluteOutside" to outsideReal / outsideFile.nameOrEmpty(),
             "aboveBoundary" to Path("..", "..", "..", "data.txt"),
         )
         val expected = mapOf(
@@ -1124,7 +1130,7 @@ class WriterTest {
     fun `readSymlink of a link swapped for a file before it is read is NotASymlink`() {
         writer.switchSymlink("current", Path("releases", "43")).assertSuccess()
 
-        val read = writer.readSymlinkWith("current") { level, entry ->
+        val read = writer.readSymlinkWith(OsString("current")) { level, entry ->
             deleteLink(rootPath / "current")?.let { throw it }
             (rootPath / "current").writeRaw("x")
             level.readLink(entry)
@@ -1141,7 +1147,7 @@ class WriterTest {
             val inner = (above / "root").writer().assertSuccess()
             val innerRoot = (above / "root").realPath().assertSuccess()
             fileCalls.move(above, dir / "moved-$swap")
-            if (swap == "loop") above.createSymlink(Path(above.name)).assertSuccess() else above.writeRaw("x")
+            if (swap == "loop") above.createSymlink(Path(above.nameOrEmpty())).assertSuccess() else above.writeRaw("x")
 
             assertEquals(Err(FileError.FolderReplaced(innerRoot)), inner.writeText("a.txt", "1"), swap)
             inner.close()
@@ -1155,9 +1161,9 @@ class WriterTest {
 
     @Test
     fun `readSymlink of a bad name is InvalidRelativePath`() {
-        val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
+        val problem = RelativePathProblem.BadName(0, OsString(".."), NameProblem.DotDot)
 
-        assertEquals(Err(FileError.InvalidRelativePath(root, "../x", problem)), writer.readSymlink("../x"))
+        assertEquals(Err(FileError.InvalidRelativePath(root, OsString("../x"), problem)), writer.readSymlink("../x"))
     }
 
     @Test
@@ -1273,7 +1279,7 @@ class WriterTest {
         (rootPath / "a.txt").writeRaw("a")
         createDirectoriesRaw(rootPath / "pkgs")
 
-        assertEquals(Ok(listOf("a.txt", "b.txt", "pkgs")), writer.list())
+        assertEquals(Ok(osNames("a.txt", "b.txt", "pkgs")), writer.list())
     }
 
     @Test
@@ -1283,7 +1289,7 @@ class WriterTest {
 
         val names = writer.list("pkgs").assertSuccess()
 
-        assertEquals(listOf("pkgs/a", "pkgs/b"), names)
+        assertEquals(osNames("pkgs/a", "pkgs/b"), names)
         assertEquals(Ok("a"), writer.readText(names[0]))
         assertEquals(FileType.Directory, writer.info(names[1]).assertSuccess().type)
         assertEquals(Ok(Unit), writer.delete(names[1]))
@@ -1297,7 +1303,7 @@ class WriterTest {
         (rootPath / "out").createSymlink(outside).assertSuccess()
         (rootPath / ".real.$A_WRITE_ID.tmp").writeRaw("half")
 
-        assertEquals(Ok(listOf(".real.$A_WRITE_ID.tmp", "link", "out", "real")), writer.list())
+        assertEquals(Ok(osNames(".real.$A_WRITE_ID.tmp", "link", "out", "real")), writer.list())
         assertEquals(Ok(Unit), writer.delete(".real.$A_WRITE_ID.tmp"))
     }
 
@@ -1307,7 +1313,7 @@ class WriterTest {
         (rootPath / "releases" / "43" / "app").writeRaw("app")
         (rootPath / "current").createSymlink(Path("releases/43")).assertSuccess()
 
-        assertEquals(Ok(listOf("current/app")), writer.list("current"))
+        assertEquals(Ok(osNames("current/app")), writer.list("current"))
         assertEquals(Ok("app"), writer.readText("current/app"))
     }
 
@@ -1339,9 +1345,9 @@ class WriterTest {
 
     @Test
     fun `list of a bad name is InvalidRelativePath`() {
-        val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
+        val problem = RelativePathProblem.BadName(0, OsString(".."), NameProblem.DotDot)
 
-        assertEquals(Err(FileError.InvalidRelativePath(root, "../x", problem)), writer.list("../x"))
+        assertEquals(Err(FileError.InvalidRelativePath(root, OsString("../x"), problem)), writer.list("../x"))
     }
 
     // --- leftovers
@@ -1353,7 +1359,7 @@ class WriterTest {
 
         val scan = writer.leftovers(depth = 1).assertSuccess()
 
-        val backup = Leftover.Backup(root / "sub" / "p.md", root / "sub" / copy.name, A_WRITE_START)
+        val backup = Leftover.Backup(root / "sub" / "p.md", root / "sub" / copy.nameOrEmpty(), A_WRITE_START)
         assertEquals(listOf(backup), scan.found)
         assertEquals(emptyList(), writer.leftovers().assertSuccess().found)
     }
@@ -1388,7 +1394,7 @@ class WriterTest {
         val theirs = (rootPath / "theirs.md").writeRaw("theirs")
         (rootPath / "p.md").createSymlink(theirs).assertSuccess()
         val copy = (rootPath / ".p.md.$A_WRITE_ID.bak").writeRaw("whole")
-        val backup = Leftover.Backup(root / "p.md", root / copy.name, A_WRITE_START)
+        val backup = Leftover.Backup(root / "p.md", root / copy.nameOrEmpty(), A_WRITE_START)
 
         assertEquals(Err(FileError.NotRegularFile(root / "p.md", FileType.Symlink)), writer.restore(backup))
         assertEquals("theirs", theirs.readRaw())
@@ -1401,7 +1407,7 @@ class WriterTest {
         val copy = (rootPath / ".p.md.$A_WRITE_ID.tmp").writeRaw("new")
         val leftover = writer.leftovers().assertSuccess().found.single()
 
-        val escaped = Err(FileError.Escapes(root / copy.name, boundary = root, resolved = root))
+        val escaped = Err(FileError.Escapes(root / copy.nameOrEmpty(), boundary = root, resolved = root))
         assertEquals(escaped, child.discard(leftover))
         assertEquals("new", copy.readRaw())
         child.close()
@@ -1443,7 +1449,7 @@ class WriterTest {
         (rootPath / "away").createSymlink(outside).assertSuccess()
         (outside / "p.md").writeRaw("half")
         val copy = (outside / ".p.md.$A_WRITE_ID.bak").writeRaw("whole")
-        val backup = Leftover.Backup(rootPath / "away" / "p.md", rootPath / "away" / copy.name, A_WRITE_START)
+        val backup = Leftover.Backup(rootPath / "away" / "p.md", rootPath / "away" / copy.nameOrEmpty(), A_WRITE_START)
 
         val escaped = Err(FileError.Escapes(backup.copy, boundary = root, resolved = outsideReal))
         assertEquals(escaped, writer.restore(backup))

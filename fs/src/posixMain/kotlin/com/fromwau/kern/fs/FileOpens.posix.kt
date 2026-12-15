@@ -2,6 +2,8 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.cPath
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -15,7 +17,7 @@ import kotlinx.cinterop.usePinned
 import kotlinx.io.Buffer
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlinx.io.readByteArray
 import kotlin.time.Instant
 import platform.posix.EACCES
@@ -71,7 +73,7 @@ internal actual fun createHeldFile(
 internal class Opening(
     val path: Path,
     val folder: Int = WORKING_DIRECTORY,
-    val name: String = path.toString(),
+    val name: OsString = path.toOsString(),
     val followLinks: Boolean = true,
 ) {
     /** The flag that keeps the open from following a link at [name], when it may not. */
@@ -80,7 +82,7 @@ internal class Opening(
 
 /** Reads into [info] the status of the file this names, a link followed only when the open would follow it. */
 internal fun Opening.statThere(info: stat): Boolean =
-    (if (followLinks) stat(path.toString(), info.ptr) else statusAt(folder, name, info.ptr)) == 0
+    memScoped { if (followLinks) stat(cPath(path), info.ptr) else statusAt(folder, name, info.ptr) } == 0
 
 /** The `st_mode` of the file [Opening] names, a link followed only when the open would follow it; null unknown. */
 private fun Opening.modeThere(): Int? = memScoped {
@@ -268,8 +270,8 @@ private class DescriptorFile(
     private var closed = false
 
     override fun moveTo(target: Path) {
-        val from = if (folder == WORKING_DIRECTORY) path.toString() else path.name
-        val to = if (folder == WORKING_DIRECTORY) target.toString() else target.name
+        val from = if (folder == WORKING_DIRECTORY) path.toOsString() else path.nameOrEmpty()
+        val to = if (folder == WORKING_DIRECTORY) target.toOsString() else target.nameOrEmpty()
         if (renameAt(folder, from, folder, to) != 0) throw errnoFailure(about = path)
         path = target
     }
@@ -310,7 +312,7 @@ private class DescriptorFile(
     }
 
     private fun openForReading(): Int {
-        val name = if (folder == WORKING_DIRECTORY) path.toString() else path.name
+        val name = if (folder == WORKING_DIRECTORY) path.toOsString() else path.nameOrEmpty()
         return openAt(folder, name, O_RDONLY or O_NOFOLLOW or O_CLOEXEC, 0)
     }
 
@@ -427,7 +429,7 @@ internal actual fun renameOver(
     from: Path,
     to: Path,
 ) {
-    if (renameAt(WORKING_DIRECTORY, from.toString(), WORKING_DIRECTORY, to.toString()) != 0) {
+    if (renameAt(WORKING_DIRECTORY, from.toOsString(), WORKING_DIRECTORY, to.toOsString()) != 0) {
         throw errnoFailure(about = from)
     }
 }

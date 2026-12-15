@@ -1,13 +1,14 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.readSymlink
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrNull
 import kotlinx.coroutines.CompletableDeferred
@@ -16,7 +17,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -49,7 +49,7 @@ class InotifyInstancesTest {
         collectors.forEach { it.cancelAndJoin() }
 
         // Each folder above the 200 is watched once for all of them: the test folder and each one up to the root.
-        val above = generateSequence(dir) { it.parent }.count()
+        val above = generateSequence(dir) { it.parentOrNull() }.count()
         val each = "one instance watching each folder, each file and each folder above"
         assertEquals(listOf(400 + above), opened.values.toList(), each)
         assertEquals(before, inotifyWatches().keys, "the instance closes with the last watcher")
@@ -58,9 +58,10 @@ class InotifyInstancesTest {
 
 /** The descriptors of this process that are inotify instances, each with how many watches it holds. */
 internal fun inotifyWatches(): Map<String, Int> = SystemFileSystem
-    .list(Path("/proc/self/fd"))
+    .list(Path("/proc/self/fd").io)
+    .map { it.toKernPath() }
     .filter { it.readSymlink().getOrNull()?.toString() == "anon_inode:inotify" }
     .associate { fd ->
-        val info = Path("/proc/self/fdinfo", fd.name).readText().getOrNull().orEmpty()
-        fd.name to info.lines().count { it.startsWith("inotify wd:") }
+        val info = Path("/proc/self/fdinfo", fd.nameOrNull().toString()).readText().getOrNull().orEmpty()
+        fd.nameOrNull().toString() to info.lines().count { it.startsWith("inotify wd:") }
     }

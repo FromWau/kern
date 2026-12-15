@@ -2,12 +2,12 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 /**
  * What is at this path, following symlinks, read in one lookup: its type, size, times, permissions and whether you own

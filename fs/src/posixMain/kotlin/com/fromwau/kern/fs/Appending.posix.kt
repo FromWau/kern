@@ -3,6 +3,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cPath
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -16,7 +18,6 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
-import kotlinx.io.files.Path
 import platform.posix.F_DUPFD_CLOEXEC
 import platform.posix.O_APPEND
 import platform.posix.O_CREAT
@@ -106,7 +107,7 @@ private class DescriptorAppendFile(
         if (closed) return@memScoped Ok(AppendState.Closed)
         val info = alloc<stat>()
         // The path before the open file, so a delete that took the name away also shows in the link count.
-        val atPath = if (stat(path.toString(), info.ptr) == 0) {
+        val atPath = if (stat(cPath(path), info.ptr) == 0) {
             info.key()
         } else {
             deniedUnlessGone(path)?.let { return@memScoped Err(inaccessible(path, it.failure)) }

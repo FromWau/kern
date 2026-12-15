@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -12,7 +14,6 @@ import com.fromwau.kern.text.encodeUtf8
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 /**
  * Where a streamed write's content goes, handed to the block of [Path.writeStreamed] or [Writer.writeStreamed] for as
@@ -137,6 +138,19 @@ public inline fun Writer.writeStreamed(
     return write.fillAndFinish(fill) { finishStreamed(it) }
 }
 
+/** [writeStreamed] for a name [Writer.list] gave, which may not be text. */
+public inline fun Writer.writeStreamed(
+    name: OsString,
+    inPlace: Boolean = false,
+    executable: Boolean = false,
+    replaceLink: Boolean = false,
+    modifiedAt: Instant? = null,
+    fill: (out: FileOut) -> Unit,
+): Result<Written, FileError> {
+    val write = beginStreamed(name, inPlace, executable, replaceLink, modifiedAt).getOrElse { return Err(it) }
+    return write.fillAndFinish(fill) { finishStreamed(it) }
+}
+
 /** Begins [Path.writeStreamed], or answers why it could not. */
 @PublishedApi
 internal fun Path.beginStreamed(
@@ -158,9 +172,20 @@ internal val testBeforeBegin = AtomicReference<(() -> Unit)?>(null)
  * folder; or answers why it could not, with the session closed.
  */
 @PublishedApi
-@OptIn(ExperimentalAtomicApi::class)
 internal fun Writer.beginStreamed(
     name: String,
+    inPlace: Boolean,
+    executable: Boolean,
+    replaceLink: Boolean,
+    modifiedAt: Instant?,
+): Result<StreamedWrite, FileError> = refusedText(name, makes = true)
+    ?: beginStreamed(OsString(name), inPlace, executable, replaceLink, modifiedAt)
+
+/** [beginStreamed] for a name given as units. */
+@PublishedApi
+@OptIn(ExperimentalAtomicApi::class)
+internal fun Writer.beginStreamed(
+    name: OsString,
     inPlace: Boolean,
     executable: Boolean,
     replaceLink: Boolean,

@@ -1,6 +1,11 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Component
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -11,7 +16,6 @@ import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.text.InternalKernApi
-import kotlinx.io.files.Path
 
 /** Which symlinks below the root [walkTopDown] follows. */
 public enum class Symlinks {
@@ -152,7 +156,7 @@ internal fun Path.switchSymlinkWith(
     target.refusedLinkTarget()?.let { return it }
     val staged = stagedBeside(STAGED_LINK_SUFFIX, LongName.StagedLink).getOrElse { return Err(it) }
     notALinkHere()?.let { return it }
-    val created = parent?.let { makeFolders(it) }
+    val created = folderOrNull()?.let { makeFolders(it) }
     if (created is Result.Error) return created
     staged.createSymlink(target).onError { return Err(it) }
     val failure = moveLink(staged, this) ?: return Ok(Unit)
@@ -169,7 +173,8 @@ internal fun Path.refusedLinkTarget(): Err<FileError.LookupError>? {
     val text = toString()
     val drive = text.length >= 2 && text[0].isLetter() && text[1] == ':'
     val rooted = text.getOrNull(2).let { it == '/' || it == '\\' }
-    return if (windowsHost && drive && !rooted) Err(FileError.InvalidName(this, NameProblem.DriveRelative)) else null
+    val driveRelative = hostFlavour == Flavour.Windows && drive && !rooted
+    return if (driveRelative) Err(FileError.InvalidName(this, NameProblem.DriveRelative)) else null
 }
 
 /**
@@ -224,22 +229,23 @@ public expect fun createHardLink(
 internal expect fun isSymlink(path: Path): Boolean
 
 /** What the symlink [path] holds, as written, throwing why it cannot be read, such as it being no symlink. */
-internal expect fun readLinkText(path: Path): String
+internal expect fun readLinkTarget(path: Path): OsString
 
-/** [readLinkText] as a path, which drops a trailing slash. */
-internal fun readLink(path: Path): Path = Path(readLinkText(path))
+/** [readLinkTarget] as a path, which drops a trailing slash. */
+internal fun readLink(path: Path): Path = Path(readLinkTarget(path))
 
 /**
  * A last `.` for a link [target], as written, that ends in a slash, which only a folder answers, as it answers
  * `name/.`; nothing for any other. Resolving a link a name at a time needs it, since a path drops that slash.
  */
-internal fun folderOnlyEnd(target: String): List<String> = if (target.endsWith('/')) listOf(".") else emptyList()
+internal fun folderOnlyEnd(target: OsString): List<OsString> =
+    if (target.endsWithText("/")) listOf(CURRENT_DIR) else emptyList()
 
 /** Where [target], as the link at [link] holds it, leads: a relative [target] is read from the link's folder. */
 internal fun linkedPath(
     link: Path,
     target: Path,
-): Path = if (target.isAbsolute) target else link.parent?.let { Path(it, target.toString()) } ?: target
+): Path = if (target.isAbsolute) target else link.folderOrNull()?.let { it / target } ?: target
 
 /** Where the links starting at this path lead, the last path of its [linkChain], or null when the chain goes round. */
 @OptIn(InternalKernApi::class)
@@ -288,11 +294,11 @@ public fun Path.linksOnTheWay(): List<Path>? {
     } catch (_: Exception) {
         return emptyList()
     }
-    val names = ArrayDeque(start.names())
-    var current = start.root()
+    val names = ArrayDeque(start.steps())
+    var current = start.ancestors().last()
     val links = mutableListOf<Path>()
     while (names.isNotEmpty()) {
-        val next = Path(current, names.removeFirst())
+        val next = current / names.removeFirst()
         // Nothing in current is a link, so a read of next that fails means next is no link, or not there.
         val target = try {
             readLink(next)
@@ -302,21 +308,11 @@ public fun Path.linksOnTheWay(): List<Path>? {
         }
         links += next
         if (links.size > LINKS_FOLLOWED) return null
-        names.addAll(0, target.names())
-        if (target.isAbsolute) current = target.root()
+        names.addAll(0, target.steps())
+        if (target.isAbsolute) current = target.ancestors().last()
     }
     return links
 }
-
-/** The names this path is made of, from its root or its first name on. */
-internal fun Path.names(): List<String> = generateSequence(this) { it.parent }
-    .map { it.name }
-    .filter { it.isNotEmpty() }
-    .toList()
-    .asReversed()
-
-/** The root this absolute path starts from. */
-private fun Path.root(): Path = generateSequence(this) { it.parent }.last()
 
 /** As many links as Linux follows in one lookup. */
 internal const val LINKS_FOLLOWED = 40
@@ -370,14 +366,16 @@ public fun Path.canonicalPath(): Result<Path, FileError.LookupError> {
     } catch (e: Exception) {
         return Err(inaccessible(Path("."), e))
     }
-    val missing = ArrayDeque<String>()
+    val missing = ArrayDeque<OsString>()
     var level = absolute
     var followed = 0
     while (true) {
         when (val looked = level.metadata()) {
             is Result.Success -> {
-                if (missing.isNotEmpty() && !looked.value.isDirectory) return Err(FileError.NotFound(this))
-                return level.realPath().map { real -> Path(real, *missing.toTypedArray()).byNames() }
+                if (missing.isNotEmpty() && looked.value.type != FileType.Directory) {
+                    return Err(FileError.NotFound(this))
+                }
+                return level.realPath().map { real -> missing.fold(real) { path, name -> path / name }.byNames() }
             }
             is Result.Error -> if (looked.error !is FileError.NotFound) return looked
         }
@@ -389,19 +387,19 @@ public fun Path.canonicalPath(): Result<Path, FileError.LookupError> {
                 return level.inaccessibleUnlessGone(e)
             }
             val from = if (target.isAbsolute) target else level.folderOrDot() / target
-            level = Path(from, *missing.toTypedArray())
+            level = missing.fold(from) { path, name -> path / name }
             missing.clear()
             continue
         }
-        missing.addFirst(level.name)
+        level.components().lastOrNull()?.stepOrNull()?.let(missing::addFirst)
         // A root that is missing leaves nothing that exists to start from.
-        level = level.parent ?: return Err(FileError.NotFound(this))
+        level = level.folderOrNull() ?: return Err(FileError.NotFound(this))
     }
 }
 
 /** This path, taken from the working directory when relative, throwing why the working directory cannot be had. */
 private fun Path.fromWorkingDirectory(): Path =
-    if (isAbsolute) this else Path(realPath(Path(".")), toString())
+    if (isAbsolute) this else realPath(Path(".")) / this
 
 /** One absolute name for what [path] reaches with every link on the way followed, throwing why it cannot be had. */
 internal expect fun realPath(path: Path): Path
@@ -420,7 +418,7 @@ internal fun Path.oneName(): Path = realPathOrNull(this) ?: this
 internal class RealFolder(
     val path: Path,
 ) {
-    val names: List<String> by lazy(LazyThreadSafetyMode.NONE) { path.segments() }
+    val names: List<OsString> by lazy(LazyThreadSafetyMode.NONE) { path.steps() }
 }
 
 /** Where a link resolved to, [path], and what is there, [info], read without following anything. */
@@ -439,28 +437,28 @@ internal fun resolvedFrom(
     link: Path,
 ): Resolved? {
     // Windows spells real paths with drives and shares, which a name at a time does not rebuild.
-    if (windowsHost || folder.names.firstOrNull() != "/") return null
+    if (hostFlavour == Flavour.Windows || folder.path.components().firstOrNull() != Component.Root) return null
     val names = folder.names.toMutableList()
-    val pending = ArrayDeque<String>()
+    val pending = ArrayDeque<OsString>()
     var followed = 0
-    fun pathOf(names: List<String>) = Path(Path(names.first()), *names.drop(1).toTypedArray())
+    fun pathOf(names: List<OsString>) = names.fold(Path("/")) { path, name -> path / name }
     fun follow(at: Path): Boolean {
         if (++followed > LINKS_FOLLOWED) return false
-        val target = readLinkText(at)
-        val parts = Path(target).segments() + folderOnlyEnd(target)
-        if (parts.firstOrNull() == "/") names.subList(1, names.size).clear()
-        pending.addAll(0, parts.filter { it != "/" })
+        val target = readLinkTarget(at)
+        val parts = Path(target).components()
+        if (parts.firstOrNull() == Component.Root) names.clear()
+        pending.addAll(0, parts.mapNotNull { it.stepOrNull() } + folderOnlyEnd(target))
         return true
     }
     // The last name's lookup, kept so what is there is not looked up again.
     var last: FileInfo? = null
     return try {
         // Read where the folder really is, not through the walked path, which a link on the way may have left.
-        if (!follow(pathOf(names + link.name))) return null
+        if (!follow(pathOf(names + link.nameOrEmpty()))) return null
         while (pending.isNotEmpty()) {
             val name = pending.removeFirst()
             if (name.isDotName()) {
-                if (name == ".." && names.size > 1) names.removeAt(names.lastIndex)
+                if (name == PARENT_DIR) names.removeLastOrNull()
                 last = null
                 continue
             }
@@ -484,28 +482,19 @@ internal fun resolvedFrom(
 }
 
 /**
- * A path Windows spelled, as kotlinx-io spells it: without the `\\?\` prefix of a final path name and with `/`
- * between names, so `\\?\C:\x` reads `C:/x` and `\\?\UNC\server\share\x` reads `//server/share/x`. kotlinx-io
- * joins with `/` and compares paths as strings, so a `\` spelling would make the same file two different paths. A
- * verbatim path on neither a drive nor a share, such as `\\?\Volume{…}\x`, has no other absolute spelling, so it
- * keeps its prefix: `\\?\Volume{…}/x`.
+ * A path Windows read back, such as a final path or a link target, in its plain spelling with `/` between names, so
+ * one file has one Path and a target written `sub/b.txt` reads back so: `\\?\C:\x` reads `C:/x` and
+ * `\\?\UNC\server\share\x` reads `//server/share/x`. A verbatim path on neither a drive nor a share, such as
+ * `\\?\Volume{…}\x`, has no plain spelling and is kept as read, since `/` is no separator after its prefix.
  */
-internal fun inKotlinxSpelling(windows: String): String {
+internal fun plainSpelling(windows: String): String {
     val verbatim = windows.removePrefix(VERBATIM_PREFIX)
     return when {
         windows.startsWith(VERBATIM_UNC_PREFIX) -> "//" + windows.removePrefix(VERBATIM_UNC_PREFIX).replace('\\', '/')
         verbatim == windows || verbatim.getOrNull(1) == ':' -> verbatim.replace('\\', '/')
-        else -> VERBATIM_PREFIX + verbatim.replace('\\', '/')
+        else -> windows
     }
 }
-
-/**
- * This path as the system's own file calls take it, for a kern module that makes such a call itself: on Windows
- * absolute, with `\` between names and behind the `\\?\` prefix that lifts the 260-character limit, as fs's own calls
- * open it; elsewhere as written.
- */
-@InternalKernApi
-public expect fun Path.systemName(): String
 
 internal const val VERBATIM_PREFIX = "\\\\?\\"
 

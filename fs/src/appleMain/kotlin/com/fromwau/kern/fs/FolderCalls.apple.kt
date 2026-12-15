@@ -2,12 +2,16 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cName
+import com.fromwau.kern.path.cPath
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.convert
-import kotlinx.io.files.Path
+import kotlinx.cinterop.memScoped
 import platform.posix.AT_EACCESS
 import platform.posix.AT_FDCWD
 import platform.posix.AT_REMOVEDIR
@@ -36,57 +40,57 @@ internal actual fun isOnFuse(
 
 internal actual fun accessAt(
     folder: Int,
-    name: String,
+    name: OsString,
     mode: Int,
-): Int = faccessat(folder, name, mode, AT_EACCESS)
+): Int = memScoped { faccessat(folder, cName(name), mode, AT_EACCESS) }
 
 internal actual fun statusAt(
     folder: Int,
-    name: String,
+    name: OsString,
     into: CPointer<stat>,
-): Int = fstatat(folder, name, into, AT_SYMLINK_NOFOLLOW)
+): Int = memScoped { fstatat(folder, cName(name), into, AT_SYMLINK_NOFOLLOW) }
 
 internal actual fun makeFolderAt(
     folder: Int,
-    name: String,
+    name: OsString,
     mode: Int,
-): Int = mkdirat(folder, name, mode.convert())
+): Int = memScoped { mkdirat(folder, cName(name), mode.convert()) }
 
 internal actual fun removeAt(
     folder: Int,
-    name: String,
+    name: OsString,
     isFolder: Boolean,
-): Int = unlinkat(folder, name, if (isFolder) AT_REMOVEDIR else 0)
+): Int = memScoped { unlinkat(folder, cName(name), if (isFolder) AT_REMOVEDIR else 0) }
 
 internal actual fun renameAt(
     fromFolder: Int,
-    from: String,
+    from: OsString,
     toFolder: Int,
-    to: String,
-): Int = renameat(fromFolder, from, toFolder, to)
+    to: OsString,
+): Int = memScoped { renameat(fromFolder, cName(from), toFolder, cName(to)) }
 
 internal actual fun symlinkAt(
-    target: String,
+    target: Path,
     folder: Int,
-    name: String,
-): Int = symlinkat(target, folder, name)
+    name: OsString,
+): Int = memScoped { symlinkat(cPath(target), folder, cName(name)) }
 
 internal actual fun readLinkAt(
     folder: Int,
-    name: String,
+    name: OsString,
     buffer: CPointer<ByteVar>,
     size: Int,
-): Int = readlinkat(folder, name, buffer, size.convert()).convert()
+): Int = memScoped { readlinkat(folder, cName(name), buffer, size.convert()).convert() }
 
 internal actual fun changeGroupAt(
     folder: Int,
-    name: String,
+    name: OsString,
     group: UInt,
-): Int = fchownat(folder, name, UInt.MAX_VALUE, group, AT_SYMLINK_NOFOLLOW)
+): Int = memScoped { fchownat(folder, cName(name), UInt.MAX_VALUE, group, AT_SYMLINK_NOFOLLOW) }
 
 // Apple has no O_PATH, so the folder is held readable, as Rust's std holds it there.
 internal actual val TRAVERSAL_OPEN: Int = O_RDONLY or O_DIRECTORY or O_NOFOLLOW or O_CLOEXEC
 
 internal actual val TRAVERSAL_READS: Boolean = true
 
-internal actual fun reopenReadable(folder: Int): Int = openAt(folder, ".", READABLE_OPEN, 0)
+internal actual fun reopenReadable(folder: Int): Int = openAt(folder, CURRENT_DIR, READABLE_OPEN, 0)

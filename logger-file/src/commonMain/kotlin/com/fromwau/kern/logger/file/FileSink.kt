@@ -4,7 +4,6 @@ import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.AppendState
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.Writer
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.logger.BatchSink
 import com.fromwau.kern.logger.DropPolicy
@@ -15,6 +14,7 @@ import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.logger.lineRenderer
 import com.fromwau.kern.logger.reportDroppedBySink
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -29,7 +29,6 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
-import kotlinx.io.files.Path
 
 /** How long a [FileSink] trusts that its path still names the file it has open. */
 internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
@@ -72,7 +71,7 @@ internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
  * the lines of a deleted file again; one that cannot fails with the same error, and counts those lines of a deleted
  * file as dropped.
  *
- * @param path the file to append to, a kotlinx-io `Path`.
+ * @param path the file to append to.
  * @param format [LogFormat.JSON] for a log shipper, [LogFormat.TEXT] for a person.
  * @param name names the sink in errors and health; unique within a logger's config.
  * @param onFailure what happens to an entry the file refused: retried after a second by default. For a path the user

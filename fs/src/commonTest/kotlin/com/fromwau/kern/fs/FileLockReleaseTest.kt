@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.coroutines.cancellation.CancellationException
@@ -9,7 +10,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlinx.io.IOException
-import kotlinx.io.files.Path
 
 /** A lock whose OS release throws, as `FileChannel.close` can on the JVM. */
 @OptIn(InternalKernApi::class)

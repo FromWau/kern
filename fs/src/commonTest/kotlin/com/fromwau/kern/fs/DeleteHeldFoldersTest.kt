@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -9,7 +11,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.io.files.Path
 
 /** deleteRecursively, mostly where it holds each folder open: Linux, iOS and the JVM. */
 class DeleteHeldFoldersTest {
@@ -102,12 +103,12 @@ class DeleteHeldFoldersTest {
         private val at: Path,
         private val afterList: (Path) -> Unit,
     ) : HeldFolder {
-        override fun list(): List<String> = inner.list().also { afterList(at) }
+        override fun list(): List<OsString> = inner.list().also { afterList(at) }
 
-        override fun child(name: String): HeldFolder = SwappingFolder(inner.child(name), Path(at, name), afterList)
+        override fun child(name: OsString): HeldFolder = SwappingFolder(inner.child(name), at / name, afterList)
 
         override fun remove(
-            name: String,
+            name: OsString,
             folder: Boolean,
         ) = inner.remove(name, folder)
 

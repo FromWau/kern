@@ -2,11 +2,13 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.NodeBuffer
+
 // Node's `fs` calls whose arguments are shaped in JavaScript, beyond what NodeFs declares.
 
 /** Hands [path] to group [gid], its owner as it is (`-1`). */
 internal fun NodeFs.chgrpSync(
-    path: String,
+    path: NodeBuffer,
     gid: Double,
 ) = changeGroup(this, path, gid)
 
@@ -15,7 +17,7 @@ internal fun NodeFs.chgrpSync(
  * passed as a numeric string, the one form Node does not replace by the current time when it is negative.
  */
 internal fun NodeFs.utimesSync(
-    path: String,
+    path: NodeBuffer,
     seconds: Double,
 ) = setTimes(this, path, seconds)
 
@@ -34,17 +36,17 @@ internal fun NodeFs.readAtSync(
 ): Int = readFrom(this, fd, buffer, length, position)
 
 /** The `f_type` of the file system holding [path], which Linux gives a magic number. */
-internal fun NodeFs.fileSystemType(path: String): Double = typeOfFileSystem(this, path)
+internal fun NodeFs.fileSystemType(path: NodeBuffer): Double = typeOfFileSystem(this, path)
 
 private fun changeGroup(
     fs: NodeFs,
-    path: String,
+    path: NodeBuffer,
     gid: Double,
 ): Unit = js("fs.chownSync(path, -1, gid)")
 
 private fun setTimes(
     fs: NodeFs,
-    path: String,
+    path: NodeBuffer,
     seconds: Double,
 ): Unit = js("fs.utimesSync(path, String(seconds), String(seconds))")
 
@@ -64,5 +66,5 @@ private fun readFrom(
 
 private fun typeOfFileSystem(
     fs: NodeFs,
-    path: String,
+    path: NodeBuffer,
 ): Double = js("fs.statfsSync(path).type")

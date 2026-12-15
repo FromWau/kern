@@ -1,4 +1,5 @@
 package = com.fromwau.kern.fs.openat
+noStringConversion = kern_fs_openat
 ---
 #include <fcntl.h>
 

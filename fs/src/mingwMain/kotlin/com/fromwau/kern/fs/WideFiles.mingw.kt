@@ -3,6 +3,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toWideString
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.MemScope
@@ -12,7 +15,7 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKStringFromUtf16
-import kotlinx.io.files.Path
+import kotlinx.io.RawSource
 import platform.windows.ERROR_NO_MORE_FILES
 import platform.windows.FindClose
 import platform.windows.GetFullPathNameW
@@ -28,14 +31,15 @@ import com.fromwau.kern.fs.win32.kern_fs_FindNextFileW as FindNextFileW
  * such as `\\.\COM3` keeps its own prefix.
  */
 internal fun Path.windowsName(): String {
-    val written = toString()
+    val written = toWideString()
     // GetFullPathNameW would trim a trailing dot or space even behind the prefix, which is there to keep them.
     if (written.startsWith(VERBATIM_PREFIX)) return written.replace('/', '\\')
     return memScoped { prefixed(written) }
 }
 
+/** This path as fs's own wide calls take it, for a kern module that makes such a call itself. */
 @InternalKernApi
-public actual fun Path.systemName(): String = windowsName()
+public fun Path.systemName(): String = windowsName()
 
 private fun MemScope.prefixed(written: String): String {
     val buffer = allocArray<WCHARVar>(LONGEST_PATH)
@@ -44,8 +48,10 @@ private fun MemScope.prefixed(written: String): String {
     return verbatimOf(buffer.toKStringFromUtf16())
 }
 
-/** The calls kotlinx-io makes through the ANSI APIs here, made through the wide ones. */
+/** fs's calls by path, made through the wide Windows APIs. */
 internal object WideFileCalls : FileCalls {
+    override fun source(path: Path): RawSource = openFileSource(path)
+
     override fun list(folder: Path): Collection<Path> = memScoped {
         val found = alloc<WIN32_FIND_DATAW>()
         val search = FindFirstFileW(folder.windowsName() + "\\*", found.ptr)
@@ -53,8 +59,8 @@ internal object WideFileCalls : FileCalls {
         try {
             buildList {
                 do {
-                    val name = found.cFileName.toKStringFromUtf16()
-                    if (!name.isDotName()) add(Path(folder, name))
+                    val name = OsString(found.cFileName.toKStringFromUtf16())
+                    if (!name.isDotName()) add(folder / name)
                 } while (FindNextFileW(search, found.ptr) != 0)
                 val error = lastWindowsError()
                 if (error != ERROR_NO_MORE_FILES.convert<UInt>()) throw windowsFailure(error, folder)

@@ -1,6 +1,6 @@
 package com.fromwau.kern.fs
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 // kern's held folders are built on POSIX openat, which WASI does not compile, so a folder being removed is reached by
 // its path, as on Node.

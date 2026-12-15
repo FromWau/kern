@@ -1,6 +1,6 @@
 package com.fromwau.kern.exec
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 /**
  * A program to start and how to start it.

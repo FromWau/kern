@@ -2,6 +2,8 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -32,7 +34,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.writeString
 import org.junit.jupiter.api.Assumptions.assumeFalse
@@ -72,7 +73,7 @@ class FileWritesJvmTest {
         assertEquals("new", file.readRaw())
         assertNotEquals(before, file.inode())
         assertEquals(owned, Files.getPosixFilePermissions(Paths.get(file.toString())))
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), SystemFileSystem.list(dir.io).map { it.toKernPath() }.toList())
     }
 
     @Test
@@ -104,11 +105,11 @@ class FileWritesJvmTest {
         val backup = copyFile(from = file, to = backupPath)
         file.writeRaw("half")
 
-        assertNull(undoFailure(Undo.Restore(backupPath, backup), PathFolder(file.parent), file.name))
+        assertNull(undoFailure(Undo.Restore(backupPath, backup), PathFolder(file.parentOrNull()), file.nameOrEmpty()))
 
         assertEquals(file.inode(), other.inode())
         assertEquals("old", other.readRaw())
-        assertEquals(setOf(file, other), SystemFileSystem.list(dir).toSet())
+        assertEquals(setOf(file, other), SystemFileSystem.list(dir.io).map { it.toKernPath() }.toSet())
     }
 
     @Test
@@ -181,7 +182,7 @@ class FileWritesJvmTest {
 
     @Test
     fun `leftovers of a symlink that loops are Inaccessible`() {
-        Files.createSymbolicLink(Paths.get(link.toString()), Paths.get(link.name))
+        Files.createSymbolicLink(Paths.get(link.toString()), Paths.get(link.nameOrEmpty().toString()))
 
         assertEquals(link, link.leftoverCopies<Leftover.Backup>().assertError<FileError.Inaccessible>().path)
         assertEquals(link, link.leftoverCopies<Leftover.Temp>().assertError<FileError.Inaccessible>().path)
@@ -356,8 +357,8 @@ class FileWritesJvmTest {
             assertEquals(SystemCause.Denied, failure.cause)
             assertIs<AccessDeniedException>(failure.exception)
             val temp = assertIs<FailedAt.Temp>(failure.at).path
-            assertEquals(readOnly, temp.parent)
-            assertTrue(temp.name.startsWith(".a.toml.") && temp.name.endsWith(".tmp"))
+            assertEquals(readOnly, temp.parentOrNull())
+            assertTrue(temp.nameOrEmpty().startsWithText(".a.toml.") && temp.nameOrEmpty().endsWithText(".tmp"))
         } finally {
             File(readOnly.toString()).setWritable(true)
         }
@@ -401,8 +402,8 @@ class FileWritesJvmTest {
             assertEquals(link, failure.path)
             assertEquals(SystemCause.Denied, failure.cause)
             val temp = assertIs<FailedAt.Temp>(failure.at).path
-            assertEquals(readOnly, temp.parent)
-            assertTrue(temp.name.startsWith(".theirs.toml.") && temp.name.endsWith(".tmp"))
+            assertEquals(readOnly, temp.parentOrNull())
+            assertTrue(temp.nameOrEmpty().startsWithText(".theirs.toml.") && temp.nameOrEmpty().endsWithText(".tmp"))
             assertEquals("old", target.readRaw())
         } finally {
             File(readOnly.toString()).setWritable(true)
@@ -460,7 +461,7 @@ class FileWritesJvmTest {
     }
 
     @Test
-    fun `a typed exception kotlinx-io wraps in its own still gives its cause`() {
+    fun `a typed exception wrapped in another still gives its cause`() {
         assertEquals(SystemCause.ReadOnly, IOException("Move failed", ReadOnlyFileSystemException()).ioCause())
     }
 
@@ -684,10 +685,10 @@ class FileWritesJvmTest {
         file.writeRaw("half")
         Files.setPosixFilePermissions(Paths.get(backupPath.toString()), PosixFilePermissions.fromString("-w-------"))
 
-        assertNull(undoFailure(Undo.Restore(backupPath, backup), PathFolder(file.parent), file.name))
+        assertNull(undoFailure(Undo.Restore(backupPath, backup), PathFolder(file.parentOrNull()), file.nameOrEmpty()))
 
         assertEquals("old", file.readRaw())
-        assertFalse(SystemFileSystem.exists(backupPath))
+        assertFalse(SystemFileSystem.exists(backupPath.io))
     }
 
     @Test
@@ -958,9 +959,9 @@ class FileWritesJvmTest {
         }) { it.writeString("new") }
 
         written.assertError<FileError.WriteFailed>()
-        assertTrue(assertNotNull(copiedTo).name.endsWith(".bak.part"))
+        assertTrue(assertNotNull(copiedTo).nameOrEmpty().endsWithText(".bak.part"))
         assertEquals("old", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), SystemFileSystem.list(dir.io).map { it.toKernPath() }.toList())
     }
 
     @Test

@@ -1,11 +1,11 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.io.buffered
-import kotlinx.io.files.Path
 import kotlinx.io.readString
 
 /**

@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 class LeftoverViaTest {
     private val dir = newTempDir()
@@ -89,14 +89,14 @@ class LeftoverViaTest {
         if (!chmodHere) return println(NO_CHMOD)
         val file = leaveBackupInDotfiles()
         val link = links.make(root() / "x", Path("../dotfiles"))
-        val inLink = Path("x") / "b" / "l.md"
+        val inLink = "x/b/l.md"
         val writer = dir.writer()
             .assertSuccess()
             .use { it.writer("root") }
             .assertSuccess()
 
         val byPath = (root() / inLink).writeText("new").assertError<FileError.PendingBackup>()
-        val byWriter = writer.writeText(inLink.toString(), "new").assertError<FileError.PendingBackup>()
+        val byWriter = writer.writeText(inLink, "new").assertError<FileError.PendingBackup>()
 
         assertEquals(null, byPath.backup.via)
         assertEquals(null, byWriter.backup.via)

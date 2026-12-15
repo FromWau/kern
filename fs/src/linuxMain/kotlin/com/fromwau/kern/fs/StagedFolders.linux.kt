@@ -1,8 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.cName
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
 import platform.linux.SYS_renameat2
 import platform.posix.errno
@@ -12,15 +13,15 @@ import platform.posix.syscall
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun renameExclusiveAt(
     folder: Int,
-    from: String,
-    to: String,
+    from: OsString,
+    to: OsString,
 ): Int = memScoped {
     val renamed = syscall(
         SYS_renameat2.toLong(),
         folder.toLong(),
-        from.cstr.ptr,
+        cName(from),
         folder.toLong(),
-        to.cstr.ptr,
+        cName(to),
         RENAME_NOREPLACE,
     )
     if (renamed == 0L) 0 else errno

@@ -1,14 +1,17 @@
 package com.fromwau.kern.dirs.usage
 
 import com.fromwau.kern.dirs.BaseDirs
+import com.fromwau.kern.dirs.absolute
+import com.fromwau.kern.dirs.absolutePath
+import com.fromwau.kern.dirs.xdgList
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
-import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class SystemFoldersTest {
-    private val env = mapOf("HOME" to "/home/test", "XDG_DATA_DIRS" to "/opt/x/share:/usr/share")
+    private val env = mapOf("HOME" to absolute("/home/test"), "XDG_DATA_DIRS" to xdgList("/opt/x/share", "/usr/share"))
 
     @Test
     fun `an app searches its own config and then each system config folder`() {
@@ -18,7 +21,10 @@ class SystemFoldersTest {
 
         val candidates = (listOf(dirs.config) + dirs.configDirs).map { Path(it, "defaults.toml") }
 
-        val expected = listOf(Path("/home/test/.config/myapp/defaults.toml"), Path("/etc/xdg/myapp/defaults.toml"))
+        val expected = listOf(
+            absolutePath("/home/test/.config/myapp/defaults.toml"),
+            Path("/etc/xdg/myapp/defaults.toml"),
+        )
         assertEquals(expected, candidates)
     }
 
@@ -29,9 +35,9 @@ class SystemFoldersTest {
         val applications = (listOf(base.dataHome) + base.dataDirs).map { Path(it, "applications") }
 
         val expected = listOf(
-            Path("/home/test/.local/share/applications"),
-            Path("/opt/x/share/applications"),
-            Path("/usr/share/applications"),
+            absolutePath("/home/test/.local/share/applications"),
+            absolutePath("/opt/x/share/applications"),
+            absolutePath("/usr/share/applications"),
         )
         assertEquals(expected, applications)
     }

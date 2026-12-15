@@ -9,6 +9,8 @@ import com.fromwau.kern.exec.spawn.kern_exec_spawn
 import com.fromwau.kern.exec.spawn.kern_exec_start_thread
 import com.fromwau.kern.exec.spawn.kern_exec_write_all
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -92,10 +94,10 @@ internal object LinuxStarter : ChildStarter {
         val error = alloc<IntVar>()
         val pidfd = alloc<IntVar>()
         val result = kern_exec_spawn(
-            program,
+            cPath(Path(program)),
             cStrings(command.argv.map { it.encodeUtf8() }),
             cStrings(environment),
-            command.workingDirectory?.toString(),
+            command.workingDirectory?.let { cPath(it) },
             fds.stdinChild,
             fds.stdoutChild,
             fds.stderrChild,
@@ -122,11 +124,11 @@ private object LinuxStreamCalls : StreamCalls {
     override fun duplicate(fd: Int): CallAnswer = opened(fcntl(fd, F_DUPFD_CLOEXEC, 3))
 
     override fun openOutputFile(
-        path: String,
+        path: Path,
         append: Boolean,
     ): CallAnswer {
         val flags = O_WRONLY or O_CREAT or O_NOCTTY or O_CLOEXEC or if (append) O_APPEND else O_TRUNC
-        return opened(open(path, flags, NEW_FILE_MODE))
+        return opened(memScoped { open(cPath(path), flags, NEW_FILE_MODE) })
     }
 
     override fun eventfd(): CallAnswer = opened(kern_exec_eventfd())

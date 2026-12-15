@@ -17,6 +17,8 @@ import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.ffm.libcHandleOrNull
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -32,7 +34,6 @@ import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.io.Buffer
-import kotlinx.io.files.Path
 import kotlinx.io.readByteArray
 import kotlinx.io.writeIntLe
 
@@ -240,12 +241,13 @@ private class FfmStreamCalls(private val arena: Arena) : StreamCalls {
     override fun duplicate(fd: Int): CallAnswer = opened(Libc.duplicate(state, fd, 3L))
 
     override fun openOutputFile(
-        path: String,
+        path: Path,
         append: Boolean,
     ): CallAnswer {
         val created = OpenFlag.WRONLY.bit or OpenFlag.CREAT.bit or OpenFlag.NOCTTY.bit or OpenFlag.CLOEXEC.bit
         val flags = created or (if (append) OpenFlag.APPEND else OpenFlag.TRUNC).bit
-        return opened(Libc.open.invokeWithArguments(state, cString(arena, path), flags, NEW_FILE_MODE) as Int)
+        val name = cString(arena, path.encodedBytes())
+        return opened(Libc.open.invokeWithArguments(state, name, flags, NEW_FILE_MODE) as Int)
     }
 
     override fun eventfd(): CallAnswer {
@@ -270,7 +272,7 @@ private fun spawnByHelper(
     overrides: HelperOverrides? = testHelper.get(),
 ): Result<Spawned, ExecError.StartError> {
     overrides?.path?.let {
-        return spawn(command, name, program, environment, fds, overrides, HelperStart(it.toString(), file = it))
+        return spawn(command, name, program, environment, fds, overrides, HelperStart(it.encodedBytes(), file = it))
     }
     if (overrides?.cache == null && (overrides?.cacheFolder != null || overrides?.noMemfd != null)) {
         val made = when (val answer = makeSpawnHelper(overrides.cacheFolder, memfd = overrides.noMemfd == null)) {
@@ -295,11 +297,11 @@ private fun spawnByHelper(
  * is the file it was read from, null for a memfd.
  */
 private class HelperStart(
-    val path: String,
+    val path: ByteArray,
     val fd: Int = -1,
     val file: Path?,
 ) {
-    constructor(helper: SpawnHelperFd) : this("/proc/self/fd/$HELPER_IMAGE", helper.fd, helper.file)
+    constructor(helper: SpawnHelperFd) : this("/proc/self/fd/$HELPER_IMAGE".encodeUtf8(), helper.fd, helper.file)
 }
 
 // Kept below the descriptors the start closes before its exec, which would otherwise close the one being run.
@@ -396,7 +398,7 @@ private fun posixSpawnHelper(
             cString(arena, helper.path),
             actions,
             MemorySegment.NULL,
-            cStrings(arena, listOf(helper.path, "$protocol", "$HELPER_SOCKET").map { it.encodeUtf8() }),
+            cStrings(arena, listOf(helper.path, "$protocol".encodeUtf8(), "$HELPER_SOCKET".encodeUtf8())),
             cStrings(arena, emptyList()),
         ) as Int
         return if (failure != 0) Err(HelperNotStarted(failure)) else Ok(pid.get(JAVA_INT, 0))
@@ -462,13 +464,13 @@ private fun startRequest(
         body.writeIntLe(bytes.size)
         body.write(bytes)
     }
-    val directory = command.workingDirectory?.toString()
+    val directory = command.workingDirectory?.encodedBytes()
     body.writeIntLe(
         (if (command.newSession) SpawnRequestFlag.NewSession.bit else 0) or
             (if (directory != null) SpawnRequestFlag.HasDirectory.bit else 0),
     )
-    field(program.encodeUtf8())
-    directory?.let { field(it.encodeUtf8()) }
+    field(Path(program).encodedBytes())
+    directory?.let(::field)
     body.writeIntLe(command.argv.size)
     command.argv.forEach { field(it.encodeUtf8()) }
     body.writeIntLe(environment.size)

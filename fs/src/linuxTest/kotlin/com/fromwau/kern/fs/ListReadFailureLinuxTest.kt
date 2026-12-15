@@ -45,6 +45,8 @@ class ListReadFailureLinuxTest {
     fun `a folder read to its end lists every entry`() {
         for (name in listOf("a.txt", "b.txt", "c.txt")) (dir / name).writeRaw(name)
 
-        assertEquals(listOf("a.txt", "b.txt", "c.txt"), dir.listWith(PosixFileCalls()).assertSuccess().map { it.name })
+        val listed = dir.listWith(PosixFileCalls()).assertSuccess()
+
+        assertEquals(listOf("a.txt", "b.txt", "c.txt"), listed.map { it.nameOrEmpty().toString() })
     }
 }

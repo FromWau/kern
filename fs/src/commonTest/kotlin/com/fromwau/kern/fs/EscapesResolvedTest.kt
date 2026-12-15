@@ -1,11 +1,11 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 /** Where [FileError.Escapes] says a link leading out of a [Writer]'s root leads. */
 class EscapesResolvedTest {
@@ -50,7 +50,9 @@ class EscapesResolvedTest {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "host", Path("../outside/./hostname"))
 
-        assertEquals(escapes("host", Path(checkNotNull(root.parent), "outside", "hostname")), writer.readText("host"))
+        val outside = Path(checkNotNull(root.parentOrNull()), "outside", "hostname")
+
+        assertEquals(escapes("host", outside), writer.readText("host"))
     }
 
     @Test
@@ -76,7 +78,7 @@ class EscapesResolvedTest {
 
         val switched = writer.switchSymlink("lib/up", Path("../.."))
 
-        assertEquals(escapes("lib/up", checkNotNull(root.parent)), switched)
+        assertEquals(escapes("lib/up", checkNotNull(root.parentOrNull())), switched)
     }
 
     @Test
@@ -84,6 +86,6 @@ class EscapesResolvedTest {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(rootPath / "up", Path("../outside/hostname/.."))
 
-        assertEquals(escapes("up/f", Path(checkNotNull(root.parent), "outside")), writer.realName("up/f"))
+        assertEquals(escapes("up/f", Path(checkNotNull(root.parentOrNull()), "outside")), writer.realName("up/f"))
     }
 }

@@ -1,12 +1,13 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
@@ -48,6 +49,6 @@ class BindMountJvmTest {
         val printed = run.output.lines().filter { it.isNotBlank() && !it.startsWith("Picked up ") }
         assertEquals(listOf("Atomic Busy", "Replace Busy", "Auto InPlace"), printed, run.output)
         assertEquals("auto", source.readRaw())
-        assertEquals(setOf("source", "mounted"), SystemFileSystem.list(dir).map { it.name }.toSet())
+        assertEquals(setOf("source", "mounted"), SystemFileSystem.list(dir.io).map { it.name }.toSet())
     }
 }

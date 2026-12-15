@@ -6,13 +6,15 @@ import com.fromwau.kern.fs.WriteMode
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.delete
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.permissions
 import com.fromwau.kern.fs.readSymlink
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -29,7 +31,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -64,7 +65,7 @@ class ChangesTest {
     }
 
     // The system's watch where it watches folders here, else lookups, as on the JVM on macOS.
-    private val systemOrPoll = (openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker)
+    private val systemOrPoll = (openFolderWaker(mapOf(dir to setOf(OsString("app.toml")))) as? FolderWaker)
         ?.use { Watch.System() }
         ?: Watch.Poll(1.seconds)
 
@@ -293,8 +294,8 @@ class ChangesTest {
  */
 internal fun openWatchDescriptors(): Int? {
     val descriptors = Path("/proc/self/fd")
-    if (!SystemFileSystem.exists(descriptors)) return null
-    return SystemFileSystem.list(descriptors).count {
+    if (!SystemFileSystem.exists(descriptors.io)) return null
+    return SystemFileSystem.list(descriptors.io).map { it.toKernPath() }.count {
         !runtimeOpensDescriptors || it.readSymlink().getOrNull()?.toString() == "anon_inode:inotify"
     }
 }

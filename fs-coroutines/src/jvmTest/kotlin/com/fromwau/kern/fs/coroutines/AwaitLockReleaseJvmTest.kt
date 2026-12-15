@@ -4,7 +4,6 @@ import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.fs.FileLocks
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.realPath
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.result.assertSuccess
@@ -16,7 +15,7 @@ import java.nio.file.Files
 import kotlin.io.path.Path as JavaPath
 import kotlin.io.path.listDirectoryEntries
 import kotlinx.coroutines.test.runTest
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

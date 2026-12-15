@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import java.io.IOException
 import kotlin.test.AfterTest
@@ -8,7 +9,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
 class LongPathMirrorJvmTest {
@@ -20,7 +20,7 @@ class LongPathMirrorJvmTest {
     @AfterTest
     fun cleanUp() {
         // rm removes each entry by its folder, so it reaches below PATH_MAX where a path cannot.
-        if (SystemFileSystem.exists(src)) {
+        if (SystemFileSystem.exists(src.io)) {
             val _ = shell("rm -rf \"\$1\"", src)
         }
         dir.deleteTree()
@@ -55,7 +55,8 @@ class LongPathMirrorJvmTest {
         val failure = report.failures.single()
         assertEquals(SystemCause.NameTooLong, assertIs<FileError.Inaccessible>(failure.error).cause)
         assertTrue(failure.path.toString().encodeToByteArray().size >= PATH_MAX_BYTES, failure.path.toString())
-        assertTrue(SystemFileSystem.metadataOrNull(dst / checkNotNull(failure.relative.parent))?.isDirectory == true)
+        val folder = dst / checkNotNull(failure.relative.parentOrNull())
+        assertTrue(SystemFileSystem.metadataOrNull(folder.io)?.isDirectory == true)
     }
 
     private companion object {

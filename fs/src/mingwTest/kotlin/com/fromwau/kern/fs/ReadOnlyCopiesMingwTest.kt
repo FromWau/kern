@@ -1,10 +1,10 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 /** The read-only flag, which refuses the opens that write a file, goes on a copy only once its content is in. */
 class ReadOnlyCopiesMingwTest {

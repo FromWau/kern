@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -12,12 +13,12 @@ import kotlinx.cinterop.value
 import kotlinx.io.Buffer
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
-import kotlinx.io.files.Path
 import kotlinx.io.readByteArray
 import platform.windows.CREATE_NEW
 import platform.windows.DWORDVar
 import platform.windows.ERROR_ACCESS_DENIED
 import platform.windows.ERROR_BROKEN_PIPE
+import platform.windows.ERROR_INVALID_NAME
 import platform.windows.FILE_APPEND_DATA
 import platform.windows.FILE_READ_ATTRIBUTES
 import platform.windows.FILE_TYPE_DISK
@@ -43,9 +44,12 @@ internal actual fun openFileSource(
     val access = GENERIC_READ.convert<UInt>() or FILE_READ_ATTRIBUTES.convert<UInt>()
     val handle = openHandle(path, access, OPEN_EXISTING) ?: run {
         val error = lastWindowsError()
-        // A folder opens only with backup semantics, so a refusal is looked into. Not before the open: a lookup opens
-        // what it looks at, and an open of a named pipe takes one of its server's instances.
-        if (error == ERROR_ACCESS_DENIED.convert<UInt>()) refuseNotRegularAt(path, streams)
+        // A folder opens only with backup semantics, so a refusal is looked into, as is a folder named with a trailing
+        // separator, which Windows refuses as an invalid name. Not before the open: a lookup opens what it looks at,
+        // and an open of a named pipe takes one of its server's instances.
+        val folderRefused = error == ERROR_ACCESS_DENIED.convert<UInt>() ||
+            error == ERROR_INVALID_NAME.convert<UInt>() && path.hasTrailingSeparator
+        if (folderRefused) refuseNotRegularAt(path, streams)
         throw windowsFailure(error, path)
     }
     val type = handleTypeOf(handle)

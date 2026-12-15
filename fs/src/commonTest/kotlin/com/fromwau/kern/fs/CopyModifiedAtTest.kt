@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.setModifiedAt
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 class CopyModifiedAtTest {
     private val dir = newTempDir()

@@ -13,7 +13,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.map
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.CountDownLatch

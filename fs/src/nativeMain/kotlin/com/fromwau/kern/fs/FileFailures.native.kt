@@ -1,14 +1,14 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
-import kotlinx.io.files.Path
 import platform.posix.errno
 import platform.posix.strerror
 
-// kotlinx-io's native exceptions carry only a message, which is never read for a cause.
+// A native call's failure is an OsCallFailure carrying its own cause; any other exception names none.
 internal actual fun Throwable.platformCause(): SystemCause = SystemCause.Other
 
 /**

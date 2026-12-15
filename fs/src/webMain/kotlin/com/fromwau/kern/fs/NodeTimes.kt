@@ -2,7 +2,8 @@
 
 package com.fromwau.kern.fs
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toNodeBuffer
 import kotlin.time.Instant
 
 /**
@@ -15,8 +16,8 @@ internal fun setModifiedAt(
     path: Path,
     time: Instant,
 ) {
-    val calls = timeCalls ?: return nodeCall(path) { nodeFs.utimesSync(path.toString(), time.asSeconds()) }
-    val errno = calls.utimensat(path.toString(), time.epochSeconds.toDouble(), time.nanosecondsOfSecond)
+    val calls = timeCalls ?: return nodeCall(path) { nodeFs.utimesSync(path.toNodeBuffer(), time.asSeconds()) }
+    val errno = calls.utimensat(path.toNodeBuffer(), time.epochSeconds.toDouble(), time.nanosecondsOfSecond)
     if (errno != 0) throw errnoFailure(path, errno)
 }
 

@@ -9,6 +9,7 @@ import com.fromwau.kern.logger.Flushed
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -29,7 +30,6 @@ import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
 class FileSinkFailuresTest {
@@ -78,7 +78,7 @@ class FileSinkFailuresTest {
 
     /** Moves [from] to [to]; false, after saying so, where an open file cannot be moved, as on the JVM on Windows. */
     private fun moved(from: Path, to: Path): Boolean = try {
-        SystemFileSystem.atomicMove(from, to)
+        SystemFileSystem.atomicMove(from.io, to.io)
         true
     } catch (_: Exception) {
         println("skipped on this platform: an open log file cannot be moved")
@@ -270,7 +270,7 @@ class FileSinkFailuresTest {
         val closed = sink.close()
 
         assertEquals(Ok(Unit), closed)
-        assertFalse(SystemFileSystem.exists(file), "a new file was started at the path")
+        assertFalse(SystemFileSystem.exists(file.io), "a new file was started at the path")
     }
 
     @Test
@@ -304,7 +304,7 @@ class FileSinkFailuresTest {
         if (!movedAway) return
 
         assertEquals(Ok(Unit), closed)
-        assertFalse(SystemFileSystem.exists(file), "a new file was started at the path")
+        assertFalse(SystemFileSystem.exists(file.io), "a new file was started at the path")
         assertEquals(listOf("first", "second"), rotated.messages())
         assertTrue(rotated.readRaw().endsWith("\n"))
     }

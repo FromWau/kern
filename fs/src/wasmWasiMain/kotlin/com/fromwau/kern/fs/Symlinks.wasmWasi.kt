@@ -3,26 +3,28 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
-import kotlinx.io.files.Path
 
 internal actual fun createLink(
     path: Path,
     target: Path,
-): Exception? = failureOrNull { symlinkAt(path, target.toString()) }
+): Exception? = failureOrNull { symlinkAt(path, target.toOsString()) }
 
-/** Makes [path] a symlink holding [text] as it is. */
+/** Makes [path] a symlink holding [target] as it is. */
 internal fun symlinkAt(
     path: Path,
-    text: String,
+    target: OsString,
 ) {
     val at = path.wasiPath()
     withScopedMemoryAllocator { allocator ->
-        val target = allocator.utf8(text)
-        val name = allocator.utf8(at.relative)
-        wasiCall(path) { pathSymlink(target.address, target.length, at.fd, name.address, name.length) }
+        val text = allocator.units(target)
+        val name = allocator.units(at.relative)
+        wasiCall(path) { pathSymlink(text.address, text.length, at.fd, name.address, name.length) }
     }
 }
 
@@ -35,8 +37,8 @@ public actual fun createHardLink(
     val source = target.wasiPath()
     val at = path.wasiPath()
     withScopedMemoryAllocator { allocator ->
-        val oldName = allocator.utf8(source.relative)
-        val newName = allocator.utf8(at.relative)
+        val oldName = allocator.units(source.relative)
+        val newName = allocator.units(at.relative)
         wasiCall(path) {
             pathLink(
                 oldFd = source.fd,
@@ -53,13 +55,13 @@ public actual fun createHardLink(
 
 internal actual fun isSymlink(path: Path): Boolean = typeOrNull(path, followLinks = false) == FileType.Symlink
 
-internal actual fun readLinkText(path: Path): String = readLinkText(path, LONGEST_LINK_BYTES)
+internal actual fun readLinkTarget(path: Path): OsString = readLinkWithin(path, LONGEST_LINK_BYTES)
 
-/** [readLinkText], throwing `ENAMETOOLONG` for a target that does not fit in [maxBytes]. */
-internal fun readLinkText(
+/** [readLinkTarget], throwing `ENAMETOOLONG` for a target that does not fit in [maxBytes]. */
+internal fun readLinkWithin(
     path: Path,
     maxBytes: Int,
-): String {
+): OsString {
     var size = minOf(FIRST_LINK_BUFFER_BYTES, maxBytes)
     while (true) {
         readLinkInto(path, size)?.let { return it }
@@ -72,10 +74,10 @@ internal fun readLinkText(
 private fun readLinkInto(
     path: Path,
     size: Int,
-): String? {
+): OsString? {
     val at = path.wasiPath()
     return withScopedMemoryAllocator { allocator ->
-        val name = allocator.utf8(at.relative)
+        val name = allocator.units(at.relative)
         val buffer = allocator.allocate(size)
         val used = allocator.allocate(Int.SIZE_BYTES)
         val errno = pathReadlink(at.fd, name.address, name.length, buffer.address.toInt(), size, used.address.toInt())
@@ -83,7 +85,7 @@ private fun readLinkInto(
             errno == Errno.ENOBUFS.wasi -> null
             errno != SUCCESS -> throw wasiFailure(path, errno)
             used.loadInt() >= size -> null
-            else -> buffer.bytes(used.loadInt()).decodeToString()
+            else -> OsString.fromSystemBytes(buffer.bytes(used.loadInt()))
         }
     }
 }
@@ -105,25 +107,31 @@ internal actual fun moveLink(
 internal actual fun realPath(path: Path): Path = resolveReal(path, ::entryAt)
 
 private fun entryAt(path: Path): Entry {
-    if (resolveIn(preopens, path) == null && path.leadsToAPreopen()) return Entry.Folder
+    if (resolveIn(preopens, path) == null && leadsToAPreopen(preopens, path)) return Entry.Folder
     return when (statAt(path, follow = false).fileType()) {
         FileType.Directory -> Entry.Folder
-        FileType.Symlink -> Entry.Link(readLinkText(path))
+        FileType.Symlink -> Entry.Link(readLinkTarget(path))
         else -> Entry.Other
     }
 }
 
-// A folder above a preopen, such as `/` above `/tmp`, is no file the host lets this program see, but it is there.
-private fun Path.leadsToAPreopen(): Boolean {
-    val names = toString().trim('/')
-    return preopens.any { it.prefix.trimEnd('/').startsWith("$names/") }
+/** Whether [path] is a folder above one of [preopens], which is there though the host shows this program none of it. */
+internal fun leadsToAPreopen(
+    preopens: List<Preopen>,
+    path: Path,
+): Boolean {
+    val names = path.components()
+    return preopens.any { preopen ->
+        val below = (Path("/") / preopen.prefix).components()
+        below.size > names.size && below.subList(0, names.size) == names
+    }
 }
 
-/** What a name is, as [resolveReal] needs it: a folder, a link holding [Link.text], or anything else. */
+/** What a name is, as [resolveReal] needs it: a folder, a link holding [Link.target], or anything else. */
 internal sealed interface Entry {
     data object Folder : Entry
 
-    data class Link(val text: String) : Entry
+    data class Link(val target: OsString) : Entry
 
     data object Other : Entry
 }
@@ -137,16 +145,16 @@ internal fun resolveReal(
     path: Path,
     entryAt: (Path) -> Entry,
 ): Path {
-    val names = ArrayDeque(path.toString().namesIn())
-    val real = mutableListOf<String>()
+    val names = ArrayDeque(path.toOsString().namesIn())
+    val real = mutableListOf<OsString>()
     var links = 0
     var belowFile = false
     while (names.isNotEmpty()) {
         val name = names.removeFirst()
         if (belowFile) throw wasiFailure(real.asPath(), Errno.ENOTDIR.wasi)
         when (name) {
-            "." -> continue
-            ".." -> {
+            CURRENT_DIR -> continue
+            PARENT_DIR -> {
                 real.removeLastOrNull()
                 continue
             }
@@ -157,19 +165,16 @@ internal fun resolveReal(
             Entry.Other -> belowFile = true
             is Entry.Link -> {
                 if (++links > LINKS_FOLLOWED) throw wasiFailure(path, Errno.ELOOP.wasi)
-                if (entry.text.isEmpty()) throw wasiFailure(real.asPath(), Errno.ENOENT.wasi)
+                if (entry.target.isEmpty()) throw wasiFailure(real.asPath(), Errno.ENOENT.wasi)
                 real.removeLast()
-                if (entry.text.startsWith('/')) real.clear()
-                names.addAll(0, entry.text.namesIn() + folderOnlyEnd(entry.text))
+                if (entry.target.startsWithText("/")) real.clear()
+                names.addAll(0, entry.target.namesIn() + folderOnlyEnd(entry.target))
             }
         }
     }
     return real.asPath()
 }
 
-private fun String.namesIn(): List<String> = split('/').filter { it.isNotEmpty() }
+private fun OsString.namesIn(): List<OsString> = namesBetweenSlashes().filterNot { it.isEmpty() }
 
-private fun List<String>.asPath(): Path = Path("/${joinToString("/")}")
-
-@InternalKernApi
-public actual fun Path.systemName(): String = toString()
+private fun List<OsString>.asPath(): Path = fold(Path("/")) { path, name -> path / name }

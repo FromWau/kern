@@ -8,12 +8,12 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.map
-import kotlinx.io.files.Path
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File

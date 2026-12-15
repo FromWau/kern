@@ -3,15 +3,16 @@
 package com.fromwau.kern.env
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.decodeUtf8
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.readBytes
-import kotlinx.io.files.Path
 import platform.posix.ENOENT
 import platform.posix.errno
 import platform.posix.free
@@ -22,7 +23,7 @@ internal actual fun workingDirectoryHere(): Result<Path, WorkingDirectoryError> 
     // No buffer: the C library allocates one as long as the name, so no name is too long.
     val name = getcwd(null, 0.convert()) ?: return Err(refusalOf(errno))
     return try {
-        Ok(Path(name.readBytes(strlen(name).convert()).decodeUtf8()))
+        Ok(Path(OsString.fromSystemBytes(name.readBytes(strlen(name).convert()))))
     } finally {
         free(name)
     }

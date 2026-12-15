@@ -1,7 +1,7 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals

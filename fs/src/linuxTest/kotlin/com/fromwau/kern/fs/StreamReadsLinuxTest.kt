@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -21,7 +22,6 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import platform.posix.ENXIO
 import platform.posix.O_NONBLOCK
@@ -212,7 +212,7 @@ class StreamReadsLinuxTest {
     @Test
     fun `the terminal read with streams by a process without one is Inaccessible`() {
         val terminal = Path("/dev/tty")
-        if (!SystemFileSystem.exists(terminal)) return println("skipped: no /dev/tty")
+        if (!SystemFileSystem.exists(terminal.io)) return println("skipped: no /dev/tty")
         if (hasControllingTerminal()) {
             val log = dir / "child.log"
             val status = runTestInNewSession(TERMINAL_TEST, log)

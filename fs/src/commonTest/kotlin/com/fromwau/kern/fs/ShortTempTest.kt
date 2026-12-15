@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -7,7 +8,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 class ShortTempTest {
     private val dir = newTempDir()
@@ -62,7 +62,7 @@ class ShortTempTest {
             Ok(WriteWay.Renamed),
             dir.writer()
                 .assertSuccess()
-                .use { it.writeText(link.name, "new", replaceLink = true) }
+                .use { it.writeText(link.nameOrEmpty(), "new", replaceLink = true) }
                 .way(),
         )
         assertEquals(Ok(false), link.isSymlink())

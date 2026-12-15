@@ -1,5 +1,6 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -9,7 +10,7 @@ import kotlinx.coroutines.delay
 
 /** Connects to the socket at [path]. */
 internal suspend fun connectTo(
-    path: String,
+    path: Path,
     calls: SocketCalls = systemSocketCalls,
     poller: SharedPoller = com.fromwau.kern.socket.poller,
 ): Result<Connection, SocketError> {

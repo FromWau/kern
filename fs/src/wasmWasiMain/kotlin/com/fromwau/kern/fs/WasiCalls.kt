@@ -4,10 +4,10 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import kotlin.time.Instant
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
-import kotlinx.io.files.Path
 
 /** The errno a preview1 call answers when it succeeded. */
 internal const val SUCCESS = 0
@@ -48,7 +48,7 @@ internal fun openAt(
 ): Int {
     val at = path.wasiPath()
     return withScopedMemoryAllocator { allocator ->
-        val name = allocator.utf8(at.relative)
+        val name = allocator.units(at.relative)
         val opened = allocator.allocate(Int.SIZE_BYTES)
         wasiCall(path) {
             pathOpen(
@@ -71,7 +71,7 @@ internal fun openAt(
 internal inline fun Path.callAt(call: (fd: Int, name: Int, length: Int) -> Int) {
     val at = wasiPath()
     withScopedMemoryAllocator { allocator ->
-        val name = allocator.utf8(at.relative)
+        val name = allocator.units(at.relative)
         wasiCall(this) { call(at.fd, name.address, name.length) }
     }
 }
@@ -89,7 +89,7 @@ internal fun statAt(
 ): WasiStat {
     val at = path.wasiPath()
     return withScopedMemoryAllocator { allocator ->
-        val name = allocator.utf8(at.relative)
+        val name = allocator.units(at.relative)
         val stat = allocator.allocate(FILESTAT_SIZE)
         wasiCall(path) {
             pathFilestatGet(at.fd, LookupFlag.following(follow), name.address, name.length, stat.address.toInt())

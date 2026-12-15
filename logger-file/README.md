@@ -15,7 +15,7 @@ implementation("com.fromwau.kern:logger-file:$kernVersion")
 import com.fromwau.kern.logger.*
 import com.fromwau.kern.logger.file.FileSink
 import com.fromwau.kern.result.*
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 fun main() {
     val file = FileSink(Path("app.log"), format = LogFormat.JSON)
@@ -86,7 +86,7 @@ state.close()
 
 **A file the user picked.** `FileSink(path, format, name, onFailure, capacity, drop)` appends to the file at `path`.
 
-- You hand over a finished kotlinx-io `Path`, and kern opens exactly that.
+- You hand over a finished kern `Path`, and kern opens exactly that.
 - It never expands a `~` and never picks a folder of its own.
 - Missing parent folders are created.
 

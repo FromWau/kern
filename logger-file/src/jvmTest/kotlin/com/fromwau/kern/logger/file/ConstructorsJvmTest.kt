@@ -4,7 +4,7 @@ import com.fromwau.kern.fs.Writer
 import com.fromwau.kern.logger.DropPolicy
 import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.SinkFailure
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

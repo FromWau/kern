@@ -3,6 +3,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -15,7 +16,6 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
-import kotlinx.io.files.Path
 import platform.windows.DWORDVar
 import platform.windows.ERROR_ACCESS_DENIED
 import platform.windows.FILE_APPEND_DATA
@@ -149,7 +149,7 @@ private fun fileIdAt(path: Path): Lookup {
     val handle = openExisting(path, FILE_READ_ATTRIBUTES.convert())
     if (handle == null) {
         val error = lastWindowsError()
-        return if (SystemCause.ofWindowsError(error) == SystemCause.NotFound) Lookup.Missing else Lookup.Failed(error)
+        return if (windowsCause(error, path) == SystemCause.NotFound) Lookup.Missing else Lookup.Failed(error)
     }
     try {
         return handle.fileKey()?.let { Lookup.Found(it) } ?: Lookup.Failed(lastWindowsError())

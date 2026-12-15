@@ -18,19 +18,20 @@ This program sends one line to the server at a socket file and prints the line i
 suspends, so a plain `main` calls it through `runBlocking`:
 
 ```kotlin
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.socket.SocketError
 import com.fromwau.kern.socket.UnixSocket
 import kotlinx.coroutines.runBlocking
 
-suspend fun ask(path: String, request: String): Result<String, SocketError> =
+suspend fun ask(path: Path, request: String): Result<String, SocketError> =
     UnixSocket.connect(path).flatMap { socket ->
         socket.use { it.write("$request\n".encodeToByteArray()).flatMap { _ -> it.readLine() } }
     }
 
 fun main() = runBlocking {
-    when (val answer = ask("/run/user/1000/myapp.sock", "status")) {
+    when (val answer = ask(Path("/run/user/1000/myapp.sock"), "status")) {
         is Result.Success -> println("the server says ${answer.value}")
         is Result.Error -> println("no answer: ${answer.error}")
     }
@@ -58,8 +59,8 @@ dependencies {
 
 - KMP consumers put it in `commonMain`.
 - Everything is in the package `com.fromwau.kern.socket`.
-- kern's `result` and `fs`, and kotlinx-coroutines, come along as `api`: reads suspend and answer a `Result`,
-  `lines()` is a `Flow`, and `listenPrivately` takes a `Path` and can fail with `fs`'s `FileError`.
+- kern's `result`, `path` and `fs`, and kotlinx-coroutines, come along as `api`: reads suspend and answer a `Result`,
+  `lines()` is a `Flow`, a socket's path is a kern `Path`, and `listenPrivately` can fail with `fs`'s `FileError`.
 - Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
 
 ## Talking to a server
@@ -67,13 +68,14 @@ dependencies {
 `UnixSocket.connect` returns a connected socket, or why there is none:
 
 ```kotlin
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.socket.SocketError
 import com.fromwau.kern.socket.UnixSocket
 
-suspend fun status(path: String): Result<String, SocketError> {
+suspend fun status(path: Path): Result<String, SocketError> {
     val socket = UnixSocket.connect(path).getOrElse { return Err(it) }
     return socket.use {
         it.write("status\n".encodeToByteArray()).getOrElse { error -> return Err(error) }
@@ -101,6 +103,7 @@ suspend fun status(path: String): Result<String, SocketError> {
 each one only this user may enter. `serve` hands every client to your block in a coroutine of its own:
 
 ```kotlin
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -110,7 +113,6 @@ import com.fromwau.kern.socket.PrivateListenError
 import com.fromwau.kern.socket.UnixSocketServer
 import com.fromwau.kern.socket.listenPrivately
 import com.fromwau.kern.socket.serve
-import kotlinx.io.files.Path
 
 suspend fun serveEcho(path: Path): EmptyResult<PrivateListenError> {
     val server = UnixSocketServer.listenPrivately(path).getOrElse { return Err(it) }
@@ -134,9 +136,9 @@ Another coroutine closes the server to stop it, such as on a shutdown request.
   program that may be started twice takes `fs`'s `singleInstance` lock before it listens.
 - Closing the server removes its socket file, so a client then finds `SocketError.NotFound` and not a dead socket.
   Closing it again does nothing.
-- A path that is empty, holds a NUL or holds half of a surrogate pair is refused before any system call, on `listen`
-  and `connect` alike, as `InvalidPath(path, problem)`: the system would make a socket another path names, which no
-  connect could reach and no close could remove.
+- A path that is empty or holds a NUL is refused before any system call, on `listen` and `connect` alike, as
+  `InvalidPath(path, problem)`: the system would make a socket another path names, which no connect could reach and
+  no close could remove. Any other path reaches the system as its bytes, so a name not in UTF-8 works too.
 - `accept()` takes one connection, for a server that runs its own loop. Accepts asked for at once take one each, in
   turn.
 
@@ -229,7 +231,7 @@ The JVM side calls Linux's libc through the JDK's foreign function API, which is
 
 | `SocketError` | when |
 |---|---|
-| `InvalidPath(path, problem)` | `path` names no socket: `problem` is `Empty`, `Nul` or `Unpaired` (half of a surrogate pair); nothing was asked of the system |
+| `InvalidPath(path, problem)` | `path` names no socket: `problem` is `Empty` or `Nul`; nothing was asked of the system |
 | `NotFound(path)` | nothing is at `path`, or a folder on the way is missing or is a file |
 | `Refused(path)` | a socket file is there but nothing accepts on it, as a server that died leaves behind |
 | `Closed` | the other end hung up or reset the connection, or this socket or server was closed, before the read or write was done |

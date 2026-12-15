@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.time.Duration
-import kotlinx.io.files.Path
 
 /** A native call reads a name only up to a NUL, so each path here would reach `new` if the platform saw it. */
 class InvalidNameTest {

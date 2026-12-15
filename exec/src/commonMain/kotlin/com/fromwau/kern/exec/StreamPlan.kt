@@ -2,10 +2,10 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 
 /** How a start opens the child's end of one standard stream, every descriptor close-on-exec. */
 internal sealed interface StreamPlan {
@@ -41,7 +41,7 @@ internal sealed interface StreamPlan {
      * appended to when [append] and emptied first when not; [requested] is the path the command gave for [stream].
      */
     data class File(
-        val path: String,
+        val path: Path,
         val append: Boolean,
         val requested: Path,
         val stream: ChildStream,

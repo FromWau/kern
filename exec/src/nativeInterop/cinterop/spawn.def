@@ -1,4 +1,5 @@
 package = com.fromwau.kern.exec.spawn
+noStringConversion = kern_exec_may_execute kern_exec_spawn
 ---
 #include "kern_exec_child.h"
 

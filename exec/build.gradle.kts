@@ -29,7 +29,7 @@ kotlin {
             // api: start returns a Result.
             api(project(":result"))
             // api: a Command's working directory is a Path.
-            api(libs.kotlinx.io.core)
+            api(project(":path"))
             // The child's output decoded as every kern module decodes text.
             implementation(project(":text"))
             // api: InvalidCommand names env's NameProblem, kern's one rule for a variable's name.
@@ -43,6 +43,8 @@ kotlin {
             implementation(project(":ffm"))
             // privateWriter, which checks and writes the spawn helper's cache folder.
             implementation(project(":fs"))
+            // The messages to the spawn helper, framed in a Buffer.
+            implementation(libs.kotlinx.io.core)
         }
 
         commonTest.dependencies {

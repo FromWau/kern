@@ -1,7 +1,7 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSHomeDirectory

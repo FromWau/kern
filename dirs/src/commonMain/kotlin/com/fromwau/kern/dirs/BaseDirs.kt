@@ -1,12 +1,12 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.text.oneNameProblem
 import kotlin.uuid.Uuid
-import kotlinx.io.files.Path
 
 /**
  * The platform's roots for each kind of app file, before any app name is applied. Get the current
@@ -116,15 +116,15 @@ public data class BaseDirs(
          * This account's own home, which [current] takes when `HOME` is unset, blank or relative, and on Windows native
          * `USERPROFILE`: the account database's on Linux native, Foundation's `NSHomeDirectory()` on macOS native,
          * `user.home` on the JVM, `os.homedir()` on Node and the profile folder `GetUserProfileDirectoryW` names on
-         * Windows native. Null where the platform has no such home, as on Android, iOS, WASI and in a browser, or when it
-         * is not an absolute path. Pass it to [fromXdg]
-         * to resolve a variable map as [current] resolves the real environment.
+         * Windows native. Null where the platform has no such home, as on Android, iOS, WASI and in a browser, or when
+         * it is not an absolute path. Pass it to [fromXdg] to resolve a variable map as [current] resolves the real
+         * environment.
          *
          * ```kotlin
          * val base = BaseDirs.fromXdg(variables, accountHome = BaseDirs.accountHome())
          * ```
          */
-        public fun accountHome(): Path? = platformAccountHome()?.let(::Path)
+        public fun accountHome(): Path? = platformAccountHome()
 
         /**
          * Every root in a folder of its own below [root], such as a test's scratch folder: `home`, `config`, `data`,
@@ -161,6 +161,11 @@ public data class BaseDirs(
          * val base = BaseDirs.fromXdg(mapOf("HOME" to "/home/test"), accountHome = null).getOrElse { error("$it") }
          * ```
          *
+         * It follows Linux's layout, and its defaults (`/tmp`, `/usr/local/share`, `/usr/share`, `/etc/xdg`) are POSIX
+         * paths, meaningful on a POSIX host. A value is absolute by the rules of the host it runs on: on Windows that
+         * takes a drive such as `C:\` or a share, so pass such values there. `/home/test` counts as relative on
+         * Windows and, without [accountHome], gives no home.
+         *
          * It touches the file system only to check that the folder `XDG_RUNTIME_DIR` names is private, as the Linux
          * factory does. That check can pass on Linux, native or on the JVM, on Apple native and on Android; on the JVM
          * on macOS and on Windows the folder counts as not private.
@@ -181,7 +186,7 @@ public data class BaseDirs(
             env: Map<String, String>,
             accountHome: Path?,
             strict: Boolean = false,
-        ): Result<BaseDirs, DirsError> = linuxBaseDir(env::get, { accountHome?.toString()?.asRoot() }, strict)
+        ): Result<BaseDirs, DirsError> = linuxBaseDir(env::get, { accountHome?.asRoot() }, strict)
     }
 }
 

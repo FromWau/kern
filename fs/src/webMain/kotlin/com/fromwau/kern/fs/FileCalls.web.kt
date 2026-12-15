@@ -1,12 +1,16 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toNodeBuffer
+import kotlinx.io.RawSource
 
 // Read before the gate, so a browser reaches the gate rather than a Node call.
 internal actual val fileCalls: FileCalls = object : FileCalls {
+    override fun source(path: Path): RawSource = openFileSource(path)
+
     override fun list(folder: Path): Collection<Path> =
-        nodeCall(folder) { nodeFs.folderNames(folder.toString()) }.map { Path(folder, it) }
+        nodeCall(folder) { nodeFs.folderNames(folder.toNodeBuffer()) }.map { folder / it }
 
     override fun delete(
         path: Path,
@@ -22,11 +26,12 @@ internal actual val fileCalls: FileCalls = object : FileCalls {
     override fun move(
         from: Path,
         to: Path,
-    ) = nodeCall(from) { nodeFs.renameSync(from.toString(), to.toString()) }
+    ) = nodeCall(from) { nodeFs.renameSync(from.toNodeBuffer(), to.toNodeBuffer()) }
 }
 
 /** Removes the file, link or empty folder at [path], a link as itself; throws why it could not. */
 internal fun removeEntry(path: Path) {
-    val folder = nodeCall(path) { nodeFs.lstatSync(path.toString(), bigintStats) }.fileType() == FileType.Directory
-    nodeCall(path) { if (folder) nodeFs.rmdirSync(path.toString()) else nodeFs.unlinkSync(path.toString()) }
+    val buffer = path.toNodeBuffer()
+    val folder = nodeCall(path) { nodeFs.lstatSync(buffer, bigintStats) }.fileType() == FileType.Directory
+    nodeCall(path) { if (folder) nodeFs.rmdirSync(buffer) else nodeFs.unlinkSync(buffer) }
 }

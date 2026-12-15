@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -9,7 +10,6 @@ import java.nio.file.attribute.UserDefinedFileAttributeView
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
 private const val ATTRIBUTE = "kern"

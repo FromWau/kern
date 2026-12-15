@@ -20,6 +20,7 @@ import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.logger.Timestamp
 import com.fromwau.kern.logger.withRenderingReportsTo
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -45,7 +46,6 @@ import kotlin.time.measureTimedValue
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlinx.io.buffered
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.writeString
 
@@ -71,7 +71,7 @@ class FileSinkTest {
         val probe = tempPath("probe")
         val opened = probe.openAppend().assertSuccess()
         try {
-            SystemFileSystem.delete(probe)
+            SystemFileSystem.delete(probe.io)
         } catch (_: Exception) {
             opened.close()
             println("skipped on this platform: an open log file cannot be deleted")
@@ -88,7 +88,7 @@ class FileSinkTest {
         val probe = tempPath("probe")
         val opened = probe.openAppend().assertSuccess()
         try {
-            SystemFileSystem.atomicMove(probe, tempPath("probe-moved"))
+            SystemFileSystem.atomicMove(probe.io, tempPath("probe-moved").io)
         } catch (_: Exception) {
             opened.close()
             println("skipped on this platform: an open log file cannot be moved")
@@ -110,11 +110,22 @@ class FileSinkTest {
     }
 
     @Test
+    fun `a sink you do not name is named file and its path`() {
+        val state = tempPath("state")
+        SystemFileSystem.createDirectories(state.io)
+        val writer = state.writer().assertSuccess()
+
+        assertEquals("file:logs/app.log", FileSink(Path("logs/app.log")).name)
+        assertEquals(FileSink(Path(state, "app.log")).name, FileSink(writer, "app.log").name)
+        writer.close()
+    }
+
+    @Test
     fun `a sink through a writer replaces a link planted at the log name instead of writing through it`() {
         val state = tempPath("state")
         val theirs = tempPath("theirs.log")
-        SystemFileSystem.sink(theirs).buffered().use { it.writeString("theirs\n") }
-        SystemFileSystem.createDirectories(state)
+        SystemFileSystem.sink(theirs.io).buffered().use { it.writeString("theirs\n") }
+        SystemFileSystem.createDirectories(state.io)
         Path(state, "app.log").createSymlink(theirs).assertSuccess()
         val writer = state.writer().assertSuccess()
         val _ = logger.addOrFail(FileSink(writer, "app.log"))
@@ -150,7 +161,7 @@ class FileSinkTest {
         assertEquals(Ok(Flushed.FullyWritten), logger.flush())
 
         realDelay(FILE_CHECK_INTERVAL * 3)
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         logger.tag("app").i { "new" }
         assertEquals(Ok(Flushed.FullyWritten), logger.flush())
 
@@ -168,7 +179,7 @@ class FileSinkTest {
         val _ = sink.write(entry.copy(message = "old"), SinkConfig())
 
         time += FILE_CHECK_INTERVAL + 1.milliseconds
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         val _ = sink.write(entry.copy(message = "new"), SinkConfig())
         val _ = sink.close()
 
@@ -184,10 +195,10 @@ class FileSinkTest {
         val _ = sink.write(entry.copy(message = "old"), SinkConfig())
 
         time += FILE_CHECK_INTERVAL + 1.milliseconds
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         assertEquals(Ok(Unit), sink.close())
 
-        assertFalse(SystemFileSystem.exists(file))
+        assertFalse(SystemFileSystem.exists(file.io))
     }
 
     @Test
@@ -199,7 +210,7 @@ class FileSinkTest {
         logger.tag("app").i { "before" }
         val _ = logger.flush()
 
-        SystemFileSystem.atomicMove(file, rotated)
+        SystemFileSystem.atomicMove(file.io, rotated.io)
         realDelay(FILE_CHECK_INTERVAL)
         logger.tag("app").i { "after" }
         val _ = logger.flush()
@@ -216,10 +227,10 @@ class FileSinkTest {
         val sink = testFileSink(file, timeSource = time)
         val _ = sink.write(entry.copy(message = "before"), SinkConfig())
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         time += FILE_CHECK_INTERVAL - 1.milliseconds
         val _ = sink.write(entry.copy(message = "unseen"), SinkConfig())
-        assertFalse(SystemFileSystem.exists(file))
+        assertFalse(SystemFileSystem.exists(file.io))
 
         time += 1.milliseconds
         val _ = sink.write(entry.copy(message = "after"), SinkConfig())
@@ -240,7 +251,7 @@ class FileSinkTest {
         time += FILE_CHECK_INTERVAL / 2
         val _ = sink.write(entry.copy(message = "just before"), SinkConfig())
 
-        SystemFileSystem.atomicMove(file, rotated)
+        SystemFileSystem.atomicMove(file.io, rotated.io)
         time += FILE_CHECK_INTERVAL
         val _ = sink.write(entry.copy(message = "after"), SinkConfig())
         val _ = sink.close()
@@ -260,7 +271,7 @@ class FileSinkTest {
         val _ = sink.write(entry.copy(message = "kept 1"), SinkConfig())
         val _ = sink.write(entry.copy(message = "kept 2"), SinkConfig())
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         time += FILE_CHECK_INTERVAL
         val _ = sink.write(entry.copy(message = "after 1"), SinkConfig())
         val _ = sink.write(entry.copy(message = "after 2"), SinkConfig())
@@ -281,7 +292,7 @@ class FileSinkTest {
             assertEquals(Ok(Flushed.FullyWritten), logger.flush())
         }
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         time += FILE_CHECK_INTERVAL
         logger.tag("app").i { "after" }
         val flushed = logger.flush()
@@ -310,7 +321,7 @@ class FileSinkTest {
         logger.tag("app").i { "lost 2" }
         assertEquals(Ok(Flushed.FullyWritten), logger.flush())
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         time += FILE_CHECK_INTERVAL
         logger.tag("app").i { "after" }
         assertEquals(Err(CloseError(mapOf(installed.name to listOf(SinkError.Lost(2))))), logger.close())
@@ -330,7 +341,7 @@ class FileSinkTest {
         val _ = sink.write(entry.copy(message = "kept 1"), SinkConfig())
         val _ = sink.write(entry.copy(message = "kept 2"), SinkConfig())
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         val closed = sink.close()
 
         assertEquals(Ok(Unit), closed)
@@ -352,7 +363,7 @@ class FileSinkTest {
         logger.tag("app").i { "kept 2" }
         assertEquals(Ok(Flushed.FullyWritten), logger.flush())
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         val closed = installed.close()
 
         val refused = SinkError.Dropped(refusal)
@@ -386,7 +397,7 @@ class FileSinkTest {
         assertEquals(Ok(Flushed.FullyWritten), logger.flush())
         written = file.readRaw().encodeToByteArray().indexOf('\n'.code.toByte()) + 1
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         val _ = installed.close()
 
         assertEquals(1, installed.health.value.dropped)
@@ -407,7 +418,7 @@ class FileSinkTest {
         logger.tag("app").i { "kept" }
         assertEquals(Ok(Flushed.FullyWritten), logger.flush())
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         val closed = logger.close()
 
         val refused = SinkError.Dropped(refusal)
@@ -427,7 +438,7 @@ class FileSinkTest {
         }
         val _ = sink.write(entry.copy(message = "kept"), SinkConfig())
 
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         time += FILE_CHECK_INTERVAL
         val failed = sink.write(entry.copy(message = "after"), SinkConfig())
         // A retry long after: the lines waiting to be written again have reached no file, so they still count.
@@ -456,7 +467,7 @@ class FileSinkTest {
             path.openAppend().map { if (++opens == 2) rewriting(it) else it }
         }
         kept.forEach { sink.write(it, SinkConfig()).assertSuccess() }
-        SystemFileSystem.delete(file)
+        SystemFileSystem.delete(file.io)
         time += FILE_CHECK_INTERVAL
         return sink to sink.write(after, SinkConfig())
     }
@@ -515,7 +526,7 @@ class FileSinkTest {
     @Test
     fun `flush of a file that cannot be written gives up after one attempt and close tries until its deadline`() {
         val file = tempPath("unwritable")
-        SystemFileSystem.createDirectories(file)
+        SystemFileSystem.createDirectories(file.io)
         val installed = logger.addOrFail(FileSink(file))
         logger.tag("app").i { "lost" }
 
@@ -533,7 +544,7 @@ class FileSinkTest {
     @Test
     fun `under Drop a file that cannot be written loses its entries and close does not wait`() {
         val file = tempPath("unwritable-drop")
-        SystemFileSystem.createDirectories(file)
+        SystemFileSystem.createDirectories(file.io)
         val installed = logger.addOrFail(FileSink(file, onFailure = SinkFailure.Drop()))
         logger.tag("app").i { "lost" }
 
@@ -548,7 +559,7 @@ class FileSinkTest {
     @Test
     fun `a directory at the path fails with the FileError saying so`() = runTest {
         val file = tempPath("directory")
-        SystemFileSystem.createDirectories(file)
+        SystemFileSystem.createDirectories(file.io)
         val installed = logger.addOrFail(FileSink(file, onFailure = SinkFailure.Drop()))
 
         logger.tag("app").i { "lost" }
@@ -643,12 +654,12 @@ class FileSinkTest {
     @Test
     fun `after a failed write the next entry starts on a line of its own`() {
         val file = tempPath("torn.log")
-        SystemFileSystem.createDirectories(file)
+        SystemFileSystem.createDirectories(file.io)
         val sink = FileSink(file)
         sink.write(entry, SinkConfig()).assertError<SinkError.Dropped>()
 
-        SystemFileSystem.delete(file)
-        SystemFileSystem.sink(file).buffered().use { it.writeString("{\"torn") }
+        SystemFileSystem.delete(file.io)
+        SystemFileSystem.sink(file.io).buffered().use { it.writeString("{\"torn") }
         val _ = sink.write(entry.copy(message = "readable"), SinkConfig())
         val _ = sink.close()
 

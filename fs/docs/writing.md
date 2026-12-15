@@ -247,7 +247,8 @@ if (refusal == AtomicRefusal.OtherHardLinks) {
 ### Copy a file
 
 ```kotlin
-when (script.copyTo(backup / script.name, keepAttributes = true).getOrElse { return report(it) }) {
+val name = script.nameOrNull() ?: return println("$script names no file")
+when (script.copyTo(backup / name, keepAttributes = true).getOrElse { return report(it) }) {
     is Written -> println("backed up $script")
     is Copied.Unchanged -> println("$script is its own backup already")
 }

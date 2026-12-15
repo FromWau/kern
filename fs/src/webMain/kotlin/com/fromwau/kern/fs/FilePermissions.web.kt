@@ -1,10 +1,11 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.text.InternalKernApi
-import kotlinx.io.files.Path
 
 internal actual fun mayExecuteAt(path: Path): Boolean = try {
-    nodeFs.accessSync(path.toString(), EXECUTE_ACCESS)
+    nodeFs.accessSync(path.toNodeBuffer(), EXECUTE_ACCESS)
     true
 } catch (_: JsException) {
     false
@@ -16,7 +17,7 @@ internal actual fun permissionBits(path: Path): Int? = fileInfoAt(path).permissi
 public actual fun setFilePermissions(
     path: Path,
     bits: Int,
-): Unit = nodeCall(path) { nodeFs.chmodSync(path.toString(), bits) }
+): Unit = nodeCall(path) { nodeFs.chmodSync(path.toNodeBuffer(), bits) }
 
 internal actual fun restrictToOwner(path: Path) = setFilePermissions(path, OWNER_ONLY_FOLDER)
 
@@ -25,16 +26,16 @@ internal actual fun copyGroup(
     to: Path,
 ): Boolean {
     val source = try {
-        nodeCall(from) { nodeFs.statSync(from.toString(), bigintStats) }
+        nodeCall(from) { nodeFs.statSync(from.toNodeBuffer(), bigintStats) }
     } catch (_: Exception) {
         return false
     }
     return try {
         val group = source.gid.toLongBits().toDouble()
-        val copy = nodeCall(to) { nodeFs.statSync(to.toString(), bigintStats) }
+        val copy = nodeCall(to) { nodeFs.statSync(to.toNodeBuffer(), bigintStats) }
         // Asked only when the groups differ: a file system without groups, such as FAT, refuses any chown.
         copy.gid.toLongBits().toDouble() == group || run {
-            nodeCall(to) { nodeFs.chgrpSync(to.toString(), group) }
+            nodeCall(to) { nodeFs.chgrpSync(to.toNodeBuffer(), group) }
             true
         }
     } catch (_: Exception) {

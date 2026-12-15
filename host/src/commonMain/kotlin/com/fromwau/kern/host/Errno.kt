@@ -47,6 +47,9 @@ public enum class Errno(
     ENOSYS(SystemCause.Unsupported, 38, 52),
     ELOOP(SystemCause.Loop, 40, 32),
 
+    /** A name is not valid in the file system's encoding, as a name that is not UTF-8 on APFS and wasmtime. */
+    EILSEQ(SystemCause.InvalidInput, 84, 25),
+
     /** Linux numbers `EOPNOTSUPP` the same; Apple and mingw number it apart, so there it is [SystemCause.Other]. */
     ENOTSUP(SystemCause.Unsupported, 95, 58),
     EADDRINUSE(SystemCause.Other, 98, 3),

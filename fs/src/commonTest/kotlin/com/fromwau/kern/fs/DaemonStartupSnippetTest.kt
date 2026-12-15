@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.fs.test.LeftoverKind
 import com.fromwau.kern.fs.test.leaveLeftover
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.fold
@@ -15,7 +16,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
-import kotlinx.io.files.Path
 
 class DaemonStartupSnippetTest {
     private val dir = newTempDir()
@@ -123,7 +123,7 @@ class DaemonStartupSnippetTest {
 
         assertEquals(emptyList(), reports)
         assertEquals(1, printed.count { it.startsWith("outside state, check it by hand: ") })
-        assertTrue(printed.single().endsWith(later.name), printed.toString())
+        assertTrue(printed.single().endsWith(later.nameOrEmpty().toString()), printed.toString())
         assertEquals("{\"a\": 1, \"b\": 2}", db.readRaw())
         assertEquals(setOf(db, later), fileCalls.list(elsewhere).toSet())
         assertEquals(Ok(true), (dirs.state / "db" / "index.json").isSymlink())

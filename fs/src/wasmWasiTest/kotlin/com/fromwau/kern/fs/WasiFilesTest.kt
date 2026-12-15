@@ -5,12 +5,14 @@ import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -21,7 +23,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlin.time.TimeSource
 import kotlinx.io.buffered
-import kotlinx.io.files.Path
 import kotlinx.io.readString
 
 class WasiFilesTest {
@@ -40,7 +41,7 @@ class WasiFilesTest {
     @Test
     fun `a relative path under tmp reaches the preopen`() {
         (dir / "a.txt").writeRaw("hello")
-        val relative = Path("tmp/${dir.parent?.name}/${dir.name}/a.txt")
+        val relative = Path("tmp/${dir.parentOrNull()?.nameOrEmpty()}/${dir.nameOrEmpty()}/a.txt")
         assertEquals(Ok("hello"), relative.readText())
     }
 
@@ -60,7 +61,7 @@ class WasiFilesTest {
     fun `a folder of 300 long names lists them all`() {
         val names = (0 until 300).map { "${it.toString().padStart(3, '0')}${"n".repeat(97)}" }
         names.forEach { (dir / it).writeRaw("x") }
-        assertEquals(names.toSet(), dir.list().assertSuccess().map { it.name }.toSet())
+        assertEquals(names.toSet(), dir.list().assertSuccess().map { it.nameOrEmpty().toString() }.toSet())
     }
 
     @Test
@@ -244,5 +245,15 @@ class WasiFilesTest {
         assertEquals("hello", fileCalls.source(file).buffered().use { it.readString() })
         val failure = assertFailsWith<OsCallFailure> { fileCalls.source(Path("/proc/sys/fs/lease-break-time")) }
         assertEquals(SystemCause.NotFound, failure.ioCause)
+    }
+
+    @Test
+    fun `a link to a name not in UTF-8 reads back by its bytes`() {
+        if (onlyUtf8NamesHere) return println(ONLY_UTF8_NAMES)
+        oddNames().forEachIndexed { index, name ->
+            val link = dir / "link$index"
+            assertEquals(Ok(Unit), link.createSymlink(Path(name)))
+            assertContentEquals(name.encodedBytes(), readLinkTarget(link).encodedBytes())
+        }
     }
 }

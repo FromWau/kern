@@ -2,8 +2,8 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.test.support.linuxNumber
-import kotlinx.io.files.Path
 import java.io.File
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.MemorySegment

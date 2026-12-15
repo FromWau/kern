@@ -27,7 +27,7 @@ Part of [`fs`](../README.md).
   `is FileError.NameRefused` to skip such a name and fail on the rest.
 - A lookup and a whole-file read or write fail with a narrower group, so a `when` names only what can happen:
   - `LookupError`, from `info()`, `realPath()` and `canonicalPath()`, is `NotFound`, `Inaccessible`, `NameTooLong`,
-    `InvalidName` or `Unsupported`.
+    `InvalidName`, `UnlistableName` or `Unsupported`.
   - `ReadFileError`, from `readText`, `readBytes`, `readPrefix` and `openRead`, is a `LookupError`, `NotRegularFile`,
     `TooLarge` or `Refused`.
   - `WriteFileError`, from `writeText`, `writeBytes` and `writeStreamed`, is a `LookupError`, `NotRegularFile`,
@@ -57,7 +57,7 @@ when (val e = path.writeText(text).errorOrNull()) {
 }
 ```
 
-To show the folder that refused a write, take `e.at?.path?.parent ?: e.path.parent`.
+To show the folder that refused a write, take `e.at?.path?.parentOrNull() ?: e.path.parentOrNull()`.
 
 ### Tell the user where a write failed
 
@@ -129,6 +129,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `Escapes(path, boundary: Path, resolved: Path)` | a [Writer](writer.md) call may not reach the path |
 | `NameTooLong(path, name: LongName, bytes: Int)` | a name of `bytes` in UTF-8, longer than `LONGEST_NAME_BYTES`, the 255 a name may take |
 | `InvalidName(path, reason: NameProblem)` | the path holds what no name may |
+| `UnlistableName(path)` | the folder holds a name this runtime cannot list, so none of its entries can be listed, as on wasmtime |
 | `LockBusy(path, holderPid: Long?, waited: Duration)` | another holder kept the lock past the wait |
 | `RunTempClaimed(path, holderPid: Long?)` | `withRunTemp` found the run temp folder at the path already claimed |
 | `LockFailed(path, cause: SystemCause, exception: Throwable?)` | the lock could not be attempted |
@@ -208,8 +209,7 @@ The table gives the short meaning of each case. Details, below the table, has th
     `.<name>.lock`.
   - `LinksToItself`: the target `Writer.switchSymlink` was given names the link at the path itself.
   - `DriveRelative`: on Windows, a link target such as `C:notes.txt`, which Windows would store as absolute.
-  - `Unencodable`: a name the platform cannot spell for the file system, as the JVM under a C locale (`LANG=C`)
-    cannot spell `ö`. Every call answers it for such a path.
+  - `NotUtf8`: this file system or call takes only names in UTF-8, as APFS and wasmtime do, and refused one that is not.
 - The `holderPid` of `LockBusy` is this process's own pid for a holder in this process. For another process:
   - Native Linux names it.
   - The JVM and Android answer null, since their `FileChannel` cannot say who holds a lock.
@@ -257,7 +257,8 @@ The table gives the short meaning of each case. Details, below the table, has th
 module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loop`, `TooManyOpenFiles`,
 `FileTooLarge`, `InputOutput`, `NameTooLong` or `Other`. This is how each platform maps to them.
 
-- On Android, the `errno` of its `Os` calls decides, for the opens and lookups it makes through them.
+- On Android, the `errno` of its `Os` calls decides, for the opens and lookups it makes through them. A path that has
+  no exact text goes through java.nio instead, as [Known limits](known-limits.md#names-that-are-not-utf-8) says.
 - Elsewhere on the JVM and Android, the exception's type decides: `AccessDeniedException` is `Denied`,
   `NoSuchFileException` `NotFound`, `FileSystemLoopException` `Loop` and `ReadOnlyFileSystemException` `ReadOnly`.
 - There, a bare `FileSystemException` and java.io's `FileNotFoundException` are `Other`.
@@ -271,7 +272,6 @@ module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loo
   Linux counts. It counts the links at the last name and in every folder above.
 - So a link to itself, or a path below one, is `Loop` on the JVM too. The JVM reports both as a bare
   `FileSystemException`.
-- Whatever kotlinx-io does itself is `Other`, since its exceptions carry only a message. That is moving on Linux.
 - Removing a symlink on native is this library's own call, typed as above.
 - On the JVM and Linux, a write into a folder this process may not write, or onto a file it may not read or write, is
   `WriteFailed(cause = Denied)`.
@@ -379,17 +379,20 @@ The other types the calls take or hand back:
 - `NameProblem`, what `InvalidName` found, or what `nameProblem()` found in a name:
   - `Nul`, `Empty` (the empty name), `Dot`, `DotDot`, `Separator` (a `/`, or a `\` on Windows)
   - `TooLong`, over 255 bytes in UTF-8
+  - `UnpairedSurrogate`, half of a surrogate pair standing alone in a name typed as a `String`, which cannot be one
+    name. A `Path` or an `OsString` holding one is a legal name: it is created, listed and opened as its WTF-8 bytes
+    on POSIX hosts and as the lone UTF-16 unit on Windows. APFS and wasmtime refuse it as `NotUtf8`.
   - `DotName`, which only `InvalidName` from `delete`, `deleteRecursively` and `moveTo` carries: a path whose last
     name is `.` or `..`.
   - `LeftoverName`, shaped like a copy a write leaves, such as `.notes.md.<id>.tmp`
   - `LinksToItself`, which only `InvalidName` from `Writer.switchSymlink` carries.
   - `DriveRelative`, which only `InvalidName` for a link target on Windows carries.
-  - `Unencodable`, a name the platform cannot spell, as on the JVM under a C locale.
+  - `NotUtf8`, a name the file system or call refused because it takes only UTF-8, as APFS and wasmtime do.
 - `NameProblem.TooLongToStage`, a name past `MAX_STAGED_NAME_BYTES`, 212 bytes, and up to 255. Only
   `nameProblem(staged = true)` and `relativePathProblem(staged = true)` answer it. A stage or a link switch answers
   such a name as `NameTooLong`.
 - `RelativePathProblem`, what `relativePathProblem()` found in a relative path: `Absolute`, or `BadName(index: Int,
-  name: String, problem: NameProblem)` for the first name it refuses, as [Path names](path-names.md)
+  name: OsString, problem: NameProblem)` for the first name it refuses, as [Path names](path-names.md)
   describes.
 - `FileInfo(type: FileType, size: Long, modifiedAt: Instant, changedAt: Instant?, permissions: Permissions?,
   ownedByMe: Boolean?, links: Int?)`, from `info()`, as [Reading](reading.md#look-at-what-is-at-a-path) describes.

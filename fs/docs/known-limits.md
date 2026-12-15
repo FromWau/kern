@@ -21,9 +21,8 @@ fails there on Android, Windows and Node.js.
 folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to
 is removed. Linux, macOS, iOS and the JVM hold each folder open instead, so the link's target is left alone.
 
-**Durability.** kotlinx-io forces nothing to disk on its own, so an in-place write survives a crashed process but not a
-power cut. A rename write forces the temp file and then the folder: `fsync` on Linux and Node.js, `FileChannel.force`
-on the JVM.
+**Durability.** An in-place write forces nothing to disk, so it survives a crashed process but not a power cut. A rename
+write forces the temp file and then the folder: `fsync` on Linux and Node.js, `FileChannel.force` on the JVM.
 Windows has no call that forces a folder, so a power cut just after a rename write can leave the old file at the name,
 never a half-written one.
 
@@ -72,9 +71,9 @@ file or a link there is `AlreadyExists`.
 - Linux native refuses it, with `RENAME_NOREPLACE`.
 - The exception is Linux before 3.15, or a file system without that flag.
 
-**Names Windows reserves are not refused.** Only a NUL, half of a surrogate pair and a name over 255 bytes are
-refused. Neither `nameProblem()` nor `relativePathProblem()` checks more, so a name such as `CON` or `a.` goes to
-Windows as written.
+**Names Windows reserves are not refused.** A path call refuses only a NUL and a name over 255 bytes, and a `Writer`
+call given a `name: String` also half of a surrogate pair, as `BadName(UnpairedSurrogate)`. Neither `nameProblem()` nor
+`relativePathProblem()` checks more, so a name such as `CON` or `a.` goes to Windows as written.
 
 **Links on Windows**, unverified there:
 
@@ -85,9 +84,40 @@ Windows as written.
 **Run temps on Windows.** `withRunTemp` deletes its lock file while still holding the lock. Windows allows that only
 because the file is opened with share-delete. This is unverified on Windows.
 
+## Names that are not UTF-8
+
+A Linux file system holds any bytes but `/` and NUL as a name, so `fs` hands the system the bytes a path holds, and a
+name a listing gives keeps the bytes the system holds. A name that is not UTF-8 then opens, lists and deletes like any
+other. Some systems and runtimes hold or pass only UTF-8:
+
+- **wasmtime** takes every path and name as UTF-8. Creating a name that is not answers
+  `InvalidName(path, NameProblem.NotUtf8)`. A folder that holds such a name, made by the host, cannot be listed:
+  `list()`, a walk and `deleteRecursively()` answer `UnlistableName(folder)`, while every other entry in it still opens
+  by its name. Node's WASI passes the bytes, so there such a name works as on Linux.
+- **APFS**, on macOS and iOS, holds only UTF-8 names. Creating one that is not answers
+  `InvalidName(path, NameProblem.NotUtf8)`. An SMB, FAT or NFS volume mounted there may hold one, and `fs` reads its
+  bytes as the system lists them; this is not tested.
+- **The JVM** reads a relative path from `user.dir`, decoded text that loses each byte that is not UTF-8, so java.nio
+  cannot reach any relative path when the working directory's name is not UTF-8. `fs` resolves a relative path through
+  `/proc/self/cwd` instead on Linux. Without `/proc`, as on macOS and the BSDs, the working directory comes from
+  `user.dir`, as [`kern:env`](../../env/README.md#the-working-directory)'s `workingDirectory()` answers it there, so
+  a relative path under a working directory whose name is not UTF-8 still misses there.
+- **Android** reaches a path that has no exact text through java.nio, since `android.system.Os` takes paths as text.
+  java.nio types a refusal (`EACCES`), a missing name (`ENOENT`) and a name already there (`EEXIST`), and `fs` still
+  answers a loop of links as `Loop`; most other failures at such a path answer `SystemCause.Other`. Without `streams`
+  a FIFO at such a name is refused by a look before the open, so one put there between the look and the open makes
+  the read wait for a writer.
+- **Node.js** gets every path as a `Buffer`, so a name that is not UTF-8 works as on Linux. `fs.watchFile`, `fs.glob`,
+  `file:` URLs and the JS `fs.realpath` cannot carry such a name, and `fs` calls none of them.
+- **[`fs-test`](../../fs-test/README.md)'s `mkfifo`** of such a name answers `NotUtf8` on Node.js, the JVM and Android,
+  since there it runs the `mkfifo` command with its arguments as text.
+- **Not tested:** Android's shared storage, which reaches its files through FUSE, and Node.js and the JVM on a Windows
+  host.
+
 ## Node.js
 
-`fs` runs on Node.js through its `fs` module, for js and wasmJs alike. In a browser there are no files, and every
+`fs` runs on Node.js through its `fs` module, for js and wasmJs alike. A name that is not UTF-8 works there, as
+[Names that are not UTF-8](#names-that-are-not-utf-8) says. In a browser there are no files, and every
 call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) has files of its own. On Node.js:
 
 - **No folder is held open.** Node.js has no call that opens a name inside an open folder, and no `O_PATH`, so a
@@ -124,7 +154,8 @@ call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) h
 ## WASI
 
 `fs` runs on WASI preview1, the WASI that Kotlin/Wasm builds for, through its own calls. It is tested on Node.js's
-`node:wasi` and on wasmtime, on Linux.
+`node:wasi` and on wasmtime, on Linux. wasmtime takes only UTF-8 names, as
+[Names that are not UTF-8](#names-that-are-not-utf-8) says.
 
 - **Only what the host pre-opened is there.** A WASI program sees the folders its host hands it, and nothing above
   them. Node's `WASI` takes them as `preopens`, such as

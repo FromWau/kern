@@ -1,6 +1,6 @@
 package com.fromwau.kern.fs
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
@@ -25,5 +25,5 @@ internal actual fun syncDirectory(directory: Path): Exception? {
     }
 }
 
-// kotlinx-io moves on the JVM with Files.move and ATOMIC_MOVE.
+// fileCalls moves with java.nio's ATOMIC_MOVE, one rename over the target.
 internal actual val renameReplacesAtomically: Boolean = true

@@ -1,0 +1,18 @@
+package com.fromwau.kern.dirs
+
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
+
+/**
+ * [posix], an absolute POSIX path, spelled so this host calls it absolute too: on Windows below a share, since a root
+ * there needs a prefix, and a share's has no `:` to split an XDG list at.
+ */
+internal fun absolute(posix: String): String = if (hostFlavour == Flavour.Windows) "//host/share$posix" else posix
+
+/** The path [absolute] spells for [posix]. */
+internal fun absolutePath(posix: String): Path = Path(absolute(posix))
+
+/** An XDG list variable's value: [entries] joined at `:`, each absolute one spelled by [absolute]. */
+internal fun xdgList(vararg entries: String): String =
+    entries.joinToString(":") { if (it.startsWith("/")) absolute(it) else it }

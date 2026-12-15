@@ -3,6 +3,8 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -13,7 +15,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
-import kotlinx.io.files.Path
 
 class WriterLifeTest {
     private val dir = newTempDir()
@@ -58,16 +59,16 @@ class WriterLifeTest {
     fun `a closed writer is Closed for a lock or a stage even where no lock can be taken`() {
         writer.close()
 
-        assertEquals(closed, writer.tryLock("app.lock", ::noLockHere))
-        assertEquals(closed, writer.makeStage("pkg", ::noLockHere))
+        assertEquals(closed, writer.tryLock(OsString("app.lock"), ::noLockHere))
+        assertEquals(closed, writer.makeStage(OsString("pkg"), ::noLockHere))
     }
 
     @Test
     fun `a name that leaves the root is InvalidRelativePath for a lock even where no lock can be taken`() {
-        val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
-        val refused = FileError.InvalidRelativePath(root, "../app.lock", problem)
+        val problem = RelativePathProblem.BadName(0, OsString(".."), NameProblem.DotDot)
+        val refused = FileError.InvalidRelativePath(root, OsString("../app.lock"), problem)
 
-        assertEquals(Err(refused), writer.tryLock("../app.lock", ::noLockHere))
+        assertEquals(Err(refused), writer.tryLock(OsString("../app.lock"), ::noLockHere))
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.hostFlavour
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -42,7 +44,7 @@ class NameProblemTest {
 
     @Test
     fun `a backslash is a Separator only on Windows`() {
-        assertEquals(NameProblem.Separator.takeIf { windowsHost }, "a\\b".nameProblem())
+        assertEquals(NameProblem.Separator.takeIf { hostFlavour == Flavour.Windows }, "a\\b".nameProblem())
     }
 
     @Test

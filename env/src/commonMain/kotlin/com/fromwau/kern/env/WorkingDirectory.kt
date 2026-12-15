@@ -1,9 +1,9 @@
 package com.fromwau.kern.env
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
-import kotlinx.io.files.Path
 
 /**
  * This process's working directory: the folder a relative path is read from, as Rust's `std::env::current_dir`
@@ -13,12 +13,19 @@ import kotlinx.io.files.Path
  * val folder = workingDirectory().getOrElse { Path(".") }
  * ```
  *
- * Linux, Android native and Apple ask `getcwd` on every call, so a folder deleted since the process moved into it is
- * [WorkingDirectoryError.Deleted]; Windows asks `GetCurrentDirectoryW`, and keeps a process's working directory from
- * being deleted. The JVM and Android answer `user.dir`, set at start. Node keeps the name it last read and reads again
- * after `process.chdir`, so it still names a folder deleted after that read. A name that is not valid UTF-8, or UTF-16
- * on Windows, reads with U+FFFD (`�`) in place of each bad sequence. WASI answers `/`, the folder C and Rust on
- * wasip1 read a relative path from; a browser page has no working directory: [WorkingDirectoryError.Unsupported].
+ * The path holds the bytes the system gave, or on Windows its UTF-16 units, so a name that is not valid UTF-8, or
+ * UTF-16 on Windows, names the same folder.
+ *
+ * - Linux, Android native and Apple ask `getcwd` on every call, so a folder deleted since the process moved into it
+ *   is [WorkingDirectoryError.Deleted]. Windows asks `GetCurrentDirectoryW`, and keeps a process's working directory
+ *   from being deleted.
+ * - The JVM and Android read `/proc/self/cwd` on every call, so a deleted folder is Deleted there too. Where there is
+ *   no `/proc`, as on macOS, Windows and the BSDs, the JVM answers `user.dir`, set at start and decoded as the JDK
+ *   decodes it.
+ * - Node asks `process.cwd()`, which keeps the name it last read and reads again after `process.chdir`, so it still
+ *   names a folder deleted after that read. Only a name holding U+FFFD (`�`) is read again as bytes.
+ * - WASI answers `/`, the folder C and Rust on wasip1 read a relative path from. A browser page has no working
+ *   directory: [WorkingDirectoryError.Unsupported].
  */
 public fun workingDirectory(): Result<Path, WorkingDirectoryError> = workingDirectoryHere()
 

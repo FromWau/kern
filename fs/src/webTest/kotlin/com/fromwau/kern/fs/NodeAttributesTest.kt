@@ -65,7 +65,7 @@ class NodeAttributesTest {
         var backupPermissions: Permissions? = null
 
         file.write(WriteMode.InPlace) { sink ->
-            val backup = fileCalls.list(dir).single { it.name.endsWith(".bak") }
+            val backup = fileCalls.list(dir).single { it.nameOrEmpty().endsWithText(".bak") }
             backupPermissions = backup.permissions().assertSuccess()
             sink.writeString("new")
         }.assertSuccess()

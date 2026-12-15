@@ -3,13 +3,14 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cPath
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.io.files.Path
 import platform.posix.fstat
 import platform.posix.lstat
 import platform.posix.stat
@@ -17,19 +18,19 @@ import kotlin.time.Instant
 
 internal actual fun fileInfoAt(path: Path): FileInfo = memScoped {
     val info = alloc<stat>()
-    if (stat(path.toString(), info.ptr) != 0) throw errnoFailure(about = path)
+    if (stat(cPath(path), info.ptr) != 0) throw errnoFailure(about = path)
     info.toFileInfo()
 }
 
 internal actual fun ownFileInfoAt(path: Path): FileInfo = memScoped {
     val info = alloc<stat>()
-    if (lstat(path.toString(), info.ptr) != 0) throw errnoFailure(about = path)
+    if (lstat(cPath(path), info.ptr) != 0) throw errnoFailure(about = path)
     info.toFileInfo()
 }
 
 internal actual fun ownFileTypeAt(path: Path): FileType? = memScoped {
     val info = alloc<stat>()
-    if (lstat(path.toString(), info.ptr) != 0) {
+    if (lstat(cPath(path), info.ptr) != 0) {
         val denied = deniedUnlessGone(path) ?: return@memScoped null
         throw denied.failure
     }

@@ -13,6 +13,7 @@ import platform.posix.EBUSY
 import platform.posix.EDQUOT
 import platform.posix.EEXIST
 import platform.posix.EFBIG
+import platform.posix.EILSEQ
 import platform.posix.EINTR
 import platform.posix.EINVAL
 import platform.posix.EIO
@@ -51,8 +52,8 @@ class ErrnoLinuxTest {
             Errno.ENFILE to ENFILE, Errno.EMFILE to EMFILE, Errno.ETXTBSY to ETXTBSY, Errno.EFBIG to EFBIG,
             Errno.ENOSPC to ENOSPC, Errno.EROFS to EROFS, Errno.ELOOP to ELOOP, Errno.ENOBUFS to ENOBUFS,
             Errno.EDQUOT to EDQUOT, Errno.ENXIO to ENXIO, Errno.ENOTDIR to ENOTDIR, Errno.EPIPE to EPIPE,
-            Errno.ENAMETOOLONG to ENAMETOOLONG, Errno.EADDRINUSE to EADDRINUSE, Errno.ECONNRESET to ECONNRESET,
-            Errno.ECONNREFUSED to ECONNREFUSED, Errno.EBUSY to EBUSY,
+            Errno.ENAMETOOLONG to ENAMETOOLONG, Errno.EILSEQ to EILSEQ, Errno.EADDRINUSE to EADDRINUSE,
+            Errno.ECONNRESET to ECONNRESET, Errno.ECONNREFUSED to ECONNREFUSED, Errno.EBUSY to EBUSY,
             Errno.EDQUOT to EDQUOT, Errno.ENXIO to ENXIO, Errno.ENOTDIR to ENOTDIR, Errno.ESRCH to ESRCH,
             Errno.ENOEXEC to ENOEXEC, Errno.EPIPE to EPIPE, Errno.ECONNRESET to ECONNRESET,
             Errno.EISDIR to EISDIR, Errno.ENOSYS to ENOSYS, Errno.ENOTSUP to ENOTSUP, Errno.EXDEV to EXDEV,

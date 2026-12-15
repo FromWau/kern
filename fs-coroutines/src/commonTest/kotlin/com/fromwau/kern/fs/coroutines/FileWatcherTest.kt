@@ -1,7 +1,6 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.permissions
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.scratchDir

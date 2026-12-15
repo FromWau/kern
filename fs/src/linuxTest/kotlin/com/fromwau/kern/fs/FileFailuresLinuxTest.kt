@@ -56,10 +56,10 @@ class FileFailuresLinuxTest {
     }
 
     @Test
-    fun `resolving a missing path throws a failure of cause Other from kotlinx-io`() {
-        val failure = assertFailsWith<IOException> { realPath(dir / "missing") }
+    fun `resolving a missing path throws a failure of cause NotFound`() {
+        val failure = assertFailsWith<OsCallFailure> { realPath(dir / "missing") }
 
-        assertEquals(SystemCause.Other, failure.ioCause())
+        assertEquals(SystemCause.NotFound, failure.ioCause)
     }
 
     @Test

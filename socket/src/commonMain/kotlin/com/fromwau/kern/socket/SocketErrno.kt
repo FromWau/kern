@@ -4,12 +4,12 @@ import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrElse
-import com.fromwau.kern.text.hasUnpairedSurrogate
-import kotlinx.io.files.Path
 
 // Both bindings run on Linux, so an errno is judged by its Linux number on the JVM and natively alike.
 
@@ -37,7 +37,7 @@ internal sealed interface FailedConnect {
 /** What a `connect` to [path] that failed with [errno] means. */
 internal fun failedConnect(
     errno: Int,
-    path: String,
+    path: Path,
 ): FailedConnect = when {
     errno == Errno.EAGAIN.linux -> FailedConnect.BacklogFull
     errno == Errno.ECONNREFUSED.linux -> FailedConnect.GaveUp(SocketError.Refused(path))
@@ -53,7 +53,7 @@ internal fun failedConnect(
 /** What a `bind` at [path] that failed with [errno] answers. */
 internal fun failedBind(
     errno: Int,
-    path: String,
+    path: Path,
 ): ListenError = when {
     errno == Errno.EADDRINUSE.linux -> ListenError.AlreadyExists(path, typeAt(path))
     errno == Errno.ENAMETOOLONG.linux -> ListenError.PathTooLong(path)
@@ -65,7 +65,7 @@ internal fun failedBind(
 }
 
 /** What is at [path], not following a link, or [FileType.Other] where that cannot be looked up. */
-private fun typeAt(path: String): FileType = Path(path).fileType(followLinks = false).getOrElse { FileType.Other }
+private fun typeAt(path: Path): FileType = path.fileType(followLinks = false).getOrElse { FileType.Other }
 
 /** What a `recvmsg` that failed with [errno] answers; an `EINTR` was retried before it got here. */
 internal fun failedReceive(errno: Int): Received = when (errno) {
@@ -75,11 +75,13 @@ internal fun failedReceive(errno: Int): Received = when (errno) {
 }
 
 /** What is wrong with [path] as a socket's, checked before any system call, or null where nothing is. */
-internal fun pathProblemOf(path: String): PathProblem? = when {
-    path.isEmpty() -> PathProblem.Empty
-    '\u0000' in path -> PathProblem.Nul
-    path.hasUnpairedSurrogate() -> PathProblem.Unpaired
-    else -> null
+internal fun pathProblemOf(path: Path): PathProblem? {
+    val units = path.encodedBytes()
+    return when {
+        units.isEmpty() -> PathProblem.Empty
+        0.toByte() in units -> PathProblem.Nul
+        else -> null
+    }
 }
 
 /** What a `sendmsg` that failed with [errno] answers. */

@@ -1,14 +1,18 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.valueHere
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.printed
+import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.IOException
-import kotlinx.io.files.FileMetadata
-import kotlinx.io.files.Path
 import kotlin.time.Duration
 
 /** Why a file operation failed. Every case names the [path] it is about. */
@@ -28,7 +32,9 @@ public sealed interface FileError : ResultError {
      * Nothing is at [path]: it is missing, a symlink whose target is missing, or a path that runs through a file
      * and so cannot resolve. A path that could not be looked up is [Inaccessible] instead, on every target.
      */
-    public data class NotFound(override val path: Path) : LookupError
+    public data class NotFound(override val path: Path) : LookupError {
+        override fun toString(): String = printed("NotFound", "path" to path)
+    }
 
     /**
      * Something is already at [path], a symlink whose target is missing included, where [createSymlink] or
@@ -40,7 +46,9 @@ public sealed interface FileError : ResultError {
     public data class AlreadyExists(
         override val path: Path,
         val type: FileType,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed("AlreadyExists", "path" to path, "type" to type)
+    }
 
     /**
      * [path] could not be read or looked up, for the [cause] the platform gave in [exception], when it gave one. Two
@@ -51,6 +59,13 @@ public sealed interface FileError : ResultError {
         val cause: SystemCause,
         val exception: Throwable?,
     ) : LookupError {
+        override fun toString(): String = printed(
+            "Inaccessible",
+            "path" to path,
+            "cause" to cause,
+            "exception" to exception,
+        )
+
         override fun equals(other: Any?): Boolean = other is Inaccessible && path == other.path && cause == other.cause
 
         override fun hashCode(): Int = hashOf(path, cause)
@@ -66,7 +81,16 @@ public sealed interface FileError : ResultError {
     public data class Unsupported(
         override val path: Path,
         val why: NativeUnavailable,
-    ) : LookupError
+    ) : LookupError {
+        override fun toString(): String = printed("Unsupported", "path" to path, "why" to why)
+    }
+
+    /** The folder [path] holds a name this runtime cannot list, so none of its entries can be, as on wasmtime. */
+    public data class UnlistableName(
+        override val path: Path,
+    ) : LookupError {
+        override fun toString(): String = printed("UnlistableName", "path" to path)
+    }
 
     /**
      * A directory, FIFO, device or socket stands where a regular file was expected, or a symlink, where the call never
@@ -75,13 +99,17 @@ public sealed interface FileError : ResultError {
     public data class NotRegularFile(
         override val path: Path,
         val type: FileType,
-    ) : ReadFileError, WriteFileError
+    ) : ReadFileError, WriteFileError {
+        override fun toString(): String = printed("NotRegularFile", "path" to path, "type" to type)
+    }
 
     /** [readSymlink] found no symlink at [path] but a [type]. */
     public data class NotASymlink(
         override val path: Path,
         val type: FileType,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed("NotASymlink", "path" to path, "type" to type)
+    }
 
     /**
      * A file, FIFO, device, socket or symlink stands where a directory was expected. [type] is what is there
@@ -90,7 +118,9 @@ public sealed interface FileError : ResultError {
     public data class NotADirectory(
         override val path: Path,
         val type: FileType,
-    ) : WriteFileError
+    ) : WriteFileError {
+        override fun toString(): String = printed("NotADirectory", "path" to path, "type" to type)
+    }
 
     /**
      * [path] holds at least [atLeastBytes] bytes, more than the caller's limit of [limitBytes]. It is a lower
@@ -100,7 +130,14 @@ public sealed interface FileError : ResultError {
         override val path: Path,
         val limitBytes: Long,
         val atLeastBytes: Long,
-    ) : ReadFileError
+    ) : ReadFileError {
+        override fun toString(): String = printed(
+            "TooLarge",
+            "path" to path,
+            "limitBytes" to limitBytes,
+            "atLeastBytes" to atLeastBytes,
+        )
+    }
 
     /**
      * A check refused what is at [path], which [info] describes, for the reason [why] gives: the `accept` check given
@@ -120,7 +157,8 @@ public sealed interface FileError : ResultError {
         val asked: Path,
     ) : ReadFileError {
         override fun toString(): String {
-            val place = if (asked == path) "$path" else "$path for $asked"
+            val shown = path.toEscapedString()
+            val place = if (asked == path) shown else "$shown for ${asked.toEscapedString()}"
             return "Refused($place: $why${info.permissions?.let { ", $it" } ?: ""})"
         }
     }
@@ -132,7 +170,9 @@ public sealed interface FileError : ResultError {
     public data class AtomicRefused(
         override val path: Path,
         val why: AtomicRefusal,
-    ) : WriteFileError
+    ) : WriteFileError {
+        override fun toString(): String = printed("AtomicRefused", "path" to path, "why" to why)
+    }
 
     /**
      * The name or link target a call was given is not one this call makes, as the case says: [InvalidRelativePath],
@@ -164,7 +204,7 @@ public sealed interface FileError : ResultError {
         val reason: NameProblem,
     ) : NameRefused, LookupError {
         override fun toString(): String =
-            "InvalidName(path=${path.toString().replace("${Char(0)}", "\\0")}, reason=$reason)"
+            "InvalidName(path=${path.toEscapedString().replace("${Char(0)}", "\\0")}, reason=$reason)"
     }
 
     /**
@@ -185,7 +225,14 @@ public sealed interface FileError : ResultError {
         override val path: Path,
         val boundary: Path,
         val resolved: Path,
-    ) : NameRefused
+    ) : NameRefused {
+        override fun toString(): String = printed(
+            "Escapes",
+            "path" to path,
+            "boundary" to boundary,
+            "resolved" to resolved,
+        )
+    }
 
     /**
      * Writing, deleting or moving the file, or creating a directory, failed, for the [cause] the platform gave in
@@ -199,6 +246,14 @@ public sealed interface FileError : ResultError {
         val exception: Throwable?,
         val at: FailedAt? = null,
     ) : WriteFileError {
+        override fun toString(): String = printed(
+            "WriteFailed",
+            "path" to path,
+            "cause" to cause,
+            "exception" to exception,
+            "at" to at,
+        )
+
         override fun equals(other: Any?): Boolean =
             other is WriteFailed && path == other.path && cause == other.cause && at == other.at
 
@@ -220,7 +275,15 @@ public sealed interface FileError : ResultError {
         val written: Long,
         val cause: SystemCause,
         val errno: Int?,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed(
+            "PartlyWritten",
+            "path" to path,
+            "written" to written,
+            "cause" to cause,
+            "errno" to errno,
+        )
+    }
 
     /**
      * A write in place, by [writeText], [writeBytes], [writeStreamed] or [copyTo], failed or was abandoned after
@@ -241,6 +304,15 @@ public sealed interface FileError : ResultError {
         val backup: Path?,
         val at: FailedAt? = null,
     ) : WriteFileError {
+        override fun toString(): String = printed(
+            "RestoreFailed",
+            "path" to path,
+            "cause" to cause,
+            "exception" to exception,
+            "backup" to backup,
+            "at" to at,
+        )
+
         override fun equals(other: Any?): Boolean =
             other is RestoreFailed &&
                 path == other.path &&
@@ -264,7 +336,14 @@ public sealed interface FileError : ResultError {
         override val path: Path,
         val holderPid: Long?,
         val waited: Duration,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed(
+            "LockBusy",
+            "path" to path,
+            "holderPid" to holderPid,
+            "waited" to waited,
+        )
+    }
 
     /**
      * [withRunTemp] found the run temp folder at [path] already claimed: a [withRunTemp] on the same `AppDirs` is still
@@ -274,7 +353,9 @@ public sealed interface FileError : ResultError {
     public data class RunTempClaimed(
         override val path: Path,
         val holderPid: Long?,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed("RunTempClaimed", "path" to path, "holderPid" to holderPid)
+    }
 
     /**
      * The lock on [path] could not be attempted: the file would not open, or the OS refused the call, for the [cause]
@@ -285,6 +366,13 @@ public sealed interface FileError : ResultError {
         val cause: SystemCause,
         val exception: Throwable?,
     ) : FileError {
+        override fun toString(): String = printed(
+            "LockFailed",
+            "path" to path,
+            "cause" to cause,
+            "exception" to exception,
+        )
+
         override fun equals(other: Any?): Boolean = other is LockFailed && path == other.path && cause == other.cause
 
         override fun hashCode(): Int = hashOf(path, cause)
@@ -294,13 +382,17 @@ public sealed interface FileError : ResultError {
      * A lock still held is no longer on the file at [path]: that file was deleted, or replaced by another, so a new
      * holder can take a lock there and run beside this one. [FileLock.check] and [InstanceLock.check] answer it.
      */
-    public data class LockLost(override val path: Path) : FileError
+    public data class LockLost(override val path: Path) : FileError {
+        override fun toString(): String = printed("LockLost", "path" to path)
+    }
 
     /**
      * A handle on the file at [path] was used after it ended: an [AppendFile] or a [ReadFile] after it was closed, or a
      * [FileOut] after the block it was handed to.
      */
-    public data class Closed(override val path: Path) : FileError
+    public data class Closed(override val path: Path) : FileError {
+        override fun toString(): String = printed("Closed", "path" to path)
+    }
 
     /**
      * [mirrorTo] was asked to mirror the folder at [path] into the [Writer] whose root is [dst], and [path] is [dst] or
@@ -310,14 +402,18 @@ public sealed interface FileError : ResultError {
     public data class MirrorOverlap(
         override val path: Path,
         val dst: Path,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed("MirrorOverlap", "path" to path, "dst" to dst)
+    }
 
     /**
      * The folder a [Writer] was made for is no longer at [path], its real path: it was moved or deleted, or another
      * folder or a link stands there now. Nothing was done, unless a write was under way: what it leaves is in the
      * folder the root went to, as [Writer.writeStreamed] describes.
      */
-    public data class FolderReplaced(override val path: Path) : FileError
+    public data class FolderReplaced(override val path: Path) : FileError {
+        override fun toString(): String = printed("FolderReplaced", "path" to path)
+    }
 
     /**
      * The file at [path] is on [fileSystem], whose files keep their size and times while their text moves, so no watch
@@ -327,7 +423,9 @@ public sealed interface FileError : ResultError {
     public data class Unwatchable(
         override val path: Path,
         val fileSystem: PseudoFileSystem,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed("Unwatchable", "path" to path, "fileSystem" to fileSystem)
+    }
 
     /**
      * The operating system would not watch the file at [path], or ended a watch it had begun. A watch in
@@ -349,7 +447,9 @@ public sealed interface FileError : ResultError {
         override val path: Path,
         val cause: SystemCause,
         val errno: Int?,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed("WatchRefused", "path" to path, "cause" to cause, "errno" to errno)
+    }
 
     /**
      * [entry], the name a [Writer] was given, is no relative path below its root [folder], for the [problem] given.
@@ -358,13 +458,13 @@ public sealed interface FileError : ResultError {
      */
     public data class InvalidRelativePath(
         val folder: Path,
-        val entry: String,
+        val entry: OsString,
         val problem: RelativePathProblem,
     ) : NameRefused {
         override val path: Path get() = folder
 
         override fun toString(): String {
-            val printed = "InvalidRelativePath(folder=$folder, entry=${entry.cutToPrint()}, problem=$problem)"
+            val printed = printed("InvalidRelativePath", "folder" to folder, "entry" to entry, "problem" to problem)
             return printed.replace("${Char(0)}", "\\0")
         }
     }
@@ -378,13 +478,17 @@ public sealed interface FileError : ResultError {
     public data class PendingBackup(
         override val path: Path,
         val backup: Leftover.Backup,
-    ) : WriteFileError
+    ) : WriteFileError {
+        override fun toString(): String = printed("PendingBackup", "path" to path, "backup" to backup)
+    }
 
     /**
      * A write of [path] given a [FileStamp] as `unchangedSince` found the file no longer the one it describes: written,
      * replaced or removed since the stamp was taken, as by another process writing it. Nothing was written.
      */
-    public data class ChangedSince(override val path: Path) : WriteFileError
+    public data class ChangedSince(override val path: Path) : WriteFileError {
+        override fun toString(): String = printed("ChangedSince", "path" to path)
+    }
 
     /**
      * Two entries of a [mirrorTo] source go to one output, [path] in the destination. The entry at [firstRelative],
@@ -394,13 +498,17 @@ public sealed interface FileError : ResultError {
     public data class OutputClash(
         override val path: Path,
         val firstRelative: Path,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed("OutputClash", "path" to path, "firstRelative" to firstRelative)
+    }
 
     /** A scan of the folder at [path] was asked to read a negative [depth] of levels below it. Nothing was read. */
     public data class NegativeDepth(
         override val path: Path,
         val depth: Int,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed("NegativeDepth", "path" to path, "depth" to depth)
+    }
 
     /**
      * A watch of [path] was given [duration] to look or read every so often, which is not positive. Nothing was
@@ -409,7 +517,9 @@ public sealed interface FileError : ResultError {
     public data class NotPositive(
         override val path: Path,
         val duration: Duration,
-    ) : FileError
+    ) : FileError {
+        override fun toString(): String = printed("NotPositive", "path" to path, "duration" to duration)
+    }
 }
 
 /**
@@ -424,22 +534,32 @@ public sealed interface FailedAt {
      * A temp beside the file, `.<name>.<id>.tmp`, that a write renames into place, or the stage `.<name>.<id>.dir`
      * or `.<name>.<id>.link` a folder or a link is built as before it is moved into place.
      */
-    public data class Temp(override val path: Path) : FailedAt
+    public data class Temp(override val path: Path) : FailedAt {
+        override fun toString(): String = printed("Temp", "path" to path)
+    }
 
     /** A backup beside the file, `.<name>.<id>.bak`, or the `.bak.part` it is copied into first. */
-    public data class Backup(override val path: Path) : FailedAt
+    public data class Backup(override val path: Path) : FailedAt {
+        override fun toString(): String = printed("Backup", "path" to path)
+    }
 
     /** The file a symlink at the error's `path` leads to, which the write goes through to. */
-    public data class LinkTarget(override val path: Path) : FailedAt
+    public data class LinkTarget(override val path: Path) : FailedAt {
+        override fun toString(): String = printed("LinkTarget", "path" to path)
+    }
 
     /** A folder on the way to the file, which could not be made. */
-    public data class Folder(override val path: Path) : FailedAt
+    public data class Folder(override val path: Path) : FailedAt {
+        override fun toString(): String = printed("Folder", "path" to path)
+    }
 
     /**
      * The lock file that claims a stage while it is built, `.<name>.<id>.lock` beside it, or a run's temp folder while
      * it is used, `.<run id>.lock` beside it.
      */
-    public data class Claim(override val path: Path) : FailedAt
+    public data class Claim(override val path: Path) : FailedAt {
+        override fun toString(): String = printed("Claim", "path" to path)
+    }
 }
 
 /**
@@ -495,6 +615,9 @@ public enum class LongName {
 
 /** What keeps a string from being a name: what [FileError.InvalidName] found, or [nameProblem] found in one name. */
 public enum class NameProblem {
+    /** The name is not UTF-8, and this file system or call takes only names in UTF-8, as APFS and wasmtime do. */
+    NotUtf8,
+
     /** A NUL character, which a native file system call reads as the end of the path. */
     Nul,
 
@@ -517,8 +640,8 @@ public enum class NameProblem {
     Separator,
 
     /**
-     * Half of a surrogate pair standing alone, as a string cut through an emoji has. UTF-8 has no bytes for it, so the
-     * JVM would name the file with `?` and native with U+FFFD, two different files. A whole emoji is fine.
+     * Half of a surrogate pair standing alone in a name typed as a `String`, as a string cut through an emoji has; a
+     * whole emoji is fine. A [Path] or an [OsString] holding one names the file whose name holds that unit.
      */
     UnpairedSurrogate,
 
@@ -543,12 +666,6 @@ public enum class NameProblem {
 
     /** The target [Writer.switchSymlink] was given names the link itself, so following it would only go round. */
     LinksToItself,
-
-    /**
-     * A name this platform cannot spell for the file system, as the JVM cannot spell a letter outside ASCII under a C
-     * locale (`LANG=C`): no file can be reached by it. Native targets always spell names in UTF-8.
-     */
-    Unencodable,
 
     /**
      * A symlink target such as `C:notes.txt`, relative to a drive's current folder, which Windows stores as the
@@ -631,12 +748,8 @@ public enum class FileType {
     Other,
 }
 
-/** What [metadata], read at this path, says is there; anything but a file or folder is asked of the platform. */
-internal fun Path.typeOf(metadata: FileMetadata): FileType = when {
-    metadata.isRegularFile -> FileType.Regular
-    metadata.isDirectory -> FileType.Directory
-    else -> fileTypeAt(this)
-}
+/** What [found], read at this path, says is there; a type the lookup could not name is asked of the platform. */
+internal fun Path.typeOf(found: Found): FileType = if (found.type == FileType.Other) fileTypeAt(this) else found.type
 
 /** What is at [path] as [info] reads it, following symlinks, or [FileType.Other] when the platform cannot say. */
 internal fun fileTypeAt(path: Path): FileType = try {
@@ -670,7 +783,23 @@ private enum class ModeType(val bits: Int, val type: FileType) {
 internal fun inaccessible(
     path: Path,
     failure: Throwable?,
-): FileError.LookupError = failure.unsupportedAt(path) ?: FileError.Inaccessible(path, failure.causeAt(path), failure)
+): FileError.LookupError = failure.unsupportedAt(path)
+    ?: failure.notUtf8At(path)
+    ?: FileError.Inaccessible(path, failure.causeAt(path), failure)
+
+/** [FileError.InvalidName] when [this] failure is the system refusing a name that is not UTF-8 in [path]. */
+internal fun Throwable?.notUtf8At(path: Path): FileError.InvalidName? =
+    if (isNotUtf8Refusal()) FileError.InvalidName(path, NameProblem.NotUtf8) else null
+
+/** Listing [folder] failed for what [failure] says; [FileError.UnlistableName] when it holds a name it cannot list. */
+internal fun listFailed(
+    folder: Path,
+    failure: Throwable,
+): FileError.LookupError =
+    if (failure.isNotUtf8Refusal()) FileError.UnlistableName(folder) else inaccessible(folder, failure)
+
+/** Whether [this] failure is the system refusing a name because it is not UTF-8. */
+private fun Throwable?.isNotUtf8Refusal(): Boolean = (this as? OsCallFailure)?.errno == Errno.EILSEQ.valueHere()
 
 /** [FileError.Unsupported] when [this] failure is kern finding it cannot call the system's C library here. */
 internal fun Throwable?.unsupportedAt(path: Path): FileError.Unsupported? =
@@ -702,6 +831,7 @@ internal fun writeFailed(
 ): FileError.WriteFileError {
     if (failure is LinkNotPutBack) return restoreFailed(path, failure.failure, backup = null)
     return failure.unsupportedAt(path)
+        ?: failure.notUtf8At(path)
         ?: FileError.WriteFailed(path, failure.causeAt(at?.path ?: path), failure, at.unlessAt(path))
 }
 

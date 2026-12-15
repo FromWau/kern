@@ -1,6 +1,7 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.env.SystemVariables
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 
 /**
@@ -12,7 +13,7 @@ public actual class BaseDirsFactory(private val strict: Boolean = false) {
     public actual fun create(): Result<BaseDirs, DirsError> {
         val variable = CheckedVariables(SystemVariables::get)
         // Rust's home_dir reads these two, in this order, and never HOME.
-        val home = variable("USERPROFILE") ?: platformAccountHome()
+        val home = variable("USERPROFILE")?.let(::Path) ?: platformAccountHome()
         return windowsBaseDir(variable::invoke, userHome = home).withIgnored(variable, strict)
     }
 }

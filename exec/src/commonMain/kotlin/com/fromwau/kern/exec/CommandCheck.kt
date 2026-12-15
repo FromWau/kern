@@ -1,6 +1,8 @@
 package com.fromwau.kern.exec
 
 import com.fromwau.kern.env.nameProblemOf
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toCBytesOrNull
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
@@ -22,9 +24,10 @@ internal fun Command.problem(): CommandProblem? {
         nameProblemOf(name)?.let { return CommandProblem.BadEnvironmentName(name, it) }
         if (NUL in value) return CommandProblem.EnvironmentValueHoldsNul(name)
     }
-    if (workingDirectory?.toString()?.contains(NUL) == true) return CommandProblem.WorkingDirectoryHoldsNul
+    if (workingDirectory?.let { it.toCBytesOrNull() == null } == true) return CommandProblem.WorkingDirectoryHoldsNul
     for ((stream, output) in listOf(ChildStream.Stdout to stdout, ChildStream.Stderr to stderr)) {
-        if (output is Output.File && NUL in output.path.toString()) return CommandProblem.OutputFileHoldsNul(stream)
+        val holdsNul = output is Output.File && output.path.toCBytesOrNull() == null
+        if (holdsNul) return CommandProblem.OutputFileHoldsNul(stream)
     }
     return null
 }
@@ -33,8 +36,7 @@ internal fun Command.problem(): CommandProblem? {
 internal const val NEW_FILE_MODE: Int = 0b110_110_110
 
 /** The file [output] names, as this process opens it: a relative one from the child's working folder. */
-internal fun Command.fileOf(output: Output.File): String =
-    fromWorkingDirectory(output.path.toString(), workingDirectory).toString()
+internal fun Command.fileOf(output: Output.File): Path = workingDirectory?.let { it / output.path } ?: output.path
 
 /**
  * Checks [command] the way every [SystemStarter] does before starting it: not empty, nothing [problem] finds,

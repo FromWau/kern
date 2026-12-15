@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -13,7 +15,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlinx.io.IOException
-import kotlinx.io.files.Path
 
 /**
  * The rules every [Writer] call keeps, one test per call and rule: a bad name touches nothing, a link on the way that
@@ -71,9 +72,9 @@ class WriterContractTest {
     /** Runs [op] with a name that climbs out of the root, and checks it answers so with nothing touched. */
     private fun assertBadNameTouchesNothing(op: (Writer, String) -> Result<Any?, FileError>) {
         val before = dir.tree()
-        val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
+        val problem = RelativePathProblem.BadName(0, OsString(".."), NameProblem.DotDot)
 
-        assertEquals(Err(FileError.InvalidRelativePath(root, "../x", problem)), op(writer, "../x"))
+        assertEquals(Err(FileError.InvalidRelativePath(root, OsString("../x"), problem)), op(writer, "../x"))
         assertEquals(before, dir.tree())
     }
 
@@ -552,7 +553,7 @@ class WriterContractTest {
     fun `switchSymlink of a new link that fails to move into place is WriteFailed at it and removes it`() {
         var staged: Path? = null
 
-        val switched = writer.switchSymlinkWith("current", Path("release-1")) { level, from, _ ->
+        val switched = writer.switchSymlinkWith(OsString("current"), Path("release-1")) { level, from, _ ->
             staged = level.pathOf(from)
             throw IOException("refused")
         }

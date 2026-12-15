@@ -5,8 +5,11 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.NodeBuffer
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toByteArray
+import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.text.InternalKernApi
-import kotlinx.io.files.Path
 
 // Only Linux on x64 or arm64 with node:ffi reaches the attributes. Elsewhere none is copied or seen, as on macOS and
 // Windows native.
@@ -15,13 +18,13 @@ internal actual fun copyAttributes(
     to: Path,
 ): Boolean {
     val calls = attributeCalls ?: return true
-    return copyAttributes(XattrStore(calls, from.toString()), XattrStore(calls, to.toString()))
+    return copyAttributes(XattrStore(calls, from.toNodeBuffer()), XattrStore(calls, to.toNodeBuffer()))
 }
 
 internal actual fun fileIdentity(path: Path): FileIdentity? = identityFromInfo(path, ::carriesAttributes)
 
 private fun carriesAttributes(path: Path): Boolean =
-    attributeCalls?.let { XattrStore(it, path.toString()).carriesAttributes() } ?: false
+    attributeCalls?.let { XattrStore(it, path.toNodeBuffer()).carriesAttributes() } ?: false
 
 private val attributeCalls: AttributeCalls? get() = nodeAttributeCalls()
 
@@ -35,7 +38,7 @@ internal fun nodeAttributeCalls(
 /** The attributes of the file at [path], through [calls]. */
 private class XattrStore(
     private val calls: AttributeCalls,
-    private val path: String,
+    private val path: NodeBuffer,
 ) : AttributeStore {
     override fun names(): List<String>? {
         val read = calls.list(path)
@@ -53,8 +56,6 @@ private class XattrStore(
     override fun remove(name: String): Boolean = calls.remove(path, name) == 0
 }
 
-private fun NodeBuffer.toByteArray(): ByteArray = ByteArray(length).also { copyInto(it) }
-
 internal actual fun isSameFile(
     first: Path,
     second: Path,
@@ -67,7 +68,7 @@ internal actual fun syncDirectory(directory: Path): Exception? {
     // Windows opens no folder to sync, and has no folder sync to offer.
     if (hostOs == HostOs.Windows) return null
     val fd = try {
-        nodeCall(directory) { nodeFs.openSync(directory.toString(), nodeFs.constants.O_RDONLY, 0) }
+        nodeCall(directory) { nodeFs.openSync(directory.toNodeBuffer(), nodeFs.constants.O_RDONLY, 0) }
     } catch (e: Exception) {
         return e
     }

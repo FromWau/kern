@@ -1,12 +1,13 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 /** What a stage's writer names in the errors it answers, which is each path as it will be once the stage is placed. */
 class StageErrorNamesTest {
@@ -131,8 +132,8 @@ class StageErrorNamesTest {
             stage.createDirectoryAtomically("lib") { inner -> inner.writeText("../x", "y") }.assertSuccess()
         }
 
-        val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
-        assertEquals(Err(FileError.InvalidRelativePath(placed / "lib", "../x", problem)), refused)
+        val problem = RelativePathProblem.BadName(0, OsString(".."), NameProblem.DotDot)
+        assertEquals(Err(FileError.InvalidRelativePath(placed / "lib", OsString("../x"), problem)), refused)
     }
 
     @Test
@@ -143,8 +144,8 @@ class StageErrorNamesTest {
 
         val refused = writer.createDirectoryAtomically("current/pkg") { stage -> stage.writeText("../x", "y") }
 
-        val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
+        val problem = RelativePathProblem.BadName(0, OsString(".."), NameProblem.DotDot)
         val folder = root / "releases" / "43" / "pkg"
-        assertEquals(Ok(Err(FileError.InvalidRelativePath(folder, "../x", problem))), refused)
+        assertEquals(Ok(Err(FileError.InvalidRelativePath(folder, OsString("../x"), problem))), refused)
     }
 }

@@ -1,6 +1,7 @@
 package com.fromwau.kern.socket
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.linuxNumber
@@ -199,7 +200,7 @@ class SystemSocketTest {
     }
 
     private companion object {
-        const val PATH = "/run/fake.sock"
+        val PATH = Path("/run/fake.sock")
         const val CLIENT = 9
     }
 }

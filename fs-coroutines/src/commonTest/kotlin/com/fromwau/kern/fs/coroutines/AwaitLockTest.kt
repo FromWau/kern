@@ -5,7 +5,6 @@ import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.list
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.realPath
@@ -13,6 +12,7 @@ import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.tryLock
 import com.fromwau.kern.fs.withLock
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -28,7 +28,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -147,7 +146,7 @@ class AwaitLockTest {
     @Test
     fun `a folder at the lock path is NotRegularFile and runs nothing`() = runTest {
         val folder = dir / "blocked.lock"
-        SystemFileSystem.createDirectories(folder)
+        SystemFileSystem.createDirectories(folder.io)
         var ran = false
 
         assertEquals(Err(FileError.NotRegularFile(folder, FileType.Directory)), folder.awaitLock { ran = true })

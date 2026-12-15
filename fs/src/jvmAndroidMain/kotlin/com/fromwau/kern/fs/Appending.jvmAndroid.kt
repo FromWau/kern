@@ -1,14 +1,13 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
-import java.io.FileOutputStream
 import java.io.IOException
-import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
@@ -22,7 +21,7 @@ internal actual fun openAppendFile(
     newMode: Int,
 ): Result<AppendFile, FileError> = openAppendFile(path, permissions, newMode, onOpened = {})
 
-// Java cannot ask an open stream for its file key, so the path's key is read on both sides of the open; [onOpened]
+// Java cannot ask an open channel for its file key, so the path's key is read on both sides of the open; [onOpened]
 // runs between the open and the second read.
 internal fun openAppendFile(
     path: Path,
@@ -30,25 +29,23 @@ internal fun openAppendFile(
     newMode: Int = NEW_FILE_MODE,
     onOpened: () -> Unit,
 ): Result<AppendFile, FileError> = try {
-    openStream(path, permissions, newMode, onOpened)
+    openAppendChannel(path, permissions, newMode, onOpened)
 } catch (e: Exception) {
     Err(writeFailed(path, e))
 }
 
-private fun openStream(
+private fun openAppendChannel(
     path: Path,
     permissions: Int?,
     newMode: Int,
     onOpened: () -> Unit,
 ): Result<AppendFile, FileError> {
-    // java.io refuses an open with a FileNotFoundException whatever the cause; java.nio's exception types say which.
     val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)
+    // Created first with its mode, so the open the keys are read around makes nothing.
     Files.newByteChannel(path.toNio(), options, *creationAttributes(permissions ?: newMode)).close()
     repeat(OPEN_ATTEMPTS) {
         val before = keyAt(path)
-        // Opened with O_APPEND, and on Windows without FILE_SHARE_DELETE, so the file cannot be moved or deleted while
-        // it is open.
-        val out = FileOutputStream(path.toString(), true)
+        val out = FileChannel.open(path.toNio(), options)
         val after = try {
             onOpened()
             keyAt(path)
@@ -58,21 +55,21 @@ private fun openStream(
         }
         // Windows has no file key, so there only a missing file is noticed.
         val kept = after == PathKey.Untold || after is PathKey.Found && after == before
-        // A stream has no call to set its file's mode, so it goes by the path, which named the open file when last
+        // A channel has no call to set its file's mode, so it goes by the path, which named the open file when last
         // checked.
         if (kept) {
             val opened = (after as? PathKey.Found)?.key
-            return Ok(StreamAppendFile(path, out.withPermissionsAt(path, permissions), opened))
+            return Ok(ChannelAppendFile(path, out.withPermissionsAt(path, permissions), opened))
         }
-        // Created, moved or deleted around the open: the stream may hold a file the path no longer names.
+        // Created, moved or deleted around the open: the channel may hold a file the path no longer names.
         out.close()
     }
     return Err(writeFailed(path, IOException("replaced while it was being opened")))
 }
 
-private class StreamAppendFile(
+private class ChannelAppendFile(
     override val path: Path,
-    private val out: FileOutputStream,
+    private val out: FileChannel,
     private val opened: FileKey?,
 ) : AppendFile {
     @Volatile
@@ -81,7 +78,6 @@ private class StreamAppendFile(
     // A write from a direct buffer is one system write; one from a heap array may be copied out in pieces.
     private var direct: ByteBuffer = ByteBuffer.allocateDirect(0)
 
-    // The channel counts what each system write took, where the stream's own write loses the count of a failed one.
     override fun append(bytes: ByteArray): EmptyResult<FileError> {
         if (closed) return Err(FileError.Closed(path))
         if (direct.capacity() < bytes.size) direct = ByteBuffer.allocateDirect(bytes.size)
@@ -95,7 +91,7 @@ private class StreamAppendFile(
                 writeEvery(
                     bytes.size,
                     path,
-                    writeOnce = { _, _ -> out.channel.write(buffer).toLong() },
+                    writeOnce = { _, _ -> out.write(buffer).toLong() },
                     // The channel throws rather than answer a failed write.
                     failed = { null },
                 )
@@ -109,9 +105,8 @@ private class StreamAppendFile(
     override fun finish(): EmptyResult<FileError> {
         if (closed) return Err(FileError.Closed(path))
         closed = true
-        // FileDescriptor.sync, unlike the channel's force, does not close the file on an interrupt.
         val syncFailure = try {
-            out.fd.sync()
+            uninterrupted { out.force(true) }
             null
         } catch (e: Exception) {
             e
@@ -126,7 +121,7 @@ private class StreamAppendFile(
         return Err(writeFailed(path, failure))
     }
 
-    // The descriptor's link under /proc/self/fd, found once, since the number stays this stream's until it closes.
+    // The descriptor's link under /proc/self/fd, found once, since the number stays this channel's until it closes.
     private var descriptorLink: JavaPath? = null
 
     override fun state(): Result<AppendState, FileError> {
@@ -140,7 +135,7 @@ private class StreamAppendFile(
                 is Result.Success -> return Err(inaccessible(path, e))
             }
         }
-        // Without file keys, as on Windows, the file is opened so that it cannot be deleted or moved while open.
+        // Without file keys, as on Windows, only a missing file is noticed.
         if (opened == null) return Ok(if (now == PathKey.Missing) AppendState.Unknown else AppendState.Same)
         val deleted = linkCount(opened)?.let { it == 0 }
         return Ok(appendStateOf(deleted, keyAtPath = (now as? PathKey.Found)?.key, opened))
@@ -155,7 +150,7 @@ private class StreamAppendFile(
 
     /**
      * The open file's descriptor under `/proc/self/fd`, which reaches the file itself even once deleted, or null
-     * without `/proc`. Java hides a stream's descriptor number, so it is found by its file key, which no other file
+     * without `/proc`. Java hides a channel's descriptor number, so it is found by its file key, which no other file
      * can have while this one is open.
      */
     private fun descriptor(key: FileKey): JavaPath? {
@@ -167,15 +162,14 @@ private class StreamAppendFile(
     override fun lastByte(): Result<Byte?, FileError> {
         if (closed) return Err(FileError.Closed(path))
         // Without /proc the path is read instead, which names the open file wherever state() answers Same.
-        val source = opened?.let { descriptor(it) }?.toString() ?: path.toString()
+        val source = opened?.let { descriptor(it) } ?: path.toNio()
         return try {
-            // Opened by java.nio first for a cause the type says, as openStream does.
-            Files.newByteChannel(Paths.get(source)).close()
-            RandomAccessFile(source, "r").use { file ->
-                val length = file.length()
+            Files.newByteChannel(source).use { file ->
+                val length = file.size()
                 if (length <= 0L) return Ok(null)
-                file.seek(length - 1)
-                Ok(file.read().takeIf { it >= 0 }?.toByte())
+                val last = ByteBuffer.allocate(1)
+                val read = file.position(length - 1).read(last)
+                Ok(if (read == 1) last.get(0) else null)
             }
         } catch (e: Exception) {
             Err(inaccessible(path, e))
@@ -188,7 +182,7 @@ private class StreamAppendFile(
         try {
             out.close()
         } catch (_: Exception) {
-            // Nothing is left to do with a stream that will not close.
+            // Nothing is left to do with a channel that will not close.
         }
     }
 }
@@ -214,7 +208,7 @@ private fun findDescriptor(key: FileKey): JavaPath? = try {
 
 // A descriptor closed meanwhile, or one with nothing to read, such as a socket, has no key.
 private fun keyOrNull(path: JavaPath): FileKey? = try {
-    (keyAt(path) as? PathKey.Found)?.key
+    (nioKeyAt(path) as? PathKey.Found)?.key
 } catch (_: Exception) {
     null
 }
@@ -230,8 +224,5 @@ internal sealed interface PathKey {
     data object Untold : PathKey
 }
 
-/** The key of the file at [path], a link at it followed. */
-internal fun keyAt(path: Path): PathKey = keyAt(path.toNio())
-
 /** The key of the file at [path], a link at it followed; throws why it could not be read, unless nothing is there. */
-internal expect fun keyAt(path: JavaPath): PathKey
+internal fun keyAt(path: Path): PathKey = nioKeyAt(path.toNio())

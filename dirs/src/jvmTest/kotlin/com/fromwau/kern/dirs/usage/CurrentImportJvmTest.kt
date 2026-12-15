@@ -5,10 +5,10 @@ import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.BaseDirsFactory
 import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.dirs.current
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.flatMap
-import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

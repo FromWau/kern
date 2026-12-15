@@ -2,9 +2,9 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.test.support.linuxNumber
-import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

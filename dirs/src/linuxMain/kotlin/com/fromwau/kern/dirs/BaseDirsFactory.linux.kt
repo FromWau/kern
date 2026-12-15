@@ -1,6 +1,9 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.env.SystemVariables
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.result.Result
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointerVar
@@ -11,13 +14,14 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.toKString
+import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.value
 import platform.posix.ERANGE
 import platform.posix._SC_GETPW_R_SIZE_MAX
 import platform.posix.getpwuid_r
 import platform.posix.getuid
 import platform.posix.passwd
+import platform.posix.strlen
 import platform.posix.sysconf
 
 /**
@@ -32,7 +36,7 @@ public actual class BaseDirsFactory(private val strict: Boolean = false) {
 
 /** This user's home from the account database, when it names an absolute path. */
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun platformAccountHome(): String? {
+internal actual fun platformAccountHome(): Path? {
     var bufferSize = sysconf(_SC_GETPW_R_SIZE_MAX).takeIf { it > 0 } ?: 1024L
     while (bufferSize <= LARGEST_ACCOUNT_BUFFER) {
         memScoped {
@@ -43,7 +47,7 @@ internal actual fun platformAccountHome(): String? {
                 0 -> return found.value
                     ?.pointed
                     ?.pw_dir
-                    ?.toKString()
+                    ?.let { Path(OsString.fromSystemBytes(it.readBytes(strlen(it).convert()))) }
                     ?.asRoot()
                 ERANGE -> bufferSize *= 2
                 else -> return null

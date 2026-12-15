@@ -1,11 +1,11 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlinx.io.files.Path
 
 class WasiGateTest {
     @Test

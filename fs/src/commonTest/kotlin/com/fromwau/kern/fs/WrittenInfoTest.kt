@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.text.InternalKernApi
@@ -9,7 +10,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 /** The [FileInfo] each write answers, which describes the file it left as a later [info] does. */
 @OptIn(InternalKernApi::class)

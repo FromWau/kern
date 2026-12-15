@@ -6,6 +6,8 @@ import com.fromwau.kern.ffm.POLLIN
 import com.fromwau.kern.ffm.PollFd
 import com.fromwau.kern.ffm.cString
 import com.fromwau.kern.ffm.libcHandle
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.MemorySegment
@@ -55,11 +57,11 @@ internal class FfmInotifyCalls : InotifyCalls {
 
     override fun addWatch(
         fd: Int,
-        path: String,
+        path: Path,
         mask: Int,
     ): AddedWatch = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
-        val wd = inotifyAddWatch.invokeWithArguments(state, fd, cString(arena, path), mask) as Int
+        val wd = inotifyAddWatch.invokeWithArguments(state, fd, cString(arena, path.encodedBytes()), mask) as Int
         addedWatch(wd, state.errnoNumber())
     }
 

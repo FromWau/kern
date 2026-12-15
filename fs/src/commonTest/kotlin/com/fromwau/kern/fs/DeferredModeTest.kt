@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.flatMap
 import kotlin.test.AfterTest
@@ -21,7 +22,7 @@ class DeferredModeTest {
         WritePlan(
             path = dir / "file",
             folder = folder,
-            name = "file",
+            name = OsString("file"),
             mode = WriteMode.Replace,
             ownerOnly = false,
             keptPermissions = 0b100_100_100,
@@ -41,7 +42,7 @@ class DeferredModeTest {
         WritePlan(
             path = dir / "file",
             folder = folder,
-            name = "file",
+            name = OsString("file"),
             mode = WriteMode.Replace,
             ownerOnly = false,
             keptPermissions = 0b100_100_100_100,
@@ -62,7 +63,7 @@ private class DeferringFolder(
     var lastSet: Int? = null
 
     override fun createHeldFile(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): HeldFile = object : HeldFile by inner.createHeldFile(name, permissions, newMode) {

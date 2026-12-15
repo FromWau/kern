@@ -1,6 +1,6 @@
 package com.fromwau.kern.fs
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import java.nio.file.FileSystems
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermission

@@ -14,7 +14,8 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.sizeOf
 import kotlinx.coroutines.runBlocking
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import platform.posix.AF_UNIX
 import platform.posix.SOCK_STREAM
 import platform.posix.bind
@@ -34,7 +35,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalForeignApi::class)
 class RefusedTest {
     private val scratch = scratchDir()
-    private val path = Path(scratch, "dead").toString()
+    private val path = Path(scratch, "dead")
 
     @AfterTest
     fun tearDown() {
@@ -47,7 +48,7 @@ class RefusedTest {
         memScoped {
             val address = alloc<sockaddr_un>()
             address.sun_family = AF_UNIX.convert()
-            path.encodeToByteArray().forEachIndexed { index, byte -> address.sun_path[index] = byte }
+            path.encodedBytes().forEachIndexed { index, byte -> address.sun_path[index] = byte }
             assertEquals(0, bind(fd, address.ptr.reinterpret(), sizeOf<sockaddr_un>().convert()))
         }
         close(fd)
@@ -58,7 +59,7 @@ class RefusedTest {
     @Test
     fun `a socket this user may not connect to is Denied`() = runBlocking<Unit> {
         UnixSocketServer.listen(path).assertSuccess().use {
-            assertEquals(0, chmod(path, 0u))
+            assertEquals(0, chmod(path.toString(), 0u))
 
             assertEquals(Err(SocketError.Denied(path)), UnixSocket.connect(path))
         }
@@ -70,7 +71,7 @@ class RefusedTest {
         if (getuid() == 0u) return@runBlocking
         val folder = Path(scratch, "shut")
         folder.createDirectories().assertSuccess()
-        val inFolder = Path(folder, "server").toString()
+        val inFolder = Path(folder, "server")
         UnixSocketServer.listen(inFolder).assertSuccess().use {
             assertEquals(0, chmod(folder.toString(), READ_AND_WRITE))
             try {
@@ -86,7 +87,7 @@ class RefusedTest {
         val folder = Path(scratch, "read-only")
         folder.createDirectories().assertSuccess()
         assertEquals(0, chmod(folder.toString(), READ_AND_SEARCH))
-        val inFolder = Path(folder, "server").toString()
+        val inFolder = Path(folder, "server")
 
         assertEquals(Err(ListenError.Denied(inFolder)), UnixSocketServer.listen(inFolder))
     }

@@ -12,6 +12,7 @@ import platform.posix.ECONNREFUSED as ECONNREFUSED_HERE
 import platform.posix.ECONNRESET as ECONNRESET_HERE
 import platform.posix.EEXIST as EEXIST_HERE
 import platform.posix.EFBIG as EFBIG_HERE
+import platform.posix.EILSEQ as EILSEQ_HERE
 import platform.posix.EINTR as EINTR_HERE
 import platform.posix.EINVAL as EINVAL_HERE
 import platform.posix.EIO as EIO_HERE
@@ -76,6 +77,7 @@ public actual fun Errno.valueHere(): Int? = when (this) {
     Errno.ECONNRESET -> ECONNRESET_HERE
     Errno.ECONNREFUSED -> ECONNREFUSED_HERE
     Errno.ELOOP -> ELOOP_HERE
+    Errno.EILSEQ -> EILSEQ_HERE
     Errno.ENOBUFS -> ENOBUFS_HERE
     // The C runtime has no disk quotas.
     Errno.EDQUOT -> null

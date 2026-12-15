@@ -4,12 +4,12 @@ import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.delete
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.realPath
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.test.symlinkTo
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.result.onSuccess
@@ -23,7 +23,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.io.files.Path
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.AfterTest

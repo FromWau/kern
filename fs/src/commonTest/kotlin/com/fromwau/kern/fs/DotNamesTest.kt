@@ -1,11 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 class DotNamesTest {
     private val dir = newTempDir()
@@ -91,6 +92,18 @@ class DotNamesTest {
         assertEquals(Err(FileError.InvalidName(up, NameProblem.DotName)), source.moveTo(up))
         assertEquals("x", source.readRaw())
         assertEquals(listOf(dst / "tree" / "inner"), fileCalls.list(dst / "tree"))
+    }
+
+    @Test
+    fun `createDirectories of a path ending in a dot makes the folder it names`() {
+        assertEquals(Ok(Unit), (dst / "new" / ".").createDirectories())
+        assertEquals(FileType.Directory, followedFoundOrNull(dst / "new")?.type)
+    }
+
+    @Test
+    fun `a writer on a path ending in a dot makes the folder it names`() {
+        (dst / "made" / ".").writer().assertSuccess().close()
+        assertEquals(FileType.Directory, followedFoundOrNull(dst / "made")?.type)
     }
 
     @Test

@@ -3,8 +3,8 @@ package com.fromwau.kern.logger.file
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.Logger
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.onError
-import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

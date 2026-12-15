@@ -50,7 +50,8 @@ kotlin {
             // A folder name's UTF-8 bytes counted as every kern module counts them.
             implementation(project(":text"))
             api(project(":result"))
-            api(libs.kotlinx.io.core)
+            // api: every folder is a kern Path.
+            api(project(":path"))
             // The environment read as every kern module reads it.
             implementation(project(":env"))
         }

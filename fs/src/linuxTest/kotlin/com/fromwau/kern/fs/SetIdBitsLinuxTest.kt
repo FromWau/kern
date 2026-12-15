@@ -1,10 +1,10 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 class SetIdBitsLinuxTest {
     private val dir = newTempDir()
@@ -33,8 +33,8 @@ class SetIdBitsLinuxTest {
         val renamed = fileWithMode("renamed", SETUID_SETGID or 0b111_101_101)
         val inPlace = fileWithMode("in-place", SETUID_SETGID or 0b111_101_101)
 
-        writer.writeText(renamed.name, "new").assertSuccess()
-        writer.writeText(inPlace.name, "new", inPlace = true).assertSuccess()
+        writer.writeText(renamed.nameOrEmpty(), "new").assertSuccess()
+        writer.writeText(inPlace.nameOrEmpty(), "new", inPlace = true).assertSuccess()
         writer.close()
 
         assertEquals(listOf(0b111_101_101, 0b111_101_101), listOf(renamed.fullMode(), inPlace.fullMode()))

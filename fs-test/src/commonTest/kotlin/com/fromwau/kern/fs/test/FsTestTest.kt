@@ -7,7 +7,6 @@ import com.fromwau.kern.fs.NameProblem
 import com.fromwau.kern.fs.Permissions
 import com.fromwau.kern.fs.WriteMode
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.list
@@ -16,11 +15,11 @@ import com.fromwau.kern.fs.readSymlink
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
-import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -56,7 +55,8 @@ class FsTestTest {
 
     @Test
     fun `the temp root is TMPDIR when it is an absolute path and the platform default otherwise`() {
-        assertEquals(Path("/scratch"), tempRoot(mapOf("TMPDIR" to "/scratch")::get))
+        val scratch = Path(platformTempRoot(), "scratch")
+        assertEquals(scratch, tempRoot(mapOf("TMPDIR" to scratch.toString())::get))
         assertEquals(platformTempRoot(), tempRoot(mapOf("TMPDIR" to "relative")::get))
         assertEquals(platformTempRoot(), tempRoot(emptyMap<String, String>()::get))
         assertTrue(platformTempRoot().isAbsolute)

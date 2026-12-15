@@ -1,3 +1,5 @@
 package com.fromwau.kern.dirs
 
-internal actual fun platformAccountHome(): String? = System.getProperty("user.home")?.asRoot()
+import com.fromwau.kern.path.Path
+
+internal actual fun platformAccountHome(): Path? = System.getProperty("user.home")?.let(::Path)?.asRoot()

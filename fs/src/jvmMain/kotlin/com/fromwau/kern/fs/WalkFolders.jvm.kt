@@ -1,8 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.AT_FDCWD
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 
 /**
  * Opens [real] as a folder with no link followed at its name, as linuxX64 does: a file, FIFO or link put there by now
@@ -10,7 +11,7 @@ import kotlinx.io.files.Path
  */
 internal actual fun openWalkFolder(real: Path): WalkHold {
     val calls = FfmFiles.here ?: return WalkHold.ByPath
-    return when (val opened = calls.openAt(AT_FDCWD, real.toString(), FOLDER_OPEN)) {
+    return when (val opened = calls.openAt(AT_FDCWD, real.encodedBytes(), FOLDER_OPEN)) {
         is Opened.Fd -> WalkHold.Held(FdWalkFolder(calls, opened.fd))
         is Opened.Failed -> if (opened.errno.meansFolderMoved()) WalkHold.Moved else WalkHold.ByPath
     }
@@ -22,7 +23,7 @@ private class FdWalkFolder(
     private val fd: Int,
 ) : WalkFolder {
     override fun ownInfo(entry: Path): Result<FileInfo, FileError.LookupError> =
-        entry.ownInfoInHeld { name -> calls.ownInfoAt(fd, name, entry) }
+        entry.ownInfoInHeld { name -> calls.ownInfoAt(fd, name.encodedBytes(), entry) }
 
     override fun close() {
         calls.close(fd)

@@ -1,14 +1,16 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrElse
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.convert
+import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.toKString
-import kotlinx.io.files.Path
 import platform.posix.O_CREAT
 import platform.posix.O_EXCL
 import platform.posix.O_WRONLY
@@ -55,6 +57,7 @@ class BaseDirsFactoryLinuxTest {
     }
     private val made = mutableListOf<String>()
     private val madeEntries = mutableListOf<String>()
+    private val madeByUnits = mutableListOf<Path>()
 
     @AfterTest
     fun restoreEnvironment() {
@@ -130,6 +133,7 @@ class BaseDirsFactoryLinuxTest {
     @AfterTest
     fun removeFolders() {
         madeEntries.forEach { unlink(it) }
+        madeByUnits.forEach { memScoped { rmdir(cPath(it)) } }
         made.forEach { rmdir(it) }
         rmdir(scratch)
     }
@@ -167,6 +171,19 @@ class BaseDirsFactoryLinuxTest {
         environment("HOME" to "/home/me", "XDG_RUNTIME_DIR" to private)
 
         assertEquals(Path(private), BaseDirsFactory().create().assertSuccess().runtimeHome)
+    }
+
+    @Test
+    fun `an XDG_RUNTIME_DIR whose name is not UTF-8 text is taken when the folder it names is private`() {
+        val runtime = "$scratch/run" + Char(0xD800)
+        val folder = Path(runtime)
+        assertEquals(0, memScoped { mkdir(cPath(folder), 0b111_000_000.convert()) })
+        madeByUnits += folder
+        assertEquals(0, memScoped { chmod(cPath(folder), 0b111_000_000.convert()) })
+
+        val dirs = BaseDirs.fromXdg(mapOf("XDG_RUNTIME_DIR" to runtime), accountHome = Path("/home/account"))
+
+        assertEquals(folder, dirs.assertSuccess().runtimeHome)
     }
 
     @Test
@@ -358,7 +375,7 @@ class BaseDirsFactoryLinuxTest {
     }
 
     @Test
-    fun `trailing separators on HOME are dropped`() {
+    fun `trailing separators on HOME give the same roots`() {
         for (home in listOf("/x/home/", "/x/home//")) {
             environment("HOME" to home)
             val roots = BaseDirsFactory().create().assertSuccess()
@@ -379,7 +396,7 @@ class BaseDirsFactoryLinuxTest {
     }
 
     @Test
-    fun `trailing separators on an XDG variable are dropped`() {
+    fun `trailing separators on an XDG variable give the same root`() {
         for (config in listOf("/x/config/", "/x/config//")) {
             environment("HOME" to "/home/me", "XDG_CONFIG_HOME" to config)
 

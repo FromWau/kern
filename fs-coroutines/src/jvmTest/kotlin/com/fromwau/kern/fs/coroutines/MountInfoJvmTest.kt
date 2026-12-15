@@ -1,5 +1,8 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -17,46 +20,56 @@ class MountInfoJvmTest {
         63 60 0:43 / /home/me/stack rw,relatime - ext4 /dev/sdd1 rw
         64 63 0:44 / /home/me/stack rw,relatime - tmpfs tmpfs rw
         not a mount line
-    """.trimIndent()
+    """.trimIndent().encodeToByteArray()
 
     @Test
     fun `a path under proc is on proc`() {
-        assertEquals("proc", mountedTypeAt(mountInfo, "/proc/meminfo"))
-        assertEquals("proc", mountedTypeAt(mountInfo, "/proc"))
+        assertEquals("proc", mountedTypeAt(mountInfo, Path("/proc/meminfo")))
+        assertEquals("proc", mountedTypeAt(mountInfo, Path("/proc")))
     }
 
     @Test
     fun `a path under sys is on sysfs`() {
-        assertEquals("sysfs", mountedTypeAt(mountInfo, "/sys/kernel/uevent_seqnum"))
+        assertEquals("sysfs", mountedTypeAt(mountInfo, Path("/sys/kernel/uevent_seqnum")))
     }
 
     @Test
     fun `the longest mount point holding the path decides`() {
-        assertEquals("cgroup2", mountedTypeAt(mountInfo, "/sys/fs/cgroup/cgroup.events"))
-        assertEquals("autofs", mountedTypeAt(mountInfo, "/proc/sys/fs/binfmt_misc/status"))
-        assertEquals("ext4", mountedTypeAt(mountInfo, "/home/me/notes.txt"))
+        assertEquals("cgroup2", mountedTypeAt(mountInfo, Path("/sys/fs/cgroup/cgroup.events")))
+        assertEquals("autofs", mountedTypeAt(mountInfo, Path("/proc/sys/fs/binfmt_misc/status")))
+        assertEquals("ext4", mountedTypeAt(mountInfo, Path("/home/me/notes.txt")))
     }
 
     @Test
     fun `a mount point is matched by whole names only`() {
-        assertEquals("btrfs", mountedTypeAt(mountInfo, "/processes/x"))
-        assertEquals("ext4", mountedTypeAt(mountInfo, "/home/me/my disk2/x"))
+        assertEquals("btrfs", mountedTypeAt(mountInfo, Path("/processes/x")))
+        assertEquals("ext4", mountedTypeAt(mountInfo, Path("/home/me/my disk2/x")))
     }
 
     @Test
     fun `octal escapes in a mount point are read as the characters they stand for`() {
-        assertEquals("vfat", mountedTypeAt(mountInfo, "/home/me/my disk/photo.jpg"))
-        assertEquals("xfs", mountedTypeAt(mountInfo, "/home/me/tab\tand\\slash/x"))
+        assertEquals("vfat", mountedTypeAt(mountInfo, Path("/home/me/my disk/photo.jpg")))
+        assertEquals("xfs", mountedTypeAt(mountInfo, Path("/home/me/tab\tand\\slash/x")))
     }
 
     @Test
     fun `a later mount on the same point hides the earlier one`() {
-        assertEquals("tmpfs", mountedTypeAt(mountInfo, "/home/me/stack/x"))
+        assertEquals("tmpfs", mountedTypeAt(mountInfo, Path("/home/me/stack/x")))
     }
 
     @Test
     fun `a table without a mount holding the path has no type`() {
-        assertNull(mountedTypeAt("", "/proc/meminfo"))
-        assertNull(mountedTypeAt("not a mount line", "/proc/meminfo"))
+        assertNull(mountedTypeAt("".encodeToByteArray(), Path("/proc/meminfo")))
+        assertNull(mountedTypeAt("not a mount line".encodeToByteArray(), Path("/proc/meminfo")))
+    }
+
+    @Test
+    fun `a mount point not in UTF-8 is matched by its bytes`() {
+        val cafE9 = "/mnt/caf".encodeToByteArray() + 0xE9.toByte()
+        val cafE8 = "/mnt/caf".encodeToByteArray() + 0xE8.toByte()
+        val table = "70 60 0:45 / ".encodeToByteArray() + cafE9 + " rw - vfat /dev/sde1 rw\n".encodeToByteArray() +
+            "71 60 0:46 / ".encodeToByteArray() + cafE8 + " rw - xfs /dev/sdf1 rw".encodeToByteArray()
+
+        assertEquals("vfat", mountedTypeAt(table, Path(OsString.fromSystemBytes(cafE9)) / "x"))
     }
 }

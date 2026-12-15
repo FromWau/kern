@@ -5,11 +5,11 @@ import com.fromwau.kern.fs.Leftover
 import com.fromwau.kern.fs.LeftoverNames
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
-import kotlinx.io.files.Path
 
 /** Each kind of [Leftover] [leaveLeftover] can leave beside a file. */
 public enum class LeftoverKind {
@@ -60,7 +60,9 @@ public fun Path.leaveLeftover(
         LeftoverKind.Backup -> LeftoverNames.backup(this).madeHolding(content)
         LeftoverKind.PartialBackup -> LeftoverNames.partialBackup(this).madeHolding(content)
         LeftoverKind.StagedFolder -> LeftoverNames.stagedFolder(this).let { it to it.createDirectories() }
-        LeftoverKind.StagedLink -> LeftoverNames.stagedLink(this).madeLinkingTo(Path(content.ifEmpty { name }))
+        LeftoverKind.StagedLink -> LeftoverNames.stagedLink(this).madeLinkingTo(
+            Path(content.ifEmpty { nameOrNull()?.toString().orEmpty() }),
+        )
     }
     check(made is Result.Success) { "no $kind left beside $this: $made" }
     return copy

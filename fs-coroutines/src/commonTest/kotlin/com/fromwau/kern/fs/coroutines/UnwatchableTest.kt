@@ -5,11 +5,11 @@ import com.fromwau.kern.fs.PseudoFileSystem
 import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.exists
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

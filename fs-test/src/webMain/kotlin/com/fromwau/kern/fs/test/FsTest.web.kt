@@ -3,24 +3,27 @@
 package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.NameProblem
 import com.fromwau.kern.fs.alreadyExists
 import com.fromwau.kern.fs.isSymlink
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.IOException
-import kotlinx.io.files.Path
 
 public actual fun Path.mkfifo(): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }
     // The command says why it failed only in words, so what is already there is asked of kern:fs first.
     if (isSymlink() is Result.Success) return Err(alreadyExists())
+    // spawnSync passes its arguments as strings, so a path that is no exact text cannot reach mkfifo.
+    val text = toStringOrNull() ?: return Err(FileError.InvalidName(this, NameProblem.NotUtf8))
     parentsMade()?.let { return Err(it) }
-    return made(this, runMkfifo(toString(), NO_MKFIFO))
+    return made(this, runMkfifo(text, NO_MKFIFO))
 }
 
 /** What [runMkfifo] answers where there is no `mkfifo` command to run, as on Windows. */

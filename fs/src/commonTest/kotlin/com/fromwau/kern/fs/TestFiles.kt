@@ -3,7 +3,11 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.scratchDir
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -15,7 +19,6 @@ import kotlin.test.assertEquals
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.io.buffered
-import kotlinx.io.files.Path
 import kotlinx.io.readString
 import kotlinx.io.writeString
 
@@ -35,7 +38,7 @@ internal fun createDirectoriesRaw(
     path: Path,
     mode: Int = 0b111_101_101,
 ) {
-    val missing = generateSequence(path) { it.parent }
+    val missing = generateSequence(path) { it.parentOrNull() }
         .takeWhile { !followedExists(it) }
         .toList()
         .asReversed()
@@ -45,6 +48,9 @@ internal fun createDirectoriesRaw(
 
 // The helpers below use fs's lowest calls rather than its public ones, so a test's setup never depends on the code
 // under test, and take any path the platform does, Windows' long and non-ASCII ones included.
+
+/** What is at [path] once links are followed, or null when nothing is there or it may not be looked up. */
+internal fun followedFoundOrNull(path: Path): Found? = (probePath(path) as? PathProbe.Present)?.found
 
 /** Writes [content] straight to the file, creating or emptying it. */
 @IgnorableReturnValue
@@ -63,7 +69,7 @@ internal fun Path.readRaw(): String = openFileSource(this)
  * A folder in it still held open by this process, as by a writer left unclosed, fails the test once it is deleted.
  */
 internal fun Path.deleteTree() {
-    val held = if (parent == runDir) heldFoldersBelow(this) else emptyList()
+    val held = if (parentOrNull() == runDir) heldFoldersBelow(this) else emptyList()
     deleteTreeOnly()
     check(held.isEmpty()) { "still held open: $held" }
 }
@@ -73,12 +79,12 @@ private fun Path.deleteTreeOnly() {
         // A lookup follows links, so a dangling one would read as nothing there and be left behind.
         deleteLink(this)?.let { throw it }
     } else {
-        if (followedMetadataOrNull(this)?.isDirectory == true) {
+        if (followedFoundOrNull(this)?.type == FileType.Directory) {
             fileCalls.list(this).forEach { it.deleteTreeOnly() }
         }
         fileCalls.delete(this, mustExist = false)
     }
-    if (parent == runDir && fileCalls.list(runDir).isEmpty()) {
+    if (parentOrNull() == runDir && fileCalls.list(runDir).isEmpty()) {
         fileCalls.delete(runDir, mustExist = false)
     }
 }
@@ -88,7 +94,7 @@ internal fun copyFile(
     from: Path,
     to: Path,
     ownerOnly: Boolean = false,
-): HeldFile = PathFolder(from.parent).copyFile(from.name, to.name, ownerOnly)
+): HeldFile = PathFolder(from.parentOrNull()).copyFile(from.nameOrEmpty(), to.nameOrEmpty(), ownerOnly)
 
 /** A write id spelled the way a real one is, so a name a test puts beside a file reads as a write's backup. */
 internal const val A_WRITE_ID = "0192d3a4-5b6c-7d8e-9f01-23456789abcd"
@@ -245,7 +251,7 @@ internal fun heldOpenAtOrBelow(folder: Path): List<String>? {
 // Files are left out: a test that stands in for a killed write leaves its temp open on purpose.
 private fun heldFoldersBelow(folder: Path): List<String> = heldOpenAtOrBelow(folder)
     .orEmpty()
-    .filter { followedMetadataOrNull(Path(it))?.isDirectory == true }
+    .filter { followedFoundOrNull(Path(it))?.type == FileType.Directory }
 
 /**
  * How many descriptors this process holds open on the folder at [path] itself, as [heldOpenAtOrBelow] reads them; null
@@ -311,3 +317,24 @@ internal val workingDirectoryHere: Boolean by lazy { Path(".").realPath() is Res
 
 /** Why a test of a path read from the working directory checks nothing where [workingDirectoryHere] is false. */
 internal const val NO_WORKING_DIRECTORY = "skipped: WASI pre-opens no folder above the working directory /"
+
+/** Each of [names] as the units a listing gives it. */
+internal fun osNames(vararg names: String): List<OsString> = names.map(::OsString)
+
+/** Whether this file system takes only names in UTF-8, as APFS and wasmtime do. */
+internal val onlyUtf8NamesHere: Boolean
+    // Decided by host, never by a probe, so a Linux that stops taking such names fails rather than skips.
+    get() = hostOs in setOf(HostOs.MacOs, HostOs.Ios, HostOs.TvOs, HostOs.WatchOs) ||
+        wasiRuntime == WasiRuntime.Wasmtime
+
+/** Why a test of a name not in UTF-8 checks nothing where [onlyUtf8NamesHere] is true. */
+internal const val ONLY_UTF8_NAMES = "skipped: this file system takes only names in UTF-8, as APFS and wasmtime"
+
+/**
+ * Names a system may hold that are not text: `caf`, the byte E9 and `.txt`, which a Windows host cannot hold, and
+ * `caf`, a lone surrogate and `.txt`, its WTF-8 bytes on a POSIX host and its one UTF-16 unit on Windows.
+ */
+internal fun oddNames(): List<OsString> = listOfNotNull(
+    OsString.fromEncodedBytesOrNull(byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte(), 0x2E, 0x74, 0x78, 0x74)),
+    OsString("caf" + Char(0xD800) + ".txt"),
+)

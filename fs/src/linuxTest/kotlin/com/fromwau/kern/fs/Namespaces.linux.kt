@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.test.support.thisTestBinary
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
@@ -13,7 +14,6 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
-import kotlinx.io.files.Path
 import platform.posix.O_CLOEXEC
 import platform.posix.O_CREAT
 import platform.posix.O_TRUNC

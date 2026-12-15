@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -19,7 +21,6 @@ import kotlin.time.TimeSource
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import platform.linux.SYS_renameat2
 import platform.posix.syscall
@@ -51,7 +52,7 @@ class WriterRaceLinuxTest {
         writer.close()
 
         assertTrue(swaps > 0, "no swap ran while the writes did")
-        assertEquals(emptyList(), SystemFileSystem.list(outside))
+        assertEquals(emptyList(), SystemFileSystem.list(outside.io).map { it.toKernPath() })
         assertTrue(answers.all { it in setOf("Ok", "Escapes", "Inaccessible", "NotADirectory") }, "$answers")
     }
 
@@ -67,7 +68,7 @@ class WriterRaceLinuxTest {
         writer.close()
 
         assertTrue(swaps > 0, "no swap ran while the writes did")
-        assertEquals(emptyList(), SystemFileSystem.list(outside))
+        assertEquals(emptyList(), SystemFileSystem.list(outside.io).map { it.toKernPath() })
         assertTrue(answers.all { it in setOf("Ok", "FolderReplaced") }, "$answers")
     }
 

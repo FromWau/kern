@@ -1,24 +1,17 @@
 # Path names
 
-How a path is built, compared and resolved, down to the edge cases.
+How a path reaches the system and how it is resolved, down to the edge cases.
 
 Part of [`fs`](../README.md).
 
-- `dir / "name"` appends as written. A separator adds more than one segment, and `""` adds none.
-- An absolute right side such as `"/x"` goes below `dir` rather than replacing it.
-- `".."` stays a segment, so `(dir / "..").parent` is `dir`.
-- kotlinx-io's `Path` drops a trailing slash, so `Path("f/")` acts on `f`: `Path("notes.txt/").delete()` removes the
-  file `notes.txt` and `Path("link/")` names the link itself, where POSIX would refuse `f/` unless it is a folder.
-- `dir / path` takes a `Path` by the same rule, so a walk entry's `relative` goes in as `dst / e.relative`.
-- `extension` is everything after the last dot of the name: `archive.tar.gz` gives `gz`. It is null with no dot
-  (`Makefile`), a trailing dot (`a.`) or only a leading one (`.bashrc`). `nameWithoutExtension` is the rest.
+- A path is kern's own `Path`. How it is built, joined, split and compared, `/`, `extensionOrNull()` and
+  `relativeToOrNull()` included, is in [`kern:path`'s rules](../../path/README.md#rules).
+- An absolute right side such as `"/x"` replaces `dir` in `dir / "/x"`, as Rust's `PathBuf::push` does. Check a name
+  from outside with `relativePathProblem()` before joining it.
+- A trailing separator reaches the system. `Path("notes.txt/")` names a folder `notes.txt`, so a read or a write of a
+  regular file there is `NotFound` and leaves the file alone. Windows refuses such a name as invalid, and kern answers
+  `NotFound` there too, as POSIX does with `ENOTDIR`. This is unverified on Windows.
 - `expandTilde(home)` expands `~` and `~/...`. It leaves `~bob/...` alone, so the result can still be relative.
-- `path.relativeTo(base)` is the rest of `path` below `base`. `/a/b/c` relative to `/a` is `b/c`, and `base` itself
-  gives `Path("")`. It compares whole names as written and resolves no link and no `..`.
-- `relativeTo` is null when `path` is not under `base`, or when only one of the two is absolute. It is also null when
-  the rest holds `..` (`/a/../b` relative to `/a`). `a.relativeTo(Path("."))` is null, while `./a` gives `a`.
-- On Windows `relativeTo` reads `\` as `/` but compares case as written, so pass a path through `realPath()` before
-  comparing it or taking `relativeTo`.
 - `realPath()` looks the path up, so a missing one is `NotFound`.
 - `canonicalPath()` resolves the longest part that exists, as `realPath()` does. It adds the missing rest by name,
   drops `.`, and lets each `..` take back the name before it.
@@ -26,5 +19,7 @@ Part of [`fs`](../README.md).
   `current/app.toml` with `current -> release` gives `.../release/app.toml` before and after `release` is made.
 - `canonicalPath()` takes a relative path from the working directory. It creates nothing. A missing rest below a
   regular file is `NotFound`.
+- Compare a path with `startsWith` or take `relativeToOrNull` only after `realPath()`: both read the names as
+  written, so a link or a `..` on the way is not resolved.
 - In `relativePathProblem()`, `a//b` and `bin/` hold an empty name (`Empty`). A `\` inside a name is `Separator` on
   Windows and part of the name elsewhere. The empty string is `BadName(0, "", Empty)`.

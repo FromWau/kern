@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger.benchmark
 
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.FlushError
 import com.fromwau.kern.logger.Flushed
@@ -10,11 +11,10 @@ import com.fromwau.kern.logger.LoggerConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.TaggedLogger
 import com.fromwau.kern.logger.file.FileSink
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrElse
-import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.OperationsPerInvocation
 import org.openjdk.jmh.annotations.Param
@@ -32,7 +32,7 @@ private val file = Path("build", "benchmark", "bench.log")
 
 /** A logger with only the sink [kind] names: `noop`, `file-text` or `file-json`; [capacity] null for the default. */
 private fun loggerWith(kind: String, capacity: Int? = null): Logger {
-    if (SystemFileSystem.exists(file)) SystemFileSystem.delete(file)
+    file.deleteRecursively().getOrElse { error("$it") }
     fun fileSink(format: LogFormat) =
         if (capacity == null) FileSink(file, format) else FileSink(file, format, capacity = capacity)
     val sink = when (kind) {
@@ -58,7 +58,7 @@ private fun Logger.shutDown() {
         println("dropped ${errors.sumOf { (it as SinkError.Lost).count }} entries the sink could not keep up with")
     }
     configure { LoggerConfig(emptyList()) }.getOrElse { error("$it") }
-    if (SystemFileSystem.exists(file)) SystemFileSystem.delete(file)
+    file.deleteRecursively().getOrElse { error("$it") }
 }
 
 /**

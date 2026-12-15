@@ -5,7 +5,7 @@ import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.dirs.IgnoredBecause
 import com.fromwau.kern.dirs.IgnoredVariable
 import com.fromwau.kern.dirs.toError
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

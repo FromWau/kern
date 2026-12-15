@@ -3,16 +3,15 @@
 package com.fromwau.kern.env
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.wellFormed
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UShortVar
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.toKStringFromUtf16
-import kotlinx.io.files.Path
 import platform.windows.GetCurrentDirectoryW
 import platform.windows.GetLastError
 
@@ -27,7 +26,7 @@ internal actual fun workingDirectoryHere(): Result<Path, WorkingDirectoryError> 
             when {
                 written == 0u -> return Err(refusal())
                 // Written leaves out the closing NUL, so a name that fits is shorter than the buffer.
-                written < size -> return Ok(Path(buffer.toKStringFromUtf16().wellFormed()))
+                written < size -> return Ok(Path(buffer.toKStringFromUtf16()))
                 // A longer name than the buffer holds comes back as the size it needs.
                 else -> size = written
             }

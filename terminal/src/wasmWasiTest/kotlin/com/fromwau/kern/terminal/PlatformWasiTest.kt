@@ -80,6 +80,25 @@ class PlatformWasiTest {
         assertEquals(12, taken.sum())
     }
 
+    @OptIn(UnsafeWasmMemoryApi::class)
+    @Test
+    fun `a write the host answers with EAGAIN waits and goes on with every byte`() {
+        var calls = 0
+        var taken = 0
+        // WASI's EAGAIN twice, as from a full non-blocking pipe, then all of it.
+        val stream = WasiStream(1, Stream.Out) { _, iovs, _, written ->
+            if (++calls <= 2) return@WasiStream 6
+            taken = Pointer((iovs + 4).toUInt()).loadInt()
+            Pointer(written.toUInt()).storeInt(taken)
+            0
+        }
+
+        stream.write("would block\n")
+
+        assertNull(stream.failure)
+        assertEquals(12, taken)
+    }
+
     @Test
     fun `a read of a descriptor the host does not have is Unavailable`() {
         // WASI's EBADF: the host has no descriptor 99.

@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -12,12 +14,8 @@ import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.MAX_NAME_BYTES
 import com.fromwau.kern.text.decodeUtf8
-import com.fromwau.kern.text.hasUnpairedSurrogate
-import com.fromwau.kern.text.utf8Size
 import kotlin.time.Instant
 import kotlinx.io.buffered
-import kotlinx.io.files.FileMetadata
-import kotlinx.io.files.Path
 import kotlinx.io.readByteArray
 
 /** Whether anything is at this path, following symlinks. Also `false` when the path cannot be looked up. */
@@ -94,7 +92,7 @@ internal fun Path.openJudged(
     streams: Boolean,
     accept: ((FileInfo) -> Boolean)?,
     typeFirst: Boolean = typeBeforeOpen,
-    lookUp: (Path) -> FileMetadata? = ::followedMetadataOrNull,
+    lookUp: (Path) -> PathProbe = ::probePath,
 ): Result<FileSource, FileError.ReadFileError> {
     val refused = if (typeFirst) readableMetadata(streams, lookUp).errorOrNull() else refusedPath()?.error
     if (refused != null) return Err(refused)
@@ -117,7 +115,7 @@ internal fun Path.untrustedFolder(): FileError.ReadFileError? {
     val real = canonicalPath().getOrElse { error ->
         if (info().getOrNull()?.sitsInNoFolder() == true) null else return error
     }
-    for (folder in listOfNotNull(folderOrDot(), real?.parent).distinct()) {
+    for (folder in listOfNotNull(folderOrDot(), real?.folderOrNull()).distinct()) {
         val info = folder.info().getOrElse { return it }
         info.untrustedAt(folder, asked = this)?.let { return it }
     }
@@ -299,8 +297,8 @@ public fun Path.fileSize(): Result<Long, FileError> = readableMetadata().map { i
  */
 internal fun Path.readableMetadata(
     streams: Boolean = false,
-    lookUp: (Path) -> FileMetadata? = ::followedMetadataOrNull,
-): Result<FileMetadata, FileError.ReadFileError> =
+    lookUp: (Path) -> PathProbe = ::probePath,
+): Result<Found, FileError.ReadFileError> =
     metadata(lookUp).flatMap { metadata ->
         val type = typeOf(metadata)
         if (type.isReadable(streams)) Ok(metadata) else Err(FileError.NotRegularFile(this, type))
@@ -314,38 +312,31 @@ public fun Path.modifiedAt(): Result<Instant, FileError> = info().map { it.modif
 
 /**
  * This directory's entries, as full paths in name order. An entry is listed as it is, so a symlink appears as
- * itself and is not followed. A file, FIFO, device or socket at this path is [FileError.NotADirectory].
+ * itself and is not followed. A file, FIFO, device or socket at this path is [FileError.NotADirectory]. A folder
+ * holding a name this runtime cannot list, as on wasmtime, is [FileError.UnlistableName].
  */
 public fun Path.list(): Result<List<Path>, FileError> = listWith(fileCalls)
 
 /** [list] through [calls]. */
 internal fun Path.listWith(calls: FileCalls): Result<List<Path>, FileError> = metadata().flatMap { metadata ->
-    if (!metadata.isDirectory) {
+    if (metadata.type != FileType.Directory) {
         Err(FileError.NotADirectory(this, typeOf(metadata)))
     } else {
         try {
-            Ok(calls.list(this).sortedBy { it.name })
+            Ok(calls.list(this).sortedBy { it.nameOrEmpty() })
         } catch (e: Exception) {
-            Err(inaccessible(this, e))
+            Err(listFailed(this, e))
         }
     }
 }
 
-/**
- * Metadata for this path, following symlinks; [FileError.NotFound] only when nothing is really there. [lookUp] is
- * the first look at the path.
- */
+/** Metadata for this path, following symlinks, as [lookUp] finds it; [FileError.NotFound] when nothing is there. */
 internal fun Path.metadata(
-    lookUp: (Path) -> FileMetadata? = ::followedMetadataOrNull,
-): Result<FileMetadata, FileError.LookupError> {
+    lookUp: (Path) -> PathProbe = ::probePath,
+): Result<Found, FileError.LookupError> {
     refusedPath()?.let { return it }
-    val found = lookUp(this)
-    // kotlinx-io's JVM lookup reads a file deleted halfway through it as neither file nor folder, so only the probe,
-    // which sees the path at one moment, says what such an answer is.
-    if (found != null && (found.isRegularFile || found.isDirectory)) return Ok(found)
-
-    return when (val probe = probePath(this)) {
-        is PathProbe.Present -> Ok(probe.metadata)
+    return when (val probe = lookUp(this)) {
+        is PathProbe.Present -> Ok(probe.found)
         PathProbe.Absent -> Err(FileError.NotFound(this))
         is PathProbe.Denied -> Err(inaccessible(this, probe.failure))
     }
@@ -364,13 +355,13 @@ internal fun Path.inaccessibleUnlessGone(failure: Exception): Result<Nothing, Fi
 /**
  * The error every fs call answers for this path before the system sees it, or null for a path it hands on:
  * [FileError.Unsupported] where kern cannot call the system's C library at all, as in a browser; the empty path is
- * [FileError.NotFound], since each platform reads it its own way, some as the working directory; a path holding a NUL,
- * half of a surrogate pair or a letter the platform cannot spell is [FileError.InvalidName]; and one with a name in it
- * longer than 255 bytes in UTF-8 is [FileError.NameTooLong] with [LongName.Path].
+ * [FileError.NotFound], since each platform reads it its own way, some as the working directory; a path holding a NUL
+ * is [FileError.InvalidName]; and one with a name in it longer than 255 bytes, counted as the system holds it, is
+ * [FileError.NameTooLong] with [LongName.Path].
  */
 @InternalKernApi
 public fun Path.pathError(): FileError.LookupError? = unsupportedHere(this)
-    ?: if (toString().isEmpty()) FileError.NotFound(this) else refusedName()?.error
+    ?: if (this == Path("")) FileError.NotFound(this) else refusedName()?.error
 
 /** [pathError] as the error result every public call returns for it. */
 @OptIn(InternalKernApi::class)
@@ -381,24 +372,14 @@ internal expect fun unsupportedHere(path: Path): FileError.Unsupported?
 
 /**
  * [FileError.InvalidName] for a path holding a NUL, which a native call reads as the end of the path and so would
- * reach another file, half of a surrogate pair, which the JVM and native write as different names, or a letter this
- * platform cannot spell for the file system, or
- * [FileError.NameTooLong] for one with a name longer than [LONGEST_NAME_BYTES]; null otherwise. A symlink's target,
- * which may be empty, is checked by this alone.
+ * reach another file, or [FileError.NameTooLong] for one with a name longer than [LONGEST_NAME_BYTES] in units; null
+ * otherwise. A symlink's target, which may be empty, is checked by this alone.
  */
 internal fun Path.refusedName(): Err<FileError.LookupError>? {
-    val text = toString()
-    if (NUL in text) return Err(FileError.InvalidName(this, NameProblem.Nul))
-    if (text.hasUnpairedSurrogate()) return Err(FileError.InvalidName(this, NameProblem.UnpairedSurrogate))
-    if (text.isUnencodablePath()) return Err(FileError.InvalidName(this, NameProblem.Unencodable))
-    val longest = generateSequence(this) { it.parent }.maxOf { it.name.utf8Size() }
+    if (0.toByte() in encodedBytes()) return Err(FileError.InvalidName(this, NameProblem.Nul))
+    val longest = ancestors().maxOf { it.nameOrEmpty().byteSize() }
     return if (longest <= LONGEST_NAME_BYTES) null else Err(FileError.NameTooLong(this, LongName.Path, longest))
 }
-
-internal const val NUL = '\u0000'
-
-/** Whether this platform cannot spell [this] path for the file system, as the JVM cannot spell `ö` under `LANG=C`. */
-internal expect fun String.isUnencodablePath(): Boolean
 
 /** The longest file or folder name, in UTF-8 bytes, kern accepts; a longer one is [FileError.NameTooLong]. */
 public const val LONGEST_NAME_BYTES: Int = MAX_NAME_BYTES

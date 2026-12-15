@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import java.lang.foreign.Linker
 import java.nio.file.Files
@@ -8,7 +9,6 @@ import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
 // Runs only where the C library lacks statx, as glibc 2.26 in the release's libc matrix; skipped everywhere else.

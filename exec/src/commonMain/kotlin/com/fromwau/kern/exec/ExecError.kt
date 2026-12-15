@@ -4,8 +4,9 @@ import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.env.NameProblem
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.ResultError
-import kotlinx.io.files.Path
 import kotlin.time.Duration
 
 /** Why a child could not be started, signalled or read. */
@@ -45,7 +46,9 @@ public sealed interface ExecError : ResultError {
      *
      * @property path the folder asked for.
      */
-    public data class WorkingDirectoryMissing(val path: Path) : StartError
+    public data class WorkingDirectoryMissing(val path: Path) : StartError {
+        override fun toString(): String = printed("WorkingDirectoryMissing", "path" to path)
+    }
 
     /**
      * The file [Output.File] names for [stream] could not be opened, so nothing was started.
@@ -63,7 +66,15 @@ public sealed interface ExecError : ResultError {
         val stream: ChildStream,
         val cause: SystemCause,
         val errno: Int?,
-    ) : StartError
+    ) : StartError {
+        override fun toString(): String = printed(
+            "OutputFileFailed",
+            "path" to path,
+            "stream" to stream,
+            "cause" to cause,
+            "errno" to errno,
+        )
+    }
 
     /**
      * The program exists and may be run, but what it needs to run is missing: the interpreter its `#!` line names, or
@@ -104,7 +115,15 @@ public sealed interface ExecError : ResultError {
             val path: Path?,
             val cause: SystemCause?,
             val errno: Int?,
-        ) : Unsupported
+        ) : Unsupported {
+            override fun toString(): String = printed(
+                "HelperUnusable",
+                "why" to why,
+                "path" to path,
+                "cause" to cause,
+                "errno" to errno,
+            )
+        }
     }
 
     /**

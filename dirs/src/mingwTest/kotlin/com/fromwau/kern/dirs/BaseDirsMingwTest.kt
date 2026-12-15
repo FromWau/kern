@@ -3,10 +3,10 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.env.SystemVariables
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.wcstr
-import kotlinx.io.files.Path
 import platform.posix._wputenv
 import kotlin.test.Test
 import kotlin.test.assertEquals

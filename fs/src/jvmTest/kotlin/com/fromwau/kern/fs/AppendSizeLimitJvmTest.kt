@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -8,7 +9,6 @@ import com.fromwau.kern.test.support.runToEnd
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
 /** The program [AppendSizeLimitJvmTest] starts under a file size limit: prints what one long append answers. */

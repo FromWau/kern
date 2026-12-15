@@ -27,7 +27,7 @@ class StreamedWritesLinuxTest {
 
         val written = writer.writeStreamed("notes.txt") { out ->
             out.writeText("new").assertSuccess()
-            SystemFileSystem.atomicMove(rootPath, moved)
+            SystemFileSystem.atomicMove(rootPath.io, moved.io)
             createDirectoriesRaw(rootPath)
         }
         writer.close()
@@ -46,7 +46,7 @@ class StreamedWritesLinuxTest {
 
         val written = writer.writeStreamed("notes.txt", inPlace = true) { out ->
             out.writeText("new").assertSuccess()
-            SystemFileSystem.atomicMove(rootPath, moved)
+            SystemFileSystem.atomicMove(rootPath.io, moved.io)
             createDirectoriesRaw(rootPath)
             (moved / "notes.txt").chmod(0b100_100_100).assertSuccess()
         }

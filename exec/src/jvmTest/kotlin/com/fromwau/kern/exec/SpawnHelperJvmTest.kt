@@ -5,6 +5,8 @@ import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.toJavaPathOrNull
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -24,9 +26,9 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
-import kotlinx.io.files.Path as IoPath
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
+import com.fromwau.kern.path.Path as KernPath
 
 /** Where kern's spawn helper is written for this user, and why one cannot be used. */
 class SpawnHelperJvmTest {
@@ -54,7 +56,7 @@ class SpawnHelperJvmTest {
         assumeTrue(Libc.memfdCreate != null, "this C library has no memfd_create, as before glibc 2.27")
         val command = Command(listOf("/bin/true"))
 
-        val started = withHelper(HelperOverrides(cacheFolder = cache.io())) { SystemStarter.start(command) }
+        val started = withHelper(HelperOverrides(cacheFolder = cache.kern())) { SystemStarter.start(command) }
 
         started.assertSuccess().drain()
         assertEquals(emptyList(), cache.listDirectoryEntries())
@@ -63,7 +65,7 @@ class SpawnHelperJvmTest {
     @Test
     fun `the helper is made in a sealed memfd where the system allows one`() {
         assumeTrue(Libc.memfdCreate != null, "this C library has no memfd_create, as before glibc 2.27")
-        val made = spawnHelperFor({ Ok(cache.io()) }, jarHelper).assertSuccess()
+        val made = spawnHelperFor({ Ok(cache.kern()) }, jarHelper).assertSuccess()
         try {
             val open = Path.of("/proc/self/fd/${made.fd}")
 
@@ -79,7 +81,7 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `a start where the system refuses an executable memfd runs the helper from the cache folder`() {
-        val overrides = HelperOverrides(cacheFolder = cache.io(), noMemfd = NoMemfd.Refused)
+        val overrides = HelperOverrides(cacheFolder = cache.kern(), noMemfd = NoMemfd.Refused)
 
         val started = withHelper(overrides) { SystemStarter.start(Command(listOf("/bin/true"))) }
 
@@ -91,7 +93,7 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `a start where the C library has no memfd_create is Unsupported OldLibc and writes nothing`() {
-        val overrides = HelperOverrides(cacheFolder = cache.io(), noMemfd = NoMemfd.Missing)
+        val overrides = HelperOverrides(cacheFolder = cache.kern(), noMemfd = NoMemfd.Missing)
 
         val started = withHelper(overrides) { SystemStarter.start(Command(listOf("/bin/true"))) }
 
@@ -101,7 +103,7 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `the fallback runs the descriptor it hashed even when the file is replaced after`() {
-        val helpers = SpawnHelperCache { spawnHelperFor({ Ok(cache.io()) }, jarHelper, memfd = false) }
+        val helpers = SpawnHelperCache { spawnHelperFor({ Ok(cache.kern()) }, jarHelper, memfd = false) }
         val made = helpers.get().assertSuccess()
         val file = made.file!!.nio()
         assertEquals(file, Files.readSymbolicLink(Path.of("/proc/self/fd/${made.fd}")))
@@ -119,9 +121,9 @@ class SpawnHelperJvmTest {
     fun `the fallback refuses a cache folder others may write and writes nothing to it`() {
         Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString("rwxrwxrwx"))
 
-        val answer = spawnHelperFor({ Ok(cache.io()) }, helper, memfd = false)
+        val answer = spawnHelperFor({ Ok(cache.kern()) }, helper, memfd = false)
 
-        assertEquals(Err(unusable(HelperProblem.FolderUntrusted, cache.io())), answer)
+        assertEquals(Err(unusable(HelperProblem.FolderUntrusted, cache.kern())), answer)
         assertEquals(emptyList(), cache.listDirectoryEntries())
     }
 
@@ -129,9 +131,9 @@ class SpawnHelperJvmTest {
     fun `the fallback refuses a cache folder others may read and writes nothing to it`() {
         Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString("rwxr-xr-x"))
 
-        val answer = spawnHelperFor({ Ok(cache.io()) }, helper, memfd = false)
+        val answer = spawnHelperFor({ Ok(cache.kern()) }, helper, memfd = false)
 
-        assertEquals(Err(unusable(HelperProblem.FolderUntrusted, cache.io())), answer)
+        assertEquals(Err(unusable(HelperProblem.FolderUntrusted, cache.kern())), answer)
         assertEquals(emptyList(), cache.listDirectoryEntries())
     }
 
@@ -140,17 +142,17 @@ class SpawnHelperJvmTest {
         val kern = cache.resolve("kern").createDirectories()
         Files.setPosixFilePermissions(kern, PosixFilePermissions.fromString("rwxrwxr-x"))
 
-        val answer = spawnHelperFor({ Ok(cache.io()) }, helper, memfd = false)
+        val answer = spawnHelperFor({ Ok(cache.kern()) }, helper, memfd = false)
 
-        assertEquals(Err(unusable(HelperProblem.FolderUntrusted, kern.io())), answer)
+        assertEquals(Err(unusable(HelperProblem.FolderUntrusted, kern.kern())), answer)
     }
 
     @Test
     fun `the helper is written once for this user with owner-only permissions and then reused`() {
-        val first = spawnHelperIn(cache.io(), helper).assertSuccess().closed().file!!.nio()
+        val first = spawnHelperIn(cache.kern(), helper).assertSuccess().closed().file!!.nio()
         val writtenAt = Files.getLastModifiedTime(first)
         Files.setLastModifiedTime(first, FileTime.fromMillis(writtenAt.toMillis() - 60_000))
-        val again = spawnHelperIn(cache.io(), helper).assertSuccess().closed().file!!.nio()
+        val again = spawnHelperIn(cache.kern(), helper).assertSuccess().closed().file!!.nio()
 
         assertEquals(first, again)
         assertEquals(writtenAt.toMillis() - 60_000, Files.getLastModifiedTime(again).toMillis())
@@ -162,7 +164,7 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `a helper run without kern's socket refuses another protocol version on stderr before running anything`() {
-        val written = spawnHelperIn(cache.io(), jarHelper).assertSuccess().closed().file!!.nio()
+        val written = spawnHelperIn(cache.kern(), jarHelper).assertSuccess().closed().file!!.nio()
 
         val run = ProcessBuilder(written.toString(), "99", "3").redirectErrorStream(true).start()
         val said = run.inputStream.bufferedReader().readText()
@@ -174,7 +176,7 @@ class SpawnHelperJvmTest {
     @Test
     fun `a start the helper refuses is HelperUnusable Refused and writes nothing to the child's stderr`() {
         val stderr = Files.createTempFile(cache, "stderr", ".txt")
-        val command = Command(listOf("/bin/true"), stderr = Output.File(stderr.io()))
+        val command = Command(listOf("/bin/true"), stderr = Output.File(stderr.kern()))
 
         val started = withHelper(HelperOverrides(protocol = 99)) { SystemStarter.start(command) }
 
@@ -211,7 +213,7 @@ class SpawnHelperJvmTest {
         val fake = cache.resolve("fake-helper")
         fake.writeText("#!/bin/sh\nprintf '%0600d' 0 >&3\nexec sleep 600\n")
         Files.setPosixFilePermissions(fake, PosixFilePermissions.fromString("r-x------"))
-        val overrides = HelperOverrides(path = fake.io())
+        val overrides = HelperOverrides(path = fake.kern())
 
         val started = withHelper(overrides) { SystemStarter.start(Command(listOf("/bin/true"))) }
 
@@ -225,7 +227,7 @@ class SpawnHelperJvmTest {
         val fake = cache.resolve("fake-helper")
         fake.writeText("#!/bin/sh\nprintf '\\000' >&3\nprintf '%0600d' 0 >&3\nexec sleep 600\n")
         Files.setPosixFilePermissions(fake, PosixFilePermissions.fromString("r-x------"))
-        val overrides = HelperOverrides(path = fake.io())
+        val overrides = HelperOverrides(path = fake.kern())
 
         val started = withHelper(overrides) { SystemStarter.start(Command(listOf("/bin/true"))) }
 
@@ -239,7 +241,7 @@ class SpawnHelperJvmTest {
         other.writeBytes("another kern's helper".encodeToByteArray())
         Files.setPosixFilePermissions(other, PosixFilePermissions.fromString("r-x------"))
 
-        val written = spawnHelperIn(cache.io(), helper).assertSuccess().closed().file!!.nio()
+        val written = spawnHelperIn(cache.kern(), helper).assertSuccess().closed().file!!.nio()
 
         // A JVM on that kern version may still be running it by its path.
         assertEquals(setOf(written, other), folder.listDirectoryEntries().toSet())
@@ -247,8 +249,8 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `a helper that could not be made is made again at the next start`() {
-        val made = SpawnHelperFd(fd = -1, file = cache.io())
-        val full = unusable(HelperProblem.NotStored, cache.io(), SystemCause.NoSpace, errno = null)
+        val made = SpawnHelperFd(fd = -1, file = cache.kern())
+        val full = unusable(HelperProblem.NotStored, cache.kern(), SystemCause.NoSpace, errno = null)
         val answers = ArrayDeque(listOf(Err(full), Ok(made)))
         val helpers = SpawnHelperCache { answers.removeFirst() }
 
@@ -275,7 +277,7 @@ class SpawnHelperJvmTest {
         Files.setPosixFilePermissions(fake, PosixFilePermissions.fromString("r-x------"))
         val command = Command(listOf("/bin/true"))
 
-        val started = withHelper(HelperOverrides(path = fake.io())) { SystemStarter.start(command) }
+        val started = withHelper(HelperOverrides(path = fake.kern())) { SystemStarter.start(command) }
 
         assertEquals(Err(ExecError.StartFailed(command.argv, SystemCause.Interrupted, errno = null)), started)
     }
@@ -284,13 +286,13 @@ class SpawnHelperJvmTest {
     fun `a helper the system will not start for now fails that start alone`() {
         val argv = listOf("true")
 
-        val limited = helperSpawnFailed(argv, IoPath("/h"), Errno.EAGAIN.linuxNumber)
-        val denied = helperSpawnFailed(argv, IoPath("/h"), Errno.EACCES.linuxNumber)
+        val limited = helperSpawnFailed(argv, KernPath("/h"), Errno.EAGAIN.linuxNumber)
+        val denied = helperSpawnFailed(argv, KernPath("/h"), Errno.EACCES.linuxNumber)
 
         assertEquals(ExecError.StartFailed(argv, SystemCause.WouldBlock, Errno.EAGAIN.linuxNumber), limited)
         val notRunnable = unusable(
             HelperProblem.NotRunnable,
-            IoPath("/h"),
+            KernPath("/h"),
             SystemCause.Denied,
             Errno.EACCES.linuxNumber,
         )
@@ -306,7 +308,7 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `a jar without the helper is Unsupported`() {
-        val answer = spawnHelperIn(cache.io(), null)
+        val answer = spawnHelperIn(cache.kern(), null)
 
         assertEquals(Err(unusable(HelperProblem.MissingFromJar)), answer)
     }
@@ -315,21 +317,21 @@ class SpawnHelperJvmTest {
     fun `a cache folder that cannot be written is HelperUnusable NotStored naming it`() {
         Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString("r-x------"))
 
-        val answer = spawnHelperIn(cache.io(), helper)
+        val answer = spawnHelperIn(cache.kern(), helper)
 
         val folder = cache.resolve("kern/exec")
-        assertEquals(Err(unusable(HelperProblem.NotStored, folder.io(), SystemCause.Denied, errno = null)), answer)
+        assertEquals(Err(unusable(HelperProblem.NotStored, folder.kern(), SystemCause.Denied, errno = null)), answer)
     }
 
     @Test
     fun `a file at the helper's name with other content is HelperUnusable ForeignContent and left as it is`() {
-        val written = spawnHelperIn(cache.io(), helper).assertSuccess().closed().file!!.nio()
+        val written = spawnHelperIn(cache.kern(), helper).assertSuccess().closed().file!!.nio()
         Files.setPosixFilePermissions(written, PosixFilePermissions.fromString("rw-------"))
         written.writeBytes("other".encodeToByteArray())
 
-        val answer = spawnHelperIn(cache.io(), helper)
+        val answer = spawnHelperIn(cache.kern(), helper)
 
-        assertEquals(Err(unusable(HelperProblem.ForeignContent, written.io())), answer)
+        assertEquals(Err(unusable(HelperProblem.ForeignContent, written.kern())), answer)
         assertContentEquals("other".encodeToByteArray(), written.readBytes())
     }
 }
@@ -337,9 +339,9 @@ class SpawnHelperJvmTest {
 // The Linux number of the errno a socket answers for a message larger than it takes in one.
 private const val EMSGSIZE = 90
 
-private fun Path.io(): IoPath = IoPath(toString())
+private fun Path.kern(): KernPath = toKernPath()
 
-private fun IoPath.nio(): Path = Path.of(toString())
+private fun KernPath.nio(): Path = checkNotNull(toJavaPathOrNull())
 
 /** Runs [start] with [overrides] for the spawn helpers it starts. */
 private fun <T> withHelper(overrides: HelperOverrides, start: () -> T): T {

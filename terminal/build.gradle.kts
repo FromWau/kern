@@ -45,6 +45,8 @@ kotlin {
                 }
         }
 
+    kernWasiChildForJvmTests("pipeChild", "KERN_TERMINAL_WASI_PIPE_CHILD")
+
     sourceSets {
         commonMain.dependencies {
             // api: WriteError and ReadError carry host's SystemCause; host also reads errno numbers and says whether

@@ -11,7 +11,7 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import platform.windows.BY_HANDLE_FILE_INFORMATION
 import platform.windows.DWORDVar
 import platform.windows.FILE_ATTRIBUTE_NORMAL

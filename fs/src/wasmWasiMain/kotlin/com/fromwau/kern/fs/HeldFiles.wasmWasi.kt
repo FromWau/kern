@@ -2,12 +2,12 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import kotlin.time.Instant
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
-import kotlinx.io.files.Path
 
 // Preview1 has no modes, so [permissions] and [newMode] are not used.
 internal actual fun createHeldFile(

@@ -2,8 +2,8 @@ package com.fromwau.kern.permissions
 
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.readText
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray

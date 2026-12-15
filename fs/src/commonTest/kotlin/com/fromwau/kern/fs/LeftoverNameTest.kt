@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -10,7 +12,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlinx.io.files.Path
 
 /** Names shaped like the copies a write leaves: what [nameProblem] says of them, and which [Writer] calls take them. */
 class LeftoverNameTest {
@@ -34,9 +35,9 @@ class LeftoverNameTest {
         op: (String) -> Result<Any?, FileError>,
     ) {
         val before = dir.tree()
-        val problem = RelativePathProblem.BadName(0, name, NameProblem.LeftoverName)
+        val problem = RelativePathProblem.BadName(0, OsString(name), NameProblem.LeftoverName)
 
-        assertEquals(Err(FileError.InvalidRelativePath(root, name, problem)), op(name))
+        assertEquals(Err(FileError.InvalidRelativePath(root, OsString(name), problem)), op(name))
         assertEquals(before, dir.tree())
     }
 
@@ -74,7 +75,7 @@ class LeftoverNameTest {
     fun `a leftover name below a folder is BadName LeftoverName at its index`() {
         val name = ".2.0.$A_WRITE_ID.dir"
 
-        val problem = RelativePathProblem.BadName(1, name, NameProblem.LeftoverName)
+        val problem = RelativePathProblem.BadName(1, OsString(name), NameProblem.LeftoverName)
         assertEquals(problem, "tool/$name/manifest.toml".relativePathProblem())
     }
 
@@ -140,9 +141,9 @@ class LeftoverNameTest {
     fun `createDirectoryAtomically refuses a version named like a stage`() {
         val name = "tool/.2.0.$A_WRITE_ID.dir"
 
-        val problem = RelativePathProblem.BadName(1, ".2.0.$A_WRITE_ID.dir", NameProblem.LeftoverName)
+        val problem = RelativePathProblem.BadName(1, OsString(".2.0.$A_WRITE_ID.dir"), NameProblem.LeftoverName)
         val built = writer.createDirectoryAtomically(name) { stage -> stage.writeText("manifest.toml", "x") }
-        assertEquals(Err(FileError.InvalidRelativePath(root, name, problem)), built)
+        assertEquals(Err(FileError.InvalidRelativePath(root, OsString(name), problem)), built)
         assertEquals(emptyList(), writer.leftovers(depth = Int.MAX_VALUE).assertSuccess().found)
         assertEquals(emptyMap(), rootPath.tree())
     }

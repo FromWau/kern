@@ -9,7 +9,6 @@ import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.currentProcessIdOrNull
 import com.fromwau.kern.fs.delete
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.realPath
@@ -18,6 +17,7 @@ import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.withRunTemp
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -45,7 +45,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import kotlinx.io.files.Path
 
 class AwaitSingleInstanceTest {
     private val dir = scratchDir()

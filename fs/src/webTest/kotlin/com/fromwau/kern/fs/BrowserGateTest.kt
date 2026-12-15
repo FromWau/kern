@@ -3,10 +3,10 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlinx.io.files.Path
 
 // A browser is Node with no process global, which is what isNode() reads; each test puts it back before it ends.
 class BrowserGateTest {

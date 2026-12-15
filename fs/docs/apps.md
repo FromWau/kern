@@ -126,7 +126,7 @@ fun exitCode(failure: FileError): Int = when (failure) {
 - `singleInstance` holds the lock in `state`. A `state` it makes is `700`, and one already there keeps its
   permissions.
 - Builds with `kern:fs` and `kern:terminal`. Imports from `com.fromwau.kern.fs`, `.dirs`, `.result` and `.terminal`,
-  `kotlinx.io.files.Path` and `kotlin.system.exitProcess`.
+  `com.fromwau.kern.path.Path` and `kotlin.system.exitProcess`.
 
 #### Details
 
@@ -253,7 +253,7 @@ suspend fun serveWithConfig(
   stops. A new start may be running beside it by then.
 - Builds with `kern:fs`, `kern:fs-coroutines`, `kern:terminal` and `kotlinx-coroutines-core`. Imports from
   `com.fromwau.kern.fs`, `.fs.coroutines`, `.dirs`, `.result` and `.terminal`, `kotlinx.coroutines`,
-  `kotlinx.coroutines.flow`, `kotlinx.io.files.Path` and `kotlin.system.exitProcess`.
+  `kotlinx.coroutines.flow`, `com.fromwau.kern.path.Path` and `kotlin.system.exitProcess`.
 
 #### Details
 
@@ -334,7 +334,7 @@ fun buildSite(
   no longer has.
 - `main` exits `2` with a usage line unless it is given two arguments.
 - Builds with `kern:fs` and `kern:terminal`. Imports from `com.fromwau.kern.fs`, `.dirs`, `.result` and `.terminal`,
-  `kotlinx.io.files.Path` and `kotlin.system.exitProcess`.
+  `com.fromwau.kern.path.Path` and `kotlin.system.exitProcess`.
 
 #### Details
 

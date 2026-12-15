@@ -5,7 +5,8 @@ import android.system.Os
 import android.system.StructStat
 import android.system.StructTimespec
 import com.fromwau.kern.host.effectiveUserId
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
+import java.nio.file.NoSuchFileException
 import kotlin.time.Instant
 
 internal actual fun fileInfoAt(path: Path): FileInfo = fileInfoOf(path, followLinks = true)
@@ -16,7 +17,11 @@ internal actual fun ownFileInfoAt(path: Path): FileInfo = fileInfoOf(path, follo
 private fun fileInfoOf(
     path: Path,
     followLinks: Boolean,
-): FileInfo = osCall(path) { if (followLinks) Os.stat(path.toString()) else Os.lstat(path.toString()) }.toFileInfo()
+): FileInfo = byOsOrNio(
+    path,
+    os = { text -> osCall(path) { if (followLinks) Os.stat(text) else Os.lstat(text) }.toFileInfo() },
+    nio = { nioFileInfo(it, followLinks) },
+)
 
 /** This status as [FileInfo]; below API 27 its times count whole seconds. */
 internal fun StructStat.toFileInfo(): FileInfo = FileInfo(
@@ -29,8 +34,17 @@ internal fun StructStat.toFileInfo(): FileInfo = FileInfo(
     links = st_nlink.toInt(),
 )
 
-internal actual fun ownFileTypeAt(path: Path): FileType? =
-    notFoundAsNull { fileTypeOfMode(osCall(path) { Os.lstat(path.toString()) }.st_mode) }
+internal actual fun ownFileTypeAt(path: Path): FileType? = byOsOrNio(
+    path,
+    os = { text -> notFoundAsNull { fileTypeOfMode(osCall(path) { Os.lstat(text) }.st_mode) } },
+    nio = { nio ->
+        try {
+            nioFileInfo(nio, followLinks = false).type
+        } catch (_: NoSuchFileException) {
+            null
+        }
+    },
+)
 
 // StructStat has the nanoseconds from API 27 on; reading the field below it fails.
 private fun timeOf(

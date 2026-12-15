@@ -3,11 +3,11 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.Path
 import kotlin.time.Instant
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 import kotlinx.io.Buffer
-import kotlinx.io.files.Path
 import kotlinx.io.readByteArray
 
 internal actual fun openFileSource(

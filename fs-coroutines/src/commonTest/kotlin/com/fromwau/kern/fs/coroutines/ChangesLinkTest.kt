@@ -5,10 +5,11 @@ import com.fromwau.kern.fs.FileInfo
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.switchSymlinkTo
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +23,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,7 +41,7 @@ class ChangesLinkTest {
     }
 
     // The system's watch where it watches folders here, else lookups, as on the JVM on macOS.
-    private val watch = (openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker)
+    private val watch = (openFolderWaker(mapOf(dir to setOf(OsString("app.toml")))) as? FolderWaker)
         ?.use { Watch.System() }
         ?: Watch.Poll(1.seconds)
 

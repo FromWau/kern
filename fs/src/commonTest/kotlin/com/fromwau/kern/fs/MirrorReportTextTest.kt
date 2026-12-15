@@ -1,13 +1,17 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.io.IOException
-import kotlinx.io.files.Path
 
 class MirrorReportTextTest {
     private fun same(name: String): Mirrored = Mirrored(Path(name), Path(name))
+
+    // A report joins the names it prints with the host's separator.
+    private val separator = hostFlavour.separator
 
     private val empty = MirrorReport(
         copied = emptyList(),
@@ -49,7 +53,7 @@ class MirrorReportTextTest {
         assertEquals(
             "MirrorReport(copied=2 [a.md -> a.html, b.txt], unchanged=1 [c.txt], removed=1 [old.html], " +
                 "held=1 [locked: Refused], passedOver=1 [photos: LeadsOutside], failures=1 [d.md: WriteFailed], " +
-                "notRemoved=1 [/dst/stale: WriteFailed], removalsDeclined=1 [gone.html], clean=false)",
+                "notRemoved=1 [/dst${separator}stale: WriteFailed], removalsDeclined=1 [gone.html], clean=false)",
             report.toString(),
         )
     }
@@ -77,8 +81,9 @@ class MirrorReportTextTest {
         )
 
         assertEquals(
-            "MirrorReport(copied=1 [$cut -> out/$cut], unchanged=0, removed=1 [sub/$cut], held=0, passedOver=0, " +
-                "failures=0, notRemoved=1 [/dst/$cut: WriteFailed], removalsDeclined=1 [$cut], clean=true)",
+            "MirrorReport(copied=1 [$cut -> out$separator$cut], unchanged=0, removed=1 [sub$separator$cut], held=0, " +
+                "passedOver=0, failures=0, notRemoved=1 [/dst$separator$cut: WriteFailed], removalsDeclined=1 [$cut], " +
+                "clean=true)",
             report.toString(),
         )
     }

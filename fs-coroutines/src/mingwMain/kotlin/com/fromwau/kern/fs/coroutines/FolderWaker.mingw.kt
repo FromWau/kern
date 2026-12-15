@@ -1,6 +1,13 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.fs.coroutines.win32.kern_fs_coroutines_CreateFileW as CreateFileW
+import com.fromwau.kern.fs.coroutines.win32.kern_fs_coroutines_GetOverlappedResult as GetOverlappedResult
+import com.fromwau.kern.fs.coroutines.win32.kern_fs_coroutines_lastError as lastError
 import com.fromwau.kern.fs.systemName
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toWideString
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -21,8 +28,6 @@ import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import com.fromwau.kern.host.SystemCause
-import kotlinx.io.files.Path
 import platform.posix.memset
 import platform.windows.CancelIoEx
 import platform.windows.CloseHandle
@@ -54,9 +59,6 @@ import platform.windows.ResetEvent
 import platform.windows.WAIT_OBJECT_0
 import platform.windows.WAIT_TIMEOUT
 import platform.windows.WaitForMultipleObjects
-import com.fromwau.kern.fs.coroutines.win32.kern_fs_coroutines_CreateFileW as CreateFileW
-import com.fromwau.kern.fs.coroutines.win32.kern_fs_coroutines_GetOverlappedResult as GetOverlappedResult
-import com.fromwau.kern.fs.coroutines.win32.kern_fs_coroutines_lastError as lastError
 
 private const val CHANGES = FILE_NOTIFY_CHANGE_FILE_NAME or FILE_NOTIFY_CHANGE_DIR_NAME or
     FILE_NOTIFY_CHANGE_ATTRIBUTES or FILE_NOTIFY_CHANGE_SIZE or FILE_NOTIFY_CHANGE_LAST_WRITE or
@@ -77,8 +79,8 @@ private val UNTOLD_CHANGES = setOf(ERROR_OPERATION_ABORTED, ERROR_NOTIFY_ENUM_DI
  */
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun openFolderWaker(
-    folders: Map<Path, Set<String>>,
-    above: Map<Path, Set<String>>?,
+    folders: Map<Path, Set<OsString>>,
+    above: Map<Path, Set<OsString>>?,
 ): FolderWatch {
     val reads = mutableListOf<FolderChanges>()
     for ((folder, names) in folders) {
@@ -143,10 +145,15 @@ private class DirectoryChangesWaker(private val reads: List<FolderChanges>) : Fo
 /** One overlapped read of the changes in a folder through [directory], which signals [finished] when it ends. */
 @OptIn(ExperimentalForeignApi::class)
 private class FolderChanges private constructor(
-    private val names: Set<String>,
+    private val names: Set<OsString>,
     private val directory: HANDLE,
     val finished: HANDLE,
 ) : AutoCloseable {
+    private val watchedTexts = names.map { it.toWideString() }
+
+    /** Whether [changed] names a watched file, as NTFS compares names: ignoring case. */
+    private fun isWatched(changed: String): Boolean = watchedTexts.any { it.equals(changed, ignoreCase = true) }
+
     private val overlapped = nativeHeap.alloc<OVERLAPPED>()
     private val buffer = nativeHeap.allocArray<UIntVar>(BUFFER_WORDS)
     private var pending = false
@@ -187,7 +194,7 @@ private class FolderChanges private constructor(
         }
         val wake = when {
             bytes.value == 0u -> Wake.Overflow
-            changedNames().any { changed -> names.any { it.equals(changed, ignoreCase = true) } } -> Wake.Changed
+            changedNames().any(::isWatched) -> Wake.Changed
             else -> null
         }
         if (!read()) Wake.Refused else wake
@@ -227,7 +234,7 @@ private class FolderChanges private constructor(
          * [directory] closed, or null.
          */
         fun start(
-            names: Set<String>,
+            names: Set<OsString>,
             directory: HANDLE,
             into: MutableList<FolderChanges>,
         ): WatchRefusal? {

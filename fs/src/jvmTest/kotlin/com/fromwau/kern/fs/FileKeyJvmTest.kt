@@ -1,11 +1,12 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.AT_FDCWD
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
-import kotlinx.io.files.Path
 
 class FileKeyJvmTest {
     private val dir = newTempDir()
@@ -26,7 +27,7 @@ class FileKeyJvmTest {
     /** The key FFM reads from a descriptor held open on [path], as a writer's pin reads it. */
     private fun heldKeyOf(path: Path): FileKey {
         val calls = FfmFiles.calls()
-        val fd = (calls.openAt(AT_FDCWD, path.toString(), PIN_OPEN) as Opened.Fd).fd
+        val fd = (calls.openAt(AT_FDCWD, path.encodedBytes(), PIN_OPEN) as Opened.Fd).fd
         try {
             return calls.keyOf(fd, path)
         } finally {

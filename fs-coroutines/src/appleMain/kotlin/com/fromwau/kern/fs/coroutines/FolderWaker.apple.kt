@@ -1,8 +1,10 @@
 package com.fromwau.kern.fs.coroutines
 
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cPath
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
@@ -12,7 +14,6 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import kotlinx.io.files.Path
 import platform.darwin.EVFILT_VNODE
 import platform.darwin.EV_ADD
 import platform.darwin.EV_CLEAR
@@ -49,14 +50,14 @@ private const val FOLDER_GONE = NOTE_DELETE or NOTE_RENAME or NOTE_REVOKE
  */
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun openFolderWaker(
-    folders: Map<Path, Set<String>>,
-    above: Map<Path, Set<String>>?,
+    folders: Map<Path, Set<OsString>>,
+    above: Map<Path, Set<OsString>>?,
 ): FolderWatch {
     val queue = kqueue()
     if (queue < 0) return refusedByErrno()
     val folderFds = mutableListOf<Int>()
     for (folder in folders.keys) {
-        val folderFd = open(folder.toString(), O_EVTONLY or O_CLOEXEC)
+        val folderFd = memScoped { open(cPath(folder), O_EVTONLY or O_CLOEXEC) }
         val refusal = when {
             folderFd < 0 && leavesPathMissing(Errno.hereOrNull(errno)) -> FolderWatch.Missing
             folderFd < 0 -> refusedByErrno()
@@ -111,7 +112,7 @@ private class KqueueWaker(
         files.forEachIndexed { index, file ->
             // Opened before the old one closes, so a write between the two still reaches a watch. O_NONBLOCK, since
             // opening a FIFO would otherwise wait for a writer.
-            val fd = open(file.toString(), O_EVTONLY or O_NONBLOCK or O_CLOEXEC)
+            val fd = memScoped { open(cPath(file), O_EVTONLY or O_NONBLOCK or O_CLOEXEC) }
             if (fd < 0 && (errno == EMFILE || errno == ENFILE)) refuse(refusedByErrno())
             if (fileFds[index] >= 0) platform.posix.close(fileFds[index])
             fileFds[index] = if (fd >= 0 && !register(queue, fd)) {

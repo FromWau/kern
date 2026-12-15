@@ -3,12 +3,12 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
-import kotlinx.io.files.Path
 
 // Preview1 has no modes, so [permissions] and [newMode] are not used.
 internal actual fun openAppendFile(

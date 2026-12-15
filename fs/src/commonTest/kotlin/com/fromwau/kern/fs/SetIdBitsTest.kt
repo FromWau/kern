@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.flatMap
 import kotlin.test.AfterTest
@@ -24,7 +25,7 @@ class SetIdBitsTest {
     ) = WritePlan(
         path = dir / name,
         folder = folder,
-        name = name,
+        name = OsString(name),
         mode = mode,
         ownerOnly = false,
         keptPermissions = keptPermissions,
@@ -88,10 +89,10 @@ private class ReportingFolder(
 
     private var contentIn = false
 
-    override fun permissionBits(name: String): Int = reported
+    override fun permissionBits(name: OsString): Int = reported
 
     override fun createHeldFile(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): HeldFile {
@@ -120,7 +121,7 @@ private class ReportingFolder(
     }
 
     override fun openSink(
-        name: String,
+        name: OsString,
         append: Boolean,
         permissions: Int?,
         newMode: Int,

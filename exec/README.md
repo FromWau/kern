@@ -60,7 +60,8 @@ dependencies {
 
 - KMP consumers put it in `commonMain`.
 - Everything is in the package `com.fromwau.kern.exec`.
-- kern's `result` and kotlinx-io come along as `api`. `Result` and `Path` appear in its signatures.
+- kern's `result` and [`path`](../path/README.md) come along as `api`. `Result` and `Path`, kern's own
+  `com.fromwau.kern.path.Path`, appear in its signatures.
 - kern's `text`, `env` and `host` come along at runtime: they decode the child's output, encode its arguments and
   environment, split the environment it inherits, and tell whether this JVM can start children.
 - Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
@@ -116,7 +117,7 @@ The rest of a `Command` is the child's environment, working folder and input:
 import com.fromwau.kern.exec.Command
 import com.fromwau.kern.exec.Environment
 import com.fromwau.kern.exec.Stdin
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 val counted = Command(
     argv = listOf("/bin/sh", "-c", "sort | uniq -c"),
@@ -146,7 +147,7 @@ val counted = Command(
 ```kotlin
 import com.fromwau.kern.exec.Command
 import com.fromwau.kern.exec.Output
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 val app = Command(listOf("firefox"), stdout = Output.Discard, stderr = Output.Discard)
 val build = Command(listOf("make"), stdout = Output.File(Path("build.log")), stderr = Output.ToStdout)

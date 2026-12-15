@@ -3,17 +3,18 @@
 package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.NameProblem
 import com.fromwau.kern.fs.alreadyExists
 import com.fromwau.kern.fs.isSymlink
 import com.fromwau.kern.fs.of
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.text.InternalKernApi
-import kotlinx.io.files.Path
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 
@@ -21,9 +22,11 @@ public actual fun Path.mkfifo(): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }
     // The command says why it failed only in words, so what is already there is asked of kern:fs first.
     if (isSymlink() is Result.Success) return Err(alreadyExists())
+    // ProcessBuilder passes its arguments as strings, so a path that is no exact text cannot reach mkfifo.
+    val text = toStringOrNull() ?: return Err(FileError.InvalidName(this, NameProblem.NotUtf8))
     parentsMade()?.let { return Err(it) }
     return made(this) {
-        val command = ProcessBuilder("mkfifo", toString()).redirectErrorStream(true).start()
+        val command = ProcessBuilder("mkfifo", text).redirectErrorStream(true).start()
         val output = command.inputStream.readBytes().decodeToString()
         val exitCode = command.waitFor()
         if (exitCode != 0) throw IOException("mkfifo exited with $exitCode: $output")

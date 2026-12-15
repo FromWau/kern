@@ -3,13 +3,14 @@ package com.fromwau.kern.fs.coroutines
 import com.fromwau.kern.fs.WriteMode
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.linuxNumber
@@ -32,11 +33,11 @@ class FolderWakerJvmTest {
     fun `a folder is watched everywhere but macOS`() {
         val dir = scratchDir()
         try {
-            val watch = openFolderWaker(mapOf(dir to setOf("app.toml")))
+            val watch = openFolderWaker(mapOf(dir to setOf(OsString("app.toml"))))
             (watch as? FolderWaker)?.close()
             assertEquals(!System.getProperty("os.name").startsWith("Mac"), watch is FolderWaker)
         } finally {
-            SystemFileSystem.delete(dir)
+            SystemFileSystem.delete(dir.io)
         }
     }
 
@@ -44,14 +45,14 @@ class FolderWakerJvmTest {
     fun `a folder that is not there is Missing everywhere but macOS`() {
         val dir = scratchDir()
         try {
-            val watch = openFolderWaker(mapOf(dir / "missing" to setOf("app.toml")))
+            val watch = openFolderWaker(mapOf(dir / "missing" to setOf(OsString("app.toml"))))
             if (System.getProperty("os.name").startsWith("Mac")) {
                 assertIs<WatchRefusal>(watch)
             } else {
                 assertEquals(FolderWatch.Missing, watch)
             }
         } finally {
-            SystemFileSystem.delete(dir)
+            SystemFileSystem.delete(dir.io)
         }
     }
 
@@ -69,7 +70,7 @@ class FolderWakerJvmTest {
         }
         try {
             repeat(2_000) { _ ->
-                val watch = openFolderWaker(mapOf(dir / "config" to setOf("app.toml")))
+                val watch = openFolderWaker(mapOf(dir / "config" to setOf(OsString("app.toml"))))
                 (watch as? FolderWaker)?.close()
                 assertTrue(watch !is WatchRefusal, "refused: $watch")
             }
@@ -84,13 +85,13 @@ class FolderWakerJvmTest {
     fun `a change to the folder's own mode wakes the watch to look`() = runBlocking {
         val dir = scratchDir()
         try {
-            val waker = openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker ?: return@runBlocking
+            val waker = openFolderWaker(mapOf(dir to setOf(OsString("app.toml")))) as? FolderWaker ?: return@runBlocking
             waker.use {
                 dir.chmod(0b111_000_000).assertSuccess()
                 assertEquals(Wake.Look, withTimeout(10.seconds) { it.next(WatchWaits) })
             }
         } finally {
-            SystemFileSystem.delete(dir)
+            SystemFileSystem.delete(dir.io)
         }
     }
 
@@ -98,7 +99,7 @@ class FolderWakerJvmTest {
     fun `a write to the watched file wakes the watch as a change to it`() = runBlocking {
         val dir = scratchDir()
         try {
-            val waker = openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker ?: return@runBlocking
+            val waker = openFolderWaker(mapOf(dir to setOf(OsString("app.toml")))) as? FolderWaker ?: return@runBlocking
             waker.use {
                 (dir / "app.toml").writeText("a = 1").assertSuccess()
                 assertEquals(Wake.Changed, withTimeout(10.seconds) { it.next(WatchWaits) })
@@ -108,20 +109,21 @@ class FolderWakerJvmTest {
         }
     }
 
-    // inotify hands each name over as the file system's bytes, which the FFM reader decodes as UTF-8.
+    // inotify hands each name over as the file system's bytes, which must match the watched name's.
     @Test
     fun `a write to a watched file with a non-ASCII name in a non-ASCII folder wakes the watch as a change`() =
         runBlocking {
             val dir = scratchDir() / "Jürgen"
             dir.createDirectories().assertSuccess()
             try {
-                val waker = openFolderWaker(mapOf(dir to setOf("größe.toml"))) as? FolderWaker ?: return@runBlocking
+                val watch = openFolderWaker(mapOf(dir to setOf(OsString("größe.toml"))))
+                val waker = watch as? FolderWaker ?: return@runBlocking
                 waker.use {
                     (dir / "größe.toml").writeText("a = 1").assertSuccess()
                     assertEquals(Wake.Changed, withTimeout(10.seconds) { it.next(WatchWaits) })
                 }
             } finally {
-                dir.parent?.deleteRecursively()?.assertSuccess()
+                dir.parentOrNull()?.deleteRecursively()?.assertSuccess()
             }
         }
 
@@ -129,7 +131,7 @@ class FolderWakerJvmTest {
     fun `a write to another file in the folder does not wake the watch as a change`() = runBlocking {
         val dir = scratchDir()
         try {
-            val waker = openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker ?: return@runBlocking
+            val waker = openFolderWaker(mapOf(dir to setOf(OsString("app.toml")))) as? FolderWaker ?: return@runBlocking
             waker.use {
                 (dir / "log.txt").writeText("started").assertSuccess()
                 assertNotEquals(Wake.Changed, withTimeout(10.seconds) { it.next(WatchWaits) })
@@ -148,7 +150,7 @@ class FolderWakerJvmTest {
                 file.writeText("a = 1").assertSuccess()
                 val other = dir / "elsewhere" / "app-link.toml"
                 other.hardLinkTo(file).assertSuccess()
-                val waker = openFolderWaker(mapOf(dir to setOf("app.toml"))) as FolderWaker
+                val waker = openFolderWaker(mapOf(dir to setOf(OsString("app.toml")))) as FolderWaker
                 waker.use {
                     other.writeText("a = 10", mode = WriteMode.InPlace).assertSuccess()
                     assertEquals(Wake.Changed, it.nextNews())
@@ -165,7 +167,7 @@ class FolderWakerJvmTest {
             try {
                 val file = dir / "app.toml"
                 file.writeText("a = 1").assertSuccess()
-                val waker = openFolderWaker(mapOf(dir to setOf("app.toml"))) as FolderWaker
+                val waker = openFolderWaker(mapOf(dir to setOf(OsString("app.toml")))) as FolderWaker
                 waker.use {
                     java.io.FileOutputStream(file.toString(), true).close()
                     assertEquals(Wake.Changed, it.nextNews())
@@ -181,7 +183,7 @@ class FolderWakerJvmTest {
             val dir = scratchDir()
             try {
                 val sub = (dir / "sub").also { it.createDirectories().assertSuccess() }
-                val waker = openFolderWaker(mapOf(dir to setOf("sub"))) as FolderWaker
+                val waker = openFolderWaker(mapOf(dir to setOf(OsString("sub")))) as FolderWaker
                 waker.use {
                     (sub / "entry").createDirectories().assertSuccess()
                     assertEquals(Wake.Changed, it.nextNews())
@@ -201,7 +203,7 @@ class FolderWakerJvmTest {
             // Root reads it anyway, which leaves nothing to observe.
             if (File(locked.toString()).canRead()) return
 
-            val watch = openFolderWaker(mapOf(locked to setOf("app.toml")))
+            val watch = openFolderWaker(mapOf(locked to setOf(OsString("app.toml"))))
 
             assertEquals(WatchRefusal(SystemCause.Denied, Errno.EACCES.linuxNumber), watch)
         } finally {
@@ -222,7 +224,7 @@ class FolderWakerJvmTest {
             assertEquals(0, run.code, run.output)
             assertEquals("WatchServiceWaker", run.output.lines().last { it.isNotBlank() }, run.output)
         } finally {
-            SystemFileSystem.delete(dir)
+            SystemFileSystem.delete(dir.io)
         }
     }
 }
@@ -231,7 +233,7 @@ class FolderWakerJvmTest {
 object OpenFolderWaker {
     @JvmStatic
     fun main(args: Array<String>) {
-        val watch = openFolderWaker(mapOf(kotlinx.io.files.Path(args.single()) to setOf("app.toml")))
+        val watch = openFolderWaker(mapOf(Path(args.single()) to setOf(OsString("app.toml"))))
         println(watch::class.simpleName)
         (watch as? FolderWaker)?.close()
     }

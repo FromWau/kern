@@ -2,6 +2,8 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -19,7 +21,6 @@ import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.usePinned
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.writeString
 import platform.linux.SYS_getxattr
@@ -117,7 +118,11 @@ class AttributesLinuxTest {
         assertEquals(Ok(WriteWay.InPlace), written.way())
         assertEquals(before, file.inode())
         assertEquals(listOf(USER_ATTRIBUTE), file.attributeNames())
-        assertEquals(emptyList(), SystemFileSystem.list(dir).filter { it.name.startsWith(".") })
+        val hidden = SystemFileSystem
+            .list(dir.io)
+            .map { it.toKernPath() }
+            .filter { it.nameOrEmpty().startsWithText(".") }
+        assertEquals(emptyList(), hidden)
     }
 
     @Test
@@ -126,7 +131,7 @@ class AttributesLinuxTest {
 
         assertEquals(Err(FileError.AtomicRefused(file, AtomicRefusal.Attributes)), refused)
         assertEquals("old", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir))
+        assertEquals(listOf(file), SystemFileSystem.list(dir.io).map { it.toKernPath() })
     }
 
     @Test
@@ -157,7 +162,10 @@ class AttributesLinuxTest {
             var backupMode: Int? = null
 
             file.write(WriteMode.InPlace) { sink ->
-                val backup = SystemFileSystem.list(dir).single { it.name.endsWith(".bak") }
+                val backup = SystemFileSystem
+                    .list(dir.io)
+                    .map { it.toKernPath() }
+                    .single { it.nameOrEmpty().endsWithText(".bak") }
                 backupMode = backup.mode()
                 sink.writeString("new")
             }.assertSuccess()

@@ -1,0 +1,8 @@
+"a/b/../c" -> Ok("a/c")
+"a/./b/" -> Ok("a/b")
+"../a" -> Err(NormalizeError)
+"a/../.." -> Err(NormalizeError)
+"/.." -> Err(NormalizeError)
+"/a/../.." -> Err(NormalizeError)
+"./a" -> Ok("./a")
+"" -> Ok("")

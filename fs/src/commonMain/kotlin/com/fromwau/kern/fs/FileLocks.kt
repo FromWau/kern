@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -16,7 +17,6 @@ import kotlin.concurrent.atomics.update
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.io.IOException
-import kotlinx.io.files.Path
 
 /** How long [withLock] waits for another holder unless its caller says otherwise. */
 public val DEFAULT_LOCK_WAIT: Duration = 500.milliseconds
@@ -277,13 +277,13 @@ internal fun FileLock.deleteFileAndRelease() {
  */
 internal fun Path.lockGate(
     lockUnsupported: (Path) -> FileError.Unsupported? = ::lockUnsupportedHere,
-): Result<String, FileError> {
+): Result<Path, FileError> {
     refusedPath()?.let { return it }
     lockUnsupported(this)?.let { return Err(it) }
     // Looked up first, since the OS lock takes a FIFO without complaint and refuses a folder without naming it one.
     val found = metadata().getOrNull()
-    if (found != null && !found.isRegularFile) return Err(FileError.NotRegularFile(this, typeOf(found)))
-    val created = parent?.let { makeFolders(it) }
+    if (found != null && found.type != FileType.Regular) return Err(FileError.NotRegularFile(this, typeOf(found)))
+    val created = folderOrNull()?.let { makeFolders(it) }
     if (created is Result.Error) return created
     return Ok(gateName())
 }
@@ -298,7 +298,7 @@ internal expect fun lockUnsupportedHere(path: Path): FileError.Unsupported?
  * [FileError.LockBusy] when that keeps happening.
  */
 internal fun Path.attemptLock(
-    gate: String,
+    gate: Path,
     unopened: (lockFile: Path, failure: Exception) -> FileError,
     shown: (FileError) -> FileError = { it },
     osLock: () -> OsLock,
@@ -357,7 +357,9 @@ private fun OsLock.Held.releaseQuietly() {
 internal fun lockFailed(
     lockFile: Path,
     failure: Exception,
-): FileError = failure.unsupportedAt(lockFile) ?: FileError.LockFailed(lockFile, failure.causeAt(lockFile), failure)
+): FileError = failure.unsupportedAt(lockFile)
+    ?: failure.notUtf8At(lockFile)
+    ?: FileError.LockFailed(lockFile, failure.causeAt(lockFile), failure)
 
 /** What one try at the OS lock came to. */
 internal sealed interface OsLock {
@@ -428,15 +430,10 @@ internal expect fun printToStandardError(text: String)
  * symlink to either cannot pass the gate side by side. The OS lock would not stop them: fcntl hands this
  * process the lock it already holds.
  */
-private fun Path.gateName(): String = try {
-    val resolved = if (followedExists(this)) {
-        realPath(this)
-    } else {
-        Path(realPath(folderOrDot()), name)
-    }
-    resolved.toString()
+private fun Path.gateName(): Path = try {
+    if (followedExists(this)) realPath(this) else realPath(folderOrDot()) / nameOrEmpty()
 } catch (_: Exception) {
-    toString()
+    this
 }
 
 /**
@@ -446,10 +443,10 @@ private fun Path.gateName(): String = try {
  * lock table, so the held paths are one set swapped atomically.
  */
 @OptIn(ExperimentalAtomicApi::class)
-private val heldLockFiles = AtomicReference<Set<String>>(emptySet())
+private val heldLockFiles = AtomicReference<Set<Path>>(emptySet())
 
 @OptIn(ExperimentalAtomicApi::class)
-private fun tryEnterGate(gate: String): Boolean {
+private fun tryEnterGate(gate: Path): Boolean {
     while (true) {
         val held = heldLockFiles.load()
         if (gate in held) return false
@@ -458,6 +455,6 @@ private fun tryEnterGate(gate: String): Boolean {
 }
 
 @OptIn(ExperimentalAtomicApi::class)
-private fun leaveGate(gate: String) {
+private fun leaveGate(gate: Path) {
     heldLockFiles.update { it - gate }
 }

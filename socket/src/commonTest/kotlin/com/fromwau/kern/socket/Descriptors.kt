@@ -1,8 +1,8 @@
 package com.fromwau.kern.socket
 
 import com.fromwau.kern.fs.readSymlink
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.getOrNull
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
 /** A pipe's two ends: what is written into the second comes out of the first. */
@@ -24,12 +24,12 @@ internal expect fun pollerThreads(): Int
 
 /** How many descriptors of this process are open on [file], which tells a copy received from one closed. */
 internal fun descriptorsOpenOn(file: String): Int = SystemFileSystem
-    .list(Path("/proc/self/fd"))
+    .list(Path("/proc/self/fd").io)
     .count { openFileOf(it.name.toInt()) == file }
 
 /** What each socket, epoll and eventfd descriptor of this process is open on, sorted. */
 internal fun socketDescriptors(): List<String> = SystemFileSystem
-    .list(Path("/proc/self/fd"))
+    .list(Path("/proc/self/fd").io)
     .mapNotNull { openFileOf(it.name.toInt()) }
     .filter { it.startsWith("socket:") || it == "anon_inode:[eventpoll]" || it == "anon_inode:[eventfd]" }
     .sorted()

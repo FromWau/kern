@@ -1,7 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.io.files.Path
 import platform.posix.symlink
 
 @OptIn(ExperimentalForeignApi::class)

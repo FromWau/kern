@@ -1,6 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toWideString
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -12,7 +15,6 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKStringFromUtf16
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import kotlinx.io.files.Path
 import platform.windows.DELETE
 import platform.windows.DWORDVar
 import platform.windows.ERROR_ACCESS_DENIED
@@ -53,7 +55,8 @@ import com.fromwau.kern.fs.win32.kern_fs_RenamePosix as RenamePosix
 
 // Unverified on Windows. The link's own reparse data is read rather than where it leads, and a relative target stays
 // relative. A write follows a dangling link through this; one whose target exists it writes through in place.
-internal actual fun readLinkText(path: Path): String = inKotlinxSpelling(linkTextOf(reparseDataOf(path), path))
+internal actual fun readLinkTarget(path: Path): OsString =
+    OsString(plainSpelling(linkTextOf(reparseDataOf(path), path)))
 
 /** The target the link's reparse [data], read at [path], holds, as [linkTargetOf] reads it. */
 private fun linkTextOf(
@@ -259,8 +262,8 @@ internal actual fun createLink(
 ): Exception? {
     val attributes = GetFileAttributesW(linkedPath(path, target).windowsName())
     val isFolder = attributes != INVALID_FILE_ATTRIBUTES && (attributes and FILE_ATTRIBUTE_DIRECTORY.toUInt()) != 0u
-    // The target is stored as written, and kotlinx-io joins paths with `/`, which a link's target does not split on.
-    return makeSymlink(path, target.toString().replace('/', '\\'), isFolder)
+    // The target is stored as written, and one spelled with `/` would not split there as a link's target.
+    return makeSymlink(path, target.toWideString().replace('/', '\\'), isFolder)
 }
 
 @InternalKernApi
@@ -289,7 +292,7 @@ private fun makeSymlink(
     return windowsFailure(lastWindowsError(), path)
 }
 
-// kotlinx-io resolves with GetFullPathNameA here, which does not follow links, so the handle is asked instead.
+// GetFullPathNameW does not follow links, so the handle is asked for its final path instead.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun realPath(path: Path): Path {
     val handle = openExisting(path, access = 0u) ?: throw windowsFailure(lastWindowsError(), path)
@@ -305,7 +308,7 @@ internal actual fun realPath(path: Path): Path {
             }
             onOwnDrive ?: throw windowsFailure(error, path)
         }
-        return Path(inKotlinxSpelling(final))
+        return Path(plainSpelling(final))
     } finally {
         CloseHandle(handle)
     }

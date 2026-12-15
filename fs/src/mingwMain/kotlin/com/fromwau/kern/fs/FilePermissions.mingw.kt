@@ -2,14 +2,15 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.io.files.Path
 import platform.windows.INVALID_FILE_ATTRIBUTES
 import com.fromwau.kern.fs.win32.kern_fs_GetFileAttributesW as GetFileAttributesW
 import com.fromwau.kern.fs.win32.kern_fs_SetFileAttributesW as SetFileAttributesW
 
-internal actual fun permissionBits(path: Path): Int? = modeOfWindowsAttributes(attributesOf(path), path.name)
+internal actual fun permissionBits(path: Path): Int? =
+    modeOfWindowsAttributes(attributesOf(path), path.nameOrEmpty().toString())
 
 @InternalKernApi
 public actual fun setFilePermissions(

@@ -103,7 +103,7 @@ This scans config, data, state and runtime recursively. It skips `cache`.
             val discarded: EmptyResult<FileError> = when (staged) {
                 is Leftover.StagedFolder -> packages.discard(staged)
                 is Leftover.StagedLink -> result {
-                    val lock = "${staged.file.parent?.name}/current.lock"
+                    val lock = "${staged.file.parentOrNull()?.nameOrNull()}/current.lock"
                     locks.withLock(lock) { packages.discard(staged).bind() }.bind()
                 }
                 else -> continue

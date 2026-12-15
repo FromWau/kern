@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
@@ -9,7 +10,6 @@ import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 @OptIn(InternalKernApi::class)
 class SymlinkLoopTest {
@@ -115,7 +115,7 @@ class SymlinkLoopTest {
     /** A chain of [count] symlinks, each to the next, the last to a file; answers the first. */
     private fun chainOf(count: Int): Path {
         val file = (dir / "file").writeRaw("x")
-        return (count downTo 1).fold(file) { next, n -> links.make(dir / "link$n", Path(next.name)) }
+        return (count downTo 1).fold(file) { next, n -> links.make(dir / "link$n", Path(next.nameOrEmpty())) }
     }
 
     @Test

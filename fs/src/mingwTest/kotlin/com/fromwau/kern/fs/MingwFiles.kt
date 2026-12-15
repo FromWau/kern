@@ -2,7 +2,7 @@ package com.fromwau.kern.fs
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.convert
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlin.test.fail
 import platform.windows.SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
 import platform.windows.SYMBOLIC_LINK_FLAG_DIRECTORY

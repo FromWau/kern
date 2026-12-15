@@ -5,7 +5,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.hostOs
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 /**
  * Runs [call], one Node call on [path], and throws what Node threw as an [OsCallFailure] typed from the error's

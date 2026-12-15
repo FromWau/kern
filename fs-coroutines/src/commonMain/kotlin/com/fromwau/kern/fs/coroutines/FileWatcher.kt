@@ -2,10 +2,10 @@ package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileInfo
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
-import kotlinx.io.files.Path
 
 /**
  * Watches the file at [path] through [watch], seen through the view you need.

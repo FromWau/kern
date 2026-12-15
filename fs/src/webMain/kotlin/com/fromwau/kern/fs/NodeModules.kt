@@ -4,6 +4,13 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.isNode
+import com.fromwau.kern.path.NodeBuffer
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
+import com.fromwau.kern.path.toByteArray
+import com.fromwau.kern.path.toKernPath
+import com.fromwau.kern.path.toOsString
 
 /** Node's `fs` module; off Node every use throws [NativeUnavailableFailure] for [NativeUnavailable.Browser]. */
 internal val nodeFs: NodeFs by lazy { nodeModule("fs").unsafeCast<NodeFs>() }
@@ -32,12 +39,12 @@ internal fun builtinModuleOrNull(name: String): JsAny? = js(
 /** The part of Node's `fs` module kern calls. */
 internal external interface NodeFs : JsAny {
     fun statSync(
-        path: String,
+        path: NodeBuffer,
         options: JsAny,
     ): NodeStats
 
     fun lstatSync(
-        path: String,
+        path: NodeBuffer,
         options: JsAny,
     ): NodeStats
 
@@ -47,7 +54,7 @@ internal external interface NodeFs : JsAny {
     ): NodeStats
 
     fun openSync(
-        path: String,
+        path: NodeBuffer,
         flags: Int,
         mode: Int,
     ): Int
@@ -81,40 +88,43 @@ internal external interface NodeFs : JsAny {
     )
 
     fun chmodSync(
-        path: String,
+        path: NodeBuffer,
         mode: Int,
     )
 
     fun mkdirSync(
-        path: String,
+        path: NodeBuffer,
         mode: Int,
     )
 
     fun symlinkSync(
-        target: String,
-        path: String,
+        target: NodeBuffer,
+        path: NodeBuffer,
     )
 
-    fun readlinkSync(path: String): String
+    fun readlinkSync(
+        path: NodeBuffer,
+        options: JsAny,
+    ): NodeBuffer
 
-    fun unlinkSync(path: String)
+    fun unlinkSync(path: NodeBuffer)
 
-    fun rmdirSync(path: String)
+    fun rmdirSync(path: NodeBuffer)
 
     fun renameSync(
-        from: String,
-        to: String,
+        from: NodeBuffer,
+        to: NodeBuffer,
     )
 
     fun linkSync(
-        existing: String,
-        created: String,
+        existing: NodeBuffer,
+        created: NodeBuffer,
     )
 
     fun fsyncSync(fd: Int)
 
     fun accessSync(
-        path: String,
+        path: NodeBuffer,
         mode: Int,
     )
 
@@ -159,6 +169,11 @@ internal val bigintStats: JsAny by lazy { bigintOption() }
 
 private fun bigintOption(): JsAny = js("({ bigint: true })")
 
+/** Options asking Node for a name as the bytes the system holds rather than a string decoded from them. */
+internal val bufferEncoding: JsAny by lazy { bufferOption() }
+
+private fun bufferOption(): JsAny = js("({ encoding: 'buffer' })")
+
 /** The part of Node's `os` module kern calls. */
 internal external interface NodeOs : JsAny {
     fun tmpdir(): String
@@ -169,30 +184,41 @@ internal external interface NodePath : JsAny {
     fun resolve(path: String): String
 }
 
-/** A Node `Buffer`, bytes in JavaScript's memory that Node's `fs` calls read and write. */
-internal external interface NodeBuffer : JsAny {
-    val length: Int
-}
-
 /** A Node `Buffer` of [size] bytes, not cleared, for Node to read into. */
 internal fun allocateNodeBuffer(size: Int): NodeBuffer = js("Buffer.allocUnsafe(size)")
 
 /**
- * The names in the folder at [path], decoded as UTF-8 from the bytes the folder holds, `.` and `..` not among them.
- * They cross as one string since no name holds a NUL, which costs one call on Kotlin/Wasm instead of one per name.
+ * The names in the folder at [path] as the bytes the folder holds, `.` and `..` not among them. They cross as one
+ * Buffer with a NUL after each, since no name holds a NUL, which costs one copy on Kotlin/Wasm instead of one per name.
  */
-internal fun NodeFs.folderNames(path: String): List<String> =
-    joinedFolderNames(this, path).let { if (it.isEmpty()) emptyList() else it.split(NUL) }
+internal fun NodeFs.folderNames(path: NodeBuffer): List<OsString> {
+    val joined = joinedFolderNames(this, path).toByteArray()
+    val names = mutableListOf<OsString>()
+    var start = 0
+    for (end in joined.indices) {
+        if (joined[end] != NUL) continue
+        names += OsString.fromSystemBytes(joined.copyOfRange(start, end))
+        start = end + 1
+    }
+    return names
+}
+
+private const val NUL: Byte = 0
 
 private fun joinedFolderNames(
     fs: NodeFs,
-    path: String,
-): String = js("fs.readdirSync(path, { encoding: 'buffer' }).map(name => name.toString('utf8')).join('\\u0000')")
+    path: NodeBuffer,
+): NodeBuffer = js(
+    "Buffer.concat(fs.readdirSync(path, { encoding: 'buffer' }).flatMap(name => [name, Buffer.alloc(1)]))",
+)
+
+/** The target of the link at [path], as the bytes the link holds. */
+internal fun NodeFs.linkTarget(path: NodeBuffer): OsString = readlinkSync(path, bufferEncoding).toOsString()
 
 /** The absolute path [path] reaches with every link followed, as the C library's `realpath` gives it. */
-internal fun NodeFs.nativeRealPath(path: String): String = realPathOf(this, path)
+internal fun NodeFs.nativeRealPath(path: NodeBuffer): Path = realPathOf(this, path).toKernPath()
 
 private fun realPathOf(
     fs: NodeFs,
-    path: String,
-): String = js("fs.realpathSync.native(path)")
+    path: NodeBuffer,
+): NodeBuffer = js("fs.realpathSync.native(path, { encoding: 'buffer' })")

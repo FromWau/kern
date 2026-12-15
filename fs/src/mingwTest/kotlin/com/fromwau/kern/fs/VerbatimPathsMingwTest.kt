@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
@@ -7,7 +8,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlinx.io.files.Path
 
 /** A path behind `\\?\` names exactly the file it spells, as Windows documents for that prefix. */
 class VerbatimPathsMingwTest {
@@ -37,7 +37,8 @@ class VerbatimPathsMingwTest {
         val file = Path(dir.windowsName()) / "a."
         file.writeText("one").assertSuccess()
 
-        assertEquals(Ok(listOf("a.")), file.parent!!.list().map { paths -> paths.map { it.name } })
+        val listed = checkNotNull(file.parentOrNull()).list()
+        assertEquals(Ok(listOf("a.")), listed.map { paths -> paths.map { it.nameOrEmpty().toString() } })
         assertEquals(Ok("one"), file.readText())
         assertFalse(Path(dir, "a").exists())
         file.delete().assertSuccess()

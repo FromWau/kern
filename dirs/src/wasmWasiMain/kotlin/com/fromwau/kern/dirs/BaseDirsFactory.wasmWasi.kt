@@ -1,8 +1,8 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.env.SystemVariables
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 
 /**
  * WASI's roots by Linux's XDG rules, from the variables its host passes in. WASI keeps no account database and no
@@ -19,6 +19,6 @@ public actual class BaseDirsFactory(private val strict: Boolean = false) {
 
 internal actual fun currentPlatformFactory(strict: Boolean): BaseDirsFactory = BaseDirsFactory(strict = strict)
 
-internal actual fun platformAccountHome(): String? = null
+internal actual fun platformAccountHome(): Path? = null
 
 internal actual fun folderStatusOrNull(path: Path): FolderStatus? = null

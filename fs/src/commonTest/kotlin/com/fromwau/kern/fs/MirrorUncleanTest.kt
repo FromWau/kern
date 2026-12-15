@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
@@ -7,7 +8,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.io.files.Path
 
 class MirrorUncleanTest {
     private val dir = newTempDir()
@@ -114,7 +114,7 @@ class MirrorUncleanTest {
         val report = root.mirrorTo(
             out(),
             exclude = setOf(root / "notes.txt"),
-            enter = { it.path.name != ".git" },
+            enter = { it.path.nameOrEmpty().toString() != ".git" },
         ).assertSuccess()
 
         assertEquals(listOf(WalkSkip.Refused, WalkSkip.Excluded), report.held.map { it.why })

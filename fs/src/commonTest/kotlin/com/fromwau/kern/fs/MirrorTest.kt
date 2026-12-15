@@ -3,6 +3,8 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -17,7 +19,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 @OptIn(InternalKernApi::class)
 class MirrorTest {
@@ -49,10 +50,9 @@ class MirrorTest {
     private fun out(): Writer = dst.writer().assertSuccess().also { outs += it }
 
     /** A site builder's output name: `a.md` is written as `a.html`. */
-    private fun html(relative: Path): String {
-        if (!relative.name.endsWith(".md")) return relative.writerName()
-        val name = relative.name.removeSuffix(".md") + ".html"
-        return (relative.parent?.let { Path(it, name) } ?: Path(name)).writerName()
+    private fun html(relative: Path): OsString {
+        if (relative.extensionOrNull() != OsString("md")) return relative.writerName()
+        return relative.withExtension("html").writerName()
     }
 
     /** A file or link mirrored under its own name, at the path [names] make below both folders. */
@@ -145,8 +145,8 @@ class MirrorTest {
 
         val report = root.mirrorTo(out()).assertSuccess()
 
-        val problem = RelativePathProblem.BadName(0, name, NameProblem.LeftoverName)
-        val refused = FileError.InvalidRelativePath(dst, name, problem)
+        val problem = RelativePathProblem.BadName(0, OsString(name), NameProblem.LeftoverName)
+        val refused = FileError.InvalidRelativePath(dst, OsString(name), problem)
         assertEquals(listOf(WalkFailure(root / name, Path(name), refused)), report.failures)
         assertEquals(mapOf("x" to "x"), dst.tree())
     }
@@ -160,9 +160,9 @@ class MirrorTest {
 
         val report = root.mirrorTo(out()).assertSuccess()
 
-        val problem = RelativePathProblem.BadName(0, name, NameProblem.LeftoverName)
+        val problem = RelativePathProblem.BadName(0, OsString(name), NameProblem.LeftoverName)
         val failed = listOf(name, "$name/a.txt", "$name/sub").map { entry ->
-            WalkFailure(root / entry, Path(entry), FileError.InvalidRelativePath(dst, entry, problem))
+            WalkFailure(root / entry, Path(entry), FileError.InvalidRelativePath(dst, OsString(entry), problem))
         }
         assertEquals(failed, report.failures)
         assertEquals(mapOf("x" to "x"), dst.tree())
@@ -363,7 +363,7 @@ class MirrorTest {
         (dst / ".git" / "config").writeRaw("kept")
         (dst / ".git" / "hooks" / "pre-commit").writeRaw("hook")
 
-        val report = root.mirrorTo(out(), enter = { it.path.name != ".git" }).assertSuccess()
+        val report = root.mirrorTo(out(), enter = { it.path.nameOrEmpty().toString() != ".git" }).assertSuccess()
 
         assertEquals(listOf(WalkEntry.Skipped(root / ".git", Path(".git"), WalkSkip.Refused)), report.held)
         assertEquals("kept", (dst / ".git" / "config").readRaw())
@@ -432,7 +432,7 @@ class MirrorTest {
 
         val report = root.mirrorTo(
             out(),
-            outputOf = { relative -> relative.writerName().replace(".md", ".html").also { asked += relative } },
+            outputOf = { relative -> html(relative).also { asked += relative } },
         ).assertSuccess()
 
         val expected = mapOf("a.html" to "a", "thing.md" to "dir", "thing.md/x.html" to "x", "thing.md/y.txt" to "y")
@@ -1192,7 +1192,7 @@ class MirrorTest {
 
     /** Mirrors [root] into its own `out` under [mode], where `site-link` leads to `out` and `sub-link` into it. */
     private fun mirrorWithLinksToItsDestination(mode: Symlinks): MirrorReport {
-        val inside = (root / "out" / "sub").makeFolders().parent!!
+        val inside = (root / "out" / "sub").makeFolders().parentOrNull()!!
         (root / "a.txt").writeRaw("a")
         links.make(root / "site-link", Path("out"))
         links.make(root / "sub-link", Path("out", "sub"))
@@ -1352,7 +1352,7 @@ class MirrorTest {
         (root / "a.txt").writeRaw("a")
         (dst / "stale.txt").makeFolders()
 
-        val report = root.mirrorTo(out(), enter = { it.path.name != ".git" }).assertSuccess()
+        val report = root.mirrorTo(out(), enter = { it.path.nameOrEmpty().toString() != ".git" }).assertSuccess()
 
         assertEquals(true, report.isClean)
     }
@@ -1379,10 +1379,10 @@ class MirrorTest {
         root.makeFolders()
         (root / "a.txt").writeRaw("a")
 
-        val report = root.mirrorTo(out(), outputOf = { ".." }).assertSuccess()
+        val report = root.mirrorTo(out(), outputOf = { OsString("..") }).assertSuccess()
 
-        val problem = RelativePathProblem.BadName(0, "..", NameProblem.DotDot)
-        val refused = FileError.InvalidRelativePath(dst, "..", problem)
+        val problem = RelativePathProblem.BadName(0, OsString(".."), NameProblem.DotDot)
+        val refused = FileError.InvalidRelativePath(dst, OsString(".."), problem)
         assertEquals(listOf(WalkFailure(root / "a.txt", Path("a.txt"), refused)), report.failures)
         assertEquals(emptyList(), fileCalls.list(dst))
     }
@@ -1393,10 +1393,10 @@ class MirrorTest {
         (root / "a.txt").writeRaw("a")
         val long = "a".repeat(256)
 
-        val report = root.mirrorTo(out(), outputOf = { long }).assertSuccess()
+        val report = root.mirrorTo(out(), outputOf = { OsString(long) }).assertSuccess()
 
-        val problem = RelativePathProblem.BadName(0, long, NameProblem.TooLong)
-        val refused = FileError.InvalidRelativePath(dst.realPath().assertSuccess(), long, problem)
+        val problem = RelativePathProblem.BadName(0, OsString(long), NameProblem.TooLong)
+        val refused = FileError.InvalidRelativePath(dst.realPath().assertSuccess(), OsString(long), problem)
         assertEquals(listOf(WalkFailure(root / "a.txt", Path("a.txt"), refused)), report.failures)
     }
 

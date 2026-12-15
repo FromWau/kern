@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
@@ -19,27 +20,29 @@ import kotlin.time.Duration.Companion.milliseconds
 internal class FakeInotifyCalls(
     existing: Set<String>,
     private var watchLimit: Int = Int.MAX_VALUE,
-    private val forbidden: Set<String> = emptySet(),
+    forbidden: Set<String> = emptySet(),
     private val initErrno: Int? = null,
     private val eventfdErrno: Int? = null,
-    private val sameAs: Map<String, String> = emptyMap(),
+    sameAs: Map<String, String> = emptyMap(),
 ) : InotifyCalls {
     private val lock = reentrantLock()
-    private val existing = existing.toMutableSet()
+    private val existing = existing.mapTo(mutableSetOf(), ::Path)
+    private val forbidden = forbidden.map(::Path).toSet()
+    private val sameAs = sameAs.entries.associate { (from, to) -> Path(from) to Path(to) }
     private var nextFd = 3
     private val fds = mutableSetOf<Int>()
-    private val watches = mutableMapOf<String, Int>()
+    private val watches = mutableMapOf<Path, Int>()
     private val queued = mutableListOf<InotifyRecord>()
     private val readable = mutableListOf<InotifyRecord>()
     private val news = Channel<Unit>(Channel.CONFLATED)
 
-    fun wdOf(path: String): Int = lock.withLock { watches.getValue(path) }
+    fun wdOf(path: String): Int = lock.withLock { watches.getValue(Path(path)) }
 
-    fun watched(): Set<String> = lock.withLock { watches.keys.toSet() }
+    fun watched(): Set<Path> = lock.withLock { watches.keys.toSet() }
 
     fun openFds(): Set<Int> = lock.withLock { fds.toSet() }
 
-    fun create(path: String): Unit = lock.withLock { existing += path }
+    fun create(path: String): Unit = lock.withLock { existing += Path(path) }
 
     fun limitWatches(limit: Int): Unit = lock.withLock { watchLimit = limit }
 
@@ -67,7 +70,7 @@ internal class FakeInotifyCalls(
 
     override fun addWatch(
         fd: Int,
-        path: String,
+        path: Path,
         mask: Int,
     ): AddedWatch = lock.withLock {
         val path = sameAs[path] ?: path

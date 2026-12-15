@@ -3,7 +3,6 @@ package com.fromwau.kern.permissions
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.createDirectories
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.exists
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.test.LeftoverKind

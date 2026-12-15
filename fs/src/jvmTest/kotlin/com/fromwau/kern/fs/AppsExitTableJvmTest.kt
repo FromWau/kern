@@ -5,6 +5,7 @@ import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.dirs.IgnoredBecause
 import com.fromwau.kern.dirs.IgnoredVariable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import java.io.File
@@ -13,7 +14,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 class AppsExitTableJvmTest {
     private val tool = CliToolSnippetTest()

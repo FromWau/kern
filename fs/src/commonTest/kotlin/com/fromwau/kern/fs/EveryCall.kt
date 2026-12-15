@@ -2,9 +2,9 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import kotlin.test.fail
-import kotlinx.io.files.Path
 
 /**
  * Every public fs call that answers a [Result], made on [path] and [other], by name with its answer: what a runtime

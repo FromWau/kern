@@ -1,14 +1,13 @@
 package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.modifiedAt
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 /** Whether this runtime sets permission bits, which WASI has none of. */
 internal val chmodHere: Boolean by lazy {

@@ -3,9 +3,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
-import kotlinx.io.files.Path
 
 // Preview1 has no owner, group or attribute call, so there is nothing to copy, as on Windows.
 internal actual fun copyAttributes(

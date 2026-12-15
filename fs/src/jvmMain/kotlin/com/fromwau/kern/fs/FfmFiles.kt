@@ -4,6 +4,7 @@ import com.fromwau.kern.ffm.AT_FDCWD
 import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.FcntlCommand
 import com.fromwau.kern.ffm.OpenFlag
+import com.fromwau.kern.ffm.cString
 import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.LinuxCpu
@@ -21,9 +22,10 @@ import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.foreign.ValueLayout.JAVA_SHORT
-import java.nio.charset.Charset
 import kotlin.time.Instant
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 
 /** The `AT_*` flags of the `*at` calls fs makes, by Linux's numbers. */
 private enum class AtFlag(val bit: Int) {
@@ -118,11 +120,11 @@ internal class FfmFiles private constructor() {
     /** [name] opened in the folder open as [folder], or at [name] itself for [AT_FDCWD]: the descriptor, or errno. */
     fun openAt(
         folder: Int,
-        name: String,
+        name: ByteArray,
         flags: Int,
     ): Opened<Int> = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
-        val path = arena.allocateFrom(name, pathCharset)
+        val path = cString(arena, name)
         val fd = retryingInterrupted({ state.errno() }) {
             (openat.invokeWithArguments(state, folder, path, flags, 0) as Int).toLong()
         }.toInt()
@@ -135,8 +137,8 @@ internal class FfmFiles private constructor() {
         to: Path,
     ): OsCallFailure? = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
-        val old = arena.allocateFrom(from.toString(), pathCharset)
-        val new = arena.allocateFrom(to.toString(), pathCharset)
+        val old = cString(arena, from.encodedBytes())
+        val new = cString(arena, to.encodedBytes())
         if (renameCall.invokeWithArguments(state, old, new) as Int == 0) null else failure(state.errno(), from)
     }
 
@@ -145,12 +147,12 @@ internal class FfmFiles private constructor() {
     }
 
     /** The extended attributes of the file at [path], through the xattr calls. */
-    fun attributesOf(path: Path): AttributeStore = XattrStore(path.toString())
+    fun attributesOf(path: Path): AttributeStore = XattrStore(path.encodedBytes())
 
-    private inner class XattrStore(private val path: String) : AttributeStore {
+    private inner class XattrStore(private val path: ByteArray) : AttributeStore {
         override fun names(): List<String>? = Arena.ofConfined().use { arena ->
             val state = CapturedErrno.allocate(arena)
-            val file = arena.allocateFrom(path, pathCharset)
+            val file = cString(arena, path)
             val size = listxattr.invokeWithArguments(state, file, MemorySegment.NULL, 0L) as Long
             if (size < 0L) return if (state.errno() == Errno.ENOTSUP.linux) emptyList() else null
             if (size == 0L) return emptyList()
@@ -164,7 +166,7 @@ internal class FfmFiles private constructor() {
         }
 
         override fun value(name: String): ByteArray? = Arena.ofConfined().use { arena ->
-            val file = arena.allocateFrom(path, pathCharset)
+            val file = cString(arena, path)
             val key = arena.allocateFrom(name)
             val size = getxattr.invokeWithArguments(file, key, MemorySegment.NULL, 0L) as Long
             if (size < 0L) return null
@@ -179,19 +181,19 @@ internal class FfmFiles private constructor() {
             value: ByteArray,
         ): Boolean = Arena.ofConfined().use { arena ->
             val bytes = arena.allocate(value.size.coerceAtLeast(1).toLong()).copyFrom(MemorySegment.ofArray(value))
-            val file = arena.allocateFrom(path, pathCharset)
+            val file = cString(arena, path)
             setxattr.invokeWithArguments(file, arena.allocateFrom(name), bytes, value.size.toLong(), 0) as Int == 0
         }
 
         override fun remove(name: String): Boolean = Arena.ofConfined().use { arena ->
-            removexattr.invokeWithArguments(arena.allocateFrom(path, pathCharset), arena.allocateFrom(name)) as Int == 0
+            removexattr.invokeWithArguments(cString(arena, path), arena.allocateFrom(name)) as Int == 0
         }
     }
 
     /** The folder at [path] opened for reading, a link at it followed, or throws why not. */
     fun openFolderStream(path: Path): FolderStream {
         val flags = OpenFlag.RDONLY.bit or OpenFlag.DIRECTORY.bit or OpenFlag.CLOEXEC.bit
-        return when (val opened = openAt(AT_FDCWD, path.toString(), flags)) {
+        return when (val opened = openAt(AT_FDCWD, path.encodedBytes(), flags)) {
             is Opened.Fd -> folderStreamOf(opened.fd)
             is Opened.Failed -> throw failure(opened.errno, path)
         }
@@ -229,25 +231,25 @@ internal class FfmFiles private constructor() {
         stream: FolderStream,
         about: Path,
         read: (FolderStream) -> FolderRead = ::readEntry,
-    ): List<String> = folderNames(read = { read(stream) }, failure = { failure(it, about) })
+    ): List<OsString> = folderNames(read = { read(stream) }, failure = { failure(it, about) })
 
     /** Removes [name] itself in the folder open as [folder], an empty folder when [isFolder], or throws why not. */
     fun removeAt(
         folder: Int,
-        name: String,
+        name: ByteArray,
         isFolder: Boolean,
         about: Path,
     ) = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
         val flags = if (isFolder) AtFlag.REMOVEDIR.bit else 0
-        val done = unlinkatCall.invokeWithArguments(state, folder, arena.allocateFrom(name, pathCharset), flags) as Int
+        val done = unlinkatCall.invokeWithArguments(state, folder, cString(arena, name), flags) as Int
         if (done != 0) throw failure(state.errno(), about)
     }
 
     /** What is at [name] in the folder open as [folder], a link there described as the link, or throws why not. */
     fun ownInfoAt(
         folder: Int,
-        name: String,
+        name: ByteArray,
         about: Path,
     ): FileInfo = statxOrThrow(folder, name, AtFlag.SYMLINK_NOFOLLOW.bit, about, MemorySegment::toFileInfo)
 
@@ -257,31 +259,31 @@ internal class FfmFiles private constructor() {
         followLinks: Boolean,
     ): FileInfo {
         val flags = if (followLinks) 0 else AtFlag.SYMLINK_NOFOLLOW.bit
-        return statxOrThrow(AT_FDCWD, path.toString(), flags, path, MemorySegment::toFileInfo)
+        return statxOrThrow(AT_FDCWD, path.encodedBytes(), flags, path, MemorySegment::toFileInfo)
     }
 
     /** What the file open as [fd] is, or throws why not; [about] names it in that. */
     fun infoOf(
         fd: Int,
         about: Path,
-    ): FileInfo = statxOrThrow(fd, "", AtFlag.EMPTY_PATH.bit, about, MemorySegment::toFileInfo)
+    ): FileInfo = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::toFileInfo)
 
     /** What tells the file open as [fd] from any other, or throws why not; [about] names it in that. */
     fun keyOf(
         fd: Int,
         about: Path,
-    ): FileKey = statxOrThrow(fd, "", AtFlag.EMPTY_PATH.bit, about, MemorySegment::toFileKey)
+    ): FileKey = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::toFileKey)
 
     private fun <T> statxOrThrow(
         folder: Int,
-        name: String,
+        name: ByteArray,
         flags: Int,
         about: Path,
         read: (MemorySegment) -> T,
     ): T = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
         val buffer = arena.allocate(STATX_BYTES)
-        val path = arena.allocateFrom(name, pathCharset)
+        val path = cString(arena, name)
         val done = statx.invokeWithArguments(state, folder, path, flags, STATX_BASIC_STATS, buffer)
         if (done as Int != 0) throw failure(state.errno(), about)
         read(buffer)
@@ -314,7 +316,8 @@ internal class FfmFiles private constructor() {
         override fun open(nonBlocking: Boolean): Opened<Int> {
             val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
             val waiting = if (nonBlocking) OpenFlag.NONBLOCK.bit else 0
-            return openAt(AT_FDCWD, path.toString(), OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit or noFollow or waiting)
+            val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit or noFollow or waiting
+            return openAt(AT_FDCWD, path.encodedBytes(), flags)
         }
 
         override fun typeThere(): FileType? = typeOrNull(path, followLinks)
@@ -420,9 +423,6 @@ internal inline fun retryingInterrupted(
         if (answer != -1L || errno() != Errno.EINTR.linux) return answer
     }
 }
-
-/** The bytes a path is named by, as java.nio encodes it, so both name the same file. */
-internal val pathCharset: Charset by lazy { fileNameEncoding ?: Charsets.UTF_8 }
 
 private fun MemorySegment.toFileInfo(): FileInfo {
     val mode = get(JAVA_SHORT, StatxField.MODE.offset).toInt() and 0xffff

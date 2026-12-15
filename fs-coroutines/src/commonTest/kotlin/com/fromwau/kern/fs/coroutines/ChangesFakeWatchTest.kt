@@ -6,7 +6,6 @@ import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.permissions
 import com.fromwau.kern.fs.switchSymlinkTo
@@ -15,6 +14,8 @@ import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -34,7 +35,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.io.files.Path
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -78,17 +78,17 @@ class ChangesFakeWatchTest {
     private class Opener(
         vararg watches: FolderWatch,
         private val onCall: (Int) -> Unit = {},
-    ) : (Map<Path, Set<String>>, Map<Path, Set<String>>?) -> FolderWatch {
+    ) : (Map<Path, Set<OsString>>, Map<Path, Set<OsString>>?) -> FolderWatch {
         private val left = ArrayDeque(watches.toList())
         var calls = 0
         val asked = mutableListOf<Map<Path, Set<String>>>()
 
         override fun invoke(
-            folders: Map<Path, Set<String>>,
-            above: Map<Path, Set<String>>?,
+            folders: Map<Path, Set<OsString>>,
+            above: Map<Path, Set<OsString>>?,
         ): FolderWatch {
             calls++
-            asked += folders
+            asked += folders.mapValues { (_, names) -> names.mapTo(mutableSetOf()) { it.toString() } }
             onCall(calls)
             return left.removeFirstOrNull() ?: REFUSED
         }
@@ -462,7 +462,7 @@ class ChangesFakeWatchTest {
     fun `a folder above that inotify will not watch answers WatchRefused with Denied and EACCES and holds nothing`() =
         runTest {
             file.writeText("a = 1").assertSuccess()
-            val above = setOf(dir.parent!!.toString(), real(dir).parent!!.toString())
+            val above = setOf(dir.parentOrNull()!!.toString(), real(dir).parentOrNull()!!.toString())
             val existing = above + real(dir).toString() + (real(dir) / "app.toml").toString()
             val kernel = FakeInotifyCalls(existing, forbidden = above)
 
@@ -514,7 +514,7 @@ class ChangesFakeWatchTest {
         wait(2.seconds)
 
         assertEquals(5, answers.size())
-        assertTrue((real(dir) / "app.toml").toString() in kernel.watched())
+        assertTrue(real(dir) / "app.toml" in kernel.watched())
     }
 
     @Test

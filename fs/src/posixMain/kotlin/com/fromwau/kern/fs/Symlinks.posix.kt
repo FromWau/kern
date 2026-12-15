@@ -1,58 +1,63 @@
+@file:OptIn(ExperimentalForeignApi::class)
+
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cPath
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.readBytes
-import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 import platform.posix.PATH_MAX
 import platform.posix.link
+import platform.posix.realpath
 import platform.posix.rename
 import platform.posix.symlink
 import platform.posix.unlink
 
-internal actual fun readLinkText(path: Path): String = readLinkIn(WORKING_DIRECTORY, path.toString(), about = path)
+internal actual fun readLinkTarget(path: Path): OsString =
+    readLinkIn(WORKING_DIRECTORY, path.toOsString(), about = path)
 
 /** What the symlink [name] in the folder open as [folder] holds, as written, [about] naming it in a failure. */
-@OptIn(ExperimentalForeignApi::class)
 internal fun readLinkIn(
     folder: Int,
-    name: String,
+    name: OsString,
     about: Path,
-): String = memScoped {
+): OsString = memScoped {
     val buffer = allocArray<ByteVar>(PATH_MAX)
     // The target comes without a terminating NUL, and one that fills the buffer may have been cut short.
     val length = readLinkAt(folder, name, buffer, PATH_MAX)
     if (length < 0) throw errnoFailure(about = about)
     if (length >= PATH_MAX) throw OsCallFailure(SystemCause.Other, about, "link target longer than $PATH_MAX bytes")
-    buffer.readBytes(length).decodeToString()
+    OsString.fromSystemBytes(buffer.readBytes(length))
 }
 
 internal actual fun deleteLink(path: Path): Exception? =
-    if (unlink(path.toString()) == 0) null else errnoFailure(about = path)
+    if (memScoped { unlink(cPath(path)) } == 0) null else errnoFailure(about = path)
 
 internal actual fun moveLink(
     path: Path,
     target: Path,
-): Exception? = if (rename(path.toString(), target.toString()) == 0) null else errnoFailure(about = path)
+): Exception? = if (memScoped { rename(cPath(path), cPath(target)) } == 0) null else errnoFailure(about = path)
 
 internal actual fun createLink(
     path: Path,
     target: Path,
-): Exception? = if (symlink(target.toString(), path.toString()) == 0) null else errnoFailure(about = path)
+): Exception? = if (memScoped { symlink(cPath(target), cPath(path)) } == 0) null else errnoFailure(about = path)
 
 @InternalKernApi
 public actual fun createHardLink(
     path: Path,
     target: Path,
-): Exception? = if (link(target.toString(), path.toString()) == 0) null else errnoFailure(about = path)
+): Exception? = if (memScoped { link(cPath(target), cPath(path)) } == 0) null else errnoFailure(about = path)
 
-// kotlinx-io resolves with realpath here, which follows links.
-internal actual fun realPath(path: Path): Path = SystemFileSystem.resolve(path)
-
-@InternalKernApi
-public actual fun Path.systemName(): String = toString()
+internal actual fun realPath(path: Path): Path = memScoped {
+    val buffer = allocArray<ByteVar>(PATH_MAX)
+    realpath(cPath(path), buffer) ?: throw errnoFailure(about = path)
+    Path(OsString.fromSystemBytes(buffer.bytesToNul()))
+}

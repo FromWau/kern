@@ -1,8 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.convert
-import kotlinx.io.files.Path
 import platform.windows.ERROR_ACCESS_DENIED
 import platform.windows.ERROR_ALREADY_EXISTS
 import platform.windows.ERROR_SHARING_VIOLATION

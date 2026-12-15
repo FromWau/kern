@@ -139,7 +139,8 @@ private fun KotlinMultiplatformExtension.wasiOnNodeAndWasmtime() {
         }
         wasmtime {
             testTask {
-                wasmtimeArgs.addAll("-S", "inherit-env")
+                // wasmtime 46.0.1's default copying collector corrupts its heap on fs's tests (invalid VMGcKind).
+                wasmtimeArgs.addAll("-S", "inherit-env", "-C", "collector=drc")
                 environment(WASI_RUNTIME, "wasmtime")
             }
         }

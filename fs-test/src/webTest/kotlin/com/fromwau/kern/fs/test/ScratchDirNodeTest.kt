@@ -1,8 +1,8 @@
 package com.fromwau.kern.fs.test
 
+import com.fromwau.kern.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 class ScratchDirNodeTest {
     @Test

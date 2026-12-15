@@ -1,8 +1,8 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.tryLock
 import com.fromwau.kern.fs.writeText
@@ -96,7 +96,7 @@ class DispatcherTest {
 
     @Test
     fun `the system watch waits on the dispatcher it is given`() = inRealTime {
-        val waker = openFolderWaker(mapOf(dir to setOf("app.toml"))) as? FolderWaker ?: return@inRealTime
+        val waker = openFolderWaker(mapOf(dir to setOf(OsString("app.toml")))) as? FolderWaker ?: return@inRealTime
         waker.use { it.next(dispatcher) }
 
         assertTrue(dispatcher.dispatched > 0, "the wait did not run on the dispatcher")

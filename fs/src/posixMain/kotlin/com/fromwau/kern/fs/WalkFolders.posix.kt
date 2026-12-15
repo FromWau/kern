@@ -1,7 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 
 internal actual fun openWalkFolder(real: Path): WalkHold = try {
     WalkHold.Held(LevelWalkFolder(openLevel(real)))

@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toNodeBuffer
 
 // Node has no rename that refuses a taken target, so a file is linked to its new name and unlinked from the old one;
 // a folder cannot be hard linked, and a link at the old name is one macOS's link() would follow.
@@ -9,13 +10,13 @@ internal actual fun renameNoReplace(
     to: Path,
 ): NoReplaceRename {
     val type = try {
-        nodeCall(from) { nodeFs.lstatSync(from.toString(), bigintStats) }.fileType()
+        nodeCall(from) { nodeFs.lstatSync(from.toNodeBuffer(), bigintStats) }.fileType()
     } catch (e: OsCallFailure) {
         return NoReplaceRename.Failed(e)
     }
     if (type == FileType.Directory || type == FileType.Symlink) return NoReplaceRename.Unavailable
     try {
-        nodeFs.linkSync(from.toString(), to.toString())
+        nodeFs.linkSync(from.toNodeBuffer(), to.toNodeBuffer())
     } catch (e: JsException) {
         val failure = e.asNodeFailure(from) ?: throw e
         return when (e.nodeErrorOrNull()?.code) {
@@ -25,14 +26,14 @@ internal actual fun renameNoReplace(
         }
     }
     return try {
-        nodeFs.unlinkSync(from.toString())
+        nodeFs.unlinkSync(from.toNodeBuffer())
         NoReplaceRename.Renamed
     } catch (e: JsException) {
         val failure = e.asNodeFailure(from) ?: throw e
         // An old name already gone means something else took it away: the rename is done.
         if (e.nodeErrorOrNull()?.code == "ENOENT") return NoReplaceRename.Renamed
         // Leaving both names would be a copy, which no rename is.
-        failureOrNull { nodeCall(to) { nodeFs.unlinkSync(to.toString()) } }
+        failureOrNull { nodeCall(to) { nodeFs.unlinkSync(to.toNodeBuffer()) } }
         NoReplaceRename.Failed(failure)
     }
 }

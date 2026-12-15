@@ -3,17 +3,19 @@ package com.fromwau.kern.fs
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import java.io.IOException
-import kotlinx.io.files.Path
 
 /**
  * Opens [real] as a folder with no link followed at its name, as the JVM does: a file, FIFO or link put there by now
  * fails the open instead of being opened.
  */
 internal actual fun openWalkFolder(real: Path): WalkHold {
+    // java.nio has no open that holds a folder, so a folder with no exact text is walked by path.
+    val text = real.toStringOrNull() ?: return WalkHold.ByPath
     val fd = try {
-        Os.open(real.toString(), FOLDER_OPEN, 0)
+        Os.open(text, FOLDER_OPEN, 0)
     } catch (e: ErrnoException) {
         return if (e.errno.meansFolderMoved()) WalkHold.Moved else WalkHold.ByPath
     }
@@ -37,7 +39,11 @@ private class FdWalkFolder(
     private val held: ParcelFileDescriptor,
 ) : WalkFolder {
     override fun ownInfo(entry: Path): Result<FileInfo, FileError.LookupError> = entry.ownInfoInHeld { name ->
-        osCall(entry) { Os.lstat("/proc/self/fd/${held.fd}/$name") }.toFileInfo()
+        byOsOrNio(
+            Path("/proc/self/fd/${held.fd}") / name,
+            os = { text -> osCall(entry) { Os.lstat(text) }.toFileInfo() },
+            nio = { nioFileInfo(it, followLinks = false) },
+        )
     }
 
     override fun close() {

@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -14,7 +15,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
 /**
@@ -53,7 +53,7 @@ class WalkLookupsTest {
             is Result.Success -> step.value.path
             is Result.Error -> step.error.path
         }
-        at.isAtOrBelow(path)
+        at.startsWith(path)
     }
 
     private fun Path.becomeFile(content: String) {
@@ -218,9 +218,10 @@ class WalkLookupsTest {
         return at(file, walk(symlinks, exclude = setOf(file)))
     }
 
-    private fun excludedAt(path: Path) = listOf(Ok(WalkEntry.Skipped(path, Path(path.name), WalkSkip.Excluded)))
+    private fun excludedAt(path: Path) =
+        listOf(Ok(WalkEntry.Skipped(path, Path(path.nameOrEmpty()), WalkSkip.Excluded)))
 
-    private fun changedAt(path: Path) = listOf(Ok(WalkEntry.Skipped(path, Path(path.name), WalkSkip.Changed)))
+    private fun changedAt(path: Path) = listOf(Ok(WalkEntry.Skipped(path, Path(path.nameOrEmpty()), WalkSkip.Changed)))
 
     @Test
     fun `under AsLinks an excluded file swapped for a link once the walk looked at it is Changed`() {
@@ -613,9 +614,13 @@ class WalkLookupsTest {
 
     /** This absolute path spelled from the working directory, climbing to the root with `..` first. */
     private fun Path.fromWorkingDirectoryRelatively(): Path {
-        val workingDirectory = SystemFileSystem.resolve(Path("."))
+        val workingDirectory = SystemFileSystem.resolve(Path(".").io)
         val up = generateSequence(workingDirectory) { it.parent }.count() - 1
-        val names = generateSequence(this) { it.parent }.toList().dropLast(1).reversed().map { it.name }
+        val names = generateSequence(this) { it.parentOrNull() }
+            .toList()
+            .dropLast(1)
+            .reversed()
+            .map { it.nameOrEmpty().toString() }
         return Path(List(up) { ".." }.joinToString("/"), *names.toTypedArray())
     }
 
@@ -817,7 +822,7 @@ class WalkLookupsTest {
         val before = walkedFile(file, Path("a"), size = 1, viaLink = false)
         lookups.afterFirst(file) { file.becomeLink(dir / "elsewhere") }
 
-        val walked = walk(Symlinks.AsLinks).filter { it.assertSuccess().path.parent == dir }
+        val walked = walk(Symlinks.AsLinks).filter { it.assertSuccess().path.parentOrNull() == dir }
 
         val elsewhere = Ok(WalkEntry.Folder(dir / "elsewhere", Path("elsewhere")))
         assertEquals(elsewhere, walked.last())

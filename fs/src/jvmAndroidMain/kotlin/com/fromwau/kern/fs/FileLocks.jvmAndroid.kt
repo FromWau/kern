@@ -1,9 +1,9 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.StandardOpenOption
-import kotlinx.io.files.Path
 
 /**
  * One `tryLock` on a `FileChannel`, which is fcntl-based on Linux as the posix actual is, so a JVM holder and a native

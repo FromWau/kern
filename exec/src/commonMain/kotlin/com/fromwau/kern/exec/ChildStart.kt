@@ -1,5 +1,6 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -128,7 +129,7 @@ internal interface StreamCalls {
 
     /** The file at [path] as [StreamPlan.File] opens it. */
     fun openOutputFile(
-        path: String,
+        path: Path,
         append: Boolean,
     ): CallAnswer
 

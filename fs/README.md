@@ -75,8 +75,10 @@ dependencies {
 ```
 
 - KMP consumers put it in `commonMain`.
-- [`dirs`](../dirs/README.md), kern's `result` and kotlinx-io come along as `api`.
-- `Path` is `kotlinx.io.files.Path`. A file that names it imports it from there.
+- [`dirs`](../dirs/README.md), [`path`](../path/README.md), kern's `result` and kotlinx-io come along as `api`.
+- `Path` is kern's own `com.fromwau.kern.path.Path`, from [`kern:path`](../path/README.md). A file that names it
+  imports it from there. `toKotlinxPathOrNull()` turns one into kotlinx-io's `Path` for a kotlinx-io call, or null
+  for a path with no exact text.
 - Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM. On Node.js, a call
   that takes a lock or a claim needs Node 26.9 or newer for `node:ffi` (or 26.1 to 26.8 with `--experimental-ffi`),
   and works on Linux and macOS on x64 or arm64 only; on a Windows host, any other system or any other CPU it answers
@@ -112,15 +114,21 @@ These hold for every call in the module.
 - Every path a call takes is checked before the system sees it, a `target` included:
   - An empty path names nothing. Every call answers `NotFound`, and `exists()` answers `false`.
   - A NUL character is `InvalidName(path, NameProblem.Nul)`, since the system would read only up to it.
-  - Half of a surrogate pair on its own, as a string cut through an emoji has, is
-    `InvalidName(path, NameProblem.UnpairedSurrogate)`. The JVM would write it as `?` and native as `�`, two different
-    files. A whole emoji is fine.
-  - A name over `LONGEST_NAME_BYTES`, 255 bytes in UTF-8, is `NameTooLong(path, LongName.Path, bytes)`. That goes
-    for the last name and for a folder's. `bytes` is the longest name's length.
-  - `exists()` answers `false` for a NUL, half of a surrogate pair or a name that is too long.
-- The target `createSymlink` writes into a link gets only the NUL, unpaired surrogate and length checks, since a link
-  may hold an empty target.
-- Path names are computed from the string alone and never touch the filesystem. The two exceptions are `realPath()`
+  - A name over `LONGEST_NAME_BYTES`, 255 bytes in UTF-8 (WTF-8 on Windows), is
+    `NameTooLong(path, LongName.Path, bytes)`. That goes for the last name and for a folder's. `bytes` is the longest
+    name's length.
+  - `exists()` answers `false` for a NUL or a name that is too long.
+- No other name is refused. The system gets the bytes the path holds, so a name that is not UTF-8 opens, lists and
+  deletes like any other. A file system that holds only UTF-8 names, as APFS and wasmtime do, answers
+  `InvalidName(path, NameProblem.NotUtf8)`, as [Known limits](docs/known-limits.md#names-that-are-not-utf-8) says.
+  A `Writer` call given a `name: String` holding half of a surrogate pair answers `InvalidRelativePath` with
+  `BadName(UnpairedSurrogate)`, since such text cannot be one name; its `OsString` twin takes the name.
+- The target `createSymlink` writes into a link gets only the NUL and length checks, since a link may hold an empty
+  target.
+- A name the system gave comes back as the system holds it: `list()` and a walk give `Path`s, and a `Reader`'s
+  `list()` and `realName()` give `OsString`s. Each `Reader` and `Writer` call that takes a `name: String` has a twin
+  that takes an `OsString`, so a listed name goes back exactly, whether or not it is text.
+- Path names are computed from the path alone and never touch the filesystem. The two exceptions are `realPath()`
   and `canonicalPath()`.
 
 ## Tasks
@@ -132,7 +140,8 @@ val settings = dirs.config / "settings.toml"
 (dirs.config / "drafts" / "../app.toml").canonicalPath()   // the real config folder / app.toml, existing or not
 ```
 
-[Path names](docs/path-names.md) has the edge cases.
+[`kern:path`](../path/README.md#rules) has the rules a path follows, and [Path names](docs/path-names.md) the
+edge cases where it meets the system.
 
 ### Check a name someone typed
 
@@ -146,10 +155,13 @@ the first problem that applies, in this order:
 
 - `Nul`, `Empty` for the empty name, `Dot`, `DotDot`. A name of spaces is a name, as POSIX has it.
 - `Separator` for a `/`, and on Windows for a `\` too: elsewhere `\` is a character a name may hold.
-- `UnpairedSurrogate` for half of a surrogate pair on its own.
+- `UnpairedSurrogate` for half of a surrogate pair on its own, which a `String` cannot hold as one name. A `Path` or
+  an `OsString` holding one is a legal name, kept as its WTF-8 bytes on POSIX hosts.
 - `TooLong` past 255 bytes.
 - With `staged = true`, `TooLongToStage` for a name too long to stage, which comes before `LeftoverName`.
 - Last, `LeftoverName` for a name shaped like a copy a write leaves, such as `.notes.md.<id>.tmp`.
+
+`OsString.nameProblem()` judges a name a listing gave, by its bytes, and never answers `UnpairedSurrogate`.
 
 ### Check a relative path from a manifest
 
@@ -187,9 +199,9 @@ Each page covers one job in depth.
 | [A run's temp folder](docs/run-temp.md) | this run's scratch folder, clearing what crashed runs left | `withRunTemp`, `clearStaleTempRuns` |
 | [Whole apps](docs/apps.md) | a command-line tool, a daemon and a site builder, each from `main` to its exit code | `forApp`, `singleInstance`, `withRunTemp`, `mirrorTo` |
 | [Types](docs/types.md) | `FileError` and its causes, `FileType`, every other type | `FileError`, `SystemCause`, `FileType` |
-| [Path names](docs/path-names.md) | how `/`, `extension`, `relativeTo`, `canonicalPath()` and the name checks treat edge cases | `div`, `relativeTo`, `canonicalPath` |
+| [Path names](docs/path-names.md) | how a trailing separator, `expandTilde`, `realPath()`, `canonicalPath()` and the name checks treat edge cases | `expandTilde`, `canonicalPath` |
 | [Every call](docs/every-call.md) | every public call, by signature | all of them |
-| [Known limits](docs/known-limits.md) | what the library cannot promise: a full disk, durability, concurrent writes, a killed write, Windows, Node.js | `writeText`, `createDirectoryAtomically`, `Writer` |
+| [Known limits](docs/known-limits.md) | what the library cannot promise: a full disk, durability, concurrent writes, a killed write, names a system cannot hold, Windows, Node.js, WASI | `writeText`, `createDirectoryAtomically`, `Writer` |
 
 ## License
 

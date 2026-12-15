@@ -1,9 +1,9 @@
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.path.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.io.files.Path
 
 /**
  * How [textChanges] notices that a file's text may have changed: any [Watch], or [Read] for a file whose text moves

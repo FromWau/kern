@@ -1,11 +1,13 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.copyInto
+import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 
 internal actual fun openAppendFile(
     path: Path,
@@ -82,7 +84,7 @@ private class DescriptorAppendFile(
         if (closed) return Ok(AppendState.Closed)
         // The path before the open file, so a delete that took the name away also shows in the link count.
         val atPath = try {
-            nodeCall(path) { nodeFs.statSync(path.toString(), bigintStats) }.fileKey()
+            nodeCall(path) { nodeFs.statSync(path.toNodeBuffer(), bigintStats) }.fileKey()
         } catch (e: Exception) {
             if (e is OsCallFailure && e.ioCause == SystemCause.NotFound) null else return Err(inaccessible(path, e))
         }

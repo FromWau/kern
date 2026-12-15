@@ -1,12 +1,13 @@
 package com.fromwau.kern.socket
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.test.support.linuxNumber
 
 /** A path of 108 bytes, one more than a socket address holds with its NUL. */
-internal val TOO_LONG_PATH: String = "/" + "s".repeat(107)
+internal val TOO_LONG_PATH: Path = Path("/" + "s".repeat(107))
 
 /**
  * Takes every descriptor this process may still open, then connects and listens at [TOO_LONG_PATH]: the line says

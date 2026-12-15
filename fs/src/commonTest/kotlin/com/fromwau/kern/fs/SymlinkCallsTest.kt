@@ -1,6 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -8,7 +11,6 @@ import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 class SymlinkCallsTest {
     private val dir = newTempDir()
@@ -31,7 +33,7 @@ class SymlinkCallsTest {
             .assertSuccess()
             .use { it.switchSymlink("third", target) }
 
-        if (windowsHost) {
+        if (hostFlavour == Flavour.Windows) {
             val refused = Err(FileError.InvalidName(target, NameProblem.DriveRelative))
             assertEquals(listOf(refused, refused, refused), listOf(made, switched, written))
             assertEquals(listOf(dir / "out"), fileCalls.list(dir).toList())

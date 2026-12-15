@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 
 /**
  * The folder a write's file sits in, where [WritePlan] makes its temp and backups beside it, each named within it.
@@ -9,69 +10,69 @@ import kotlinx.io.files.Path
  */
 internal interface WriteFolder {
     /** The path [name] in this folder has, which errors and leftovers name. */
-    fun pathOf(name: String): Path
+    fun pathOf(name: OsString): Path
 
     /** [openFileSource] of [name]. */
     fun openSource(
-        name: String,
+        name: OsString,
         streams: Boolean = false,
     ): FileSource
 
     /** [openFileSink] of [name]. */
     fun openSink(
-        name: String,
+        name: OsString,
         append: Boolean,
         permissions: Int? = null,
         newMode: Int = NEW_FILE_MODE,
     ): FileSink
 
     /** [checkWritable] of [name]. */
-    fun checkWritable(name: String)
+    fun checkWritable(name: OsString)
 
     /** [createHeldFile] of [name], which [HeldFile.moveTo] renames within this folder. */
     fun createHeldFile(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int = NEW_FILE_MODE,
     ): HeldFile
 
     /** [permissionBits] of [name]. */
-    fun permissionBits(name: String): Int?
+    fun permissionBits(name: OsString): Int?
 
     /** [copyGroup] from [from] to [to]. */
     fun copyGroup(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
     ): Boolean
 
     /** [copyFile] from [from] to a new [to], made `600` with [ownerOnly] rather than carrying [from]'s permissions. */
     fun backUp(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
         ownerOnly: Boolean,
     ): HeldFile
 
     /** Renames [from] to [to] in one step, replacing what is at [to]. */
     fun rename(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
     )
 
     /** Removes the file [name]; one already gone is no failure. */
-    fun delete(name: String)
+    fun delete(name: OsString)
 
     /** Whether nothing is at [name], as against a lookup that could not say which. */
-    fun isGone(name: String): Boolean
+    fun isGone(name: OsString): Boolean
 
     /** The names in this folder. */
-    fun list(): List<String>
+    fun list(): List<OsString>
 
     /** [syncDirectory] of this folder. */
     fun sync(): Exception?
 }
 
 /** Removes [name] when it is there, and passes over a failure, for a copy whose removal changes no outcome. */
-internal fun WriteFolder.deleteQuietly(name: String) {
+internal fun WriteFolder.deleteQuietly(name: OsString) {
     try {
         delete(name)
     } catch (_: Exception) {
@@ -81,8 +82,8 @@ internal fun WriteFolder.deleteQuietly(name: String) {
 
 /** [copyFile] within this folder, from [from] to a new [to]. */
 internal fun WriteFolder.copyFile(
-    from: String,
-    to: String,
+    from: OsString,
+    to: OsString,
     ownerOnly: Boolean,
 ): HeldFile = createHeldFile(to, ownerOnlyFileMode(ownerOnly)).filledFrom(
     permissions = { if (ownerOnly) null else permissionBits(from) },
@@ -100,53 +101,53 @@ internal class PathFolder(
     private val backUpFile: ((from: Path, to: Path, ownerOnly: Boolean) -> HeldFile)? = null,
     private val followLinks: Boolean = true,
 ) : WriteFolder {
-    override fun pathOf(name: String): Path = folder?.let { Path(it, name) } ?: Path(name)
+    override fun pathOf(name: OsString): Path = folder?.let { it / name } ?: Path(name)
 
     override fun openSource(
-        name: String,
+        name: OsString,
         streams: Boolean,
     ): FileSource = openFileSource(pathOf(name), followLinks, streams)
 
     override fun openSink(
-        name: String,
+        name: OsString,
         append: Boolean,
         permissions: Int?,
         newMode: Int,
     ): FileSink = openFileSink(pathOf(name), append, permissions, followLinks, newMode)
 
-    override fun checkWritable(name: String) {
+    override fun checkWritable(name: OsString) {
         checkWritable(pathOf(name))
     }
 
     override fun createHeldFile(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): HeldFile = createHeldFile(pathOf(name), permissions, newMode)
 
-    override fun permissionBits(name: String): Int? = permissionBits(pathOf(name))
+    override fun permissionBits(name: OsString): Int? = permissionBits(pathOf(name))
 
     override fun copyGroup(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
     ): Boolean = keepGroup(pathOf(from), pathOf(to))
 
     override fun backUp(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
         ownerOnly: Boolean,
     ): HeldFile = backUpFile?.invoke(pathOf(from), pathOf(to), ownerOnly) ?: copyFile(from, to, ownerOnly)
 
     override fun rename(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
     ) = renameOver(pathOf(from), pathOf(to))
 
-    override fun delete(name: String) = fileCalls.delete(pathOf(name), mustExist = false)
+    override fun delete(name: OsString) = fileCalls.delete(pathOf(name), mustExist = false)
 
-    override fun isGone(name: String): Boolean = pathOf(name).isGone()
+    override fun isGone(name: OsString): Boolean = pathOf(name).isGone()
 
-    override fun list(): List<String> = fileCalls.list(folder ?: Path(".")).map { it.name }
+    override fun list(): List<OsString> = fileCalls.list(folder ?: Path(".")).mapNotNull { it.nameOrNull() }
 
     override fun sync(): Exception? = syncDirectory(folder ?: Path("."))
 }

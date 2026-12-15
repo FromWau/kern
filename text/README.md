@@ -23,5 +23,4 @@ run on each compiler backend: the JVM, Kotlin/Native on linuxX64, and Node.js.
   both through one buffer that lines and raw reads share.
 - **An unpaired surrogate** in text becomes `�`, as its UTF-8 decodes everywhere else, both when text is written as
   UTF-8 and when its UTF-8 bytes are counted. The JVM's own encoder writes it as `?`. `terminal`, `fs`, `exec` and
-  `logger-file` write text with it, `logger` and `env` replace unpaired surrogates with it, and `fs` and `dirs` count
-  a name's bytes with it.
+  `logger-file` write text with it; `logger` and `env` replace unpaired surrogates with it.

@@ -5,7 +5,8 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import kotlinx.io.files.SystemFileSystem
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -122,7 +123,7 @@ class SymlinksJvmTest {
         val second = (dir / "second.toml").linkTo(real)
         val first = (dir / "first.toml").linkTo(second)
 
-        assertEquals(Ok(SystemFileSystem.resolve(real)), first.realPath())
+        assertEquals(Ok(SystemFileSystem.resolve(real.io).toKernPath()), first.realPath())
     }
 
     @Test

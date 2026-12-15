@@ -2,13 +2,17 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
+import com.fromwau.kern.path.toEscapedString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.time.Instant
 import kotlinx.io.IOException
-import kotlinx.io.files.Path
 
 class FileErrorTest {
     private val path = Path("/a/b.toml")
@@ -88,7 +92,7 @@ class FileErrorTest {
     @Test
     fun `an error still shows its exception when printed`() {
         assertEquals(
-            "WriteFailed(path=$path, cause=Denied, exception=$one, at=null)",
+            "WriteFailed(path=${path.toEscapedString()}, cause=Denied, exception=$one, at=null)",
             FileError.WriteFailed(path, SystemCause.Denied, one).toString(),
         )
     }
@@ -108,7 +112,7 @@ class FileErrorTest {
         val info = FileInfo(FileType.Directory, 60, Instant.fromEpochSeconds(0), null, mode, true, 1)
 
         assertEquals(
-            "Refused($path: OthersMayWrite, rwxrwxrwx)",
+            "Refused(${path.toEscapedString()}: OthersMayWrite, rwxrwxrwx)",
             FileError.Refused(path, info, RefusedBecause.OthersMayWrite, path).toString(),
         )
     }
@@ -118,7 +122,7 @@ class FileErrorTest {
         val info = FileInfo(FileType.Regular, 1, Instant.fromEpochSeconds(0), null, null, false, 1)
 
         assertEquals(
-            "Refused($path: OtherOwner)",
+            "Refused(${path.toEscapedString()}: OtherOwner)",
             FileError.Refused(path, info, RefusedBecause.OtherOwner, path).toString(),
         )
     }
@@ -130,7 +134,7 @@ class FileErrorTest {
         val asked = path / "app.toml"
 
         assertEquals(
-            "Refused($path for $asked: OthersMayWrite, rwxrwxr-x)",
+            "Refused(${path.toEscapedString()} for ${asked.toEscapedString()}: OthersMayWrite, rwxrwxr-x)",
             FileError.Refused(path, info, RefusedBecause.OthersMayWrite, asked).toString(),
         )
     }
@@ -138,19 +142,19 @@ class FileErrorTest {
     @Test
     fun `a BadName prints a name over 64 characters cut with its length in bytes and keeps the name itself`() {
         val long = "a".repeat(300)
-        val problem = RelativePathProblem.BadName(0, long, NameProblem.TooLong)
+        val problem = RelativePathProblem.BadName(0, OsString(long), NameProblem.TooLong)
 
         assertEquals("BadName(index=0, name=${"a".repeat(64)}... (300 bytes), problem=TooLong)", problem.toString())
-        assertEquals(long, problem.name)
+        assertEquals(OsString(long), problem.name)
     }
 
     @Test
-    fun `a BadName prints a name of 64 characters whole`() {
-        val name = "\\".repeat(64)
+    fun `a BadName prints a name whose escaped form is 64 characters whole with its backslash doubled`() {
+        val name = "a".repeat(62) + "\\"
 
         assertEquals(
-            "BadName(index=1, name=$name, problem=Separator)",
-            RelativePathProblem.BadName(1, name, NameProblem.Separator).toString(),
+            "BadName(index=1, name=${"a".repeat(62)}\\\\, problem=Separator)",
+            RelativePathProblem.BadName(1, OsString(name), NameProblem.Separator).toString(),
         )
     }
 
@@ -158,22 +162,25 @@ class FileErrorTest {
     fun `an InvalidRelativePath prints an entry over 64 characters cut with its length in bytes and keeps the entry`() {
         val long = "é".repeat(150)
         val folder = Path("/a")
-        val error = FileError.InvalidRelativePath(folder, long, assertNotNull(long.relativePathProblem()))
+        val error = FileError.InvalidRelativePath(folder, OsString(long), assertNotNull(long.relativePathProblem()))
 
         val cut = "${"é".repeat(64)}... (300 bytes)"
         assertEquals(
             "InvalidRelativePath(folder=$folder, entry=$cut, problem=BadName(index=0, name=$cut, problem=TooLong))",
             error.toString(),
         )
-        assertEquals(long, error.entry)
+        assertEquals(OsString(long), error.entry)
     }
 
     @Test
-    fun `a path printed for Windows cuts each name between slashes and backslashes and keeps both`() {
+    fun `a path printed for Windows cuts each name between slashes and backslashes`() {
         val long = "a".repeat(100)
         val cut = "${"a".repeat(64)}... (100 bytes)"
+        val separator = hostFlavour.separator
 
-        assertEquals("C:\\$cut/$cut\\b.txt", "C:\\$long/$long\\b.txt".namesCutToPrint(separators = "/\\"))
+        val printed = Path("C:\\$long/$long\\b.txt", Flavour.Windows).namesCutToPrint()
+
+        assertEquals("C:\\$cut$separator$cut${separator}b.txt", printed)
     }
 
     @Test
@@ -181,7 +188,7 @@ class FileErrorTest {
         val long = "a".repeat(100)
 
         val cut = "${"a".repeat(64)}... (201 bytes)"
-        assertEquals("/x/$cut", "/x/$long\\$long".namesCutToPrint(separators = "/"))
+        assertEquals("/x${hostFlavour.separator}$cut", Path("/x/$long\\$long", Flavour.Posix).namesCutToPrint())
     }
 
     @Test
@@ -191,7 +198,7 @@ class FileErrorTest {
 
         val cut = "${"a".repeat(64)}... (230 bytes)"
         assertEquals("NameTooLong(path=${Path("/a", cut, "b.txt")}, name=Path, bytes=230)", error.toString())
-        assertEquals(long, error.path.parent?.name)
+        assertEquals(OsString(long), error.path.parentOrNull()?.nameOrNull())
     }
 
     @Test
@@ -243,6 +250,7 @@ class FileErrorTest {
         FileError.NameTooLong(path, LongName.Path, 256),
         FileError.InvalidName(path, NameProblem.Nul),
         FileError.Unsupported(path, NativeUnavailable.NativeAccessDenied),
+        FileError.UnlistableName(path),
     )
 
     // No else in either: a case added to a set fails to compile here, so it is added on purpose.
@@ -250,6 +258,7 @@ class FileErrorTest {
         is FileError.NotFound -> "NotFound"
         is FileError.Inaccessible -> "Inaccessible"
         is FileError.Unsupported -> "Unsupported"
+        is FileError.UnlistableName -> "UnlistableName"
         is FileError.NameTooLong -> "NameTooLong"
         is FileError.InvalidName -> "InvalidName"
         is FileError.NotRegularFile -> "NotRegularFile"
@@ -261,6 +270,7 @@ class FileErrorTest {
         is FileError.NotFound -> "NotFound"
         is FileError.Inaccessible -> "Inaccessible"
         is FileError.Unsupported -> "Unsupported"
+        is FileError.UnlistableName -> "UnlistableName"
         is FileError.NameTooLong -> "NameTooLong"
         is FileError.InvalidName -> "InvalidName"
         is FileError.NotRegularFile -> "NotRegularFile"
@@ -281,6 +291,6 @@ class FileErrorTest {
     }
 
     private companion object {
-        val LOOKUPS = listOf("NotFound", "Inaccessible", "NameTooLong", "InvalidName", "Unsupported")
+        val LOOKUPS = listOf("NotFound", "Inaccessible", "NameTooLong", "InvalidName", "Unsupported", "UnlistableName")
     }
 }

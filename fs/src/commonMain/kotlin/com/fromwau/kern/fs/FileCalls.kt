@@ -1,13 +1,13 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import kotlinx.io.RawSource
-import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 
 /** The listing, removal, rename and plain read calls fs makes by path, which each throw what the platform said. */
 internal interface FileCalls {
-    /** The bytes of the file at [path], for a read that needs none of [openFileSource]'s checks. */
-    fun source(path: Path): RawSource = SystemFileSystem.source(path)
+    /** The bytes of the regular file at [path], opened as [openFileSource] opens it. */
+    fun source(path: Path): RawSource
 
     fun list(folder: Path): Collection<Path>
 
@@ -22,27 +22,12 @@ internal interface FileCalls {
     )
 }
 
-/** kotlinx-io's own calls, which take any path the platform does. */
-internal object KotlinxFileCalls : FileCalls {
-    override fun list(folder: Path): Collection<Path> = SystemFileSystem.list(folder)
-
-    override fun delete(
-        path: Path,
-        mustExist: Boolean,
-    ) = SystemFileSystem.delete(path, mustExist)
-
-    override fun move(
-        from: Path,
-        to: Path,
-    ) = SystemFileSystem.atomicMove(from, to)
-}
-
-/** The calls this platform's paths need: kotlinx-io's, except on Windows native, whose kotlinx-io calls are ANSI. */
+/** This platform's [FileCalls]. */
 internal expect val fileCalls: FileCalls
 
 /** What one read of a folder stream gave. */
 internal sealed interface FolderRead {
-    data class Entry(val name: String) : FolderRead
+    data class Entry(val name: OsString) : FolderRead
 
     data object End : FolderRead
 
@@ -54,8 +39,8 @@ internal sealed interface FolderRead {
 internal inline fun folderNames(
     read: () -> FolderRead,
     failure: (errno: Int) -> Exception,
-): List<String> {
-    val names = mutableListOf<String>()
+): List<OsString> {
+    val names = mutableListOf<OsString>()
     while (true) {
         when (val next = read()) {
             is FolderRead.Entry -> if (!next.name.isDotName()) names += next.name

@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.host.SystemCause
@@ -12,7 +13,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.time.Duration
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 class StagedFoldersTest {
     private val dir = newTempDir()
@@ -48,7 +49,7 @@ class StagedFoldersTest {
         val root = dir.realPath().assertSuccess()
         var stage: Path? = null
         testBeforePin.store { held ->
-            if (!held.name.endsWith(STAGE_SUFFIX)) return@store
+            if (!held.nameOrEmpty().endsWithText(STAGE_SUFFIX)) return@store
             stage = held
             throw IllegalStateException("not held")
         }
@@ -108,7 +109,7 @@ class StagedFoldersTest {
         if (!locksHere) return println(NO_LOCKS)
         val writer = dir.writer().assertSuccess()
         val target = dir / "pkg"
-        val stage = writer.makeStage("pkg").assertSuccess()
+        val stage = writer.makeStage(OsString("pkg")).assertSuccess()
         (stage.writer.root / "a.txt").writeRaw("mine")
 
         val theirs = {
@@ -117,7 +118,7 @@ class StagedFoldersTest {
         }
 
         val placed = try {
-            writer.placeStage("pkg", stage, afterCheck = { val _ = theirs() })
+            writer.placeStage(OsString("pkg"), stage, afterCheck = { val _ = theirs() })
         } finally {
             writer.removeStage(stage)
         }
@@ -237,7 +238,7 @@ class StagedFoldersTest {
         val built = target.createDirectoryAtomically { stage ->
             (stage / "a.txt").writeRaw("a")
             val leftover = dir.leftoversIn().assertSuccess().found.single()
-            val claim = dir / "${stage.name.removeSuffix(".dir")}.lock"
+            val claim = dir / "${stage.nameOrEmpty().toString().removeSuffix(".dir")}.lock"
 
             val discarded = dir.writer().assertSuccess().use { it.discard(leftover) }
 

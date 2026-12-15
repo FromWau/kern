@@ -1,5 +1,8 @@
 package com.fromwau.kern.fs.coroutines
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cPath
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ULongVar
 import kotlinx.cinterop.addressOf
@@ -11,7 +14,6 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import kotlinx.io.files.Path
 import platform.linux.EFD_CLOEXEC
 import platform.linux.EFD_NONBLOCK
 import platform.linux.IN_CLOEXEC
@@ -30,8 +32,8 @@ private val inotify = SharedInotify(NativeInotifyCalls)
 
 /** A watch on each of [folders] and on each file of its names in it, in the process's one inotify instance. */
 internal actual fun openFolderWaker(
-    folders: Map<Path, Set<String>>,
-    above: Map<Path, Set<String>>?,
+    folders: Map<Path, Set<OsString>>,
+    above: Map<Path, Set<OsString>>?,
 ): FolderWatch = inotify.subscribe(folders, above)
 
 @OptIn(ExperimentalForeignApi::class)
@@ -44,11 +46,11 @@ private object NativeInotifyCalls : InotifyCalls {
 
     override fun addWatch(
         fd: Int,
-        path: String,
+        path: Path,
         mask: Int,
-    ): AddedWatch {
-        val wd = inotify_add_watch(fd, path, mask.convert())
-        return addedWatch(wd, errno)
+    ): AddedWatch = memScoped {
+        val wd = inotify_add_watch(fd, cPath(path), mask.convert())
+        addedWatch(wd, errno)
     }
 
     override fun removeWatch(

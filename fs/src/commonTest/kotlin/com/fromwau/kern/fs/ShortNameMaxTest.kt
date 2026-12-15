@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -22,7 +23,7 @@ class ShortNameMaxTest {
     private fun plan(mode: WriteMode) = WritePlan(
         path = file,
         folder = ShortNamesFolder(PathFolder(dir), longest = 143),
-        name = file.name,
+        name = file.nameOrEmpty(),
         mode = mode,
         ownerOnly = false,
         keptPermissions = null,
@@ -46,7 +47,7 @@ class ShortNameMaxTest {
     fun `a partial backup name the file system finds too long is NameTooLong and changes nothing`() {
         val written = plan(WriteMode.InPlace).beginInPlace(existed = true).put()
 
-        val backupBytes = file.name.length + 47
+        val backupBytes = file.nameOrEmpty().byteSize() + 47
         assertEquals(Err(FileError.NameTooLong(file, LongName.PartialBackup, backupBytes)), written)
         assertEquals("old", file.readRaw())
         assertEquals(listOf(file), fileCalls.list(dir))
@@ -58,14 +59,14 @@ private class ShortNamesFolder(
     private val inner: WriteFolder,
     private val longest: Int,
 ) : WriteFolder by inner {
-    private fun refuseLong(name: String) {
-        if (name.encodeToByteArray().size > longest) {
+    private fun refuseLong(name: OsString) {
+        if (name.byteSize() > longest) {
             throw OsCallFailure(SystemCause.NameTooLong, pathOf(name), "File name too long")
         }
     }
 
     override fun createHeldFile(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): HeldFile {
@@ -74,8 +75,8 @@ private class ShortNamesFolder(
     }
 
     override fun backUp(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
         ownerOnly: Boolean,
     ): HeldFile {
         refuseLong(to)

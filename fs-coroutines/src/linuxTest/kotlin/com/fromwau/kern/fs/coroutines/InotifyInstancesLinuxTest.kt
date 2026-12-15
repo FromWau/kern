@@ -3,9 +3,10 @@ package com.fromwau.kern.fs.coroutines
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -13,7 +14,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,14 +48,16 @@ class InotifyInstancesLinuxTest {
             collector.cancelAndJoin()
 
             // The folders above the 41 are the test folder and each one up to the root.
-            assertEquals(listOf(42 + generateSequence(dir) { it.parent }.count()), opened.values.toList())
+            assertEquals(listOf(42 + generateSequence(dir) { it.parentOrNull() }.count()), opened.values.toList())
         }
 
     @Test
     fun `a missing folder among several leaves no inotify instance open`() {
         val before = inotifyWatches().keys
 
-        val watch = openFolderWaker(mapOf(dir to setOf("app.toml"), dir / "missing" to setOf("app.toml")))
+        val watch = openFolderWaker(
+            mapOf(dir to setOf(OsString("app.toml")), dir / "missing" to setOf(OsString("app.toml"))),
+        )
 
         assertEquals(FolderWatch.Missing, watch)
         assertEquals(before, inotifyWatches().keys)

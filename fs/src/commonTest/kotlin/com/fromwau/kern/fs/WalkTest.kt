@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -13,7 +14,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 class WalkTest {
     private val dir = newTempDir()
@@ -606,7 +606,7 @@ class WalkTest {
     @Test
     fun `under AsLinks an excluded path holding a NUL is InvalidName though a link is at the name before it`() {
         (dir / "a").linkTo(Path("missing"))
-        val excluded = Path(dir, "a${NUL}b")
+        val excluded = Path(dir, "a${Char(0)}b")
 
         val walked = dir.walkTopDown(Symlinks.AsLinks, exclude = setOf(excluded))
 

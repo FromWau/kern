@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs.coroutines
 
-import com.fromwau.kern.fs.div
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineDispatcher
@@ -9,7 +10,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.io.files.Path
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -31,8 +31,8 @@ internal class SharedInotify(private val calls: InotifyCalls) {
      * watched again, makes the watch's [FolderWaker.next] answer [Wake.Refused].
      */
     fun subscribe(
-        folders: Map<Path, Set<String>>,
-        above: Map<Path, Set<String>>? = null,
+        folders: Map<Path, Set<OsString>>,
+        above: Map<Path, Set<OsString>>? = null,
     ): FolderWatch = lock.withLock {
         val instance = current ?: when (val opened = calls.openInotify()) {
             is InotifyFds -> start(opened)
@@ -42,7 +42,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
         val subscription = Subscription(instance, files)
         instance.subscriptions += subscription
         for ((folder, names) in folders) {
-            when (val added = instance.hold(subscription, folder.toString(), FOLDER_WATCH_MASK)) {
+            when (val added = instance.hold(subscription, folder, FOLDER_WATCH_MASK)) {
                 is AddedWatch.Added -> subscription.watchFolder(added.wd, names)
                 AddedWatch.Missing -> return subscription.closeWith(FolderWatch.Missing)
                 is WatchRefusal -> return subscription.closeWith(added)
@@ -51,7 +51,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
         subscription.watchFiles()
         var allAboveWatched = above != null
         for ((folder, names) in above.orEmpty()) {
-            when (val added = instance.hold(subscription, folder.toString(), ABOVE_WATCH_MASK)) {
+            when (val added = instance.hold(subscription, folder, ABOVE_WATCH_MASK)) {
                 is AddedWatch.Added -> subscription.watchAbove(added.wd, names)
                 is WatchRefusal -> return subscription.closeWith(added)
                 // Gone since the walk found it; the watch looks again each slice rather than wait for news.
@@ -85,7 +85,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
         /** Adds [subscription]'s hold on a watch of [path], adding to the events another holder asked for. */
         fun hold(
             subscription: Subscription,
-            path: String,
+            path: Path,
             mask: Int,
         ): AddedWatch {
             if (closed) return WatchRefusal.ENDED
@@ -180,10 +180,10 @@ internal class SharedInotify(private val calls: InotifyCalls) {
         private val instance: Instance,
         private val files: List<Path>,
     ) : FolderWaker {
-        private val namesByWatch = mutableMapOf<Int, Set<String>>()
+        private val namesByWatch = mutableMapOf<Int, Set<OsString>>()
         private val folderWatches = mutableListOf<Int>()
         private val fileWatches = mutableMapOf<Path, Int>()
-        private val namesAboveByWatch = mutableMapOf<Int, Set<String>>()
+        private val namesAboveByWatch = mutableMapOf<Int, Set<OsString>>()
 
         // One entry per hold taken, as two spellings of one folder above are one watch held twice.
         private val aboveHolds = mutableListOf<Int>()
@@ -199,7 +199,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
 
         fun watchFolder(
             wd: Int,
-            names: Set<String>,
+            names: Set<OsString>,
         ) {
             folderWatches += wd
             // One folder reached by two paths is one watch.
@@ -208,7 +208,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
 
         fun watchAbove(
             wd: Int,
-            names: Set<String>,
+            names: Set<OsString>,
         ) {
             aboveHolds += wd
             namesAboveByWatch[wd] = namesAboveByWatch[wd].orEmpty() + names
@@ -217,7 +217,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
         /** Watches whatever file is at each of [files] now, following a link, and drops a watch on one replaced. */
         fun watchFiles() {
             for (file in files) {
-                val added = instance.hold(this, file.toString(), FILE_WATCH_MASK)
+                val added = instance.hold(this, file, FILE_WATCH_MASK)
                 if (added is WatchRefusal) refuse(added)
                 val old = if (added is AddedWatch.Added) fileWatches.put(file, added.wd) else fileWatches.remove(file)
                 if (old != null) instance.release(this, old)

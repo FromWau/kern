@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -7,7 +8,6 @@ import com.fromwau.kern.result.errorOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 /**
  * An in-place backup `.<name>.<id>.bak.part` is 47 bytes longer than the name, so with names of at most 255 bytes an

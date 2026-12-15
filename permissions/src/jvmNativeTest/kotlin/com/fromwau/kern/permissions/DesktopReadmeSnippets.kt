@@ -3,7 +3,6 @@ package com.fromwau.kern.permissions
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.current
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.test.LeftoverKind
 import com.fromwau.kern.fs.test.leaveLeftover
 import com.fromwau.kern.fs.test.scratchDir

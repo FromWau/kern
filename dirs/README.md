@@ -51,7 +51,10 @@ dependencies {
 ```
 
 - KMP consumers put it in `commonMain`.
-- kern's `result` and kotlinx-io come along as `api`. `Result`, `ResultError` and `Path` appear in its signatures.
+- kern's `result` and [`path`](../path/README.md) come along as `api`. `Result`, `ResultError` and `Path` appear in
+  its signatures.
+- `Path` is kern's own `com.fromwau.kern.path.Path`, holding the bytes the system gave. A variable's name and value,
+  in `ignored` and in the map `fromXdg` reads, are `String`s.
 - Needs what [every kern module needs](../README.md#requirements).
 
 ## Rules
@@ -136,14 +139,16 @@ A package can install defaults for every user, such as `/usr/share/myapp/default
 first, then in each system folder in order.
 
 ```kotlin
-import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
+import com.fromwau.kern.fs.exists
+import com.fromwau.kern.path.Path
 
 val dirs = BaseDirs.current().flatMap { it.forApp("myapp") }.getOrElse { error("no folders for myapp: $it") }
 val defaults = (listOf(dirs.config) + dirs.configDirs)
     .map { Path(it, "defaults.toml") }
-    .firstOrNull { SystemFileSystem.exists(it) }
+    .firstOrNull { it.exists() }
 ```
+
+`exists()` is [`fs`](../fs/README.md)'s, which reads and writes the files in these folders.
 
 To look in a shared folder that is not the app's own, such as the `applications` folders desktop entries live in,
 start from `BaseDirs` instead: `(listOf(base.dataHome) + base.dataDirs).map { Path(it, "applications") }`.
@@ -217,7 +222,7 @@ val dirs = base.copy(stateHome = override).forApp("myapp")
 A test should not touch your real folders. Point every root at a scratch folder, or build `AppDirs` by hand.
 
 ```kotlin
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 val dirs: AppDirs = BaseDirs.under(scratch).forApp("myapp").getOrElse { error("not one folder name: $it") }
 
@@ -242,7 +247,7 @@ To test how your app reacts to the environment, pass the variables yourself.
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -272,8 +277,9 @@ class StartupTest {
 
 #### Sharp edges
 
-- The example assumes a POSIX host. On a JVM on Windows `/home/test` is not absolute. So `HOME` counts as unset and,
-  with no `accountHome`, there is no home.
+- `fromXdg` follows Linux's layout. Its defaults (`/tmp`, `/usr/local/share`, `/usr/share`, `/etc/xdg`) are POSIX
+  paths, meaningful on a POSIX host. On Windows, pass values with a drive or a share: there `/home/test` is not
+  absolute, so `HOME` counts as unset and, with no `accountHome`, there is no home.
 - `fromXdg` reads the file system only to check that the folder `XDG_RUNTIME_DIR` names is private. A test that sets
   no `XDG_RUNTIME_DIR` touches nothing.
 - On the JVM on macOS and on Windows, that folder counts as not private.

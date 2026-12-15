@@ -4,11 +4,11 @@ package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 // A browser is Node with no process global, which is what isNode() reads; the test puts it back before it ends.
 class BrowserHelpersTest {

@@ -2,8 +2,8 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.test.support.linuxNumber
-import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -68,12 +68,17 @@ class StreamPlanTest {
         )
 
         assertEquals(
-            StreamPlan.File("/work/out.log", append = false, requested = Path("out.log"), stream = ChildStream.Stdout),
+            StreamPlan.File(
+                Path("/work/out.log"),
+                append = false,
+                requested = Path("out.log"),
+                stream = ChildStream.Stdout,
+            ),
             command.stdoutPlan(),
         )
         assertEquals(
             StreamPlan.File(
-                "/var/err.log",
+                Path("/var/err.log"),
                 append = true,
                 requested = Path("/var/err.log"),
                 stream = ChildStream.Stderr,

@@ -1,9 +1,10 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.utf8Size
-import kotlinx.io.files.Path
 
 /**
  * A folder a walk holds open for one step, while it looks up the entries it listed there, so a folder swapped for a
@@ -33,11 +34,11 @@ internal expect fun openWalkFolder(real: Path): WalkHold
  * path reaches [PATH_MAX_BYTES] is looked up by that path instead, so one the system cannot name by path fails as its
  * lookup by path does.
  */
-internal inline fun Path.ownInfoInHeld(lookUp: (name: String) -> FileInfo): Result<FileInfo, FileError.LookupError> {
-    if (toString().utf8Size() >= PATH_MAX_BYTES) return SystemLookups.ownInfo(this)
+internal inline fun Path.ownInfoInHeld(lookUp: (name: OsString) -> FileInfo): Result<FileInfo, FileError.LookupError> {
+    if (encodedBytes().size >= PATH_MAX_BYTES) return SystemLookups.ownInfo(this)
     refusedPath()?.let { return it }
     return try {
-        Ok(lookUp(name))
+        Ok(lookUp(nameOrEmpty()))
     } catch (e: Exception) {
         inaccessibleUnlessGone(e)
     }

@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -16,7 +17,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.io.files.Path
 
 class SuspendingBlocksTest {
     private val dir = newTempDir()
@@ -28,7 +28,7 @@ class SuspendingBlocksTest {
         cacheHome = dir / "cache",
         tempHome = dir / "tmp",
     ).forApp("app", Uuid.random()).assertSuccess()
-    private val claim: Path = checkNotNull(app.temp.parent) / ".${app.temp.name}.lock"
+    private val claim: Path = checkNotNull(app.temp.parentOrNull()) / ".${app.temp.nameOrEmpty()}.lock"
     private val lockFile = dir / "app.lock"
 
     @AfterTest
@@ -66,7 +66,7 @@ class SuspendingBlocksTest {
         running.cancelAndJoin()
 
         assertEquals("old", file.readRaw())
-        assertEquals(emptyList(), fileCalls.list(dir).filter { it.name.endsWith(".tmp") })
+        assertEquals(emptyList(), fileCalls.list(dir).filter { it.nameOrEmpty().endsWithText(".tmp") })
     }
 
     @Test

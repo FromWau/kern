@@ -1,11 +1,11 @@
 package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.text.encodeUtf8
-import kotlinx.io.files.Path
 
 /** Linux's `NAME_MAX`: the most bytes one file name may hold. */
 private const val NAME_MAX = 255

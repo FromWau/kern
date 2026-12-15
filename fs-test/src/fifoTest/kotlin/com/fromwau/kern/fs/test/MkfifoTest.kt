@@ -3,7 +3,6 @@ package com.fromwau.kern.fs.test
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.Err

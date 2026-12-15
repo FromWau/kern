@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -11,7 +12,6 @@ import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
 import com.fromwau.kern.result.onError
 import kotlinx.io.buffered
-import kotlinx.io.files.Path
 
 /**
  * The copies writes left below the root, read as [leftoversIn] reads them, [depth] levels of folders below it too.
@@ -140,7 +140,7 @@ private fun Writer.whereItSits(leftover: Leftover): Result<Writer, FileError>? {
     if (namesBelowRoot(leftover.copy) is Result.Success) return null
     val via = leftover.via ?: return null
     namesBelowRoot(via).onError { return Err(it) }
-    val folder = leftover.copy.parent ?: return null
+    val folder = leftover.copy.folderOrNull() ?: return null
     val realFolder = folder.canonicalPath().getOrNull()
     if (realFolder == null || via.linkedFolder() != realFolder) {
         return Err(shown(FileError.Escapes(leftover.copy, boundary, realFolder ?: folder)))
@@ -157,7 +157,7 @@ private fun Path.linkedFolder(): Path? {
     if (!isSymlink(this)) return null
     val end = linkChainEnd() ?: return null
     if (end.fileType() == Ok(FileType.Directory)) return end.realPath().getOrNull()
-    return end.parent?.canonicalPath()?.getOrNull()
+    return end.folderOrNull()?.canonicalPath()?.getOrNull()
 }
 
 /**

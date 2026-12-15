@@ -1,5 +1,10 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.list
+import com.fromwau.kern.fs.test.scratchDir
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -20,6 +25,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -191,6 +197,51 @@ class UnixSocketTest {
 
         assertContentEquals("x".encodeToByteArray(), withTimeout(SETTLE) { peer.readExactly(1) }.assertSuccess())
     }
+
+    @Test
+    fun `a socket at a name not in UTF-8 listens and connects`() = runBlocking<Unit> {
+        val name = (notUtf8Name(prefix = 1) ?: return@runBlocking) + ".sock"
+        val dir = scratchDir()
+        try {
+            val path = dir / name
+            UnixSocketServer.listen(path).assertSuccess().use { server ->
+                val accepted = async { server.accept() }
+                val client = UnixSocket.connect(path).assertSuccess().also(opened::add)
+                val peer = withTimeout(SETTLE) { accepted.await() }.assertSuccess().also(opened::add)
+
+                client.send("hello\n")
+
+                assertEquals(Ok("hello"), withTimeout(SETTLE) { peer.readLine() })
+                assertEquals(Ok(listOf(path)), dir.list())
+            }
+        } finally {
+            dir.deleteRecursively().assertSuccess()
+        }
+    }
+
+    @Test
+    fun `a socket path of 107 bytes not in UTF-8 fits and 108 is PathTooLong`() = runBlocking<Unit> {
+        val dir = scratchDir()
+        try {
+            val room = SUN_PATH_BYTES - 1 - dir.encodedBytes().size - 1
+            assertTrue(room > 0, "the scratch folder $dir leaves no room for a socket name in it")
+            val fits = dir / (notUtf8Name(prefix = room - 1) ?: return@runBlocking)
+            val tooLong = dir / (notUtf8Name(prefix = room) ?: return@runBlocking)
+            assertEquals(SUN_PATH_BYTES - 1, fits.encodedBytes().size)
+
+            UnixSocketServer.listen(fits).assertSuccess().use {
+                UnixSocket.connect(fits).assertSuccess().also(opened::add)
+            }
+            assertEquals(Err(ListenError.PathTooLong(tooLong)), UnixSocketServer.listen(tooLong))
+            assertEquals(Err(SocketError.PathTooLong(tooLong)), UnixSocket.connect(tooLong))
+        } finally {
+            dir.deleteRecursively().assertSuccess()
+        }
+    }
+
+    /** [prefix] `s`s then the byte E9, which is no UTF-8; null on a host whose names cannot hold it. */
+    private fun notUtf8Name(prefix: Int): OsString? =
+        OsString.fromEncodedBytesOrNull(ByteArray(prefix) { 's'.code.toByte() } + 0xE9.toByte())
 
     /** One end of a pair of this test's own, and the other end it talks to. */
     private fun connected(): Pair<UnixSocket, UnixSocket> =

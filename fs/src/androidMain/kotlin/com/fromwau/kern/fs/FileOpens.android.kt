@@ -4,15 +4,27 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import com.fromwau.kern.ffm.OpenFlag
+import com.fromwau.kern.path.Path
 import java.io.FileDescriptor
-import kotlinx.io.files.Path
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.Path as JavaPath
 
 // Os.rename says why it failed by errno, where java.nio leaves a rename refused as busy untyped.
 internal actual fun renameOver(
     from: Path,
     to: Path,
 ) {
-    osCall(from) { Os.rename(from.toString(), to.toString()) }
+    val fromText = from.toStringOrNull()
+    val toText = to.toStringOrNull()
+    if (fromText == null || toText == null) {
+        Files.move(from.toNio(), to.toNio(), StandardCopyOption.ATOMIC_MOVE)
+        return
+    }
+    osCall(from) { Os.rename(fromText, toText) }
 }
 
 /**
@@ -23,8 +35,19 @@ internal actual fun openFileSource(
     path: Path,
     followLinks: Boolean,
     streams: Boolean,
+): FileSource = byOsOrNio(
+    path,
+    os = { text -> openByOs(path, text, followLinks, streams) },
+    nio = { nio -> openByNio(path, nio, followLinks, streams) },
+)
+
+private fun openByOs(
+    path: Path,
+    text: String,
+    followLinks: Boolean,
+    streams: Boolean,
 ): FileSource {
-    val fd = openReadable(streams, ReadOpen(path, followLinks))
+    val fd = openReadable(streams, ReadOpen(path, text, followLinks))
     return ChunkedSource(
         READ_CHUNK_BYTES,
         readOnce = { chunk, size -> readOnce(fd, chunk, size, path) },
@@ -34,11 +57,35 @@ internal actual fun openFileSource(
 }
 
 /**
- * One read open of [path], a link at its last name followed when [followLinks]. It cannot switch waiting back on:
- * `Os.fcntlInt` is API 30+, and Linux ignores the non-blocking flag on a regular file anyway.
+ * [openFileSource] through java.nio, which has no open that refuses a FIFO without waiting, so the type is looked up
+ * first; a link at the last name not followed fails as the open would. A channel has no stat of its own, so the
+ * source's info is read by path again and describes whatever is at the path by then.
+ */
+private fun openByNio(
+    path: Path,
+    nio: JavaPath,
+    followLinks: Boolean,
+    streams: Boolean,
+): FileSource {
+    val type = nioFileInfo(nio, followLinks).type
+    if (type == FileType.Symlink) throw ErrnoException("open", OsConstants.ELOOP).typed(path)
+    if (!type.isReadable(streams)) throw NotRegularFileFailure(type)
+    val channel = FileChannel.open(nio, StandardOpenOption.READ, *linkOptions(followLinks))
+    return ChunkedSource(
+        READ_CHUNK_BYTES,
+        readOnce = { chunk, size -> channel.read(ByteBuffer.wrap(chunk, 0, size)).coerceAtLeast(0) },
+        readInfo = { nioFileInfo(nio, followLinks) },
+        onClose = { channel.close() },
+    )
+}
+
+/**
+ * One read open of [path], named [text], a link at its last name followed when [followLinks]. It cannot switch waiting
+ * back on: `Os.fcntlInt` is API 30+, and Linux ignores the non-blocking flag on a regular file anyway.
  */
 private class ReadOpen(
     private val path: Path,
+    private val text: String,
     private val followLinks: Boolean,
 ) : DescriptorCalls<FileDescriptor> {
     override fun open(nonBlocking: Boolean): Opened<FileDescriptor> {
@@ -47,7 +94,7 @@ private class ReadOpen(
         // OsConstants names O_CLOEXEC only from API 27.
         val flags = OsConstants.O_RDONLY or OpenFlag.CLOEXEC.bit or noFollow or waiting
         return try {
-            Opened.Fd(Os.open(path.toString(), flags, 0))
+            Opened.Fd(Os.open(text, flags, 0))
         } catch (e: ErrnoException) {
             Opened.Failed(e.errno)
         }

@@ -8,7 +8,7 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.sizeOf
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import platform.windows.BY_HANDLE_FILE_INFORMATION
 import platform.windows.ERROR_ACCESS_DENIED
 import platform.windows.ERROR_SHARING_VIOLATION
@@ -147,7 +147,7 @@ internal actual fun ownFileTypeAt(path: Path): FileType? = memScoped {
     val data = alloc<WIN32_FILE_ATTRIBUTE_DATA>()
     if (GetFileAttributesExW(path.windowsName(), _GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, data.ptr) == 0) {
         val code = lastWindowsError()
-        if (SystemCause.ofWindowsError(code) == SystemCause.NotFound) return@memScoped null
+        if (windowsCause(code, path) == SystemCause.NotFound) return@memScoped null
         throw windowsFailure(code, path)
     }
     typeOfWindowsAttributes(data.dwFileAttributes, ownType = true) { isNameSurrogateAt(path) }

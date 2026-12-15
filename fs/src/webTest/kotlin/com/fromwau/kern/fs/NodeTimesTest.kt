@@ -5,17 +5,18 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 class NodeTimesTest {
     private val dir = Path(nodeOs.tmpdir(), "kern-times-${kotlin.random.Random.nextLong().toULong()}").also {
-        nodeFs.mkdirSync(it.toString(), FOLDER_MODE)
+        nodeFs.mkdirSync(it.toNodeBuffer(), FOLDER_MODE)
     }
 
     @AfterTest
@@ -69,7 +70,7 @@ class NodeTimesTest {
     fun `a failed time call on an open file is typed by its errno`() {
         if (hostOs != HostOs.Linux && hostOs != HostOs.MacOs) return
         val file = newFile("c.txt")
-        val fd = nodeFs.openSync(file.toString(), nodeFs.constants.O_RDONLY, 0)
+        val fd = nodeFs.openSync(file.toNodeBuffer(), nodeFs.constants.O_RDONLY, 0)
         nodeFs.closeSync(fd)
 
         val failure = assertFailsWith<OsCallFailure> { setModifiedAt(fd, file, exact) }

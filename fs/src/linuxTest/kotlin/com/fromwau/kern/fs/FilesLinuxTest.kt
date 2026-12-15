@@ -1,6 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -20,7 +23,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.writeString
 import platform.posix.O_RDONLY
@@ -89,7 +91,7 @@ class FilesLinuxTest {
 
         dir.withModeRestored {
             result.assertError<FileError.WriteFailed>()
-            assertFalse(SystemFileSystem.exists(destination))
+            assertFalse(SystemFileSystem.exists(destination.io))
             assertEquals(1, link.leftoverCopies<Leftover.Temp>().assertSuccess().size)
         }
     }
@@ -170,7 +172,7 @@ class FilesLinuxTest {
         assertEquals("new", file.readRaw())
         assertNotEquals(before, file.inode())
         assertEquals(S_IRUSR or S_IWUSR, file.mode())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), SystemFileSystem.list(dir.io).map { it.toKernPath() }.toList())
     }
 
     @Test
@@ -195,7 +197,7 @@ class FilesLinuxTest {
         result.assertError<FileError.WriteFailed>()
         assertEquals(file.inode(), other.inode())
         assertEquals("old", other.readRaw())
-        assertEquals(setOf(file, other), SystemFileSystem.list(dir).toSet())
+        assertEquals(setOf(file, other), SystemFileSystem.list(dir.io).map { it.toKernPath() }.toSet())
     }
 
     @Test
@@ -271,7 +273,7 @@ class FilesLinuxTest {
         result.assertError<FileError.WriteFailed>()
         assertEquals("old", file.readRaw())
         assertEquals(before, file.inode())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), SystemFileSystem.list(dir.io).map { it.toKernPath() }.toList())
     }
 
     @Test
@@ -286,7 +288,7 @@ class FilesLinuxTest {
 
             file.writeText("new", WriteMode.Atomic).assertError<FileError.WriteFailed>()
             assertEquals("old", file.readRaw())
-            assertEquals(listOf(file), SystemFileSystem.list(folder).toList())
+            assertEquals(listOf(file), SystemFileSystem.list(folder.io).map { it.toKernPath() }.toList())
         } finally {
             folder.setMode(S_IRWXU)
         }
@@ -344,7 +346,7 @@ class FilesLinuxTest {
 
         assertEquals(Err(FileError.NotRegularFile(folder, FileType.Directory)), link.moveTo(folder))
         assertTrue(link.isLink())
-        assertTrue(SystemFileSystem.metadataOrNull(folder)?.isDirectory == true)
+        assertTrue(SystemFileSystem.metadataOrNull(folder.io)?.isDirectory == true)
     }
 
     @Test
@@ -400,7 +402,7 @@ class FilesLinuxTest {
     @Test
     fun `a Writer write onto a read-only file is WriteFailed for Denied and leaves it intact`() =
         assertReadOnlyRefused { file ->
-            checkNotNull(file.parent).writer().assertSuccess().use { it.writeText(file.name, "new") }
+            checkNotNull(file.parentOrNull()).writer().assertSuccess().use { it.writeText(file.nameOrEmpty(), "new") }
         }
 
     @Test
@@ -412,7 +414,7 @@ class FilesLinuxTest {
             // A runner that may write it anyway, such as root, leaves nothing to observe.
             if ((folder / "probe").canOpenForWriting()) return
 
-            val failure = assertFails { PathFolder(folder).rename("a", "b") }
+            val failure = assertFails { PathFolder(folder).rename(OsString("a"), OsString("b")) }
 
             val error = assertIs<Exception>(failure).writeError(folder / "a")
             assertEquals(SystemCause.Denied, assertIs<FileError.WriteFailed>(error).cause)
@@ -499,7 +501,7 @@ class FilesLinuxTest {
 
             assertEquals(SystemCause.Denied, file.writeText("new").assertError<FileError.WriteFailed>().cause)
             assertEquals(S_IWUSR, file.mode())
-            assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+            assertEquals(listOf(file), SystemFileSystem.list(dir.io).map { it.toKernPath() }.toList())
         } finally {
             file.setMode(S_IRUSR or S_IWUSR)
         }
@@ -559,12 +561,12 @@ class FilesLinuxTest {
             assertEquals(out / "c", staged.path)
             assertEquals(SystemCause.Denied, staged.cause)
             val claim = assertIs<FailedAt.Claim>(staged.at).path
-            assertEquals(out, claim.parent)
-            assertTrue(claim.name.startsWith(".c.") && claim.name.endsWith(".lock"))
+            assertEquals(out, claim.parentOrNull())
+            assertTrue(claim.nameOrEmpty().startsWithText(".c.") && claim.nameOrEmpty().endsWithText(".lock"))
         } finally {
             out.setMode(S_IRWXU)
         }
-        assertEquals(emptyList(), SystemFileSystem.list(out).toList())
+        assertEquals(emptyList(), SystemFileSystem.list(out.io).map { it.toKernPath() }.toList())
     }
 
     @Test
@@ -579,7 +581,7 @@ class FilesLinuxTest {
 
             assertEquals(SystemCause.Denied, file.writeText("new").assertError<FileError.WriteFailed>().cause)
             assertEquals("old", file.readRaw())
-            assertEquals(listOf(file), SystemFileSystem.list(folder).toList())
+            assertEquals(listOf(file), SystemFileSystem.list(folder.io).map { it.toKernPath() }.toList())
         } finally {
             folder.setMode(S_IRWXU)
         }
@@ -597,8 +599,8 @@ class FilesLinuxTest {
 
             assertEquals(SystemCause.Denied, failure.cause)
             val temp = assertIs<FailedAt.Temp>(failure.at).path
-            assertEquals(folder, temp.parent)
-            assertTrue(temp.name.startsWith(".a.toml.") && temp.name.endsWith(".tmp"))
+            assertEquals(folder, temp.parentOrNull())
+            assertTrue(temp.nameOrEmpty().startsWithText(".a.toml.") && temp.nameOrEmpty().endsWithText(".tmp"))
             assertEquals("$temp: Permission denied", failure.exception?.message)
         } finally {
             folder.setMode(S_IRWXU)
@@ -622,8 +624,8 @@ class FilesLinuxTest {
             assertEquals(link, failure.path)
             assertEquals(SystemCause.Denied, failure.cause)
             val temp = assertIs<FailedAt.Temp>(failure.at).path
-            assertEquals(folder, temp.parent)
-            assertTrue(temp.name.startsWith(".theirs.toml.") && temp.name.endsWith(".tmp"))
+            assertEquals(folder, temp.parentOrNull())
+            assertTrue(temp.nameOrEmpty().startsWithText(".theirs.toml.") && temp.nameOrEmpty().endsWithText(".tmp"))
             assertEquals("$temp: Permission denied", failure.exception?.message)
             assertEquals("old", target.readRaw())
         } finally {
@@ -675,7 +677,7 @@ class FilesLinuxTest {
 
         result.assertError<FileError.WriteFailed>()
         assertEquals("old", file.readRaw())
-        assertEquals(listOf(file), SystemFileSystem.list(dir).toList())
+        assertEquals(listOf(file), SystemFileSystem.list(dir.io).map { it.toKernPath() }.toList())
     }
 
     @Test
@@ -685,7 +687,7 @@ class FilesLinuxTest {
         val result = withFileSizeLimit(bytes = 4096) { file.writeBytes(tooLarge) }
 
         result.assertError<FileError.WriteFailed>()
-        assertEquals(emptyList<Path>(), SystemFileSystem.list(dir).toList())
+        assertEquals(emptyList<Path>(), SystemFileSystem.list(dir.io).map { it.toKernPath() }.toList())
     }
 
     @Test
@@ -723,7 +725,7 @@ class FilesLinuxTest {
 
         assertEquals(Ok(Unit), link.createDirectories())
         assertEquals(Ok(Unit), (link / "sub").createDirectories())
-        assertTrue(SystemFileSystem.metadataOrNull(real / "sub")?.isDirectory == true)
+        assertTrue(SystemFileSystem.metadataOrNull((real / "sub").io)?.isDirectory == true)
     }
 
     @Test
@@ -861,7 +863,7 @@ class FilesLinuxTest {
         (tree / "dangling").rawSymlinkTo(dir / "missing")
 
         assertEquals(Ok(Unit), tree.deleteRecursively())
-        assertEquals(false, SystemFileSystem.exists(tree))
+        assertEquals(false, SystemFileSystem.exists(tree.io))
     }
 
     @Test
@@ -1213,7 +1215,7 @@ class FilesLinuxTest {
 
         assertFalse(link.isLink())
         assertEquals("a", link.readRaw())
-        assertEquals(emptyList<Path>(), SystemFileSystem.list(folder).toList())
+        assertEquals(emptyList<Path>(), SystemFileSystem.list(folder.io).map { it.toKernPath() }.toList())
     }
 
     @Test
@@ -1226,7 +1228,7 @@ class FilesLinuxTest {
 
             val found = Path("rel.toml").leftoverCopies<Leftover.Backup>().assertSuccess()
 
-            assertEquals(listOf(".rel.toml.$A_WRITE_ID.bak"), found.map { it.name })
+            assertEquals(listOf(".rel.toml.$A_WRITE_ID.bak"), found.map { it.nameOrEmpty().toString() })
         } finally {
             changeDirectory(previous)
         }
@@ -1272,7 +1274,7 @@ class FilesLinuxTest {
         changeDirectory(dir)
         try {
             assertEquals(Ok(Unit), Path("nested", "deeper").createDirectories())
-            assertTrue(SystemFileSystem.metadataOrNull(dir / "nested" / "deeper")?.isDirectory == true)
+            assertTrue(SystemFileSystem.metadataOrNull((dir / "nested" / "deeper").io)?.isDirectory == true)
         } finally {
             changeDirectory(previous)
         }
@@ -1393,7 +1395,7 @@ class FilesLinuxTest {
             .rawSymlinkTo(Path("second.toml"))
             .also { links += it }
 
-        assertEquals(Ok(SystemFileSystem.resolve(real)), first.realPath())
+        assertEquals(Ok(SystemFileSystem.resolve(real.io).toKernPath()), first.realPath())
         assertTrue(second.isLink())
     }
 
@@ -1458,10 +1460,10 @@ class FilesLinuxTest {
         file.writeRaw("half")
         backupPath.setMode(S_IWUSR)
 
-        assertNull(undoFailure(Undo.Restore(backupPath, backup), PathFolder(file.parent), file.name))
+        assertNull(undoFailure(Undo.Restore(backupPath, backup), PathFolder(file.parentOrNull()), file.nameOrEmpty()))
 
         assertEquals("old", file.readRaw())
-        assertFalse(SystemFileSystem.exists(backupPath))
+        assertFalse(SystemFileSystem.exists(backupPath.io))
     }
 
     @Test
@@ -1791,7 +1793,7 @@ class FilesLinuxTest {
         val result = withFileSizeLimit(bytes = 4096) { file.writeText("new", WriteMode.InPlace) }
 
         result.assertError<FileError.WriteFailed>()
-        assertEquals(tooLarge.size.toLong(), SystemFileSystem.metadataOrNull(file)?.size)
+        assertEquals(tooLarge.size.toLong(), SystemFileSystem.metadataOrNull(file.io)?.size)
         assertEquals(Ok(emptyList()), file.leftovers())
     }
 
@@ -1804,10 +1806,10 @@ class FilesLinuxTest {
 
         dir.withModeRestored {
             result.assertError<FileError.WriteFailed>()
-            assertEquals(tooLarge.size.toLong(), SystemFileSystem.metadataOrNull(file)?.size)
+            assertEquals(tooLarge.size.toLong(), SystemFileSystem.metadataOrNull(file.io)?.size)
             val leftover = file.leftovers().assertSuccess().single()
             assertIs<Leftover.PartialBackup>(leftover)
-            assertTrue(leftover.copy.name.endsWith(".bak.part"))
+            assertTrue(leftover.copy.nameOrEmpty().endsWithText(".bak.part"))
         }
     }
 
@@ -1877,7 +1879,7 @@ class FilesLinuxTest {
         val fd = open(file.toString(), O_RDONLY)
         check(fd >= 0)
         try {
-            SystemFileSystem.delete(file)
+            SystemFileSystem.delete(file.io)
             val link = Path("/proc/self/fd/$fd")
 
             assertEquals("abc", link.readBytes(accept = { true }).assertSuccess().decodeToString())

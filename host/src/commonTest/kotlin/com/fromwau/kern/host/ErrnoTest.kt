@@ -25,4 +25,7 @@ class ErrnoTest {
         listOf(18, 31, null),
         listOf(Errno.EXDEV.linux, Errno.EMLINK.linux, Errno.ENOTCAPABLE.linux),
     )
+
+    @Test
+    fun `EILSEQ is 84 on Linux`() = assertEquals(84, Errno.EILSEQ.linux)
 }

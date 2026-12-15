@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.io.IOException
-import kotlinx.io.files.Path
 
 class ReleaseFailedDefaultJvmTest {
     @Test

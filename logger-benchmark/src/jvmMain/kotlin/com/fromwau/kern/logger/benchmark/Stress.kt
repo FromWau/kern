@@ -1,5 +1,8 @@
 package com.fromwau.kern.logger.benchmark
 
+import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.openRead
+import com.fromwau.kern.fs.realPath
 import com.fromwau.kern.logger.CloseError
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.LogFormat
@@ -7,11 +10,8 @@ import com.fromwau.kern.logger.Logger
 import com.fromwau.kern.logger.LoggerConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.file.FileSink
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.getOrElse
-import kotlinx.io.buffered
-import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
-import kotlinx.io.readLine
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.minutes
@@ -26,7 +26,7 @@ fun main(args: Array<String>) {
     val total = args.firstOrNull()?.toInt() ?: 1_000_000
     val file = Path("build", "stress", "stress.log")
 
-    println("$total entries per run, JSON, to ${SystemFileSystem.resolve(Path("build"))}")
+    println("$total entries per run, JSON, to ${Path("build").realPath().getOrElse { error("$it") }}")
     println(
         "threads  queue             wall s   entries/s   p50 µs   p99 µs  p99.9 µs    max µs  " +
             "drain ms    dropped     lines  torn  out of order",
@@ -44,7 +44,7 @@ private enum class Queue(val label: String) {
 }
 
 private fun run(threads: Int, total: Int, queue: Queue, file: Path): String {
-    if (SystemFileSystem.exists(file)) SystemFileSystem.delete(file)
+    file.deleteRecursively().getOrElse { error("$it") }
     val perThread = total / threads
     val logged = perThread * threads
 
@@ -118,9 +118,9 @@ private fun verify(file: Path): Check {
     var torn = 0
     var outOfOrder = 0
     val lastSeq = HashMap<Int, Int>()
-    SystemFileSystem.source(file).buffered().use { source ->
-        while (true) {
-            val line = source.readLine() ?: break
+    file.openRead().getOrElse { error("$it") }.use { opened ->
+        for (read in opened.lines()) {
+            val line = read.getOrElse { error("$it") }
             // The line standing in for dropped entries is the logger's own, not one of the stress entries.
             if (line.contains("\"tag\":\"kern.logger\"")) continue
             lines++

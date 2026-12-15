@@ -2,17 +2,17 @@
 
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.text.encodeUtf8
+import com.fromwau.kern.path.OsString
 import kotlin.wasm.unsafe.MemoryAllocator
 import kotlin.wasm.unsafe.Pointer
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 
-/** A string as preview1 takes one: [length] bytes of UTF-8 at [address], with no NUL after them. */
+/** A string as preview1 takes one: [length] bytes at [address], with no NUL after them. */
 internal class WasiString(val address: Int, val length: Int)
 
-/** [text] as UTF-8 in memory this allocator hands out, valid until its scope ends. */
-internal fun MemoryAllocator.utf8(text: String): WasiString {
-    val bytes = text.encodeUtf8()
+/** The units of [name] in memory this allocator hands out, valid until its scope ends. */
+internal fun MemoryAllocator.units(name: OsString): WasiString {
+    val bytes = name.encodedBytes()
     // One byte at least, as an empty string still needs an address.
     val start = allocate(maxOf(bytes.size, 1))
     bytes.forEachIndexed { index, byte -> (start + index).storeByte(byte) }

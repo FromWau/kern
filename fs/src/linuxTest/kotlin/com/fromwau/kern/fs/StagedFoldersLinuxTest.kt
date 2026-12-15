@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -31,8 +32,8 @@ class StagedFoldersLinuxTest {
         }
 
         assertEquals(Err(FileError.AlreadyExists(target, FileType.Directory)), placed)
-        assertEquals(emptyList(), SystemFileSystem.list(target))
-        assertEquals(listOf(target), SystemFileSystem.list(dir))
+        assertEquals(emptyList(), SystemFileSystem.list(target.io).map { it.toKernPath() })
+        assertEquals(listOf(target), SystemFileSystem.list(dir.io).map { it.toKernPath() })
     }
 
     @Test

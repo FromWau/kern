@@ -5,13 +5,18 @@ import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.fs.of
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.host.nativeUnavailableHere
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.host.nativeUnavailableHere
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toJavaPathOrNull
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Ok
 import java.nio.file.FileSystems
+import java.nio.file.InvalidPathException
 import java.nio.file.NoSuchFileException
 import java.nio.file.NotDirectoryException
-import java.nio.file.Paths
+import java.nio.file.Path as JavaPath
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
 import java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
 import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
@@ -24,7 +29,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
-import kotlinx.io.files.Path
 
 /**
  * Linux's inotify reached through FFM where the JDK has it, as native Linux watches; elsewhere one `WatchService` with
@@ -32,8 +36,8 @@ import kotlinx.io.files.Path
  * a folder cannot be registered, with the cause its exception gives and no errno, which the JDK keeps to itself.
  */
 internal actual fun openFolderWaker(
-    folders: Map<Path, Set<String>>,
-    above: Map<Path, Set<String>>?,
+    folders: Map<Path, Set<OsString>>,
+    above: Map<Path, Set<OsString>>?,
 ): FolderWatch {
     if (!testWatchService.get()) inotify?.let { return it.subscribe(folders, above) }
     if (hostOs == HostOs.MacOs) return WatchRefusal(SystemCause.Unsupported, errno = null)
@@ -43,9 +47,11 @@ internal actual fun openFolderWaker(
         return WatchRefusal(SystemCause.of(e), errno = null)
     }
     return try {
-        val watched = mutableMapOf<WatchKey, Set<String>>()
+        val watched = mutableMapOf<WatchKey, Set<OsString>>()
         for ((folder, names) in folders) {
-            val key = Paths.get(folder.toString()).register(service, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY)
+            // Null for a NUL, or a name nio refuses on Windows.
+            val nio = folder.toJavaPathOrNull() ?: throw InvalidPathException(folder.toString(), "no java.nio path")
+            val key = nio.register(service, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY)
             // One folder reached by two paths is one key.
             watched[key] = watched[key].orEmpty() + names
         }
@@ -75,7 +81,7 @@ private val inotify: SharedInotify? by lazy {
 
 private class WatchServiceWaker(
     private val service: WatchService,
-    private val watched: Map<WatchKey, Set<String>>,
+    private val watched: Map<WatchKey, Set<OsString>>,
 ) : FolderWaker {
     override suspend fun next(dispatcher: CoroutineDispatcher): Wake = runInterruptible(dispatcher) { awaitSlice() }
 
@@ -100,7 +106,7 @@ private class WatchServiceWaker(
         return when {
             !key.reset() -> Wake.FolderGone
             events.any { it.kind() == OVERFLOW } -> Wake.Overflow
-            events.any { it.context()?.toString() in names } -> Wake.Changed
+            events.any { event -> (event.context() as? JavaPath)?.toKernPath()?.toOsString() in names } -> Wake.Changed
             else -> null
         }
     }

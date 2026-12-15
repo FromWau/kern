@@ -2,14 +2,16 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cName
+import com.fromwau.kern.path.cPath
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
-import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.io.files.Path
 import platform.linux.SYS_faccessat
 import platform.linux.SYS_fchownat
 import platform.linux.SYS_mkdirat
@@ -38,11 +40,11 @@ internal actual val WORKING_DIRECTORY: Int = -100
 
 internal actual fun openAt(
     folder: Int,
-    name: String,
+    name: OsString,
     flags: Int,
     mode: Int,
 ): Int = memScoped {
-    val cName = name.cstr.ptr
+    val cName = cName(name)
     retryingInterrupted { syscall(SYS_openat.toLong(), folder.toLong(), cName, flags.toLong(), mode.toLong()).toInt() }
 }
 
@@ -54,12 +56,13 @@ private const val AT_EACCESS = 0x200L
 
 internal actual fun accessAt(
     folder: Int,
-    name: String,
+    name: OsString,
     mode: Int,
 ): Int = memScoped {
-    val asked = syscall(SYS_FACCESSAT2, folder.toLong(), name.cstr.ptr, mode.toLong(), AT_EACCESS).toInt()
+    val cName = cName(name)
+    val asked = syscall(SYS_FACCESSAT2, folder.toLong(), cName, mode.toLong(), AT_EACCESS).toInt()
     if (asked == 0 || errno != ENOSYS && errno != EPERM) return@memScoped asked
-    syscall(SYS_faccessat.toLong(), folder.toLong(), name.cstr.ptr, mode.toLong()).toInt()
+    syscall(SYS_faccessat.toLong(), folder.toLong(), cName, mode.toLong()).toInt()
 }
 
 // statfs's f_type for every FUSE file system.
@@ -70,14 +73,14 @@ internal actual fun isOnFuse(
     path: Path,
 ): Boolean = memScoped {
     val info = alloc<statfs>()
-    val looked = if (folder == WORKING_DIRECTORY) statfs(path.toString(), info.ptr) else fstatfs(folder, info.ptr)
+    val looked = if (folder == WORKING_DIRECTORY) statfs(cPath(path), info.ptr) else fstatfs(folder, info.ptr)
     looked == 0 && info.f_type == FUSE_SUPER_MAGIC
 }
 
 // fstat of an O_PATH open, which stays on a link: calling newfstatat directly would tie kern to one struct stat layout.
 internal actual fun statusAt(
     folder: Int,
-    name: String,
+    name: OsString,
     into: CPointer<stat>,
 ): Int {
     val opened = openAt(folder, name, O_PATH or O_NOFOLLOW or O_CLOEXEC, 0)
@@ -89,50 +92,50 @@ internal actual fun statusAt(
 
 internal actual fun makeFolderAt(
     folder: Int,
-    name: String,
+    name: OsString,
     mode: Int,
-): Int = memScoped { syscall(SYS_mkdirat.toLong(), folder.toLong(), name.cstr.ptr, mode.toLong()).toInt() }
+): Int = memScoped { syscall(SYS_mkdirat.toLong(), folder.toLong(), cName(name), mode.toLong()).toInt() }
 
 internal actual fun removeAt(
     folder: Int,
-    name: String,
+    name: OsString,
     isFolder: Boolean,
 ): Int = memScoped {
     val flags = if (isFolder) AT_REMOVEDIR else 0L
-    syscall(SYS_unlinkat.toLong(), folder.toLong(), name.cstr.ptr, flags).toInt()
+    syscall(SYS_unlinkat.toLong(), folder.toLong(), cName(name), flags).toInt()
 }
 
 // renameat2 with no flags, since some Linux architectures, such as RISC-V, have no renameat call.
 internal actual fun renameAt(
     fromFolder: Int,
-    from: String,
+    from: OsString,
     toFolder: Int,
-    to: String,
+    to: OsString,
 ): Int = memScoped {
-    syscall(SYS_renameat2.toLong(), fromFolder.toLong(), from.cstr.ptr, toFolder.toLong(), to.cstr.ptr, 0L).toInt()
+    syscall(SYS_renameat2.toLong(), fromFolder.toLong(), cName(from), toFolder.toLong(), cName(to), 0L).toInt()
 }
 
 internal actual fun symlinkAt(
-    target: String,
+    target: Path,
     folder: Int,
-    name: String,
-): Int = memScoped { syscall(SYS_symlinkat.toLong(), target.cstr.ptr, folder.toLong(), name.cstr.ptr).toInt() }
+    name: OsString,
+): Int = memScoped { syscall(SYS_symlinkat.toLong(), cPath(target), folder.toLong(), cName(name)).toInt() }
 
 internal actual fun readLinkAt(
     folder: Int,
-    name: String,
+    name: OsString,
     buffer: CPointer<ByteVar>,
     size: Int,
 ): Int = memScoped {
-    syscall(SYS_readlinkat.toLong(), folder.toLong(), name.cstr.ptr, buffer, size.toLong()).toInt()
+    syscall(SYS_readlinkat.toLong(), folder.toLong(), cName(name), buffer, size.toLong()).toInt()
 }
 
 internal actual fun changeGroupAt(
     folder: Int,
-    name: String,
+    name: OsString,
     group: UInt,
 ): Int = memScoped {
-    syscall(SYS_fchownat.toLong(), folder.toLong(), name.cstr.ptr, UNCHANGED_ID, group.toLong(), AT_SYMLINK_NOFOLLOW)
+    syscall(SYS_fchownat.toLong(), folder.toLong(), cName(name), UNCHANGED_ID, group.toLong(), AT_SYMLINK_NOFOLLOW)
         .toInt()
 }
 
@@ -154,9 +157,9 @@ internal actual val TRAVERSAL_READS: Boolean = false
 // asks to search it too. Without /proc, or with it refused, "." is the only way left; it answers the folder's own
 // refusal as /proc would.
 internal actual fun reopenReadable(folder: Int): Int {
-    val reopened = openAt(WORKING_DIRECTORY, "/proc/self/fd/$folder", READABLE_OPEN, 0)
+    val reopened = openAt(WORKING_DIRECTORY, OsString("/proc/self/fd/$folder"), READABLE_OPEN, 0)
     if (reopened >= 0 || errno !in procUnreadable) return reopened
-    return openAt(folder, ".", READABLE_OPEN, 0)
+    return openAt(folder, CURRENT_DIR, READABLE_OPEN, 0)
 }
 
 /** The errnos with which an open through /proc/self/fd fails because /proc is missing or refused. */

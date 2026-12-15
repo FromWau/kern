@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -7,7 +9,6 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
-import kotlinx.io.files.Path
 
 /**
  * Builds a new folder [name] in one step, so nobody ever sees it half built, as [createDirectoryAtomically] on a
@@ -51,6 +52,15 @@ public inline fun <T> Writer.createDirectoryAtomically(
     name: String,
     build: (stage: Writer) -> T,
 ): Result<T, FileError> {
+    refusedText(name, makes = true)?.let { return it }
+    return createDirectoryAtomically(OsString(name), build)
+}
+
+/** [createDirectoryAtomically] for a name [Writer.list] gave, which may not be text. */
+public inline fun <T> Writer.createDirectoryAtomically(
+    name: OsString,
+    build: (stage: Writer) -> T,
+): Result<T, FileError> {
     val stage = when (val made = makeStage(name)) {
         is Result.Success -> made.value
         is Result.Error -> return made
@@ -68,7 +78,7 @@ public inline fun <T> Writer.createDirectoryAtomically(
 /** A new stage beside [name] for [createDirectoryAtomically], claimed before it is made, or why there is none. */
 @PublishedApi
 internal fun Writer.makeStage(
-    name: String,
+    name: OsString,
     lockUnsupported: (Path) -> FileError.Unsupported? = ::lockUnsupportedHere,
 ): Result<WriterStage, FileError> = named(name, makes = true) { session ->
     lockUnsupported(root / name)?.let { return@named Err(it) }
@@ -82,34 +92,34 @@ internal fun Writer.makeStage(
         .stagedBeside(STAGE_SUFFIX, LongName.Stage, named = path)
         .getOrElse { return@named Err(it) }
     val claim = stage.stageClaim()
-    val folderNames = name.substringBeforeLast('/', missingDelimiterValue = "")
-    val beside = { entry: String -> if (folderNames.isEmpty()) entry else "$folderNames/$entry" }
+    val folderNames = name.namesBetweenSlashes().dropLast(1)
+    val beside = { entry: OsString -> (folderNames + entry).joinedBySlashes() }
     val unopened = { lockFile: Path, failure: Exception -> writeFailed(path, failure, at = FailedAt.Claim(lockFile)) }
-    val held = lockIn(Spot(spot.level, claim.name), unopened).getOrElse { return@named Err(it) }
+    val held = lockIn(Spot(spot.level, claim.nameOrEmpty()), unopened).getOrElse { return@named Err(it) }
     var made = false
     var pin: FolderPin? = null
     val stageWriter = try {
-        made = spot.level.makeFolder(stage.name, folderMode)
+        made = spot.level.makeFolder(stage.nameOrEmpty(), folderMode)
         val placed = shownPath(spot.level.pathOf(spot.name))
-        spot.level.child(stage.name).use {
+        spot.level.child(stage.nameOrEmpty()).use {
             val held = pinFolder(it.path, expected = it.key()).also { stagePin -> pin = stagePin }
             val key = held.key
             Writer(it.path, it.path, rootRule, rootKey = key, boundaryKey = key, listOf(held), placedBoundary = placed)
         }
     } catch (e: Exception) {
         pin?.close()
-        if (made) spot.level.removeQuietly(stage.name, folder = true)
-        spot.level.deleteQuietly(claim.name)
+        if (made) spot.level.removeQuietly(stage.nameOrEmpty(), folder = true)
+        spot.level.deleteQuietly(claim.nameOrEmpty())
         held.close()
         return@named Err(writeFailed(path, e, at = FailedAt.Temp(stage)))
     }
-    Ok(WriterStage(stageWriter, beside(stage.name), beside(claim.name), held))
+    Ok(WriterStage(stageWriter, beside(stage.nameOrEmpty()), beside(claim.nameOrEmpty()), held))
 }
 
 /** Renames [stage] to [name], unless something is there by now; [afterCheck] runs between the two, for tests. */
 @PublishedApi
 internal fun Writer.placeStage(
-    name: String,
+    name: OsString,
     stage: WriterStage,
     afterCheck: () -> Unit = {},
 ): EmptyResult<FileError> = named(name) { session ->
@@ -122,7 +132,7 @@ internal fun Writer.placeStage(
     spot.level.typeOrError(spot.name, path).getOrElse { return@named Err(it) }
         ?.let { return@named Err(alreadyThere()) }
     afterCheck()
-    val staged = stage.writer.root.name
+    val staged = stage.writer.root.nameOrEmpty()
     val failure = when (val renamed = spot.level.renameNoReplace(staged, spot.name)) {
         NoReplaceRename.Renamed -> null
         NoReplaceRename.TargetTaken -> return@named Err(alreadyThere())
@@ -170,6 +180,7 @@ internal fun FileError.placedAs(
         is FileError.AlreadyExists -> copy(path = moved(path))
         is FileError.Inaccessible -> copy(path = moved(path))
         is FileError.Unsupported -> copy(path = moved(path))
+        is FileError.UnlistableName -> copy(path = moved(path))
         is FileError.NotRegularFile -> copy(path = moved(path))
         is FileError.NotASymlink -> copy(path = moved(path))
         is FileError.NotADirectory -> copy(path = moved(path))
@@ -205,15 +216,15 @@ internal fun Path.movedTo(
     from: Path,
     to: Path,
 ): Path {
-    val below = segments().belowOrNull(from.segments()) ?: return this
-    return Path(to, *below.toTypedArray())
+    val below = relativeToOrNull(from) ?: return this
+    return if (below.components().isEmpty()) to else to / below
 }
 
 /** A stage [Writer.createDirectoryAtomically] builds in through [writer], at [name] beside its [claimName]. */
 @PublishedApi
 internal class WriterStage(
     val writer: Writer,
-    val name: String,
-    val claimName: String,
+    val name: OsString,
+    val claimName: OsString,
     val claim: FileLock,
 )

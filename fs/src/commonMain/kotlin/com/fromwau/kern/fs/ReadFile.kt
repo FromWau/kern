@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -8,7 +9,6 @@ import com.fromwau.kern.result.mapError
 import com.fromwau.kern.text.ChunkedLines
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
-import kotlinx.io.files.Path
 
 /**
  * Opens this file for reading in steps, as lines or chunks, and keeps it open until you close the [ReadFile]: for a

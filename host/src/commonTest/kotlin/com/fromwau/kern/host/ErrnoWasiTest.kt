@@ -33,6 +33,7 @@ class ErrnoWasiTest {
             Errno.EDQUOT to 19,
             Errno.EPIPE to 64,
             Errno.ENAMETOOLONG to 37,
+            Errno.EILSEQ to 25,
             Errno.EADDRINUSE to 3,
             Errno.ECONNRESET to 15,
             Errno.ECONNREFUSED to 14,

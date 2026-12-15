@@ -1,10 +1,11 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toCBytesOrNull
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 
 /**
  * [env] with every value [asRoot], so a relative one reads as unset, and so does a blank one. Each value read as unset
@@ -91,12 +92,14 @@ internal fun Result<BaseDirs, DirsError>.withIgnored(
     }
 }
 
+/** This value as a root, or null where [Path.asRoot] refuses the path it spells. */
+internal fun String.asRoot(): String? = takeIf { Path(it).asRoot() != null }
+
 /**
- * This value as a root, or null when it holds a NUL, which no path can, or is not an absolute path, since a relative
- * one would move with the working directory. Trailing separators are dropped, so a root built under it never holds
- * `//`, while `/` or `C:\` keeps its own, the way kotlinx-io spells a [Path].
+ * This path as a root, or null when it holds a NUL, which no system call can take, or is not an absolute path, since a
+ * relative one would move with the working directory. A trailing separator is kept as written.
  */
-internal fun String.asRoot(): String? = takeIf { NUL !in it }?.let(::Path)?.takeIf { it.isAbsolute }?.toString()
+internal fun Path.asRoot(): Path? = takeIf { it.isAbsolute && it.toCBytesOrNull() != null }
 
 private const val NUL = '\u0000'
 
@@ -109,12 +112,12 @@ private const val NUL = '\u0000'
  */
 internal fun resolveXdg(
     env: CheckedVariables,
-    accountHome: () -> String?,
+    accountHome: () -> Path?,
     tempHome: () -> Path,
     isPrivateFolder: ((Path) -> Boolean)?,
 ): Result<BaseDirs, DirsError> {
     // The account's home ignores $HOME, which XDG's defaults are relative to.
-    val home = env("HOME") ?: accountHome() ?: return Err(DirsError.UnableToResolve(DirKind.Home))
+    val home = env("HOME")?.let(::Path) ?: accountHome() ?: return Err(DirsError.UnableToResolve(DirKind.Home))
     val temp = tempHome()
 
     fun root(
@@ -131,7 +134,7 @@ internal fun resolveXdg(
     val configDirs = env.rootList("XDG_CONFIG_DIRS") ?: listOf(Path("/etc/xdg"))
     return Ok(
         BaseDirs(
-            home = Path(home),
+            home = home,
             configHome = configHome,
             dataHome = dataHome,
             stateHome = stateHome,

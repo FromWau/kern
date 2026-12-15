@@ -2,10 +2,11 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.io.files.Path
 import platform.posix.EINTR
 import platform.posix.errno
 import platform.posix.stat
@@ -31,7 +32,7 @@ internal expect val WORKING_DIRECTORY: Int
 /** `openat` of [name] in [folder] with [flags], a file it creates getting [mode], made again after EINTR. */
 internal expect fun openAt(
     folder: Int,
-    name: String,
+    name: OsString,
     flags: Int,
     mode: Int,
 ): Int
@@ -39,7 +40,7 @@ internal expect fun openAt(
 /** `faccessat` of [name] in [folder] for [mode], such as `W_OK`, asked as the effective user, a link followed. */
 internal expect fun accessAt(
     folder: Int,
-    name: String,
+    name: OsString,
     mode: Int,
 ): Int
 
@@ -52,43 +53,43 @@ internal expect fun isOnFuse(
 /** The status of [name] itself in [folder], a link at it never followed, read into [into]. */
 internal expect fun statusAt(
     folder: Int,
-    name: String,
+    name: OsString,
     into: CPointer<stat>,
 ): Int
 
 /** `mkdirat` of [name] in [folder] with [mode]. */
 internal expect fun makeFolderAt(
     folder: Int,
-    name: String,
+    name: OsString,
     mode: Int,
 ): Int
 
 /** `unlinkat` of [name] in [folder]: the empty folder there when [isFolder], otherwise the file or link. */
 internal expect fun removeAt(
     folder: Int,
-    name: String,
+    name: OsString,
     isFolder: Boolean,
 ): Int
 
 /** `renameat` of [from] in [fromFolder] to [to] in [toFolder], replacing a file or link there. */
 internal expect fun renameAt(
     fromFolder: Int,
-    from: String,
+    from: OsString,
     toFolder: Int,
-    to: String,
+    to: OsString,
 ): Int
 
 /** `symlinkat`: makes [name] in [folder] a link holding [target]. */
 internal expect fun symlinkAt(
-    target: String,
+    target: Path,
     folder: Int,
-    name: String,
+    name: OsString,
 ): Int
 
 /** `readlinkat` of [name] in [folder] into [buffer] of [size] bytes, answering the length read or -1. */
 internal expect fun readLinkAt(
     folder: Int,
-    name: String,
+    name: OsString,
     buffer: CPointer<ByteVar>,
     size: Int,
 ): Int
@@ -96,6 +97,6 @@ internal expect fun readLinkAt(
 /** `fchownat` of [name] in [folder] to [group], its owner and a link at it left as they are. */
 internal expect fun changeGroupAt(
     folder: Int,
-    name: String,
+    name: OsString,
     group: UInt,
 ): Int

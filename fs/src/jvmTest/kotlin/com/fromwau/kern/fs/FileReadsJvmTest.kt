@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -27,7 +28,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -260,7 +260,7 @@ class FileReadsJvmTest {
             val held = checkNotNull(File("/proc/self/fd").listFiles()).first { fd ->
                 runCatching { Files.readSymbolicLink(fd.toPath()).toString() }.getOrNull() == file.toString()
             }
-            SystemFileSystem.delete(file)
+            SystemFileSystem.delete(file.io)
             val link = Path(held.path)
 
             assertEquals("abc", link.readBytes(accept = { true }).assertSuccess().decodeToString())

@@ -2,7 +2,7 @@
 
 package com.fromwau.kern.fs
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 internal actual fun Path.symlinkHolding(target: String): Path = also { nodeSymlink(target, toString()) }
 

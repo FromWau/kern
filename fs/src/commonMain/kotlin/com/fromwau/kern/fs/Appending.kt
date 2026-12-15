@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -10,7 +11,6 @@ import com.fromwau.kern.result.mapError
 import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.TimeSource
-import kotlinx.io.files.Path
 
 /**
  * Opens this file for appending, creating it and any missing parent folders, and keeps it open until you close
@@ -95,12 +95,11 @@ public sealed interface Reopen {
 /** [openAppend] without reopening: the file now at this path, held open, made `600` first with [ownerOnly]. */
 private fun Path.openOnce(ownerOnly: Boolean): Result<AppendFile, FileError> {
     refusedPath()?.let { return it }
-    val entry = namedEntry()
-    if (entry != this) return Err(folderWriteError(entry))
-    val created = parent?.let { makeFolders(it, pathFolderMode(ownerOnly)) }
+    if (endsInDotName()) return Err(folderWriteError(namedEntry()))
+    val created = folderOrNull()?.let { makeFolders(it, pathFolderMode(ownerOnly)) }
     if (created is Result.Error) return created
     when (val found = metadata()) {
-        is Result.Success -> if (!found.value.isRegularFile) {
+        is Result.Success -> if (found.value.type != FileType.Regular) {
             return Err(FileError.NotRegularFile(this, typeOf(found.value)))
         }
         is Result.Error -> if (found.error !is FileError.NotFound) return found

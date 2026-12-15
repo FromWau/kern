@@ -1,7 +1,10 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.fromSystemBytes
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_SHORT
 
 /** The fields of Linux's `struct linux_dirent64` a listing reads, by their byte offsets. */
@@ -37,9 +40,16 @@ internal class FolderStream(
             at = 0L
             filled = wrote
         }
-        val name = buffer.getString(at + DirentField.NAME.offset, pathCharset)
+        val name = nameAt(at + DirentField.NAME.offset)
         at += buffer.get(JAVA_SHORT, at + DirentField.RECORD_LENGTH.offset).toUShort().toLong()
-        return FolderRead.Entry(name)
+        return FolderRead.Entry(OsString.fromSystemBytes(name))
+    }
+
+    /** The NUL-terminated name starting at [start] in the buffer, as its bytes. */
+    private fun nameAt(start: Long): ByteArray {
+        var end = start
+        while (buffer.get(JAVA_BYTE, end) != 0.toByte()) end++
+        return buffer.asSlice(start, end - start).toArray(JAVA_BYTE)
     }
 
     /** Frees the buffer; [fd] stays open. */

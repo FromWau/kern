@@ -1,10 +1,12 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.copyInto
+import com.fromwau.kern.path.toNodeBuffer
 import kotlinx.io.Buffer
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
-import kotlinx.io.files.Path
 import kotlinx.io.readByteArray
 import kotlin.time.Instant
 
@@ -50,7 +52,7 @@ internal actual fun openFileSink(
 
 internal actual fun checkWritable(path: Path) {
     if (isOnFuse(path)) return openFileSink(path, append = true).close()
-    nodeCall(path) { nodeFs.accessSync(path.toString(), WRITE_ACCESS) }
+    nodeCall(path) { nodeFs.accessSync(path.toNodeBuffer(), WRITE_ACCESS) }
 }
 
 // W_OK of POSIX's access(2), the same number on every host.
@@ -58,7 +60,7 @@ private const val WRITE_ACCESS = 2
 
 /** Whether [path] is on a FUSE file system, which Linux's `statfs` types by the magic number `FUSE_SUPER_MAGIC`. */
 private fun isOnFuse(path: Path): Boolean = try {
-    nodeFs.fileSystemType(path.toString()) == FUSE_SUPER_MAGIC
+    nodeFs.fileSystemType(path.toNodeBuffer()) == FUSE_SUPER_MAGIC
 } catch (_: JsException) {
     false
 }
@@ -129,7 +131,7 @@ private class NodeOpening(
             (if (followLinks) 0 else constants.O_NOFOLLOW ?: 0) or
             (if (nonBlocking) constants.O_NONBLOCK ?: 0 else 0)
         return try {
-            Opened.Fd(nodeFs.openSync(path.toString(), all, creationMode))
+            Opened.Fd(nodeFs.openSync(path.toNodeBuffer(), all, creationMode))
         } catch (e: JsException) {
             val failure = e.asNodeFailure(path) ?: throw e
             lastFailure = failure
@@ -233,11 +235,11 @@ private class DescriptorFile(
         val constants = nodeFs.constants
         val flags = constants.O_RDONLY or (constants.O_NOFOLLOW ?: 0)
         val reading = try {
-            nodeFs.openSync(path.toString(), flags, 0)
+            nodeFs.openSync(path.toNodeBuffer(), flags, 0)
         } catch (e: JsException) {
             val failure = e.asNodeFailure(path) ?: throw e
             if (failure.ioCause != SystemCause.Denied) throw failure
-            withOwnerRead { nodeCall(path) { nodeFs.openSync(path.toString(), flags, 0) } }
+            withOwnerRead { nodeCall(path) { nodeFs.openSync(path.toNodeBuffer(), flags, 0) } }
         }
         val writing = fd
         fd = reading

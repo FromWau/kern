@@ -187,7 +187,7 @@ never takes the staged link of a switch still running.
 ### Make and read a symlink
 
 ```kotlin
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 (dirs.data / "current").createSymlink(Path("release-42")).onError { return report(it) }
 val target = (dirs.data / "current").readSymlink().getOrElse { return report(it) }   // Path("release-42")

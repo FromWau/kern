@@ -17,6 +17,7 @@ kotlin {
             // api: FileSink is a LogSink and takes a Path, and its failures carry kern:fs's FileError.
             api(project(":logger"))
             api(project(":fs"))
+            api(project(":path"))
 
             implementation(libs.kotlinx.atomicfu)
         }

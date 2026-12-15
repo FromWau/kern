@@ -1,0 +1,163 @@
+q "" name=None parent=None stem=None ext=None abs=false root=false trail=false comps=[] ancestors=[""] norm=Some("")
+q "." name=None parent=Some("") stem=None ext=None abs=false root=false trail=false comps=[CurDir] ancestors=[".", ""] norm=Some(".")
+q ".." name=None parent=Some("") stem=None ext=None abs=false root=false trail=false comps=[ParentDir] ancestors=["..", ""] norm=None
+q "/" name=None parent=None stem=None ext=None abs=true root=true trail=true comps=[RootDir] ancestors=["/"] norm=Some("/")
+q "a/" name=Some("a") parent=Some("") stem=Some("a") ext=None abs=false root=false trail=true comps=[Normal("a")] ancestors=["a/", ""] norm=Some("a")
+q "a//b" name=Some("b") parent=Some("a") stem=Some("b") ext=None abs=false root=false trail=false comps=[Normal("a"), Normal("b")] ancestors=["a//b", "a", ""] norm=Some("a/b")
+q "a/./b" name=Some("b") parent=Some("a") stem=Some("b") ext=None abs=false root=false trail=false comps=[Normal("a"), Normal("b")] ancestors=["a/./b", "a", ""] norm=Some("a/b")
+q "a/../b" name=Some("b") parent=Some("a/..") stem=Some("b") ext=None abs=false root=false trail=false comps=[Normal("a"), ParentDir, Normal("b")] ancestors=["a/../b", "a/..", "a", ""] norm=Some("b")
+q "/.." name=None parent=Some("/") stem=None ext=None abs=true root=true trail=false comps=[RootDir, ParentDir] ancestors=["/..", "/"] norm=None
+q "a" name=Some("a") parent=Some("") stem=Some("a") ext=None abs=false root=false trail=false comps=[Normal("a")] ancestors=["a", ""] norm=Some("a")
+q "/a/b/" name=Some("b") parent=Some("/a") stem=Some("b") ext=None abs=true root=true trail=true comps=[RootDir, Normal("a"), Normal("b")] ancestors=["/a/b/", "/a", "/"] norm=Some("/a/b")
+q "//" name=None parent=None stem=None ext=None abs=true root=true trail=true comps=[RootDir] ancestors=["//"] norm=Some("/")
+q "///a" name=Some("a") parent=Some("/") stem=Some("a") ext=None abs=true root=true trail=false comps=[RootDir, Normal("a")] ancestors=["///a", "/"] norm=Some("/a")
+q "a/b//" name=Some("b") parent=Some("a") stem=Some("b") ext=None abs=false root=false trail=true comps=[Normal("a"), Normal("b")] ancestors=["a/b//", "a", ""] norm=Some("a/b")
+q "./a" name=Some("a") parent=Some(".") stem=Some("a") ext=None abs=false root=false trail=false comps=[CurDir, Normal("a")] ancestors=["./a", ".", ""] norm=Some("./a")
+q "a/." name=Some("a") parent=Some("") stem=Some("a") ext=None abs=false root=false trail=false comps=[Normal("a")] ancestors=["a/.", ""] norm=Some("a")
+q "a/b/.." name=None parent=Some("a/b") stem=None ext=None abs=false root=false trail=false comps=[Normal("a"), Normal("b"), ParentDir] ancestors=["a/b/..", "a/b", "a", ""] norm=Some("a")
+q "/../a" name=Some("a") parent=Some("/..") stem=Some("a") ext=None abs=true root=true trail=false comps=[RootDir, ParentDir, Normal("a")] ancestors=["/../a", "/..", "/"] norm=None
+q "foo." name=Some("foo.") parent=Some("") stem=Some("foo") ext=Some("") abs=false root=false trail=false comps=[Normal("foo.")] ancestors=["foo.", ""] norm=Some("foo.")
+q ".bashrc" name=Some(".bashrc") parent=Some("") stem=Some(".bashrc") ext=None abs=false root=false trail=false comps=[Normal(".bashrc")] ancestors=[".bashrc", ""] norm=Some(".bashrc")
+q "a.tar.gz" name=Some("a.tar.gz") parent=Some("") stem=Some("a.tar") ext=Some("gz") abs=false root=false trail=false comps=[Normal("a.tar.gz")] ancestors=["a.tar.gz", ""] norm=Some("a.tar.gz")
+q "a/b/." name=Some("b") parent=Some("a") stem=Some("b") ext=None abs=false root=false trail=false comps=[Normal("a"), Normal("b")] ancestors=["a/b/.", "a", ""] norm=Some("a/b")
+q "a.b/c" name=Some("c") parent=Some("a.b") stem=Some("c") ext=None abs=false root=false trail=false comps=[Normal("a.b"), Normal("c")] ancestors=["a.b/c", "a.b", ""] norm=Some("a.b/c")
+q "..." name=Some("...") parent=Some("") stem=Some("..") ext=Some("") abs=false root=false trail=false comps=[Normal("...")] ancestors=["...", ""] norm=Some("...")
+q "a/.d" name=Some(".d") parent=Some("a") stem=Some(".d") ext=None abs=false root=false trail=false comps=[Normal("a"), Normal(".d")] ancestors=["a/.d", "a", ""] norm=Some("a/.d")
+q "a/../.." name=None parent=Some("a/..") stem=None ext=None abs=false root=false trail=false comps=[Normal("a"), ParentDir, ParentDir] ancestors=["a/../..", "a/..", "a", ""] norm=None
+q "a/b/../c" name=Some("c") parent=Some("a/b/..") stem=Some("c") ext=None abs=false root=false trail=false comps=[Normal("a"), Normal("b"), ParentDir, Normal("c")] ancestors=["a/b/../c", "a/b/..", "a/b", "a", ""] norm=Some("a/c")
+q "./a/b" name=Some("b") parent=Some("./a") stem=Some("b") ext=None abs=false root=false trail=false comps=[CurDir, Normal("a"), Normal("b")] ancestors=["./a/b", "./a", ".", ""] norm=Some("./a/b")
+q "C:" name=Some("C:") parent=Some("") stem=Some("C:") ext=None abs=false root=false trail=false comps=[Normal("C:")] ancestors=["C:", ""] norm=Some("C:")
+q "C:\\" name=Some("C:\\") parent=Some("") stem=Some("C:\\") ext=None abs=false root=false trail=false comps=[Normal("C:\\")] ancestors=["C:\\", ""] norm=Some("C:\\")
+q "C:a" name=Some("C:a") parent=Some("") stem=Some("C:a") ext=None abs=false root=false trail=false comps=[Normal("C:a")] ancestors=["C:a", ""] norm=Some("C:a")
+q "\\a" name=Some("\\a") parent=Some("") stem=Some("\\a") ext=None abs=false root=false trail=false comps=[Normal("\\a")] ancestors=["\\a", ""] norm=Some("\\a")
+q "a\\b" name=Some("a\\b") parent=Some("") stem=Some("a\\b") ext=None abs=false root=false trail=false comps=[Normal("a\\b")] ancestors=["a\\b", ""] norm=Some("a\\b")
+q "C:/x" name=Some("x") parent=Some("C:") stem=Some("x") ext=None abs=false root=false trail=false comps=[Normal("C:"), Normal("x")] ancestors=["C:/x", "C:", ""] norm=Some("C:/x")
+q "//server/share/x" name=Some("x") parent=Some("//server/share") stem=Some("x") ext=None abs=true root=true trail=false comps=[RootDir, Normal("server"), Normal("share"), Normal("x")] ancestors=["//server/share/x", "//server/share", "//server", "/"] norm=Some("/server/share/x")
+q "\\\\server\\share\\x" name=Some("\\\\server\\share\\x") parent=Some("") stem=Some("\\\\server\\share\\x") ext=None abs=false root=false trail=false comps=[Normal("\\\\server\\share\\x")] ancestors=["\\\\server\\share\\x", ""] norm=Some("\\\\server\\share\\x")
+q "\\\\?\\C:\\x" name=Some("\\\\?\\C:\\x") parent=Some("") stem=Some("\\\\?\\C:\\x") ext=None abs=false root=false trail=false comps=[Normal("\\\\?\\C:\\x")] ancestors=["\\\\?\\C:\\x", ""] norm=Some("\\\\?\\C:\\x")
+q "\\\\?\\UNC\\server\\share\\x" name=Some("\\\\?\\UNC\\server\\share\\x") parent=Some("") stem=Some("\\\\?\\UNC\\server\\share\\x") ext=None abs=false root=false trail=false comps=[Normal("\\\\?\\UNC\\server\\share\\x")] ancestors=["\\\\?\\UNC\\server\\share\\x", ""] norm=Some("\\\\?\\UNC\\server\\share\\x")
+q "\\\\?\\C:/x" name=Some("x") parent=Some("\\\\?\\C:") stem=Some("x") ext=None abs=false root=false trail=false comps=[Normal("\\\\?\\C:"), Normal("x")] ancestors=["\\\\?\\C:/x", "\\\\?\\C:", ""] norm=Some("\\\\?\\C:/x")
+q "C:\\x\\" name=Some("C:\\x\\") parent=Some("") stem=Some("C:\\x\\") ext=None abs=false root=false trail=false comps=[Normal("C:\\x\\")] ancestors=["C:\\x\\", ""] norm=Some("C:\\x\\")
+q "\\\\server\\share" name=Some("\\\\server\\share") parent=Some("") stem=Some("\\\\server\\share") ext=None abs=false root=false trail=false comps=[Normal("\\\\server\\share")] ancestors=["\\\\server\\share", ""] norm=Some("\\\\server\\share")
+q "\\\\server\\share\\" name=Some("\\\\server\\share\\") parent=Some("") stem=Some("\\\\server\\share\\") ext=None abs=false root=false trail=false comps=[Normal("\\\\server\\share\\")] ancestors=["\\\\server\\share\\", ""] norm=Some("\\\\server\\share\\")
+q "C:\\.." name=Some("C:\\..") parent=Some("") stem=Some("C:\\.") ext=Some("") abs=false root=false trail=false comps=[Normal("C:\\..")] ancestors=["C:\\..", ""] norm=Some("C:\\..")
+q "C:x\\y" name=Some("C:x\\y") parent=Some("") stem=Some("C:x\\y") ext=None abs=false root=false trail=false comps=[Normal("C:x\\y")] ancestors=["C:x\\y", ""] norm=Some("C:x\\y")
+q "\\\\.\\COM3" name=Some("\\\\.\\COM3") parent=Some("") stem=Some("\\\\") ext=Some("\\COM3") abs=false root=false trail=false comps=[Normal("\\\\.\\COM3")] ancestors=["\\\\.\\COM3", ""] norm=Some("\\\\.\\COM3")
+q "c:\\x" name=Some("c:\\x") parent=Some("") stem=Some("c:\\x") ext=None abs=false root=false trail=false comps=[Normal("c:\\x")] ancestors=["c:\\x", ""] norm=Some("c:\\x")
+q "C:\\a.tar.gz" name=Some("C:\\a.tar.gz") parent=Some("") stem=Some("C:\\a.tar") ext=Some("gz") abs=false root=false trail=false comps=[Normal("C:\\a.tar.gz")] ancestors=["C:\\a.tar.gz", ""] norm=Some("C:\\a.tar.gz")
+q "C:.." name=Some("C:..") parent=Some("") stem=Some("C:.") ext=Some("") abs=false root=false trail=false comps=[Normal("C:..")] ancestors=["C:..", ""] norm=Some("C:..")
+q "\\\\?\\C:\\x\\.." name=Some("\\\\?\\C:\\x\\..") parent=Some("") stem=Some("\\\\?\\C:\\x\\.") ext=Some("") abs=false root=false trail=false comps=[Normal("\\\\?\\C:\\x\\..")] ancestors=["\\\\?\\C:\\x\\..", ""] norm=Some("\\\\?\\C:\\x\\..")
+q "\\\\?\\pictures\\a" name=Some("\\\\?\\pictures\\a") parent=Some("") stem=Some("\\\\?\\pictures\\a") ext=None abs=false root=false trail=false comps=[Normal("\\\\?\\pictures\\a")] ancestors=["\\\\?\\pictures\\a", ""] norm=Some("\\\\?\\pictures\\a")
+q "\\\\.\\COM3\\x" name=Some("\\\\.\\COM3\\x") parent=Some("") stem=Some("\\\\") ext=Some("\\COM3\\x") abs=false root=false trail=false comps=[Normal("\\\\.\\COM3\\x")] ancestors=["\\\\.\\COM3\\x", ""] norm=Some("\\\\.\\COM3\\x")
+q "\\\\server" name=Some("\\\\server") parent=Some("") stem=Some("\\\\server") ext=None abs=false root=false trail=false comps=[Normal("\\\\server")] ancestors=["\\\\server", ""] norm=Some("\\\\server")
+q "C:\\x\\..\\.." name=Some("C:\\x\\..\\..") parent=Some("") stem=Some("C:\\x\\..\\.") ext=Some("") abs=false root=false trail=false comps=[Normal("C:\\x\\..\\..")] ancestors=["C:\\x\\..\\..", ""] norm=Some("C:\\x\\..\\..")
+q "\\..\\a" name=Some("\\..\\a") parent=Some("") stem=Some("\\.") ext=Some("\\a") abs=false root=false trail=false comps=[Normal("\\..\\a")] ancestors=["\\..\\a", ""] norm=Some("\\..\\a")
+q "a/b" name=Some("b") parent=Some("a") stem=Some("b") ext=None abs=false root=false trail=false comps=[Normal("a"), Normal("b")] ancestors=["a/b", "a", ""] norm=Some("a/b")
+q "C:\\x\\y" name=Some("C:\\x\\y") parent=Some("") stem=Some("C:\\x\\y") ext=None abs=false root=false trail=false comps=[Normal("C:\\x\\y")] ancestors=["C:\\x\\y", ""] norm=Some("C:\\x\\y")
+q "C:\\x\\\\y" name=Some("C:\\x\\\\y") parent=Some("") stem=Some("C:\\x\\\\y") ext=None abs=false root=false trail=false comps=[Normal("C:\\x\\\\y")] ancestors=["C:\\x\\\\y", ""] norm=Some("C:\\x\\\\y")
+q "c:\\X" name=Some("c:\\X") parent=Some("") stem=Some("c:\\X") ext=None abs=false root=false trail=false comps=[Normal("c:\\X")] ancestors=["c:\\X", ""] norm=Some("c:\\X")
+q "a\\b\\" name=Some("a\\b\\") parent=Some("") stem=Some("a\\b\\") ext=None abs=false root=false trail=false comps=[Normal("a\\b\\")] ancestors=["a\\b\\", ""] norm=Some("a\\b\\")
+q "/c:/x" name=Some("x") parent=Some("/c:") stem=Some("x") ext=None abs=true root=true trail=false comps=[RootDir, Normal("c:"), Normal("x")] ancestors=["/c:/x", "/c:", "/"] norm=Some("/c:/x")
+eq "a/b" "a//b" = true cmp=Equal
+eq "a/b" "a/b/" = true cmp=Equal
+eq "a/b" "a/./b" = true cmp=Equal
+eq "a/b" "./a/b" = false cmp=Greater
+eq "a/b/." "a/b" = true cmp=Equal
+eq "A" "a" = false cmp=Less
+eq "a/b/.." "a" = false cmp=Greater
+eq "//a" "/a" = true cmp=Equal
+eq "a/b" "a\\b" = false cmp=Less
+eq "C:\\x" "c:\\x" = false cmp=Less
+eq "C:\\x" "C:/x" = false cmp=Greater
+eq "C:\\x" "c:/x" = false cmp=Less
+eq "\\\\?\\C:\\x" "C:\\x" = false cmp=Greater
+eq "a/b" "a.b" = false cmp=Less
+eq "/a" "a" = false cmp=Less
+eq "a" "b" = false cmp=Less
+eq "a" "a/b" = false cmp=Less
+eq "./a" "a" = false cmp=Less
+eq "../a" "a" = false cmp=Less
+eq "C:\\x" "\\x" = false cmp=Less
+eq "C:\\x" "D:\\x" = false cmp=Less
+eq "\\\\?\\c:\\x" "\\\\?\\C:\\x" = false cmp=Greater
+strip "/a/b/c" - "/a" = Some("b/c") starts=true
+strip "/ab" - "/a" = None starts=false
+strip "a/b" - "a/./" = Some("b") starts=true
+strip "/a/../b" - "/a" = Some("../b") starts=true
+strip "a" - "/a" = None starts=false
+strip "/a" - "a" = None starts=false
+strip "/a/b" - "/a/b" = Some("") starts=true
+strip "a/b/c" - "a/b/" = Some("c") starts=true
+strip "a/b" - "" = Some("a/b") starts=true
+strip "" - "" = Some("") starts=true
+strip "./a/b" - "a" = None starts=false
+strip "a/b" - "." = None starts=false
+strip "C:\\x\\y" - "c:\\x" = None starts=false
+strip "C:\\x\\y" - "C:" = None starts=false
+strip "C:\\x\\y" - "C:\\" = None starts=false
+strip "\\\\?\\C:\\x\\y" - "C:\\x" = None starts=false
+strip "C:x" - "C:" = None starts=false
+ends "/a/b/c" with "b/c" = true
+ends "/a/b/c" with "/a/b/c" = true
+ends "/a/bc" with "c" = false
+ends "a/b" with "/a/b" = false
+ends "a/b/" with "b" = true
+ends "a/b" with "" = true
+ends "C:\\x\\y" with "x/y" = false
+ends "C:\\x\\y" with "c:\\x\\y" = false
+join "/a" + "/b" = "/b"
+join "a" + "/b" = "/b"
+join "a/" + "b" = "a/b"
+join "" + "b" = "b"
+join "a" + "" = "a/"
+join "a" + ".." = "a/.."
+join "/" + "b" = "/b"
+join "a/b" + "./c" = "a/b/./c"
+join "a" + "b/" = "a/b/"
+join "" + "" = ""
+join "a//" + "b" = "a//b"
+join "a\\" + "b" = "a\\/b"
+join "C:\\x" + "D:\\y" = "C:\\x/D:\\y"
+join "C:\\x" + "\\y" = "C:\\x/\\y"
+join "C:\\x" + "D:y" = "C:\\x/D:y"
+join "C:\\x" + "y" = "C:\\x/y"
+join "C:" + "y" = "C:/y"
+join "C:\\" + "y" = "C:\\/y"
+join "\\\\?\\C:\\x" + "a/b" = "\\\\?\\C:\\x/a/b"
+join "\\\\server\\share" + "x" = "\\\\server\\share/x"
+join "C:" + "\\y" = "C:/\\y"
+join "C:x" + "D:\\y" = "C:x/D:\\y"
+join "C:x" + "C:y" = "C:x/C:y"
+join "\\x" + "C:y" = "\\x/C:y"
+join "\\\\?\\C:\\x" + ".." = "\\\\?\\C:\\x/.."
+join "\\\\?\\C:\\x" + "." = "\\\\?\\C:\\x/."
+join "\\\\.\\COM3" + "x" = "\\\\.\\COM3/x"
+with_name "a/b" "c" = "a/c"
+with_name "a/b/" "c" = "a/c"
+with_name "/" "c" = "/c"
+with_name "" "c" = "c"
+with_name "a/.." "c" = "a/../c"
+with_name "a/." "c" = "c"
+with_name "a" "c" = "c"
+with_name "C:\\x" "y" = "y"
+with_name "C:" "y" = "y"
+with_name "a/b" "" = "a/"
+with_ext "a/b.txt" "md" = "a/b.md"
+with_ext "a/b.txt" "" = "a/b"
+with_ext "a/b" "md" = "a/b.md"
+with_ext ".bashrc" "x" = ".bashrc.x"
+with_ext "foo." "x" = "foo.x"
+with_ext "a/b.tar.gz" "zip" = "a/b.tar.zip"
+with_ext "/" "x" = "/"
+with_ext "a/b/" "x" = "a/b.x"
+with_ext "" "x" = ""
+with_ext "a/.." "x" = "a/.."
+with_ext "a/b" "" = "a/b"
+with_ext "a.b/c" "x" = "a.b/c.x"
+push abs = "/c"
+enc [63, 61, 66, e9] to_str=None lossy="caf�" debug="caf\xE9"
+enc [78, ed, a0, 80, 79] to_str=None lossy="x���y" debug="x\xED\xA0\x80y"
+enc [f0, 9f, 98, 80] to_str=Some("😀") lossy="😀" debug="😀"
+enc [61, c3] to_str=None lossy="a�" debug="a\xC3"
+enc [e2, 82] to_str=None lossy="�" debug="\xE2\x82"
+enc debug /tmp/caf\xE9.txt = "/tmp/caf\xE9.txt"

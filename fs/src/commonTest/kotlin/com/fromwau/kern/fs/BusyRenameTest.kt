@@ -1,13 +1,14 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.flatMap
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 // Linux answers EBUSY for a rename over a file that is a mount point, such as one bind-mounted into a container.
 class BusyRenameTest {
@@ -20,7 +21,7 @@ class BusyRenameTest {
     private fun write(mode: WriteMode): Result<Written, FileError.WriteFileError> = WritePlan(
         path = file,
         folder = BusyFolder(PathFolder(dir)),
-        name = file.name,
+        name = file.nameOrEmpty(),
         mode = mode,
         ownerOnly = false,
         keptPermissions = null,
@@ -55,7 +56,7 @@ class BusyRenameTest {
 /** A folder whose held files cannot be renamed, as Linux refuses a rename over a mount point. */
 private class BusyFolder(private val inner: WriteFolder) : WriteFolder by inner {
     override fun createHeldFile(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): HeldFile = object : HeldFile by inner.createHeldFile(name, permissions, newMode) {

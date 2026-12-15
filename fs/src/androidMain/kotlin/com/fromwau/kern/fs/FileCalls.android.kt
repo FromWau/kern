@@ -1,19 +1,17 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
-import kotlinx.io.files.Path
 
 internal actual val fileCalls: FileCalls = NioFileCalls
 
-/**
- * kotlinx-io's calls, but a folder listed through java.nio, whose listing fails on a failed read where `File.list`
- * answers a short one.
- */
-internal object NioFileCalls : FileCalls by KotlinxFileCalls {
+/** A folder listed through java.nio, whose listing fails on a failed read where `File.list` answers a short one. */
+internal object NioFileCalls : JavaFileCalls() {
     override fun list(folder: Path): Collection<Path> = try {
         Files.newDirectoryStream(folder.toNio()).use { entries ->
-            entries.map { Path(folder, it.fileName.toString()) }
+            entries.map { folder / it.fileName.toKernPath() }
         }
     } catch (e: DirectoryIteratorException) {
         throw e.cause ?: e

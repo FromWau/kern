@@ -1,0 +1,6 @@
+join "a" + "" = "a\\"
+join "a/" + "b" = "a/b"
+join "" + "b" = "b"
+join "/a" + "/b" = "/b"
+join "C:\\" + "y" = "C:\\y"
+join "C:\\x" + "\\y" = "C:\\y"

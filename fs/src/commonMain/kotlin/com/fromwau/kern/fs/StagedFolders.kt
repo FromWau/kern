@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -8,7 +9,6 @@ import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Duration
-import kotlinx.io.files.Path
 
 /**
  * Builds a new folder at this path in one step, so nobody ever sees it half built. [build] fills a stage folder
@@ -95,7 +95,7 @@ internal fun Path.makeStage(osLock: (lockFile: Path) -> OsLock = { tryOsLock(it)
     existingOrUnknown()?.let { return it }
     val stage = stagedBeside(STAGE_SUFFIX, LongName.Stage).getOrElse { return Err(it) }
     val claimFile = stage.stageClaim()
-    val created = parent?.createDirectories()
+    val created = folderOrNull()?.createDirectories()
     if (created is Result.Error) return created
     val unopened = { lockFile: Path, failure: Exception -> writeFailed(this, failure, at = FailedAt.Claim(lockFile)) }
     val claim = when (val taken = claimFile.acquireLock(Duration.ZERO, unopened = unopened, osLock = osLock)) {
@@ -112,7 +112,11 @@ internal fun Path.makeStage(osLock: (lockFile: Path) -> OsLock = { tryOsLock(it)
 }
 
 /** The claim file `.<name>.<id>.lock` beside this stage `.<name>.<id>.dir`, held while its build runs. */
-internal fun Path.stageClaim(): Path = sibling(name.removeSuffix(STAGE_SUFFIX) + CLAIM_SUFFIX)
+internal fun Path.stageClaim(): Path {
+    val name = nameOrEmpty()
+    val stem = if (name.endsWithText(STAGE_SUFFIX)) name.slice(0, name.byteSize() - STAGE_SUFFIX.length) else name
+    return withName(stem + CLAIM_SUFFIX)
+}
 
 /** Renames [stage] to this path, unless something is there by now; [afterCheck] runs between the two, for tests. */
 @OptIn(InternalKernApi::class)

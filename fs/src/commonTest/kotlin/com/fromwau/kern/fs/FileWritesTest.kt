@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -26,7 +27,6 @@ import kotlinx.io.IOException
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
 import kotlinx.io.buffered
-import kotlinx.io.files.Path
 import kotlinx.io.readByteArray
 import kotlinx.io.readString
 import kotlinx.io.writeString
@@ -137,7 +137,7 @@ class FileWritesTest {
         val plan = WritePlan(
             path = file,
             folder = PathFolder(dir),
-            name = file.name,
+            name = file.nameOrEmpty(),
             mode = WriteMode.Replace,
             ownerOnly = false,
             keptPermissions = 0b010_000_000,
@@ -232,8 +232,9 @@ class FileWritesTest {
 
             assertEquals(SystemCause.Denied, failure.cause)
             val backup = assertIs<FailedAt.Backup>(failure.at).path
-            assertEquals(folder, backup.parent)
-            assertTrue(backup.name.startsWith(".a.toml.") && backup.name.endsWith(".bak.part"))
+            assertEquals(folder, backup.parentOrNull())
+            val backupName = backup.nameOrEmpty()
+            assertTrue(backupName.startsWithText(".a.toml.") && backupName.endsWithText(".bak.part"))
             assertEquals("old", file.readRaw())
         }
     }
@@ -316,7 +317,7 @@ class FileWritesTest {
 
         assertEquals(Ok(Unit), nested.createDirectories())
         assertEquals(Ok(Unit), nested.createDirectories())
-        assertTrue(followedMetadataOrNull(nested)?.isDirectory == true)
+        assertTrue(followedFoundOrNull(nested)?.type == FileType.Directory)
     }
 
     @Test
@@ -771,7 +772,7 @@ class FileWritesTest {
     fun `an undo of a write that made the file removes what it left`() {
         val target = (dir / "fresh.toml").writeRaw("half")
 
-        assertNull(undoFailure(Undo.Remove, PathFolder(target.parent), target.name))
+        assertNull(undoFailure(Undo.Remove, PathFolder(target.parentOrNull()), target.nameOrEmpty()))
 
         assertFalse(followedExists(target))
     }
@@ -781,7 +782,11 @@ class FileWritesTest {
         val target = (dir / "gone.toml").writeRaw("a = 1")
         val backupPath = dir / ".gone.toml.$A_WRITE_ID.bak"
 
-        val failure = undoFailure(Undo.Restore(backupPath, UnreadableFile), PathFolder(target.parent), target.name)
+        val failure = undoFailure(
+            Undo.Restore(backupPath, UnreadableFile),
+            PathFolder(target.parentOrNull()),
+            target.nameOrEmpty(),
+        )
 
         assertNotNull(failure)
         assertEquals("a = 1", target.readRaw())
@@ -803,7 +808,9 @@ class FileWritesTest {
         val backup = copyFile(from = target, to = backupPath)
         target.writeRaw("new")
 
-        assertNull(undoFailure(Undo.Restore(backupPath, backup), PathFolder(target.parent), target.name))
+        assertNull(
+            undoFailure(Undo.Restore(backupPath, backup), PathFolder(target.parentOrNull()), target.nameOrEmpty()),
+        )
 
         assertEquals("old", target.readRaw())
         assertFalse(followedExists(backupPath))

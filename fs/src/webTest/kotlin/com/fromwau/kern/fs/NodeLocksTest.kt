@@ -4,6 +4,8 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -15,7 +17,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.TimeSource
-import kotlinx.io.files.Path
 
 // Another process takes the lock here, so the answers are those of the OS and not of this process's own gate.
 class NodeLocksTest {
@@ -81,7 +82,7 @@ class NodeLocksTest {
         if (hostOs != HostOs.Linux) return println(NO_OFD_LOCKS)
         val lock = lockFile.tryLock().assertSuccess()
 
-        nodeFs.closeSync(nodeFs.openSync(lockFile.toString(), nodeFs.constants.O_RDONLY, 0))
+        nodeFs.closeSync(nodeFs.openSync(lockFile.toNodeBuffer(), nodeFs.constants.O_RDONLY, 0))
 
         assertEquals("busy", lockfInAnotherProcess(lockFile.toString()))
         lock.close()

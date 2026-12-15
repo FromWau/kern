@@ -9,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertFalse
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 class LinkAtTheNameTest {
     private val dir = newTempDir()

@@ -3,7 +3,6 @@ package com.fromwau.kern.fs.test
 import com.fromwau.kern.fs.Leftover
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.leftovers
 import com.fromwau.kern.fs.leftoversIn
 import com.fromwau.kern.fs.readText

@@ -1,8 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.text.InternalKernApi
-import kotlinx.io.files.Path
 
 // Preview1 has no execute bit and no call to run a program.
 internal actual fun mayExecuteAt(path: Path): Boolean = false

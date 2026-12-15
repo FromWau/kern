@@ -3,11 +3,11 @@ package com.fromwau.kern.socket
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
 import kotlinx.coroutines.runBlocking
-import kotlinx.io.files.Path
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -17,8 +17,8 @@ import kotlin.test.assertEquals
 object SocketsWithoutNativeAccess {
     @JvmStatic
     fun main(args: Array<String>) = runBlocking {
-        println(UnixSocket.connect(Path(args[0], "file").toString()))
-        println(UnixSocketServer.listen(Path(args[0], "server").toString()))
+        println(UnixSocket.connect(Path(args[0], "file")))
+        println(UnixSocketServer.listen(Path(args[0], "server")))
         println(UnixSocket.pair())
         println(OwnedFd(0).dup())
     }

@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.map
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -12,7 +13,6 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.usePinned
 import kotlinx.io.Buffer
-import kotlinx.io.files.Path
 import kotlinx.io.readString
 import platform.windows.CloseHandle
 import platform.windows.ConnectNamedPipe

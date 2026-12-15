@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
@@ -13,7 +14,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import platform.posix.S_IRGRP
 import platform.posix.S_IROTH
@@ -32,7 +32,7 @@ class TempRunsLinuxTest {
         cacheHome = dir / "cache",
         tempHome = dir / "tmp",
     ).forApp("app").assertSuccess()
-    private val root = checkNotNull(app.temp.parent)
+    private val root = checkNotNull(app.temp.parentOrNull())
     private val crashed = root / Uuid.random().toString()
 
     @AfterTest
@@ -43,19 +43,19 @@ class TempRunsLinuxTest {
     @Test
     fun `a run temp another process claims is RunTempClaimed naming that process and creates no folder`() {
         createDirectoriesRaw(root)
-        val holder = holdLockInChild(root / ".${app.temp.name}.lock", dir / "held")
+        val holder = holdLockInChild(root / ".${app.temp.nameOrEmpty()}.lock", dir / "held")
 
         try {
             assertEquals(Err(FileError.RunTempClaimed(app.temp, holder.toLong())), app.withRunTemp { })
         } finally {
             stopLockHolder(holder)
         }
-        assertFalse(SystemFileSystem.exists(app.temp))
+        assertFalse(SystemFileSystem.exists(app.temp.io))
     }
 
     @Test
     fun `the claim file is rw-r--r-- beside the owner's folder under a umask that lets the group write`() {
-        val claim = root / ".${app.temp.name}.lock"
+        val claim = root / ".${app.temp.nameOrEmpty()}.lock"
 
         val mode = withUmask(UMASK_002) { app.withRunTemp { claim.mode() } }
 
@@ -85,13 +85,13 @@ class TempRunsLinuxTest {
     fun `clearing stale runs when a claim cannot be created is WriteFailed naming the temp root`() {
         createDirectoriesRaw(crashed)
         assertClaimNotCreatable { app.clearStaleTempRuns() }
-        assertTrue(SystemFileSystem.exists(crashed))
+        assertTrue(SystemFileSystem.exists(crashed.io))
     }
 
     @Test
     fun `a claim file this user may not open is LockFailed naming it`() {
         createDirectoriesRaw(root)
-        val lockFile = (root / ".${app.temp.name}.lock").writeRaw("")
+        val lockFile = (root / ".${app.temp.nameOrEmpty()}.lock").writeRaw("")
         assertLockFileRefused(lockFile) { app.withRunTemp { } }
     }
 
@@ -101,7 +101,7 @@ class TempRunsLinuxTest {
         val last = root / Uuid.fromLongs(-1, -1).toString()
         createDirectoriesRaw(first)
         createDirectoriesRaw(last)
-        val lockFile = (root / ".${first.name}.lock").writeRaw("")
+        val lockFile = (root / ".${first.nameOrEmpty()}.lock").writeRaw("")
         lockFile.setMode(0)
         try {
             // A runner that may open it anyway, such as root, leaves nothing to observe.
@@ -122,7 +122,7 @@ class TempRunsLinuxTest {
     @Test
     fun `clearing stale runs when a claim file may not be opened counts it as failed and clears nothing there`() {
         createDirectoriesRaw(crashed)
-        val lockFile = (root / ".${crashed.name}.lock").writeRaw("")
+        val lockFile = (root / ".${crashed.nameOrEmpty()}.lock").writeRaw("")
         lockFile.setMode(0)
         try {
             // A runner that may open it anyway, such as root, leaves nothing to observe.
@@ -135,7 +135,7 @@ class TempRunsLinuxTest {
             val failure = assertIs<FileError.LockFailed>(cleanup.failed.single().error)
             assertEquals(lockFile, failure.path)
             assertEquals(SystemCause.Denied, failure.cause)
-            assertTrue(SystemFileSystem.exists(crashed))
+            assertTrue(SystemFileSystem.exists(crashed.io))
         } finally {
             lockFile.setMode(S_IRUSR or S_IWUSR)
         }
@@ -162,7 +162,7 @@ class TempRunsLinuxTest {
             assertEquals(listOf(first), firstCall.failed.map { it.folder })
             assertEquals(listOf(stuck.realPath().assertSuccess()), firstCall.failed.map { it.error.path })
             assertIs<FileError.WriteFailed>(firstCall.failed.single().error)
-            assertFalse(SystemFileSystem.exists(last))
+            assertFalse(SystemFileSystem.exists(last.io))
             assertEquals(StaleCleanup(cleared = emptyList(), failed = firstCall.failed), secondCall)
         } finally {
             locked.setMode(S_IRWXU)
@@ -184,8 +184,8 @@ class TempRunsLinuxTest {
             assertEquals(root, failure.path)
             assertEquals(SystemCause.Denied, failure.cause)
             val claimFile = assertIs<FailedAt.Claim>(failure.at).path
-            assertEquals(root, claimFile.parent)
-            assertTrue(claimFile.name.endsWith(".lock"))
+            assertEquals(root, claimFile.parentOrNull())
+            assertTrue(claimFile.nameOrEmpty().endsWithText(".lock"))
             assertEquals("$claimFile: Permission denied", failure.exception?.message)
         } finally {
             root.setMode(S_IRWXU)

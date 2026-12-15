@@ -1,6 +1,7 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import java.nio.file.Files
@@ -10,7 +11,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.io.files.Path
 
 class BaseDirsFactoryJvmTest {
     private val xdgDataDirs = listOf(Path("/usr/local/share"), Path("/usr/share"))

@@ -2,6 +2,8 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
@@ -10,7 +12,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
-import kotlinx.io.files.Path
 
 class WasiLinksTest {
     private val dir = newTempDir()
@@ -36,7 +37,7 @@ class WasiLinksTest {
             assertEquals(SystemCause.Denied, assertIs<FileError.WriteFailed>(made.errorOrNull()).cause)
         } else {
             made.assertSuccess()
-            assertEquals("../a.txt", readLinkText(link))
+            assertEquals(OsString("../a.txt"), readLinkTarget(link))
         }
     }
 
@@ -45,14 +46,14 @@ class WasiLinksTest {
         val target = "a/".repeat(2047) + "a"
         val link = (dir / "link").symlinkHolding(target)
 
-        assertEquals(target, readLinkText(link))
+        assertEquals(OsString(target), readLinkTarget(link))
     }
 
     @Test
     fun `a link target that does not fit the longest read answers NameTooLong`() {
         val link = (dir / "link").symlinkHolding("a/".repeat(150))
 
-        val failure = assertFailsWith<OsCallFailure> { readLinkText(link, maxBytes = 256) }
+        val failure = assertFailsWith<OsCallFailure> { readLinkWithin(link, maxBytes = 256) }
         assertEquals(SystemCause.NameTooLong, failure.ioCause)
         assertEquals(Errno.ENAMETOOLONG.wasi, failure.errno)
     }
@@ -60,14 +61,14 @@ class WasiLinksTest {
     @Test
     fun `a relative symlink holds its target as written`() {
         val link = (dir / "link").also { it.createSymlink(Path("sub/a.txt")) }
-        assertEquals("sub/a.txt", readLinkText(link))
+        assertEquals(OsString("sub/a.txt"), readLinkTarget(link))
     }
 
     @Test
     fun `a target longer than the first buffer reads whole`() {
         val target = "n".repeat(200) + "/" + "m".repeat(200)
         val link = (dir / "link").symlinkHolding(target)
-        assertEquals(target, readLinkText(link))
+        assertEquals(OsString(target), readLinkTarget(link))
     }
 
     @Test
@@ -127,7 +128,9 @@ class WasiLinksTest {
     fun `a relative path comes back absolute`() {
         (dir / "a.txt").writeRaw("x")
         assertEquals(Path("/"), realPath(Path(".")))
-        assertEquals(dir / "a.txt", realPath(Path("tmp/${dir.parent?.name}/${dir.name}/a.txt")))
+        val relative = Path("tmp/${dir.parentOrNull()?.nameOrEmpty()}/${dir.nameOrEmpty()}/a.txt")
+
+        assertEquals(dir / "a.txt", realPath(relative))
     }
 
     @Test

@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.jvm.JvmInline
-import kotlinx.io.files.Path
 
 /**
  * Who may read, write and run what this path reaches, following symlinks. No owner or group comes with it, so the

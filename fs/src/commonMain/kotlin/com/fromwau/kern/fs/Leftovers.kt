@@ -1,13 +1,14 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
-import com.fromwau.kern.text.utf8Size
-import kotlinx.io.files.Path
 import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -78,6 +79,9 @@ public sealed interface Leftover {
         override val startedAt: Instant?,
         override val via: Path? = null,
     ) : Leftover {
+        override fun toString(): String =
+            printed("Backup", "file" to file, "copy" to copy, "startedAt" to startedAt, "via" to via)
+
         /** True: an in-place write emptied [file] before it stopped, so [file] can be cut short. */
         override val fileMayBeDamaged: Boolean get() = true
     }
@@ -94,6 +98,9 @@ public sealed interface Leftover {
         override val startedAt: Instant?,
         override val via: Path? = null,
     ) : Leftover {
+        override fun toString(): String =
+            printed("PartialBackup", "file" to file, "copy" to copy, "startedAt" to startedAt, "via" to via)
+
         /** False: [file] is emptied only once its backup is complete, so it was not written yet. */
         override val fileMayBeDamaged: Boolean get() = false
     }
@@ -109,6 +116,9 @@ public sealed interface Leftover {
         override val startedAt: Instant?,
         override val via: Path? = null,
     ) : Leftover {
+        override fun toString(): String =
+            printed("Temp", "file" to file, "copy" to copy, "startedAt" to startedAt, "via" to via)
+
         /** False: the new content never replaced [file], which is as it was. */
         override val fileMayBeDamaged: Boolean get() = false
     }
@@ -123,6 +133,8 @@ public sealed interface Leftover {
         override val startedAt: Instant?,
         override val via: Path? = null,
     ) : Leftover {
+        override fun toString(): String = printed("UnnamedTemp", "copy" to copy, "startedAt" to startedAt, "via" to via)
+
         /** Null: `.<id>.tmp` does not say which file it was for. */
         override val file: Path? get() = null
 
@@ -142,6 +154,9 @@ public sealed interface Leftover {
         override val startedAt: Instant?,
         override val via: Path? = null,
     ) : Leftover {
+        override fun toString(): String =
+            printed("StagedFolder", "file" to file, "copy" to copy, "startedAt" to startedAt, "via" to via)
+
         /** False: the folder was never put in place, so whatever is at [file] is not this build's. */
         override val fileMayBeDamaged: Boolean get() = false
     }
@@ -158,6 +173,9 @@ public sealed interface Leftover {
         override val startedAt: Instant?,
         override val via: Path? = null,
     ) : Leftover {
+        override fun toString(): String =
+            printed("StagedLink", "file" to file, "copy" to copy, "startedAt" to startedAt, "via" to via)
+
         /** False: the new link never replaced [file], which is as it was. */
         override val fileMayBeDamaged: Boolean get() = false
     }
@@ -290,7 +308,7 @@ private fun Path.isFolderToScan(): Boolean =
 private fun ListedTree.scan(): LeftoverScan {
     val found = folders
         .flatMap { it.entries }
-        .filter { it.name.isLeftoverName() }
+        .filter { it.nameOrEmpty().isLeftoverName() }
         .mapNotNull { it.asLeftover(via = it.linkToCopies(followsName = false)) }
     val throughLinks = mutableListOf<Leftover>()
     val failed = unlisted.toMutableList()
@@ -388,7 +406,7 @@ public data class LeftoverScan(
  * resolved, since a stage is for the link or folder at [file] itself, never what a link there leads to.
  */
 private fun Leftover.sameFileKey(file: Path): Path = when (this) {
-    is Leftover.StagedFolder, is Leftover.StagedLink -> file.folderOrDot().oneName() / file.name
+    is Leftover.StagedFolder, is Leftover.StagedLink -> file.folderOrDot().oneName() / file.nameOrEmpty()
     else -> file.oneName()
 }
 
@@ -399,7 +417,9 @@ private fun Leftover.sameFileKey(file: Path): Path = when (this) {
 public data class ScanFailure(
     val path: Path,
     val error: FileError,
-)
+) {
+    override fun toString(): String = printed("ScanFailure", "path" to path, "error" to error)
+}
 
 /**
  * The [Leftover]s writes of this file left beside it, ordered as [leftoversIn] orders them, also when the file does not
@@ -418,12 +438,12 @@ public fun Path.leftovers(): Result<List<Leftover>, FileError> {
     val looked = metadata()
     if (looked is Result.Error && looked.error !is FileError.NotFound) return looked
     val target = writeTarget()
-    val holder = target.parent ?: return Ok(emptyList())
+    val holder = target.folderOrNull() ?: return Ok(emptyList())
     val via = linkToCopies()
     return holder.list().map { entries ->
         entries
             .mapNotNull { it.asLeftover(via) }
-            .filter { it.file?.name == target.name }
+            .filter { it.file?.nameOrNull() == target.nameOrNull() }
             .sortedWith(OLDEST_FIRST)
     }
 }
@@ -434,7 +454,7 @@ public fun Path.leftovers(): Result<List<Leftover>, FileError> {
  * is none.
  */
 internal fun WriteFolder.pendingBackup(
-    name: String,
+    name: OsString,
     path: Path,
     via: () -> Path?,
 ): FileError.PendingBackup? {
@@ -446,7 +466,7 @@ internal fun WriteFolder.pendingBackup(
     }
     val backup = entries
         .mapNotNull { pathOf(it).asLeftover(via = null) as? Leftover.Backup }
-        .filter { it.file.name == name }
+        .filter { it.file.nameOrNull() == name }
         .minWithOrNull(OLDEST_FIRST)
     return backup?.let { FileError.PendingBackup(path, it.copy(via = via())) }
 }
@@ -458,16 +478,16 @@ internal fun WriteFolder.pendingBackup(
  */
 internal fun Path.linkToCopies(followsName: Boolean = true): Path? = when {
     followsName && isSymlink(this) && fileType() != Ok(FileType.Directory) -> this
-    parent?.let(::isSymlink) == true -> parent
+    folderOrNull()?.let(::isSymlink) == true -> folderOrNull()
     else -> null
 }
 
 /** The leftover this entry is, read from its name and found by way of [via], or null when no write left it. */
 internal fun Path.asLeftover(via: Path?): Leftover? {
-    val parts = name.leftoverParts() ?: return null
+    val parts = nameOrEmpty().leftoverParts() ?: return null
     val startedAt = parts.id.writeStartedAt()
     val fileName = parts.fileName ?: return Leftover.UnnamedTemp(this, startedAt, via)
-    val file = sibling(fileName)
+    val file = withName(fileName)
     return when (parts.suffix) {
         BACKUP_SUFFIX -> Leftover.Backup(file, this, startedAt, via)
         PARTIAL_BACKUP_SUFFIX -> Leftover.PartialBackup(file, this, startedAt, via)
@@ -478,30 +498,32 @@ internal fun Path.asLeftover(via: Path?): Leftover? {
 }
 
 /** What a leftover's name says: the [suffix] of its kind, the [fileName] it was for, null for `.<id>.tmp`, and [id]. */
-private class LeftoverParts(
+internal class LeftoverParts(
     val suffix: String,
-    val fileName: String?,
+    val fileName: OsString?,
     val id: Uuid,
 )
 
 /** This name read as `.<file>.<id><suffix>` or `.<id>.tmp`, as kern's writes name their copies, or null. */
-private fun String.leftoverParts(): LeftoverParts? {
-    val suffix = LEFTOVER_SUFFIXES.firstOrNull { endsWith(it) } ?: return null
+internal fun OsString.leftoverParts(): LeftoverParts? {
+    val suffix = LEFTOVER_SUFFIXES.firstOrNull { endsWithText(it) } ?: return null
     // `.<file>.<id><suffix>`, where the id has one fixed length, so the file name is whatever comes before it.
-    val idStart = length - suffix.length - WRITE_ID_LENGTH
-    if (!startsWith(".")) return null
+    val idStart = byteSize() - suffix.length - WRITE_ID_LENGTH
+    if (!startsWithText(".")) return null
     // `.<id>.tmp`: the id right after the leading dot is a temp written for no file name.
     if (idStart == 1 && suffix == TEMP_SUFFIX) {
-        val id = substring(1, 1 + WRITE_ID_LENGTH).canonicalUuidOrNull() ?: return null
+        val id = slice(1, 1 + WRITE_ID_LENGTH).canonicalUuidOrNull() ?: return null
         return LeftoverParts(suffix, fileName = null, id)
     }
-    if (idStart < MIN_ID_START || this[idStart - 1] != '.') return null
-    val id = substring(idStart, idStart + WRITE_ID_LENGTH).canonicalUuidOrNull() ?: return null
-    return LeftoverParts(suffix, fileName = substring(1, idStart - 1), id)
+    if (idStart < MIN_ID_START || slice(idStart - 1, idStart) != DOT_NAME) return null
+    val id = slice(idStart, idStart + WRITE_ID_LENGTH).canonicalUuidOrNull() ?: return null
+    return LeftoverParts(suffix, fileName = slice(1, idStart - 1), id)
 }
 
-/** Whether this name is one kern's writes give the copies they leave, as [leftoversIn] reads names. */
-internal fun String.isLeftoverName(): Boolean = leftoverParts() != null
+private val DOT_NAME = OsString(".")
+
+/** The UUID this name spells the way [Uuid.toString] spells one, or null. */
+internal fun OsString.canonicalUuidOrNull(): Uuid? = toStringOrNull()?.canonicalUuidOrNull()
 
 /** The UUID this spells the way [Uuid.toString] spells one, lower case and dashed, or null. */
 internal fun String.canonicalUuidOrNull(): Uuid? = Uuid.parseHexDashOrNull(this)?.takeIf { it.toString() == this }
@@ -521,7 +543,7 @@ private fun Uuid.writeStartedAt(): Instant? = toLongs { most, _ ->
 
 /** The oldest write first, those with no time after every dated one, and copies with one time by name. */
 internal val OLDEST_FIRST: Comparator<Leftover> =
-    compareBy<Leftover, Instant?>(nullsLast()) { it.startedAt }.thenBy { it.copy.name }
+    compareBy<Leftover, Instant?>(nullsLast()) { it.startedAt }.thenBy { it.copy.nameOrEmpty() }
 
 internal const val BACKUP_SUFFIX = ".bak"
 
@@ -555,7 +577,7 @@ public const val MAX_STAGED_NAME_BYTES: Int =
 internal fun Path.besideWith(
     suffix: String,
     id: Uuid = newWriteId(),
-): Path = sibling(".$name.$id$suffix")
+): Path = withName(OsString(".") + nameOrEmpty() + ".$id$suffix")
 
 /**
  * The temp a rename write of this file makes beside it, `.<name>.<id>.tmp`, or `.<id>.tmp` when the name is too long
@@ -564,12 +586,12 @@ internal fun Path.besideWith(
 internal fun Path.tempBeside(): Path {
     val id = newWriteId()
     val named = besideWith(TEMP_SUFFIX, id)
-    if (named.name.utf8Size() <= LONGEST_NAME_BYTES) return named
+    if (named.nameOrEmpty().byteSize() <= LONGEST_NAME_BYTES) return named
     return unnamedTempBeside(id)
 }
 
 /** The temp `.<id>.tmp` beside this file, which names no file, for a write whose name is too long to name it. */
-internal fun Path.unnamedTempBeside(id: Uuid): Path = sibling(".$id$TEMP_SUFFIX")
+internal fun Path.unnamedTempBeside(id: Uuid): Path = withName(".$id$TEMP_SUFFIX")
 
 /**
  * The entry ending in [suffix] that a link switch or a stage makes beside this path, `.<name>.<id><suffix>`; or
@@ -581,9 +603,9 @@ internal fun Path.stagedBeside(
     longName: LongName,
     named: Path = this,
 ): Result<Path, FileError.NameTooLong> {
-    if (!named.name.isTooLongToStage()) return Ok(besideWith(suffix))
+    if (!named.nameOrEmpty().isTooLongToStage()) return Ok(besideWith(suffix))
     // The link, or the claim, adds `..`, the id and a suffix as long as the link's to this name.
-    val counted = name.utf8Size() + LONGEST_NAME_BYTES - MAX_STAGED_NAME_BYTES
+    val counted = nameOrEmpty().byteSize() + LONGEST_NAME_BYTES - MAX_STAGED_NAME_BYTES
     return Err(FileError.NameTooLong(named, longName, counted))
 }
 
@@ -592,7 +614,7 @@ internal fun Path.stagedBeside(
  * bytes in UTF-8 than a name may; null when it fits.
  */
 internal fun Path.partialBackupTooLong(target: Path): Err<FileError.NameTooLong>? {
-    val bytes = target.besideWith(PARTIAL_BACKUP_SUFFIX).name.utf8Size()
+    val bytes = target.besideWith(PARTIAL_BACKUP_SUFFIX).nameOrEmpty().byteSize()
     return if (bytes <= LONGEST_NAME_BYTES) null else Err(FileError.NameTooLong(this, LongName.PartialBackup, bytes))
 }
 

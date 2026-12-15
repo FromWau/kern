@@ -5,7 +5,7 @@ import com.fromwau.kern.exec.Command
 import com.fromwau.kern.exec.ChildStream
 import com.fromwau.kern.exec.SystemStarter
 import com.fromwau.kern.result.assertSuccess
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 /** `/bin/sh -c script`. */
 fun sh(script: String) = Command(listOf("/bin/sh", "-c", script))

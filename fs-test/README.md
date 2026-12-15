@@ -56,8 +56,8 @@ The rest of this page covers what the module gives you, the build setup, the rul
 ## Add to your build
 
 - KMP consumers put it in `commonTest`.
-- `kern:fs` and `kern:result-test` come along as `api`. `result-test` gives you `assertSuccess()`, as in the examples
-  below.
+- `kern:fs`, [`kern:path`](../path/README.md) and `kern:result-test` come along as `api`. `path` gives you the `Path`
+  every helper takes, and `result-test` gives you `assertSuccess()`, as in the examples below.
 - Everything here is in the package `com.fromwau.kern.fs.test`.
 - The assertions of `result-test`, such as `assertSuccess()`, are in `com.fromwau.kern.result`, so
   `import com.fromwau.kern.result.*` brings them in.

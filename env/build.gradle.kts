@@ -31,9 +31,9 @@ kotlin {
             // api: WorkingDirectoryError.Refused carries host's SystemCause. Which OS this is, the JVM's user and Node,
             // answered once for every kern module.
             api(project(":host"))
-            // api: workingDirectory returns a Result of a kotlinx-io Path.
+            // api: workingDirectory returns a Result of a kern Path.
+            api(project(":path"))
             api(project(":result"))
-            api(libs.kotlinx.io.core)
             // Values decoded as every kern module decodes text.
             implementation(project(":text"))
         }
@@ -41,6 +41,13 @@ kotlin {
         commonTest.dependencies {
             implementation(project(":test-support"))
         }
+
+        // The JVM and Android both read the working directory through java.nio.
+        val jvmAndroidMain = create("jvmAndroidMain") {
+            dependsOn(commonMain.get())
+        }
+        jvmMain.get().dependsOn(jvmAndroidMain)
+        androidMain.get().dependsOn(jvmAndroidMain)
 
         // Every native target but Windows asks getcwd; Windows has its own call.
         val posixMain = create("posixMain") {

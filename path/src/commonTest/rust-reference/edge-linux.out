@@ -1,0 +1,5 @@
+strip /a - '' = Ok("/a")
+strip a/ - a = Ok("")
+join a + '' then name: Some("a")
+with_name a/b x/y = "a/x/y"
+with_name a/b /etc = "/etc"

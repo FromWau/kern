@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -13,14 +15,12 @@ import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.encodeUtf8
-import com.fromwau.kern.text.utf8Size
 import kotlin.time.Instant
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
 import kotlinx.io.Sink
 import kotlinx.io.Source
 import kotlinx.io.buffered
-import kotlinx.io.files.Path
 
 /**
  * Replaces this file's content with [text] as UTF-8, creating the file and any missing parent folders, by rename
@@ -152,7 +152,7 @@ public fun Path.copyTo(
         is Result.Success -> looked.value
         is Result.Error -> return looked
     }
-    if (!found.isRegularFile) return Err(FileError.NotRegularFile(this, typeOf(found)))
+    if (found.type != FileType.Regular) return Err(FileError.NotRegularFile(this, typeOf(found)))
     target.refusedPath()?.let { return it }
     // Writing would empty the very file being read.
     if (isSameFile(this, target.namedEntry())) return info().map { Copied.Unchanged(it) }
@@ -248,17 +248,23 @@ internal fun Path.beginWrite(
     unchangedSince: FileStamp? = null,
 ): Result<OpenWrite, FileError.WriteFileError> {
     refusedPath()?.let { return it }
-    val entry = namedEntry()
-    if (entry != this) return Err(folderWriteError(entry))
+    if (endsInDotName()) return Err(folderWriteError(namedEntry()))
     val target = writeTarget()
     val looked = metadata()
+    // A trailing separator names a folder: a write there fails as its lookup did, or NotFound where the lookup
+    // found something else, so a write never lands on a file the path did not name.
+    if (hasTrailingSeparator && (looked as? Result.Success)?.value?.type != FileType.Directory) {
+        return looked as? Result.Error ?: Err(FileError.NotFound(this))
+    }
     if (looked is Result.Error && looked.error !is FileError.NotFound) {
         // The folders' own failure comes first, since it names the level that refused.
         val created = createFoldersFor(target, ownerOnly)
         return if (created is Result.Error) created else looked
     }
     val existing = (looked as? Result.Success)?.value
-    if (existing != null && !existing.isRegularFile) return Err(FileError.NotRegularFile(this, typeOf(existing)))
+    if (existing != null && existing.type != FileType.Regular) {
+        return Err(FileError.NotRegularFile(this, typeOf(existing)))
+    }
     val existed = existing != null
     val identityDecides = mode == WriteMode.Atomic || mode == WriteMode.Auto && renameReplacesAtomically
     val identity = if (existed && identityDecides) fileIdentity(target) else null
@@ -266,14 +272,14 @@ internal fun Path.beginWrite(
     // Asked before any folder or file is made, so a name that cannot be written leaves nothing behind.
     sidecarTooLong(target, way, existed)?.let { return it }
     if (target.changedSince(unchangedSince)) return Err(FileError.ChangedSince(this))
-    val folder = PathFolder(target.parent, keepGroup, backUp)
-    folder.pendingBackup(target.name, this) { linkToCopies() }?.let { return Err(it) }
+    val folder = PathFolder(target.folderOrNull(), keepGroup, backUp)
+    folder.pendingBackup(target.nameOrEmpty(), this) { linkToCopies() }?.let { return Err(it) }
     val created = createFoldersFor(target, ownerOnly)
     if (created is Result.Error) return created
     val plan = WritePlan(
         path = this,
         folder = folder,
-        name = target.name,
+        name = target.nameOrEmpty(),
         mode = mode,
         ownerOnly = ownerOnly,
         keptPermissions = kept?.permissions,
@@ -310,7 +316,7 @@ private fun Path.changedSince(stamp: FileStamp?): Boolean {
  */
 internal fun Path.folderWriteError(entry: Path): FileError.WriteFileError = when (val looked = entry.metadata()) {
     is Result.Success -> when {
-        looked.value.isDirectory -> FileError.NotRegularFile(this, FileType.Directory)
+        looked.value.type == FileType.Directory -> FileError.NotRegularFile(this, FileType.Directory)
         else -> FileError.NotADirectory(entry, entry.typeOf(looked.value))
     }
     is Result.Error -> when (looked.error) {
@@ -328,7 +334,7 @@ private fun Path.createFoldersFor(
     target: Path,
     ownerOnly: Boolean,
 ): EmptyResult<FileError.WriteFileError> {
-    val created = makeFolders(target.parent ?: return Ok(Unit), pathFolderMode(ownerOnly))
+    val created = makeFolders(target.folderOrNull() ?: return Ok(Unit), pathFolderMode(ownerOnly))
     val failed = (created as? Result.Error)?.error as? FileError.WriteFailed ?: return created
     return Err(failed.copy(path = this, at = FailedAt.Folder(failed.path)))
 }
@@ -399,7 +405,7 @@ private fun whyRenameLoses(identity: FileIdentity): AtomicRefusal? = when {
 internal class WritePlan(
     val path: Path,
     val folder: WriteFolder,
-    val name: String,
+    val name: OsString,
     val mode: WriteMode,
     val ownerOnly: Boolean,
     keptPermissions: Int?,
@@ -440,12 +446,12 @@ internal class WritePlan(
             keptOnto(copy, temp, existed) ?: return Ok(failingAt(FailedAt.Temp(temp)) { RenameWrite(copy, temp) })
         } catch (e: Exception) {
             made?.closeQuietly()
-            folder.deleteQuietly(temp.name)
+            folder.deleteQuietly(temp.nameOrEmpty())
             return Err(e.writeError(path))
         }
         val copy = checkNotNull(made)
         copy.closeQuietly()
-        folder.deleteQuietly(temp.name)
+        folder.deleteQuietly(temp.nameOrEmpty())
         if (mode == WriteMode.Atomic) return Err(FileError.AtomicRefused(path, lost))
         path.partialBackupTooLong(target)?.let { return it }
         return beginInPlace(existed = true)
@@ -456,11 +462,12 @@ internal class WritePlan(
      * long, as one that takes fewer bytes in a name than 255 does: where it was made, and the file held open there.
      */
     private fun createTemp(named: Path): Pair<Path, HeldFile> = try {
-        named to folder.createHeldFile(named.name, ownerOnlyFileMode(ownerOnly), newFileMode)
+        named to folder.createHeldFile(named.nameOrEmpty(), ownerOnlyFileMode(ownerOnly), newFileMode)
     } catch (e: Exception) {
         val short = target.unnamedTempBeside(newWriteId())
-        if (e.ioCause() != SystemCause.NameTooLong || short.name.length >= named.name.length) throw e
-        short to folder.createHeldFile(short.name, ownerOnlyFileMode(ownerOnly), newFileMode)
+        val shorter = short.nameOrEmpty().byteSize() < named.nameOrEmpty().byteSize()
+        if (e.ioCause() != SystemCause.NameTooLong || !shorter) throw e
+        short to folder.createHeldFile(short.nameOrEmpty(), ownerOnlyFileMode(ownerOnly), newFileMode)
     }
 
     /**
@@ -472,7 +479,7 @@ internal class WritePlan(
         temp: Path,
         existed: Boolean,
     ): AtomicRefusal? {
-        val groupKept = !existed || folder.copyGroup(name, temp.name)
+        val groupKept = !existed || folder.copyGroup(name, temp.nameOrEmpty())
         var lost = if (groupKept) null else AtomicRefusal.GroupNotKept
         if (lost == null || mode == WriteMode.Replace) {
             // After the group, since a chown can clear the setuid and setgid bits. A group that was not kept
@@ -483,7 +490,7 @@ internal class WritePlan(
                 existed -> folder.permissionBits(name)?.let { copy.setPermissions(it and keep and SET_ID_BITS.inv()) }
             }
             // After the permissions, which would set an ACL's mask, and before the execute bits added to it.
-            if (existed && !carryAttributes(target, folder.pathOf(temp.name))) {
+            if (existed && !carryAttributes(target, folder.pathOf(temp.nameOrEmpty()))) {
                 lost = lost ?: AtomicRefusal.Attributes
             }
         }
@@ -510,11 +517,12 @@ internal class WritePlan(
                 val forOwnerAlone = ownerOnly || fileIdentity(target)?.carriesAttributes == true
                 backup = failingAt(FailedAt.Backup(partPath)) {
                     try {
-                        folder.backUp(name, partPath.name, forOwnerAlone)
+                        folder.backUp(name, partPath.nameOrEmpty(), forOwnerAlone)
                     } catch (e: Exception) {
                         // A file system may take fewer bytes in a name than the 255 the backup's name was checked for.
                         if (e.ioCause() != SystemCause.NameTooLong) throw e
-                        return Err(FileError.NameTooLong(path, LongName.PartialBackup, partPath.name.utf8Size()))
+                        val bytes = partPath.nameOrEmpty().byteSize()
+                        return Err(FileError.NameTooLong(path, LongName.PartialBackup, bytes))
                     }
                 }
                 // Only a backup holding all the file had is ever named as one, so a crash during the copy cannot pass
@@ -532,13 +540,13 @@ internal class WritePlan(
             }
         } catch (e: Exception) {
             backup?.closeQuietly()
-            partPath?.let { folder.deleteQuietly(it.name) }
-            backupPath?.let { folder.deleteQuietly(it.name) }
+            partPath?.let { folder.deleteQuietly(it.nameOrEmpty()) }
+            backupPath?.let { folder.deleteQuietly(it.nameOrEmpty()) }
             return Err(e.writeError(path))
         }
         if (sink == null) {
             backup?.closeQuietly()
-            backupPath?.let { folder.deleteQuietly(it.name) }
+            backupPath?.let { folder.deleteQuietly(it.nameOrEmpty()) }
             return Err(FileError.ChangedSince(path))
         }
         val open = InPlaceWrite(sink, backup, backupPath)
@@ -617,7 +625,7 @@ internal class WritePlan(
                             written = failingAt(FailedAt.LinkTarget(target)) { copy.info() }
                         } else {
                             // The temp goes first, so nothing is left beside the file whatever the write in place does.
-                            folder.deleteQuietly(temp.name)
+                            folder.deleteQuietly(temp.nameOrEmpty())
                             inPlace = writtenInPlaceFrom(copy)
                         }
                     }
@@ -628,7 +636,7 @@ internal class WritePlan(
             }
             inPlace?.let { return it }
             if (failure != null || changed) {
-                folder.deleteQuietly(temp.name)
+                folder.deleteQuietly(temp.nameOrEmpty())
                 return Err(failure?.writeError(path) ?: FileError.ChangedSince(path))
             }
             // The content is in place once renamed, so a folder that will not sync costs durability, not the write.
@@ -667,7 +675,7 @@ internal class WritePlan(
         override fun abandoned(): FileError.RestoreFailed? {
             sink.closeQuietly()
             copy.closeQuietly()
-            folder.deleteQuietly(temp.name)
+            folder.deleteQuietly(temp.nameOrEmpty())
             return null
         }
     }
@@ -698,7 +706,7 @@ internal class WritePlan(
                 return Err(failed(e))
             }
             backup?.closeQuietly()
-            backupPath?.let { folder.deleteQuietly(it.name) }
+            backupPath?.let { folder.deleteQuietly(it.nameOrEmpty()) }
             return Ok(Written(WriteWay.InPlace, written))
         }
 
@@ -708,7 +716,7 @@ internal class WritePlan(
             val undone = undo() ?: return null
             // Only a backup proved gone goes unnamed: pointing a recovery at a path that holds nothing is worse than
             // saying there is none, and a lookup that cannot answer has proved nothing.
-            return restoreFailed(path, undone, backup = backupPath?.takeUnless { folder.isGone(it.name) })
+            return restoreFailed(path, undone, backup = backupPath?.takeUnless { folder.isGone(it.nameOrEmpty()) })
         }
 
         /** Puts the file back as it was, or removes a new one, as [undoFailure] does; why that failed, or null. */
@@ -789,7 +797,7 @@ internal abstract class OpenWrite(
  */
 public fun Path.delete(): EmptyResult<FileError> {
     refusedForRemoval()?.let { return it }
-    // kotlinx-io looks a path up before removing it, following links, so it cannot remove a dangling one.
+    // A link is removed as itself, never the folder it may point at, and one whose target is missing is still there.
     return if (isSymlink(this)) {
         deleteLink(this)?.let { Err(writeFailed(this, it)) } ?: Ok(Unit)
     } else {
@@ -800,7 +808,7 @@ public fun Path.delete(): EmptyResult<FileError> {
 /** Why this path may not be removed or moved: [refusedPath]'s answer, or a last name of `.` or `..`. */
 private fun Path.refusedForRemoval(): Err<FileError>? {
     refusedPath()?.let { return it }
-    return if (name.isDotName()) Err(FileError.InvalidName(this, NameProblem.DotName)) else null
+    return if (endsInDotName()) Err(FileError.InvalidName(this, NameProblem.DotName)) else null
 }
 
 private fun Path.deleteEntry(): EmptyResult<FileError> = try {
@@ -809,16 +817,10 @@ private fun Path.deleteEntry(): EmptyResult<FileError> = try {
 } catch (e: Exception) {
     metadata().fold(
         // It is there, so the removal itself is what failed: a directory with entries, or a read-only parent.
-        onSuccess = { whyNotDeleted(this, e)?.let { Err(writeFailed(this, it)) } ?: Ok(Unit) },
+        onSuccess = { Err(writeFailed(this, e)) },
         onError = { Err(it) },
     )
 }
-
-/**
- * Why removing [path] failed, given the [failure] kotlinx-io raised, or null when asking removed it after all.
- * The JVM's own delete reports no reason, so there the removal is tried once more in a way that says why.
- */
-internal expect fun whyNotDeleted(path: Path, failure: Exception): Exception?
 
 /**
  * Makes the one folder [path] in its existing parent with the permission bits [mode], which the umask narrows, where
@@ -854,7 +856,7 @@ internal expect fun createFolder(
 ): FolderMade
 
 /** Whether a folder, or a link to one, is at [path] now, for [makeFolder] to tell one already there from a failure. */
-internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.isDirectory == true
+internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.type == FileType.Directory
 
 /**
  * Moves this file or folder to [target] in one step, so nothing ever sees it half moved, and the old path is
@@ -891,9 +893,8 @@ public fun Path.moveTo(target: Path): EmptyResult<FileError> {
     val moving = if (source == null) FileType.Symlink else typeOf(source)
     val there = if (isSymlink(target)) FileType.Symlink else target.fileType().getOrNull()
     moveRefusal(moving, there, target)?.let { return Err(it) }
-    val created = target.parent?.let { makeFolders(it) }
+    val created = target.folderOrNull()?.let { makeFolders(it) }
     if (created is Result.Error) return created
-    // kotlinx-io looks the source up first, following links, so it cannot move a link whose target is missing.
     if (sourceIsLink) return moveLink(this, target)?.let { Err(writeFailed(target, it)) } ?: Ok(Unit)
     return try {
         fileCalls.move(this, target)
@@ -929,8 +930,9 @@ internal fun moveRefusal(
  * while its entries are removed, so a folder swapped for a link meanwhile never leads the removal elsewhere, and a tree
  * deeper than the system's longest path is removed too. Whatever is already gone, this path included, counts as
  * removed, so a missing path is `Ok`. Any other failure stops the walk and is returned, which can leave part of the
- * tree behind: a folder with entries that may not be listed is [FileError.Inaccessible]. A path whose last name is `.`
- * or `..` is [FileError.InvalidName] with [NameProblem.DotName], as POSIX `rm` refuses it, and nothing is removed.
+ * tree behind: a folder with entries that may not be listed is [FileError.Inaccessible], and one holding a name this
+ * runtime cannot list, as on wasmtime, is [FileError.UnlistableName]. A path whose last name is `.` or `..` is
+ * [FileError.InvalidName] with [NameProblem.DotName], as POSIX `rm` refuses it, and nothing is removed.
  */
 public fun Path.deleteRecursively(): EmptyResult<FileError> = deleteRecursivelyWith(::holdFolder)
 
@@ -969,17 +971,18 @@ private fun HeldFolder.removeEntries(at: Path): EmptyResult<FileError> {
     val names = try {
         list()
     } catch (e: Exception) {
+        (listFailed(at, e) as? FileError.UnlistableName)?.let { return Err(it) }
         return at.okIfGone(e)
     }
     for (name in names.sorted()) {
-        removeEntry(name, Path(at, name)).onError { return Err(it) }
+        removeEntry(name, at / name).onError { return Err(it) }
     }
     return Ok(Unit)
 }
 
 /** Removes the entry [name], which is at [at], and everything below it when it is a folder. */
 private fun HeldFolder.removeEntry(
-    name: String,
+    name: OsString,
     at: Path,
 ): EmptyResult<FileError> {
     if (removeOrFailure(name, folder = false) == null) return Ok(Unit)
@@ -999,7 +1002,7 @@ private fun HeldFolder.removeEntry(
 
 /** Removes [name] in this folder, answering why it could not, or null once it is gone, also when it was already. */
 private fun HeldFolder.removeOrFailure(
-    name: String,
+    name: OsString,
     folder: Boolean,
 ): Exception? = try {
     remove(name, folder)
@@ -1038,11 +1041,11 @@ internal fun makeFolders(
     mode: Int = FOLDER_MODE,
     folderMode: Int = mode,
 ): EmptyResult<FileError.WriteFileError> {
-    val above = if (folder.name.isDotName()) folderMode else mode
+    val above = if (folder.endsInDotName()) folderMode else mode
     val missing = mutableListOf<Path>()
     // Only the levels below the deepest existing directory: on Windows, an ancestor can be a UNC server name.
-    for (level in generateSequence(folder) { it.parent }) {
-        if (level.name.isDotName()) continue
+    for (level in generateSequence(folder) { it.levelAbove() }) {
+        if (level.endsInDotName()) continue
         val held = when (val here = level.directoryHere()) {
             is Result.Success -> here.value
             is Result.Error -> return here
@@ -1067,13 +1070,16 @@ internal fun makeFolders(
     return Ok(Unit)
 }
 
+/** The level [makeFolders] looks at after this one: the folder a trailing `.` names, else the folder this is in. */
+private fun Path.levelAbove(): Path? = withoutTrailingDotOrNull() ?: folderOrNull()
+
 /**
  * Whether a directory is already at this path. A path nothing is at answers false, and one holding something
  * else is [FileError.NotADirectory]. One that could not be looked up answers neither, since treating it as
  * missing would ask for a level that may well be there.
  */
 private fun Path.directoryHere(): Result<Boolean, FileError.WriteFileError> = metadata().fold(
-    onSuccess = { if (it.isDirectory) Ok(true) else Err(FileError.NotADirectory(this, typeOf(it))) },
+    onSuccess = { if (it.type == FileType.Directory) Ok(true) else Err(FileError.NotADirectory(this, typeOf(it))) },
     onError = { if (it is FileError.NotFound) Ok(false) else Err(it) },
 )
 
@@ -1101,7 +1107,7 @@ internal sealed interface Undo {
 internal fun undoFailure(
     undo: Undo,
     folder: WriteFolder,
-    name: String,
+    name: OsString,
 ): Exception? = try {
     val over = folder.pathOf(name)
     when (undo) {
@@ -1116,7 +1122,7 @@ internal fun undoFailure(
                 else -> throw LocatedFailure(FailedAt.LinkTarget(over), failed.failure)
             }
             undo.copy.closeQuietly()
-            folder.deleteQuietly(undo.backup.name)
+            folder.deleteQuietly(undo.backup.nameOrEmpty())
         }
         // A path that cannot be looked up is tried anyway, so its own failure is reported instead of ignored.
         Undo.Remove -> failingAt(FailedAt.LinkTarget(over)) { if (!folder.isGone(name)) folder.delete(name) }

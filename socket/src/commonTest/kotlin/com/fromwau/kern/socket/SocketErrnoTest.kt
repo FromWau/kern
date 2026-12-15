@@ -3,6 +3,7 @@ package com.fromwau.kern.socket
 import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.linuxNumber
@@ -136,7 +137,7 @@ class SocketErrnoTest {
     }
 
     private companion object {
-        const val PATH = "/run/kern-socket-test/absent.sock"
+        val PATH = Path("/run/kern-socket-test/absent.sock")
         const val EAFNOSUPPORT = 97
         const val EPROTOTYPE = 91
         const val ETOOMANYREFS = 109

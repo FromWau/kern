@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.linuxNumber
 import java.lang.foreign.Arena
@@ -29,7 +30,7 @@ class FolderListingJvmTest {
         val names = manyLongNames()
         for (name in names) (dir / name).writeRaw("")
 
-        assertEquals(names, dir.list().assertSuccess().map { it.name }.toSet())
+        assertEquals(names, dir.list().assertSuccess().map { it.nameOrEmpty().toString() }.toSet())
     }
 
     @Test
@@ -37,7 +38,7 @@ class FolderListingJvmTest {
         val names = manyLongNames()
         for (name in names) (dir / name).writeRaw("")
 
-        assertEquals(names, holdFolder(dir).use { it.list() }.toSet())
+        assertEquals(names.map(::OsString).toSet(), holdFolder(dir).use { it.list() }.toSet())
     }
 
     @Test
@@ -45,8 +46,8 @@ class FolderListingJvmTest {
         for (name in listOf("a", "b")) (dir / name).writeRaw("")
 
         holdFolder(dir).use { held ->
-            assertEquals(setOf("a", "b"), held.list().toSet())
-            assertEquals(setOf("a", "b"), held.list().toSet())
+            assertEquals(osNames("a", "b").toSet(), held.list().toSet())
+            assertEquals(osNames("a", "b").toSet(), held.list().toSet())
         }
     }
 
@@ -55,7 +56,7 @@ class FolderListingJvmTest {
         val longest = "n".repeat(255)
         (dir / longest).writeRaw("")
 
-        assertEquals(listOf(longest), dir.list().assertSuccess().map { it.name })
+        assertEquals(listOf(longest), dir.list().assertSuccess().map { it.nameOrEmpty().toString() })
     }
 
     /**
@@ -89,7 +90,7 @@ class FolderListingJvmTest {
         return at
     }
 
-    private fun FolderStream.names(): List<String> =
+    private fun FolderStream.names(): List<OsString> =
         use { stream -> folderNames(read = stream::read, failure = { IllegalStateException("errno $it") }) }
 
     @Test
@@ -98,7 +99,7 @@ class FolderListingJvmTest {
             fail("errno read at the end")
         }
 
-        assertEquals(listOf("a", "b"), stream.names())
+        assertEquals(osNames("a", "b"), stream.names())
     }
 
     @Test
@@ -114,7 +115,7 @@ class FolderListingJvmTest {
             errno = { Errno.EINTR.linuxNumber },
         )
 
-        assertEquals(listOf("a", "b"), stream.names())
+        assertEquals(osNames("a", "b"), stream.names())
     }
 
     @Test

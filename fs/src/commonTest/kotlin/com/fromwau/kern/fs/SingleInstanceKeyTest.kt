@@ -2,15 +2,17 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
-import kotlinx.io.files.Path
 
 class SingleInstanceKeyTest {
     private val dir = newTempDir()
@@ -59,10 +61,10 @@ class SingleInstanceKeyTest {
         val held = app.singleInstance(dir / "later" / "out").assertSuccess()
 
         held.use {
-            assertEquals(app.state, it.lockFile.parent)
-            assertEquals(app.state, it.pidFile.parent)
+            assertEquals(app.state, it.lockFile.parentOrNull())
+            assertEquals(app.state, it.pidFile.parentOrNull())
             assertEquals("${currentProcessIdOrNull()}\n", it.pidFile.readRaw())
-            assertTrue(it.lockFile.name.startsWith(".out-"))
+            assertTrue(it.lockFile.nameOrEmpty().startsWithText(".out-"))
         }
     }
 
@@ -80,6 +82,21 @@ class SingleInstanceKeyTest {
     @Test
     fun `an instance name is the last name and the FNV-1a hash of the resolved path`() {
         assertEquals("out-4c2894b7bcda536c", instanceNameOf(Path("/srv/site/out")))
+    }
+
+    @Test
+    fun `an instance name of a socket path is its last name and the hash of its bytes`() {
+        assertEquals("app.sock-9a76fb8d6d902c83", instanceNameOf(Path("/srv/app.sock")))
+    }
+
+    @Test
+    fun `two keys apart by one byte not in UTF-8 take two instances`() {
+        val names = listOf(0xE9, 0xE8).map { last ->
+            OsString.fromEncodedBytesOrNull(byteArrayOf(0x63, 0x61, 0x66, last.toByte()))
+                ?: return println("names not in UTF-8 are not names on this host")
+        }
+
+        assertNotEquals(instanceNameOf(Path("/srv") / names[0]), instanceNameOf(Path("/srv") / names[1]))
     }
 
     @Test
@@ -102,7 +119,7 @@ class SingleInstanceKeyTest {
     fun `a key whose last name is long takes an instance`() {
         if (!locksHere) return println(NO_LOCKS)
         app.singleInstance(dir / "a".repeat(250)).assertSuccess().use {
-            assertTrue(it.lockFile.name.encodeToByteArray().size <= LONGEST_NAME_BYTES)
+            assertTrue(it.lockFile.nameOrEmpty().byteSize() <= LONGEST_NAME_BYTES)
         }
     }
 }

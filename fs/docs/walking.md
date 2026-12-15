@@ -20,11 +20,11 @@ fun Path.mirrorTo(
     enter: (WalkEntry.Folder) -> Boolean = { true },
     keep: (relative: Path) -> Boolean = { false },
     approveRemovals: (plan: RemovalPlan) -> List<Removal> = { it.defaultApproved() },
-    outputOf: (relative: Path) -> String = { /* its names joined by `/` */ },
+    outputOf: (relative: Path) -> OsString = { /* its names joined by `/` */ },
     isCurrent: (source: WalkEntry.File, existing: FileInfo) -> Boolean = { source, existing ->
         /* size and modification time match, and the copy was made at least 2 s after the source changed */
     },
-    copy: (source: WalkEntry.File, out: Writer, name: String) -> EmptyResult<FileError> = { source, out, name ->
+    copy: (source: WalkEntry.File, out: Writer, name: OsString) -> EmptyResult<FileError> = { source, out, name ->
         out.copyFrom(source.path, name, keepAttributes = true).map { }
     },
 ): Result<MirrorReport, FileError>
@@ -101,7 +101,7 @@ for (entry in entries) {
 
 ```kotlin
 val report = published.writer().getOrElse { return warn(it) }.use { dst ->
-    root.mirrorTo(dst, enter = { it.path.name != ".git" }).getOrElse { return warn(it) }
+    root.mirrorTo(dst, enter = { it.path.nameOrNull() != OsString(".git") }).getOrElse { return warn(it) }
 }
 report.failures.forEach { warn(it.error) }
 report.notRemoved.forEach { warn(it) }
@@ -119,9 +119,10 @@ that is now a link leading out of the source. Its copy stays and is listed in `r
 ### Build a site
 
 ```kotlin
-fun pageOutput(relative: Path): String {
-    val name = relative.toString().replace('\\', '/')
-    return if (relative.extension == "md") "${name.removeSuffix(".md")}.html" else name
+fun pageOutput(relative: Path): OsString {
+    val page = if (relative.extensionOrNull() == OsString("md")) relative.withExtension("html") else relative
+    val names = page.components().filterIsInstance<Component.Normal>().map { it.name }
+    return names.reduce { joined, name -> joined + "/" + name }
 }
 
 val report = siteFolder.writer().getOrElse { return warn(it) }.use { site ->
@@ -131,14 +132,14 @@ val report = siteFolder.writer().getOrElse { return warn(it) }.use { site ->
         keep = { it == Path(".git") || it == Path("CNAME") },
         outputOf = ::pageOutput,
         isCurrent = { source, existing ->
-            if (source.path.extension == "md") {
+            if (source.path.extensionOrNull() == OsString("md")) {
                 existing.modifiedAt == source.modifiedAt
             } else {
                 existing.size == source.size && existing.modifiedAt == source.modifiedAt
             }
         },
         copy = { source, out, name ->
-            val written = if (source.path.extension == "md") {
+            val written = if (source.path.extensionOrNull() == OsString("md")) {
                 source.path
                     .readText(maxBytes = 1_048_576)
                     .flatMap { out.writeText(name, render(it), modifiedAt = source.modifiedAt) }
@@ -153,7 +154,8 @@ val report = siteFolder.writer().getOrElse { return warn(it) }.use { site ->
 
 - `symlinks = Symlinks.Inside` renders a link to a page as the page. Made again as a link, it would lead to a `.md`
   the site does not have.
-- `outputOf` writes each `a.md` as `a.html`. It turns a Windows `\` into the `/` a `Writer` takes.
+- `outputOf` writes each `a.md` as `a.html`. It joins the names with the `/` a `Writer` takes, on Windows too, and
+  keeps each name's bytes, so a name that is not text is copied as it is.
 - A folder keeps its name, as [One output each](#one-output-each) shows with `thing.md/`.
 - `keep` keeps the `.git` and the `CNAME` that only the site has.
 - `copy` gives each page its source's modification time. A rendered page never matches its source's size, so
@@ -240,7 +242,7 @@ val report = stickFolder.writer(create = false).getOrElse { return warn(it) }.us
 val leftAlone = report.held.map { it.relative } + report.failures.map { it.relative } +
     report.removalsDeclined.map { it.path }
 for ((relative, stamps) in lastRun) {
-    if (generateSequence(relative) { it.parent }.any { it in leftAlone }) copies[relative] = stamps
+    if (generateSequence(relative) { it.parentOrNull() }.any { it in leftAlone }) copies[relative] = stamps
 }
 ```
 

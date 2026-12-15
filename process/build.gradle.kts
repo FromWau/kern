@@ -1,10 +1,6 @@
-import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
-import org.jetbrains.kotlin.gradle.targets.js.dsl.KotlinJsBinaryMode
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
-import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec
-import org.jetbrains.kotlin.gradle.targets.wasm.wasmtime.WasmtimeEnvSpec
 import org.jetbrains.kotlin.konan.target.Family
 
 plugins {
@@ -81,34 +77,8 @@ kotlin {
                 }
         }
 
-    // The JVM tests run this child under Node and wasmtime, as a WASI test cannot start a process.
-    @OptIn(ExperimentalWasmDsl::class)
-    wasmWasi {
-        val main = compilations.getByName("main")
-        val exitChild = compilations.create("exitChild") {
-            associateWith(main)
-            defaultSourceSet.dependencies { implementation(project(":terminal")) }
-        }
-        val binary = binaries.executable(exitChild).single { it.mode == KotlinJsBinaryMode.DEVELOPMENT }
-        val module = binary.linkTask.flatMap { link ->
-            link.destinationDirectory.file(link.compilerOptions.moduleName.map { "$it.wasm" })
-        }
-        val node = project.the<WasmNodeJsEnvSpec>()
-        val wasmtime = project.the<WasmtimeEnvSpec>()
-        tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "jvmTestOnTarget" }.configureEach {
-            dependsOn(
-                with(node) { project.nodeJsSetupTaskProvider },
-                with(wasmtime) { project.wasmtimeSetupTaskProvider },
-            )
-            inputs.files(binary.linkTask)
-            val nodeExecutable = node.executable
-            val wasmtimeExecutable = wasmtime.executable
-            doFirst {
-                environment("KERN_PROCESS_WASI_EXIT_CHILD", module.get().asFile.absolutePath)
-                environment("KERN_NODE", nodeExecutable.get())
-                environment("KERN_WASMTIME", wasmtimeExecutable.get())
-            }
-        }
+    kernWasiChildForJvmTests("exitChild", "KERN_PROCESS_WASI_EXIT_CHILD") {
+        defaultSourceSet.dependencies { implementation(project(":terminal")) }
     }
 
     sourceSets {

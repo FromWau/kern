@@ -3,6 +3,7 @@ package com.fromwau.kern.socket
 import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.delete
 import com.fromwau.kern.fs.fileType
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -12,7 +13,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.io.files.Path
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -30,7 +30,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 @OptIn(ExperimentalAtomicApi::class)
 public class UnixSocketServer private constructor(
     private val listener: Listener,
-    private val path: String,
+    private val path: Path,
 ) : AutoCloseable {
     private val open = AtomicBoolean(true)
 
@@ -54,7 +54,7 @@ public class UnixSocketServer private constructor(
     override fun close() {
         if (!open.compareAndSet(expectedValue = true, newValue = false)) return
         listener.close()
-        val _ = Path(path).delete()
+        val _ = path.delete()
     }
 
     public companion object {
@@ -70,16 +70,16 @@ public class UnixSocketServer private constructor(
          *
          * @param path where the socket file goes.
          * @param dispatcher where the system calls of the listen run; defaults to `Dispatchers.IO`.
-         * @return the server; [ListenError.InvalidPath] where [path] is empty or holds a NUL or half a surrogate
-         *   pair, [ListenError.InUse] where a server answers at [path], [ListenError.AlreadyExists]
-         *   where something else that is not a dead socket file is there, [ListenError.NotFound] where its folder
-         *   does not exist, [ListenError.Denied] where this user may not make a file in it, [ListenError.PathTooLong]
-         *   where [path] does not fit in a socket address, [ListenError.Unsupported] on a JVM that cannot reach the
-         *   system's sockets, and [ListenError.Failed] where the socket cannot be made otherwise, such as when the
-         *   process has as many descriptors open as it may.
+         * @return the server; [ListenError.InvalidPath] where [path] is empty or holds a NUL, [ListenError.InUse]
+         *   where a server answers at [path], [ListenError.AlreadyExists] where something else that is not a dead
+         *   socket file is there, [ListenError.NotFound] where its folder does not exist, [ListenError.Denied] where
+         *   this user may not make a file in it, [ListenError.PathTooLong] where [path] does not fit in a socket
+         *   address, [ListenError.Unsupported] on a JVM that cannot reach the system's sockets, and
+         *   [ListenError.Failed] where the socket cannot be made otherwise, such as when the process has as many
+         *   descriptors open as it may.
          */
         public suspend fun listen(
-            path: String,
+            path: Path,
             dispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): Result<UnixSocketServer, ListenError> = madeOn(dispatcher) {
             pathProblemOf(path)?.let { return@madeOn Err(ListenError.InvalidPath(path, it)) }
@@ -91,9 +91,9 @@ public class UnixSocketServer private constructor(
                 }
 
                 // A connect to a regular file is refused too, so only a socket file is taken for a dead server's.
-                is Result.Error -> if (probe.error is SocketError.Refused && Path(path).isSocketFile()) {
+                is Result.Error -> if (probe.error is SocketError.Refused && path.isSocketFile()) {
                     // A failed delete leaves the file, which the listen below then reports.
-                    val _ = Path(path).delete()
+                    val _ = path.delete()
                 }
             }
             listenAt(path).map { UnixSocketServer(it, path) }

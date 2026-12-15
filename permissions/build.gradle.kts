@@ -51,6 +51,7 @@ kotlin {
             // api: the desktop SystemPermissions takes AppDirs, and forget answers a FileError.
             api(project(":dirs"))
             api(project(":fs"))
+            api(project(":path"))
             implementation(libs.kotlinx.serialization.json)
         }
 

@@ -1,7 +1,7 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.getOrElse
-import kotlinx.io.files.Path
 import kotlin.test.Test
 
 // The README's samples, run so they keep matching the API.

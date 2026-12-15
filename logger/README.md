@@ -165,7 +165,7 @@ Add a sink with `configure`. Here it is a `FileSink` from [`logger-file`](../log
 import com.fromwau.kern.logger.*
 import com.fromwau.kern.logger.file.FileSink
 import com.fromwau.kern.result.*
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 val file = FileSink(Path(stateDir, "app.log"), format = LogFormat.JSON)
 Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(file, SinkConfig(level = LogLevel.DEBUG))) }

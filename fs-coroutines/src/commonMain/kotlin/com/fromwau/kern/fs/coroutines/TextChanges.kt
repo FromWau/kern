@@ -4,6 +4,7 @@ import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileInfo
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.fs.readText
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import kotlinx.coroutines.CoroutineDispatcher
@@ -13,7 +14,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import kotlinx.io.files.Path
 
 /**
  * This file's text now, read as [readText] reads it, and again each time a later read gives something else, for as

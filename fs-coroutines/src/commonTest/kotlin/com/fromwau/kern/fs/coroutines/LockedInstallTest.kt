@@ -7,13 +7,13 @@ import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createDirectoryAtomically
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.list
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.tryLock
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.fs.writer
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -29,7 +29,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -185,7 +184,10 @@ class LockedInstallTest {
 
         assertEquals(Ok("a"), (dirs.cache / "packages" / "bar" / "1.0" / "a").readText())
         (dirs.cache / "packages").writer().assertSuccess().use { packages ->
-            assertEquals(setOf(".bar.lock", "bar", "bar.lock"), packages.list().assertSuccess().toSet())
+            assertEquals(
+                setOf(".bar.lock", "bar", "bar.lock"),
+                packages.list().assertSuccess().mapTo(mutableSetOf()) { it.toString() },
+            )
         }
     }
 }

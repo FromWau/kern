@@ -4,39 +4,54 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.text.InternalKernApi
-import kotlinx.io.files.Path
 
-// Android asks the system calls itself rather than sharing the JVM's implementation: `Os.chmod` is there from
-// API 21 and does one thing, while whether Android's own `java.nio.file` hands out a posix attribute view is
-// not something this project can run a test for. A view it declined would leave this doing nothing, quietly.
-internal actual fun permissionBits(path: Path): Int? =
-    osCall(path) { Os.stat(path.toString()).st_mode } and PERMISSION_BITS
+internal actual fun permissionBits(path: Path): Int? = byOsOrNio(
+    path,
+    os = { text -> osCall(path) { Os.stat(text).st_mode } and PERMISSION_BITS },
+    nio = ::nioPermissionBits,
+)
 
 // Os.access answers a refusal as an ErrnoException rather than false.
-internal actual fun mayExecuteAt(path: Path): Boolean = try {
-    Os.access(path.toString(), OsConstants.X_OK)
-} catch (_: ErrnoException) {
-    false
-}
+internal actual fun mayExecuteAt(path: Path): Boolean = byOsOrNio(
+    path,
+    os = { text ->
+        try {
+            Os.access(text, OsConstants.X_OK)
+        } catch (_: ErrnoException) {
+            false
+        }
+    },
+    nio = ::nioMayExecute,
+)
 
 @InternalKernApi
 public actual fun setFilePermissions(
     path: Path,
     bits: Int,
 ) {
-    osCall(path) { Os.chmod(path.toString(), bits) }
+    byOsOrNio(
+        path,
+        os = { text -> osCall(path) { Os.chmod(text, bits) } },
+        nio = { nioSetPermissions(it, bits) },
+    )
 }
 
 internal actual fun copyGroup(
     from: Path,
     to: Path,
-): Boolean = try {
-    val group = Os.stat(from.toString()).st_gid
-    if (Os.stat(to.toString()).st_gid != group) Os.chown(to.toString(), -1, group)
-    true
-} catch (_: ErrnoException) {
-    false
+): Boolean {
+    val fromText = from.toStringOrNull()
+    val toText = to.toStringOrNull()
+    if (fromText == null || toText == null) return nioCopyGroup(from.toNio(), to.toNio())
+    return try {
+        val group = Os.stat(fromText).st_gid
+        if (Os.stat(toText).st_gid != group) Os.chown(toText, -1, group)
+        true
+    } catch (_: ErrnoException) {
+        false
+    }
 }
 
 /** Runs the system call [block] on [path], throwing its failure typed by the `errno` it set. */

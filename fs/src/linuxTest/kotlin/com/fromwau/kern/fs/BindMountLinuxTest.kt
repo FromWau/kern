@@ -3,6 +3,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import kotlin.test.AfterTest
@@ -10,7 +12,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import platform.posix.getenv
 
@@ -62,7 +63,7 @@ class BindMountLinuxTest {
         )
         assertEquals(expected, answers)
         assertEquals("auto", mounted.readRaw())
-        val folder = checkNotNull(mounted.parent)
+        val folder = checkNotNull(mounted.parentOrNull()).io
         assertEquals(setOf("source", "mounted", "namespace.log"), SystemFileSystem.list(folder).map { it.name }.toSet())
     }
 }

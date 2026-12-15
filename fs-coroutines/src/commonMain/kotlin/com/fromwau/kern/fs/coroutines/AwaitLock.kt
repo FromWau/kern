@@ -14,6 +14,7 @@ import com.fromwau.kern.fs.singleInstance
 import com.fromwau.kern.fs.singleInstanceAttempt
 import com.fromwau.kern.fs.tryLock
 import com.fromwau.kern.fs.withLock
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -24,7 +25,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.io.files.Path
 import kotlin.time.Duration
 
 /**

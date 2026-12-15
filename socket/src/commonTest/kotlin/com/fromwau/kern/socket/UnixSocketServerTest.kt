@@ -6,6 +6,7 @@ import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.exists
 import com.fromwau.kern.fs.fileType
+import com.fromwau.kern.fs.list
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.fs.test.scratchDir
@@ -25,7 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -39,7 +40,7 @@ import kotlin.time.Duration.Companion.seconds
 /** [UnixSocketServer] and [UnixSocket] talking to each other. */
 class UnixSocketServerTest {
     private val scratch = scratchDir()
-    private val path = Path(scratch, "server").toString()
+    private val path = Path(scratch, "server")
     private val opened = mutableListOf<AutoCloseable>()
 
     @AfterTest
@@ -63,35 +64,35 @@ class UnixSocketServerTest {
     }
 
     @Test
-    fun `a socket path with half a surrogate pair is refused on listen and connect and makes no file`() =
-        runBlocking<Unit> {
-            val half = Path(scratch, "a\uD800").toString()
+    fun `a socket path with half a surrogate pair listens and connects there`() = runBlocking<Unit> {
+        val half = scratch / ("a" + Char(0xD800))
 
-            assertEquals(Err(ListenError.InvalidPath(half, PathProblem.Unpaired)), UnixSocketServer.listen(half))
-            assertEquals(Err(SocketError.InvalidPath(half, PathProblem.Unpaired)), UnixSocket.connect(half))
-            assertEquals(emptyList(), SystemFileSystem.list(scratch).map { it.name })
+        UnixSocketServer.listen(half).assertSuccess().use {
+            UnixSocket.connect(half).assertSuccess().also(opened::add)
+            assertEquals(Ok(listOf(half)), scratch.list())
         }
+    }
 
     @Test
     fun `a socket path holding a NUL is refused on listen and connect and makes no file`() = runBlocking<Unit> {
-        val nul = Path(scratch, "a\u0000b").toString()
+        val nul = Path(scratch, "a\u0000b")
 
         assertEquals(Err(ListenError.InvalidPath(nul, PathProblem.Nul)), UnixSocketServer.listen(nul))
         assertEquals(Err(SocketError.InvalidPath(nul, PathProblem.Nul)), UnixSocket.connect(nul))
-        assertEquals(emptyList(), SystemFileSystem.list(scratch).map { it.name })
+        assertEquals(emptyList(), SystemFileSystem.list(scratch.io).map { it.name })
     }
 
     @Test
     fun `an empty socket path is refused on listen and connect`() = runBlocking<Unit> {
-        assertEquals(Err(ListenError.InvalidPath("", PathProblem.Empty)), UnixSocketServer.listen(""))
-        assertEquals(Err(SocketError.InvalidPath("", PathProblem.Empty)), UnixSocket.connect(""))
+        assertEquals(Err(ListenError.InvalidPath(Path(""), PathProblem.Empty)), UnixSocketServer.listen(Path("")))
+        assertEquals(Err(SocketError.InvalidPath(Path(""), PathProblem.Empty)), UnixSocket.connect(Path("")))
     }
 
     @Test
     fun `a connect through a link loop is Failed Loop as connect answers`() = runBlocking<Unit> {
         val loop = Path(scratch, "loop")
         loop.createSymlink(Path("loop")).assertSuccess()
-        val through = Path(loop, "server").toString()
+        val through = Path(loop, "server")
 
         assertEquals(
             Err(SocketError.Failed(SocketCall.Connect, SystemCause.Loop, Errno.ELOOP.linuxNumber)),
@@ -110,7 +111,7 @@ class UnixSocketServerTest {
     fun `closing the server removes its socket file so a client finds nothing there`() = runBlocking<Unit> {
         UnixSocketServer.listen(path).assertSuccess().close()
 
-        assertFalse(Path(path).exists())
+        assertFalse(path.exists())
         assertEquals(Err(SocketError.NotFound(path)), UnixSocket.connect(path))
     }
 
@@ -122,7 +123,7 @@ class UnixSocketServerTest {
 
         first.close()
 
-        assertTrue(Path(path).exists())
+        assertTrue(path.exists())
     }
 
     @Test
@@ -183,7 +184,7 @@ class UnixSocketServerTest {
 
     @Test
     fun `listening in a folder that does not exist is NotFound`() = runBlocking<Unit> {
-        val inMissingFolder = Path(scratch, "absent", "server").toString()
+        val inMissingFolder = Path(scratch, "absent", "server")
 
         assertEquals(Err(ListenError.NotFound(inMissingFolder)), UnixSocketServer.listen(inMissingFolder))
     }
@@ -191,15 +192,15 @@ class UnixSocketServerTest {
     @Test
     fun `listening below a file is NotFound`() = runBlocking<Unit> {
         Path(scratch, "file").writeText("notes").assertSuccess()
-        val belowFile = Path(scratch, "file", "server").toString()
+        val belowFile = Path(scratch, "file", "server")
 
         assertEquals(Err(ListenError.NotFound(belowFile)), UnixSocketServer.listen(belowFile))
     }
 
     @Test
     fun `a path longer than a socket address holds is PathTooLong for a listen and a connect`() = runBlocking<Unit> {
-        val tooLong = Path(scratch, "s".repeat(SUN_PATH_BYTES)).toString()
-        Path(tooLong).writeText("").assertSuccess()
+        val tooLong = Path(scratch, "s".repeat(SUN_PATH_BYTES))
+        tooLong.writeText("").assertSuccess()
 
         assertEquals(Err(ListenError.PathTooLong(tooLong)), UnixSocketServer.listen(tooLong))
         assertEquals(Err(SocketError.PathTooLong(tooLong)), UnixSocket.connect(tooLong))
@@ -217,8 +218,8 @@ class UnixSocketServerTest {
                 client.write("$line back\n".encodeToByteArray()).assertSuccess()
             }
         }
-        val first = UnixSocket.connect(nested.toString()).assertSuccess().also(opened::add)
-        val second = UnixSocket.connect(nested.toString()).assertSuccess().also(opened::add)
+        val first = UnixSocket.connect(nested).assertSuccess().also(opened::add)
+        val second = UnixSocket.connect(nested).assertSuccess().also(opened::add)
 
         first.write("first\n".encodeToByteArray()).assertSuccess()
         second.write("second\n".encodeToByteArray()).assertSuccess()
@@ -235,7 +236,7 @@ class UnixSocketServerTest {
 
         assertEquals(
             Err(PrivateListenError.NoListening(ListenError.InUse(path))),
-            UnixSocketServer.listenPrivately(Path(path)),
+            UnixSocketServer.listenPrivately(path),
         )
     }
 
@@ -282,33 +283,33 @@ class UnixSocketServerTest {
 
     @Test
     fun `a regular file at the path is left in place and the listen is AlreadyExists`() = runBlocking<Unit> {
-        Path(path).writeText("notes").assertSuccess()
+        path.writeText("notes").assertSuccess()
 
         assertEquals(Err(ListenError.AlreadyExists(path, FileType.Regular)), UnixSocketServer.listen(path))
-        assertEquals(Ok("notes"), Path(path).readText())
+        assertEquals(Ok("notes"), path.readText())
     }
 
     @Test
     fun `a folder at the path is left in place and the listen is AlreadyExists`() = runBlocking<Unit> {
-        Path(path).createDirectories().assertSuccess()
+        path.createDirectories().assertSuccess()
 
         assertEquals(Err(ListenError.AlreadyExists(path, FileType.Directory)), UnixSocketServer.listen(path))
-        assertEquals(Ok(FileType.Directory), Path(path).fileType())
+        assertEquals(Ok(FileType.Directory), path.fileType())
     }
 
     @Test
     fun `a link at the path is left in place even where it leads nowhere`() = runBlocking<Unit> {
-        Path(path).createSymlink(Path(scratch, "absent")).assertSuccess()
+        path.createSymlink(Path(scratch, "absent")).assertSuccess()
 
         assertEquals(Err(ListenError.AlreadyExists(path, FileType.Symlink)), UnixSocketServer.listen(path))
-        assertEquals(Ok(FileType.Symlink), Path(path).fileType(followLinks = false))
+        assertEquals(Ok(FileType.Symlink), path.fileType(followLinks = false))
     }
 
     @Test
     fun `a socket file nothing answers on any more is replaced`() = runBlocking<Unit> {
         val elsewhere = Path(scratch, "elsewhere")
-        val dead = UnixSocketServer.listen(elsewhere.toString()).assertSuccess()
-        SystemFileSystem.atomicMove(elsewhere, Path(path))
+        val dead = UnixSocketServer.listen(elsewhere).assertSuccess()
+        SystemFileSystem.atomicMove(elsewhere.io, path.io)
         dead.close()
 
         val server = UnixSocketServer.listen(path).assertSuccess().also(opened::add)
@@ -372,8 +373,5 @@ class UnixSocketServerTest {
 
         const val FILLER_BYTES = 1024 * 1024
         const val CHUNK_BYTES = 64 * 1024
-
-        // sun_path, NUL included: a path of this many bytes does not fit.
-        const val SUN_PATH_BYTES = 108
     }
 }

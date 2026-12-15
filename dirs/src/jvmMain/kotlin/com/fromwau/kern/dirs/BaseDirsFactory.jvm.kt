@@ -2,11 +2,11 @@ package com.fromwau.kern.dirs
 
 import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toJavaPathOrNull
 import com.fromwau.kern.result.Result
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.Paths
-import kotlinx.io.files.Path
 
 /**
  * @param layout which convention macOS uses; Linux and Windows have one each and ignore it.
@@ -30,7 +30,8 @@ public actual class BaseDirsFactory(
 
 // A folder that cannot be read, a path the JDK refuses, and a system without the unix attribute view have none.
 internal actual fun folderStatusOrNull(path: Path): FolderStatus? = try {
-    val status = Files.readAttributes(Paths.get(path.toString()), "unix:isDirectory,uid,mode")
+    val folder = path.toJavaPathOrNull() ?: return null
+    val status = Files.readAttributes(folder, "unix:isDirectory,uid,mode")
     FolderStatus(
         isDirectory = status["isDirectory"] as Boolean,
         ownerId = (status["uid"] as Int).toUInt().toLong(),

@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlinx.io.files.Path
 
 /** Paths every platform takes, past Windows' old 260-character limit and with letters outside ASCII. */
 class WidePathsTest {
@@ -24,6 +24,18 @@ class WidePathsTest {
     @Test
     fun `a file in a folder named with letters outside ASCII is written read listed moved and deleted`() =
         roundTrip(folder = Path(dir, "Jürgen"))
+
+    @Test
+    fun `cafe with an accent and a Han name round trip through the wide calls`() {
+        val cafe = Path(dir, "café.txt")
+        val han = Path(dir, "中.txt")
+        cafe.writeText("x").assertSuccess()
+        han.writeText("x").assertSuccess()
+
+        assertEquals(listOf(cafe, han).sorted(), dir.list().assertSuccess().sorted())
+        assertEquals(Ok("x"), cafe.readText())
+        assertEquals(Ok("x"), han.readText())
+    }
 
     private fun roundTrip(folder: Path) {
         folder.createDirectories().assertSuccess()

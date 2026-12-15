@@ -1,8 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
-import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
+import com.fromwau.kern.path.Path
 
 // java.nio types no cause for a rename Linux refuses as busy, so a refusal it leaves untyped is asked of the C library,
 // whose second try renames or answers why not, typed by its errno.
@@ -11,7 +10,7 @@ internal actual fun renameOver(
     to: Path,
 ) {
     try {
-        SystemFileSystem.atomicMove(from, to)
+        fileCalls.move(from, to)
     } catch (e: Exception) {
         if (e.platformCause() != SystemCause.Other) throw e
         val calls = FfmFiles.here ?: throw e

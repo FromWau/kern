@@ -3,10 +3,11 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.valueHere
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlinx.io.files.Path
 
 /**
  * One folder a [Writer] has opened on its way to a name, [path] being its real path. Every name a call takes is one
@@ -25,51 +26,51 @@ internal interface Level : WriteFolder, HeldFolder {
     fun key(): FileKey?
 
     /** What is at [name] itself, a link being [FileType.Symlink], or null when nothing is. */
-    fun typeOf(name: String): FileType?
+    fun typeOf(name: OsString): FileType?
 
     /** [info] of what is at [name] itself, a link there described as the link. */
-    fun infoOf(name: String): FileInfo
+    fun infoOf(name: OsString): FileInfo
 
-    override fun child(name: String): Level
+    override fun child(name: OsString): Level
 
     /** Makes the folder [name] with [mode], as [makeFolder] takes it; false when a folder is already there. */
     fun makeFolder(
-        name: String,
+        name: OsString,
         mode: Int,
     ): Boolean
 
     /** What the symlink at [name] holds, as written. */
-    fun readLinkText(name: String): String
+    fun readLinkTarget(name: OsString): OsString
 
     /** Makes [name] a symlink holding [target], without replacing anything. */
     fun createLink(
-        name: String,
+        name: OsString,
         target: Path,
     )
 
     /** Moves what is at [from] itself to [toName] in [to], in one step, replacing a file or link there. */
     fun move(
-        from: String,
+        from: OsString,
         to: Level,
-        toName: String,
+        toName: OsString,
     )
 
     /** [renameNoReplace] from [from] to [to] in this folder. */
     fun renameNoReplace(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
     ): NoReplaceRename
 
     /** [openAppendFile] of [name], which is a regular file or nothing. */
     fun openAppend(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): Result<AppendFile, FileError>
 
     /** [tryOsLock] of the lock file [name], which is a regular file or nothing. */
     fun tryLock(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): OsLock
@@ -82,14 +83,14 @@ internal interface Level : WriteFolder, HeldFolder {
  */
 internal interface HeldFolder : AutoCloseable {
     /** The names in this folder, `.` and `..` left out. */
-    fun list(): List<String>
+    fun list(): List<OsString>
 
     /** The folder at [name], never through a link; [LevelMoved] when no folder is there by now. */
-    fun child(name: String): HeldFolder
+    fun child(name: OsString): HeldFolder
 
     /** Removes what is at [name] itself: the empty folder there when [folder], otherwise the file or link. */
     fun remove(
-        name: String,
+        name: OsString,
         folder: Boolean,
     )
 }
@@ -146,8 +147,8 @@ internal fun pinFolder(
     throw LevelMoved(path)
 }
 
-/** [Level.readLinkText] as a path, which drops a trailing slash. */
-internal fun Level.readLink(name: String): Path = Path(readLinkText(name))
+/** [Level.readLinkTarget] as a path, which drops a trailing slash. */
+internal fun Level.readLink(name: OsString): Path = Path(readLinkTarget(name))
 
 /** What a [Level] looked up is not, by now, a folder reached without a link: it was moved, removed or replaced. */
 internal class LevelMoved(path: Path) : Exception("$path is no longer the folder it was")
@@ -176,32 +177,32 @@ internal class PathLevel(override val path: Path) :
 
     override fun key(): FileKey? = fileKeyOrNull(path)
 
-    override fun typeOf(name: String): FileType? = ownFileTypeAt(pathOf(name))
+    override fun typeOf(name: OsString): FileType? = ownFileTypeAt(pathOf(name))
 
-    override fun infoOf(name: String): FileInfo = ownFileInfoAt(pathOf(name))
+    override fun infoOf(name: OsString): FileInfo = ownFileInfoAt(pathOf(name))
 
-    override fun child(name: String): Level {
+    override fun child(name: OsString): Level {
         val folder = pathOf(name)
         if (ownFileTypeAt(folder) != FileType.Directory) throw LevelMoved(folder)
         return PathLevel(folder)
     }
 
     override fun makeFolder(
-        name: String,
+        name: OsString,
         mode: Int,
     ): Boolean = makeFolder(pathOf(name), mode)
 
-    override fun readLinkText(name: String): String = readLinkText(pathOf(name))
+    override fun readLinkTarget(name: OsString): OsString = readLinkTarget(pathOf(name))
 
     override fun createLink(
-        name: String,
+        name: OsString,
         target: Path,
     ) {
         createLink(pathOf(name), target)?.let { throw it }
     }
 
     override fun remove(
-        name: String,
+        name: OsString,
         folder: Boolean,
     ) {
         val entry = pathOf(name)
@@ -209,36 +210,32 @@ internal class PathLevel(override val path: Path) :
             deleteLink(entry)?.let { throw it }
             return
         }
-        try {
-            fileCalls.delete(entry, mustExist = true)
-        } catch (e: Exception) {
-            whyNotDeleted(entry, e)?.let { throw it }
-        }
+        fileCalls.delete(entry, mustExist = true)
     }
 
     override fun move(
-        from: String,
+        from: OsString,
         to: Level,
-        toName: String,
+        toName: OsString,
     ) {
         moveLink(pathOf(from), to.pathOf(toName))?.let { throw it }
     }
 
     override fun renameNoReplace(
-        from: String,
-        to: String,
+        from: OsString,
+        to: OsString,
     ): NoReplaceRename = renameNoReplace(pathOf(from), pathOf(to))
 
-    override fun list(): List<String> = fileCalls.list(path).map { it.name }
+    override fun list(): List<OsString> = fileCalls.list(path).mapNotNull { it.nameOrNull() }
 
     override fun openAppend(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): Result<AppendFile, FileError> = openAppendFile(pathOf(name), permissions, newMode)
 
     override fun tryLock(
-        name: String,
+        name: OsString,
         permissions: Int?,
         newMode: Int,
     ): OsLock = tryOsLock(pathOf(name), permissions, newMode)

@@ -6,8 +6,9 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.text.InternalKernApi
-import kotlinx.io.files.Path
 
 /**
  * An fcntl lock through `node:ffi`, as [LockCalls.tryLock] takes it: a JVM holder, a native one and another Node
@@ -67,7 +68,7 @@ private fun openLockFile(
 ): Int {
     val constants = nodeFs.constants
     val flags = constants.O_RDWR or constants.O_CREAT or (constants.O_NONBLOCK ?: 0)
-    return nodeCall(lockFile) { nodeFs.openSync(lockFile.toString(), flags, permissions ?: newMode) }
+    return nodeCall(lockFile) { nodeFs.openSync(lockFile.toNodeBuffer(), flags, permissions ?: newMode) }
         .withNodePermissions(lockFile, permissions)
 }
 
@@ -94,7 +95,7 @@ public actual fun fileKeyOrNull(path: Path): FileKey? =
         null
     } else {
         try {
-            nodeFs.statSync(path.toString(), bigintStats).fileKey()
+            nodeFs.statSync(path.toNodeBuffer(), bigintStats).fileKey()
         } catch (_: JsException) {
             null
         }

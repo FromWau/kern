@@ -2,6 +2,7 @@ package com.fromwau.kern.socket
 
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.test.scratchDir
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -14,7 +15,6 @@ import com.fromwau.kern.result.onError
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,20 +23,20 @@ import kotlin.time.Duration.Companion.seconds
 // The README's samples, compiled here so they keep compiling without warnings. The test at the end runs the quick
 // start's ask; nothing calls the rest.
 
-private suspend fun ask(path: String, request: String): Result<String, SocketError> =
+private suspend fun ask(path: Path, request: String): Result<String, SocketError> =
     UnixSocket.connect(path).flatMap { socket ->
         socket.use { it.write("$request\n".encodeToByteArray()).flatMap { _ -> it.readLine() } }
     }
 
 // The quick start's main, renamed so that this file declares no entry point.
 private fun quickStartMain() = runBlocking {
-    when (val answer = ask("/run/user/1000/myapp.sock", "status")) {
+    when (val answer = ask(Path("/run/user/1000/myapp.sock"), "status")) {
         is Result.Success -> println("the server says ${answer.value}")
         is Result.Error -> println("no answer: ${answer.error}")
     }
 }
 
-private suspend fun status(path: String): Result<String, SocketError> {
+private suspend fun status(path: Path): Result<String, SocketError> {
     val socket = UnixSocket.connect(path).getOrElse { return Err(it) }
     return socket.use {
         it.write("status\n".encodeToByteArray()).getOrElse { error -> return Err(error) }
@@ -82,7 +82,7 @@ class ReadmeSnippetsTest {
 
     @Test
     fun `the quick start sends a line and gets the answer of the server`() = runBlocking<Unit> {
-        val path = Path(scratch, "myapp.sock").toString()
+        val path = Path(scratch, "myapp.sock")
         UnixSocketServer.listen(path).assertSuccess().use { server ->
             val serving = async {
                 server.accept().assertSuccess().use { client ->

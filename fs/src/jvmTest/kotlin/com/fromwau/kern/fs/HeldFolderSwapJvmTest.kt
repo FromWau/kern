@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -11,7 +13,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import org.junit.jupiter.api.Timeout
 
@@ -25,7 +26,7 @@ class HeldFolderSwapJvmTest {
         dir.deleteTree()
     }
 
-    private fun openDescriptors(): Int = SystemFileSystem.list(Path("/proc/self/fd")).size
+    private fun openDescriptors(): Int = SystemFileSystem.list(Path("/proc/self/fd").io).map { it.toKernPath() }.size
 
     private fun walk(): List<Result<WalkEntry, WalkFailure>> =
         dir.walkTopDownWith(lookups, Symlinks.AsLinks).assertSuccess().toList()

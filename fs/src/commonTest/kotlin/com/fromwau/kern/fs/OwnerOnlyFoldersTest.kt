@@ -6,6 +6,7 @@ import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class OwnerOnlyFoldersTest {
     private val dir = newTempDir()
@@ -80,7 +81,7 @@ class OwnerOnlyFoldersTest {
 
     @Test
     fun `a write without ownerOnly makes its missing folders as the umask leaves them`() {
-        makeFolder(dir / "probe", mode = 0b111_111_111)
+        assertTrue(makeFolder(dir / "probe", mode = 0b111_111_111))
         val umaskFolder = (dir / "probe").permissions().assertSuccess()
 
         (dir / "x" / "f").writeText("a").assertSuccess()

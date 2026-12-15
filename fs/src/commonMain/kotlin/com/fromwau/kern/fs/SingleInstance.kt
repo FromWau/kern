@@ -1,6 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -11,13 +14,10 @@ import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
 import com.fromwau.kern.text.InternalKernApi
-import com.fromwau.kern.text.encodeUtf8
 import com.fromwau.kern.text.takeUtf8Bytes
 import com.fromwau.kern.text.utf8Size
-import com.fromwau.kern.text.wellFormed
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.io.files.Path
 
 /**
  * Keeps a second run of this app named [name] out for as long as you hold the answer: [Writer.tryLock] on
@@ -79,7 +79,7 @@ internal fun AppDirs.singleInstanceAttempt(
     (name.nameProblem() ?: lockName.nameProblem())?.let { return Err(FileError.InvalidName(state / lockName, it)) }
     lockUnsupported(state / lockName)?.let { return Err(it) }
     return state.newWriter(RootRule.Trusted, create = true).getOrElse { return Err(it) }.use { folder ->
-        val lock = folder.tryLock(lockName, lockUnsupported).getOrElse { return Err(it) }
+        val lock = folder.tryLock(OsString(lockName), lockUnsupported).getOrElse { return Err(it) }
         // A runtime with no process ids has no writer either, so the pid is there by now.
         val pid = currentProcessIdOrNull()
         val written = pid?.let { folder.writeText(pidFileName(name), "$it\n", replaceLink = true) }
@@ -133,10 +133,10 @@ public fun Path.instanceName(): Result<String, FileError> = canonicalPath().map(
 
 /** The instance name of a key that resolved to [resolved], as [singleInstance] with a key path names it. */
 internal fun instanceNameOf(resolved: Path): String {
-    val hash = fnv1a64(resolved.toString().encodeUtf8()).toString(radix = 16).padStart(HASH_DIGITS, '0')
-    // Well formed first: the JVM would name the lock file with `?` where native writes U+FFFD.
-    val lastName = resolved.name
-        .wellFormed()
+    val hash = fnv1a64(resolved.encodedBytes()).toString(radix = 16).padStart(HASH_DIGITS, '0')
+    // What is not text shows as U+FFFD, since the hash already tells two such keys apart.
+    val lastName = resolved.nameOrEmpty()
+        .toString()
         .replace('/', '_')
         .replace('\\', '_')
         .takeUtf8Bytes(LONGEST_KEY_NAME_BYTES)

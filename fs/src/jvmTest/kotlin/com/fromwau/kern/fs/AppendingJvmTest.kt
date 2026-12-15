@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
@@ -18,7 +20,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
-import kotlinx.io.files.Path
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
@@ -30,6 +31,20 @@ class AppendingJvmTest {
     @AfterTest
     fun cleanUp() {
         dir.deleteTree()
+    }
+
+    @Test
+    fun `an append to a name not in UTF-8 writes that file and no other`() {
+        val name = byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte(), 0x2E, 0x6C, 0x6F, 0x67)
+        val file = dir / OsString.fromEncodedBytesOrNull(name)!!
+        val opened = openAppendFile(file, permissions = null, newMode = NEW_FILE_MODE).assertSuccess()
+
+        opened.append("x".encodeToByteArray()).assertSuccess()
+        assertEquals(Ok(0x78.toByte()), opened.lastByte())
+        opened.finish().assertSuccess()
+
+        assertEquals(Ok(listOf(file)), dir.list())
+        assertEquals(Ok("x"), file.readText())
     }
 
     @Test

@@ -3,7 +3,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 /** The [OsCallFailure] for the C library's [errno], which a call made through `node:ffi` left. */
 internal fun errnoFailure(

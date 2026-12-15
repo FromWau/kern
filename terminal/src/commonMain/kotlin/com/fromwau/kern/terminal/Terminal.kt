@@ -206,12 +206,13 @@ public sealed interface WriteError : ResultError {
      * meet: [SystemCause.NoSpace] (`ENOSPC`, `EDQUOT`), [SystemCause.BadDescriptor] (`EBADF`, as after `>&-`),
      * [SystemCause.FileTooLarge] (`EFBIG`, past `ulimit -f`, once kern:process's `handleWriteSignals()` keeps `SIGXFSZ`
      * from ending the process first), [SystemCause.InputOutput] (`EIO`, a failing device or a terminal that hung up),
-     * [SystemCause.WouldBlock] (`EAGAIN`, a non-blocking stream that is full), [SystemCause.Denied] (`EPERM`,
-     * `EACCES`), [SystemCause.InvalidInput] (`EINVAL`), [SystemCause.WriteZero] (a WASI host that took none of the
-     * bytes, or a Windows console that took none of the text, with [errno] null) and [SystemCause.Other] for any number
-     * kern names no cause for. [errno] is the platform's own number: the C library's errno on native targets, but the
-     * Win32 error `GetLastError` answers for a Windows console, the preview1 errno under WASI, and on Node the negated
-     * `errno` of its error, the system's own on Linux and macOS.
+     * [SystemCause.WouldBlock] (`EAGAIN`, a non-blocking stream that is full; native only, as kern waits where Node or
+     * a WASI host answers it), [SystemCause.Denied] (`EPERM`, `EACCES`), [SystemCause.InvalidInput] (`EINVAL`),
+     * [SystemCause.WriteZero] (a WASI host that took none of the bytes, or a Windows console that took none of the
+     * text, with [errno] null) and [SystemCause.Other] for any number kern names no cause for. [errno] is the
+     * platform's own number: the C library's errno on native targets, but the Win32 error `GetLastError` answers for a
+     * Windows console, the preview1 errno under WASI, and on Node the negated `errno` of its error, the system's own on
+     * Linux and macOS.
      */
     public data class Refused(
         override val stream: Stream,

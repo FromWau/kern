@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -10,7 +12,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlinx.io.files.Path
 
 class ReaderTest {
     private val dir = newTempDir()
@@ -47,8 +48,8 @@ class ReaderTest {
         assertEquals(root, reader.root)
         assertEquals(Ok("hello"), reader.readText("notes/today.md"))
         assertEquals("hel", reader.readPrefix("current", 3).assertSuccess().decodeToString())
-        assertEquals(Ok(listOf("current", "notes")), reader.list())
-        assertEquals(Ok(listOf("notes/today.md")), reader.list("notes"))
+        assertEquals(Ok(osNames("current", "notes")), reader.list())
+        assertEquals(Ok(osNames("notes/today.md")), reader.list("notes"))
         assertEquals(Ok(Path("notes/today.md")), reader.readSymlink("current"))
         assertEquals(FileType.Symlink, reader.info("current", followLinks = false).assertSuccess().type)
         assertEquals(5L, reader.info("current").assertSuccess().size)
@@ -65,7 +66,7 @@ class ReaderTest {
         fun names(reader: Reader) = reader.list()
         (rootPath / "a").writeRaw("a")
 
-        assertEquals(Ok(listOf("a")), rootPath.writer().assertSuccess().use { names(it) })
+        assertEquals(Ok(osNames("a")), rootPath.writer().assertSuccess().use { names(it) })
     }
 
     @Test
@@ -87,7 +88,9 @@ class ReaderTest {
         createDirectoriesRaw(rootPath / "notes")
         (rootPath / "notes" / "today.md").writeRaw("t")
 
-        assertEquals(Ok("notes/today.md"), rootPath.reader().assertSuccess().use { it.realName("notes/today.md") })
+        val realName = rootPath.reader().assertSuccess().use { it.realName("notes/today.md") }
+
+        assertEquals(Ok(OsString("notes/today.md")), realName)
     }
 
     @Test
@@ -95,7 +98,7 @@ class ReaderTest {
         createDirectoriesRaw(rootPath / "releases" / "43")
         (rootPath / "current").createSymlink(Path("releases/43")).assertSuccess()
 
-        assertEquals(Ok("releases/43"), rootPath.reader().assertSuccess().use { it.realName("current") })
+        assertEquals(Ok(OsString("releases/43")), rootPath.reader().assertSuccess().use { it.realName("current") })
     }
 
     @Test
@@ -105,7 +108,7 @@ class ReaderTest {
         (rootPath / "notes" / "today.md").writeRaw("t")
         (rootPath / "today").createSymlink(root / "notes" / "today.md").assertSuccess()
 
-        assertEquals(Ok("notes/today.md"), rootPath.reader().assertSuccess().use { it.realName("today") })
+        assertEquals(Ok(OsString("notes/today.md")), rootPath.reader().assertSuccess().use { it.realName("today") })
     }
 
     @Test
@@ -116,7 +119,7 @@ class ReaderTest {
         (rootPath / "live").createSymlink(Path("current")).assertSuccess()
         (rootPath / "app").createSymlink(Path("live/app")).assertSuccess()
 
-        assertEquals(Ok("releases/43/app"), rootPath.reader().assertSuccess().use { it.realName("app") })
+        assertEquals(Ok(OsString("releases/43/app")), rootPath.reader().assertSuccess().use { it.realName("app") })
     }
 
     @Test
@@ -124,7 +127,7 @@ class ReaderTest {
         createDirectoriesRaw(rootPath / "notes")
         (rootPath / "notes" / "here").createSymlink(Path(".")).assertSuccess()
 
-        assertEquals(Ok("notes"), rootPath.reader().assertSuccess().use { it.realName("notes/here") })
+        assertEquals(Ok(OsString("notes")), rootPath.reader().assertSuccess().use { it.realName("notes/here") })
     }
 
     @Test
@@ -132,14 +135,14 @@ class ReaderTest {
         createDirectoriesRaw(rootPath / "notes" / "inner")
         (rootPath / "notes" / "back").createSymlink(Path("inner/..")).assertSuccess()
 
-        assertEquals(Ok("notes"), rootPath.reader().assertSuccess().use { it.realName("notes/back") })
+        assertEquals(Ok(OsString("notes")), rootPath.reader().assertSuccess().use { it.realName("notes/back") })
     }
 
     @Test
     fun `realName of a link to dot at the root is null for the root`() {
         (rootPath / "self").createSymlink(Path(".")).assertSuccess()
 
-        assertEquals<Result<String?, FileError>>(
+        assertEquals<Result<OsString?, FileError>>(
             Ok(null),
             rootPath.reader().assertSuccess().use { it.realName("self") },
         )
@@ -151,7 +154,7 @@ class ReaderTest {
         createDirectoriesRaw(rootPath / "a")
         (rootPath / "a" / "up").createSymlink(Path("..")).assertSuccess()
 
-        assertEquals<Result<String?, FileError>>(
+        assertEquals<Result<OsString?, FileError>>(
             Ok(null),
             rootPath.reader().assertSuccess().use { it.realName("a/up") },
         )

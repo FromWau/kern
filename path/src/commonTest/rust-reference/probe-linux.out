@@ -1,0 +1,40 @@
+| input | display | file_name | parent | is_absolute | has_root | components |
+| "" | "" | None | None | false | false | [] |
+| "." | "." | None | Some("") | false | false | [CurDir] |
+| ".." | ".." | None | Some("") | false | false | [ParentDir] |
+| "/" | "/" | None | None | true | true | [RootDir] |
+| "a/" | "a/" | Some("a") | Some("") | false | false | [Normal("a")] |
+| "a//b" | "a//b" | Some("b") | Some("a") | false | false | [Normal("a"), Normal("b")] |
+| "a/./b" | "a/./b" | Some("b") | Some("a") | false | false | [Normal("a"), Normal("b")] |
+| "a/../b" | "a/../b" | Some("b") | Some("a/..") | false | false | [Normal("a"), ParentDir, Normal("b")] |
+| "/.." | "/.." | None | Some("/") | true | true | [RootDir, ParentDir] |
+| "a" | "a" | Some("a") | Some("") | false | false | [Normal("a")] |
+| "/a/b/" | "/a/b/" | Some("b") | Some("/a") | true | true | [RootDir, Normal("a"), Normal("b")] |
+| "//" | "//" | None | None | true | true | [RootDir] |
+| "///a" | "///a" | Some("a") | Some("/") | true | true | [RootDir, Normal("a")] |
+| "a/b//" | "a/b//" | Some("b") | Some("a") | false | false | [Normal("a"), Normal("b")] |
+| "./a" | "./a" | Some("a") | Some(".") | false | false | [CurDir, Normal("a")] |
+| "a/." | "a/." | Some("a") | Some("") | false | false | [Normal("a")] |
+| "C:" | "C:" | Some("C:") | Some("") | false | false | [Normal("C:")] |
+| "C:\\" | "C:\\" | Some("C:\\") | Some("") | false | false | [Normal("C:\\")] |
+| "C:a" | "C:a" | Some("C:a") | Some("") | false | false | [Normal("C:a")] |
+| "\\a" | "\\a" | Some("\\a") | Some("") | false | false | [Normal("\\a")] |
+| "a\\b" | "a\\b" | Some("a\\b") | Some("") | false | false | [Normal("a\\b")] |
+| "C:/x" | "C:/x" | Some("x") | Some("C:") | false | false | [Normal("C:"), Normal("x")] |
+| "//server/share/x" | "//server/share/x" | Some("x") | Some("//server/share") | true | true | [RootDir, Normal("server"), Normal("share"), Normal("x")] |
+eq "a/b" "a//b" = true
+eq "a/b" "a/b/" = true
+eq "a/b" "a/./b" = true
+eq "a/b" "./a/b" = false
+eq "a/b/." "a/b" = true
+eq "A" "a" = false
+join "/a" + "/b" = "/b"
+join "a" + "/b" = "/b"
+join "a/" + "b" = "a/b"
+join "" + "b" = "b"
+join "a" + "" = "a/"
+join "a" + ".." = "a/.."
+join "/" + "b" = "/b"
+push abs: "/c"
+ends_with sep kept: "a/"
+non-utf8 to_str=None lossy="caf�"

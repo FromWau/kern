@@ -3,6 +3,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
@@ -11,7 +13,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.io.files.Path
 import platform.posix.O_DIRECTORY
 import platform.posix.O_RDONLY
 import platform.posix.close
@@ -23,7 +24,7 @@ class TrustedReadDeepLinuxTest {
     private val deep = dir / "deep"
     private val dotfiles = (dir / "dotfiles").also { createDirectoriesRaw(it) }
     private val real = (dotfiles / "app.toml").writeRaw("a = 1")
-    private val name = "d".repeat(200)
+    private val name = OsString("d".repeat(200))
 
     @AfterTest
     fun cleanUp() {
@@ -34,7 +35,7 @@ class TrustedReadDeepLinuxTest {
     /** Makes [LEVELS] folders named [name] in [deep], one in the other, answering the last one open. */
     private fun makeDeepTree(): Int {
         createDirectoriesRaw(deep)
-        var folder = openAt(WORKING_DIRECTORY, deep.toString(), O_RDONLY or O_DIRECTORY, 0)
+        var folder = openAt(WORKING_DIRECTORY, deep.toOsString(), O_RDONLY or O_DIRECTORY, 0)
         repeat(LEVELS) {
             check(makeFolderAt(folder, name, 0b111_000_000) == 0)
             val next = openAt(folder, name, O_RDONLY or O_DIRECTORY, 0)
@@ -46,14 +47,14 @@ class TrustedReadDeepLinuxTest {
 
     /** Removes what [makeDeepTree] made and the link in its last folder, each by its folder. */
     private fun removeDeepTree() {
-        val folders = mutableListOf(openAt(WORKING_DIRECTORY, deep.toString(), O_RDONLY or O_DIRECTORY, 0))
+        val folders = mutableListOf(openAt(WORKING_DIRECTORY, deep.toOsString(), O_RDONLY or O_DIRECTORY, 0))
         if (folders.last() < 0) return
         while (true) {
             val next = openAt(folders.last(), name, O_RDONLY or O_DIRECTORY, 0)
             if (next < 0) break
             folders += next
         }
-        val _ = removeAt(folders.last(), "app.toml", isFolder = false)
+        val _ = removeAt(folders.last(), OsString("app.toml"), isFolder = false)
         for (level in folders.indices.reversed()) {
             if (level < folders.lastIndex) {
                 val _ = removeAt(folders[level], name, isFolder = true)

@@ -2,7 +2,6 @@ package com.fromwau.kern.permissions
 
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.fs.FileError
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.stamp
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.EmptyResult

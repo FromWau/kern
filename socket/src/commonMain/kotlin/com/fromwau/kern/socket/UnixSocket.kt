@@ -1,5 +1,6 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -251,17 +252,17 @@ public class UnixSocket internal constructor(private val connection: Connection)
          *
          * @param path the socket file to connect to.
          * @param dispatcher where the system calls of the connect run; defaults to `Dispatchers.IO`.
-         * @return the socket; [SocketError.InvalidPath] where [path] is empty or holds a NUL or half a surrogate
-         *   pair, [SocketError.NotFound] where nothing is at [path] or a folder on the way is missing or a file,
-         *   [SocketError.Refused] where something is there but nothing accepts on it, as is left behind when its
-         *   server dies, [SocketError.Denied] where this user may not connect, also for a folder on the way it may not
-         *   search, [SocketError.PathTooLong] where [path] does not fit in a socket address,
-         *   [SocketError.Unsupported] on a JVM that cannot reach the system's sockets, and [SocketError.Failed] where
-         *   connecting fails otherwise, such as [com.fromwau.kern.host.SystemCause.Loop] for a link loop on the way
-         *   or when the process has as many descriptors open as it may.
+         * @return the socket; [SocketError.InvalidPath] where [path] is empty or holds a NUL, [SocketError.NotFound]
+         *   where nothing is at [path] or a folder on the way is missing or a file, [SocketError.Refused] where
+         *   something is there but nothing accepts on it, as is left behind when its server dies, [SocketError.Denied]
+         *   where this user may not connect, also for a folder on the way it may not search,
+         *   [SocketError.PathTooLong] where [path] does not fit in a socket address, [SocketError.Unsupported] on a
+         *   JVM that cannot reach the system's sockets, and [SocketError.Failed] where connecting fails otherwise,
+         *   such as [com.fromwau.kern.host.SystemCause.Loop] for a link loop on the way or when the process has as
+         *   many descriptors open as it may.
          */
         public suspend fun connect(
-            path: String,
+            path: Path,
             dispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): Result<UnixSocket, SocketError> = madeOn(dispatcher) {
             pathProblemOf(path)?.let { return@madeOn Err(SocketError.InvalidPath(path, it)) }

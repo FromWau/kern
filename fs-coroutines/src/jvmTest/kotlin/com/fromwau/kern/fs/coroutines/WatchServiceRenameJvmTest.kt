@@ -4,10 +4,10 @@ import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileInfo
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrNull
@@ -47,7 +47,7 @@ class WatchServiceRenameJvmTest {
     @Test
     fun `the seam opens a WatchService watch`() {
         folder.createDirectories().assertSuccess()
-        val watch = openFolderWaker(mapOf(folder to setOf("app.toml")))
+        val watch = openFolderWaker(mapOf(folder to setOf(OsString("app.toml"))))
         (watch as? FolderWaker)?.close()
         assertEquals("WatchServiceWaker", watch::class.simpleName)
     }
@@ -57,7 +57,10 @@ class WatchServiceRenameJvmTest {
         dir.createDirectories().assertSuccess()
         (dir / "config.toml").writeText("a").assertSuccess()
 
-        assertEquals(FolderWatch.Missing, openFolderWaker(mapOf(dir / "config.toml" / "sub" to setOf("app.toml"))))
+        assertEquals(
+            FolderWatch.Missing,
+            openFolderWaker(mapOf(dir / "config.toml" / "sub" to setOf(OsString("app.toml")))),
+        )
     }
 
     @Test

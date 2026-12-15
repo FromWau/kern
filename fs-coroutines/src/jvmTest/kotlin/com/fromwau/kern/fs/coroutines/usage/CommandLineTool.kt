@@ -4,7 +4,6 @@ import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.current
 import com.fromwau.kern.fs.coroutines.awaitLock
-import com.fromwau.kern.fs.div
 import com.fromwau.kern.result.*
 import kotlinx.coroutines.runBlocking
 

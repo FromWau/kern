@@ -1,9 +1,14 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
+import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.setModifiedAt
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Component
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -34,7 +39,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
 class ReadmeSnippetsJvmTest {
@@ -65,7 +69,7 @@ class ReadmeSnippetsJvmTest {
         warn: (FileError) -> Unit,
     ) {
         val report = published.writer().getOrElse { return warn(it) }.use { dst ->
-            root.mirrorTo(dst, enter = { it.path.name != ".git" }).getOrElse { return warn(it) }
+            root.mirrorTo(dst, enter = { it.path.nameOrNull() != OsString(".git") }).getOrElse { return warn(it) }
         }
         report.failures.forEach { warn(it.error) }
         report.notRemoved.forEach { warn(it) }
@@ -87,7 +91,7 @@ class ReadmeSnippetsJvmTest {
 
         assertEquals(emptyList(), warnings)
         assertEquals(listOf("passed over .git: Refused", "passed over out: LeadsOutside"), printed)
-        assertEquals(listOf(dst / "a.txt"), SystemFileSystem.list(dst))
+        assertEquals(listOf(dst / "a.txt"), SystemFileSystem.list(dst.io).map { it.toKernPath() })
     }
 
     @Test
@@ -101,7 +105,7 @@ class ReadmeSnippetsJvmTest {
         mirror(root, dst, warnings::add)
 
         assertEquals(listOf<FileError>(FileError.NotADirectory(root, FileType.Regular)), warnings)
-        assertEquals(listOf(dst / "b.txt"), SystemFileSystem.list(dst))
+        assertEquals(listOf(dst / "b.txt"), SystemFileSystem.list(dst.io).map { it.toKernPath() })
     }
 
     private val siteReports = mutableListOf<MirrorReport>()
@@ -113,9 +117,10 @@ class ReadmeSnippetsJvmTest {
         render: (String) -> String,
         warn: (FileError) -> Unit,
     ) {
-        fun pageOutput(relative: Path): String {
-            val name = relative.toString().replace('\\', '/')
-            return if (relative.extension == "md") "${name.removeSuffix(".md")}.html" else name
+        fun pageOutput(relative: Path): OsString {
+            val page = if (relative.extensionOrNull() == OsString("md")) relative.withExtension("html") else relative
+            val names = page.components().filterIsInstance<Component.Normal>().map { it.name }
+            return names.reduce { joined, name -> joined + "/" + name }
         }
 
         val report = siteFolder.writer().getOrElse { return warn(it) }.use { site ->
@@ -125,14 +130,14 @@ class ReadmeSnippetsJvmTest {
                 keep = { it == Path(".git") || it == Path("CNAME") },
                 outputOf = ::pageOutput,
                 isCurrent = { source, existing ->
-                    if (source.path.extension == "md") {
+                    if (source.path.extensionOrNull() == OsString("md")) {
                         existing.modifiedAt == source.modifiedAt
                     } else {
                         existing.size == source.size && existing.modifiedAt == source.modifiedAt
                     }
                 },
                 copy = { source, out, name ->
-                    val written = if (source.path.extension == "md") {
+                    val written = if (source.path.extensionOrNull() == OsString("md")) {
                         source.path
                             .readText(maxBytes = 1_048_576)
                             .flatMap { out.writeText(name, render(it), modifiedAt = source.modifiedAt) }
@@ -168,7 +173,7 @@ class ReadmeSnippetsJvmTest {
         assertEquals("ref", (site / ".git" / "HEAD").readRaw())
         assertEquals(
             setOf(site / ".git", site / "CNAME", site / "posts", site / "style.css"),
-            SystemFileSystem.list(site).toSet(),
+            SystemFileSystem.list(site.io).map { it.toKernPath() }.toSet(),
         )
         assertEquals(listOf(Path("old.html")), first.removed)
         val unchanged = setOf(
@@ -176,6 +181,25 @@ class ReadmeSnippetsJvmTest {
             Mirrored(Path("style.css"), Path("style.css")),
         )
         assertEquals(unchanged, second.unchanged.toSet())
+    }
+
+    @Test
+    fun `the site builder keeps the bytes of a name that is not text`() {
+        if (onlyUtf8NamesHere) return println(ONLY_UTF8_NAMES)
+        val pages = dir / "pages"
+        val site = dir / "site"
+        for (name in oddNames()) {
+            createDirectoriesRaw(pages / name)
+            (pages / name / "hello.md").writeRaw("# hello")
+            (pages / (name + ".md")).writeRaw("# page")
+        }
+
+        buildSite(pages, site, render = { it }) { error("no warning expected: $it") }
+
+        for (name in oddNames()) {
+            assertEquals("# hello", (site / name / "hello.html").readRaw())
+            assertEquals("# page", (site / (name + ".html")).readRaw())
+        }
     }
 
     @Test
@@ -269,7 +293,7 @@ class ReadmeSnippetsJvmTest {
         val failure = siteReports.single().failures.single()
         assertEquals(Path("huge.md"), failure.relative)
         assertTrue(failure.error is FileError.TooLarge, "$failure")
-        assertFalse(SystemFileSystem.exists(site / "huge.html"))
+        assertFalse(SystemFileSystem.exists((site / "huge.html").io))
     }
 
     /** The backup tool from docs/walking.md, as written there. */
@@ -302,7 +326,7 @@ class ReadmeSnippetsJvmTest {
         backUp(disk, backup) { error("no warning expected: $it") }
 
         assertEquals(listOf("60 entries kept in the backup, check $disk"), printed)
-        assertEquals(61, SystemFileSystem.list(backup).size)
+        assertEquals(61, SystemFileSystem.list(backup.io).map { it.toKernPath() }.size)
     }
 
     @Test
@@ -316,7 +340,7 @@ class ReadmeSnippetsJvmTest {
         backUp(disk, backup) { error("no warning expected: $it") }
 
         assertEquals(listOf("3 entries kept in the backup, check $disk"), printed)
-        assertEquals(3, SystemFileSystem.list(backup).size)
+        assertEquals(3, SystemFileSystem.list(backup.io).map { it.toKernPath() }.size)
     }
 
     @Test
@@ -331,7 +355,7 @@ class ReadmeSnippetsJvmTest {
         backUp(disk, backup) { error("no warning expected: $it") }
 
         assertEquals(emptyList(), printed)
-        assertEquals(listOf(backup / "a.jpg"), SystemFileSystem.list(backup))
+        assertEquals(listOf(backup / "a.jpg"), SystemFileSystem.list(backup.io).map { it.toKernPath() })
     }
 
     @Test
@@ -344,16 +368,16 @@ class ReadmeSnippetsJvmTest {
         val backup = dir / "backup"
         createDirectoriesRaw(backup)
         backUp(disk, backup) { error("no warning expected: $it") }
-        SystemFileSystem.delete(disk / "photos" / "a.jpg")
-        SystemFileSystem.delete(disk / "photos")
-        SystemFileSystem.delete(disk / "old.md")
+        SystemFileSystem.delete((disk / "photos" / "a.jpg").io)
+        SystemFileSystem.delete((disk / "photos").io)
+        SystemFileSystem.delete((disk / "old.md").io)
         (disk / "photos").createSymlink(Path("/nonexistent/share/photos")).assertSuccess()
 
         backUp(disk, backup) { error("no warning expected: $it") }
 
         assertEquals(listOf("2 entries kept in the backup, check $disk"), printed)
         assertEquals("a", (backup / "photos" / "a.jpg").readRaw())
-        assertFalse(SystemFileSystem.exists(backup / "old.md"))
+        assertFalse(SystemFileSystem.exists((backup / "old.md").io))
     }
 
     @Test
@@ -366,7 +390,7 @@ class ReadmeSnippetsJvmTest {
         backUp(disk, dir / "mnt" / "backup") { warned += it }
 
         assertEquals(listOf<FileError>(FileError.NotFound(dir / "mnt" / "backup")), warned)
-        assertFalse(SystemFileSystem.exists(dir / "mnt"))
+        assertFalse(SystemFileSystem.exists((dir / "mnt").io))
     }
 
     /** The command-line startup from docs/run-temp.md, as written there. */
@@ -417,7 +441,7 @@ class ReadmeSnippetsJvmTest {
 
         assertEquals(0, code)
         assertEquals(dirs.temp, ranIn)
-        assertFalse(SystemFileSystem.exists(crashed))
+        assertFalse(SystemFileSystem.exists(crashed.io))
         assertEquals("${ProcessHandle.current().pid()}\n", (dirs.state / "app.pid").readRaw())
     }
 
@@ -428,7 +452,7 @@ class ReadmeSnippetsJvmTest {
         assertEquals(0, run(dirs) { 0 })
 
         assertEquals("${ProcessHandle.current().pid()}\n", (dirs.state / "app.pid").readRaw())
-        assertFalse(SystemFileSystem.exists(dir / "run"))
+        assertFalse(SystemFileSystem.exists((dir / "run").io))
     }
 
     @Test
@@ -480,8 +504,14 @@ class ReadmeSnippetsJvmTest {
         assertEquals(Err(FileError.AlreadyExists(version, FileType.Directory)), dirs.install("tool", "1.0", files))
 
         assertEquals("#!/bin/sh", (version / "bin" / "tool").readRaw())
-        assertEquals(setOf(version / "README", version / "bin"), SystemFileSystem.list(version).toSet())
-        assertEquals(listOf(version), SystemFileSystem.list(dirs.cache / "tool"))
+        assertEquals(
+            setOf(version / "README", version / "bin"),
+            SystemFileSystem
+                .list(version.io)
+                .map { it.toKernPath() }
+                .toSet(),
+        )
+        assertEquals(listOf(version), SystemFileSystem.list((dirs.cache / "tool").io).map { it.toKernPath() })
     }
 
     @Test
@@ -492,7 +522,7 @@ class ReadmeSnippetsJvmTest {
         val installed = dirs.install("tool", "1.0", files)
 
         assertEquals(FileError.InvalidRelativePath::class, installed.errorOrNull()?.let { it::class })
-        assertEquals(emptyList(), SystemFileSystem.list(dirs.cache / "tool"))
+        assertEquals(emptyList(), SystemFileSystem.list((dirs.cache / "tool").io).map { it.toKernPath() })
     }
 
     /** The install that leaves out a refused name from docs/folders-and-moves.md, as written there. */
@@ -533,8 +563,14 @@ class ReadmeSnippetsJvmTest {
         assertEquals(Ok(Unit), installed)
         val leftOut = listOf("left out ../evil", "left out /abs/path", "left out $long")
         assertEquals(leftOut, printed.map { it.substringBefore(":") })
-        assertEquals(setOf(version / "bin", version / "late"), SystemFileSystem.list(version).toSet())
-        assertEquals(listOf(dirs.cache / "tool"), SystemFileSystem.list(dirs.cache))
+        assertEquals(
+            setOf(version / "bin", version / "late"),
+            SystemFileSystem
+                .list(version.io)
+                .map { it.toKernPath() }
+                .toSet(),
+        )
+        assertEquals(listOf(dirs.cache / "tool"), SystemFileSystem.list(dirs.cache.io).map { it.toKernPath() })
     }
 
     /** The hooks install from docs/folders-and-moves.md, as written there. */
@@ -560,7 +596,7 @@ class ReadmeSnippetsJvmTest {
         val folder = failed.assertError<FileError.InvalidRelativePath>().folder
         assertEquals("hooks/$long", printed.single().substringBefore(" not written"))
         assertEquals(dirs.data / "tool", folder)
-        assertEquals(false, SystemFileSystem.exists(dirs.data / "tool"))
+        assertEquals(false, SystemFileSystem.exists((dirs.data / "tool").io))
         assertEquals(Ok(Unit), dirs.installHooks(mapOf("sync.sh" to "#!/bin/sh\n")))
         assertEquals("#!/bin/sh\n", (dirs.data / "tool" / "hooks" / "sync.sh").readRaw())
     }
@@ -586,7 +622,7 @@ class ReadmeSnippetsJvmTest {
         val reports = mutableListOf<FileError>()
         val lines = sequence {
             yield("before")
-            SystemFileSystem.atomicMove(path, dirs.state / "app.log.1")
+            SystemFileSystem.atomicMove(path.io, (dirs.state / "app.log.1").io)
             yield("after")
         }
 
@@ -622,7 +658,7 @@ class ReadmeSnippetsJvmTest {
         val reports = mutableListOf<FileError>()
         val lines = sequence {
             yield("before")
-            SystemFileSystem.atomicMove(path, dirs.state / "app.log.1")
+            SystemFileSystem.atomicMove(path.io, (dirs.state / "app.log.1").io)
             Files.createSymbolicLink(Paths.get(path.toString()), Paths.get(outside.toString()))
             yield("after")
         }
@@ -679,7 +715,7 @@ class ReadmeSnippetsJvmTest {
         assertEquals(listOf("$settings may be cut short; restore it?", "$keys may be cut short; restore it?"), asked)
         assertEquals("a = 1\nb = 2", settings.readRaw())
         assertEquals("k = 1", keys.readRaw())
-        assertEquals(setOf(settings, keys), SystemFileSystem.list(dirs.config).toSet())
+        assertEquals(setOf(settings, keys), SystemFileSystem.list(dirs.config.io).map { it.toKernPath() }.toSet())
     }
 
     @Test
@@ -717,7 +753,7 @@ class ReadmeSnippetsJvmTest {
 
         assertEquals(emptyList(), reports)
         assertEquals("a = ", settings.readRaw())
-        assertEquals(setOf(settings, older, newer), SystemFileSystem.list(config).toSet())
+        assertEquals(setOf(settings, older, newer), SystemFileSystem.list(config.io).map { it.toKernPath() }.toSet())
     }
 
     /** The folder scan from docs/leftovers.md, as written there. */
@@ -926,7 +962,7 @@ class ReadmeSnippetsJvmTest {
 
         assertEquals(emptyList(), reports)
         assertEquals(listOf("${dst / "sub" / "app.toml"} leads to $elsewhere"), printed)
-        assertEquals(emptyList(), SystemFileSystem.list(elsewhere))
+        assertEquals(emptyList(), SystemFileSystem.list(elsewhere.io).map { it.toKernPath() })
     }
 
     /** The README's name check from Check a name someone typed, as written there. */
@@ -949,7 +985,7 @@ class ReadmeSnippetsJvmTest {
         assertEquals(emptyList(), reports)
         assertEquals(listOf("../escape.txt is not a file name: Separator"), printed)
         assertEquals("a", (dirs.data / "notes.txt").readRaw())
-        assertFalse(SystemFileSystem.exists(dir / "escape.txt"))
+        assertFalse(SystemFileSystem.exists((dir / "escape.txt").io))
     }
 
     /** The README's manifest check from Check a relative path from a manifest, as written there. */
@@ -980,7 +1016,7 @@ class ReadmeSnippetsJvmTest {
         val refused = "../escape is not a path in the package: BadName(index=0, name=.., problem=DotDot)"
         assertEquals(listOf(refused), printed)
         assertEquals("a", (stage / "bin" / "tool").readRaw())
-        assertEquals(listOf(stage / "bin"), SystemFileSystem.list(stage))
+        assertEquals(listOf(stage / "bin"), SystemFileSystem.list(stage.io).map { it.toKernPath() })
     }
 
     /** The link switch from docs/folders-and-moves.md, as written there. */
@@ -1019,7 +1055,7 @@ class ReadmeSnippetsJvmTest {
 
         lockFile.tryLock().assertSuccess().use { lock ->
             assertEquals("serving", checkLock(lock) { "stopped" })
-            SystemFileSystem.delete(lockFile)
+            SystemFileSystem.delete(lockFile.io)
 
             assertEquals("stopped", checkLock(lock) { "stopped" })
         }
@@ -1044,7 +1080,7 @@ class ReadmeSnippetsJvmTest {
         lockFile.tryLock().assertSuccess().use { lock ->
             launch {
                 delay(45.seconds)
-                SystemFileSystem.delete(lockFile)
+                SystemFileSystem.delete(lockFile.io)
             }
 
             assertEquals("stopped", watchLock(lock) { "stopped" })
@@ -1109,7 +1145,7 @@ class ReadmeSnippetsJvmTest {
         val path = dirs.state / "samples.csv"
         val rows = sequence {
             yield("1")
-            SystemFileSystem.atomicMove(path, dirs.state / "samples.csv.1")
+            SystemFileSystem.atomicMove(path.io, (dirs.state / "samples.csv.1").io)
             yield("2")
         }
 
@@ -1244,5 +1280,20 @@ class ReadmeSnippetsJvmTest {
             WalkEntry.Skipped(root / "via", Path("via"), WalkSkip.Excluded),
         )
         assertEquals(expected.map { Ok(it) }, walked)
+    }
+
+    /** The search for files installed for every user from dirs/README.md, as written there, over [dirs]. */
+    private fun installedDefaults(dirs: AppDirs): Path? = (listOf(dirs.config) + dirs.configDirs)
+        .map { Path(it, "defaults.toml") }
+        .firstOrNull { it.exists() }
+
+    @Test
+    fun `the defaults search takes the first folder holding the file`() {
+        val env = mapOf("HOME" to "$dir/home", "XDG_CONFIG_DIRS" to "$dir/etc1:$dir/etc2")
+        val dirs = BaseDirs.fromXdg(env, accountHome = null).flatMap { it.forApp("myapp") }.assertSuccess()
+        createDirectoriesRaw(dir / "etc2" / "myapp")
+        val installed = (dir / "etc2" / "myapp" / "defaults.toml").writeRaw("a = 1")
+
+        assertEquals(installed, installedDefaults(dirs))
     }
 }

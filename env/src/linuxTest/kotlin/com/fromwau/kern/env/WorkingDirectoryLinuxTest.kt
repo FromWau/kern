@@ -2,6 +2,9 @@
 
 package com.fromwau.kern.env
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import kotlinx.cinterop.ByteVar
@@ -11,7 +14,6 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.cValuesOf
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
-import kotlinx.io.files.Path
 import platform.posix.chdir
 import platform.posix.getcwd
 import platform.posix.getpid
@@ -38,11 +40,11 @@ class WorkingDirectoryLinuxTest {
     }
 
     @Test
-    fun `a working directory whose name is not UTF-8 reads with U+FFFD in place of the bad byte`() {
+    fun `a working directory whose name is not UTF-8 comes back byte for byte`() {
         val folder = newFolder("raw")
         val inside = "$folder/a".encodeToByteArray() + 0xFF.toByte() + 'b'.code.toByte()
         check(mkdir(inside.cString(), "700".toUInt(8)) == 0)
-        inFolder(inside) { assertEquals(Ok(Path("$folder/a�b")), workingDirectory()) }
+        inFolder(inside) { assertEquals(Ok(Path(OsString.fromSystemBytes(inside))), workingDirectory()) }
         check(rmdir(inside.cString()) == 0)
         check(rmdir(folder) == 0)
     }

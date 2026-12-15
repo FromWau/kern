@@ -4,7 +4,10 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.result.Err
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.copyInto
+import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -13,7 +16,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlinx.io.files.Path
 
 class NodeBindingsTest {
     private val dir = Path(nodeMakeTempFolder())
@@ -26,8 +28,8 @@ class NodeBindingsTest {
         val file = Path(dir, "a.txt").also { nodeWriteFile(it.toString(), "abc") }
         val link = Path(dir, "link").symlinkHolding("a.txt")
 
-        val stats = nodeCall(file) { nodeFs.lstatSync(file.toString(), bigintStats) }
-        val linkStats = nodeCall(link) { nodeFs.lstatSync(link.toString(), bigintStats) }
+        val stats = nodeCall(file) { nodeFs.lstatSync(file.toNodeBuffer(), bigintStats) }
+        val linkStats = nodeCall(link) { nodeFs.lstatSync(link.toNodeBuffer(), bigintStats) }
 
         assertEquals(FileType.Regular, fileTypeOfMode(stats.mode.toLongBits().toInt()))
         assertEquals(3L, stats.size.toLongBits())
@@ -39,7 +41,7 @@ class NodeBindingsTest {
         val missing = Path(dir, "missing")
 
         val failure = assertFailsWith<OsCallFailure> {
-            nodeCall(missing) { nodeFs.lstatSync(missing.toString(), bigintStats) }
+            nodeCall(missing) { nodeFs.lstatSync(missing.toNodeBuffer(), bigintStats) }
         }
 
         assertEquals(SystemCause.NotFound, failure.ioCause)
@@ -78,22 +80,37 @@ class NodeBindingsTest {
     }
 
     @Test
-    fun `a name that is not UTF-8 lists and walks on Node as on the JVM and linuxX64`() {
-        // Pins where Node stands today, not the contract: todo item 122 decides how such a name should read.
+    fun `a name that is not UTF-8 lists and walks on Node by its bytes`() {
         nodeWriteFileWithByte(dir.toString(), prefix = "a", byte = 0xFF, suffix = "b")
-        val listed = Path(dir, "a\uFFFDb")
+        val listed = dir / OsString.fromEncodedBytesOrNull(byteArrayOf(0x61, 0xFF.toByte(), 0x62))!!
 
         assertEquals(Ok(listOf(listed)), dir.list())
-        assertEquals(Err(FileError.NotFound(listed)), listed.info())
-        val gone = WalkEntry.Skipped(listed, Path(listed.name), WalkSkip.Gone)
-        assertEquals(listOf(Ok(gone)), dir.walkTopDown().assertSuccess().toList())
+        assertEquals(FileType.Regular, listed.info().assertSuccess().type)
+        val walked = dir.walkTopDown()
+            .assertSuccess()
+            .map { it.assertSuccess() }
+            .toList()
+        assertEquals(1, walked.count { it is WalkEntry.File && it.path == listed })
+        assertEquals(emptyList(), walked.filterIsInstance<WalkEntry.Skipped>())
+        assertEquals(Ok(listed), listed.realPath())
+        val link = dir / "link"
+        assertEquals(Ok(Unit), link.createSymlink(listed))
+        assertEquals(Ok(listed), link.readSymlink())
     }
+
+    @Test
+    fun `an empty folder lists no names`() {
+        assertEquals(Ok(emptyList()), dir.list())
+    }
+
+    @Test
+    fun `a name not in UTF-8 round trips on Node`() = nonUtf8RoundTrip(newTempDir())
 
     @Test
     fun `the lock through node ffi keeps another process out until its descriptor closes`() {
         val file = Path(dir, "app.lock")
         val flags = nodeFs.constants.O_RDWR or nodeFs.constants.O_CREAT
-        val fd = nodeCall(file) { nodeFs.openSync(file.toString(), flags, 0b110_100_100) }
+        val fd = nodeCall(file) { nodeFs.openSync(file.toNodeBuffer(), flags, 0b110_100_100) }
         try {
             assertEquals(0, checkNotNull(nodeLibc.lock).tryLock(fd))
             assertEquals("busy", lockfInAnotherProcess(file.toString()))

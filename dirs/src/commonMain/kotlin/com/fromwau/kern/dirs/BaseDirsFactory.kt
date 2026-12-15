@@ -1,10 +1,10 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import kotlinx.io.files.Path
 
 /**
  * Resolves the current platform's [BaseDirs]. Common code can hold and call one; only platform code
@@ -41,7 +41,7 @@ public expect class BaseDirsFactory {
 internal fun baseDirFor(
     os: HostOs,
     env: (String) -> String?,
-    userHome: String?,
+    userHome: Path?,
     layout: DirLayout = DirLayout.Native,
     strict: Boolean = false,
     isPrivateFolder: (Path) -> Boolean = ::isPrivateFolder,
@@ -62,13 +62,13 @@ internal fun baseDirFor(
 /** macOS's roots under [userHome] as Foundation lays them out, with `$TMPDIR`, else `/tmp`, as the temp root. */
 internal fun macosBaseDir(
     env: (String) -> String?,
-    userHome: String?,
+    userHome: Path?,
 ): Result<BaseDirs, DirsError> {
     val home = userHome ?: return Err(DirsError.UnableToResolve(DirKind.Home))
     return appleBaseDir(
-        home = Path(home),
-        support = Path("$home/Library/Application Support"),
-        caches = Path("$home/Library/Caches"),
+        home = home,
+        support = Path(home, "Library", "Application Support"),
+        caches = Path(home, "Library", "Caches"),
         temp = tempRoot(env),
         systemSupport = listOf(SYSTEM_SUPPORT),
     )
@@ -112,7 +112,7 @@ private val SYSTEM_SUPPORT = Path("/Library/Application Support")
  */
 internal fun windowsBaseDir(
     env: (String) -> String?,
-    userHome: String?,
+    userHome: Path?,
 ): Result<BaseDirs, DirsError> {
     val home = userHome ?: return Err(DirsError.UnableToResolve(DirKind.Home))
     val appData = env("APPDATA") ?: return Err(DirsError.UnableToResolve(DirKind.Config))
@@ -122,7 +122,7 @@ internal fun windowsBaseDir(
 
     return Ok(
         BaseDirs(
-            home = Path(home),
+            home = home,
             configHome = Path(appData),
             dataHome = Path(appData),
             stateHome = Path(localAppData),
@@ -141,7 +141,7 @@ internal fun windowsBaseDir(
  */
 internal fun linuxBaseDir(
     env: (String) -> String?,
-    accountHome: () -> String?,
+    accountHome: () -> Path?,
     strict: Boolean,
     isPrivateFolder: (Path) -> Boolean = ::isPrivateFolder,
 ): Result<BaseDirs, DirsError> {
@@ -156,7 +156,7 @@ internal fun linuxBaseDir(
  */
 internal fun macosXdgBaseDir(
     env: (String) -> String?,
-    accountHome: () -> String?,
+    accountHome: () -> Path?,
     strict: Boolean,
     tempHome: (CheckedVariables) -> Path,
 ): Result<BaseDirs, DirsError> {
@@ -169,4 +169,4 @@ internal fun macosXdgBaseDir(
 internal fun tempRoot(env: (String) -> String?): Path = Path(env("TMPDIR") ?: "/tmp")
 
 /** This account's own home as the platform knows it apart from `HOME`, when it is an absolute path; null where none. */
-internal expect fun platformAccountHome(): String?
+internal expect fun platformAccountHome(): Path?

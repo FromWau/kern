@@ -8,6 +8,7 @@ import com.fromwau.kern.dirs.IgnoredVariable
 import com.fromwau.kern.dirs.toError
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -23,7 +24,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.io.files.Path
 
 /** The command-line tool from docs/apps.md, as written there, with the process's own calls stood in for. */
 class CliToolSnippetTest {

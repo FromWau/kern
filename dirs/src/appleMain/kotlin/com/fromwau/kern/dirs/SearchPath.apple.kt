@@ -1,6 +1,6 @@
 package com.fromwau.kern.dirs
 
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 import platform.Foundation.NSSearchPathDirectory
 import platform.Foundation.NSSearchPathDomainMask
 import platform.Foundation.NSSearchPathForDirectoriesInDomains

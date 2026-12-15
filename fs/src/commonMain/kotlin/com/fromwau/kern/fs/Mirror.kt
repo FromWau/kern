@@ -1,5 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -7,7 +10,6 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
-import kotlinx.io.files.Path
 import kotlin.time.Duration
 
 /**
@@ -113,11 +115,11 @@ public fun Path.mirrorTo(
     enter: (WalkEntry.Folder) -> Boolean = { true },
     keep: (relative: Path) -> Boolean = { false },
     approveRemovals: (plan: RemovalPlan) -> List<Removal> = { it.defaultApproved() },
-    outputOf: (relative: Path) -> String = { it.writerName() },
+    outputOf: (relative: Path) -> OsString = { it.writerName() },
     isCurrent: (source: WalkEntry.File, existing: FileInfo) -> Boolean = { source, existing ->
         existing.size == source.size && existing.modifiedAt == source.modifiedAt && !existing.mayHideEditOf(source)
     },
-    copy: (source: WalkEntry.File, out: Writer, name: String) -> EmptyResult<FileError> = { source, out, name ->
+    copy: (source: WalkEntry.File, out: Writer, name: OsString) -> EmptyResult<FileError> = { source, out, name ->
         out.copyFrom(source.path, name, keepAttributes = true).map { }
     },
 ): Result<MirrorReport, FileError> {
@@ -130,7 +132,7 @@ public fun Path.mirrorTo(
         is Result.Success -> resolved.value
         is Result.Error -> return resolved
     }
-    if (realRoot.relativeTo(dst.root) != null) return Err(FileError.MirrorOverlap(this, dst.root))
+    if (realRoot.startsWith(dst.root)) return Err(FileError.MirrorOverlap(this, dst.root))
     dst.checkRoot().onError { return Err(it) }
     val walk = when (val started = walkTopDown(symlinks, exclude + dst.root, enter)) {
         is Result.Success -> started.value
@@ -336,7 +338,7 @@ private class MirrorRun(
     private val source: Path,
     private val dst: Writer,
     private val keep: (relative: Path) -> Boolean,
-    private val outputOf: (relative: Path) -> String,
+    private val outputOf: (relative: Path) -> OsString,
 ) {
     /** Whether the walk yielded any file or folder. */
     private var yieldedAny = false
@@ -494,7 +496,7 @@ private class MirrorRun(
         }
         // Each folder came before what it holds, so in reverse every folder is empty by the time it is removed. One
         // above an entry that stays cannot be emptied.
-        val blocked = staying.flatMap { generateSequence(it) { level -> level.parent } }.toSet()
+        val blocked = staying.flatMap { it.ancestors() }.toSet()
         // A stale backup beside a file makes its copy fail as [FileError.PendingBackup], so it goes first.
         val (leftovers, rest) = stale
             .asReversed()
@@ -514,7 +516,7 @@ private class MirrorRun(
         planned: List<Removal>,
         approved: Set<Path>,
         isCurrent: (source: WalkEntry.File, existing: FileInfo) -> Boolean,
-        copy: (source: WalkEntry.File, out: Writer, name: String) -> EmptyResult<FileError>,
+        copy: (source: WalkEntry.File, out: Writer, name: OsString) -> EmptyResult<FileError>,
     ) {
         val declined = declined(planned, approved)
         removalsDeclined += planned.filter { it.path in declined }
@@ -550,7 +552,7 @@ private class MirrorRun(
         for (removal in planned) {
             if (removal.path in approved && removal.path !in holding) continue
             declined += removal.path
-            generateSequence(removal.path.parent) { it.parent }.forEach { holding += it }
+            removal.path.ancestors().drop(1).forEach { holding += it }
         }
         for (placement in placements) {
             if (placement.clearing.any { it in declined }) declined += placement.clearing
@@ -589,7 +591,7 @@ private class MirrorRun(
 
     /** Why the walk passed over the entry at whose place this path of [dst] is, or below which, or null for none. */
     private fun Path.passedOverReason(): RemovalReason.AtPassedOver? =
-        generateSequence(this) { it.parent }.firstNotNullOfOrNull { passedOverPlaces[it] }
+        ancestors().firstNotNullOfOrNull { passedOverPlaces[it] }
 
     /** The removal of [relative], which no entry yields or holds. */
     private fun staleRemoval(relative: Path): Removal =
@@ -606,7 +608,7 @@ private class MirrorRun(
     private fun place(
         placement: Placement,
         isCurrent: (source: WalkEntry.File, existing: FileInfo) -> Boolean,
-        copy: (source: WalkEntry.File, out: Writer, name: String) -> EmptyResult<FileError>,
+        copy: (source: WalkEntry.File, out: Writer, name: OsString) -> EmptyResult<FileError>,
     ) {
         val entry = placement.entry
         val name = placement.name
@@ -650,7 +652,7 @@ private class MirrorRun(
 
     /** The error of the folder this output lies below that was not placed, or null when it lies below none. */
     private fun Path.blockedBy(blocked: Map<Path, FileError>): FileError? =
-        if (blocked.isEmpty()) null else generateSequence(parent) { it.parent }.firstNotNullOfOrNull { blocked[it] }
+        if (blocked.isEmpty()) null else ancestors().drop(1).firstNotNullOfOrNull { blocked[it] }
 
     /**
      * Whether this entry the walk passed over holds what [dst] has at its place, as all but [dst] itself do; a link
@@ -665,22 +667,22 @@ private class MirrorRun(
     /** The placement that clears this path of [dst] or a folder it lies in, or null when none does. */
     private fun Path.clearedBy(): Placement? {
         if (cleared.isEmpty()) return null
-        return generateSequence(this) { it.parent }.firstNotNullOfOrNull { cleared[it] }
+        return ancestors().firstNotNullOfOrNull { cleared[it] }
     }
 
     /** The relative paths in [dst] at the place of the entry at [relative]: its own and its output as a file's. */
     private fun placeOf(relative: Path): List<Path> = listOf(relative, Path(outputName(relative)))
 
     /** Where the file at [relative] goes in [dst]: its own folder, under the last name [outputOf] gives it. */
-    private fun outputName(relative: Path): String {
-        val name = outputOf(relative).substringAfterLast('/')
-        return relative.parent?.let { "${it.writerName()}/$name" } ?: name
+    private fun outputName(relative: Path): OsString {
+        val name = outputOf(relative).namesBetweenSlashes().last()
+        return relative.folderOrNull()?.let { it.writerName() + "/" + name } ?: name
     }
 
     private fun hold(relative: Path) {
         for (path in placeOf(relative)) {
             holds += path
-            path.parent?.let { keepWithParents(it) }
+            path.folderOrNull()?.let { keepWithParents(it) }
         }
     }
 
@@ -688,7 +690,7 @@ private class MirrorRun(
         var level: Path? = relative
         while (level != null) {
             kept += level
-            level = level.parent
+            level = level.folderOrNull()
         }
     }
 
@@ -714,7 +716,7 @@ private class MirrorRun(
  */
 private class Placement(
     val entry: WalkEntry,
-    val name: String,
+    val name: OsString,
     val output: Path,
     val found: FileType?,
     val obstacle: FileError?,
@@ -739,18 +741,18 @@ private fun WalkEntry.Skipped.holdsNothing(): Boolean = when (why) {
 
 /** Whether this link's target leaves [source] by its names at any step, as an absolute target always does. */
 private fun WalkEntry.Link.leadsOutOf(source: Path): Boolean =
-    target.isAbsolute || linkedNamesBelow(source, path.parent ?: source, target) == null
+    target.isAbsolute || linkedNamesBelow(source, path.folderOrNull() ?: source, target) == null
 
 /** Whether this path, or a folder it lies in, is named like a write's leftover. */
-private fun Path.isInLeftover(): Boolean = generateSequence(this) { it.parent }.any { it.name.isLeftoverName() }
+private fun Path.isInLeftover(): Boolean = ancestors().any { it.nameOrEmpty().isLeftoverName() }
 
 /** Whether this path lies strictly below one of [folders]. */
 private fun Path.liesIn(folders: Set<Path>): Boolean =
-    folders.isNotEmpty() && generateSequence(parent) { it.parent }.any { it in folders }
+    folders.isNotEmpty() && ancestors().drop(1).any { it in folders }
 
 /** Whether the regular file at [name] is current for [source], as [isCurrent] answers. */
 private fun Writer.isCurrentAt(
-    name: String,
+    name: OsString,
     source: WalkEntry.File,
     isCurrent: (source: WalkEntry.File, existing: FileInfo) -> Boolean,
 ): Boolean {

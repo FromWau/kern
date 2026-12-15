@@ -3,6 +3,7 @@ package com.fromwau.kern.socket
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.exists
 import com.fromwau.kern.fs.test.scratchDir
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.CountingDispatcher
@@ -16,7 +17,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.io.files.Path
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -28,7 +28,7 @@ import kotlin.time.Duration.Companion.seconds
 /** Where connect and listen make their system calls, and what they make when the caller is cancelled meanwhile. */
 class DispatcherTest {
     private val scratch = scratchDir()
-    private val path = Path(scratch, "server").toString()
+    private val path = Path(scratch, "server")
     private val opened = mutableListOf<AutoCloseable>()
 
     @AfterTest
@@ -83,7 +83,7 @@ class DispatcherTest {
         val listening = cancelledAsItEnds { UnixSocketServer.listen(path).also { it.assertSuccess() } }
 
         assertTrue(listening.isCancelled)
-        assertFalse(Path(path).exists())
+        assertFalse(path.exists())
     }
 
     /**

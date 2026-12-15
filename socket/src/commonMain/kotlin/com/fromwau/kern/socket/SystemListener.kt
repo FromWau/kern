@@ -1,5 +1,6 @@
 package com.fromwau.kern.socket
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -8,7 +9,7 @@ import com.fromwau.kern.result.onError
 
 /** Listens at [path], where nothing answers. */
 internal fun listenAt(
-    path: String,
+    path: Path,
     calls: SocketCalls = systemSocketCalls,
     poller: SharedPoller = com.fromwau.kern.socket.poller,
 ): Result<Listener, ListenError> {

@@ -1,8 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.path.Path
 import java.nio.file.Files
-import kotlinx.io.files.Path
 
 internal actual fun fileIdentity(path: Path): FileIdentity? {
     // Without the unix view (Windows) java.nio reads no link count and no uid, so both are unknown.

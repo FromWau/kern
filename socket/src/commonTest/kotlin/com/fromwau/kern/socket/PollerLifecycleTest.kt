@@ -2,6 +2,7 @@ package com.fromwau.kern.socket
 
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.test.scratchDir
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
@@ -12,7 +13,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -22,7 +22,7 @@ import kotlin.time.Duration.Companion.seconds
 /** The one epoll and thread every socket of this process waits on, open only while a socket or server is. */
 class PollerLifecycleTest {
     private val scratch = scratchDir()
-    private val path = Path(scratch, "server").toString()
+    private val path = Path(scratch, "server")
 
     // A socket closed while its last write still drains is released once the drain ends, so an earlier test's
     // sockets may hold the poller a moment longer.

@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 class CanonicalPathTest {
     private val dir = newTempDir()
@@ -41,7 +41,7 @@ class CanonicalPathTest {
     @Test
     fun `a relative path is resolved against the working directory`() {
         if (!workingDirectoryHere) return println(NO_WORKING_DIRECTORY)
-        val name = "kern-missing-${dir.name}"
+        val name = "kern-missing-${dir.nameOrEmpty()}"
 
         assertEquals(Ok(Path(".").realPath().assertSuccess() / name), Path(name).canonicalPath())
     }

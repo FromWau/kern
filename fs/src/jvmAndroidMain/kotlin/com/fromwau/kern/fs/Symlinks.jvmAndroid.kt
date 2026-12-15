@@ -1,7 +1,9 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.text.InternalKernApi
-import kotlinx.io.files.Path
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
@@ -14,8 +16,8 @@ internal actual fun isSymlink(path: Path): Boolean = try {
     false
 }
 
-// A path java.nio reads from the link keeps a trailing slash, which one it parses from a string drops.
-internal actual fun readLinkText(path: Path): String = Files.readSymbolicLink(path.toNio()).toString()
+internal actual fun readLinkTarget(path: Path): OsString =
+    Files.readSymbolicLink(path.toNio()).toKernPath().toOsString()
 
 internal actual fun deleteLink(path: Path): Exception? = try {
     Files.delete(path.toNio())
@@ -43,7 +45,7 @@ internal actual fun createLink(
     path: Path,
     target: Path,
 ): Exception? = try {
-    Files.createSymbolicLink(path.toNio(), target.toNio())
+    Files.createSymbolicLink(path.toNio(), target.toNioAsGiven())
     null
 } catch (e: Exception) {
     e
@@ -60,8 +62,4 @@ public actual fun createHardLink(
     e
 }
 
-// java.nio follows links on every platform, Windows included, where kotlinx-io's resolve may not.
-internal actual fun realPath(path: Path): Path = Path(path.toNio().toRealPath().toString())
-
-@InternalKernApi
-public actual fun Path.systemName(): String = toString()
+internal actual fun realPath(path: Path): Path = path.toNio().toRealPath().toKernPath()

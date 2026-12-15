@@ -1,18 +1,19 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
-import kotlinx.io.files.Path
 
 internal actual fun fileInfoAt(path: Path): FileInfo =
-    nodeCall(path) { nodeFs.statSync(path.toString(), bigintStats) }.toFileInfo()
+    nodeCall(path) { nodeFs.statSync(path.toNodeBuffer(), bigintStats) }.toFileInfo()
 
 internal actual fun ownFileInfoAt(path: Path): FileInfo =
-    nodeCall(path) { nodeFs.lstatSync(path.toString(), bigintStats) }.toFileInfo()
+    nodeCall(path) { nodeFs.lstatSync(path.toNodeBuffer(), bigintStats) }.toFileInfo()
 
 internal actual fun ownFileTypeAt(path: Path): FileType? = notFoundAsNull {
-    nodeCall(path) { nodeFs.lstatSync(path.toString(), bigintStats) }.fileType()
+    nodeCall(path) { nodeFs.lstatSync(path.toNodeBuffer(), bigintStats) }.fileType()
 }
 
 @InternalKernApi

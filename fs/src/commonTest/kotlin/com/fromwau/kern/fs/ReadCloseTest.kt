@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
-import kotlinx.io.files.Path
 
 /** A whole-file read whose source fails to close, as a FUSE flush or an interrupted NFS close can. */
 class ReadCloseTest {

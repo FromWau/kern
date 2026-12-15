@@ -1,7 +1,7 @@
 package com.fromwau.kern.fs
 
 import android.system.Os
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 internal actual fun Path.symlinkHolding(target: String): Path = also { Os.symlink(target, toString()) }
 

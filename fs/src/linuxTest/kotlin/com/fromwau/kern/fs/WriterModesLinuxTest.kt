@@ -1,12 +1,12 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 import platform.posix.geteuid
 
 class WriterModesLinuxTest {
@@ -31,7 +31,7 @@ class WriterModesLinuxTest {
             folder.chmod(0b111_000_000).assertSuccess()
         }
 
-        assertEquals(Ok(listOf("readable/a", "readable/b")), listed)
+        assertEquals(Ok(osNames("readable/a", "readable/b")), listed)
     }
 
     @Test

@@ -169,7 +169,8 @@ The view holds nothing of its own, so its `close()` does nothing. It answers `Cl
 ### Import a file the user picked
 
 ```kotlin
-data.copyFrom(picked, "imports/${picked.name}", keepAttributes = true).onError { println("not imported: $it") }
+val name = picked.nameOrNull() ?: return println("$picked names no file")
+data.copyFrom(picked, OsString("imports/") + name, keepAttributes = true).onError { println("not imported: $it") }
 ```
 
 `keepAttributes` keeps the source's modification time. It keeps its permission bits within `755`, so the group and
@@ -298,14 +299,18 @@ dirs.config.writer().getOrElse { return warn(it) }.use { config ->
             var followed = 0
             while (followed++ < 40) {
                 val target = placed.readSymlink().getOrNull() ?: break
-                placed = if (target.isAbsolute) target else (placed.parent ?: Path(".")) / target
+                placed = if (target.isAbsolute) target else (placed.parentOrNull() ?: Path(".")) / target
             }
             if (placed.readSymlink().getOrNull() != null) return warn(missing)
-            val folder = (placed.parent ?: placed).realPath().getOrElse { return warn(it) }
-            folder / placed.name
+            val above = placed.parentOrNull() ?: placed
+            val folder = above.realPath().getOrElse { return warn(it) }
+            folder / checkNotNull(placed.relativeToOrNull(above))
         }
         val repo = dotfiles.realPath().getOrElse { return warn(it) }
-        if (leadsTo.relativeTo(repo) == null) return warn(FileError.Escapes(path, repo, leadsTo))
+        // relativeToOrNull keeps a `..`, which leads back out of the repo.
+        val rest = leadsTo.relativeToOrNull(repo)
+        val outside = rest == null || Component.ParentDir in rest.components()
+        if (outside) return warn(FileError.Escapes(path, repo, leadsTo))
         path.writeText(text, WriteMode.Replace).onError { return warn(it) }
     }
 }

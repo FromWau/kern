@@ -2,6 +2,8 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cPath
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
@@ -9,7 +11,6 @@ import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
-import kotlinx.io.files.Path
 import platform.posix.futimens
 import platform.posix.timespec
 import platform.posix.timeval
@@ -40,7 +41,7 @@ public actual fun setLastModified(
             times[index].tv_sec = time.epochSeconds.convert()
             times[index].tv_usec = (time.nanosecondsOfSecond / NANOS_PER_MICRO).convert()
         }
-        utimes(path.toString(), times)
+        utimes(cPath(path), times)
     }
     if (set != 0) throw errnoFailure(about = path)
 }

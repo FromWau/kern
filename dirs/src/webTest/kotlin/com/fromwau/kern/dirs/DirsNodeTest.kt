@@ -1,7 +1,7 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.isSuccess
-import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

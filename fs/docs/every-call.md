@@ -4,17 +4,15 @@ Every public call of the module, by signature. The [pages](../README.md#pages) e
 
 Part of [`fs`](../README.md).
 
-All of these are extensions on kotlinx-io's `Path` unless they say otherwise.
+All of these are extensions on kern's own `Path` unless they say otherwise. Joining, splitting and comparing a path
+are [`kern:path`](../../path/README.md)'s.
 
 ```kotlin
-operator fun Path.div(child: String): Path
-operator fun Path.div(child: Path): Path
-val Path.extension: String?
-val Path.nameWithoutExtension: String
 fun Path.expandTilde(home: Path): Path
-fun Path.relativeTo(base: Path): Path?
 fun String.nameProblem(staged: Boolean = false): NameProblem?
+fun OsString.nameProblem(staged: Boolean = false): NameProblem?
 fun String.relativePathProblem(staged: Boolean = false): RelativePathProblem?
+fun OsString.relativePathProblem(staged: Boolean = false): RelativePathProblem?
 
 fun Path.exists(): Boolean
 fun Path.readText(
@@ -64,11 +62,11 @@ fun Path.mirrorTo(
     enter: (WalkEntry.Folder) -> Boolean = { true },
     keep: (relative: Path) -> Boolean = { false },
     approveRemovals: (plan: RemovalPlan) -> List<Removal> = { it.defaultApproved() },
-    outputOf: (relative: Path) -> String = { /* its names joined by `/` */ },
+    outputOf: (relative: Path) -> OsString = { /* its names joined by `/` */ },
     isCurrent: (source: WalkEntry.File, existing: FileInfo) -> Boolean = { source, existing ->
         /* size and modification time match, and the copy was made at least 2 s after the source changed */
     },
-    copy: (source: WalkEntry.File, out: Writer, name: String) -> EmptyResult<FileError> = { source, out, name ->
+    copy: (source: WalkEntry.File, out: Writer, name: OsString) -> EmptyResult<FileError> = { source, out, name ->
         out.copyFrom(source.path, name, keepAttributes = true).map { }
     },
 ): Result<MirrorReport, FileError>
@@ -172,8 +170,9 @@ interface Reader : AutoCloseable {
     fun openRead(name: String, trusted: Boolean = false, streams: Boolean = false): Result<ReadFile, FileError>
     fun info(name: String, followLinks: Boolean = true): Result<FileInfo, FileError>
     fun readSymlink(name: String): Result<Path, FileError>
-    fun realName(name: String): Result<String?, FileError>
-    fun list(folder: String? = null): Result<List<String>, FileError>
+    fun realName(name: String): Result<OsString?, FileError>
+    fun list(folder: String? = null): Result<List<OsString>, FileError>
+    fun list(folder: OsString): Result<List<OsString>, FileError>
 }
 class Writer : Reader {
     val isPrivate: Boolean
@@ -230,6 +229,11 @@ fun Writer.leftovers(depth: Int = 0): Result<LeftoverScan, FileError>
 fun Writer.discard(leftover: Leftover, throughLinks: Boolean = false): EmptyResult<FileError>
 fun Writer.restore(backup: Leftover.Backup, throughLinks: Boolean = false): EmptyResult<FileError>
 ```
+
+Every call of `Reader` and `Writer` that takes a `name: String`, and the `Writer.createDirectoryAtomically` and
+`Writer.writeStreamed` extensions, has a twin that takes `name: OsString` in its place, for a name `list()` gave, which
+may not be text; `move` takes both names as `OsString`. Only `list` is shown with its twin, whose folder is not
+optional.
 
 The five `Writer.` calls after the class are extensions. Each needs its import, such as
 `com.fromwau.kern.fs.restore`, or the star import `com.fromwau.kern.fs.*`.

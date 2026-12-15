@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -25,7 +26,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
-import kotlinx.io.files.Path
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
@@ -209,7 +209,7 @@ class FileLocksJvmTest {
         val doctor = base.forApp("app").assertSuccess()
         createDirectoriesRaw(running.temp)
         val marker = File(dir.toString(), "held")
-        val holder = spawnHolder(dir / "tmp" / "app" / ".${running.temp.name}.lock", marker)
+        val holder = spawnHolder(dir / "tmp" / "app" / ".${running.temp.nameOrEmpty()}.lock", marker)
 
         try {
             awaitHeld(marker, holder)
@@ -225,10 +225,10 @@ class FileLocksJvmTest {
     fun `a run temp another process claims under a fixed run id is RunTempClaimed naming no holder`() {
         val base = BaseDirs(dir, dir / "c", dir / "d", dir / "s", dir / "k", tempHome = dir / "tmp")
         val app = base.forApp("app", Uuid.random()).assertSuccess()
-        val runs = checkNotNull(app.temp.parent)
+        val runs = checkNotNull(app.temp.parentOrNull())
         createDirectoriesRaw(runs)
         val marker = File(dir.toString(), "held")
-        val holder = spawnHolder(runs / ".${app.temp.name}.lock", marker)
+        val holder = spawnHolder(runs / ".${app.temp.nameOrEmpty()}.lock", marker)
 
         try {
             awaitHeld(marker, holder)

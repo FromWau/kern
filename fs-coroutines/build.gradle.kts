@@ -39,6 +39,8 @@ kotlin {
             // module.
             implementation(project(":host"))
             api(project(":fs"))
+            // api: a watched folder is a kern Path.
+            api(project(":path"))
             // The lock the one shared inotify instance's watches and reader take.
             implementation(libs.kotlinx.atomicfu)
             // api: changes() returns a Flow.

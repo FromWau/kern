@@ -20,7 +20,7 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
-import kotlinx.io.files.Path
+import com.fromwau.kern.path.Path
 
 class LeftoversTest {
     private val dir = newTempDir()
@@ -226,6 +226,21 @@ class LeftoversTest {
         val discarded = writer().discard(Leftover.Temp(dir / "app.toml", copy, A_WRITE_START))
 
         assertEquals(Err(FileError.NotFound(copy)), discarded)
+    }
+
+    @Test
+    fun `a writer discard of a copy named through dot dot out of the root is Escapes`() {
+        val outside = (other / ".app.toml.$A_WRITE_ID.tmp").writeRaw("x")
+        createDirectoriesRaw(dir / "sub")
+        val throughMissing = dir / "gone/../../${other.nameOrEmpty()}/${outside.nameOrEmpty()}"
+        val rootItself = dir / "sub/.."
+
+        val discarded = listOf(throughMissing, rootItself).map { copy ->
+            writer().discard(Leftover.Temp(dir / "app.toml", copy, A_WRITE_START)).errorOrNull()
+        }
+
+        discarded.forEach { assertIs<FileError.Escapes>(it) }
+        assertTrue(followedExists(outside))
     }
 
     @Test
@@ -714,7 +729,10 @@ class LeftoversTest {
 
         val found = work.leftoversIn(depth = 1).assertSuccess().found
 
-        assertEquals(mapOf<String?, Path?>("a.md" to work, "b.md" to null), found.associate { it.file?.name to it.via })
+        assertEquals(
+            mapOf<String?, Path?>("a.md" to work, "b.md" to null),
+            found.associate { it.file?.nameOrNull()?.toString() to it.via },
+        )
     }
 
     @Test
@@ -954,6 +972,6 @@ class LeftoversTest {
 
         assertEquals("whole", token.readRaw())
         if (token.permissions().assertSuccess() != null) token.assertPermissions(0b110_000_000)
-        assertEquals(listOf(token), secrets.list().assertSuccess().map { Path(secrets, it.name) })
+        assertEquals(listOf(token), secrets.list().assertSuccess().map { secrets / it.nameOrEmpty() })
     }
 }

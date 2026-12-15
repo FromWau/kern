@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -8,7 +9,6 @@ import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.io.files.Path
 
 class PathPendingBackupTest {
     private val dir = newTempDir()
@@ -24,8 +24,8 @@ class PathPendingBackupTest {
     /** A crash's backup of [file] beside it, as a killed in-place write leaves one, and the file it was cut short. */
     private fun leaveBackupOf(file: Path): Leftover.Backup {
         file.writeRaw("half")
-        val copy = (file.parent!! / ".${file.name}.$A_WRITE_ID.bak").writeRaw("whole")
-        return Leftover.Backup(real / file.name, real / copy.name, A_WRITE_START)
+        val copy = (file.parentOrNull()!! / ".${file.nameOrEmpty()}.$A_WRITE_ID.bak").writeRaw("whole")
+        return Leftover.Backup(real / file.nameOrEmpty(), real / copy.nameOrEmpty(), A_WRITE_START)
     }
 
     @Test
@@ -39,7 +39,7 @@ class PathPendingBackupTest {
         assertEquals(pending, file.writeText("new", WriteMode.InPlace))
         assertEquals(pending, file.writeBytes("new".encodeToByteArray()))
         assertEquals(pending, source.copyTo(file))
-        assertEquals(mapOf("p.md" to "half", backup.copy.name to "whole", "s" to "new"), dir.tree())
+        assertEquals(mapOf("p.md" to "half", backup.copy.nameOrEmpty().toString() to "whole", "s" to "new"), dir.tree())
     }
 
     @Test
@@ -49,7 +49,8 @@ class PathPendingBackupTest {
         target.writeRaw("half")
         val copy = (dir / "dotfiles" / ".l.md.$A_WRITE_ID.bak").writeRaw("whole")
         val link = links.make(dir / "l.md", Path("dotfiles/l.md"))
-        val backup = Leftover.Backup(real / "dotfiles" / "l.md", real / "dotfiles" / copy.name, A_WRITE_START, link)
+        val dotfiles = real / "dotfiles"
+        val backup = Leftover.Backup(dotfiles / "l.md", dotfiles / copy.nameOrEmpty(), A_WRITE_START, link)
 
         assertEquals(Err(FileError.PendingBackup(link, backup)), link.writeText("new"))
         assertEquals("half", target.readRaw())
@@ -90,7 +91,7 @@ class PathPendingBackupTest {
             .assertError<FileError.PendingBackup>()
 
         assertEquals(real / "a" / "b", pending.backup.via)
-        assertEquals(real / "elsewhere" / "b" / copy.name, pending.backup.copy)
+        assertEquals(real / "elsewhere" / "b" / copy.nameOrEmpty(), pending.backup.copy)
     }
 
     @Test

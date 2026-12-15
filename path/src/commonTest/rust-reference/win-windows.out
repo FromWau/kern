@@ -1,0 +1,42 @@
+| input | file_name | parent | is_absolute | has_root | components |
+| "" | None | None | false | false | [] |
+| "." | None | Some("") | false | false | [CurDir] |
+| ".." | None | Some("") | false | false | [ParentDir] |
+| "/" | None | None | false | true | [RootDir] |
+| "a/" | Some("a") | Some("") | false | false | [Normal("a")] |
+| "a//b" | Some("b") | Some("a") | false | false | [Normal("a"), Normal("b")] |
+| "/.." | None | Some("/") | false | true | [RootDir, ParentDir] |
+| "//" | None | None | false | true | [RootDir] |
+| "///a" | Some("a") | Some("/") | false | true | [RootDir, Normal("a")] |
+| "C:" | None | None | false | false | [Prefix(PrefixComponent { raw: "C:", parsed: Disk(67) })] |
+| "C:\\" | None | None | true | true | [Prefix(PrefixComponent { raw: "C:", parsed: Disk(67) }), RootDir] |
+| "C:a" | Some("a") | Some("C:") | false | false | [Prefix(PrefixComponent { raw: "C:", parsed: Disk(67) }), Normal("a")] |
+| "\\a" | Some("a") | Some("\\") | false | true | [RootDir, Normal("a")] |
+| "\\\\server\\share\\x" | Some("x") | Some("\\\\server\\share\\") | true | true | [Prefix(PrefixComponent { raw: "\\\\server\\share", parsed: UNC("server", "share") }), RootDir, Normal("x")] |
+| "\\\\?\\C:\\x" | Some("x") | Some("\\\\?\\C:\\") | true | true | [Prefix(PrefixComponent { raw: "\\\\?\\C:", parsed: VerbatimDisk(67) }), RootDir, Normal("x")] |
+| "a/b" | Some("b") | Some("a") | false | false | [Normal("a"), Normal("b")] |
+| "a\\b" | Some("b") | Some("a") | false | false | [Normal("a"), Normal("b")] |
+| "C:/x" | Some("x") | Some("C:/") | true | true | [Prefix(PrefixComponent { raw: "C:", parsed: Disk(67) }), RootDir, Normal("x")] |
+| "//server/share/x" | Some("x") | Some("//server/share/") | true | true | [Prefix(PrefixComponent { raw: "//server/share", parsed: UNC("server", "share") }), RootDir, Normal("x")] |
+| "\\\\?\\UNC\\server\\share\\x" | Some("x") | Some("\\\\?\\UNC\\server\\share\\") | true | true | [Prefix(PrefixComponent { raw: "\\\\?\\UNC\\server\\share", parsed: VerbatimUNC("server", "share") }), RootDir, Normal("x")] |
+| "\\\\?\\C:/x" | None | None | true | true | [Prefix(PrefixComponent { raw: "\\\\?\\C:/x", parsed: Verbatim("C:/x") })] |
+| "C:\\x\\" | Some("x") | Some("C:\\") | true | true | [Prefix(PrefixComponent { raw: "C:", parsed: Disk(67) }), RootDir, Normal("x")] |
+| "\\\\server\\share" | None | None | true | true | [Prefix(PrefixComponent { raw: "\\\\server\\share", parsed: UNC("server", "share") }), RootDir] |
+| "\\\\server\\share\\" | None | None | true | true | [Prefix(PrefixComponent { raw: "\\\\server\\share", parsed: UNC("server", "share") }), RootDir] |
+| "C:\\.." | None | Some("C:\\") | true | true | [Prefix(PrefixComponent { raw: "C:", parsed: Disk(67) }), RootDir, ParentDir] |
+| "C:x\\y" | Some("y") | Some("C:x") | false | false | [Prefix(PrefixComponent { raw: "C:", parsed: Disk(67) }), Normal("x"), Normal("y")] |
+| "\\\\.\\COM3" | None | None | true | true | [Prefix(PrefixComponent { raw: "\\\\.\\COM3", parsed: DeviceNS("COM3") }), RootDir] |
+eq "a/b" "a//b" = true
+eq "a/b" "a\\b" = true
+eq "C:\\x" "c:\\x" = true
+eq "C:\\x" "C:/x" = true
+eq "A" "a" = false
+eq "\\\\?\\C:\\x" "C:\\x" = false
+join "C:\\x" + "D:\\y" = "D:\\y"
+join "C:\\x" + "\\y" = "C:\\y"
+join "C:\\x" + "D:y" = "D:y"
+join "C:\\x" + "y" = "C:\\x\\y"
+join "C:" + "y" = "C:y"
+join "a" + "/b" = "/b"
+join "/" + "b" = "/b"
+join "\\\\?\\C:\\x" + "a/b" = "\\\\?\\C:\\x\\a\\b"

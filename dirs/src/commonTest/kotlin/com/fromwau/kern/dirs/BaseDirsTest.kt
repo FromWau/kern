@@ -2,11 +2,11 @@ package com.fromwau.kern.dirs
 
 import com.fromwau.kern.dirs.IgnoredBecause.NotAbsolute
 import com.fromwau.kern.dirs.IgnoredBecause.NotPrivateFolder
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrElse
-import kotlinx.io.files.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -179,7 +179,7 @@ class BaseDirsTest {
 
     @Test
     fun `a root that cannot be resolved carries the variables ignored on the way`() {
-        val variables = CheckedVariables(mapOf("HOME" to "rel", "TMPDIR" to "/tmp")::get)
+        val variables = CheckedVariables(mapOf("HOME" to "rel", "TMPDIR" to absolute("/tmp"))::get)
         val _ = variables("HOME")
         val _ = variables("TMPDIR")
 
@@ -205,7 +205,7 @@ class BaseDirsTest {
         )
 
         assertEquals(Path("/scratch/state/myapp"), dirs.state)
-        assertEquals(Path("/scratch/tmp/myapp"), dirs.temp.parent)
+        assertEquals(Path("/scratch/tmp/myapp"), dirs.temp.parentOrNull())
         assertEquals(Path("/scratch/run/myapp"), dirs.runtime)
         assertEquals(Path("/scratch/tmp/run"), fixed.temp)
     }

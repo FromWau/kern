@@ -31,7 +31,7 @@ class TempRunsJvmTest {
         tempHome = dir / "tmp",
     )
     private val app = base.forApp("app").assertSuccess()
-    private val root = checkNotNull(app.temp.parent)
+    private val root = checkNotNull(app.temp.parentOrNull())
 
     @AfterTest
     fun cleanUp() {
@@ -57,7 +57,7 @@ class TempRunsJvmTest {
         assertEquals(root, failure.path)
         assertEquals(SystemCause.Denied, failure.cause)
         assertIs<AccessDeniedException>(failure.exception)
-        assertEquals(root, assertIs<FailedAt.Claim>(failure.at).path.parent)
+        assertEquals(root, assertIs<FailedAt.Claim>(failure.at).path.parentOrNull())
     }
 
     @Test
@@ -98,7 +98,7 @@ class TempRunsJvmTest {
         assertEquals(root, failure.path)
         assertEquals(SystemCause.Denied, failure.cause)
         assertIs<AccessDeniedException>(failure.exception)
-        assertEquals(root, assertIs<FailedAt.Claim>(failure.at).path.parent)
+        assertEquals(root, assertIs<FailedAt.Claim>(failure.at).path.parentOrNull())
     }
 
     @Test

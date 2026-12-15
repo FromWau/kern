@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -19,7 +20,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.io.files.Path
 
 /** The site builder from docs/apps.md, as written there, with the process's own calls stood in for. */
 class SiteBuilderSnippetTest {
@@ -133,7 +133,7 @@ class SiteBuilderSnippetTest {
                             dst,
                             isCurrent = { source, existing -> existing.modifiedAt == source.modifiedAt },
                             copy = { source, site, name ->
-                                render(source.path, temp, name).flatMap {
+                                render(source.path, temp, name.toString()).flatMap {
                                     site.copyFrom(temp.root / name, name, modifiedAt = source.modifiedAt)
                                 }.map { }
                             },

@@ -7,11 +7,16 @@ import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.Permissions
 import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.fileKeyOrNull
+import com.fromwau.kern.fs.folderOrNull
 import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.linkChain
 import com.fromwau.kern.fs.linksOnTheWay
+import com.fromwau.kern.fs.nameOrEmpty
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Component
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
@@ -25,7 +30,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import kotlinx.io.files.Path
 
 /**
  * What [info] answers for this path now, and again each time that answer changes, for as long as you collect.
@@ -118,7 +122,7 @@ internal fun Path.everyChange(
 internal fun Path.changes(
     watch: Watch,
     dispatcher: CoroutineDispatcher,
-    openWaker: (folders: Map<Path, Set<String>>, above: Map<Path, Set<String>>?) -> FolderWatch,
+    openWaker: (folders: Map<Path, Set<OsString>>, above: Map<Path, Set<OsString>>?) -> FolderWatch,
 ): Flow<Result<FileInfo, FileError>> {
     return flow {
         var last: Result<FileInfo, FileError>? = null
@@ -242,14 +246,14 @@ internal fun Path.changes(
 private suspend fun awaitMissingFolder(
     folders: Set<Path>,
     dispatcher: CoroutineDispatcher,
-    openWaker: (folders: Map<Path, Set<String>>, above: Map<Path, Set<String>>?) -> FolderWatch,
+    openWaker: (folders: Map<Path, Set<OsString>>, above: Map<Path, Set<OsString>>?) -> FolderWatch,
     watching: suspend () -> Unit,
     woke: () -> Unit,
     unmoved: suspend () -> Boolean,
 ): WatchRefusal? {
     val spot = withContext(dispatcher) { missingSpot(folders) } ?: return null
     val watched = spot.watched ?: return WatchRefusal(SystemCause.NotFound, errno = null)
-    val watch = runToEnd(dispatcher) { openWaker(mapOf(watched to setOf(spot.below.name)), null) }
+    val watch = runToEnd(dispatcher) { openWaker(mapOf(watched to setOf(spot.below.nameOrEmpty())), null) }
     if (watch !is FolderWaker) return watch as? WatchRefusal
     return watch.useOn(dispatcher) { waker ->
         watching()
@@ -309,7 +313,10 @@ private suspend inline fun <T> FolderWaker.useOn(
 private fun Path.isFolder(): Boolean = info().getOrNull()?.type == FileType.Directory
 
 /** The folder this path is in, the working folder for a relative name, or null above a root, such as a drive's. */
-private fun Path.above(): Path? = parent ?: Path(".").takeIf { !isAbsolute && it != this }
+private fun Path.above(): Path? = folderOrNull() ?: Path(".").takeIf { startsInWorkingFolder() && it != this }
+
+/** Whether this path is read from the working folder: no root or prefix leads it, as `\` and `C:` do on Windows. */
+private fun Path.startsInWorkingFolder(): Boolean = !hasRoot && components().firstOrNull() !is Component.Prefix
 
 /**
  * The identity of the folder each path in [chain] is in, looked up through any link on the way, so a link above
@@ -326,14 +333,14 @@ private fun Path.folderIdentities(chain: List<Path>?): List<FileKey?> =
 private fun Path.foldersAbove(
     chain: List<Path>?,
     watched: Set<Path>,
-): Map<Path, Set<String>> {
-    val namesByFolder = LinkedHashMap<Path, MutableSet<String>>()
+): Map<Path, Set<OsString>> {
+    val namesByFolder = LinkedHashMap<Path, MutableSet<OsString>>()
     val links = linksOnTheWay().orEmpty()
     for (start in (chain ?: listOf(this)).mapNotNull { it.above() } + watched + links) {
         var below = start
         while (true) {
             val folder = below.above() ?: break
-            namesByFolder.getOrPut(folder) { linkedSetOf() } += below.name
+            namesByFolder.getOrPut(folder) { linkedSetOf() } += below.nameOrEmpty()
             below = folder
         }
     }
@@ -345,8 +352,8 @@ private fun Path.foldersAbove(
  * through, its own folder first; a chain that goes round, null, is watched in its own folder alone. Each folder is
  * keyed by its [canonicalPath], so two spellings of one folder are one watch.
  */
-internal fun Path.watchedFolders(chain: List<Path>?): Map<Path, Set<String>> {
-    val namesByFolder = LinkedHashMap<Path, MutableSet<String>>()
+internal fun Path.watchedFolders(chain: List<Path>?): Map<Path, Set<OsString>> {
+    val namesByFolder = LinkedHashMap<Path, MutableSet<OsString>>()
     for (stop in chain ?: listOf(this)) {
         val folder = stop.above()
         if (folder == null) {
@@ -354,7 +361,7 @@ internal fun Path.watchedFolders(chain: List<Path>?): Map<Path, Set<String>> {
             val _ = namesByFolder.getOrPut(stop) { linkedSetOf() }
             continue
         }
-        namesByFolder.getOrPut(folder.canonicalPath().getOrNull() ?: folder) { linkedSetOf() } += stop.name
+        namesByFolder.getOrPut(folder.canonicalPath().getOrNull() ?: folder) { linkedSetOf() } += stop.nameOrEmpty()
     }
     return namesByFolder
 }
@@ -436,6 +443,6 @@ internal interface FolderWaker : FolderWatch, AutoCloseable {
  * move on the way is told where the system can, and the watch then waits for news alone.
  */
 internal expect fun openFolderWaker(
-    folders: Map<Path, Set<String>>,
-    above: Map<Path, Set<String>>? = null,
+    folders: Map<Path, Set<OsString>>,
+    above: Map<Path, Set<OsString>>? = null,
 ): FolderWatch
