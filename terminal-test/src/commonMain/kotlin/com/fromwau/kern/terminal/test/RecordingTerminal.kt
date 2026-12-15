@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal.test
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -13,8 +14,8 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 
 /**
- * A [Terminal] for tests: it keeps what each stream was sent, hands [readIn] and [readInLines] the input you give it,
- * and fails a stream's writes or the reads when you tell it to.
+ * A [Terminal] for tests: it keeps what each stream was sent, hands [readIn], [readInLines] and [readInRecords] the
+ * input you give it, and fails a stream's writes or the reads when you tell it to.
  *
  * ```kotlin
  * val terminal = RecordingTerminal()
@@ -27,8 +28,8 @@ import kotlinx.atomicfu.locks.withLock
  * ```
  *
  * Each parameter but the input is what the property of the same name answers. Writes from several threads are kept in
- * the order they were made. The input is read as a real standard input is, through the same code, so [readIn] and
- * [readInLines] answer as they would in a real run.
+ * the order they were made. The input is read as a real standard input is, through the same code, so [readIn],
+ * [readInLines] and [readInRecords] answer as they would in a real run.
  *
  * @param input the bytes standard input holds, as one read hands them out. Copied, so changing the array afterwards
  *   changes nothing.
@@ -103,6 +104,11 @@ public class RecordingTerminal(
 
     override fun readInLines(maxLineBytes: Int?): Sequence<Result<String, ReadError>> =
         standardInput.lines(maxLineBytes)
+
+    override fun readInRecords(
+        separator: Byte,
+        maxRecordBytes: Int?,
+    ): Sequence<Result<OsString, ReadError>> = standardInput.records(separator, maxRecordBytes)
 
     /** The next piece of input, as much of it as fits in [buffer]: how many bytes, 0 once all of it was read. */
     private fun readChunk(buffer: ByteArray): Result<Int, ReadError> = lock.withLock {

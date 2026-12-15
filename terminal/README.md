@@ -326,6 +326,25 @@ fun firstLine(terminal: Terminal): Int {
 }
 ```
 
+### Record by record
+
+`readInRecords(separator)` hands out the bytes between separators, as Rust's `BufRead::split` does, never decoded, each
+as an `OsString` from `kern:path`. With a NUL separator, `find . -print0 | app` reads each name whole, a newline or
+bytes that are not UTF-8 in it included:
+
+```kotlin
+fun listNames(terminal: Terminal): Int {
+    for (record in terminal.readInRecords(separator = 0, maxRecordBytes = 4096)) {
+        val name = record.getOrElse { error ->
+            terminal.err("error: cannot read standard input: ${describe(error)}\n")
+            return 1
+        }
+        terminal.out(name.toEscapedString() + "\n")
+    }
+    return 0
+}
+```
+
 ## Testing
 
 `RecordingTerminal`, from `kern:terminal-test`, keeps what each stream was sent. It fails a stream's writes when you
@@ -367,7 +386,7 @@ One that overrides only `out` and `err` has these defaults:
 - `columns` is `0`.
 - `ansi`, `errAnsi`, `outIsTerminal`, `errIsTerminal` and `inIsTerminal` are false.
 - Every write succeeds.
-- `readIn()` reads no bytes, as from `/dev/null`, and `readInLines()` has no lines.
+- `readIn()` reads no bytes, as from `/dev/null`, and `readInLines()` and `readInRecords()` have none.
 
 So there is no wrapping and there are no escape codes. To report failures, override `writeResult()`.
 `writeResult(stream)`, `afterWrites` and `awaitWriteResult()` read it, so overriding only `writeResult(stream)`
@@ -382,7 +401,7 @@ leaves `writeResult()` answering success.
 - [Failed writes](docs/failed-writes.md): ending the process, when the block runs, which stream failed, what each
   platform reports, a closed pipe. `afterWrites`, `awaitWriteResult`, `writeResult`.
 - [Reading standard input](docs/reading-input.md): what the bytes hold, blocking, limits, line endings, reading
-  ahead, what each platform reads. `readIn`, `readInLines`.
+  ahead, records, what each platform reads. `readIn`, `readInLines`, `readInRecords`.
 
 ## License
 

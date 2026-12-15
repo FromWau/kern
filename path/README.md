@@ -127,8 +127,9 @@ check(path.toString() == "caf\uFFFD")
   since it hands the system the bytes it holds.
 - To store a name and get it back exactly, keep `encodedBytes()` and read them back with
   `OsString.fromEncodedBytesOrNull(bytes)`. A `Path` crosses the same way through `toOsString()` and `Path(name)`.
-- On a Windows host the bytes are WTF-8, and `fromEncodedBytesOrNull` answers null for bytes that are not, as the
-  ones above.
+- On a Windows host the bytes of a name are WTF-8, and `fromEncodedBytesOrNull` answers null for bytes that are not, as
+  the ones above. A record read from a stream holds its bytes as they came, so there it may not be WTF-8, and `fs`
+  refuses it as `NameProblem.NotWtf8`.
 - `OsString(text)` keeps a lone surrogate in `text` as it is, so two different strings never make one name.
 - Every kern error that holds a path, from `fs`, `socket` or `exec`, and every record of `fs` that does, such as a
   `WalkEntry` or a `Removal`, prints it escaped, `caf\xE9` for the name above. A path that is text prints as that

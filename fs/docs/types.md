@@ -205,6 +205,7 @@ The table gives the short meaning of each case. Details, below the table, has th
   `NameTooLong`. In either case nothing was created.
 - The `reason` of `InvalidName` is one of these. Nothing was looked up or created.
   - `NameProblem.Nul`: a NUL character.
+  - `NameProblem.NotWtf8`: on Windows, a path or name whose units are not WTF-8.
   - For `singleInstance`: the name is not one name, as `nameProblem()` says, or is `TooLong` for its lock file
     `.<name>.lock`.
   - `LinksToItself`: the target `Writer.switchSymlink` was given names the link at the path itself.
@@ -377,7 +378,8 @@ The other types the calls take or hand back:
   for each file. Both are on a `LeftoverScan`.
 - `LongName`, the name `NameTooLong` found too long: `Path`, `PartialBackup`, `Stage` or `StagedLink`.
 - `NameProblem`, what `InvalidName` found, or what `nameProblem()` found in a name:
-  - `Nul`, `Empty` (the empty name), `Dot`, `DotDot`, `Separator` (a `/`, or a `\` on Windows)
+  - `Nul`, `NotWtf8` (on Windows, units that are not WTF-8, as a record read from a byte stream may hold),
+    `Empty` (the empty name), `Dot`, `DotDot`, `Separator` (a `/`, or a `\` on Windows)
   - `TooLong`, over 255 bytes in UTF-8
   - `UnpairedSurrogate`, half of a surrogate pair standing alone in a name typed as a `String`, which cannot be one
     name. A `Path` or an `OsString` holding one is a legal name: it is created, listed and opened as its WTF-8 bytes
@@ -410,7 +412,8 @@ The other types the calls take or hand back:
   `state(): Result<AppendState, FileError>`, `lastByte(): Result<Byte?, FileError>` and `close()`. The extension
   `appendLine(text): EmptyResult<FileError>` goes with it.
 - `ReadFile`, from `openRead()`: `path`, `read(into): Result<Int, FileError>`, `0` at the end,
-  `lines(maxLineBytes: Int? = null): Sequence<Result<String, FileError>>` and `close()`, as
+  `lines(maxLineBytes: Int? = null): Sequence<Result<String, FileError>>`,
+  `records(separator: Byte, maxRecordBytes: Int? = null): Sequence<Result<OsString, FileError>>` and `close()`, as
   [Reading](reading.md#read-a-large-file-line-by-line) describes.
 - `AppendState`, an enum: `Same`, `Moved`, `Deleted`, `Unknown` or `Closed`, as
   [Appending](appending.md#reference) describes.

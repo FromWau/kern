@@ -1,14 +1,18 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.map
 import com.fromwau.kern.text.ChunkedLines
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 
 /**
- * Standard input, read through one [ChunkedLines] under a lock, so [readAll] and [lines] share what was read ahead and
- * calls from several threads take turns. [readChunk] reads the system's next bytes: how many, 0 at the end.
+ * Standard input, read through one [ChunkedLines] under a lock, so [readAll], [lines] and [records] share what was
+ * read ahead and calls from several threads take turns. [readChunk] reads the system's next bytes: how many, 0 at the
+ * end.
  */
 @InternalKernApi
 public class StandardInput(readChunk: (buffer: ByteArray) -> Result<Int, ReadError>) {
@@ -23,4 +27,12 @@ public class StandardInput(readChunk: (buffer: ByteArray) -> Result<Int, ReadErr
     /** [Terminal.readInLines]: each line as it is read, up to the end or the first error. */
     public fun lines(maxLineBytes: Int?): Sequence<Result<String, ReadError>> =
         input.lines(maxLineBytes) { next -> lock.withLock(next) }
+
+    /** [Terminal.readInRecords]: each record as it is read, up to the end or the first error. */
+    public fun records(
+        separator: Byte,
+        maxRecordBytes: Int?,
+    ): Sequence<Result<OsString, ReadError>> = input
+        .records(separator, maxRecordBytes) { next -> lock.withLock(next) }
+        .map { record -> record.map(OsString::fromSystemBytes) }
 }

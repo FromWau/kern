@@ -1,13 +1,47 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
+import com.fromwau.kern.result.Err
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.time.Instant
 
 class WindowsRulesTest {
+    private fun bytes(vararg units: Int): ByteArray = ByteArray(units.size) { units[it].toByte() }
+
+    private fun named(
+        flavour: Flavour,
+        vararg units: Int,
+    ): Path = Path("a", flavour) / OsString.fromSystemBytes(bytes(*units))
+
+    @Test
+    fun `a Windows path holding a byte outside UTF-8 is InvalidName as it would reach another file`() {
+        val path = named(Flavour.Windows, 0x63, 0x61, 0x66, 0xE9)
+
+        assertEquals(Err(FileError.InvalidName(path, NameProblem.NotWtf8)), path.refusedName())
+    }
+
+    @Test
+    fun `a Windows path holding a pair as two halves is InvalidName as it would reach another file`() {
+        val path = named(Flavour.Windows, 0xED, 0xA0, 0x80, 0xED, 0xB0, 0x80)
+
+        assertEquals(Err(FileError.InvalidName(path, NameProblem.NotWtf8)), path.refusedName())
+    }
+
+    @Test
+    fun `a Windows path holding a lone surrogate is handed on`() {
+        assertNull(Path("a\\b" + Char(0xD800), Flavour.Windows).refusedName())
+    }
+
+    @Test
+    fun `a POSIX path holding a byte outside UTF-8 is handed on`() {
+        assertNull(named(Flavour.Posix, 0x63, 0x61, 0x66, 0xE9).refusedName())
+    }
+
     @Test
     fun `FILETIME ticks name the instant they count from 1601 in hundreds of nanoseconds`() {
         assertEquals(Instant.parse("1601-01-01T00:00:00Z"), instantOfWindowsTicks(0L))

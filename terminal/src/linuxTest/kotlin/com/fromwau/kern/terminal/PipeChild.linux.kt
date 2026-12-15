@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.map
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
@@ -23,9 +24,16 @@ import platform.posix.write
 /**
  * The program [BrokenPipeLinuxTest] starts: sets SIGPIPE as `args[0]` says, puts a pipe whose reader is gone on
  * standard output, writes a line through [defaultTerminal] and reports its write result on standard error. With
- * `first line` it prints the first line of its standard input instead, and what was wrong with it.
+ * `first line` it prints the first line of its standard input instead, and what was wrong with it; with `nul records`
+ * each NUL-separated record of it, escaped.
  */
 fun pipeChildMain(args: Array<String>) {
+    if (args.single() == "nul records") {
+        val terminal = defaultTerminal()
+        val records = terminal.readInRecords(separator = 0).map { record -> record.map { it.toEscapedString() } }
+        terminal.out("${records.toList()}\n")
+        return
+    }
     if (args.single() == "first line") {
         val terminal = defaultTerminal()
         terminal.out("${terminal.readInLines().firstOrNull()}\n")

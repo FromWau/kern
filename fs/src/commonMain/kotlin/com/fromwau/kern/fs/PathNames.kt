@@ -8,6 +8,7 @@ import com.fromwau.kern.path.cutToPrint
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.hostFlavour
+import com.fromwau.kern.path.isWellFormedWtf8
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.text.MAX_NAME_BYTES
 import com.fromwau.kern.text.OneNameProblem
@@ -35,7 +36,8 @@ public fun String.nameProblem(staged: Boolean = false): NameProblem? =
 /**
  * What keeps this name from being one name in a folder, as [String.nameProblem] judges text, for a name as the system
  * holds it, such as one [Reader.list] gave. Its length counts its bytes as the system holds them, and it is never
- * [NameProblem.UnpairedSurrogate], since such a name is not text to begin with.
+ * [NameProblem.UnpairedSurrogate], since such a name is not text to begin with. On Windows, units that are not WTF-8,
+ * as a record read from a byte stream may hold, are [NameProblem.NotWtf8].
  */
 public fun OsString.nameProblem(staged: Boolean = false): NameProblem? = plainNameProblem()
     ?: NameProblem.TooLongToStage.takeIf { staged && isTooLongToStage() }
@@ -45,14 +47,15 @@ public fun OsString.nameProblem(staged: Boolean = false): NameProblem? = plainNa
 internal fun OsString.isTooLongToStage(): Boolean = byteSize() > MAX_STAGED_NAME_BYTES
 
 /** [nameProblem] without [NameProblem.LeftoverName], for a name that is looked at or removed rather than made. */
-internal fun OsString.plainNameProblem(): NameProblem? {
+internal fun OsString.plainNameProblem(flavour: Flavour = hostFlavour): NameProblem? {
     val units = encodedBytes()
     return when {
         NUL_UNIT in units -> NameProblem.Nul
+        flavour == Flavour.Windows && !isWellFormedWtf8() -> NameProblem.NotWtf8
         units.isEmpty() -> NameProblem.Empty
         this == CURRENT_DIR -> NameProblem.Dot
         this == PARENT_DIR -> NameProblem.DotDot
-        units.any { it.isSeparator() } -> NameProblem.Separator
+        units.any { it.isSeparator(flavour) } -> NameProblem.Separator
         units.size > MAX_NAME_BYTES -> NameProblem.TooLong
         else -> null
     }

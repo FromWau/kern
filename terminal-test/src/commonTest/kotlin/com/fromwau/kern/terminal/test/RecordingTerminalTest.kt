@@ -243,6 +243,16 @@ class RecordingTerminalTest {
     }
 
     @Test
+    fun `standard input reads as NUL records through the same code as lines`() {
+        val pieces = listOf(byteArrayOf(0x61, 0, 0xE9.toByte()), byteArrayOf(0, 0x62))
+        val terminal = RecordingTerminal(inputPieces = pieces)
+
+        val records = terminal.readInRecords(separator = 0).map { it.assertSuccess().encodedBytes().toList() }
+
+        assertEquals(listOf(listOf<Byte>(0x61), listOf(0xE9.toByte()), listOf<Byte>(0x62)), records.toList())
+    }
+
+    @Test
     fun `a failed read ends the lines with the error it was told`() {
         val terminal = RecordingTerminal(input = "one\n".encodeToByteArray())
 

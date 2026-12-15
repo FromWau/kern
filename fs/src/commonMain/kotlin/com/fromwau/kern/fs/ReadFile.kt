@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -50,8 +52,8 @@ internal fun Path.openReadFile(
     openJudged(trusted, streams, accept).map { SourceReadFile(this, it) }
 
 /**
- * A file [openRead] opened, read from its start in steps. [read] and [lines] draw on one buffer, so they mix: what
- * [lines] read past the line it handed out comes first from the next call of either.
+ * A file [openRead] opened, read from its start in steps. [read], [lines] and [records] draw on one buffer, so they
+ * mix: what [lines] or [records] read past the piece it handed out comes first from the next call of any of them.
  *
  * ```kotlin
  * file.openRead().getOrElse { return warn(it) }.use { opened ->
@@ -62,8 +64,8 @@ internal fun Path.openReadFile(
  * }
  * ```
  *
- * Nothing here throws. Use it from one thread at a time, and close it once no call is running: a [read] or [lines]
- * after [close] fails with [FileError.Closed]. Closing it again does nothing.
+ * Nothing here throws. Use it from one thread at a time, and close it once no call is running: a [read], [lines] or
+ * [records] after [close] fails with [FileError.Closed]. Closing it again does nothing.
  */
 public interface ReadFile : AutoCloseable {
     /** The path the file was opened at, which may name another file or nothing by now. */
@@ -88,9 +90,38 @@ public interface ReadFile : AutoCloseable {
      * @return the lines; an item is [FileError.Inaccessible] when a read failed, or [FileError.Closed] after [close].
      */
     public fun lines(maxLineBytes: Int? = null): Sequence<Result<String, FileError>>
+
+    /**
+     * Each record as it is read, the bytes up to the next [separator], as Rust's `BufRead::split` reads them: the
+     * separator is left out, a last record needs none, an empty file has none, and two separators in a row hold an
+     * empty one. A record is never decoded, so a name that is not UTF-8 comes back exactly. On Windows its bytes are
+     * taken as the name's WTF-8: a record in UTF-8 is the name it spells, and one that is not WTF-8 keeps its bytes,
+     * which every fs call refuses with [NameProblem.NotWtf8]. Stopping early leaves the rest for the next [read],
+     * [lines] or [records].
+     *
+     * ```kotlin
+     * // find . -print0 > names
+     * Path("names").openRead().getOrElse { return warn(it) }.use { file ->
+     *     for (record in file.records(separator = 0, maxRecordBytes = 4096)) {
+     *         val name = record.getOrElse { return warn(it) }
+     *         println(name.toEscapedString())
+     *     }
+     * }
+     * ```
+     *
+     * @param separator the byte that ends a record, 0 for NUL.
+     * @param maxRecordBytes the longest record handed out, in bytes, not counting its separator; a longer one is
+     *   [FileError.TooLarge] and ends the records. Null hands out a record however long.
+     * @return the records; an item is [FileError.Inaccessible] when a read failed, or [FileError.Closed] after [close].
+     */
+    public fun records(
+        separator: Byte,
+        maxRecordBytes: Int? = null,
+    ): Sequence<Result<OsString, FileError>>
 }
 
-// What one read for lines asks for, held once lines are read; the file hands over at most READ_CHUNK_BYTES a call.
+// What one read for lines or records asks for, held once they are read; the file hands over at most
+// READ_CHUNK_BYTES a call.
 private const val CHUNK_BYTES = 64 * 1024
 
 /** A [ReadFile] on [source], the file opened at [path], whose own reads fail as [FileError.ReadFileError]. */
@@ -111,6 +142,13 @@ internal class SourceReadFile(
 
     override fun lines(maxLineBytes: Int?): Sequence<Result<String, FileError>> =
         input.lines(maxLineBytes) { next -> if (closed) Err(FileError.Closed(path)) else next() }
+
+    override fun records(
+        separator: Byte,
+        maxRecordBytes: Int?,
+    ): Sequence<Result<OsString, FileError>> = input
+        .records(separator, maxRecordBytes) { next -> if (closed) Err(FileError.Closed(path)) else next() }
+        .map { record -> record.map(OsString::fromSystemBytes) }
 
     /** Up to [maxBytes] from the file's start, all of it when shorter: [readPrefix], before any other read. */
     fun prefix(maxBytes: Long): Result<ByteArray, FileError.ReadFileError> {
@@ -152,4 +190,9 @@ internal class ShownReadFile(
 
     override fun lines(maxLineBytes: Int?): Sequence<Result<String, FileError>> =
         file.lines(maxLineBytes).map { it.mapError(shown) }
+
+    override fun records(
+        separator: Byte,
+        maxRecordBytes: Int?,
+    ): Sequence<Result<OsString, FileError>> = file.records(separator, maxRecordBytes).map { it.mapError(shown) }
 }

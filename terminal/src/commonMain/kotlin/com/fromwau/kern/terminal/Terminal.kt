@@ -1,6 +1,7 @@
 package com.fromwau.kern.terminal
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -126,6 +127,38 @@ public interface Terminal {
     public fun readInLines(maxLineBytes: Int? = null): Sequence<Result<String, ReadError>> = emptySequence()
 
     /**
+     * Standard input as records, each the bytes up to the next [separator], read as you take them, as Rust's
+     * `BufRead::split` reads them. With a NUL separator it reads what `find -print0` writes and `xargs -0` reads, where
+     * a name may hold a newline but never a NUL:
+     *
+     * ```kotlin
+     * // find . -print0 | app
+     * for (record in terminal.readInRecords(separator = 0)) {
+     *     val name = record.getOrElse { return fail(it) }
+     *     terminal.out(name.toEscapedString() + "\n")
+     * }
+     * ```
+     *
+     * - The separator is left out. The last record comes even without a separator after it, an empty input has no
+     *   record, and two separators in a row hold an empty one.
+     * - A record is never decoded: its bytes come as they were written, so a name that is not UTF-8 comes exactly. On
+     *   Windows they are taken as the name's WTF-8: a record in UTF-8, as what is typed at the console always is, is
+     *   the name it spells, and one that is not WTF-8 keeps its bytes, which every kern fs call refuses with
+     *   `NameProblem.NotWtf8`.
+     * - A failed read, reading ahead, blocking and a [Terminal] of your own are as for [readInLines], and records mix
+     *   with lines and [readIn]: each goes on where the last stopped.
+     *
+     * @param separator the byte that ends a record, 0 for NUL.
+     * @param maxRecordBytes the most bytes in one record, not counting its separator. A longer record is
+     *   [ReadError.TooLarge], the last item. Null allows any record one array can hold, up to about 2 GiB.
+     * @return the records, each one or why it could not be read.
+     */
+    public fun readInRecords(
+        separator: Byte,
+        maxRecordBytes: Int? = null,
+    ): Sequence<Result<OsString, ReadError>> = emptySequence()
+
+    /**
      * Whether every write so far reached its destination, or why one did not: standard output's failure before
      * standard error's. A stream writes nothing after its first failure. Ask after writing instead of reporting a
      * false success. A [WriteError.BrokenPipe] is the reader's choice and is usually reported through
@@ -243,9 +276,9 @@ public sealed interface ReadError : ResultError {
     public data object IsADirectory : ReadError
 
     /**
-     * Standard input, or for [Terminal.readInLines] one line of it, holds at least [atLeastBytes] bytes, more than the
-     * caller's limit of [limitBytes]. It is a lower bound: the read stops once it is past the limit instead of reading
-     * the rest, at one byte past it for [Terminal.readIn].
+     * Standard input, or for [Terminal.readInLines] and [Terminal.readInRecords] one line or record of it, holds at
+     * least [atLeastBytes] bytes, more than the caller's limit of [limitBytes]. It is a lower bound: the read stops
+     * once it is past the limit instead of reading the rest, at one byte past it for [Terminal.readIn].
      */
     public data class TooLarge(
         val limitBytes: Long,

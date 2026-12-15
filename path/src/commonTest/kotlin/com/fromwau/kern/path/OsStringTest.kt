@@ -149,6 +149,22 @@ class OsStringTest {
     }
 
     @Test
+    fun `units that are not WTF-8 print each byte escaped on Windows so two such names print apart`() {
+        // Taken as given, as a record read from a stream is, so these never passed the WTF-8 check.
+        val names = listOf(
+            bytes(0x63, 0x61, 0x66, 0xE9),
+            bytes(0x63, 0x61, 0x66, 0xE8),
+            bytes(0xE2, 0x82, 0x5C),
+            bytes(0x61, 0xED, 0xA0, 0x80, 0xED, 0xB0, 0x80),
+        ).map { OsString.fromSystemBytes(it) }
+
+        assertEquals(
+            listOf("caf\\xE9", "caf\\xE8", "\\xE2\\x82\\\\", "a\\u{d800}\\u{dc00}"),
+            names.map { it.escaped(Flavour.Windows) },
+        )
+    }
+
+    @Test
     fun `a name that spells an escape prints apart from the bytes it spells`() {
         val text = OsString("caf\\xE9")
         val bytes = posix(0x63, 0x61, 0x66, 0xE9)

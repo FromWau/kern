@@ -69,9 +69,10 @@ file or a link there is `AlreadyExists`.
 - Linux native refuses it, with `RENAME_NOREPLACE`.
 - The exception is Linux before 3.15, or a file system without that flag.
 
-**Names Windows reserves are not refused.** A path call refuses only a NUL and a name over 255 bytes, and a `Writer`
-call given a `name: String` also half of a surrogate pair, as `BadName(UnpairedSurrogate)`. Neither `nameProblem()` nor
-`relativePathProblem()` checks more, so a name such as `CON` or `a.` goes to Windows as written.
+**Names Windows reserves are not refused.** A path call refuses only a NUL, a name over 255 bytes and, on Windows, a
+name that is not WTF-8. A `Writer` call given a `name: String` also refuses half of a surrogate pair, as
+`BadName(UnpairedSurrogate)`. Neither `nameProblem()` nor `relativePathProblem()` checks more, so a name such as `CON`
+or `a.` goes to Windows as written.
 
 **Links on Windows**, unverified there:
 

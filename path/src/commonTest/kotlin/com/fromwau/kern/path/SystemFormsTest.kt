@@ -3,7 +3,9 @@ package com.fromwau.kern.path
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SystemFormsTest {
     private fun bytes(vararg units: Int): ByteArray = ByteArray(units.size) { units[it].toByte() }
@@ -42,6 +44,23 @@ class SystemFormsTest {
         assertEquals(text, path.toWideString())
         assertContentEquals(path.encodedBytes(), Path(path.toWideString(), Flavour.Windows).encodedBytes())
         assertEquals("😀", OsString("😀").toWideString())
+    }
+
+    @Test
+    fun `a Windows path from text with a lone surrogate is WTF-8`() {
+        assertTrue(Path("C:\\x" + Char(0xD800), Flavour.Windows).isWellFormedWtf8())
+    }
+
+    @Test
+    fun `a Windows path holding a byte outside UTF-8 is not WTF-8`() {
+        assertFalse(Path(OsString.fromSystemBytes(bytes(0x63, 0x61, 0x66, 0xE9)), Flavour.Windows).isWellFormedWtf8())
+    }
+
+    @Test
+    fun `a Windows path holding a pair as two halves is not WTF-8`() {
+        val halves = OsString.fromSystemBytes(bytes(0x61, 0xED, 0xA0, 0x80, 0xED, 0xB0, 0x80))
+
+        assertFalse(Path(halves, Flavour.Windows).isWellFormedWtf8())
     }
 
     @Test

@@ -42,6 +42,20 @@ class BrokenPipeLinuxTest {
         assertEquals(PipeChildExit(code = 0, stderr = "Success(value=a) Success(value=b\nc\n)\n"), exit)
     }
 
+    @Test
+    fun `find -print0 output read as NUL records comes name by name with its exact bytes`() {
+        val exit = runPipeChild("nul records", input = "printf 'a b\\000caf\\351\\000new\\nline\\000\\000last'")
+
+        assertEquals(
+            PipeChildExit(
+                code = 0,
+                stderr = "[Success(value=a b), Success(value=caf\\xE9), Success(value=new\nline), Success(value=), " +
+                    "Success(value=last)]\n",
+            ),
+            exit,
+        )
+    }
+
     private data class PipeChildExit(val code: Int, val stderr: String)
 
     /**

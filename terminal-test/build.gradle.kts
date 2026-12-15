@@ -23,6 +23,8 @@ kotlin {
             api(project(":terminal"))
 
             implementation(libs.kotlinx.atomicfu)
+            // RecordingTerminal.readInRecords builds each record as an OsString.
+            implementation(project(":path"))
             // RecordingTerminal reads its input through terminal's StandardInput, marked with text's InternalKernApi.
             implementation(project(":text"))
         }

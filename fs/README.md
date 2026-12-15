@@ -98,7 +98,7 @@ Start from what you want to do. Each row names the calls to reach for and the pa
 | build a whole app: a command-line tool, a daemon, a site builder | `BaseDirs`, `singleInstance`, `withRunTemp`, `mirrorTo` | [Whole apps](docs/apps.md) |
 | write, read, move or lock files in your app's own folders | `dirs.data.writer()`, `privateWriter()` for secrets | [Writer](docs/writer.md) |
 | write a file at a path the user picked | `path.writeText(text)`, `writeStreamed` for a large one, `copyTo` | [Writing](docs/writing.md) |
-| read a file | `path.readText(maxBytes)`, `trusted = true`, `openRead()` for a large one | [Reading](docs/reading.md) |
+| read a file | `path.readText(maxBytes)`, `trusted = true`, `openRead()` for a large one, `records(0)` for `find -print0` names | [Reading](docs/reading.md) |
 | visit or copy a tree | `walkTopDown`, `mirrorTo` | [Walking](docs/walking.md) |
 | clean up after a crash | `leftovers`, `restore`, `discard` | [Leftovers](docs/leftovers.md) |
 | keep two runs apart | `withLock`, `singleInstance` | [Locking](docs/locking.md) |
@@ -114,17 +114,20 @@ These hold for every call in the module.
 - Every path a call takes is checked before the system sees it, a `target` included:
   - An empty path names nothing. Every call answers `NotFound`, and `exists()` answers `false`.
   - A NUL character is `InvalidName(path, NameProblem.Nul)`, since the system would read only up to it.
+  - On Windows, a path whose units are not WTF-8, as a record read from a byte stream may hold, is
+    `InvalidName(path, NameProblem.NotWtf8)`, since the UTF-16 a Windows call takes would spell it as another path.
+    Elsewhere any bytes are a name.
   - A name over `LONGEST_NAME_BYTES`, 255 bytes in UTF-8 (WTF-8 on Windows), is
     `NameTooLong(path, LongName.Path, bytes)`. That goes for the last name and for a folder's. `bytes` is the longest
     name's length.
-  - `exists()` answers `false` for a NUL or a name that is too long.
+  - `exists()` answers `false` for any of these.
 - No other name is refused. The system gets the bytes the path holds, so a name that is not UTF-8 opens, lists and
   deletes like any other. A file system that holds only UTF-8 names, as APFS and wasmtime do, answers
   `InvalidName(path, NameProblem.NotUtf8)`, as [Known limits](docs/known-limits.md#names-that-are-not-utf-8) says.
   A `Writer` call given a `name: String` holding half of a surrogate pair answers `InvalidRelativePath` with
   `BadName(UnpairedSurrogate)`, since such text cannot be one name; its `OsString` twin takes the name.
-- The target `createSymlink` writes into a link gets only the NUL and length checks, since a link may hold an empty
-  target.
+- The target `createSymlink` writes into a link is not `NotFound` when empty, since a link may hold an empty target.
+  It gets the NUL, `NotWtf8` and length checks, and on Windows `DriveRelative`.
 - A name the system gave comes back as the system holds it: `list()` and a walk give `Path`s, and a `Reader`'s
   `list()` and `realName()` give `OsString`s. Each `Reader` and `Writer` call that takes a `name: String` has a twin
   that takes an `OsString`, so a listed name goes back exactly, whether or not it is text.
@@ -153,7 +156,8 @@ name.nameProblem()?.let { problem -> return println("$name is not a file name: $
 `nameProblem()` tells you what keeps a string from being one name in a folder, or null when nothing does. It answers
 the first problem that applies, in this order:
 
-- `Nul`, `Empty` for the empty name, `Dot`, `DotDot`. A name of spaces is a name, as POSIX has it.
+- `Nul`, then on Windows `NotWtf8` for units that are not WTF-8, then `Empty` for the empty name, `Dot`, `DotDot`.
+  A name of spaces is a name, as POSIX has it.
 - `Separator` for a `/`, and on Windows for a `\` too: elsewhere `\` is a character a name may hold.
 - `UnpairedSurrogate` for half of a surrogate pair on its own, which a `String` cannot hold as one name. A `Path` or
   an `OsString` holding one is a legal name, kept as its WTF-8 bytes on POSIX hosts.
@@ -162,6 +166,7 @@ the first problem that applies, in this order:
 - Last, `LeftoverName` for a name shaped like a copy a write leaves, such as `.notes.md.<id>.tmp`.
 
 `OsString.nameProblem()` judges a name a listing gave, by its bytes, and never answers `UnpairedSurrogate`.
+On Windows it answers `NotWtf8` for bytes that are not WTF-8, as a record read from a byte stream may hold.
 
 ### Check a relative path from a manifest
 
@@ -189,7 +194,7 @@ Each page covers one job in depth.
 | page | what it covers | main calls |
 |---|---|---|
 | [Writer](docs/writer.md) | an app folder no name and no symlink reaches outside; private folders | `writer`, `privateWriter`, `reader` |
-| [Reading](docs/reading.md) | looking a path up, reading a file, a large file line by line, a file only you may change, a config that reloads | `readText`, `openRead`, `info`, `orIfNotFound` |
+| [Reading](docs/reading.md) | looking a path up, reading a file, a large file line by line, NUL-separated names, a file only you may change, a config that reloads | `readText`, `openRead`, `records`, `info`, `orIfNotFound` |
 | [Writing](docs/writing.md) | replacing a file by rename or in place, `WriteMode`, `ownerOnly`, a large file a piece at a time, a file changed since read, secrets, copying | `writeText`, `writeStreamed`, `stamp`, `copyTo` |
 | [Appending](docs/appending.md) | adding to the end of a file, logs another tool rotates | `openAppend`, `Reopen.WhenMoved` |
 | [Folders and moves](docs/folders-and-moves.md) | creating folders, building one whole, moving, removing, listing, symlinks | `createDirectories`, `createDirectoryAtomically`, `moveTo`, `switchSymlinkTo` |

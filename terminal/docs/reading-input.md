@@ -1,7 +1,7 @@
 # Reading standard input
 
-What `readIn()` and `readInLines()` hand back, when they block, how much they read ahead, and what each platform
-reads.
+What `readIn()`, `readInLines()` and `readInRecords()` hand back, when they block, how much they read ahead, and what
+each platform reads.
 
 Part of [`terminal`](../README.md).
 
@@ -9,6 +9,7 @@ Part of [`terminal`](../README.md).
 interface Terminal {
     fun readIn(maxBytes: Long? = null): Result<ByteArray, ReadError>
     fun readInLines(maxLineBytes: Int? = null): Sequence<Result<String, ReadError>>
+    fun readInRecords(separator: Byte, maxRecordBytes: Int? = null): Sequence<Result<OsString, ReadError>>
 }
 ```
 
@@ -37,6 +38,19 @@ interface Terminal {
 - Each read takes what the system hands over, up to 64 KiB, so it may take more than the line. What it took past the
   last line you took is kept: a later `readInLines()` or `readIn()`, of any terminal `defaultTerminal()` gives, goes on
   from there. A program you start afterwards does not see it, as with `head` or any other program that reads ahead.
+
+## Record by record
+
+- A record is the bytes up to the next `separator`, which it leaves out, as Rust's `BufRead::split` reads them. The
+  last record comes even without a separator after it, an empty input has no record, and two separators in a row hold
+  an empty one. With `separator = 0` it reads the format `find -print0` and `sort -z` write and `xargs -0` reads.
+- A record is never decoded: each comes as an `OsString` holding the bytes as they were written, so a name with a
+  newline or bytes that are not UTF-8 comes back exactly, and `toEscapedString()` prints it without losing a byte.
+- On Windows the bytes are taken as the name's WTF-8. A record in UTF-8, as what is typed at the console always is,
+  is the name it spells; one that is not WTF-8 keeps its bytes, which every kern fs call refuses with
+  `NameProblem.NotWtf8`.
+- `maxRecordBytes`, a failed read and reading ahead are as for lines, and records, lines and `readIn()` mix: each goes
+  on where the last stopped.
 
 ## What each platform reads
 

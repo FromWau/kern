@@ -1,6 +1,8 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.result.map
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.shellQuoted
 import java.io.File
@@ -42,7 +44,37 @@ object JvmFirstLineChild {
     }
 }
 
+/** The program [JvmBrokenPipeTest] starts with NUL-separated input: prints each record of it, escaped. */
+object JvmNulRecordsChild {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val terminal = defaultTerminal()
+        val records = terminal.readInRecords(separator = 0).map { record -> record.map { it.toEscapedString() } }
+        terminal.out("${records.toList()}\n")
+    }
+}
+
 class JvmBrokenPipeTest {
+    @Test
+    fun `find -print0 output read as NUL records comes name by name with its exact bytes`() {
+        val child = javaCommand(JvmNulRecordsChild::class).joinToString(" ") { it.shellQuoted() }
+        val input = "printf 'a b\\000caf\\351\\000new\\nline\\000\\000last'"
+        val process = ProcessBuilder("sh", "-c", "$input | timeout -s KILL 60 $child").start()
+        try {
+            val output = process.inputStream.bufferedReader().readText()
+            if (!process.waitFor(90, TimeUnit.SECONDS)) fail("the child did not exit")
+
+            assertEquals(0, process.exitValue(), process.errorStream.bufferedReader().readText())
+            assertEquals(
+                "[Success(value=a b), Success(value=caf\\xE9), Success(value=new\nline), Success(value=), " +
+                    "Success(value=last)]\n",
+                output,
+            )
+        } finally {
+            process.destroyForcibly()
+        }
+    }
+
     @Test
     fun `the first line of an input that never ends comes and the program ends as head -n 1 does`() {
         val child = javaCommand(JvmFirstLineChild::class).joinToString(" ") { it.shellQuoted() }

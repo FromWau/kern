@@ -1,8 +1,10 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
+import com.fromwau.kern.path.isWellFormedWtf8
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -355,9 +357,9 @@ internal fun Path.inaccessibleUnlessGone(failure: Exception): Result<Nothing, Fi
 /**
  * The error every fs call answers for this path before the system sees it, or null for a path it hands on:
  * [FileError.Unsupported] where kern cannot call the system's C library at all, as in a browser; the empty path is
- * [FileError.NotFound], since each platform reads it its own way, some as the working directory; a path holding a NUL
- * is [FileError.InvalidName]; and one with a name in it longer than 255 bytes, counted as the system holds it, is
- * [FileError.NameTooLong] with [LongName.Path].
+ * [FileError.NotFound], since each platform reads it its own way, some as the working directory; a path holding a NUL,
+ * or on Windows units that are not WTF-8, is [FileError.InvalidName]; and one with a name in it longer than 255 bytes,
+ * counted as the system holds it, is [FileError.NameTooLong] with [LongName.Path].
  */
 @InternalKernApi
 public fun Path.pathError(): FileError.LookupError? = unsupportedHere(this)
@@ -371,12 +373,15 @@ internal fun Path.refusedPath(): Err<FileError.LookupError>? = pathError()?.let(
 internal expect fun unsupportedHere(path: Path): FileError.Unsupported?
 
 /**
- * [FileError.InvalidName] for a path holding a NUL, which a native call reads as the end of the path and so would
- * reach another file, or [FileError.NameTooLong] for one with a name longer than [LONGEST_NAME_BYTES] in units; null
- * otherwise. A symlink's target, which may be empty, is checked by this alone.
+ * [FileError.InvalidName] for a path that would reach another file: one holding a NUL, which a native call reads as
+ * the end of the path, or a Windows path whose units are not WTF-8, which its UTF-16 spells as another path.
+ * [FileError.NameTooLong] for one with a name longer than [LONGEST_NAME_BYTES] in units; null otherwise. A symlink's
+ * target, which may be empty, is checked by this alone.
  */
 internal fun Path.refusedName(): Err<FileError.LookupError>? {
     if (0.toByte() in encodedBytes()) return Err(FileError.InvalidName(this, NameProblem.Nul))
+    val notWtf8 = flavour == Flavour.Windows && !isWellFormedWtf8()
+    if (notWtf8) return Err(FileError.InvalidName(this, NameProblem.NotWtf8))
     val longest = ancestors().maxOf { it.nameOrEmpty().byteSize() }
     return if (longest <= LONGEST_NAME_BYTES) null else Err(FileError.NameTooLong(this, LongName.Path, longest))
 }

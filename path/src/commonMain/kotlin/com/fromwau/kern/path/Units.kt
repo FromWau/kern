@@ -84,26 +84,36 @@ internal fun ByteArray.leadingTrailSurrogateOrNull(): Char? =
     if (isTrailSurrogateAt(0)) codePointAt(0, SURROGATE_SIZE).toChar() else null
 
 /**
- * Valid UTF-8 as its text, a backslash as `\\`, and each other byte as `\xHH`, a surrogate's three-byte form included,
- * so two different byte strings never print alike.
+ * Valid UTF-8 as its text, a backslash as `\\`, and each other byte as `\xHH`, so two different byte strings never print
+ * alike. A surrogate's three-byte form is `\u{hhhh}` with [surrogatesAsCodePoints], as WTF-8 spells a lone surrogate,
+ * else three `\xHH`.
  */
-internal fun ByteArray.escapedBytes(): String {
+internal fun ByteArray.escapedBytes(surrogatesAsCodePoints: Boolean): String {
     val text = StringBuilder(size)
     var start = 0
     var index = 0
     while (index < size) {
         val length = sequenceLengthAt(index)
-        if (length != 0 && !isSurrogateAt(index) && unitAt(index) != BACKSLASH) {
+        val surrogate = isSurrogateAt(index)
+        if (length != 0 && !surrogate && unitAt(index) != BACKSLASH) {
             index += length
             continue
         }
         text.append(decodeUtf8(start, index))
-        if (unitAt(index) == BACKSLASH) {
-            text.append("\\\\")
-        } else {
-            text.append("\\x").append(unitAt(index).toString(16).uppercase().padStart(2, '0'))
+        when {
+            surrogate && surrogatesAsCodePoints -> {
+                text.append("\\u{").append(codePointAt(index, SURROGATE_SIZE).toString(16)).append("}")
+                index += SURROGATE_SIZE
+            }
+            unitAt(index) == BACKSLASH -> {
+                text.append("\\\\")
+                index++
+            }
+            else -> {
+                text.append("\\x").append(unitAt(index).toString(16).uppercase().padStart(2, '0'))
+                index++
+            }
         }
-        index++
         start = index
     }
     return text.append(decodeUtf8(start, size)).toString()

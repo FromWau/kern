@@ -6,27 +6,21 @@ private const val MOST_BYTES = Int.MAX_VALUE - 8
 private const val LF = '\n'.code.toByte()
 private const val CR = '\r'.code.toByte()
 
-/** What [Lines.next] found in the bytes it holds. */
-@InternalKernApi
-public sealed interface NextLine {
-    /** A whole line, without its `\n` or `\r\n`, decoded by [decodeUtf8]'s rule. */
-    public data class Line(val text: String) : NextLine
+/** What [Lines] found for the next line or record: [T] is a line's text or a record's bytes. */
+internal sealed interface Split<out T> {
+    data class Piece<out T>(val value: T) : Split<T>
 
-    /** No whole line is held yet: add more bytes, or [Lines.finish] at the end of the input. */
-    public data object Incomplete : NextLine
+    /** No whole piece is held yet: add more bytes, or finish at the end of the input. */
+    data object Incomplete : Split<Nothing>
 
-    /**
-     * The next line holds more than [limitBytes]: at least [atLeastBytes], not counting its ending. Nothing is taken.
-     */
-    public data class TooLong(
-        val limitBytes: Int,
-        val atLeastBytes: Long,
-    ) : NextLine
+    /** The next piece holds more than [limitBytes]: at least [atLeastBytes], not counting its end. Nothing is taken. */
+    data class TooLong(val limitBytes: Int, val atLeastBytes: Long) : Split<Nothing>
 }
 
 /**
  * Splits bytes into lines as they arrive: a line ends at `\n` or `\r\n`, both left out, and a lone `\r` stays in the
- * line. A `\n` never occurs inside a UTF-8 character, so each line decodes on its own.
+ * line. A `\n` never occurs inside a UTF-8 character, so each line decodes on its own. For [ChunkedLines.records] it
+ * splits at any byte instead, keeping each record's bytes as they came.
  *
  * @property mostBytes the most bytes it holds, near the most one array can hold; a test lowers it.
  */
@@ -36,8 +30,9 @@ public class Lines(public val mostBytes: Int = MOST_BYTES) {
     private var start = 0
     private var end = 0
 
-    // Bytes from start up to here hold no LF, so a long line is not searched again with each piece.
+    // Bytes from start up to here hold no searchedFor, so a long line is not searched again with each piece.
     private var searched = 0
+    private var searchedFor = LF
 
     /** Whether any byte is held that no line or [take] has handed out yet. */
     public val isEmpty: Boolean get() = start == end
@@ -67,41 +62,77 @@ public class Lines(public val mostBytes: Int = MOST_BYTES) {
         return true
     }
 
-    /** The next whole line, or why there is none yet. With [maxLineBytes], a longer line is [NextLine.TooLong]. */
-    public fun next(maxLineBytes: Int? = null): NextLine {
-        var index = maxOf(searched, start)
-        while (index < end && held[index] != LF) index++
-        searched = index
-        if (index == end) {
-            // A CR at the end may be the first half of a CRLF, so it does not count yet.
-            val length = end - start - if (end > start && held[end - 1] == CR) 1 else 0
-            return if (maxLineBytes != null && length > maxLineBytes) {
-                NextLine.TooLong(maxLineBytes, length.toLong())
-            } else {
-                NextLine.Incomplete
-            }
-        }
-        val contentEnd = if (index > start && held[index - 1] == CR) index - 1 else index
-        val length = contentEnd - start
-        if (maxLineBytes != null && length > maxLineBytes) return NextLine.TooLong(maxLineBytes, length.toLong())
-        val text = held.decodeUtf8(start, contentEnd)
-        start = index + 1
-        searched = start
-        return NextLine.Line(text)
+    /**
+     * The next whole line, decoded by [decodeUtf8]'s rule, or why there is none yet. With [maxLineBytes], a longer line
+     * is [Split.TooLong].
+     */
+    internal fun nextLine(maxLineBytes: Int? = null): Split<String> = split(LF, CR, maxLineBytes) { from, to ->
+        held.decodeUtf8(from, to)
     }
 
     /**
      * At the end of the input: what is held as its last line, which ended without `\n`, or null when nothing is held.
      * A lone `\r` at its end stays, as anywhere else in a line.
      */
-    public fun finish(maxLineBytes: Int? = null): NextLine? {
+    internal fun finishLine(maxLineBytes: Int? = null): Split<String>? = finish(maxLineBytes) { from, to ->
+        held.decodeUtf8(from, to)
+    }
+
+    internal fun nextRecord(
+        separator: Byte,
+        maxRecordBytes: Int?,
+    ): Split<ByteArray> = split(separator, null, maxRecordBytes) { from, to -> held.copyOfRange(from, to) }
+
+    internal fun finishRecord(maxRecordBytes: Int?): Split<ByteArray>? = finish(maxRecordBytes) { from, to ->
+        held.copyOfRange(from, to)
+    }
+
+    /**
+     * The held bytes up to the next [separator], which is taken and left out, as is a [dropped] byte right before it;
+     * or why there is none yet. A [dropped] byte last of all does not count toward [maxBytes]: it may yet be dropped.
+     */
+    private inline fun <T> split(
+        separator: Byte,
+        dropped: Byte?,
+        maxBytes: Int?,
+        cut: (from: Int, to: Int) -> T,
+    ): Split<T> {
+        if (searchedFor != separator) {
+            searchedFor = separator
+            searched = start
+        }
+        var index = maxOf(searched, start)
+        while (index < end && held[index] != separator) index++
+        searched = index
+        if (index == end) {
+            val length = end - start - if (dropped != null && end > start && held[end - 1] == dropped) 1 else 0
+            return if (maxBytes != null && length > maxBytes) {
+                Split.TooLong(maxBytes, length.toLong())
+            } else {
+                Split.Incomplete
+            }
+        }
+        val contentEnd = if (dropped != null && index > start && held[index - 1] == dropped) index - 1 else index
+        val length = contentEnd - start
+        if (maxBytes != null && length > maxBytes) return Split.TooLong(maxBytes, length.toLong())
+        val piece = cut(start, contentEnd)
+        start = index + 1
+        searched = start
+        return Split.Piece(piece)
+    }
+
+    /** At the end of the input: everything held, which ended without a separator, or null when nothing is held. */
+    private inline fun <T> finish(
+        maxBytes: Int?,
+        cut: (from: Int, to: Int) -> T,
+    ): Split<T>? {
         if (isEmpty) return null
         val length = end - start
-        if (maxLineBytes != null && length > maxLineBytes) return NextLine.TooLong(maxLineBytes, length.toLong())
-        val text = held.decodeUtf8(start, end)
+        if (maxBytes != null && length > maxBytes) return Split.TooLong(maxBytes, length.toLong())
+        val piece = cut(start, end)
         start = end
         searched = end
-        return NextLine.Line(text)
+        return Split.Piece(piece)
     }
 
     /** Moves up to `buffer.size` held bytes into [buffer], as they arrived. Returns how many. */

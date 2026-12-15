@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -92,6 +93,74 @@ class ReadFileTest {
         assertEquals(listOf(Err(FileError.Closed(file))), opened.lines().toList())
         assertEquals(Err(FileError.Closed(file)), lines.next())
         assertEquals(false, lines.hasNext())
+    }
+
+    @Test
+    fun `records leave out the separator and the last record needs none`() {
+        file.writeRaw("a\u0000\u0000b c\u0000last")
+
+        val records = file.openRead().assertSuccess().use { it.records(separator = 0).toList() }
+
+        assertEquals(listOf(Ok(OsString("a")), Ok(OsString("")), Ok(OsString("b c")), Ok(OsString("last"))), records)
+    }
+
+    @Test
+    fun `an empty file has no record and a lone separator is one empty record`() {
+        file.writeRaw("")
+        assertEquals(emptyList(), file.openRead().assertSuccess().use { it.records(separator = 0).toList() })
+
+        file.writeRaw("\u0000")
+        val records = file.openRead().assertSuccess().use { it.records(separator = 0).toList() }
+        assertEquals(listOf(Ok(OsString(""))), records)
+    }
+
+    @Test
+    fun `a record that is not UTF-8 comes with its exact bytes`() {
+        val name = byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte(), 0x0A, 0x0D)
+        file.writeBytes(name + byteArrayOf(0) + "next".encodeToByteArray()).assertSuccess()
+
+        val records = file.openRead().assertSuccess().use { opened ->
+            opened.records(separator = 0).map { it.assertSuccess().encodedBytes().toList() }.toList()
+        }
+
+        assertEquals(listOf(name.toList(), "next".encodeToByteArray().toList()), records)
+    }
+
+    @Test
+    fun `a record past maxRecordBytes is TooLarge naming the file and the last item`() {
+        file.writeRaw("ok\u0000too long\u0000after\u0000")
+
+        val records = file.openRead().assertSuccess().use { it.records(separator = 0, maxRecordBytes = 5).toList() }
+
+        assertEquals(
+            listOf(Ok(OsString("ok")), Err(FileError.TooLarge(file, limitBytes = 5, atLeastBytes = 8))),
+            records,
+        )
+    }
+
+    @Test
+    fun `records lines and read draw on one buffer`() {
+        file.writeRaw("header\nname\u0000more\u0000rest")
+
+        file.openRead().assertSuccess().use { opened ->
+            assertEquals(Ok("header"), opened.lines().first())
+            assertEquals(Ok(OsString("name")), opened.records(separator = 0).first())
+            assertEquals("more", opened.readString(4))
+            assertEquals(listOf(Ok(OsString("")), Ok(OsString("rest"))), opened.records(separator = 0).toList())
+        }
+    }
+
+    @Test
+    fun `records after close are Closed and a read failure is Inaccessible`() {
+        file.writeRaw("a\u0000b")
+        val opened = file.openRead().assertSuccess()
+        opened.close()
+
+        assertEquals(listOf(Err(FileError.Closed(file))), opened.records(separator = 0).toList())
+        assertEquals(
+            listOf(Err(FileError.Inaccessible(file, SystemCause.Other, null))),
+            SourceReadFile(file, FailingSource()).records(separator = 0).toList(),
+        )
     }
 
     @Test

@@ -6,7 +6,8 @@ import com.fromwau.kern.text.wellFormed
 
 /**
  * A name as the system holds it: its bytes on POSIX hosts, the WTF-8 of its UTF-16 on Windows hosts, so a name that
- * is not valid text survives the trip from the system and back.
+ * is not valid text survives the trip from the system and back. One read from a byte stream, such as a record, holds
+ * the bytes as written, which on Windows may not be WTF-8 and so name no file there.
  *
  * [toString] is for people and replaces what is not text; [toStringOrNull] gives the exact text or null.
  */
@@ -19,7 +20,10 @@ public class OsString internal constructor(internal val units: ByteArray) : Comp
 
     public fun isEmpty(): Boolean = units.isEmpty()
 
-    /** A copy of this name's units: the system's bytes on POSIX hosts, WTF-8 on Windows hosts. */
+    /**
+     * A copy of this name's units: the system's bytes on POSIX hosts, WTF-8 on Windows hosts, or for a name read from
+     * a byte stream, the bytes as written.
+     */
     public fun encodedBytes(): ByteArray = units.copyOf()
 
     public operator fun plus(other: OsString): OsString = concat(other, hostFlavour)
@@ -92,11 +96,9 @@ internal fun OsString.concat(
 }
 
 /**
- * Valid text as it is but a backslash as `\\`; on POSIX each byte outside UTF-8 as `\xHH`, on Windows each lone
- * surrogate as `\u{hhhh}`, one to one as Rust's `Debug` escapes a backslash and what is not text, so two different
- * names never print alike.
+ * Valid text as it is but a backslash as `\\`, each byte outside UTF-8 as `\xHH`, and on Windows each surrogate as
+ * `\u{hhhh}`, one to one as Rust's `Debug` escapes a backslash and what is not text, so two different names never print
+ * alike.
  */
-internal fun OsString.escaped(flavour: Flavour): String = when (flavour) {
-    Flavour.Posix -> units.escapedBytes()
-    Flavour.Windows -> units.wtf8ToUtf16().replace("\\", "\\\\").wellFormed { "\\u{${it.code.toString(16)}}" }
-}
+internal fun OsString.escaped(flavour: Flavour): String =
+    units.escapedBytes(surrogatesAsCodePoints = flavour == Flavour.Windows)

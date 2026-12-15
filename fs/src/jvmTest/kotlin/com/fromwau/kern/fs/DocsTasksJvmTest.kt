@@ -26,6 +26,7 @@ import kotlin.time.Instant
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.Component
 import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.path.toKernPath
 import kotlinx.io.files.SystemFileSystem
 import java.nio.file.Files
@@ -376,6 +377,33 @@ class DocsTasksJvmTest {
         printErrors((dir / "long.log").writeRaw("ERROR " + "x".repeat(65_536)))
 
         assertEquals(listOf<FileError>(FileError.TooLarge(dir / "long.log", 65_536, 65_542)), reports)
+    }
+
+    /** The NUL-separated names read from docs/reading.md, as written there. */
+    private fun printNames(names: Path) {
+        val opened = names.openRead().getOrElse { return report(it) }
+        opened.use { file ->
+            for (record in file.records(separator = 0, maxRecordBytes = 4096)) {
+                val name = record.getOrElse { return report(it) }
+                println(name.toEscapedString())
+            }
+        }
+    }
+
+    @Test
+    fun `the NUL-separated names read prints each name exactly and reports one too long`() {
+        val names = dir / "names"
+        val name = byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte(), 0x0A, 0x62)
+        names.writeBytes("./a b".encodeToByteArray() + byteArrayOf(0) + name + byteArrayOf(0)).assertSuccess()
+        printNames(names)
+
+        assertEquals(listOf("./a b", "caf\\xE9\nb"), printed)
+        assertEquals(emptyList(), reports)
+
+        names.writeRaw("x".repeat(4097))
+        printNames(names)
+
+        assertEquals(listOf<FileError>(FileError.TooLarge(names, 4096, 4097)), reports)
     }
 
     /** The lookup from docs/reading.md, as written there. */

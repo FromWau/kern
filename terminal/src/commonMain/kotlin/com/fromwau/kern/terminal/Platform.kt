@@ -1,6 +1,7 @@
 package com.fromwau.kern.terminal
 
 import com.fromwau.kern.env.SystemVariables
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -86,6 +87,11 @@ internal fun PlatformIo.toTerminal(input: StandardInput = StandardInput(readInCh
         override fun readIn(maxBytes: Long?): Result<ByteArray, ReadError> = input.readAll(maxBytes)
 
         override fun readInLines(maxLineBytes: Int?): Sequence<Result<String, ReadError>> = input.lines(maxLineBytes)
+
+        override fun readInRecords(
+            separator: Byte,
+            maxRecordBytes: Int?,
+        ): Sequence<Result<OsString, ReadError>> = input.records(separator, maxRecordBytes)
 
         override fun writeResult(): EmptyResult<WriteError> =
             (failureOf(Stream.Out) ?: failureOf(Stream.Err))?.let { Err(it) } ?: Ok(Unit)

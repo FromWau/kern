@@ -33,43 +33,43 @@ class LinesTest {
     fun `a line past the limit is TooLong whether its end has come or not and nothing is taken`() {
         val lines = Lines()
         check(lines.add("abcd".bytes(), 4))
-        assertEquals(NextLine.TooLong(3, 4), lines.next(maxLineBytes = 3))
+        assertEquals(Split.TooLong(3, 4), lines.nextLine(maxLineBytes = 3))
         check(lines.add("\nx\n".bytes(), 3))
-        assertEquals(NextLine.TooLong(3, 4), lines.next(maxLineBytes = 3))
-        assertEquals(NextLine.Line("abcd"), lines.next(maxLineBytes = 4))
+        assertEquals(Split.TooLong(3, 4), lines.nextLine(maxLineBytes = 3))
+        assertEquals(Split.Piece("abcd"), lines.nextLine(maxLineBytes = 4))
     }
 
     @Test
     fun `a CR waiting for its LF does not count toward the limit`() {
         val lines = Lines()
         check(lines.add("abc\r".bytes(), 4))
-        assertEquals(NextLine.Incomplete, lines.next(maxLineBytes = 3))
+        assertEquals(Split.Incomplete, lines.nextLine(maxLineBytes = 3))
         check(lines.add("\n".bytes(), 1))
-        assertEquals(NextLine.Line("abc"), lines.next(maxLineBytes = 3))
+        assertEquals(Split.Piece("abc"), lines.nextLine(maxLineBytes = 3))
     }
 
     @Test
     fun `a negative limit leaves no line short enough`() {
         val lines = Lines()
         check(lines.add("\n".bytes(), 1))
-        assertEquals(NextLine.TooLong(-1, 0), lines.next(maxLineBytes = -1))
+        assertEquals(Split.TooLong(-1, 0), lines.nextLine(maxLineBytes = -1))
     }
 
     @Test
     fun `the last line without LF comes at the finish and nothing after`() {
         val lines = Lines()
         check(lines.add("one\ntwo".bytes(), 7))
-        assertEquals(NextLine.Line("one"), lines.next())
-        assertEquals(NextLine.Incomplete, lines.next())
-        assertEquals(NextLine.Line("two"), lines.finish())
-        assertNull(lines.finish())
+        assertEquals(Split.Piece("one"), lines.nextLine())
+        assertEquals(Split.Incomplete, lines.nextLine())
+        assertEquals(Split.Piece("two"), lines.finishLine())
+        assertNull(lines.finishLine())
     }
 
     @Test
     fun `take hands out the held bytes as they arrived after the lines already taken`() {
         val lines = Lines()
         check(lines.add("one\r\ntwo\r\nthr".bytes(), 13))
-        assertEquals(NextLine.Line("one"), lines.next())
+        assertEquals(Split.Piece("one"), lines.nextLine())
         val buffer = ByteArray(4)
         assertEquals("two\r", buffer.decodeToString(0, lines.take(buffer)))
         assertEquals("\nthr", buffer.decodeToString(0, lines.take(buffer)))
@@ -82,10 +82,10 @@ class LinesTest {
         val piece = "x".repeat(1000).bytes()
         repeat(100) {
             check(lines.add(piece, piece.size))
-            assertEquals(NextLine.Incomplete, lines.next())
+            assertEquals(Split.Incomplete, lines.nextLine())
         }
         check(lines.add("\n".bytes(), 1))
-        assertEquals(NextLine.Line("x".repeat(100_000)), lines.next())
+        assertEquals(Split.Piece("x".repeat(100_000)), lines.nextLine())
     }
 
     @Test
@@ -95,7 +95,7 @@ class LinesTest {
         assertEquals(true, lines.add("abcdef".bytes(), 6))
         assertEquals(false, lines.add("ghi".bytes(), 3))
         assertEquals(6, lines.heldBytes)
-        assertEquals(NextLine.Line("abcdef"), lines.finish())
+        assertEquals(Split.Piece("abcdef"), lines.finishLine())
     }
 
     private fun String.bytes() = encodeToByteArray()
@@ -106,9 +106,9 @@ class LinesTest {
         val found = mutableListOf<String>()
         for (piece in pieces) {
             check(lines.add(piece, piece.size))
-            while (true) found += (lines.next() as? NextLine.Line ?: break).text
+            while (true) found += (lines.nextLine() as? Split.Piece ?: break).value
         }
-        (lines.finish() as? NextLine.Line)?.let { found += it.text }
+        (lines.finishLine() as? Split.Piece)?.let { found += it.value }
         return found
     }
 }

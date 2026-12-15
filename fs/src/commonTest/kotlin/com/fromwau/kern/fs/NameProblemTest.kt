@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.hostFlavour
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,5 +102,18 @@ class NameProblemTest {
     @Test
     fun `a long name holding a separator is a Separator`() {
         assertEquals(NameProblem.Separator, "a/${"b".repeat(300)}".nameProblem())
+    }
+
+    @Test
+    fun `a name holding a byte outside UTF-8 is NotWtf8 on Windows only`() {
+        val name = OsString.fromSystemBytes(byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte()))
+
+        assertEquals(NameProblem.NotWtf8, name.plainNameProblem(Flavour.Windows))
+        assertNull(name.plainNameProblem(Flavour.Posix))
+    }
+
+    @Test
+    fun `a name holding a lone surrogate is one name on Windows`() {
+        assertNull(OsString("a${Char(0xD800)}").plainNameProblem(Flavour.Windows))
     }
 }

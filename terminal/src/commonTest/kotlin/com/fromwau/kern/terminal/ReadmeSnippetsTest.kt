@@ -1,6 +1,7 @@
 package com.fromwau.kern.terminal
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -115,6 +116,17 @@ fun firstLine(terminal: Terminal): Int {
         return 1
     }
     terminal.out("$line\n")
+    return 0
+}
+
+fun listNames(terminal: Terminal): Int {
+    for (record in terminal.readInRecords(separator = 0, maxRecordBytes = 4096)) {
+        val name = record.getOrElse { error ->
+            terminal.err("error: cannot read standard input: ${describe(error)}\n")
+            return 1
+        }
+        terminal.out(name.toEscapedString() + "\n")
+    }
     return 0
 }
 
@@ -421,5 +433,22 @@ class ReadmeSnippetsTest {
 
         assertEquals(1, firstLine(broken))
         assertEquals("error: cannot read standard input: it is a directory\n", broken.err)
+    }
+
+    @Test
+    fun `NUL records are printed one name a line with what is not text escaped`() {
+        val names = byteArrayOf(0x61, 0x0A, 0x62, 0, 0x63, 0xE9.toByte(), 0)
+        val terminal = RecordingTerminal(input = names)
+
+        assertEquals(0, listNames(terminal))
+        assertEquals("a\nb\nc\\xE9\n", terminal.out)
+    }
+
+    @Test
+    fun `a NUL record past the limit says why`() {
+        val terminal = RecordingTerminal(input = ByteArray(4097) { 0x61 })
+
+        assertEquals(1, listNames(terminal))
+        assertEquals("error: cannot read standard input: it holds more than 4096 bytes\n", terminal.err)
     }
 }

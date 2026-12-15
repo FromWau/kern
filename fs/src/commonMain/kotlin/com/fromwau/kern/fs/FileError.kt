@@ -623,6 +623,13 @@ public enum class NameProblem {
     /** A NUL character, which a native file system call reads as the end of the path. */
     Nul,
 
+    /**
+     * On Windows, units that are not WTF-8, as a record read from a byte stream may hold: the UTF-16 a Windows call
+     * takes would spell another name, a byte outside UTF-8 as U+FFFD, so the call would reach that file instead.
+     * Elsewhere any bytes are a name.
+     */
+    NotWtf8,
+
     /** Nothing: the empty string. A name of spaces is one name, as POSIX has it. */
     Empty,
 

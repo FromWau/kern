@@ -142,6 +142,32 @@ memory.
   moved meanwhile.
 - Use a `ReadFile` from one thread at a time. A [Writer](writer.md#reference) opens one with `openRead(name)`.
 
+### Read NUL-separated names
+
+`find . -print0 > names` writes each name followed by a NUL, the one byte no file name holds, so a name with a
+newline in it stays one name. `records(separator)` reads them, each as an `OsString` with its bytes as they were
+written, never decoded:
+
+```kotlin
+fun printNames(names: Path) {
+    val opened = names.openRead().getOrElse { return report(it) }
+    opened.use { file ->
+        for (record in file.records(separator = 0, maxRecordBytes = 4096)) {
+            val name = record.getOrElse { return report(it) }
+            println(name.toEscapedString())
+        }
+    }
+}
+```
+
+- `records()` splits as Rust's `BufRead::split` does: the separator is left out, a last record needs none, an empty
+  file has none, and two separators in a row hold an empty one.
+- A name that is not UTF-8 comes back exactly. On Windows the bytes are taken as the name's WTF-8: a record in UTF-8 is
+  the name it spells, and one that is not WTF-8 keeps its bytes, which every fs call refuses with
+  `NameProblem.NotWtf8`.
+- A record longer than `maxRecordBytes` is `TooLarge` and ends the records. `records()`, `lines()` and `read(into)`
+  share one buffer, as above.
+
 ### Look at what is at a path
 
 ```kotlin
