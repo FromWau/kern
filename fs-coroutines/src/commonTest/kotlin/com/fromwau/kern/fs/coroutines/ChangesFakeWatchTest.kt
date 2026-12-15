@@ -82,6 +82,7 @@ class ChangesFakeWatchTest {
         private val left = ArrayDeque(watches.toList())
         var calls = 0
         val asked = mutableListOf<Map<Path, Set<String>>>()
+        val askedAbove = mutableListOf<Map<Path, Set<String>>?>()
 
         override fun invoke(
             folders: Map<Path, Set<OsString>>,
@@ -89,6 +90,7 @@ class ChangesFakeWatchTest {
         ): FolderWatch {
             calls++
             asked += folders.mapValues { (_, names) -> names.mapTo(mutableSetOf()) { it.toString() } }
+            askedAbove += above?.mapValues { (_, names) -> names.mapTo(mutableSetOf()) { it.toString() } }
             onCall(calls)
             return left.removeFirstOrNull() ?: REFUSED
         }
@@ -209,6 +211,19 @@ class ChangesFakeWatchTest {
         (dir / "mid").createDirectories().assertSuccess()
         (dir / "mid" / "app.toml").createSymlink(Path("../dotfiles/app.toml")).assertSuccess()
         file.createSymlink(Path("mid/app.toml")).assertSuccess()
+    }
+
+    @Test
+    fun `a folder spelled with a dot on the way is watched above as the plain spelling is`() = runTest {
+        (dir / "x" / "app.toml").writeText("a = 1").assertSuccess()
+        val plain = Opener(FakeWaker())
+        val dotted = Opener(FakeWaker())
+
+        val _ = answers(plain, dir / "x" / "app.toml")
+        val _ = answers(dotted, dir / "." / "x" / "app.toml")
+
+        assertEquals(plain.askedAbove, dotted.askedAbove)
+        assertEquals(setOf("x"), dotted.askedAbove.single()?.get(real(dir)))
     }
 
     @Test

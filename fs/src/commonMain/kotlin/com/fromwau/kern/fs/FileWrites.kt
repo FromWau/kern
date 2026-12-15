@@ -251,11 +251,7 @@ internal fun Path.beginWrite(
     if (endsInDotName()) return Err(folderWriteError(namedEntry()))
     val target = writeTarget()
     val looked = metadata()
-    // A trailing separator names a folder: a write there fails as its lookup did, or NotFound where the lookup
-    // found something else, so a write never lands on a file the path did not name.
-    if (hasTrailingSeparator && (looked as? Result.Success)?.value?.type != FileType.Directory) {
-        return looked as? Result.Error ?: Err(FileError.NotFound(this))
-    }
+    notAFolderNamed(looked)?.let { return it }
     if (looked is Result.Error && looked.error !is FileError.NotFound) {
         // The folders' own failure comes first, since it names the level that refused.
         val created = createFoldersFor(target, ownerOnly)
@@ -870,6 +866,8 @@ internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.type
  * not, is [FileError.NotRegularFile] naming [target], as [copyTo] answers, and so is a link, even one to a folder.
  * A folder replaces only an empty folder, and only where the OS allows it: one moved onto anything else is
  * [FileError.NotADirectory] naming [target] with what is there, [FileType.Symlink] for a link, whatever it leads to.
+ * A [target] with a trailing separator names a folder, so a file or a link moved to it, where no folder is, is
+ * [FileError.WriteFailed] with the cause [SystemCause.NotFound], as `rename` refuses it with `ENOTDIR`.
  * Nothing at this path is [FileError.NotFound], answered before any folder is created; every other failure is
  * [FileError.WriteFailed] naming [target], since the source is evidently there, except on Windows native, where a
  * link to a folder at [target] that a failed move removed and could not make again is [FileError.RestoreFailed] naming
@@ -1225,3 +1223,16 @@ internal fun AutoCloseable.closeQuietly() {
         // Nothing left to report it to: what was written or read is already answered for.
     }
 }
+
+
+/**
+ * Why this path, ending in a separator, names no folder, given [looked], its lookup: that lookup's error, or NotFound
+ * where something other than a folder is there; null when it ends in none or a folder is there. A trailing separator
+ * names a folder, as POSIX reads it, so a write never lands on a file the path did not name.
+ */
+internal fun Path.notAFolderNamed(looked: Result<Found, FileError.LookupError>): Result.Error<FileError.LookupError>? =
+    when {
+        !hasTrailingSeparator -> null
+        (looked as? Result.Success)?.value?.type == FileType.Directory -> null
+        else -> looked as? Result.Error ?: Err(FileError.NotFound(this))
+    }

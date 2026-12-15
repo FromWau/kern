@@ -40,6 +40,13 @@ class NioWayJvmTest {
     }
 
     @Test
+    fun `an untyped failure through a link to a file written with a trailing slash is NotFound`() {
+        val link = (dir / "slashed").also { check(createLink(it, Path("file/")) == null) }
+
+        assertEquals(SystemCause.NotFound, bareFailureAt(link, followLast = true).ioCause())
+    }
+
+    @Test
     fun `an untyped failure through links that go round is Loop as ELOOP is`() {
         assertEquals(SystemCause.Loop, bareFailureAt(loop / "x").ioCause())
     }
@@ -74,6 +81,11 @@ class NioWayJvmTest {
     @Test
     fun `a probe under a file finds it absent`() {
         assertEquals(PathProbe.Absent, probePathByNio(file / "x"))
+    }
+
+    @Test
+    fun `a probe of a file written with a trailing slash finds it absent`() {
+        assertEquals(PathProbe.Absent, probePathByNio(Path("$file/")))
     }
 
     @Test

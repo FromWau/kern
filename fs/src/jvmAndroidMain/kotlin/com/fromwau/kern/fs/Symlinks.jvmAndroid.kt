@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
@@ -16,6 +17,12 @@ internal actual fun isSymlink(path: Path): Boolean = try {
     false
 }
 
+/**
+ * What the symlink [path] holds, as written, a trailing slash kept: [readLinkTarget] without typing a java.nio failure
+ * by the way to [path], so the lookup that types failures that way can read links without coming back to itself.
+ */
+internal expect fun linkTargetAsWritten(path: Path): OsString
+
 /** [readLinkTarget] through java.nio, which keeps no trailing slash of the target. */
 internal fun readLinkTargetByNio(path: Path): OsString = Files.readSymbolicLink(path.toNio()).toKernPath().toOsString()
 
@@ -30,6 +37,10 @@ internal actual fun moveLink(
     path: Path,
     target: Path,
 ): Exception? = try {
+    // java.nio drops the trailing separator, which names a folder: rename(2) puts nothing else there (ENOTDIR).
+    if (target.hasTrailingSeparator && !Files.isDirectory(path.toNio(), LinkOption.NOFOLLOW_LINKS)) {
+        throw OsCallFailure(SystemCause.NotFound, target, "Not a directory")
+    }
     nioCall(path, followLast = false) {
         nioCall(target, followLast = false) {
             Files.move(path.toNio(), target.toNio(), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.ATOMIC_MOVE)

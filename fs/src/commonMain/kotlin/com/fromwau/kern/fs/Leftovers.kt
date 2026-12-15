@@ -438,12 +438,18 @@ public data class ScanFailure(
  * [leftoversIn] scan of that folder gives it. A link to a folder is no [Leftover.via], since the copies lie beside that
  * folder, where the link does not lead.
  *
+ * A path ending in a separator names a folder, as a write reads it: it has no leftovers when a folder is there, and is
+ * [FileError.NotFound] when something else or nothing is.
+ *
  * @return the leftovers; [FileError.Inaccessible] naming this path when it cannot be looked up, such as a symlink
  *   loop, or the error reading the folder it sits in, naming that folder.
  */
 public fun Path.leftovers(): Result<List<Leftover>, FileError> {
     refusedPath()?.let { return it }
     val looked = metadata()
+    notAFolderNamed(looked)?.let { return it }
+    // A folder named by a trailing separator is not a file a write could have left copies of.
+    if (hasTrailingSeparator) return Ok(emptyList())
     if (looked is Result.Error && looked.error !is FileError.NotFound) return looked
     val target = writeTarget()
     val holder = target.folderOrNull() ?: return Ok(emptyList())

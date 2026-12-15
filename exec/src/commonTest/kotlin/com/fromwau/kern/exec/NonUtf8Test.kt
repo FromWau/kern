@@ -70,6 +70,66 @@ class NonUtf8Test {
         }
     }
 
+    /** `caf`, the byte 0xE9, a name that is not UTF-8. */
+    private val oddName: OsString = OsString.fromSystemBytes("caf".encodeToByteArray() + 0xE9.toByte())
+
+    /** Makes the folder [folder] names, its name given to `mkdir` as its bytes. */
+    private fun makeFolder(folder: Path) =
+        assertTrue(ChildEvent.Exited(0) in Command(listOf(OsString("/bin/mkdir"), folder.toOsString())).events())
+
+    /** The bytes of [name] and a line break, as `od -An -tx1` prints them. */
+    private fun hexLine(name: OsString): String = (name.encodedBytes() + '\n'.code.toByte())
+        .joinToString(" ") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+
+    /** What the child printed to stdout, its spacing and line breaks as one space each. */
+    private fun List<ChildEvent>.words(): String = text(ChildStream.Stdout)
+        .trim()
+        .split(Regex("\\s+"))
+        .joinToString(" ")
+
+    /** The names in [folder], through `od` so their bytes come back as text. */
+    private fun namesIn(folder: Path): String = sh("ls | od -An -tx1")
+        .copy(workingDirectory = folder)
+        .events()
+        .words()
+
+    @Test
+    fun `a child starts in a working folder whose name is not UTF-8`() = withFolder { folder ->
+        val odd = folder / oddName
+        makeFolder(odd)
+
+        val printed = sh("pwd -P | od -An -tx1")
+            .copy(workingDirectory = odd)
+            .events()
+            .words()
+
+        assertEquals(hexLine(odd.toOsString()), printed)
+    }
+
+    @Test
+    fun `output written to a file whose name is not UTF-8 lands in that name`() = withFolder { folder ->
+        val file = folder / oddName
+
+        val events = sh("echo out").copy(stdout = Output.File(file)).events()
+
+        assertTrue(ChildEvent.Exited(0) in events)
+        assertEquals(hexLine(oddName), namesIn(folder))
+        val content = Command(listOf(OsString("/bin/cat"), file.toOsString())).events()
+        assertEquals("out\n", content.text(ChildStream.Stdout))
+    }
+
+    @Test
+    fun `a relative output file whose name is not UTF-8 lands in a working folder whose name is not UTF-8`() =
+        withFolder { folder ->
+            val odd = folder / oddName
+            makeFolder(odd)
+
+            val events = sh("echo out").copy(workingDirectory = odd, stdout = Output.File(Path(oddName))).events()
+
+            assertTrue(ChildEvent.Exited(0) in events)
+            assertEquals(hexLine(oddName), namesIn(odd))
+        }
+
     private fun ByteArray.startsWithPath(): Boolean = "PATH=".encodeToByteArray().let { prefix ->
         size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
     }

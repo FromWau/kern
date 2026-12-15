@@ -12,6 +12,8 @@ import com.fromwau.kern.fs.readSymlink
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
@@ -142,6 +144,30 @@ class ChangesTest {
             assertEquals(5, next().size())
             file.writeText("a = 10", mode = WriteMode.InPlace).assertSuccess()
             until(sizeIs(6))
+        }
+    }
+
+    @Test
+    fun `a file in a folder whose name is not text is watched by the bytes of both names`() {
+        if (hostOs in setOf(HostOs.MacOs, HostOs.Ios, HostOs.TvOs, HostOs.WatchOs)) {
+            return println("skipped: APFS takes only names in UTF-8")
+        }
+        // `caf`, the byte E9 and `.txt`, which a Windows host cannot hold, and `caf`, a lone surrogate and `.txt`.
+        val names = listOfNotNull(
+            OsString.fromEncodedBytesOrNull(byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte(), 0x2E, 0x74, 0x78, 0x74)),
+            OsString("caf" + Char(0xD800) + ".txt"),
+        )
+        for (name in names) {
+            val odd = dir / name / name
+            (dir / name).createDirectories().assertSuccess()
+
+            watching(odd) {
+                assertEquals(Err(FileError.NotFound(odd)), next())
+                odd.writeText("a = 1").assertSuccess()
+                until(sizeIs(5))
+                odd.delete().assertSuccess()
+                until { it == Err(FileError.NotFound(odd)) }
+            }
         }
     }
 

@@ -39,7 +39,10 @@ internal fun probePathByNio(path: Path): PathProbe = try {
     val attributes = nioCall(path, followLast = true) {
         Files.readAttributes(path.toNio(), BasicFileAttributes::class.java)
     }
-    presentProbe(attributes.fileType(), attributes.size())
+    val type = attributes.fileType()
+    // java.nio drops a trailing slash, which only a folder answers: stat(2) refuses anything else with ENOTDIR.
+    if (path.hasTrailingSeparator && type != FileType.Directory) return PathProbe.Absent
+    presentProbe(type, attributes.size())
 } catch (e: Exception) {
     e.asProbe()
 }

@@ -62,7 +62,7 @@ internal fun FileSystemException.typedAt(
  * followed only when [followLast]. Null where the way holds neither, or a lookup on it fails.
  */
 internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
-    // Raw java.nio throughout, not kern's typed calls, which would come back here for a failure of their own.
+    // No call through nioCall here: it would come back to this lookup for a failure of its own.
     val start = try {
         if (isAbsolute) this else Path(".").toNio().toRealPath().toKernPath() / this
     } catch (_: Exception) {
@@ -83,12 +83,12 @@ internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
             found.isSymbolicLink && (followLast || !last) -> {
                 if (++followed > LINKS_FOLLOWED) return SystemCause.Loop
                 val target = try {
-                    readLinkTargetByNio(next)
+                    linkTargetAsWritten(next)
                 } catch (_: Exception) {
                     return null
                 }
                 val targetPath = Path(target)
-                names.addAll(0, targetPath.steps())
+                names.addAll(0, targetPath.steps() + folderOnlyEnd(target))
                 if (targetPath.isAbsolute) current = targetPath.ancestors().last()
             }
             !last && !found.isDirectory -> return SystemCause.NotFound
