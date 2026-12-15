@@ -2,7 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
-import com.fromwau.kern.env.test.FakeVariables
+import com.fromwau.kern.env.MapVariables
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.setModifiedAt
 import com.fromwau.kern.host.SystemCause
@@ -1292,7 +1292,7 @@ class ReadmeSnippetsJvmTest {
     @Test
     fun `the defaults search takes the first folder holding the file`() {
         val env = mapOf("HOME" to "$dir/home", "XDG_CONFIG_DIRS" to "$dir/etc1:$dir/etc2")
-        val dirs = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).flatMap { it.forApp("myapp") }.assertSuccess()
+        val dirs = BaseDirs.fromXdg(MapVariables(env), accountHome = null).flatMap { it.forApp("myapp") }.assertSuccess()
         createDirectoriesRaw(dir / "etc2" / "myapp")
         val installed = (dir / "etc2" / "myapp" / "defaults.toml").writeRaw("a = 1")
 

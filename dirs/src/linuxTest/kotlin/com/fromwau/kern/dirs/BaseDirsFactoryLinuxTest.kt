@@ -1,6 +1,6 @@
 package com.fromwau.kern.dirs
 
-import com.fromwau.kern.env.test.FakeVariables
+import com.fromwau.kern.env.MapVariables
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.cPath
@@ -205,7 +205,7 @@ class BaseDirsFactoryLinuxTest {
             dataDirs = xdgDataDirs,
             configDirs = xdgConfigDirs,
         )
-        assertEquals(Ok(expected), BaseDirs.fromXdg(FakeVariables(env), accountHome = Path("/home/account"), strict = true))
+        assertEquals(Ok(expected), BaseDirs.fromXdg(MapVariables(env), accountHome = Path("/home/account"), strict = true))
     }
 
     @Test
@@ -224,7 +224,7 @@ class BaseDirsFactoryLinuxTest {
         madeByUnits += folder
         assertEquals(0, memScoped { chmod(cPath(folder), 0b111_000_000.convert()) })
 
-        val dirs = BaseDirs.fromXdg(FakeVariables(mapOf("XDG_RUNTIME_DIR" to runtime)), accountHome = Path("/home/account"))
+        val dirs = BaseDirs.fromXdg(MapVariables(mapOf("XDG_RUNTIME_DIR" to runtime)), accountHome = Path("/home/account"))
 
         assertEquals(folder, dirs.assertSuccess().runtimeHome)
     }

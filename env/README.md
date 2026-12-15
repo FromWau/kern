@@ -2,7 +2,8 @@
 
 Read environment variables from Kotlin Multiplatform: one by name, or all of them, as the system holds them or as
 text, the shape of Rust's `std::env::var_os`, `vars_os`, `var` and `vars`. Code that reads them takes a `Variables`, so
-the program hands it the real environment and a test hands it a fake from [`env-test`](../env-test/README.md). It also
+the program hands it the real environment and a test, or a program that got its variables from elsewhere, hands it a
+`MapVariables`. It also
 names the process's [working directory](#the-working-directory).
 
 **Targets:** JVM, Android, linuxX64, js, wasmJs and wasmWasi.
@@ -34,6 +35,18 @@ fun main() {
 }
 ```
 
+`MapVariables` holds exactly the variables you give it, for a test or for variables that came from elsewhere, such as a
+client's environment received over a socket:
+
+```kotlin
+import com.fromwau.kern.env.MapVariables
+
+fun main() {
+    val received = MapVariables(mapOf("LANG" to "de_AT.UTF-8"))
+    println(locale(received))
+}
+```
+
 The rest of this page covers the build setup and how the variables are read on each platform.
 
 ## Add to your build
@@ -50,7 +63,7 @@ dependencies {
 ```
 
 - KMP consumers put it in `commonMain`.
-- `Variables`, `SystemVariables`, `VariableError`, `VariablesError`, `workingDirectory` and `splitPaths` are in the package `com.fromwau.kern.env`. `OsString` and `Path` come from
+- `Variables`, `SystemVariables`, `MapVariables`, `VariableError`, `VariablesError`, `workingDirectory` and `splitPaths` are in the package `com.fromwau.kern.env`. `OsString` and `Path` come from
   [`kern:path`](../path/README.md), an `api` dependency.
 - Needs what [every kern module needs](../README.md#requirements).
 
@@ -63,6 +76,8 @@ dependencies {
 - `all()` was `Map<String, String>`, decoded with `�`. It is now a `Result<Map<String, String>, VariablesError>`:
   `VariablesError.NotText(name, value)` for the first variable whose name or value is not valid Unicode, where Rust's
   `env::vars()` panics. `allOs()` lists every variable as `OsString`s, without the loss.
+- `FakeVariables` of the removed `kern:env-test` is now `MapVariables` here, in the package `com.fromwau.kern.env`;
+  `MapVariables(map)` and `MapVariables.ofOs(map)` are as they were.
 - A `Variables` of your own implements `getOs` and `allOs`; `get` follows from `getOs`.
 - The argument API is removed: `argumentsOs()`, `arguments()` and `ArgumentsError`. kern does no command line; reading
   the program's arguments moved to klap.
@@ -72,6 +87,10 @@ dependencies {
 - `variables.getOs(name)` is the value as the system holds it, or null when the variable is not set; a variable set to
   nothing is an empty `OsString`. `variables[name]` is the value as text, or `VariableError.NotPresent` or
   `VariableError.NotText`. In `SystemVariables` a name that is empty or holds `=` or NUL is never set.
+- `MapVariables(map)` holds exactly the text it is given, an empty name and names holding `=` or NUL too, which
+  `SystemVariables` never sets; a name matches exactly, whatever the host. `MapVariables()` has nothing set.
+  `MapVariables.ofOs(map)` takes names and values as `OsString`s, for a value that is not valid text: `getOs` answers
+  it as given, `variables[name]` as `VariableError.NotText` and `all()` as `VariablesError.NotText`.
 - `allOs()` is every variable that is set, names and values as the system holds them. A name that is not valid text is
   listed too; on POSIX no `String` can ask for one whose bytes are not UTF-8. Unlike Rust's `vars_os`, it leaves out an
   entry whose name starts with `=`, such as Windows' hidden per-drive `=C:`, since no `getOs` could ask for it.

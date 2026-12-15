@@ -161,7 +161,7 @@ public data class BaseDirs(
          * same home and XDG roots, but keeps the system's temp folder and has no runtime root.
          *
          * ```kotlin
-         * val variables = FakeVariables(mapOf("HOME" to "/home/test"))
+         * val variables = MapVariables(mapOf("HOME" to "/home/test"))
          * val base = BaseDirs.fromXdg(variables, accountHome = null).getOrElse { error("$it") }
          * ```
          *
@@ -174,7 +174,7 @@ public data class BaseDirs(
          * factory does. That check can pass on Linux, native or on the JVM, on Apple native and on Android; on the JVM
          * on macOS and on Windows the folder counts as not private.
          *
-         * @param variables the environment variables, such as kern:env-test's `FakeVariables`, values read as the system
+         * @param variables the environment variables, such as kern:env's `MapVariables`, values read as the system
          *   would hold them, so one that is not valid text names its folder byte for byte. A blank value counts as unset
          *   and is listed in [BaseDirs.ignored] as [IgnoredBecause.Blank], or is [DirsError.Blank] with [strict]: a
          *   blank `HOME` then is that error even when [accountHome] would give a home.

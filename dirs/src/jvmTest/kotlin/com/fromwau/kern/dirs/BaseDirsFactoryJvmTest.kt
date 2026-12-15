@@ -1,6 +1,6 @@
 package com.fromwau.kern.dirs
 
-import com.fromwau.kern.env.test.FakeVariables
+import com.fromwau.kern.env.MapVariables
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -85,7 +85,7 @@ class BaseDirsFactoryJvmTest {
                 dataDirs = xdgDataDirs,
                 configDirs = xdgConfigDirs,
             )
-            assertEquals(Ok(expected), BaseDirs.fromXdg(FakeVariables(env), accountHome = Path("/home/account"), strict = true))
+            assertEquals(Ok(expected), BaseDirs.fromXdg(MapVariables(env), accountHome = Path("/home/account"), strict = true))
         } finally {
             Files.walk(scratch).sorted(Comparator.reverseOrder()).forEach(Files::delete)
         }

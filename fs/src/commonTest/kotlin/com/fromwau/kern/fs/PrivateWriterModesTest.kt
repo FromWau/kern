@@ -2,7 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
-import com.fromwau.kern.env.test.FakeVariables
+import com.fromwau.kern.env.MapVariables
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
@@ -23,7 +23,7 @@ class PrivateWriterModesTest {
 
     /** The app's folders under [home], with every XDG variable unset. */
     private fun app(): AppDirs = BaseDirs
-        .fromXdg(FakeVariables(mapOf("HOME" to home.toString())), accountHome = null)
+        .fromXdg(MapVariables(mapOf("HOME" to home.toString())), accountHome = null)
         .assertSuccess()
         .forApp("app")
         .assertSuccess()

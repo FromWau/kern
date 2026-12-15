@@ -1,9 +1,7 @@
 @file:OptIn(InternalKernApi::class)
 
-package com.fromwau.kern.env.test
+package com.fromwau.kern.env
 
-import com.fromwau.kern.env.VariableError
-import com.fromwau.kern.env.VariablesError
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.toEscapedString
@@ -14,10 +12,10 @@ import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class FakeVariablesTest {
+class MapVariablesTest {
     @Test
-    fun `a fake holds exactly its variables`() {
-        val variables = FakeVariables(mapOf("LANG" to "de_AT.UTF-8", "EMPTY" to ""))
+    fun `a map holds exactly its variables`() {
+        val variables = MapVariables(mapOf("LANG" to "de_AT.UTF-8", "EMPTY" to ""))
 
         assertEquals(Ok("de_AT.UTF-8"), variables["LANG"])
         assertEquals(Ok(""), variables["EMPTY"])
@@ -29,23 +27,23 @@ class FakeVariablesTest {
     }
 
     @Test
-    fun `a fake of system values answers a value that is not text as not text`() {
+    fun `a map of system values answers a value that is not text as not text`() {
         // A lone surrogate is not text on any host; built from its code, as Kotlin/JS may write a literal one as `?`.
         val raw = OsString("a${Char(0xD800)}")
-        val variables = FakeVariables.ofOs(mapOf(OsString("RAW") to raw))
+        val variables = MapVariables.ofOs(mapOf(OsString("RAW") to raw))
 
         assertEquals(raw, variables.getOs("RAW"))
         assertEquals(Err(VariableError.NotText(raw)), variables["RAW"])
     }
 
     @Test
-    fun `an empty fake has nothing set`() {
-        assertEquals(emptyMap(), FakeVariables().allOs())
+    fun `an empty map has nothing set`() {
+        assertEquals(emptyMap(), MapVariables().allOs())
     }
 
     @Test
-    fun `a fake whose variables are all text reads whole as text in its order`() {
-        val variables = FakeVariables(linkedMapOf("LANG" to "de_AT.UTF-8", "EMPTY" to "", "HOME" to "/home/a"))
+    fun `a map whose variables are all text reads whole as text in its order`() {
+        val variables = MapVariables(linkedMapOf("LANG" to "de_AT.UTF-8", "EMPTY" to "", "HOME" to "/home/a"))
 
         val all = variables.all()
 
@@ -56,7 +54,7 @@ class FakeVariablesTest {
     @Test
     fun `reading all as text fails on the first entry whose value is not UTF-8 and names it`() {
         val bad = OsString.fromSystemBytes(byteArrayOf('a'.code.toByte(), 0xFF.toByte()))
-        val variables = FakeVariables.ofOs(
+        val variables = MapVariables.ofOs(
             linkedMapOf(
                 OsString("LANG") to OsString("C"),
                 OsString("RAW") to bad,
@@ -71,7 +69,7 @@ class FakeVariablesTest {
     fun `reading all as text fails on an entry whose name is not text and names it`() {
         // A lone surrogate is not text on any host; built from its code, as Kotlin/JS may write a literal one as `?`.
         val name = OsString("KERN_${Char(0xD800)}")
-        val variables = FakeVariables.ofOs(linkedMapOf(OsString("LANG") to OsString("C"), name to OsString("value")))
+        val variables = MapVariables.ofOs(linkedMapOf(OsString("LANG") to OsString("C"), name to OsString("value")))
 
         assertEquals(Err(VariablesError.NotText(name, OsString("value"))), variables.all())
     }

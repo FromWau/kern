@@ -18,6 +18,8 @@ public fun OsString.toWideString(): String = units.wtf8ToUtf16()
 @InternalKernApi
 public fun Path.toWideString(): String = units.wtf8ToUtf16()
 
-/** This path for an error message, a backslash and what is not text escaped one to one, so two paths print apart. */
-@InternalKernApi
+/**
+ * This path with a backslash and each byte that is not text escaped, one to one, as Rust's `Debug` shows a path, so two
+ * different paths never print alike: `caf\xE9`, and `C:\\a` on Windows.
+ */
 public fun Path.toEscapedString(): String = OsString(units).escaped(flavour)

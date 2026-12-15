@@ -3,7 +3,7 @@ package com.fromwau.kern.dirs.usage
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.absolute
 import com.fromwau.kern.dirs.absolutePath
-import com.fromwau.kern.env.test.FakeVariables
+import com.fromwau.kern.env.MapVariables
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
@@ -15,7 +15,7 @@ class StartupTest {
     fun `a relative XDG_CONFIG_HOME is reported and the config stays under HOME`() {
         val env = mapOf("HOME" to absolute("/home/test"), "XDG_CONFIG_HOME" to "cfg")
 
-        val dirs = BaseDirs.fromXdg(FakeVariables(env), accountHome = null)
+        val dirs = BaseDirs.fromXdg(MapVariables(env), accountHome = null)
             .flatMap { it.forApp("myapp") }
             .getOrElse { error("no folders for myapp: $it") }
 

@@ -57,7 +57,6 @@ kotlin {
         }
 
         commonTest.dependencies {
-            implementation(project(":env-test"))
             implementation(project(":result-test"))
             implementation(project(":test-support"))
         }

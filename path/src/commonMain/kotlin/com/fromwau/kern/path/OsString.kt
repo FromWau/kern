@@ -55,8 +55,10 @@ public fun OsString(text: String): OsString = OsString(text.toUnits())
 @InternalKernApi
 public fun OsString.Companion.fromSystemBytes(bytes: ByteArray): OsString = OsString(bytes.copyOf())
 
-/** This name with a backslash and what is not text shown escaped, one to one, so two names that differ print apart. */
-@InternalKernApi
+/**
+ * This name with a backslash and each byte that is not text escaped, one to one, as Rust's `Debug` shows an `OsStr`, so
+ * two different names never print alike: `caf\xE9`.
+ */
 public fun OsString.toEscapedString(): String = escaped(hostFlavour)
 
 /** A name with units of its own, so a caller never shares a path's. */

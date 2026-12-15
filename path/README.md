@@ -136,6 +136,7 @@ check(path.toString() == "caf\uFFFD")
   A path prints whole, never cut. Only a name on its own, such as the `name` of a `BadName`, and each name in a
   `MirrorReport` line or in the path of a `NameTooLong`, is cut past 64 characters, so two long names that differ only
   after the cut can print alike.
+- `toEscapedString()` on an `OsString` or a `Path` gives that escaped form, for a library's own errors and logs.
 
 ## Bridges to kotlinx-io
 

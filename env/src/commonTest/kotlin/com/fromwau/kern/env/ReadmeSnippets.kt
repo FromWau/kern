@@ -5,6 +5,7 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 // The README's samples, run so they keep matching the API.
 class ReadmeSnippets {
@@ -23,6 +24,13 @@ class ReadmeSnippets {
     @Test
     fun `the quick start prints the locale the home and how many variables are set`() {
         quickStartMain()
+    }
+
+    @Test
+    fun `the map variables sample reads the received locale`() {
+        val received = MapVariables(mapOf("LANG" to "de_AT.UTF-8"))
+
+        assertEquals("de_AT.UTF-8", locale(received))
     }
 
     @Test

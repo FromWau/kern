@@ -63,7 +63,7 @@ dependencies {
 
 ## Breaking changes
 
-- `BaseDirs.fromXdg` takes a `Variables` (`FakeVariables(map)` from `kern:env-test` in a test) instead of a
+- `BaseDirs.fromXdg` takes a `Variables` (`MapVariables(map)` from `kern:env`, in a test or for variables received from elsewhere) instead of a
   `Map<String, String>`.
 - `IgnoredVariable.value` and the `value` of `DirsError.NotAbsolute`, `NotPrivate`, `Blank` and `HoldsNul` are
   `OsString`s, the value as the system holds it, no longer a `String` decoded with `�` (U+FFFD). Build one with
@@ -253,12 +253,12 @@ folder. It creates nothing.
 
 ### Test your app's startup
 
-To test how your app reacts to the environment, pass the variables yourself, as a `FakeVariables` from
-[`kern:env-test`](../env-test/README.md) (`testImplementation("com.fromwau.kern:env-test:$kernVersion")`).
+To test how your app reacts to the environment, pass the variables yourself, as a `MapVariables` from
+[`kern:env`](../env/README.md), which `dirs` already brings along.
 
 ```kotlin
 import com.fromwau.kern.dirs.BaseDirs
-import com.fromwau.kern.env.test.FakeVariables
+import com.fromwau.kern.env.MapVariables
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.path.Path
@@ -270,7 +270,7 @@ class StartupTest {
     fun `a relative XDG_CONFIG_HOME is reported and the config stays under HOME`() {
         val env = mapOf("HOME" to "/home/test", "XDG_CONFIG_HOME" to "cfg")
 
-        val dirs = BaseDirs.fromXdg(FakeVariables(env), accountHome = null)
+        val dirs = BaseDirs.fromXdg(MapVariables(env), accountHome = null)
             .flatMap { it.forApp("myapp") }
             .getOrElse { error("no folders for myapp: $it") }
 
@@ -281,8 +281,8 @@ class StartupTest {
 ```
 
 - `BaseDirs.fromXdg(variables, accountHome, strict)` resolves the roots the Linux factory gives. It reads the
-  `Variables` you pass instead of this process's, on every target: `FakeVariables(map)` for text, or
-  `FakeVariables.ofOs(map)` for a value that is not valid text.
+  `Variables` you pass instead of this process's, on every target: `MapVariables(map)` for text, or
+  `MapVariables.ofOs(map)` for a value that is not valid text.
 - `strict = true` refuses what a strict factory refuses.
 - `accountHome` stands in for the account's home. It is taken when `HOME` is unset, blank or relative. Pass
   `BaseDirs.accountHome()`, the account's own home that `current()` falls back to, to resolve your variables as
