@@ -1,5 +1,6 @@
-# A release is a pushed tag v<kernVersion> on a master commit: every CI workflow and the libc matrix pass, then one
-# macOS job publishes, as only macOS builds the Apple artifacts of the modules that build every target.
+# A release is a pushed tag v<kernVersion> on a master commit whose version is not published yet: every CI workflow
+# passes, the libc matrix among them, then one macOS job publishes, as only macOS builds the Apple artifacts of the
+# modules that build every target, and the GitHub release is made.
 name: Release
 
 on:
@@ -16,7 +17,7 @@ permissions:
 
 jobs:
   tag:
-    name: The tag names kernVersion on master
+    name: The tag names an unreleased kernVersion on master
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -24,14 +25,6 @@ jobs:
         with:
           # The whole history, so master's holds the tagged commit or does not.
           fetch-depth: 0
-
-      - name: The tag equals kernVersion
-        run: |
-          version="$(sed -nE 's/^kernVersion = "(.*)"/\1/p' gradle/libs.versions.toml)"
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::tag $GITHUB_REF_NAME, but gradle/libs.versions.toml has kernVersion $version"
-            exit 1
-          fi
 
       - name: The tagged commit is on master
         run: |
@@ -41,63 +34,22 @@ jobs:
             exit 1
           fi
 
+      - name: The tag equals kernVersion, which is not released yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/check-version-unpublished.sh release
+
   ci-linux:
     needs: tag
     uses: ./.github/workflows/ci-linux.yml
 
-  ci-web:
+  ci-macos:
     needs: tag
-    uses: ./.github/workflows/ci-web.yml
-
-  ci-apple:
-    needs: tag
-    uses: ./.github/workflows/ci-apple.yml
+    uses: ./.github/workflows/ci-macos.yml
 
   ci-windows:
     needs: tag
     uses: ./.github/workflows/ci-windows.yml
-
-  libc-matrix:
-    name: libc matrix (glibc 2.41, 2.28, 2.26 and musl)
-    needs: tag
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 25
-
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          # The open-source provider: the default one is a commercial preview for private repositories.
-          cache-provider: basic
-
-      - name: Read the Kotlin version
-        id: kotlin
-        run: echo "version=$(sed -nE 's/^kotlin = "(.*)"/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Kotlin/Native toolchain
-        uses: actions/cache@v6
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
-
-      # musl-gcc, which builds kern:exec's spawn helper as one static program.
-      - name: Install musl-tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
-
-      - name: Run the matrix
-        run: .github/libc-matrix/run.sh
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ (failure()) && !env.ACT }}
-        with:
-          name: libc-matrix
-          path: build/libc-matrix/
-          retention-days: 14
 
   spawn-helper:
     # exec's JVM jar holds a static musl helper, which the macOS publish job cannot compile: it is built here.
@@ -108,17 +60,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/setup-build
         with:
-          distribution: temurin
-          java-version: 25
-
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-provider: basic
-
-      - name: Install musl-tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+          musl: 'true'
 
       - name: Build the helper
         run: ./gradlew :exec:buildSpawnHelper
@@ -131,45 +75,71 @@ jobs:
 
   publish:
     name: Publish to maven.frommhund.xyz
-    needs: [tag, ci-linux, ci-web, ci-apple, ci-windows, libc-matrix, spawn-helper]
+    needs: [tag, ci-linux, ci-macos, ci-windows, spawn-helper]
     runs-on: macos-26
     environment: release
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/setup-build
         with:
-          distribution: temurin
-          java-version: 25
-
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-provider: basic
-
-      - name: Read the Kotlin version
-        id: kotlin
-        run: echo "version=$(sed -nE 's/^kotlin = "(.*)"/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the Kotlin/Native toolchain
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
+          konan: 'true'
 
       - uses: actions/download-artifact@v8
         with:
           name: spawn-helper
           path: ${{ runner.temp }}/spawn-helper
 
-      # The dotenv plugin reads the environment before .env, so no .env is written. macOS arm64 runners have 7 GB.
-      # Every target the CI workflows above test is published. The NDK targets are only compiled there, so stay off.
+      # env's Android artifact holds a JNI library built with the catalog's NDK, which macos-26 lacks.
+      - uses: ./.github/actions/install-ndk
+
+      # The dotenv plugin reads the environment before .env, so no .env is written.
+      # kern.androidNativeTargets stays off, so only the six modules on kernEveryTarget, which build on no platform code,
+      # publish the four NDK targets, as they always have.
       - name: Publish
         env:
           MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME }}
           MAVEN_TOKEN: ${{ secrets.MAVEN_TOKEN }}
         run: >-
-          ./gradlew "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8"
-          -Pkern.appleTargets=true -Pkern.mingwTarget=true -Pkern.linuxArm64Target=true
+          ./gradlew -Pkern.appleTargets=true -Pkern.mingwTarget=true -Pkern.linuxArm64Target=true
           -Pkern.spawnHelper=${{ runner.temp }}/spawn-helper/spawn-helper
           publishAllPublicationsToVpsRepository
+
+  github-release:
+    name: GitHub release
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      # Notes only, no files: the artifacts live on maven.frommhund.xyz alone.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          notes="$(mktemp)"
+          {
+            echo '```kotlin'
+            echo "repositories { maven(\"https://maven.frommhund.xyz/releases\") }"
+            echo "dependencies { implementation(\"com.fromwau.kern:result:$version\") }"
+            echo '```'
+            echo
+            echo "Every module is com.fromwau.kern:<module>:$version. Tested on Linux x64 and arm64, macOS arm64 and"
+            echo "Windows x64: the JVM, js, wasmJs and wasmWasi on Node, and wasmWasi on wasmtime."
+            echo
+            echo "- Native: linuxX64, linuxArm64, macosArm64, mingwX64 and the iOS, tvOS and watchOS simulators run"
+            echo "  their tests. iosArm64, tvosArm64, watchosArm64 and watchosDeviceArm64 are linked, not run: their"
+            echo "  simulators run the same code."
+            echo "- Android: host tests for the modules that have them, and device tests on an emulator for fs,"
+            echo "  fs-coroutines and env; the other modules' Android code is compiled."
+            echo "- Android NDK, published for result, result-coroutines, result-test, number, text and fuzzy:"
+            echo "  androidNativeX64 and X86 run their tests on emulators, androidNativeArm64 through an x86_64"
+            echo "  emulator's ARM translation; androidNativeArm32 is linked, not run."
+            echo "- exec, exec-coroutines and exec-test run their JVM tests on x86_64 Linux only."
+          } > "$notes"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "kern $version" --notes-file "$notes" --generate-notes

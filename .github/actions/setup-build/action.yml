@@ -1,0 +1,89 @@
+name: Set up kern's build
+description: >-
+  The build JDK and the JDKs jvmTestOnTarget runs on, Gradle with its cache, a heap that fits the runner, and on request
+  the Kotlin/Native toolchain from the cache and musl-gcc.
+
+inputs:
+  konan:
+    description: >-
+      Whether to restore the Kotlin/Native toolchain (~/.konan). The job saves it with actions/cache/save and this
+      action's konan-key output, so a failing build keeps the download (a cancelled one may have cut it off, so it saves
+      nothing).
+    default: 'false'
+  musl:
+    description: Whether to install musl-gcc, which builds kern:exec's spawn helper into its JVM jar (Linux only).
+    default: 'false'
+
+outputs:
+  konan-key:
+    description: The Kotlin/Native toolchain's cache key, empty when konan is off.
+    value: ${{ steps.konan.outputs.cache-primary-key }}
+  konan-hit:
+    description: Whether the toolchain came from the cache.
+    value: ${{ steps.konan.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        # 17 and 22 are the jvmTestOnTarget floors, 25 builds and runs Gradle.
+        java-version: |
+          17
+          22
+          25
+
+    - uses: gradle/actions/setup-gradle@v6
+      with:
+        # The open-source provider: the default one is a commercial preview for private repositories.
+        cache-provider: basic
+
+    # A toolchain these JDKs match is used as installed; one none of them matches, the foojay resolver downloads.
+    - name: Point Gradle at the runner's JDKs
+      shell: bash
+      run: |
+        home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        mkdir -p "$home"
+        jdks="$(env | grep -oE '^JAVA_HOME_[0-9]+_[A-Z0-9]+' | paste -sd, -)"
+        cat >> "$home/gradle.properties" <<PROPS
+        org.gradle.java.installations.fromEnv=$jdks
+        PROPS
+
+    # macOS arm64 runners have 7 GB even for a public repo, less than gradle.properties' 6 GB plus the Kotlin daemon's
+    # 3 GB. The Gradle home's properties win over the project's.
+    - name: Fit Gradle into the runner's memory (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        echo 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' >> "$home/gradle.properties"
+
+    - name: Name the Kotlin/Native toolchain's cache
+      id: konan-key
+      if: inputs.konan == 'true'
+      shell: bash
+      # [^"]* and the trailing .* drop the CR a Windows checkout may leave on the line.
+      # Each job keys its own: jobs need different targets' toolchains, and a saved cache entry never changes, so jobs
+      # sharing a key would keep the first saver's.
+      run: |
+        kotlin="$(sed -nE 's/^kotlin = "([^"]*)".*/\1/p' gradle/libs.versions.toml)"
+        # The underscore ends the version: no Kotlin version holds one, so 2.5.0's prefix never matches 2.5.0-RC's keys.
+        prefix="konan-$RUNNER_OS-$RUNNER_ARCH-${kotlin}_"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "key=$prefix$GITHUB_JOB" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the Kotlin/Native toolchain
+      id: konan
+      if: inputs.konan == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.konan
+        key: ${{ steps.konan-key.outputs.key }}
+        # Another job's toolchain shares the compiler and LLVM, so a first run downloads only what that one lacks.
+        restore-keys: ${{ steps.konan-key.outputs.prefix }}
+
+    - name: Install musl-gcc
+      if: inputs.musl == 'true'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools

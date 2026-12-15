@@ -1,0 +1,14 @@
+name: Enable KVM
+description: >-
+  Lets the runner's user open /dev/kvm, which GitHub's Linux x64 runners have but only root may open, so an Android
+  emulator runs with hardware acceleration.
+
+runs:
+  using: composite
+  steps:
+    - name: Widen /dev/kvm's permissions
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm

@@ -1,0 +1,18 @@
+# A pull request to master is the next release, so its kernVersion must not be released already.
+name: Version check
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  unpublished:
+    name: kernVersion is not released yet
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/scripts/check-version-unpublished.sh pr

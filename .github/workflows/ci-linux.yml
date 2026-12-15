@@ -1,5 +1,7 @@
-# kern's repo is public, so standard runners are free: every workflow runs on every push. Were it private, run
-# Apple and Windows on master only and lower Linux's heap, as their runners would cost and have 7 to 8 GB.
+# kern's repo is public, so standard runners are free: every workflow runs on every push. Were it private, run macOS
+# and Windows on master only, as their runners would cost, and lower Linux's heap, as a private runner has less memory.
+# One job per host and flavor, so each is its own check and fails alone. Android runs here too: the JVM side, the
+# library on a managed emulator, and the NDK test binaries on emulators, all on x64, the one Linux runner with KVM.
 name: CI Linux
 
 on:
@@ -9,11 +11,6 @@ on:
     branches: [master]
   workflow_call:
   workflow_dispatch:
-    inputs:
-      device-tests:
-        description: Also run kern:fs's tests on a managed Android emulator
-        type: boolean
-        default: false
 
 concurrency:
   group: ci-linux-${{ github.ref }}
@@ -23,68 +20,291 @@ permissions:
   contents: read
 
 jobs:
-  linux-x64:
-    name: linuxX64, JVM and Android (x64)
+  checks-x64:
+    name: Assemble, test names and shared metadata (x64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/setup-build
+        id: setup
         with:
-          distribution: temurin
-          # 17 and 22 are the jvmTestOnTarget floors, 25 builds and runs Gradle.
-          java-version: |
-            17
-            22
-            25
-
-      - uses: gradle/actions/setup-gradle@v6
-
-      # The JDKs are setup-java's, so Gradle downloads none.
-      - name: Point Gradle at the runner's JDKs
-        run: |
-          home="${GRADLE_USER_HOME:-$HOME/.gradle}"
-          mkdir -p "$home"
-          jdks="$(env | grep -oE '^JAVA_HOME_[0-9]+_[A-Z0-9]+' | paste -sd, -)"
-          cat >> "$home/gradle.properties" <<EOF
-          org.gradle.java.installations.fromEnv=$jdks
-          EOF
-
-      - name: Read the Kotlin version
-        id: kotlin
-        run: echo "version=$(sed -nE 's/^kotlin = "(.*)"/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Kotlin/Native toolchain
-        uses: actions/cache@v6
+          konan: 'true'
+          musl: 'true'
+      # assemble packages env's AAR, whose JNI library is built with the catalog's NDK.
+      - uses: ./.github/actions/install-ndk
+      - run: >-
+          ./gradlew assemble checkTestNames compileCommonMainKotlinMetadata compileNativeMainKotlinMetadata
+          --continue
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
+          key: ${{ steps.setup.outputs.konan-key }}
 
-      # musl-gcc, which builds kern:exec's spawn helper as one static program.
-      - name: Install musl-tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+  jvm-x64:
+    name: JVM (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+        with:
+          musl: 'true'
+      - run: ./gradlew jvmTest jvmTestOnTarget :fs:jvmTestWithoutTempFolder --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-x64-jvm
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
 
-      - name: Check
-        run: >-
-          ./gradlew check compileNativeMainKotlinMetadata compileCommonMainKotlinMetadata
-          --continue
+  # The libc matrix runs on every push, not only before a release: fs, exec and socket call the C library from the JVM
+  # and Kotlin/Native, and a break on old glibc or musl is cheapest to find on the push that made it.
+  libc-matrix:
+    name: libc matrix, glibc 2.41, 2.28, 2.26 and musl (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+        id: setup
+        with:
+          konan: 'true'
+          musl: 'true'
+      - run: .github/libc-matrix/run.sh
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
+        with:
+          path: ~/.konan
+          key: ${{ steps.setup.outputs.konan-key }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-x64-libc-matrix
+          path: build/libc-matrix/
+          retention-days: 14
 
-      # The NDK targets have no runner to test on; compiling them keeps their code from drifting unseen.
-      - name: Compile the Android NDK targets
+  linux-x64:
+    name: linuxX64 (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+        id: setup
+        with:
+          konan: 'true'
+      - run: ./gradlew linuxX64Test --continue
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
+        with:
+          path: ~/.konan
+          key: ${{ steps.setup.outputs.konan-key }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-x64-native
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
+
+  node-x64:
+    name: JS, wasmJs and WASI on Node.js (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+      - run: ./gradlew jsTest wasmJsTest wasmWasiNodeTest --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-x64-node
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
+
+  # wasmtime runs the WASI tests Node's WASI refuses: a link to a `..` target, file times finer than the second.
+  wasmtime-x64:
+    name: WASI on wasmtime (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+      - run: ./gradlew wasmWasiWasmtimeTest --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-x64-wasmtime
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
+
+  # No Android test task compiles a module's Android main code, so this compiles it, and runs the host tests.
+  android-x64:
+    name: Android, compiled and host tests (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+      - run: ./gradlew compileAndroidMain testAndroidHostTest --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-x64-android
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
+
+  android-device:
+    name: Android, fs, fs-coroutines and env on a managed emulator (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+      - uses: ./.github/actions/enable-kvm
+      # env reads the environment through a JNI library, which packaging builds with the catalog's NDK.
+      - uses: ./.github/actions/install-ndk
+      - run: >-
+          ./gradlew :fs:atdApi30AndroidDeviceTest :fs-coroutines:atdApi30AndroidDeviceTest :env:atdApi30AndroidDeviceTest
+          -PkmpDeviceTests=true
+          -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-x64-android-device
+          path: |
+            **/build/reports/
+            **/build/outputs/androidTest-results/
+          retention-days: 14
+
+  # Kotlin/Native gives the Android NDK targets no test task, so their test binaries are linked here and run on
+  # emulators through adb, with the variables each module's linuxX64 test task sets.
+  link-android-native:
+    name: Link the Android NDK targets (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+        id: setup
+        with:
+          konan: 'true'
+      - run: >-
+          ./gradlew androidNativeX64TestBinaries androidNativeArm64TestBinaries androidNativeX86TestBinaries
+          androidNativeArm32TestBinaries linuxX64RemoteTestManifest -Pkern.androidNativeTargets=true --continue
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
+        with:
+          path: ~/.konan
+          key: ${{ steps.setup.outputs.konan-key }}
+
+      # androidNativeArm32 is linked only: no emulator image here runs a 32-bit ARM program from the shell.
+      # An artifact drops the executable bit, a tar keeps it.
+      - name: Pack the binaries that run
         if: ${{ !cancelled() }}
-        run: >-
-          ./gradlew compileKotlinAndroidNativeArm64 compileKotlinAndroidNativeX64
-          compileKotlinAndroidNativeArm32 compileKotlinAndroidNativeX86 -Pkern.androidNativeTargets=true
-          --continue
+        run: |
+          find . \( -path '*/build/bin/androidNativeX64/debugTest/test.kexe' \
+            -o -path '*/build/bin/androidNativeArm64/debugTest/test.kexe' \
+            -o -path '*/build/bin/androidNativeX86/debugTest/test.kexe' \
+            -o -path '*/build/remote-tests/linuxX64.json' \) -print0 \
+            | tar --null -cf android-native-tests.tar -T -
 
-      # The arm64 runner has no Kotlin/Native compiler, so its test binaries are cross-linked here, and each module
-      # lists them with the working directory and environment its test task would give them.
-      - name: Link linuxArm64 test binaries
-        if: ${{ !cancelled() }}
-        run: >-
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && !env.ACT }}
+        with:
+          name: android-native-tests
+          path: android-native-tests.tar
+          retention-days: 3
+          if-no-files-found: error
+
+  # The 64-bit image runs x86_64 programs natively and arm64 ones through its ARM translation, which proves the
+  # arm64 code right but, as qemu would, says nothing of a real ARM CPU's threads and memory order.
+  android-native-x86_64:
+    name: androidNativeX64 and androidNativeArm64 on an x86_64 emulator
+    needs: link-android-native
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-native-tests
+      - run: tar -xf android-native-tests.tar
+      - uses: ./.github/actions/enable-kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis_playstore
+          arch: x86_64
+          script: >-
+            .github/scripts/run-android-native-tests.sh android-native-results 900
+            androidNativeX64 androidNativeArm64
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-android-native-x86_64
+          path: android-native-results/
+          retention-days: 14
+
+  # Newer x86_64 images run no 32-bit program; this x86 one does.
+  android-native-x86:
+    name: androidNativeX86 on an x86 emulator
+    needs: link-android-native
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-native-tests
+      - run: tar -xf android-native-tests.tar
+      - uses: ./.github/actions/enable-kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: aosp_atd
+          arch: x86
+          script: .github/scripts/run-android-native-tests.sh android-native-results 900 androidNativeX86
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-android-native-x86
+          path: android-native-results/
+          retention-days: 14
+
+  # The arm64 runner has no Kotlin/Native compiler, so linuxArm64's test binaries are linked here, and each module
+  # lists them with the working directory and environment its test task would give them.
+  link-linux-arm64:
+    name: Link linuxArm64 (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+        id: setup
+        with:
+          konan: 'true'
+      - run: >-
           ./gradlew linuxArm64TestBinaries linuxArm64RemoteTestManifest -Pkern.linuxArm64Target=true
           --continue
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
+        with:
+          path: ~/.konan
+          key: ${{ steps.setup.outputs.konan-key }}
 
       # An artifact drops the executable bit, a tar keeps it.
       - name: Pack linuxArm64 test binaries
@@ -96,7 +316,7 @@ jobs:
             > remote-tests.json
 
       - uses: actions/upload-artifact@v7
-        if: ${{ (!cancelled()) && !env.ACT }}
+        if: ${{ !cancelled() && !env.ACT }}
         with:
           name: linuxArm64-tests
           path: |
@@ -105,120 +325,81 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v7
-        if: ${{ (failure()) && !env.ACT }}
-        with:
-          name: reports-linux-x64
-          path: |
-            **/build/reports/
-            **/build/test-results/
-          retention-days: 14
-
   linux-arm64:
-    name: linuxArm64 and JVM (arm64)
-    needs: linux-x64
-    # Runs once the binaries exist, even when an x64 test failed.
+    name: linuxArm64 (arm64)
+    needs: link-linux-arm64
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v6
+      - uses: actions/download-artifact@v8
         with:
-          distribution: temurin
-          java-version: |
-            17
-            22
-            25
-
-      - uses: gradle/actions/setup-gradle@v6
-
-      # The JDKs are setup-java's, so Gradle downloads none.
-      - name: Point Gradle at the runner's JDKs
+          name: linuxArm64-tests
+      - name: linuxArm64 tests
         run: |
-          home="${GRADLE_USER_HOME:-$HOME/.gradle}"
-          mkdir -p "$home"
-          jdks="$(env | grep -oE '^JAVA_HOME_[0-9]+_[A-Z0-9]+' | paste -sd, -)"
-          cat >> "$home/gradle.properties" <<EOF
-          org.gradle.java.installations.fromEnv=$jdks
-          EOF
+          tar -xf linuxArm64-tests.tar
+          .github/scripts/run-remote-tests.sh remote-tests.json remote-test-results 900
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-arm64-native
+          path: remote-test-results/
+          retention-days: 14
 
-      # kern:exec starts children on an x86_64 JVM only, and an arm64 musl-gcc cannot build its x86_64 helper.
-      - name: JVM tests
-        run: >-
-          ./gradlew jvmTest jvmTestOnTarget
+  # kern:exec starts children on x86_64 Linux alone, and builds its JVM jar's helper with an x86_64 musl-gcc.
+  jvm-arm64:
+    name: JVM (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+      - run: >-
+          ./gradlew jvmTest jvmTestOnTarget :fs:jvmTestWithoutTempFolder
           -x :exec:jvmTest -x :exec:jvmTestOnTarget
           -x :exec-coroutines:jvmTest -x :exec-coroutines:jvmTestOnTarget
           -x :exec-test:jvmTest -x :exec-test:jvmTestOnTarget
           --continue
-
-      - uses: actions/download-artifact@v8
-        if: ${{ !cancelled() }}
-        with:
-          name: linuxArm64-tests
-
-      - name: linuxArm64 tests
-        if: ${{ !cancelled() }}
-        run: |
-          tar -xf linuxArm64-tests.tar
-          .github/scripts/run-remote-tests.sh remote-tests.json remote-test-results 900
-
       - uses: actions/upload-artifact@v7
-        if: ${{ (failure()) && !env.ACT }}
+        if: ${{ failure() && !env.ACT }}
         with:
-          name: reports-linux-arm64
+          name: reports-linux-arm64-jvm
           path: |
-            **/build/reports/
+            **/build/reports/tests/
             **/build/test-results/
-            remote-test-results/
           retention-days: 14
 
-  android-device:
-    name: kern:fs on an Android emulator (optional)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.device-tests }}
-    runs-on: ubuntu-24.04
+  node-arm64:
+    name: JS, wasmJs and WASI on Node.js (arm64)
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: |
-            17
-            22
-            25
-
-      - uses: gradle/actions/setup-gradle@v6
-
-      # The JDKs are setup-java's, so Gradle downloads none.
-      - name: Point Gradle at the runner's JDKs
-        run: |
-          home="${GRADLE_USER_HOME:-$HOME/.gradle}"
-          mkdir -p "$home"
-          jdks="$(env | grep -oE '^JAVA_HOME_[0-9]+_[A-Z0-9]+' | paste -sd, -)"
-          cat >> "$home/gradle.properties" <<EOF
-          org.gradle.java.installations.fromEnv=$jdks
-          EOF
-
-      # The runner has /dev/kvm, but only root may open it until this rule widens it.
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Device tests
-        run: >-
-          ./gradlew :fs:atdApi30AndroidDeviceTest -PkmpDeviceTests=true
-          -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
-
+      - uses: ./.github/actions/setup-build
+      - run: ./gradlew jsTest wasmJsTest wasmWasiNodeTest --continue
       - uses: actions/upload-artifact@v7
-        if: ${{ (failure()) && !env.ACT }}
+        if: ${{ failure() && !env.ACT }}
         with:
-          name: reports-android-device
+          name: reports-linux-arm64-node
           path: |
-            fs/build/reports/
-            fs/build/outputs/androidTest-results/
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
+
+  wasmtime-arm64:
+    name: WASI on wasmtime (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+      - run: ./gradlew wasmWasiWasmtimeTest --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-arm64-wasmtime
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
           retention-days: 14

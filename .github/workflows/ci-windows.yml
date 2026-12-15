@@ -1,5 +1,7 @@
-# kern's repo is public, so standard runners are free: every workflow runs on every push. Were it private, run
-# Apple and Windows on master only and lower Linux's heap, as their runners would cost and have 7 to 8 GB.
+# kern's repo is public, so standard runners are free: every workflow runs on every push. Were it private, run macOS
+# and Windows on master only, as their runners would cost.
+# One job per flavor, so each is its own check and fails alone.
+# No hosted Windows 11 x64 exists; Server 2025 is build 26100, the Windows 11 24H2 core, native x64.
 name: CI Windows
 
 on:
@@ -18,74 +20,89 @@ permissions:
   contents: read
 
 jobs:
-  mingw-tests:
-    name: mingwX64 tests on Windows Server 2025
-    # No hosted Windows 11 x64 exists; Server 2025 is build 26100, the Windows 11 24H2 core, native x64.
-    runs-on: windows-2025
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '25'
-
-      - name: Read the Kotlin version
-        id: kotlin
-        shell: bash
-        # [^"]* and the trailing .* drop the CR a Windows checkout may leave on the line.
-        run: echo "version=$(sed -nE 's/^kotlin = "([^"]*)".*/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Kotlin/Native toolchain
-        uses: actions/cache@v6
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
-
-      - uses: gradle/actions/setup-gradle@v6
-
-      - name: Run mingwX64 tests
-        shell: pwsh
-        run: .\gradlew.bat mingwX64Test -Pkern.mingwTarget=true --continue
-
-      - name: Upload test reports
-        if: ${{ (failure()) && !env.ACT }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: mingwX64-test-reports
-          path: |
-            **/build/reports/tests/mingwX64Test/
-            **/build/test-results/mingwX64Test/
-          if-no-files-found: ignore
-          retention-days: 14
-
-  node-tests:
-    name: JS, Wasm and WASI tests on Node.js on Windows Server 2025
-    # kern's Node code takes Windows paths here, which no Linux runner exercises.
+  # kern:exec starts children on x86_64 Linux alone, and builds its JVM jar's helper with an x86_64 musl-gcc.
+  jvm:
+    name: JVM (Windows x64)
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/setup-build
+      - shell: pwsh
+        run: >-
+          .\gradlew.bat jvmTest jvmTestOnTarget :fs:jvmTestWithoutTempFolder
+          -x :exec:jvmTest -x :exec:jvmTestOnTarget
+          -x :exec-coroutines:jvmTest -x :exec-coroutines:jvmTestOnTarget
+          -x :exec-test:jvmTest -x :exec-test:jvmTestOnTarget
+          --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
         with:
-          distribution: temurin
-          java-version: '25'
-
-      - uses: gradle/actions/setup-gradle@v6
-
-      - name: Run web tests on Node.js
-        shell: pwsh
-        run: .\gradlew.bat jsTest wasmJsTest wasmWasiNodeTest --continue
-
-      - name: Upload test reports
-        if: ${{ (failure()) && !env.ACT }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-node-test-reports
+          name: reports-windows-jvm
           path: |
             **/build/reports/tests/
             **/build/test-results/
-          if-no-files-found: ignore
+          retention-days: 14
+
+  mingw-x64:
+    name: mingwX64
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+        id: setup
+        with:
+          konan: 'true'
+      - shell: pwsh
+        run: .\gradlew.bat -Pkern.mingwTarget=true mingwX64Test --continue
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
+        with:
+          path: ~/.konan
+          key: ${{ steps.setup.outputs.konan-key }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-windows-native
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
+
+  # kern's Node code takes Windows paths here, which no Linux runner exercises.
+  node:
+    name: JS, wasmJs and WASI on Node.js (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+      - shell: pwsh
+        run: .\gradlew.bat jsTest wasmJsTest wasmWasiNodeTest --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-windows-node
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
+
+  wasmtime:
+    name: WASI on wasmtime (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+      - shell: pwsh
+        run: .\gradlew.bat wasmWasiWasmtimeTest --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-windows-wasmtime
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
           retention-days: 14

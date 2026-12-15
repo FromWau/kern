@@ -44,9 +44,12 @@ while IFS= read -r test; do
     echo "::endgroup::"
 
     failure=""
-    if [[ $code -eq 124 || $code -eq 137 ]]; then
+    # 137 is also a SIGKILL from elsewhere, such as the OOM killer, well before the limit.
+    if ((code == 124 || (code == 137 && elapsed >= limit))); then
         failure="timed out after ${limit}s"
-    elif [[ $code -ne 0 ]]; then
+    elif ((code > 128)); then
+        failure="killed by signal $((code - 128))"
+    elif ((code != 0)); then
         failure="exited with $code"
     fi
     if [[ -n "$failure" ]]; then

@@ -1,0 +1,22 @@
+# env's JNI library is built with this NDK. ubuntu-24.04's image ships the pinned version, macos-26's does not.
+# Never on Linux arm64: the NDK has no host toolchain for it.
+name: Install the catalog's Android NDK
+description: Installs the NDK version gradle/libs.versions.toml pins as android-ndk, unless it is already there.
+runs:
+  using: composite
+  steps:
+    - name: Install the NDK
+      shell: bash
+      run: |
+        version="$(sed -nE 's/^android-ndk = "([^"]*)".*/\1/p' gradle/libs.versions.toml)"
+        if [[ -z "$version" ]]; then
+          echo "::error::no android-ndk in gradle/libs.versions.toml"
+          exit 1
+        fi
+        if [[ -d "$ANDROID_HOME/ndk/$version" ]]; then
+          echo "NDK $version is already installed"
+        else
+          # yes ends on SIGPIPE once sdkmanager stops reading, which pipefail would count as a failure.
+          { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$version" > /dev/null
+        fi
+        test -x "$ANDROID_HOME/ndk/$version/toolchains/llvm/prebuilt"/*/bin/clang
