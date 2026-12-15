@@ -10,7 +10,7 @@ import com.fromwau.kern.result.Result
  * fails the open instead of being opened.
  */
 internal actual fun openWalkFolder(real: Path): WalkHold {
-    val calls = FfmFiles.here ?: return WalkHold.ByPath
+    val calls = FfmFiles.calls()
     return when (val opened = calls.openAt(AT_FDCWD, real.encodedBytes(), FOLDER_OPEN)) {
         is Opened.Fd -> WalkHold.Held(FdWalkFolder(calls, opened.fd))
         is Opened.Failed -> if (opened.errno.meansFolderMoved()) WalkHold.Moved else WalkHold.ByPath

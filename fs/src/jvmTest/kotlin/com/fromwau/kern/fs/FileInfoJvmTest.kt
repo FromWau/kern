@@ -33,7 +33,6 @@ class FileInfoJvmTest {
 
     @Test
     fun `a chmod moves changedAt and leaves modifiedAt`() {
-        assumeTrue(hasUnixView, "this file system has no unix attributes")
         val file = (dir / "a.txt").writeRaw("a")
         val nio = Paths.get(file.toString())
         Files.setLastModifiedTime(nio, FileTime.from(java.time.Instant.parse("2001-02-03T04:05:06Z")))
@@ -55,7 +54,6 @@ class FileInfoJvmTest {
 
     @Test
     fun `a file this process made is owned by it`() {
-        assumeTrue(hasUnixView, "this file system has no unix attributes")
         val file = (dir / "a.txt").writeRaw("a")
 
         assertEquals(true, file.info().assertSuccess().ownedByMe)
@@ -64,7 +62,7 @@ class FileInfoJvmTest {
     @Test
     fun `a file root owns gives every field, not owned by me`() {
         val passwd = Path("/etc/passwd")
-        assumeTrue(hasUnixView && passwd.exists(), "no /etc/passwd with unix attributes here")
+        assumeTrue(passwd.exists(), "no /etc/passwd here")
         assumeTrue(ownedByRootNotMe(passwd), "this test runs as root, or /etc/passwd is not root's")
 
         val info = passwd.info().assertSuccess()
@@ -75,7 +73,6 @@ class FileInfoJvmTest {
 
     @Test
     fun `info of a FIFO names it as fileType does`() {
-        assumeTrue(hasUnixView, "this file system has no unix attributes")
         val fifo = dir / "fifo"
         assumeTrue(fifo.mkfifo() is Result.Success, "no mkfifo")
 
@@ -85,7 +82,6 @@ class FileInfoJvmTest {
 
     @Test
     fun `info of a file gives every field as the unix view holds it`() {
-        assumeTrue(hasUnixView, "this file system has no unix attributes")
         val file = (dir / "a.txt").writeRaw("abc")
         val nio = Paths.get(file.toString())
         Files.setAttribute(nio, "unix:mode", 0b110_100_000)
@@ -106,7 +102,6 @@ class FileInfoJvmTest {
 
     @Test
     fun `info of a folder gives every field as the unix view holds it`() {
-        assumeTrue(hasUnixView, "this file system has no unix attributes")
         val folder = dir / "folder"
         createDirectoriesRaw(folder)
         val nio = Paths.get(folder.toString())
@@ -125,7 +120,6 @@ class FileInfoJvmTest {
 
     @Test
     fun `info through a symlink gives the target's fields, and the link's own lookup the link's`() {
-        assumeTrue(hasUnixView, "this file system has no unix attributes")
         val file = (dir / "a.txt").writeRaw("abc")
         val link = dir / "link"
         Files.createSymbolicLink(Paths.get(link.toString()), Paths.get(file.toString()))
@@ -137,7 +131,6 @@ class FileInfoJvmTest {
 
     @Test
     fun `info of a FIFO gives every field as the unix view holds it`() {
-        assumeTrue(hasUnixView, "this file system has no unix attributes")
         val fifo = dir / "fifo"
         assumeTrue(fifo.mkfifo() is Result.Success, "no mkfifo")
         Files.setAttribute(Paths.get(fifo.toString()), "unix:mode", 0b110_000_000)

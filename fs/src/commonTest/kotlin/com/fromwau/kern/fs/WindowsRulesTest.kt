@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -45,6 +47,26 @@ class WindowsRulesTest {
     fun `a verbatim path and a device path keep their own prefix`() {
         assertEquals("\\\\?\\C:\\a.", verbatimOf("\\\\?\\C:\\a."))
         assertEquals("\\\\.\\COM3", verbatimOf("\\\\.\\COM3"))
+    }
+
+    @Test
+    fun `a path goes to Windows with a backslash for each slash`() {
+        assertEquals("C:\\a\\b", Path("C:/a\\b", Flavour.Windows).windowsSpelling())
+        assertEquals("\\\\server\\share\\a", Path("//server/share/a", Flavour.Windows).windowsSpelling())
+        assertEquals("..\\sub\\b.txt", Path("../sub/b.txt", Flavour.Windows).windowsSpelling())
+    }
+
+    @Test
+    fun `a verbatim path goes to Windows unit for unit with its slashes kept`() {
+        assertEquals("\\\\?\\C:\\a/b", Path("\\\\?\\C:\\a/b", Flavour.Windows).windowsSpelling())
+        assertEquals("\\\\?\\UNC\\s\\sh\\a/b", Path("\\\\?\\UNC\\s\\sh\\a/b", Flavour.Windows).windowsSpelling())
+        assertEquals("\\\\?\\Volume/x\\a/b", Path("\\\\?\\Volume/x\\a/b", Flavour.Windows).windowsSpelling())
+    }
+
+    @Test
+    fun `only a prefix written with backslashes makes a path verbatim`() {
+        assertEquals("\\\\?\\C:\\a", Path("//?/C:/a", Flavour.Windows).windowsSpelling())
+        assertEquals("\\\\?\\C:\\a", Path("\\\\?/C:/a", Flavour.Windows).windowsSpelling())
     }
 
     @Test

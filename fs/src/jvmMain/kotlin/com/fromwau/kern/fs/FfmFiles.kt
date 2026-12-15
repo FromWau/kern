@@ -412,9 +412,6 @@ internal class FfmFiles private constructor() {
     companion object {
         private val made: Made by lazy { make() }
 
-        /** The calls, made once, or null where kern cannot reach the C library, as [unavailable] says why. */
-        val here: FfmFiles? get() = (made as? Made.Calls)?.calls
-
         /** Why there are no calls here, or null where there are. */
         val unavailable: NativeUnavailable? get() = (made as? Made.Refused)?.why
 

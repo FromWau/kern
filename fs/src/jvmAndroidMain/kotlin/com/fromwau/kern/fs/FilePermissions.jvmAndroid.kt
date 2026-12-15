@@ -1,16 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
-import java.nio.file.FileSystems
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
-
-/** Whether java.nio reads unix attributes such as `unix:uid` here, which Windows does not. */
-internal val hasUnixView: Boolean = "unix" in FileSystems.getDefault().supportedFileAttributeViews()
-
-/** Whether java.nio reads and sets posix permissions here, which Windows does not. */
-internal val hasPosixView: Boolean = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
 
 internal actual fun restrictToOwner(path: Path) = setFilePermissions(path, OWNER_ONLY_FOLDER)
 

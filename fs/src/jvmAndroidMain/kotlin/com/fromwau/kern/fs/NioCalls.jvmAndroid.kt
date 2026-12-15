@@ -158,13 +158,10 @@ internal fun nioCopyGroup(
     false
 }
 
-internal fun nioKeyAt(path: JavaPath): PathKey {
-    if (!hasUnixView) return PathKey.Untold
-    return try {
-        PathKey.Found(Files.readAttributes(path, "unix:dev,ino").fileKey())
-    } catch (_: NoSuchFileException) {
-        PathKey.Missing
-    }
+internal fun nioKeyAt(path: JavaPath): PathKey = try {
+    PathKey.Found(Files.readAttributes(path, "unix:dev,ino").fileKey())
+} catch (_: NoSuchFileException) {
+    PathKey.Missing
 }
 
 /** The [FileKey] in attributes the JDK's `unix` view read, `dev` and `ino` among them. */

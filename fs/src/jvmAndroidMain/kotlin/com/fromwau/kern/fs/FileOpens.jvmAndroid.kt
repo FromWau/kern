@@ -134,7 +134,7 @@ internal fun <T : Closeable> T.withPermissionsAt(
 )
 
 // Applied only to a file the open creates.
-internal fun creationAttributes(permissions: Int?): Array<FileAttribute<*>> = if (permissions != null && hasPosixView) {
+internal fun creationAttributes(permissions: Int?): Array<FileAttribute<*>> = if (permissions != null) {
     arrayOf(createdWithMode(permissions))
 } else {
     emptyArray()

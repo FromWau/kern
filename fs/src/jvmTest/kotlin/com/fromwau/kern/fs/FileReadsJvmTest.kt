@@ -158,7 +158,6 @@ class FileReadsJvmTest {
 
     @Test
     fun `fileType tells a FIFO from a character device and a socket where the file system has unix attributes`() {
-        assumeTrue(hasUnixView, "no unix attributes to read a file's kind from")
         val fifo = dir / "pipe"
         assumeTrue(fifo.mkfifo() is Result.Success, "no mkfifo")
         val socket = dir / "sock"
@@ -173,7 +172,6 @@ class FileReadsJvmTest {
 
     @Test
     fun `info and fileType name a character device and a block device where the file system has unix attributes`() {
-        assumeTrue(hasUnixView, "no unix attributes to read a file's kind from")
         val block = firstBlockDevice().also { assumeTrue(it != null, "no block device in /dev to look up") } ?: return
 
         assertEquals(FileType.CharacterDevice, Path("/dev/null").info().assertSuccess().type)

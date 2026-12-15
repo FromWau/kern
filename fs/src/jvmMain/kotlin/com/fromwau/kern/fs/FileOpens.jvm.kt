@@ -13,8 +13,7 @@ internal actual fun renameOver(
         fileCalls.move(from, to)
     } catch (e: Exception) {
         if (e.platformCause() != SystemCause.Other) throw e
-        val calls = FfmFiles.here ?: throw e
-        calls.rename(from, to)?.let { throw it }
+        FfmFiles.calls().rename(from, to)?.let { throw it }
     }
 }
 

@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.test.support.javaCommand
@@ -23,6 +24,7 @@ object NativeAccessDeniedProgram {
         println(file.info())
         println(file.fileType())
         println(file.exists())
+        println(file.mayExecute())
     }
 }
 
@@ -49,6 +51,34 @@ object NativeAccessDeniedLinksProgram {
     }
 }
 
+/**
+ * The program [NativeAccessDeniedJvmTest] starts on a JVM that denies native access: prints what each call that writes,
+ * renames or holds a folder answers for `a.txt` and the app folders in the folder it is given.
+ */
+object NativeAccessDeniedWritesProgram {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val dir = Path(args[0])
+        val file = dir / "a.txt"
+        val dirs = AppDirs(
+            config = dir / "config",
+            data = dir / "data",
+            state = dir / "state",
+            cache = dir / "cache",
+            temp = dir / "tmp",
+        )
+        println(file.writeText("b", WriteMode.Atomic))
+        println(file.writeText("b", WriteMode.InPlace))
+        println(file.writeStreamed { it.writeText("b") })
+        println(file.copyTo(dir / "copy.txt"))
+        println(file.moveTo(dir / "moved.txt"))
+        println((dir / "built").createDirectoryAtomically { })
+        println(dirs.withRunTemp { })
+        println(dirs.staleTempRuns())
+        println(dirs.clearStaleTempRuns())
+    }
+}
+
 class NativeAccessDeniedJvmTest {
     private val dir = scratchDir()
 
@@ -69,7 +99,7 @@ class NativeAccessDeniedJvmTest {
         val unsupported = "Error(error=Unsupported(path=$file, why=NativeAccessDenied))"
         // The JVM announces _JAVA_OPTIONS from the environment on its own line.
         val printed = run.output.lines().filter { it.isNotBlank() && !it.startsWith("Picked up ") }
-        assertEquals(listOf(unsupported, unsupported, unsupported, "false"), printed, run.output)
+        assertEquals(listOf(unsupported, unsupported, unsupported, "false", unsupported), printed, run.output)
     }
 
     @Test
@@ -100,5 +130,24 @@ class NativeAccessDeniedJvmTest {
         val made = java.nio.file.Path.of((dir / "made").toString())
         assertFalse(Files.exists(made, LinkOption.NOFOLLOW_LINKS), "a link was made through java.nio")
         assertTrue(Files.exists(java.nio.file.Path.of(file.toString())), "the folder was deleted")
+    }
+
+    @Test
+    fun `a JVM that denies native access answers Unsupported for every call that writes renames or holds a folder`() {
+        assumeTrue(Runtime.version().feature() >= 24, "no --illegal-native-access before JDK 24")
+        val file = (dir / "a.txt").writeRaw("a")
+
+        val denied = listOf("--illegal-native-access=deny")
+        val run = runToEnd(javaCommand(NativeAccessDeniedWritesProgram::class, dir.toString(), jvmArgs = denied))
+
+        fun unsupported(path: Path) = "Error(error=Unsupported(path=$path, why=NativeAccessDenied))"
+        val printed = run.output.lines().filter { it.isNotBlank() && !it.startsWith("Picked up ") }
+        val expected = List(5) { unsupported(file) } + unsupported(dir / "built") + List(3) { unsupported(dir) }
+        assertEquals(expected, printed, run.output)
+        val left = Files.list(java.nio.file.Path.of(dir.toString())).use { entries ->
+            entries.map { it.fileName.toString() }.toList()
+        }
+        assertEquals(listOf("a.txt"), left, "the calls left something behind")
+        assertEquals("a", Files.readString(java.nio.file.Path.of(file.toString())))
     }
 }

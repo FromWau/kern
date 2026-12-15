@@ -5,7 +5,6 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.path.toWideString
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.MemScope
@@ -28,12 +27,12 @@ import com.fromwau.kern.fs.win32.kern_fs_FindNextFileW as FindNextFileW
 /**
  * This path as the wide Windows calls take it: absolute, with `\` between names, and behind the `\\?\` prefix that
  * lifts the 260-character limit, or as written for the call to refuse when Windows cannot make it absolute. A device
- * such as `\\.\COM3` keeps its own prefix.
+ * such as `\\.\COM3` keeps its own prefix, and a path already behind `\\?\` goes unit for unit, `/` included.
  */
 internal fun Path.windowsName(): String {
-    val written = toWideString()
+    val written = windowsSpelling()
     // GetFullPathNameW would trim a trailing dot or space even behind the prefix, which is there to keep them.
-    if (written.startsWith(VERBATIM_PREFIX)) return written.replace('/', '\\')
+    if (isVerbatim()) return written
     return memScoped { prefixed(written) }
 }
 

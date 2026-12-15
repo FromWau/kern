@@ -495,9 +495,7 @@ when each one comes.
   swapped for a link in that moment is followed.
 - Linux and Android hold a writer's root open as a path alone, with `O_PATH`, so a root its owner may write and enter
   but not list still works on the JVM and Android.
-- Windows holds no folder open, since a held folder there could not be removed or renamed. The JVM there cannot tell
-  one folder from another either, so a root replaced by another folder may go unnoticed.
+- Windows holds no folder open, since a held folder there could not be removed or renamed, so a root replaced by
+  another folder may go unnoticed.
 - Node.js has no call that holds a folder open, so its writer holds nothing. It tells a replaced root by its inode,
   which a new folder can reuse, so a replacement may go unnoticed there too.
-- On the JVM without native access, or on a JVM off Linux, a writer holds its root by listing it. A root the process
-  may not list is then held by nothing, and one replaced may go unnoticed.

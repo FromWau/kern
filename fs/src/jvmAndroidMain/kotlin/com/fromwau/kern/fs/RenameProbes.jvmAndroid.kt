@@ -15,8 +15,6 @@ internal actual fun isSameFile(
 }
 
 internal actual fun syncDirectory(directory: Path): Exception? {
-    // Windows refuses to open a directory as a channel, and has no directory sync to offer anyway.
-    if (!hasUnixView) return null
     return try {
         FileChannel.open(directory.toNio(), StandardOpenOption.READ).use { it.force(true) }
         null

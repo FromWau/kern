@@ -36,7 +36,6 @@ class StreamReadsJvmTest {
     }
 
     private fun makeFifo() {
-        assumeTrue(hasUnixView, "no unix attributes to tell a FIFO by")
         assumeTrue(fifo.mkfifo() is Result.Success, "no mkfifo")
     }
 
@@ -108,7 +107,6 @@ class StreamReadsJvmTest {
 
     @Test
     fun `a character device read with streams reads what it gives`() {
-        assumeTrue(hasUnixView, "no unix attributes to tell a device by")
 
         assertContentEquals(ByteArray(0), device.readBytes(streams = true).assertSuccess())
     }
@@ -123,7 +121,6 @@ class StreamReadsJvmTest {
 
     @Test
     fun `a folder and a socket are NotRegularFile with streams`() {
-        assumeTrue(hasUnixView, "no unix attributes to tell a socket by")
         val socket = dir / "sock"
         ServerSocketChannel
             .open(StandardProtocolFamily.UNIX)

@@ -11,6 +11,7 @@ import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 
 class MapVariablesTest {
     @Test
@@ -80,5 +81,19 @@ class MapVariablesTest {
         val error = VariablesError.NotText(OsString("RAW"), value)
 
         assertEquals("NotText(name=RAW, value=${value.toEscapedString()})", error.toString())
+    }
+
+    @Test
+    fun `two MapVariables of the same entries are equal and hash alike`() {
+        val one = MapVariables(mapOf("LANG" to "de_AT.UTF-8", "HOME" to "/home/me"))
+        val two = MapVariables(mapOf("HOME" to "/home/me", "LANG" to "de_AT.UTF-8"))
+
+        assertEquals(one, two)
+        assertEquals(one.hashCode(), two.hashCode())
+    }
+
+    @Test
+    fun `MapVariables that differ in one value are not equal`() {
+        assertNotEquals(MapVariables(mapOf("LANG" to "C")), MapVariables(mapOf("LANG" to "C.UTF-8")))
     }
 }

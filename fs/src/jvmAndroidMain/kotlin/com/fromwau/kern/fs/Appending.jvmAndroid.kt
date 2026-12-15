@@ -53,8 +53,7 @@ private fun openAppendChannel(
             out.close()
             throw e
         }
-        // Windows has no file key, so there only a missing file is noticed.
-        val kept = after == PathKey.Untold || after is PathKey.Found && after == before
+        val kept = after is PathKey.Found && after == before
         // A channel has no call to set its file's mode, so it goes by the path, which named the open file when last
         // checked.
         if (kept) {
@@ -135,7 +134,6 @@ private class ChannelAppendFile(
                 is Result.Success -> return Err(inaccessible(path, e))
             }
         }
-        // Without file keys, as on Windows, only a missing file is noticed.
         if (opened == null) return Ok(if (now == PathKey.Missing) AppendState.Unknown else AppendState.Same)
         val deleted = linkCount(opened)?.let { it == 0 }
         return Ok(appendStateOf(deleted, keyAtPath = (now as? PathKey.Found)?.key, opened))
@@ -219,9 +217,6 @@ internal sealed interface PathKey {
 
     /** Nothing is at the path. */
     data object Missing : PathKey
-
-    /** This platform cannot tell files apart, as the JVM on Windows. */
-    data object Untold : PathKey
 }
 
 /** The key of the file at [path], a link at it followed; throws why it could not be read, unless nothing is there. */

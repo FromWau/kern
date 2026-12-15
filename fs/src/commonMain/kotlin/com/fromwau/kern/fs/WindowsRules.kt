@@ -1,5 +1,9 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Component
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.WindowsPrefix
+import com.fromwau.kern.path.toWideString
 import kotlin.time.Instant
 
 // The Windows decisions that need no Win32 call, kept in common so every target's tests reach them.
@@ -38,6 +42,21 @@ internal fun verbatimOf(full: String): String = when {
     full.startsWith(VERBATIM_PREFIX) || full.startsWith("\\\\.\\") -> full
     full.startsWith("\\\\") -> VERBATIM_UNC_PREFIX + full.removePrefix("\\\\")
     else -> VERBATIM_PREFIX + full
+}
+
+/**
+ * This Windows path spelled as Windows takes a name it is handed: `/` becomes `\`, except behind `\\?\`, where
+ * Windows passes every unit on unchanged and only `\` separates, so `\\?\C:\a/b` names the one file `a/b`.
+ */
+internal fun Path.windowsSpelling(): String {
+    val written = toWideString()
+    return if (isVerbatim()) written else written.replace('/', '\\')
+}
+
+/** Whether this path starts with the verbatim prefix `\\?\`, behind which Windows takes the name as written. */
+internal fun Path.isVerbatim(): Boolean = when ((components().firstOrNull() as? Component.Prefix)?.prefix) {
+    is WindowsPrefix.Verbatim, is WindowsPrefix.VerbatimDisk, is WindowsPrefix.VerbatimUnc -> true
+    else -> false
 }
 
 /** The `FILE_ATTRIBUTE_*` bits fs decides on, by Windows' numbers. */

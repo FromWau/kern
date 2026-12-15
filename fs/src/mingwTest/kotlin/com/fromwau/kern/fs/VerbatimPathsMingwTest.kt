@@ -28,6 +28,16 @@ class VerbatimPathsMingwTest {
     }
 
     @Test
+    fun `a verbatim path keeps a slash as part of its last name`() {
+        assertEquals("\\\\?\\C:\\x\\a/b", Path("\\\\?\\C:\\x\\a/b").windowsName())
+    }
+
+    @Test
+    fun `a plain path has each slash turned into a backslash behind the verbatim prefix`() {
+        assertEquals("\\\\?\\C:\\x\\a\\b", Path("C:/x/a/b").windowsName())
+    }
+
+    @Test
     fun `a name joined to a verbatim folder is one more name`() {
         assertEquals("\\\\?\\C:\\x\\a.", (Path("\\\\?\\C:\\x") / "a.").windowsName())
     }

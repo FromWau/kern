@@ -25,6 +25,11 @@ public class MapVariables private constructor(entries: List<Pair<OsString, OsStr
 
     override fun allOs(): Map<OsString, OsString> = variables.toMap()
 
+    /** Equal to another [MapVariables] that holds the same entries, as two maps of them are. */
+    override fun equals(other: Any?): Boolean = other is MapVariables && variables == other.variables
+
+    override fun hashCode(): Int = variables.hashCode()
+
     public companion object {
         /** Variables that hold exactly [variables], as the system would hold them. */
         public fun ofOs(variables: Map<OsString, OsString>): MapVariables = MapVariables(variables.toList())

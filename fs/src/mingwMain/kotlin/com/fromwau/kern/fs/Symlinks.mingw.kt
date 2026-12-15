@@ -3,7 +3,6 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.path.toWideString
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -263,7 +262,7 @@ internal actual fun createLink(
     val attributes = GetFileAttributesW(linkedPath(path, target).windowsName())
     val isFolder = attributes != INVALID_FILE_ATTRIBUTES && (attributes and FILE_ATTRIBUTE_DIRECTORY.toUInt()) != 0u
     // The target is stored as written, and one spelled with `/` would not split there as a link's target.
-    return makeSymlink(path, target.toWideString().replace('/', '\\'), isFolder)
+    return makeSymlink(path, target.windowsSpelling(), isFolder)
 }
 
 @InternalKernApi

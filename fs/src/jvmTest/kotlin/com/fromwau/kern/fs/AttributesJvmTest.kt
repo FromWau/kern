@@ -57,12 +57,12 @@ class AttributesJvmTest {
     @Test
     fun `an Auto write keeps an attribute whose name is not UTF-8 byte for byte`() = withAttribute { file ->
         val name = OsString.fromSystemBytes("user.k".encodeToByteArray() + byteArrayOf(-1))
-        val attributes = checkNotNull(FfmFiles.here).attributesOf(file)
+        val attributes = FfmFiles.calls().attributesOf(file)
         assertTrue(attributes.set(name, byteArrayOf(4)))
 
         assertEquals(Ok(WriteWay.Renamed), file.writeText("new").way())
 
-        val copy = checkNotNull(FfmFiles.here).attributesOf(file)
+        val copy = FfmFiles.calls().attributesOf(file)
         val kept = checkNotNull(copy.names()).filterNot { it.startsWithText("security.") }
         assertEquals(setOf(OsString("user.$ATTRIBUTE"), name), kept.toSet())
         assertContentEquals(byteArrayOf(4), copy.value(name))

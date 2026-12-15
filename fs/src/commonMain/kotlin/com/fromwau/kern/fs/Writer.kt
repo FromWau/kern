@@ -173,7 +173,7 @@ internal fun writerAt(
  *
  * On the JVM, Android and Windows a folder swapped for a link just as a call reaches it can be followed. Windows holds
  * no folder open, since one held there could not be removed or renamed, so a root replaced by another folder can go
- * unnoticed there. So can a root the JVM without FFM may not list, which it cannot hold either.
+ * unnoticed there.
  */
 public class Writer internal constructor(
     override val root: Path,
