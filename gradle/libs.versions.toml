@@ -7,6 +7,9 @@ android-compileSdk = "37"
 # 26 is where Android got `java.nio.file`, which is how kotlinx-io moves a file, so below it a failed write
 # cannot put its backup back and reports a damaged file instead. Lower it and that case stops working.
 android-minSdk = "26"
+# The NDK env's JNI library is built with, installed under the SDK (sdkmanager "ndk;<this>"). The multiplatform
+# Android DSL has no ndkVersion, so this pin is the only one.
+android-ndk = "30.0.16248370"
 dotenv-gradle = "0.1.0"
 # The JDK Gradle compiles with, and the one a consumer needs: the JVM and Android artifacts are Java 17 bytecode,
 # and -Xjdk-release refuses any JDK API newer than that.

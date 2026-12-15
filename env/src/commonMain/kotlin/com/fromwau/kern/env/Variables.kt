@@ -91,8 +91,8 @@ public sealed interface VariablesError : ResultError {
  * exactly, as POSIX has it.
  *
  * Names and values are kept as the system holds them, so one that is not valid text survives: the bytes on Linux,
- * Android native, Apple and WASI, the UTF-16 units on Windows, lone surrogates included. Where the platform hands over
- * only decoded text, each part that is not text is one U+FFFD (`�`) already:
+ * Android, Android native, Apple and WASI, the UTF-16 units on Windows, lone surrogates included. Where the platform
+ * hands over only decoded text, each part that is not text is one U+FFFD (`�`) already:
  *
  * - The JVM reads the copy the JDK takes once, by its first read of the environment, which a variable set since
  *   through native code does not reach. A JVM on Linux reads the bytes the process started with from
@@ -104,11 +104,13 @@ public sealed interface VariablesError : ResultError {
  *   a variable set since.
  * - A browser page has no environment, so nothing is set there.
  *
- * Android reads the live environment through `Os`, whose libcore code hands each entry to JNI's `NewStringUTF`. Only
- * native code in the app can set an entry whose bytes are not Modified UTF-8. Under CheckJNI, which is on in a
- * debuggable app and on the emulator, such an entry aborts the process on the first read of any variable, since that
- * read lists the whole environment. Without CheckJNI it reads as whatever ART's conversion makes of it. A local unit
- * test, where `Os` is a stub, reads the host JVM's environment through `System.getenv`.
+ * Android reads the live environment as bytes, through a small JNI library env's AAR holds for arm64-v8a,
+ * armeabi-v7a, x86 and x86_64, so a variable set since, through `Os.setenv` or native code, is seen. Should the app
+ * lack that library for its device's ABI, it reads through `Os` instead, whose libcore code hands each entry it reads
+ * to JNI's `NewStringUTF`: there an entry that is not Modified UTF-8, which only native code can set, aborts the
+ * process under CheckJNI (on in a debuggable app and on the emulator) when [allOs] or a read of that name reaches it,
+ * and reads as whatever ART's conversion makes of it otherwise. A local unit test, where `Os` is a stub, reads the
+ * host JVM's environment through `System.getenv`.
  *
  * On Linux, Android, Android native and Apple it reads the process's environment as `getenv` does, without a lock: do
  * not run it while another thread changes the environment with `setenv`, `putenv`, `unsetenv` or Android's `Os.setenv`.

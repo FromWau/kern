@@ -100,21 +100,28 @@ dependencies {
   seen where the platform lets a process set one. The JVM reads the copy the JDK takes once, by its first read of the
   environment; Android reads the live one.
 - Names and values keep what the system holds, so one that is not valid text survives the trip from the environment to
-  a `Path` or a child process: the bytes on Linux, Android native, Apple and WASI; the UTF-16 units on Windows, a lone
-  surrogate included (in an `OsString` as WTF-8). A JVM on Linux reads them from `/proc/self/environ`, the bytes the
-  process was started with, whatever its locale; a variable a host process set or changed before starting the JVM
-  keeps the JDK's reading.
+  a `Path` or a child process: the bytes on Linux, Android, Android native, Apple and WASI; the UTF-16 units on
+  Windows, a lone surrogate included (in an `OsString` as WTF-8). A JVM on Linux reads them from `/proc/self/environ`,
+  the bytes the process was started with, whatever its locale; a variable a host process set or changed before
+  starting the JVM keeps the JDK's reading.
 - Where the platform hands over only decoded text, a part that is not text arrives as `�` (U+FFFD) already, so
   `getOs` holds that `�` and `variables[name]` and `all()` read it as text. Those are a JVM on a system other than
   Linux, which decodes as `System.getenv` does, with its locale; Node, which decodes `process.env` as UTF-8
   (`/proc/self/environ` would not follow a change to `process.env`); and the names Apple lists from Foundation, whose
   values are still read as bytes.
-- Android reads the live environment through `android.system.Os`, since no Android API gives its bytes. libcore hands
-  each entry to JNI's `NewStringUTF`, and only native code in the app can set an entry whose bytes are not Modified
-  UTF-8. Under CheckJNI, which is on in a debuggable app and on the emulator, such an entry aborts the process on the
-  first read of any variable, since that read lists the whole environment. Without CheckJNI it reads as whatever ART's
-  conversion makes of it. env's tests run the Android implementation only on the host JVM, where `android.system.Os`
-  is a stub and it reads `System.getenv` instead.
+- Android reads the live environment as bytes, as Linux native does, through a small JNI library env's AAR holds for
+  arm64-v8a, armeabi-v7a, x86 and x86_64: it copies each entry of `environ`, or the value `getenv` finds, into a byte
+  array, and never makes a Java String of it. A name or value that is not UTF-8, which only native code can set, comes
+  back exactly, and a variable set since, through `Os.setenv` or native code, is seen. `android.system.Os` would not
+  do: libcore hands each entry to JNI's `NewStringUTF`, which needs Modified UTF-8 and under CheckJNI (on in a
+  debuggable app and on the emulator) aborts the process on anything else.
+- An app that leaves the library out for its device's ABI reads through `android.system.Os` instead. There an entry
+  that is not Modified UTF-8 aborts the process under CheckJNI when `allOs()`, `all()` or a read of that name reaches
+  it, and reads as whatever ART's conversion makes of it otherwise; a read of another name never lists the
+  environment, so it never reaches that entry. A local unit test, where `android.system.Os` is a stub, reads
+  `System.getenv`. env's device tests (`./gradlew :env:atdApi30AndroidDeviceTest -PkmpDeviceTests=true`) run on an
+  emulator under CheckJNI.
+- Building env's Android artifact needs NDK r30 (`30.0.16248370`, the catalog's `android-ndk`) under the Android SDK.
 - On a Windows host a name matches in any case, in a native (mingwX64) build, on the JVM and on Node alike, as
   `GetEnvironmentVariableW`, Rust's `env::var`, the JDK's `System.getenv(name)` and Node's `process.env` match it:
   `variables["PATH"]` reads the variable Windows stores as `Path`. Case is compared as Windows compares it, each UTF-16

@@ -12,7 +12,8 @@ plugins {
 //
 // Each expect declared in commonTest needs an actual in src/androidDeviceTest. Settings, as Gradle properties:
 // kmpDeviceTests.apiLevel (30), kmpDeviceTests.device ("Pixel 6"), kmpDeviceTests.imageSource ("aosp-atd"),
-// kmpDeviceTests.runner ("androidx.test:runner:1.7.0").
+// kmpDeviceTests.runner ("androidx.test:runner:1.7.0"), kmpDeviceTests.runnerClass
+// ("androidx.test.runner.AndroidJUnitRunner"; a module's own gradle.properties can name a subclass).
 
 /** DEX 040, the first that allows a space in a name, as a backtick test name holds; it came with API 30. */
 val spacedNamesApi = 30
@@ -26,7 +27,7 @@ pluginManager.withPlugin("com.android.kotlin.multiplatform.library") {
     val kotlin = extensions.getByType<KotlinMultiplatformExtension>()
     (kotlin as ExtensionAware).extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
         withDeviceTestBuilder { sourceSetTreeName = "test" }.configure {
-            instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+            instrumentationRunner = setting("runnerClass", "androidx.test.runner.AndroidJUnitRunner")
             managedDevices.localDevices.create("atdApi$deviceApi") {
                 device = setting("device", "Pixel 6")
                 sdkVersion = deviceApi

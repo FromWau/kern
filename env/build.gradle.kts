@@ -5,6 +5,8 @@ import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
 
 plugins {
     id("kern-module")
+    id("kmp-device-tests")
+    id("kmp-android-jni")
 }
 
 description = "Environment variables for Kotlin Multiplatform: read one by name or all of them, on every target, " +
@@ -20,6 +22,11 @@ kotlin {
     // The tests run on the host JVM against android.jar too, where Os is a stub, so its System.getenv fallback runs.
     (this as ExtensionAware).extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
         withHostTest {}
+        // R8 in an app would rename the class and methods its JNI library finds by name.
+        optimization {
+            consumerKeepRules.publish = true
+            consumerKeepRules.file("consumer-rules.pro")
+        }
     }
 
     compilerOptions {
