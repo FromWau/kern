@@ -71,7 +71,7 @@ class DispatcherTest {
         val server = UnixSocketServer.listen(path).assertSuccess().also(opened::add)
         val accepted = async { server.accept() }
 
-        val connecting = cancelledAsItEnds { UnixSocket.connect(path).also { it.assertSuccess() } }
+        val connecting = cancelledAsItEnds { io -> UnixSocket.connect(path, io).also { it.assertSuccess() } }
         val peer = withTimeout(SETTLE) { accepted.await() }.assertSuccess().also(opened::add)
 
         assertTrue(connecting.isCancelled)
@@ -80,7 +80,7 @@ class DispatcherTest {
 
     @Test
     fun `a listen whose caller is cancelled as it ends closes the server it made`() = runBlocking<Unit> {
-        val listening = cancelledAsItEnds { UnixSocketServer.listen(path).also { it.assertSuccess() } }
+        val listening = cancelledAsItEnds { io -> UnixSocketServer.listen(path, io).also { it.assertSuccess() } }
 
         assertTrue(listening.isCancelled)
         assertFalse(path.exists())
@@ -88,13 +88,17 @@ class DispatcherTest {
 
     /**
      * Runs [work] in a coroutine of its own, cancelled after [work]'s blocking part ended and before the coroutine
-     * took its answer, which is the moment `withContext` drops an answer.
+     * took its answer, which is the moment `withContext` drops an answer. [work] runs its blocking part on the
+     * dispatcher it is handed.
      */
-    private suspend fun cancelledAsItEnds(work: suspend () -> Unit): Job {
+    private suspend fun cancelledAsItEnds(work: suspend (CoroutineDispatcher) -> Unit): Job {
         val caller = Stepped()
-        val job = CoroutineScope(caller).launch { work() }
+        // Held until the caller has suspended: a blocking part that ends first hands its answer back without a dispatch.
+        val blocking = Stepped()
+        val job = CoroutineScope(caller).launch { work(blocking) }
         // Starts the work, which leaves for the dispatcher of its blocking part.
         caller.runNext()
+        blocking.runNext()
         val answer = caller.next()
         job.cancel()
         answer.run()

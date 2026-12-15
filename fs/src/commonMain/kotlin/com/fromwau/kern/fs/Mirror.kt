@@ -184,7 +184,9 @@ public data class RemovalPlan(
 public data class Removal(
     val path: Path,
     val why: RemovalReason,
-)
+) {
+    override fun toString(): String = printed("Removal", "path" to path, "why" to why)
+}
 
 /** Why a [mirrorTo] would remove a path of the destination. */
 public sealed interface RemovalReason {
@@ -206,7 +208,9 @@ public sealed interface RemovalReason {
     public data class AtPassedOver(
         val skip: WalkSkip,
         val place: Path,
-    ) : RemovalReason
+    ) : RemovalReason {
+        override fun toString(): String = printed("AtPassedOver", "skip" to skip, "place" to place)
+    }
 }
 
 /**
@@ -251,8 +255,9 @@ public sealed interface RemovalReason {
  * Printed, it is one line: each list's size but [unclean]'s, the first five entries of each that holds any, then
  * [isClean], as `MirrorReport(copied=2 [a.md -> a.html, b.txt], unchanged=0, ..., passedOver=1 [photos: LeadsOutside],
  * ..., clean=false)`. An entry shows its relative path and a failure its kind beside it. A [notRemoved] error shows the
- * absolute path it names in the destination and its kind. A longer list ends in `...N more`. Each name over 64
- * characters is cut there and followed by `... (N bytes)`, N its length in UTF-8.
+ * absolute path it names in the destination and its kind. A longer list ends in `...N more`. A backslash within a
+ * name prints doubled, and the separators as they are. Each name over 64 characters is cut there and followed by
+ * `... (N bytes)`, N its length in bytes (WTF-8 on Windows).
  */
 @ConsistentCopyVisibility
 public data class MirrorReport internal constructor(
@@ -331,7 +336,9 @@ private fun FileError.kind(): String = this::class.simpleName ?: "FileError"
 public data class Mirrored(
     val relative: Path,
     val output: Path,
-)
+) {
+    override fun toString(): String = printed("Mirrored", "relative" to relative, "output" to output)
+}
 
 /** One [mirrorTo] of [source] into [dst]: the plan it makes from the walks of [source] and [dst], then carries out. */
 private class MirrorRun(

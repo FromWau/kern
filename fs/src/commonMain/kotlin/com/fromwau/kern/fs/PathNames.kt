@@ -147,8 +147,8 @@ public sealed interface RelativePathProblem {
 
     /**
      * The name at [index], counted from zero between the `/`s, is [name], which is no name for the [problem] given.
-     * Printed, a [name] over 64 characters is cut there and followed by its length in bytes, and what in it is not
-     * text is escaped.
+     * Printed, a [name] over 64 characters is cut there and followed by its length in bytes (WTF-8 on Windows), what
+     * in it is not text is escaped, and a backslash is doubled.
      */
     public data class BadName(
         val index: Int,

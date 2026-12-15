@@ -262,6 +262,8 @@ class ConfigureTest {
 
     @Test
     fun `a sink added back while Draining is Active again on the same handle`() = runTest {
+        // Past its retire timeout a removed sink gives up and closes, and adding it back makes a new handle.
+        val logger = testLogger(retireTimeout = 10.seconds)
         val failing = atomic(true)
         val sink = Recorder(
             name = "returning",
@@ -279,6 +281,8 @@ class ConfigureTest {
         assertEquals(SinkState.Active, second.state.value)
 
         failing.value = false
+        // A write that read the flag before it flipped can still fail, and a flush waiting then gives up on it.
+        eventually { sink.messages == listOf("queued") }
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
         assertEquals(SinkState.Active, second.state.value)
         assertEquals(0, sink.closes)

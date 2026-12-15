@@ -261,7 +261,16 @@ public sealed interface WalkEntry {
         val size: Long,
         val modifiedAt: Instant,
         val viaLink: Boolean,
-    ) : WalkEntry
+    ) : WalkEntry {
+        override fun toString(): String = printed(
+            "File",
+            "path" to path,
+            "relative" to relative,
+            "size" to size,
+            "modifiedAt" to modifiedAt,
+            "viaLink" to viaLink,
+        )
+    }
 
     /**
      * A folder below the root, or a symlink to one, that the walk enters: yielded just before its own entries, and
@@ -270,7 +279,9 @@ public sealed interface WalkEntry {
     public data class Folder(
         override val path: Path,
         override val relative: Path,
-    ) : WalkEntry
+    ) : WalkEntry {
+        override fun toString(): String = printed("Folder", "path" to path, "relative" to relative)
+    }
 
     /**
      * A symlink, which only [Symlinks.AsLinks] yields, with its [target] as the link holds it: a relative one is read
@@ -280,14 +291,18 @@ public sealed interface WalkEntry {
         override val path: Path,
         override val relative: Path,
         val target: Path,
-    ) : WalkEntry
+    ) : WalkEntry {
+        override fun toString(): String = printed("Link", "path" to path, "relative" to relative, "target" to target)
+    }
 
     /** An entry the walk passed over without reading or entering it, for the reason [why] gives. */
     public data class Skipped(
         override val path: Path,
         override val relative: Path,
         val why: WalkSkip,
-    ) : WalkEntry
+    ) : WalkEntry {
+        override fun toString(): String = printed("Skipped", "path" to path, "relative" to relative, "why" to why)
+    }
 }
 
 /**
@@ -323,7 +338,9 @@ public sealed interface WalkSkip {
      * root, or null when that folder is the root itself. A folder inside the root is walked under its own path before
      * any link to it, so [firstRelative] is that path unless the walk reached the folder only through a link.
      */
-    public data class AlreadyEntered(val firstRelative: Path?) : WalkSkip
+    public data class AlreadyEntered(val firstRelative: Path?) : WalkSkip {
+        override fun toString(): String = printed("AlreadyEntered", "firstRelative" to firstRelative)
+    }
 
     /**
      * A folder in the walk's `exclude` or below one, a file in it, or a symlink to a file in or below one; under

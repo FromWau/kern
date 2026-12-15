@@ -348,6 +348,14 @@ public data class LeftoverScan(
     val failed: List<ScanFailure>,
     val passedOver: List<Path>,
 ) {
+    override fun toString(): String = printed(
+        "LeftoverScan",
+        "found" to found,
+        "throughLinks" to throughLinks,
+        "failed" to failed,
+        "passedOver" to passedOver,
+    )
+
     /**
      * The backup to restore first for each file in [byFile] that has one, by that file: the one whose write started
      * earliest, the first by name of those started in the same millisecond, and one with no [Leftover.startedAt] only

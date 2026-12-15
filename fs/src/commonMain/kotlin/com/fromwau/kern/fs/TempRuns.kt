@@ -154,7 +154,9 @@ internal fun AppDirs.staleTempRuns(beforeClaim: (Path) -> Unit): Result<StaleRun
 public data class StaleRuns(
     val stale: List<Path>,
     val failed: List<StaleFailure>,
-)
+) {
+    override fun toString(): String = printed("StaleRuns", "stale" to stale, "failed" to failed)
+}
 
 /**
  * A run [folder] that [staleTempRuns] could not check or [clearStaleTempRuns] could not clear, and the [error] that
@@ -218,7 +220,9 @@ internal fun Path.clearStaleRun(): EmptyResult<FileError> = writerAt(this, RootR
 public data class StaleCleanup(
     val cleared: List<Path>,
     val failed: List<StaleFailure>,
-)
+) {
+    override fun toString(): String = printed("StaleCleanup", "cleared" to cleared, "failed" to failed)
+}
 
 /** What came of one folder [staleRuns] looked at. */
 private sealed interface StaleRun {

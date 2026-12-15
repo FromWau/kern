@@ -130,9 +130,12 @@ check(path.toString() == "caf\uFFFD")
 - On a Windows host the bytes are WTF-8, and `fromEncodedBytesOrNull` answers null for bytes that are not, as the
   ones above.
 - `OsString(text)` keeps a lone surrogate in `text` as it is, so two different strings never make one name.
-- Every kern error that holds a path, from `fs`, `socket` or `exec`, prints it escaped, `caf\xE9` for the name above
-  and a backslash as `\\`, so two paths that differ print apart. A name past 64 characters is cut in the print, so two
-  long names that differ only after the cut can print alike.
+- Every kern error that holds a path, from `fs`, `socket` or `exec`, and every record of `fs` that does, such as a
+  `WalkEntry` or a `Removal`, prints it escaped, `caf\xE9` for the name above. A path that is text prints as that
+  text but for a backslash, which prints doubled, so a Windows path shows `C:\\a`. Two paths that differ print apart.
+  A path prints whole, never cut. Only a name on its own, such as the `name` of a `BadName`, and each name in a
+  `MirrorReport` line or in the path of a `NameTooLong`, is cut past 64 characters, so two long names that differ only
+  after the cut can print alike.
 
 ## Bridges to kotlinx-io
 

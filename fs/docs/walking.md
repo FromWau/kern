@@ -82,7 +82,8 @@ Only under `AsLinks` does it yield a fifth kind, a `WalkEntry.Link`.
 - `report.unclean` lists each reason a run is not clean. `isClean` is `unclean.isEmpty()`.
 - A printed `MirrorReport` is one compact line: each list's size and its first five entries. Its fields hold the full
   lists.
-- In that line, a name over 64 characters is cut and followed by its length in bytes.
+- In that line, a name over 64 characters is cut and followed by its length in bytes, and a backslash within a
+  name prints doubled.
 
 ## Tasks
 

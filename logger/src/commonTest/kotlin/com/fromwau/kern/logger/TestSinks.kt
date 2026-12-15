@@ -7,8 +7,11 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Records every entry it is handed. [failWith] decides per attempt whether the write fails instead; [onWrite] runs
@@ -133,7 +136,13 @@ internal fun testLogger(
     val lock = reentrantLock()
     logger.reportFailuresTo { lock.withLock { reports += it } }
     logger.retireTimeout = retireTimeout
+    val initial = logger.sinks.value
     logger.removeAll()
+    // A close that finds a removed sink still being closed by its worker reports it TimedOut(0), as any slow close.
+    // JS and Wasm cannot block here and need not: on their one thread no close is ever found half done.
+    val _ = runBlockingOrNull {
+        withTimeoutOrNull(5.seconds) { initial.forEach { sink -> sink.state.first { it == SinkState.Closed } } }
+    }
 }
 
 /** Removes every sink; each drains and closes on its own worker. */
