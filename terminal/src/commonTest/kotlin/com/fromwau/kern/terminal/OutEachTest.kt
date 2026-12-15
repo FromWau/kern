@@ -141,11 +141,14 @@ class OutEachTest {
         val chunkLong = "x".repeat(65_536)
         var chunks = 0
         val terminal = object : Terminal {
+            // Counted as text: encoding a million chunks of 64 KiB to bytes would take minutes.
             override fun out(text: String) {
                 chunks++
             }
 
-            override fun err(text: String) = Unit
+            override fun out(bytes: ByteArray) = Unit
+
+            override fun err(bytes: ByteArray) = Unit
         }
 
         val finished = terminal.outEachFinishing(generateSequence { chunkLong }.take(1_000_000))

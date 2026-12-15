@@ -37,7 +37,7 @@ class StdioSinkTest {
         val full = assertNotNull(fopen("/dev/full", "w"))
         try {
             val sink = StdioSink(full, Stream.Out)
-            sink.write("text")
+            sink.write("text".encodeToByteArray())
             assertEquals(WriteError.Refused(Stream.Out, SystemCause.NoSpace, ENOSPC), sink.failure)
         } finally {
             fclose(full)
@@ -52,7 +52,7 @@ class StdioSinkTest {
         close(descriptor)
         try {
             val sink = StdioSink(file, Stream.Err)
-            sink.write("text")
+            sink.write("text".encodeToByteArray())
             assertEquals(WriteError.Refused(Stream.Err, SystemCause.BadDescriptor, EBADF), sink.failure)
         } finally {
             fclose(file)
@@ -72,7 +72,7 @@ class StdioSinkTest {
             }
             try {
                 val sink = StdioSink(writer, Stream.Out)
-                sink.write("text")
+                sink.write("text".encodeToByteArray())
                 assertEquals(WriteError.BrokenPipe(Stream.Out), sink.failure)
             } finally {
                 fclose(writer)
@@ -86,7 +86,7 @@ class StdioSinkTest {
     fun `a write keeps every byte after a NUL`() {
         val file = assertNotNull(tmpfile())
         try {
-            StdioSink(file, Stream.Out).write("a\u0000b\n")
+            StdioSink(file, Stream.Out).write("a\u0000b\n".encodeToByteArray())
             rewind(file)
             val read = ByteArray(16)
             val count = read.usePinned { fread(it.addressOf(0), 1u, read.size.convert(), file).toInt() }
@@ -101,7 +101,7 @@ class StdioSinkTest {
         val file = assertNotNull(tmpfile())
         try {
             val sink = StdioSink(file, Stream.Out)
-            sink.write("text")
+            sink.write("text".encodeToByteArray())
             assertNull(sink.failure)
         } finally {
             fclose(file)

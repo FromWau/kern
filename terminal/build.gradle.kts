@@ -52,7 +52,7 @@ kotlin {
             // api: WriteError and ReadError carry host's SystemCause; host also reads errno numbers and says whether
             // this is Node, once for every kern module.
             api(project(":host"))
-            // api: Terminal.readInRecords hands out each record as an OsString.
+            // api: Terminal.readInRecords hands out each record as an OsString, and out and err write one.
             api(project(":path"))
             // api: Terminal.writeResult returns a Result.
             api(project(":result"))

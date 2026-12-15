@@ -1,6 +1,7 @@
 package com.fromwau.kern.terminal
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -130,6 +131,32 @@ fun listNames(terminal: Terminal): Int {
     return 0
 }
 
+fun sortNames(terminal: Terminal): Int {
+    val names = mutableListOf<OsString>()
+    for (record in terminal.readInRecords(separator = 0)) {
+        names += record.getOrElse { error ->
+            terminal.err("error: cannot read standard input: ${describe(error)}\n")
+            return 1
+        }
+    }
+    for (name in names.sorted()) {
+        terminal.out(name)
+        terminal.out(byteArrayOf(0))
+    }
+    return 0
+}
+
+fun firstNames(terminal: Terminal): Int {
+    for (record in terminal.readInRecordsWithSeparator(separator = 0).take(10)) {
+        val name = record.getOrElse { error ->
+            terminal.err("error: cannot read standard input: ${describe(error)}\n")
+            return 1
+        }
+        terminal.out(name)
+    }
+    return 0
+}
+
 fun describe(error: ReadError): String = when (error) {
     ReadError.IsADirectory -> "it is a directory"
     is ReadError.TooLarge -> "it holds more than ${error.limitBytes} bytes"
@@ -149,8 +176,8 @@ suspend fun finish(terminal: Terminal): Int = exitCode(terminal, terminal.awaitW
 
 class Recorder : Terminal {
     val written = StringBuilder()
-    override fun out(text: String) { written.append(text) }
-    override fun err(text: String) = Unit
+    override fun out(bytes: ByteArray) { written.append(bytes.decodeToString()) }
+    override fun err(bytes: ByteArray) = Unit
 }
 
 // The snippets of the README and its docs pages, kept here so they compile against the real API and do what the README says.
@@ -442,6 +469,33 @@ class ReadmeSnippetsTest {
 
         assertEquals(0, listNames(terminal))
         assertEquals("a\nb\nc\\xE9\n", terminal.out)
+    }
+
+    @Test
+    fun `NUL records go back out sorted byte for byte each with its NUL`() {
+        val names = byteArrayOf(0x62, 0xE9.toByte(), 0, 0x61, 0x0A, 0x62, 0)
+        val terminal = RecordingTerminal(input = names)
+
+        assertEquals(0, sortNames(terminal))
+        assertContentEquals(byteArrayOf(0x61, 0x0A, 0x62, 0, 0x62, 0xE9.toByte(), 0), terminal.outBytes)
+    }
+
+    @Test
+    fun `NUL records with their separator are copied byte for byte the last without a NUL when it had none`() {
+        val names = byteArrayOf(0x61, 0x0A, 0, 0x62, 0xE9.toByte())
+        val terminal = RecordingTerminal(input = names)
+
+        assertEquals(0, firstNames(terminal))
+        assertContentEquals(names, terminal.outBytes)
+    }
+
+    @Test
+    fun `NUL records with their separator stop after ten`() {
+        val ten = (0..9).joinToString("") { "$it\u0000" }
+        val terminal = RecordingTerminal(input = "${ten}eleventh".encodeToByteArray())
+
+        assertEquals(0, firstNames(terminal))
+        assertEquals(ten, terminal.out)
     }
 
     @Test

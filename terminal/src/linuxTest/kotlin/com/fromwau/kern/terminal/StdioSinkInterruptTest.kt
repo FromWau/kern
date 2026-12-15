@@ -70,7 +70,7 @@ class StdioSinkInterruptTest {
         try {
             withAlarmInterrupting {
                 val sink = StdioSink(file, Stream.Out)
-                sink.write(text)
+                sink.write(text.encodeToByteArray())
                 assertNull(sink.failure)
             }
         } finally {

@@ -26,7 +26,7 @@ class StdioSinkMingwTest {
         }
         try {
             val sink = StdioSink(writer, Stream.Out)
-            sink.write("text")
+            sink.write("text".encodeToByteArray())
             assertEquals(WriteError.BrokenPipe(Stream.Out), sink.failure)
         } finally {
             fclose(writer)

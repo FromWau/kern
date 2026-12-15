@@ -1,7 +1,7 @@
 # Reading standard input
 
-What `readIn()`, `readInLines()` and `readInRecords()` hand back, when they block, how much they read ahead, and what
-each platform reads.
+What `readIn()`, `readInLines()`, `readInRecords()` and `readInRecordsWithSeparator()` hand back, when they block,
+how much they read ahead, and what each platform reads.
 
 Part of [`terminal`](../README.md).
 
@@ -10,6 +10,7 @@ interface Terminal {
     fun readIn(maxBytes: Long? = null): Result<ByteArray, ReadError>
     fun readInLines(maxLineBytes: Int? = null): Sequence<Result<String, ReadError>>
     fun readInRecords(separator: Byte, maxRecordBytes: Int? = null): Sequence<Result<OsString, ReadError>>
+    fun readInRecordsWithSeparator(separator: Byte, maxRecordBytes: Int? = null): Sequence<Result<OsString, ReadError>>
 }
 ```
 
@@ -51,6 +52,14 @@ interface Terminal {
   `NameProblem.NotWtf8`.
 - `maxRecordBytes`, a failed read and reading ahead are as for lines, and records, lines and `readIn()` mix: each goes
   on where the last stopped.
+- `readInRecordsWithSeparator()` reads the same records with their separator kept, as Rust's `BufRead::read_until`
+  reads them: each ends with it, except a last record the input ended without one, so joined they are the input byte
+  for byte. An empty input has no record, and a separator right after another is a record of its own.
+  `maxRecordBytes` does not count the separator there either, so the same records pass the same limit, and both
+  kinds of records mix with lines and `readIn()`.
+- `out(name)` writes a record back byte for byte. A record read with its separator goes back exactly as it came, as
+  `head -z` copies it; one read without needs `out(byteArrayOf(0))` after it, which also ends a last name that came
+  without a NUL, as `sort -z` does: see [Writing bytes](../README.md#writing-bytes).
 
 ## What each platform reads
 

@@ -33,7 +33,7 @@ class PlatformWasiTest {
         // WASI's EBADF: the host has no descriptor 99.
         val stream = WasiStream(99, Stream.Out)
 
-        stream.write("lost\n")
+        stream.write("lost\n".encodeToByteArray())
 
         assertEquals(WriteError.Refused(Stream.Out, SystemCause.BadDescriptor, 8), stream.failure)
     }
@@ -43,7 +43,7 @@ class PlatformWasiTest {
         // WASI's EPIPE.
         val stream = WasiStream(1, Stream.Err) { _, _, _, _ -> 64 }
 
-        stream.write("lost\n")
+        stream.write("lost\n".encodeToByteArray())
 
         assertEquals(WriteError.BrokenPipe(Stream.Err), stream.failure)
     }
@@ -56,7 +56,7 @@ class PlatformWasiTest {
             0
         }
 
-        stream.write("lost\n")
+        stream.write("lost\n".encodeToByteArray())
 
         assertEquals(WriteError.Refused(Stream.Out, SystemCause.WriteZero, null), stream.failure)
     }
@@ -74,7 +74,7 @@ class PlatformWasiTest {
             0
         }
 
-        stream.write("interrupted\n")
+        stream.write("interrupted\n".encodeToByteArray())
 
         assertNull(stream.failure)
         assertEquals(12, taken.sum())
@@ -93,7 +93,7 @@ class PlatformWasiTest {
             0
         }
 
-        stream.write("would block\n")
+        stream.write("would block\n".encodeToByteArray())
 
         assertNull(stream.failure)
         assertEquals(12, taken)

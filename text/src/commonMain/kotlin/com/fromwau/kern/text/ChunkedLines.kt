@@ -53,14 +53,21 @@ public class ChunkedLines<E : ResultError>(
     /**
      * Each record as it is read, the bytes up to [separator] as they came, as Rust's `BufRead::split` gives them: the
      * separator is left out, a last record needs none, an empty input has none, and two separators in a row hold an
-     * empty one. The end, [around] and an error as for [lines]; a record longer than [maxRecordBytes] is [tooLong].
+     * empty one. With [keepSeparator] each record ends with its separator, as Rust's `BufRead::read_until` reads it, so
+     * the records joined are the input byte for byte: only a last record that had none comes without one. The end,
+     * [around] and an error as for [lines]; a record longer than [maxRecordBytes], not counting its separator, is
+     * [tooLong].
      */
     public fun records(
         separator: Byte,
         maxRecordBytes: Int?,
+        keepSeparator: Boolean = false,
         around: (next: () -> Result<ByteArray, E>?) -> Result<ByteArray, E>? = { it() },
     ): Sequence<Result<ByteArray, E>> = pieces(around) {
-        nextPiece({ held.nextRecord(separator, maxRecordBytes) }, { held.finishRecord(maxRecordBytes) })
+        nextPiece(
+            { held.nextRecord(separator, maxRecordBytes, keepSeparator) },
+            { held.finishRecord(maxRecordBytes) },
+        )
     }
 
     private fun <T> pieces(

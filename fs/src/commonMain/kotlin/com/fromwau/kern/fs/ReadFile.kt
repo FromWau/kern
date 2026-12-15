@@ -52,8 +52,9 @@ internal fun Path.openReadFile(
     openJudged(trusted, streams, accept).map { SourceReadFile(this, it) }
 
 /**
- * A file [openRead] opened, read from its start in steps. [read], [lines] and [records] draw on one buffer, so they
- * mix: what [lines] or [records] read past the piece it handed out comes first from the next call of any of them.
+ * A file [openRead] opened, read from its start in steps. [read], [lines], [records] and [recordsWithSeparator] draw on
+ * one buffer, so they mix: what a line or record read past the piece it handed out comes first from the next call of
+ * any of them.
  *
  * ```kotlin
  * file.openRead().getOrElse { return warn(it) }.use { opened ->
@@ -64,8 +65,8 @@ internal fun Path.openReadFile(
  * }
  * ```
  *
- * Nothing here throws. Use it from one thread at a time, and close it once no call is running: a [read], [lines] or
- * [records] after [close] fails with [FileError.Closed]. Closing it again does nothing.
+ * Nothing here throws. Use it from one thread at a time, and close it once no call is running: any read after [close]
+ * fails with [FileError.Closed]. Closing it again does nothing.
  */
 public interface ReadFile : AutoCloseable {
     /** The path the file was opened at, which may name another file or nothing by now. */
@@ -83,7 +84,7 @@ public interface ReadFile : AutoCloseable {
     /**
      * Each line as it is read, `\n` or `\r\n` left out and a lone `\r` kept, up to the end or the first error, which
      * is the last item. A last line needs no `\n`. A line is decoded as UTF-8, and bytes that are not valid UTF-8 read
-     * as U+FFFD. Stopping early leaves the rest for the next [read] or [lines].
+     * as U+FFFD. Stopping early leaves the rest for the next read of any kind.
      *
      * @param maxLineBytes the longest line handed out, in bytes; a longer one is [FileError.TooLarge] and ends the
      *   lines. Null hands out a line however long, which a file with no `\n` makes the whole file.
@@ -96,8 +97,8 @@ public interface ReadFile : AutoCloseable {
      * separator is left out, a last record needs none, an empty file has none, and two separators in a row hold an
      * empty one. A record is never decoded, so a name that is not UTF-8 comes back exactly. On Windows its bytes are
      * taken as the name's WTF-8: a record in UTF-8 is the name it spells, and one that is not WTF-8 keeps its bytes,
-     * which every fs call refuses with [NameProblem.NotWtf8]. Stopping early leaves the rest for the next [read],
-     * [lines] or [records].
+     * which every fs call refuses with [NameProblem.NotWtf8]. Stopping early leaves the rest for the next read of any
+     * kind.
      *
      * ```kotlin
      * // find . -print0 > names
@@ -115,6 +116,24 @@ public interface ReadFile : AutoCloseable {
      * @return the records; an item is [FileError.Inaccessible] when a read failed, or [FileError.Closed] after [close].
      */
     public fun records(
+        separator: Byte,
+        maxRecordBytes: Int? = null,
+    ): Sequence<Result<OsString, FileError>>
+
+    /**
+     * Each record as it is read, the bytes up to and including the next [separator], as Rust's `BufRead::read_until`
+     * reads them: joined, the records are the file byte for byte. Each record ends with its separator, except a last
+     * record the file ended without one, so a reader can tell the two apart. An empty file has no record, and a
+     * separator right after another is a record of its own. Everything else is as for [records], and both mix with
+     * [read] and [lines].
+     *
+     * @param separator the byte that ends a record, 0 for NUL.
+     * @param maxRecordBytes the longest record handed out, in bytes, not counting its separator, so a record [records]
+     *   would hand out comes here too; a longer one is [FileError.TooLarge] and ends the records. Null hands out a
+     *   record however long.
+     * @return the records; an item is [FileError.Inaccessible] when a read failed, or [FileError.Closed] after [close].
+     */
+    public fun recordsWithSeparator(
         separator: Byte,
         maxRecordBytes: Int? = null,
     ): Sequence<Result<OsString, FileError>>
@@ -146,8 +165,21 @@ internal class SourceReadFile(
     override fun records(
         separator: Byte,
         maxRecordBytes: Int?,
+    ): Sequence<Result<OsString, FileError>> = records(separator, maxRecordBytes, keepSeparator = false)
+
+    override fun recordsWithSeparator(
+        separator: Byte,
+        maxRecordBytes: Int?,
+    ): Sequence<Result<OsString, FileError>> = records(separator, maxRecordBytes, keepSeparator = true)
+
+    private fun records(
+        separator: Byte,
+        maxRecordBytes: Int?,
+        keepSeparator: Boolean,
     ): Sequence<Result<OsString, FileError>> = input
-        .records(separator, maxRecordBytes) { next -> if (closed) Err(FileError.Closed(path)) else next() }
+        .records(separator, maxRecordBytes, keepSeparator) { next ->
+            if (closed) Err(FileError.Closed(path)) else next()
+        }
         .map { record -> record.map(OsString::fromSystemBytes) }
 
     /** Up to [maxBytes] from the file's start, all of it when shorter: [readPrefix], before any other read. */
@@ -195,4 +227,10 @@ internal class ShownReadFile(
         separator: Byte,
         maxRecordBytes: Int?,
     ): Sequence<Result<OsString, FileError>> = file.records(separator, maxRecordBytes).map { it.mapError(shown) }
+
+    override fun recordsWithSeparator(
+        separator: Byte,
+        maxRecordBytes: Int?,
+    ): Sequence<Result<OsString, FileError>> =
+        file.recordsWithSeparator(separator, maxRecordBytes).map { it.mapError(shown) }
 }

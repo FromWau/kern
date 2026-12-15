@@ -1,13 +1,16 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.map
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.shellQuoted
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.fail
 
@@ -54,7 +57,49 @@ object JvmNulRecordsChild {
     }
 }
 
+/** The program [JvmBrokenPipeTest] starts to copy NUL-separated input: writes each record back with its separator. */
+object JvmCopyRecordsChild {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val terminal = defaultTerminal()
+        for (record in terminal.readInRecordsWithSeparator(separator = 0)) {
+            terminal.out(record.getOrElse { return System.err.println("$it") })
+        }
+    }
+}
+
+/** The program [JvmBrokenPipeTest] starts to write raw bytes: [RAW_BYTES] through `out(bytes)`, then as a name. */
+object JvmRawBytesChild {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val terminal = defaultTerminal()
+        terminal.out(RAW_BYTES)
+        terminal.out(OsString.fromEncodedBytesOrNull(RAW_BYTES) ?: error("not a name here"))
+    }
+}
+
+/** `caf`, then 0xE9, which is no UTF-8 on its own, then a NUL: the bytes `find -print0` writes for such a name. */
+private val RAW_BYTES = byteArrayOf('c'.code.toByte(), 'a'.code.toByte(), 'f'.code.toByte(), 0xE9.toByte(), 0)
+
 class JvmBrokenPipeTest {
+    @Test
+    fun `bytes written through out reach standard output exactly as given`() {
+        val process = ProcessBuilder(javaCommand(JvmRawBytesChild::class)).start()
+        // A deadline for the read below: killing the child ends its output.
+        val watchdog = Thread { if (!process.waitFor(60, TimeUnit.SECONDS)) process.destroyForcibly() }
+        watchdog.isDaemon = true
+        watchdog.start()
+        try {
+            val output = process.inputStream.readAllBytes()
+            if (!process.waitFor(30, TimeUnit.SECONDS)) fail("the child did not exit")
+
+            assertEquals(0, process.exitValue(), process.errorStream.bufferedReader().readText())
+            assertContentEquals(RAW_BYTES + RAW_BYTES, output)
+        } finally {
+            process.destroyForcibly()
+        }
+    }
+
     @Test
     fun `find -print0 output read as NUL records comes name by name with its exact bytes`() {
         val child = javaCommand(JvmNulRecordsChild::class).joinToString(" ") { it.shellQuoted() }
@@ -72,6 +117,27 @@ class JvmBrokenPipeTest {
             )
         } finally {
             process.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun `records written back with their separator copy the input byte for byte as head -z does`() {
+        val child = javaCommand(JvmCopyRecordsChild::class).joinToString(" ") { it.shellQuoted() }
+        for ((input, bytes) in listOf("printf 'a\\000b'" to "a\u0000b", "printf 'a\\000b\\000'" to "a\u0000b\u0000")) {
+            val headZ = ProcessBuilder("sh", "-c", "$input | head -z").start()
+            val process = ProcessBuilder("sh", "-c", "$input | timeout -s KILL 60 $child").start()
+            try {
+                val expected = headZ.inputStream.readAllBytes()
+                val output = process.inputStream.readAllBytes()
+                if (!process.waitFor(90, TimeUnit.SECONDS)) fail("the child did not exit")
+
+                assertEquals(0, process.exitValue(), process.errorStream.bufferedReader().readText())
+                assertContentEquals(bytes.encodeToByteArray(), output, input)
+                assertContentEquals(expected, output, input)
+            } finally {
+                process.destroyForcibly()
+                headZ.destroyForcibly()
+            }
         }
     }
 

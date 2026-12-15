@@ -5,7 +5,6 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.encodeUtf8
 import kotlin.concurrent.Volatile
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -36,8 +35,8 @@ internal fun nativePlatformIo(
     ansiCapable: () -> Boolean,
     errAnsiCapable: () -> Boolean = ansiCapable,
     readInChunk: (buffer: ByteArray) -> Result<Int, ReadError> = { readChunk(STDIN, it) },
-    out: TextSink = StdioSink(stdout, Stream.Out),
-    err: TextSink = StdioSink(stderr, Stream.Err),
+    out: ByteSink = StdioSink(stdout, Stream.Out),
+    err: ByteSink = StdioSink(stderr, Stream.Err),
 ): PlatformIo = PlatformIo(
     writeOut = out::write,
     writeErr = err::write,
@@ -66,30 +65,29 @@ internal fun readChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
     }
 }
 
-/** Where a standard stream's text goes: written at once, the first write the system refused kept, nothing after it. */
-internal interface TextSink {
+/** Where a standard stream's bytes go: written at once, the first write the system refused kept, nothing after it. */
+internal interface ByteSink {
     /** The first write the system refused; read by whichever thread asks failureOf, not only the one writing. */
     val failure: WriteError?
 
-    fun write(text: String)
+    fun write(bytes: ByteArray)
 }
 
-/** A [TextSink] writing UTF-8 bytes to [file]. */
+/** A [ByteSink] writing bytes to [file] as they are. */
 @OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
 internal class StdioSink(
     private val file: CPointer<FILE>?,
     private val stream: Stream,
-) : TextSink {
+) : ByteSink {
     @Volatile
     override var failure: WriteError? = null
         private set
 
-    override fun write(text: String) {
+    override fun write(bytes: ByteArray) {
         if (failure != null) return
-        val bytes = text.encodeUtf8()
         var written = 0
         while (written < bytes.size) {
-            // Written by length rather than as a C string, which would end the text at its first NUL. size_t is 32
+            // Written by length rather than as a C string, which would end the bytes at their first NUL. size_t is 32
             // bits wide on the 32-bit Android targets and 64 on the rest; convert() bridges both.
             written += bytes.usePinned { pinned ->
                 fwrite(pinned.addressOf(written), 1.convert(), (bytes.size - written).convert(), file).convert<Int>()

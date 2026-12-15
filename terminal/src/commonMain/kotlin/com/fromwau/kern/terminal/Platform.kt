@@ -12,8 +12,9 @@ import kotlin.coroutines.suspendCoroutine
 
 /** What a platform knows about its own stdio. Policy over these answers lives in [toTerminal], never in an actual. */
 internal class PlatformIo(
-    val writeOut: (String) -> Unit,
-    val writeErr: (String) -> Unit,
+    /** Writes the bytes to standard output as they are; text reaches it as UTF-8. */
+    val writeOut: (ByteArray) -> Unit,
+    val writeErr: (ByteArray) -> Unit,
     /** Whether standard output is a tty. The JVM's only probe covers stdin and stdout together. */
     val isTty: () -> Boolean,
     /** Whether standard error is a tty. The JVM has no probe for it. */
@@ -68,9 +69,9 @@ internal fun PlatformIo.toTerminal(input: StandardInput = StandardInput(readInCh
     val outTty = lazy(isTty)
     val errTty = lazy(errIsTty)
     return object : Terminal {
-        override fun out(text: String) = writeOut(text)
+        override fun out(bytes: ByteArray) = writeOut(bytes)
 
-        override fun err(text: String) = writeErr(text)
+        override fun err(bytes: ByteArray) = writeErr(bytes)
 
         override val columns: Int by lazy { resolveColumns(env, width()) }
 
@@ -92,6 +93,11 @@ internal fun PlatformIo.toTerminal(input: StandardInput = StandardInput(readInCh
             separator: Byte,
             maxRecordBytes: Int?,
         ): Sequence<Result<OsString, ReadError>> = input.records(separator, maxRecordBytes)
+
+        override fun readInRecordsWithSeparator(
+            separator: Byte,
+            maxRecordBytes: Int?,
+        ): Sequence<Result<OsString, ReadError>> = input.recordsWithSeparator(separator, maxRecordBytes)
 
         override fun writeResult(): EmptyResult<WriteError> =
             (failureOf(Stream.Out) ?: failureOf(Stream.Err))?.let { Err(it) } ?: Ok(Unit)

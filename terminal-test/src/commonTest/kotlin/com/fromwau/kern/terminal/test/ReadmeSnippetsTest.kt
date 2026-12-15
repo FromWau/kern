@@ -1,8 +1,10 @@
 package com.fromwau.kern.terminal.test
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.terminal.BROKEN_PIPE_EXIT
 import com.fromwau.kern.terminal.ReadError
 import com.fromwau.kern.terminal.Stream
@@ -13,6 +15,7 @@ import com.fromwau.kern.terminal.red
 import com.fromwau.kern.terminal.shellQuoted
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 private fun sayHello(terminal: Terminal, name: String) {
@@ -40,6 +43,16 @@ private fun greet(terminal: Terminal) {
         } else {
             terminal.err("error: cannot read standard input\n")
         }
+    }
+}
+
+// Not in this README: the code under test for the bytes snippet, from kern:terminal's README.
+private fun sortNames(terminal: Terminal) {
+    val names = mutableListOf<OsString>()
+    for (record in terminal.readInRecords(separator = 0)) names += record.getOrElse { return }
+    for (name in names.sorted()) {
+        terminal.out(name)
+        terminal.out(byteArrayOf(0))
     }
 }
 
@@ -150,5 +163,14 @@ class ReadmeSnippetsTest {
         greet(terminal)
 
         assertEquals("error: standard input is a directory\n", terminal.err)
+    }
+
+    @Test
+    fun `names go back out each with its NUL`() {
+        val terminal = RecordingTerminal(input = byteArrayOf(0x62, 0, 0x61, 0))
+
+        sortNames(terminal)
+
+        assertContentEquals(byteArrayOf(0x61, 0, 0x62, 0), terminal.outBytes)
     }
 }

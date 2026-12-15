@@ -86,6 +86,34 @@ pieces and speed matters, join them into one string first.
 
 `out` and `err` return nothing, even when the write fails: [Failed writes](#failed-writes) says when to ask.
 
+### Writing bytes
+
+`out` and `err` also take a `ByteArray` or an `OsString` from `kern:path`, and write its bytes exactly as they are, as
+Rust's `write_all` does: no encoding, so a NUL or bytes that are not UTF-8 reach a pipe or a file unchanged. Text and
+bytes go out in the order written, through the same stream, and fail as text does. A name read with `readInRecords`
+goes back out byte for byte, so a program can sit between `find -print0` and `xargs -0`:
+
+```kotlin
+// find . -print0 | app | xargs -0 ls -ld, where app sorts the names byte by byte as `LC_ALL=C sort -z` does
+fun sortNames(terminal: Terminal): Int {
+    val names = mutableListOf<OsString>()
+    for (record in terminal.readInRecords(separator = 0)) {
+        names += record.getOrElse { error ->
+            terminal.err("error: cannot read standard input: ${describe(error)}\n")
+            return 1
+        }
+    }
+    for (name in names.sorted()) {
+        terminal.out(name)
+        terminal.out(byteArrayOf(0))
+    }
+    return 0
+}
+```
+
+A Windows console takes text, not bytes, so there each call's bytes are read as UTF-8 and each part that is no UTF-8
+shows as U+FFFD; a pipe or a file gets the bytes unchanged on Windows too.
+
 ### Text you do not control
 
 `out` and `err` write text as it is, and so does `Styled`. A file name or a value read from input can hold an escape
@@ -345,6 +373,26 @@ fun listNames(terminal: Terminal): Int {
 }
 ```
 
+`readInRecordsWithSeparator(separator)` hands out each record with its separator, as Rust's `BufRead::read_until`
+does: only a last record the input ended without one comes without one. Written back with `out`, the records are the
+input byte for byte, so a program that copies names keeps whether the last one ended with a NUL, as `head -z` does:
+
+```kotlin
+// head -z -n 10: the first ten names, each exactly as it came
+fun firstNames(terminal: Terminal): Int {
+    for (record in terminal.readInRecordsWithSeparator(separator = 0).take(10)) {
+        val name = record.getOrElse { error ->
+            terminal.err("error: cannot read standard input: ${describe(error)}\n")
+            return 1
+        }
+        terminal.out(name)
+    }
+    return 0
+}
+```
+
+`maxRecordBytes` counts a record's bytes without its separator in both, so the same records pass the same limit.
+
 ## Testing
 
 `RecordingTerminal`, from `kern:terminal-test`, keeps what each stream was sent. It fails a stream's writes when you
@@ -371,22 +419,24 @@ broken.failWith(ReadError.IsADirectory)
 
 See the [terminal-test README](../terminal-test/README.md).
 
-`Terminal` is an interface, so a terminal of your own works too:
+`Terminal` is an interface, so a terminal of your own works too. It implements `out` and `err` for bytes, which text
+reaches as UTF-8 and an `OsString` as its bytes:
 
 ```kotlin
 class Recorder : Terminal {
     val written = StringBuilder()
-    override fun out(text: String) { written.append(text) }
-    override fun err(text: String) = Unit
+    override fun out(bytes: ByteArray) { written.append(bytes.decodeToString()) }
+    override fun err(bytes: ByteArray) = Unit
 }
 ```
 
-One that overrides only `out` and `err` has these defaults:
+One that implements only those two has these defaults:
 
 - `columns` is `0`.
 - `ansi`, `errAnsi`, `outIsTerminal`, `errIsTerminal` and `inIsTerminal` are false.
 - Every write succeeds.
-- `readIn()` reads no bytes, as from `/dev/null`, and `readInLines()` and `readInRecords()` have none.
+- `readIn()` reads no bytes, as from `/dev/null`, and `readInLines()`, `readInRecords()` and
+  `readInRecordsWithSeparator()` have none.
 
 So there is no wrapping and there are no escape codes. To report failures, override `writeResult()`.
 `writeResult(stream)`, `afterWrites` and `awaitWriteResult()` read it, so overriding only `writeResult(stream)`
@@ -401,7 +451,7 @@ leaves `writeResult()` answering success.
 - [Failed writes](docs/failed-writes.md): ending the process, when the block runs, which stream failed, what each
   platform reports, a closed pipe. `afterWrites`, `awaitWriteResult`, `writeResult`.
 - [Reading standard input](docs/reading-input.md): what the bytes hold, blocking, limits, line endings, reading
-  ahead, records, what each platform reads. `readIn`, `readInLines`, `readInRecords`.
+  ahead, records, what each platform reads. `readIn`, `readInLines`, `readInRecords`, `readInRecordsWithSeparator`.
 
 ## License
 

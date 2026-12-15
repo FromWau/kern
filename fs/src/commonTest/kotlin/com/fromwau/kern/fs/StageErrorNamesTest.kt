@@ -126,6 +126,19 @@ class StageErrorNamesTest {
     }
 
     @Test
+    fun `records with their separator of a read file a stage opened name the placed path once closed`() {
+        if (!locksHere) return println(NO_LOCKS)
+        val read = inStage { stage ->
+            stage.writeText("names", "a").assertSuccess()
+            val names = stage.openRead("names").assertSuccess()
+            names.close()
+            names.recordsWithSeparator(separator = 0).single()
+        }
+
+        assertEquals(Err(FileError.Closed(placed / "names")), read)
+    }
+
+    @Test
     fun `a lock a stage took names the placed path once its file is gone`() {
         if (!locksHere) return println(NO_LOCKS)
         val checked = inStage { stage ->

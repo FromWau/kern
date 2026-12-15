@@ -80,9 +80,9 @@ class ReadInLinesTest {
     @Test
     fun `a terminal of your own has no lines`() {
         val terminal = object : Terminal {
-            override fun out(text: String) = Unit
+            override fun out(bytes: ByteArray) = Unit
 
-            override fun err(text: String) = Unit
+            override fun err(bytes: ByteArray) = Unit
         }
 
         assertEquals(emptyList(), terminal.readInLines().toList())

@@ -93,6 +93,29 @@ should claim:
 Writes from several threads are kept in the order they were made. So a logger writing from its own thread can use
 one too.
 
+### Bytes and names
+
+Code that writes bytes or an `OsString`, as `out(bytes)` and `out(name)` do, is checked through `outBytes` and
+`errBytes`: every byte each stream was sent, text as its UTF-8 and bytes as they were given.
+
+```kotlin
+@Test
+fun `names go back out each with its NUL`() {
+    val terminal = RecordingTerminal(input = byteArrayOf(0x62, 0, 0x61, 0))
+
+    sortNames(terminal)
+
+    assertContentEquals(byteArrayOf(0x61, 0, 0x62, 0), terminal.outBytes)
+}
+```
+
+- `sortNames` here is the code under test: it writes each name of its NUL-separated input back, sorted, each with a
+  NUL after it.
+- `out` and `err` read the same bytes as UTF-8 text, so bytes that are not UTF-8 show as U+FFFD there, and a character
+  whose bytes came in two writes shows whole.
+- A `Write` holds bytes too: `Write(stream, bytes)` builds one, `bytes` reads them, and `text` reads them as UTF-8. A
+  write of text equals the write of its UTF-8 bytes.
+
 ## Checking the order of both streams
 
 `out` and `err` lose how the two streams interleave. `writes` keeps it: every write to either stream, in the order it
@@ -191,9 +214,10 @@ fun `the piped name is greeted`() {
 ```
 
 - `greet` here is the code under test: it reads standard input and greets the name it holds.
-- The input is read through the same code as a real standard input, so `readIn()`, `readInLines()` and
-  `readInRecords()` answer as in a real run. `readIn(maxBytes)` on an input longer than `maxBytes` is
-  `ReadError.TooLarge` with one byte past the limit as `atLeastBytes`, and the bytes it read are gone, as from a pipe.
+- The input is read through the same code as a real standard input, so `readIn()`, `readInLines()`,
+  `readInRecords()` and `readInRecordsWithSeparator()` answer as in a real run. `readIn(maxBytes)` on an input longer
+  than `maxBytes` is `ReadError.TooLarge` with one byte past the limit as `atLeastBytes`, and the bytes it read are
+  gone, as from a pipe.
 - `inputPieces` hands the input out one piece per read, so a test can put the end of a line, or the bytes of one
   character, across two reads: `RecordingTerminal(inputPieces = listOf(first, second))`.
 - `failWith(ReadError)` fails every later read of the input with that error, as `failWith(WriteError)` fails a stream.

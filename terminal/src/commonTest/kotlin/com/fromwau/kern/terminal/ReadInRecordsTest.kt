@@ -106,9 +106,9 @@ class ReadInRecordsTest {
     @Test
     fun `a terminal of your own has no records`() {
         val terminal = object : Terminal {
-            override fun out(text: String) = Unit
+            override fun out(bytes: ByteArray) = Unit
 
-            override fun err(text: String) = Unit
+            override fun err(bytes: ByteArray) = Unit
         }
 
         assertEquals(emptyList(), terminal.readInRecords(0).toList())
@@ -126,5 +126,82 @@ class ReadInRecordsTest {
         ).toTerminal()
 
         assertEquals(listOf(Ok(OsString("a")), Ok(OsString("b"))), terminal.readInRecords(0).toList())
+    }
+
+    private fun StandardInput.keptNulRecords() = recordsWithSeparator(0, null)
+        .map { record -> record.assertSuccess().encodedBytes().toList() }
+        .toList()
+
+    private fun bytesOf(vararg records: String) = records.map { nul(it).toList() }
+
+    @Test
+    fun `with its separator each record ends with it and a last record without one comes without one`() {
+        assertEquals(bytesOf("a0", "b"), StandardInput(Pieces(nul("a0b"))::read).keptNulRecords())
+        assertEquals(bytesOf("a0", "b0"), StandardInput(Pieces(nul("a0"), nul("b0"))::read).keptNulRecords())
+    }
+
+    @Test
+    fun `with its separator an empty input has no record and two separators are two records`() {
+        assertEquals(emptyList(), StandardInput(Pieces()::read).keptNulRecords())
+        assertEquals(bytesOf("0", "0"), StandardInput(Pieces(nul("00"))::read).keptNulRecords())
+    }
+
+    @Test
+    fun `a record with its separator that is not UTF-8 comes with its exact bytes`() {
+        val name = byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte(), 0x0A, 0x0D, 0)
+
+        assertEquals(listOf(name.toList()), StandardInput(Pieces(name)::read).keptNulRecords())
+    }
+
+    @Test
+    fun `a record with its separator past maxRecordBytes not counting the separator is TooLarge and the last item`() {
+        val input = StandardInput(Pieces(nul("abcde0too long0after0"))::read)
+
+        assertEquals(
+            listOf(
+                Ok(OsString(nul("abcde0").decodeToString())),
+                Err(ReadError.TooLarge(limitBytes = 5, atLeastBytes = 8)),
+            ),
+            input.recordsWithSeparator(0, maxRecordBytes = 5).toList(),
+        )
+    }
+
+    @Test
+    fun `a failed read is the last item after the records with their separator before it`() {
+        val pieces = Pieces(nul("one0part"))
+        val failure = ReadError.Refused(SystemCause.InputOutput, 5)
+        val input = StandardInput { buffer -> if (pieces.reads == 0) pieces.read(buffer) else Err(failure) }
+
+        assertEquals(
+            listOf(Ok(OsString(nul("one0").decodeToString())), Err(failure)),
+            input.recordsWithSeparator(0, null).toList(),
+        )
+    }
+
+    @Test
+    fun `a terminal of your own has no records with their separator`() {
+        val terminal = object : Terminal {
+            override fun out(bytes: ByteArray) = Unit
+
+            override fun err(bytes: ByteArray) = Unit
+        }
+
+        assertEquals(emptyList(), terminal.readInRecordsWithSeparator(0).toList())
+    }
+
+    @Test
+    fun `a platform terminal reads records with their separator from its standard input`() {
+        val terminal = PlatformIo(
+            writeOut = {},
+            writeErr = {},
+            isTty = { false },
+            width = { null },
+            ansiCapable = { false },
+            readInChunk = Pieces(nul("a0"), nul("b"))::read,
+        ).toTerminal()
+
+        val records = terminal.readInRecordsWithSeparator(0).map { it.assertSuccess().encodedBytes().toList() }.toList()
+
+        assertEquals(bytesOf("a0", "b"), records)
     }
 }

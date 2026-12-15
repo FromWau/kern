@@ -126,9 +126,10 @@ class StdioRenderingTest {
         private val shared: StringBuilder,
         private val lock: ReentrantLock,
     ) : Terminal {
-        override fun out(text: String) = text.forEach { char -> lock.withLock { shared.append(char) } }
+        override fun out(bytes: ByteArray) =
+            bytes.decodeToString().forEach { char -> lock.withLock { shared.append(char) } }
 
-        override fun err(text: String) = out(text)
+        override fun err(bytes: ByteArray) = out(bytes)
     }
 
     private companion object {

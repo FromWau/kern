@@ -10,12 +10,14 @@ import com.fromwau.kern.terminal.StandardInput
 import com.fromwau.kern.terminal.Stream
 import com.fromwau.kern.terminal.Terminal
 import com.fromwau.kern.terminal.WriteError
+import com.fromwau.kern.text.decodeUtf8
+import com.fromwau.kern.text.encodeUtf8
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 
 /**
- * A [Terminal] for tests: it keeps what each stream was sent, hands [readIn], [readInLines] and [readInRecords] the
- * input you give it, and fails a stream's writes or the reads when you tell it to.
+ * A [Terminal] for tests: it keeps what each stream was sent, hands [readIn], [readInLines], [readInRecords] and
+ * [readInRecordsWithSeparator] the input you give it, and fails a stream's writes or the reads when you tell it to.
  *
  * ```kotlin
  * val terminal = RecordingTerminal()
@@ -29,7 +31,7 @@ import kotlinx.atomicfu.locks.withLock
  *
  * Each parameter but the input is what the property of the same name answers. Writes from several threads are kept in
  * the order they were made. The input is read as a real standard input is, through the same code, so [readIn],
- * [readInLines] and [readInRecords] answer as they would in a real run.
+ * [readInLines], [readInRecords] and [readInRecordsWithSeparator] answer as they would in a real run.
  *
  * @param input the bytes standard input holds, as one read hands them out. Copied, so changing the array afterwards
  *   changes nothing.
@@ -54,13 +56,27 @@ public class RecordingTerminal(
     private var readFailure: ReadError? = null
     private val standardInput = StandardInput(::readChunk)
 
-    /** Everything written to standard output, except the writes that failed. */
+    /**
+     * Everything written to standard output, except the writes that failed, as UTF-8 text: bytes that are no UTF-8
+     * show as U+FFFD, and a character whose bytes came in two writes shows whole. [outBytes] has the bytes themselves.
+     */
     public val out: String
-        get() = textOf(Stream.Out)
+        get() = bytesOf(Stream.Out).decodeUtf8()
 
-    /** Everything written to standard error, except the writes that failed. */
+    /** Everything written to standard error, except the writes that failed, as UTF-8 text, as [out] reads it. */
     public val err: String
-        get() = textOf(Stream.Err)
+        get() = bytesOf(Stream.Err).decodeUtf8()
+
+    /**
+     * Every byte written to standard output, except the writes that failed, exactly as written: text as UTF-8, and
+     * bytes and names as they were given. Each read is a copy.
+     */
+    public val outBytes: ByteArray
+        get() = bytesOf(Stream.Out)
+
+    /** Every byte written to standard error, except the writes that failed, as [outBytes] keeps them. */
+    public val errBytes: ByteArray
+        get() = bytesOf(Stream.Err)
 
     /**
      * Every write to either stream in the order it was made, except the writes that failed. Use it to pin the order
@@ -80,9 +96,9 @@ public class RecordingTerminal(
     public val lostWrites: List<Write>
         get() = lock.withLock { lost.toList() }
 
-    override fun out(text: String): Unit = write(Stream.Out, text)
+    override fun out(bytes: ByteArray): Unit = write(Write(Stream.Out, bytes))
 
-    override fun err(text: String): Unit = write(Stream.Err, text)
+    override fun err(bytes: ByteArray): Unit = write(Write(Stream.Err, bytes))
 
     /**
      * Fails every later write to [error]'s stream: those writes go to [lostWrites] instead of [writes], [out] or [err],
@@ -110,6 +126,11 @@ public class RecordingTerminal(
         maxRecordBytes: Int?,
     ): Sequence<Result<OsString, ReadError>> = standardInput.records(separator, maxRecordBytes)
 
+    override fun readInRecordsWithSeparator(
+        separator: Byte,
+        maxRecordBytes: Int?,
+    ): Sequence<Result<OsString, ReadError>> = standardInput.recordsWithSeparator(separator, maxRecordBytes)
+
     /** The next piece of input, as much of it as fits in [buffer]: how many bytes, 0 once all of it was read. */
     private fun readChunk(buffer: ByteArray): Result<Int, ReadError> = lock.withLock {
         readFailure?.let { return@withLock Err(it) }
@@ -129,16 +150,55 @@ public class RecordingTerminal(
         ?.let { Err(it) }
         ?: Ok(Unit)
 
-    private fun textOf(stream: Stream): String = writes
-        .filter { it.stream == stream }
-        .joinToString("") { it.text }
+    private fun bytesOf(stream: Stream): ByteArray {
+        val own = lock.withLock { recorded.filter { it.stream == stream } }
+        val bytes = ByteArray(own.sumOf { it.units.size })
+        var size = 0
+        for (write in own) {
+            write.units.copyInto(bytes, size)
+            size += write.units.size
+        }
+        return bytes
+    }
 
-    private fun write(stream: Stream, text: String) {
+    private fun write(write: Write) {
         lock.withLock {
-            if (stream in failures) lost += Write(stream, text) else recorded += Write(stream, text)
+            if (write.stream in failures) lost += write else recorded += write
         }
     }
 }
 
-/** One write a [RecordingTerminal] saw: the [text] sent to [stream]. */
-public data class Write(val stream: Stream, val text: String)
+/**
+ * One write a [RecordingTerminal] saw: the bytes sent to [stream]. A write of text is its UTF-8, so
+ * `Write(stream, "é")` equals the write of the bytes `C3 A9`.
+ */
+public class Write(
+    public val stream: Stream,
+    bytes: ByteArray,
+) {
+    /** A write of [text] to [stream], as its UTF-8. */
+    public constructor(stream: Stream, text: String) : this(stream, text.encodeUtf8())
+
+    // Copied, so changing the array given afterwards changes nothing.
+    internal val units: ByteArray = bytes.copyOf()
+
+    /** The bytes written, as UTF-8 text: bytes that are no UTF-8 show as U+FFFD. */
+    public val text: String
+        get() = units.decodeUtf8()
+
+    /** The bytes written. Each read is a copy. */
+    public val bytes: ByteArray
+        get() = units.copyOf()
+
+    override fun equals(other: Any?): Boolean =
+        other is Write && stream == other.stream && units.contentEquals(other.units)
+
+    override fun hashCode(): Int = 31 * stream.hashCode() + units.contentHashCode()
+
+    // Bytes that are no UTF-8 shown as their text would make two different writes print alike in a failed assertion.
+    override fun toString(): String = if (text.encodeUtf8().contentEquals(units)) {
+        "Write(stream=$stream, text=$text)"
+    } else {
+        "Write(stream=$stream, bytes=${units.contentToString()})"
+    }
+}

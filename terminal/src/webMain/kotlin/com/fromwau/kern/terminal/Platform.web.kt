@@ -8,6 +8,7 @@ import com.fromwau.kern.host.isNode
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.decodeUtf8
 import kotlin.js.ExperimentalWasmJsInterop
 
 /**
@@ -38,8 +39,8 @@ private fun nodePlatformIo(): PlatformIo {
 
 private fun browserPlatformIo(): PlatformIo = PlatformIo(
     // Each console call ends a line of its own, so the newline that ends the text would leave a blank one.
-    writeOut = { consoleLog(it.removeSuffix("\n")) },
-    writeErr = { consoleError(it.removeSuffix("\n")) },
+    writeOut = { consoleLog(it.decodeUtf8().removeSuffix("\n")) },
+    writeErr = { consoleError(it.decodeUtf8().removeSuffix("\n")) },
     isTty = { false },
     width = { null },
     ansiCapable = { false },
@@ -53,9 +54,9 @@ private class NodeStream(private val stream: Stream) {
     val failure: WriteError?
         get() = thrown ?: reported()
 
-    fun write(text: String) {
+    fun write(bytes: ByteArray) {
         if (failure != null) return
-        if (!nodeWriteThrew(stdout = stream == Stream.Out, text = text)) return
+        if (!nodeWriteThrew(stdout = stream == Stream.Out, latin1 = bytes.toLatin1())) return
         thrown = failureKeptAt(THROWN_ERROR) ?: WriteError.Unknown(stream)
     }
 
@@ -69,6 +70,9 @@ private class NodeStream(private val stream: Stream) {
     }
 }
 
+/** These bytes as the Latin-1 string that spells them, one character per byte, for `Buffer.from(_, 'latin1')`. */
+private fun ByteArray.toLatin1(): String = CharArray(size) { (this[it].toInt() and 0xFF).toChar() }.concatToString()
+
 /** Reads the next bytes of [fd] into [buffer] with Node's synchronous read: how many, 0 at its end, or why not. */
 internal fun nodeReadChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
     val chunk = nodeReadLatin1(fd, buffer.size) ?: return Err(nodeReadError())
@@ -76,7 +80,8 @@ internal fun nodeReadChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
     return Ok(chunk.length)
 }
 
-// Latin-1 maps each byte to the character of the same code, so the bytes cross into Kotlin as one string, unchanged.
+// Latin-1 maps each byte to the character of the same code, so bytes cross between Kotlin and JS as one string,
+// unchanged.
 // A non-blocking descriptor with nothing yet answers EAGAIN, reported as on every other platform. Windows ends a pipe
 // with the code EOF rather than a read of 0 bytes.
 private fun nodeReadLatin1(fd: Int, size: Int): String? = js(
@@ -111,20 +116,23 @@ private fun nodeColumns(): Int = js("process.stdout.columns || process.stderr.co
 
 // The stream writes a pipe on Linux and macOS later, so a writer that never yields would queue without end and never
 // see the reader go. Anything but a terminal is written with writeSync instead, which fails at once, waiting out the
-// EAGAIN of a full pipe the stream made non-blocking. The stream still writes while it holds text, to keep the order,
-// and when it has no fd of its own, as in a worker thread.
-/** Writes [text] to standard output or error, and whether the write threw, keeping what it threw at [THROWN_ERROR]. */
-private fun nodeWriteThrew(stdout: Boolean, text: String): Boolean = js(
+// EAGAIN of a full pipe the stream made non-blocking. The stream still writes while it holds earlier writes, to keep
+// the order, and when it has no fd of its own, as in a worker thread.
+/**
+ * Writes the bytes [latin1] spells, one per character, to standard output or error, and whether the write threw,
+ * keeping what it threw at [THROWN_ERROR].
+ */
+private fun nodeWriteThrew(stdout: Boolean, latin1: String): Boolean = js(
     """(() => {
         const s = stdout ? process.stdout : process.stderr;
         try {
+            const bytes = Buffer.from(latin1, 'latin1');
             const fd = !s.isTTY && s.writableLength === 0 && typeof s.fd === 'number' ? s.fd : -1;
             if (fd < 0) {
-                s.write(text);
+                s.write(bytes);
                 return false;
             }
             const fs = typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('fs') : require('fs');
-            const bytes = Buffer.from(text, 'utf8');
             let pause = null;
             for (let at = 0; at < bytes.length;) {
                 try {

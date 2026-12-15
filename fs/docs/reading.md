@@ -167,6 +167,11 @@ fun printNames(names: Path) {
   `NameProblem.NotWtf8`.
 - A record longer than `maxRecordBytes` is `TooLarge` and ends the records. `records()`, `lines()` and `read(into)`
   share one buffer, as above.
+- `recordsWithSeparator()` reads the same records with their separator kept, as Rust's `BufRead::read_until` does:
+  each ends with it, except a last record the file ended without one, so joined they are the file byte for byte and a
+  copy keeps whether the last name ended with a NUL. An empty file has none, and a separator right after another is a
+  record of its own. `maxRecordBytes` does not count the separator there either, so the same records pass the same
+  limit, and it shares the buffer too.
 
 ### Look at what is at a path
 

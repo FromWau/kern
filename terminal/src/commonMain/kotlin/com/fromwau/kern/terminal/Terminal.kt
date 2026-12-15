@@ -8,37 +8,75 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.text.encodeUtf8
 
 /** Exit code for a truncated output pipe: the shell's 128+N "killed by signal N" convention, N = SIGPIPE (13). */
 public const val BROKEN_PIPE_EXIT: Int = 128 + 13
 
 /**
  * Where text goes. [defaultTerminal] hands you the process's real stdout/stderr. In a test, use `RecordingTerminal`
- * from `kern:terminal-test`, or implement this yourself:
+ * from `kern:terminal-test`, or implement this yourself: a terminal of your own implements the byte [out] and [err],
+ * which text and names reach as their bytes.
  *
  * ```kotlin
  * class Recorder : Terminal {
  *     val written = StringBuilder()
- *     override fun out(text: String) { written.append(text) }
- *     override fun err(text: String) = Unit
+ *     override fun out(bytes: ByteArray) { written.append(bytes.decodeToString()) }
+ *     override fun err(bytes: ByteArray) = Unit
  * }
  * ```
  *
- * A terminal of your own that overrides only [out] and [err] has a [columns] of 0, [ansi], [errAnsi], [outIsTerminal],
+ * A terminal of your own that implements only those two has a [columns] of 0, [ansi], [errAnsi], [outIsTerminal],
  * [errIsTerminal] and [inIsTerminal] false, every write succeeds and [readIn] reads nothing: no wrapping and no escape
  * codes unless something says otherwise. To report failures, override [writeResult]; the per-stream [writeResult],
  * [afterWrites] and [awaitWriteResult] read it.
+ *
+ * A wrapper written `object : Terminal by inner` that overrides only the byte [out] sees no text and no names: Kotlin
+ * delegation hands `out(text)` and `out(name)` to `inner` directly, so override those too where the wrapper must see
+ * every write.
  */
 public interface Terminal {
     /**
-     * Writes [text] to standard output. No newline is added, so include one when you want one. On the JVM and
-     * Android an interrupt of the writing thread is no failed write: this throws the `InterruptedIOException` the
-     * stream raised, with the thread still interrupted.
+     * Writes [bytes] to standard output exactly as they are, as Rust's `stdout().write_all` does: no encoding and no
+     * newline, so a NUL, a CRLF or bytes that are no UTF-8 reach a pipe or a file unchanged. Text and bytes go out in
+     * the order they were written, through the same stream, and fail as [writeResult] reports. On the JVM and Android
+     * an interrupt of the writing thread is no failed write: this throws the `InterruptedIOException` the stream
+     * raised, with the thread still interrupted.
+     *
+     * A Windows console takes text rather than bytes, so there each call's bytes are read as UTF-8 and shown as that
+     * text, each part that is no UTF-8 as U+FFFD; a character split across two calls shows as U+FFFD too. A pipe or a
+     * file gets the bytes unchanged on Windows as well.
      */
-    public fun out(text: String)
+    public fun out(bytes: ByteArray)
 
-    /** Writes [text] to standard error; an interrupt is thrown as by [out]. */
-    public fun err(text: String)
+    /** Writes [bytes] to standard error exactly as they are, as [out] writes them to standard output. */
+    public fun err(bytes: ByteArray)
+
+    /**
+     * Writes [text] to standard output as UTF-8, each unpaired surrogate as U+FFFD, through [out] for bytes. No
+     * newline is added, so include one when you want one.
+     */
+    public fun out(text: String): Unit = out(text.encodeUtf8())
+
+    /** Writes [text] to standard error as UTF-8, as [out] writes it to standard output. */
+    public fun err(text: String): Unit = err(text.encodeUtf8())
+
+    /**
+     * Writes [name] to standard output as its [OsString.encodedBytes], through [out] for bytes, so a record read with
+     * [readInRecordsWithSeparator] goes back out byte for byte, its NUL included when it had one, as `head -z` copies
+     * what `find -print0` wrote:
+     *
+     * ```kotlin
+     * // find . -print0 | app | xargs -0 ls
+     * for (record in terminal.readInRecordsWithSeparator(separator = 0)) {
+     *     terminal.out(record.getOrElse { return fail(it) })
+     * }
+     * ```
+     */
+    public fun out(name: OsString): Unit = out(name.encodedBytes())
+
+    /** Writes [name] to standard error as its [OsString.encodedBytes], as [out] writes it to standard output. */
+    public fun err(name: OsString): Unit = err(name.encodedBytes())
 
     /**
      * Usable width in columns, or 0 when unknown, which means "do not wrap". [defaultTerminal] reads it once, the first
@@ -154,6 +192,34 @@ public interface Terminal {
      * @return the records, each one or why it could not be read.
      */
     public fun readInRecords(
+        separator: Byte,
+        maxRecordBytes: Int? = null,
+    ): Sequence<Result<OsString, ReadError>> = emptySequence()
+
+    /**
+     * Standard input as records, each the bytes up to and including the next [separator], read as you take them, as
+     * Rust's `BufRead::read_until` reads them. Joined, the records are the input byte for byte, so a program that
+     * writes each one back with [out] copies its input exactly, as `head -z` does:
+     *
+     * ```kotlin
+     * // printf 'a\0b' | app | od -c   prints a \0 b
+     * for (record in terminal.readInRecordsWithSeparator(separator = 0)) {
+     *     terminal.out(record.getOrElse { return fail(it) })
+     * }
+     * ```
+     *
+     * - Each record ends with its separator, except a last record the input ended without one: that is how a reader
+     *   tells the two apart. An empty input has no record, and a separator right after another is a record of its own.
+     * - Everything else is as for [readInRecords]: the bytes come as they were written, never decoded; a failed read,
+     *   reading ahead and blocking are the same; and both kinds of records mix with lines and [readIn].
+     *
+     * @param separator the byte that ends a record, 0 for NUL.
+     * @param maxRecordBytes the most bytes in one record, not counting its separator, so a record that [readInRecords]
+     *   would hand out comes here too. A longer record is [ReadError.TooLarge], the last item. Null allows any record
+     *   one array can hold, up to about 2 GiB.
+     * @return the records, each one or why it could not be read.
+     */
+    public fun readInRecordsWithSeparator(
         separator: Byte,
         maxRecordBytes: Int? = null,
     ): Sequence<Result<OsString, ReadError>> = emptySequence()

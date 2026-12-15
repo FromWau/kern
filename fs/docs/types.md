@@ -413,8 +413,9 @@ The other types the calls take or hand back:
   `appendLine(text): EmptyResult<FileError>` goes with it.
 - `ReadFile`, from `openRead()`: `path`, `read(into): Result<Int, FileError>`, `0` at the end,
   `lines(maxLineBytes: Int? = null): Sequence<Result<String, FileError>>`,
-  `records(separator: Byte, maxRecordBytes: Int? = null): Sequence<Result<OsString, FileError>>` and `close()`, as
-  [Reading](reading.md#read-a-large-file-line-by-line) describes.
+  `records(separator: Byte, maxRecordBytes: Int? = null): Sequence<Result<OsString, FileError>>`,
+  `recordsWithSeparator(separator: Byte, maxRecordBytes: Int? = null): Sequence<Result<OsString, FileError>>` and
+  `close()`, as [Reading](reading.md#read-a-large-file-line-by-line) describes.
 - `AppendState`, an enum: `Same`, `Moved`, `Deleted`, `Unknown` or `Closed`, as
   [Appending](appending.md#reference) describes.
 - `Reopen`, for `openAppend`: `Never`, the default, or `WhenMoved(checkEvery: Duration = Duration.ZERO,

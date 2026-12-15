@@ -44,7 +44,8 @@ class ChunkedRecordsTest {
     private fun ChunkedLines<PieceError>.recordsAsText(
         separator: Byte = 0,
         maxRecordBytes: Int? = null,
-    ): List<Any> = records(separator, maxRecordBytes)
+        keepSeparator: Boolean = false,
+    ): List<Any> = records(separator, maxRecordBytes, keepSeparator)
         .map { record ->
             when (record) {
                 is Result.Success -> record.value.decodeToString()
@@ -179,5 +180,66 @@ class ChunkedRecordsTest {
         assertEquals(listOf("a", "b"), records.map { (it as Result.Success).value.decodeToString() }.toList())
         assertEquals(3, steps)
         assertEquals(listOf(Err(PieceError.Failed)), input.records(0, null) { Err(PieceError.Failed) }.toList())
+    }
+
+    @Test
+    fun `a kept separator ends each record and a last record without one comes without one`() {
+        assertEquals(listOf("a\u0000", "b"), chunked(Pieces("a0b".nul())::read).recordsAsText(keepSeparator = true))
+        assertEquals(
+            listOf("a\u0000", "b\u0000"),
+            chunked(Pieces("a0b0".nul())::read).recordsAsText(keepSeparator = true),
+        )
+    }
+
+    @Test
+    fun `with the separator kept an empty input has no record and lone separators are records of their own`() {
+        assertEquals(emptyList(), chunked(Pieces()::read).recordsAsText(keepSeparator = true))
+        assertEquals(
+            listOf("\u0000", "\u0000"),
+            chunked(Pieces("00".nul())::read).recordsAsText(keepSeparator = true),
+        )
+    }
+
+    @Test
+    fun `records with their separator joined give back the input however it is split into pieces`() {
+        val inputs = listOf(
+            byteArrayOf(0x61, 0xFF.toByte(), 0x0D, 0, 0xC3.toByte(), 0, 0, 0x0A),
+            byteArrayOf(0x61, 0xFF.toByte(), 0x0D, 0, 0xC3.toByte(), 0, 0, 0x0A, 0),
+        )
+        for (bytes in inputs) {
+            // An empty piece would read as the end, so each piece holds a byte.
+            for (cut in 1 until bytes.size) {
+                val pieces = Pieces(bytes.copyOfRange(0, cut), bytes.copyOfRange(cut, bytes.size))
+
+                val records = chunked(pieces::read)
+                    .records(0, null, keepSeparator = true)
+                    .map { (it as Result.Success).value }
+                    .toList()
+
+                assertEquals(4, records.size, "cut at $cut of ${bytes.size}")
+                assertContentEquals(byteArrayOf(0x61, 0xFF.toByte(), 0x0D, 0), records[0], "cut at $cut")
+                assertContentEquals(byteArrayOf(0xC3.toByte(), 0), records[1], "cut at $cut")
+                assertContentEquals(byteArrayOf(0), records[2], "cut at $cut")
+                assertContentEquals(bytes, records.reduce { joined, record -> joined + record }, "cut at $cut")
+            }
+        }
+    }
+
+    @Test
+    fun `a kept separator does not count toward maxRecordBytes`() {
+        val input = chunked(Pieces("abcde".nul(), "0f0toolong".nul())::read)
+
+        assertEquals(
+            listOf("abcde\u0000", "f\u0000", PieceError.TooLong(limitBytes = 5, atLeastBytes = 7)),
+            input.recordsAsText(maxRecordBytes = 5, keepSeparator = true),
+        )
+    }
+
+    @Test
+    fun `records with and without their separator draw on one buffer`() {
+        val input = chunked(Pieces("a0b0c".nul())::read)
+
+        assertContentEquals("a".nul(), (input.records(0, null).first() as Result.Success).value)
+        assertEquals(listOf("b\u0000", "c"), input.recordsAsText(keepSeparator = true))
     }
 }

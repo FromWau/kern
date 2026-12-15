@@ -4,6 +4,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.terminal.win32.kern_terminal_ReadConsoleW
 import com.fromwau.kern.terminal.win32.kern_terminal_WriteConsoleW
 import com.fromwau.kern.terminal.win32.kern_terminal_lastError
@@ -57,8 +58,8 @@ internal actual fun platformIo(): PlatformIo {
             _setmode(STDIN, _O_BINARY)
             readChunk(STDIN, buffer)
         },
-        out = textSink(GetStdHandle(STD_OUTPUT_HANDLE), binary(stdout), Stream.Out),
-        err = textSink(GetStdHandle(STD_ERROR_HANDLE), binary(stderr), Stream.Err),
+        out = byteSink(GetStdHandle(STD_OUTPUT_HANDLE), binary(stdout), Stream.Out),
+        err = byteSink(GetStdHandle(STD_ERROR_HANDLE), binary(stderr), Stream.Err),
     )
 }
 
@@ -78,12 +79,12 @@ internal fun binary(file: CPointer<FILE>?): CPointer<FILE>? {
 }
 
 /**
- * Where text for [handle] goes: a console takes UTF-16 through `WriteConsoleW`, so no code page decides how it shows;
- * a pipe or file gets UTF-8 bytes through [file], as Microsoft's `WriteConsole` page and Rust's `std` both choose by
- * whether `GetConsoleMode` succeeds on the handle.
+ * Where bytes for [handle] go: a console takes UTF-16 through `WriteConsoleW`, so no code page decides how it shows;
+ * a pipe or file gets the bytes as they are through [file], as Microsoft's `WriteConsole` page and Rust's `std` both
+ * choose by whether `GetConsoleMode` succeeds on the handle.
  */
 @OptIn(ExperimentalForeignApi::class)
-internal fun textSink(handle: HANDLE?, file: CPointer<FILE>?, stream: Stream): TextSink =
+internal fun byteSink(handle: HANDLE?, file: CPointer<FILE>?, stream: Stream): ByteSink =
     if (handle != null && isConsole(handle)) ConsoleSink(handle, stream) else StdioSink(file, stream)
 
 @OptIn(ExperimentalForeignApi::class)
@@ -91,19 +92,22 @@ private fun isConsole(handle: HANDLE): Boolean = memScoped {
     handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, alloc<DWORDVar>().ptr) != 0
 }
 
-/** A [TextSink] writing UTF-16 to the console [console]. */
+/**
+ * A [ByteSink] writing to the console [console] as UTF-16: each write's bytes are read as UTF-8 on their own, each
+ * part that is no UTF-8 as U+FFFD.
+ */
 @OptIn(ExperimentalForeignApi::class)
 internal class ConsoleSink(
     private val console: HANDLE,
     private val stream: Stream,
-) : TextSink {
+) : ByteSink {
     @Volatile
     override var failure: WriteError? = null
         private set
 
-    override fun write(text: String) {
+    override fun write(bytes: ByteArray) {
         if (failure != null) return
-        failure = writeWide(text, stream, ::writeConsole)
+        failure = writeWide(bytes.decodeUtf8(), stream, ::writeConsole)
     }
 
     private fun writeConsole(chars: CharArray, from: Int, count: Int): Result<Int, WriteError> = memScoped {

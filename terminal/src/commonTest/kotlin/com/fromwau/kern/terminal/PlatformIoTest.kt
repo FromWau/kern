@@ -1,6 +1,7 @@
 package com.fromwau.kern.terminal
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -14,8 +15,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private fun io(
-    out: (String) -> Unit = {},
-    err: (String) -> Unit = {},
+    out: (ByteArray) -> Unit = {},
+    err: (ByteArray) -> Unit = {},
     isTty: Boolean = false,
     errIsTty: Boolean = false,
     width: Int? = null,
@@ -101,13 +102,30 @@ class PlatformIoTest {
     fun `out and err go to their own sinks`() {
         val out = StringBuilder()
         val err = StringBuilder()
-        val terminal = io(out = { out.append(it) }, err = { err.append(it) }).toTerminal()
+        val terminal = io(
+            out = { out.append(it.decodeToString()) },
+            err = { err.append(it.decodeToString()) },
+        ).toTerminal()
 
         terminal.out("to-out")
         terminal.err("to-err")
 
         assertEquals("to-out", out.toString())
         assertEquals("to-err", err.toString())
+    }
+
+    @Test
+    fun `text bytes and names reach one sink in order with text as UTF-8 and bytes unchanged`() {
+        val out = mutableListOf<String>()
+        val terminal = io(
+            out = { bytes -> out += bytes.joinToString(" ") { (it.toInt() and 0xFF).toString(16) } },
+        ).toTerminal()
+
+        terminal.out("é")
+        terminal.out(byteArrayOf(0xE9.toByte(), 0))
+        terminal.out(OsString("a"))
+
+        assertEquals(listOf("c3 a9", "e9 0", "61"), out)
     }
 
     @Test

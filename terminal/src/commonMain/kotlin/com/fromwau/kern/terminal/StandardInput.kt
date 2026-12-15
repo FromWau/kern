@@ -10,7 +10,7 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 
 /**
- * Standard input, read through one [ChunkedLines] under a lock, so [readAll], [lines] and [records] share what was
+ * Standard input, read through one [ChunkedLines] under a lock, so [readAll], [lines] and the records share what was
  * read ahead and calls from several threads take turns. [readChunk] reads the system's next bytes: how many, 0 at the
  * end.
  */
@@ -32,7 +32,19 @@ public class StandardInput(readChunk: (buffer: ByteArray) -> Result<Int, ReadErr
     public fun records(
         separator: Byte,
         maxRecordBytes: Int?,
+    ): Sequence<Result<OsString, ReadError>> = records(separator, maxRecordBytes, keepSeparator = false)
+
+    /** [Terminal.readInRecordsWithSeparator]: each record and its separator as it is read, as [records] reads them. */
+    public fun recordsWithSeparator(
+        separator: Byte,
+        maxRecordBytes: Int?,
+    ): Sequence<Result<OsString, ReadError>> = records(separator, maxRecordBytes, keepSeparator = true)
+
+    private fun records(
+        separator: Byte,
+        maxRecordBytes: Int?,
+        keepSeparator: Boolean,
     ): Sequence<Result<OsString, ReadError>> = input
-        .records(separator, maxRecordBytes) { next -> lock.withLock(next) }
+        .records(separator, maxRecordBytes, keepSeparator) { next -> lock.withLock(next) }
         .map { record -> record.map(OsString::fromSystemBytes) }
 }

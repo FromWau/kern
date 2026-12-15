@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -19,5 +20,25 @@ class TerminalDefaultsTest {
         terminal.afterWrites { answers += it }
 
         assertEquals(listOf<EmptyResult<WriteError>>(Ok(Unit), Err(WriteError.BrokenPipe(Stream.Out))), answers)
+    }
+
+    @Test
+    fun `a terminal that writes only bytes gets text as UTF-8 and names as their bytes`() {
+        val written = mutableListOf<String>()
+        val terminal = object : Terminal {
+            override fun out(bytes: ByteArray) {
+                written += "out:" + bytes.joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+            }
+
+            override fun err(bytes: ByteArray) {
+                written += "err:" + bytes.joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+            }
+        }
+
+        terminal.out("é")
+        terminal.err("\uD800")
+        terminal.out(OsString.fromEncodedBytesOrNull(byteArrayOf(0x61)) ?: error("not a name"))
+
+        assertEquals(listOf("out:c3 a9", "err:ef bf bd", "out:61"), written)
     }
 }

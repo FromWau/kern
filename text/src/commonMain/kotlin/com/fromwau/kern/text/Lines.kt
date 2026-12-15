@@ -20,7 +20,7 @@ internal sealed interface Split<out T> {
 /**
  * Splits bytes into lines as they arrive: a line ends at `\n` or `\r\n`, both left out, and a lone `\r` stays in the
  * line. A `\n` never occurs inside a UTF-8 character, so each line decodes on its own. For [ChunkedLines.records] it
- * splits at any byte instead, keeping each record's bytes as they came.
+ * splits at any byte instead, keeping each record's bytes as they came, with or without its separator.
  *
  * @property mostBytes the most bytes it holds, near the most one array can hold; a test lowers it.
  */
@@ -78,18 +78,24 @@ public class Lines(public val mostBytes: Int = MOST_BYTES) {
         held.decodeUtf8(from, to)
     }
 
+    /** The next whole record up to [separator], which ends it with [keepSeparator], or why there is none yet. */
     internal fun nextRecord(
         separator: Byte,
         maxRecordBytes: Int?,
-    ): Split<ByteArray> = split(separator, null, maxRecordBytes) { from, to -> held.copyOfRange(from, to) }
+        keepSeparator: Boolean,
+    ): Split<ByteArray> = split(separator, null, maxRecordBytes) { from, to ->
+        held.copyOfRange(from, if (keepSeparator) to + 1 else to)
+    }
 
     internal fun finishRecord(maxRecordBytes: Int?): Split<ByteArray>? = finish(maxRecordBytes) { from, to ->
         held.copyOfRange(from, to)
     }
 
     /**
-     * The held bytes up to the next [separator], which is taken and left out, as is a [dropped] byte right before it;
-     * or why there is none yet. A [dropped] byte last of all does not count toward [maxBytes]: it may yet be dropped.
+     * The held bytes up to the next [separator], which is taken and left out of [maxBytes] and of what [cut] is given,
+     * as is a [dropped] byte right before it; or why there is none yet. A [dropped] byte last of all does not count
+     * toward [maxBytes]: it may yet be dropped. With no [dropped] byte the [separator] sits at `to`, for a [cut] that
+     * keeps it.
      */
     private inline fun <T> split(
         separator: Byte,

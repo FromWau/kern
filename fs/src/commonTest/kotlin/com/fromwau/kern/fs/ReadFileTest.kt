@@ -163,6 +163,61 @@ class ReadFileTest {
         )
     }
 
+    private fun keptRecords(contents: ByteArray): List<List<Byte>> {
+        file.writeBytes(contents).assertSuccess()
+        return file.openRead().assertSuccess().use { opened ->
+            opened.recordsWithSeparator(separator = 0).map { it.assertSuccess().encodedBytes().toList() }.toList()
+        }
+    }
+
+    private fun bytesOf(vararg records: String) = records.map { it.encodeToByteArray().toList() }
+
+    @Test
+    fun `records with their separator end with it and a last record without one comes without one`() {
+        assertEquals(bytesOf("a\u0000", "b"), keptRecords("a\u0000b".encodeToByteArray()))
+        assertEquals(bytesOf("a\u0000", "b\u0000"), keptRecords("a\u0000b\u0000".encodeToByteArray()))
+    }
+
+    @Test
+    fun `with their separator an empty file has no record and two separators are two records`() {
+        assertEquals(emptyList(), keptRecords(ByteArray(0)))
+        assertEquals(bytesOf("\u0000", "\u0000"), keptRecords(ByteArray(2)))
+    }
+
+    @Test
+    fun `a record with its separator that is not UTF-8 comes with its exact bytes`() {
+        val name = byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte(), 0x0A, 0x0D, 0)
+
+        assertEquals(listOf(name.toList(), bytesOf("next").single()), keptRecords(name + "next".encodeToByteArray()))
+    }
+
+    @Test
+    fun `a record with its separator past maxRecordBytes not counting the separator is TooLarge and the last item`() {
+        file.writeRaw("abcde\u0000too long\u0000after\u0000")
+
+        val records = file.openRead().assertSuccess().use { opened ->
+            opened.recordsWithSeparator(separator = 0, maxRecordBytes = 5).toList()
+        }
+
+        assertEquals(
+            listOf(Ok(OsString("abcde\u0000")), Err(FileError.TooLarge(file, limitBytes = 5, atLeastBytes = 8))),
+            records,
+        )
+    }
+
+    @Test
+    fun `records with their separator after close are Closed and a read failure is Inaccessible`() {
+        file.writeRaw("a\u0000b")
+        val opened = file.openRead().assertSuccess()
+        opened.close()
+
+        assertEquals(listOf(Err(FileError.Closed(file))), opened.recordsWithSeparator(separator = 0).toList())
+        assertEquals(
+            listOf(Err(FileError.Inaccessible(file, SystemCause.Other, null))),
+            SourceReadFile(file, FailingSource()).recordsWithSeparator(separator = 0).toList(),
+        )
+    }
+
     @Test
     fun `the handle names the path it was opened at`() {
         file.writeRaw("x")

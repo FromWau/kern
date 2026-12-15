@@ -1,6 +1,7 @@
 package com.fromwau.kern.terminal.test
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
@@ -253,6 +254,18 @@ class RecordingTerminalTest {
     }
 
     @Test
+    fun `standard input reads as NUL records with their separator through the same code`() {
+        val pieces = listOf(byteArrayOf(0x61, 0, 0xE9.toByte()), byteArrayOf(0, 0x62))
+        val terminal = RecordingTerminal(inputPieces = pieces)
+
+        val records = terminal
+            .readInRecordsWithSeparator(separator = 0)
+            .map { it.assertSuccess().encodedBytes().toList() }
+
+        assertEquals(listOf(listOf<Byte>(0x61, 0), listOf(0xE9.toByte(), 0), listOf<Byte>(0x62)), records.toList())
+    }
+
+    @Test
     fun `a failed read ends the lines with the error it was told`() {
         val terminal = RecordingTerminal(input = "one\n".encodeToByteArray())
 
@@ -275,6 +288,84 @@ class RecordingTerminalTest {
     fun `standard input is a terminal when built as one`() {
         assertTrue(RecordingTerminal(inIsTerminal = true).inIsTerminal)
         assertFalse(RecordingTerminal().inIsTerminal)
+    }
+
+    @Test
+    fun `bytes are kept exactly and read as UTF-8 in the text`() {
+        val terminal = RecordingTerminal()
+
+        terminal.out("café\u0000".latin1())
+        terminal.err("xÿ".latin1())
+
+        assertContentEquals("café\u0000".latin1(), terminal.outBytes)
+        assertContentEquals("xÿ".latin1(), terminal.errBytes)
+        assertEquals("caf�\u0000", terminal.out)
+        assertEquals("x�", terminal.err)
+    }
+
+    @Test
+    fun `a name is written as its encoded bytes`() {
+        val terminal = RecordingTerminal()
+
+        terminal.out(OsString("café"))
+        terminal.err(OsString("n"))
+
+        assertContentEquals("café".encodeToByteArray(), terminal.outBytes)
+        assertEquals("café", terminal.out)
+        assertEquals("n", terminal.err)
+    }
+
+    @Test
+    fun `text and bytes join on one stream so a character split across writes comes whole`() {
+        val terminal = RecordingTerminal()
+        val split = "é".encodeToByteArray()
+
+        terminal.out("a")
+        terminal.out(split.copyOfRange(0, 1))
+        terminal.out(split.copyOfRange(1, 2))
+
+        assertEquals("aé", terminal.out)
+        assertEquals(
+            listOf(
+                Write(Stream.Out, "a"),
+                Write(Stream.Out, split.copyOfRange(0, 1)),
+                Write(Stream.Out, split.copyOfRange(1, 2)),
+            ),
+            terminal.writes,
+        )
+    }
+
+    @Test
+    fun `a write of text and one of its UTF-8 bytes are the same write`() {
+        val write = Write(Stream.Err, "café".encodeToByteArray())
+
+        assertEquals(Write(Stream.Err, "café"), write)
+        assertEquals(Write(Stream.Err, "café").hashCode(), write.hashCode())
+        assertEquals("café", write.text)
+    }
+
+    @Test
+    fun `the bytes of a write are a copy`() {
+        val bytes = "ab".latin1()
+        val terminal = RecordingTerminal()
+
+        terminal.out(bytes)
+        bytes[0] = 'z'.code.toByte()
+        terminal.writes.single().bytes[1] = 'z'.code.toByte()
+
+        assertEquals("ab", terminal.out)
+        assertContentEquals("ab".latin1(), terminal.writes.single().bytes)
+    }
+
+    @Test
+    fun `bytes written to a failed stream are lost`() {
+        val terminal = RecordingTerminal()
+        terminal.failWith(WriteError.BrokenPipe(Stream.Out))
+
+        terminal.out("xÿ".latin1())
+
+        assertContentEquals(ByteArray(0), terminal.outBytes)
+        assertEquals(listOf(Write(Stream.Out, "xÿ".latin1())), terminal.lostWrites)
     }
 
     /** Each char as the one byte of its code: a test's way to write bytes that are no UTF-8 on their own. */

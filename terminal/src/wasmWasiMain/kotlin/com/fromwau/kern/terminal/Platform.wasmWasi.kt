@@ -7,7 +7,6 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.encodeUtf8
 import kotlin.wasm.ExperimentalWasmInterop
 import kotlin.wasm.WasmImport
 import kotlin.wasm.unsafe.MemoryAllocator
@@ -63,9 +62,9 @@ internal class WasiStream(
     var failure: WriteError? = null
         private set
 
-    fun write(text: String) {
+    fun write(bytes: ByteArray) {
         if (failure != null) return
-        val errno = writeAll(fd, text.encodeUtf8(), fdWriteCall)
+        val errno = writeAll(fd, bytes, fdWriteCall)
         failure = when (errno) {
             SUCCESS -> null
             WROTE_NONE -> WriteError.Refused(stream, SystemCause.WriteZero, null)

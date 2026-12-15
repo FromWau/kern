@@ -215,8 +215,8 @@ class StyledTest {
     @Test
     fun `a colour override answers everything else from the terminal it wraps`() = runTest {
         val wrapped = object : Terminal {
-            override fun out(text: String) = Unit
-            override fun err(text: String) = Unit
+            override fun out(bytes: ByteArray) = Unit
+            override fun err(bytes: ByteArray) = Unit
 
             override val columns = 72
             override val outIsTerminal = true

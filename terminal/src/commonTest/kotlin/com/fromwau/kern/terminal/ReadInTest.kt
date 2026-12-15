@@ -94,9 +94,9 @@ class ReadInTest {
     @Test
     fun `a terminal of your own reads an empty standard input that is no terminal`() {
         val terminal = object : Terminal {
-            override fun out(text: String) = Unit
+            override fun out(bytes: ByteArray) = Unit
 
-            override fun err(text: String) = Unit
+            override fun err(bytes: ByteArray) = Unit
         }
 
         assertContentEquals(ByteArray(0), terminal.readIn().assertSuccess())

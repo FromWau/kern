@@ -3,7 +3,6 @@ package com.fromwau.kern.terminal
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.encodeUtf8
 import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.io.IOException
@@ -62,7 +61,7 @@ private fun IOException.rethrowIfInterrupt() {
     throw this
 }
 
-/** Writes UTF-8 to [sink] at once, keeps the first failure a PrintStream would swallow, and writes nothing after it. */
+/** Writes bytes to [sink] at once, keeps the first failure a PrintStream would swallow, and writes nothing after it. */
 internal class StreamSink(
     private val sink: OutputStream,
     private val stream: Stream,
@@ -72,10 +71,10 @@ internal class StreamSink(
         private set
 
     @Synchronized
-    fun write(text: String) {
+    fun write(bytes: ByteArray) {
         if (failure != null) return
         try {
-            sink.write(text.encodeUtf8())
+            sink.write(bytes)
             sink.flush()
         } catch (e: IOException) {
             e.rethrowIfInterrupt()

@@ -45,7 +45,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalForeignApi::class)
-class TextSinkMingwTest {
+class ByteSinkMingwTest {
     /** A pipe opened in [mode], its write end as a C stream: the read end's descriptor and the stream. */
     private fun pipe(mode: Int): Pair<Int, CPointer<FILE>> = memScoped {
         val ends = allocArray<IntVar>(2)
@@ -54,14 +54,14 @@ class TextSinkMingwTest {
     }
 
     @Test
-    fun `a pipe is written as UTF-8 bytes through its C stream`() {
+    fun `a pipe is written the bytes as they are through its C stream`() {
         val (reader, writer) = pipe(O_BINARY)
         try {
             val handle = _get_osfhandle(fileno(writer)).toCPointer<CPointed>()
-            val sink = textSink(handle, writer, Stream.Out)
+            val sink = byteSink(handle, writer, Stream.Out)
             assertIs<StdioSink>(sink)
-            sink.write("é")
-            assertEquals(listOf(0xC3, 0xA9), readBytes(reader, 2))
+            sink.write(byteArrayOf(0xC3.toByte(), 0xA9.toByte(), 0xE9.toByte(), 0))
+            assertEquals(listOf(0xC3, 0xA9, 0xE9, 0), readBytes(reader, 4))
         } finally {
             fclose(writer)
             close(reader)
@@ -72,7 +72,7 @@ class TextSinkMingwTest {
     fun `a stream in binary mode writes a newline as LF alone`() {
         val (reader, writer) = pipe(O_TEXT)
         try {
-            StdioSink(binary(writer), Stream.Out).write("a\nb\n")
+            StdioSink(binary(writer), Stream.Out).write("a\nb\n".encodeToByteArray())
             fclose(writer)
             assertEquals("a\nb\n".map { it.code }, readBytes(reader, 4))
             assertEquals(0, readBytes(reader, 1).size)
@@ -94,12 +94,34 @@ class TextSinkMingwTest {
         )
         try {
             assertTrue(buffer != null && buffer != INVALID_HANDLE_VALUE)
-            val sink = textSink(buffer, null, Stream.Out)
+            val sink = byteSink(buffer, null, Stream.Out)
             assertIs<ConsoleSink>(sink)
             val text = "café ü Ж"
-            sink.write(text)
+            sink.write(text.encodeToByteArray())
             assertNull(sink.failure)
             assertEquals(text, consoleText(buffer, text.length))
+        } finally {
+            buffer?.let(::CloseHandle)
+            if (allocated) FreeConsole()
+        }
+    }
+
+    @Test
+    fun `a console shows each part of the bytes that is no UTF-8 as the replacement character`() {
+        val allocated = AllocConsole() != 0
+        val buffer = CreateConsoleScreenBuffer(
+            GENERIC_READ or GENERIC_WRITE.toUInt(),
+            0u,
+            null,
+            CONSOLE_TEXTMODE_BUFFER.convert(),
+            null,
+        )
+        try {
+            assertTrue(buffer != null && buffer != INVALID_HANDLE_VALUE)
+            val sink = byteSink(buffer, null, Stream.Out)
+            sink.write(byteArrayOf('c'.code.toByte(), 0xE9.toByte(), 'b'.code.toByte()))
+            assertNull(sink.failure)
+            assertEquals("c�b", consoleText(buffer, 3))
         } finally {
             buffer?.let(::CloseHandle)
             if (allocated) FreeConsole()

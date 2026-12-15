@@ -2,7 +2,9 @@
 
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.toEscapedString
+import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.map
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
@@ -25,9 +27,24 @@ import platform.posix.write
  * The program [BrokenPipeLinuxTest] starts: sets SIGPIPE as `args[0]` says, puts a pipe whose reader is gone on
  * standard output, writes a line through [defaultTerminal] and reports its write result on standard error. With
  * `first line` it prints the first line of its standard input instead, and what was wrong with it; with `nul records`
- * each NUL-separated record of it, escaped.
+ * each NUL-separated record of it, escaped; with `copy records` each NUL-separated record of it with its separator,
+ * written back through `out(OsString)`; with `raw bytes` the bytes `caf`, 0xE9 and NUL, once through each of
+ * `out(bytes)` and `out(OsString)`.
  */
 fun pipeChildMain(args: Array<String>) {
+    if (args.single() == "copy records") {
+        val terminal = defaultTerminal()
+        for (record in terminal.readInRecordsWithSeparator(separator = 0)) {
+            terminal.out(record.getOrElse { return report("$it") })
+        }
+        return
+    }
+    if (args.single() == "raw bytes") {
+        val terminal = defaultTerminal()
+        terminal.out(RAW_BYTES)
+        terminal.out(OsString.fromEncodedBytesOrNull(RAW_BYTES) ?: error("not a name here"))
+        return
+    }
     if (args.single() == "nul records") {
         val terminal = defaultTerminal()
         val records = terminal.readInRecords(separator = 0).map { record -> record.map { it.toEscapedString() } }
@@ -63,3 +80,6 @@ private fun report(line: String) {
     val bytes = "$line\n".encodeToByteArray()
     val _ = bytes.usePinned { write(2, it.addressOf(0), bytes.size.convert()) }
 }
+
+/** `caf`, then 0xE9, which is no UTF-8 on its own, then a NUL: the bytes `find -print0` writes for such a name. */
+internal val RAW_BYTES = byteArrayOf('c'.code.toByte(), 'a'.code.toByte(), 'f'.code.toByte(), 0xE9.toByte(), 0)
