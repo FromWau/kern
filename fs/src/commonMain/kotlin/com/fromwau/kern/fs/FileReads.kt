@@ -1,10 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
-import com.fromwau.kern.path.isWellFormedWtf8
+import com.fromwau.kern.path.isRefusedAsNotWtf8
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -380,8 +379,7 @@ internal expect fun unsupportedHere(path: Path): FileError.Unsupported?
  */
 internal fun Path.refusedName(): Err<FileError.LookupError>? {
     if (0.toByte() in encodedBytes()) return Err(FileError.InvalidName(this, NameProblem.Nul))
-    val notWtf8 = flavour == Flavour.Windows && !isWellFormedWtf8()
-    if (notWtf8) return Err(FileError.InvalidName(this, NameProblem.NotWtf8))
+    if (isRefusedAsNotWtf8()) return Err(FileError.InvalidName(this, NameProblem.NotWtf8))
     val longest = ancestors().maxOf { it.nameOrEmpty().byteSize() }
     return if (longest <= LONGEST_NAME_BYTES) null else Err(FileError.NameTooLong(this, LongName.Path, longest))
 }

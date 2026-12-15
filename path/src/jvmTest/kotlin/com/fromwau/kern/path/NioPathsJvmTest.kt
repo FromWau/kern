@@ -110,6 +110,14 @@ class NioPathsJvmTest {
     }
 
     @Test
+    fun `a Windows path that is not WTF-8 does not cross to nio on Windows`() {
+        assertNull(Path(OsString("C:\\") + cafe, Flavour.Windows).toJavaPathOrNull(host = Flavour.Windows))
+
+        val halves = OsString.fromSystemBytes(listOf(0xED, 0xA0, 0x80, 0xED, 0xB0, 0x80).map(Int::toByte).toByteArray())
+        assertNull(Path(OsString("C:\\") + halves, Flavour.Windows).toJavaPathOrNull(host = Flavour.Windows))
+    }
+
+    @Test
     fun `repeated and trailing separators do not reach nio`() {
         assertEquals("a", Path("a/").toJavaPathOrNull()?.toString())
         assertEquals("a/b", Path("a//b").toJavaPathOrNull()?.toString())

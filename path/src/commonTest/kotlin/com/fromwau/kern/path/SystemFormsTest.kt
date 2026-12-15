@@ -47,20 +47,33 @@ class SystemFormsTest {
     }
 
     @Test
-    fun `a Windows path from text with a lone surrogate is WTF-8`() {
-        assertTrue(Path("C:\\x" + Char(0xD800), Flavour.Windows).isWellFormedWtf8())
+    fun `a Windows path from text with a lone surrogate is taken`() {
+        assertFalse(Path("C:\\x" + Char(0xD800), Flavour.Windows).isRefusedAsNotWtf8())
     }
 
     @Test
-    fun `a Windows path holding a byte outside UTF-8 is not WTF-8`() {
-        assertFalse(Path(OsString.fromSystemBytes(bytes(0x63, 0x61, 0x66, 0xE9)), Flavour.Windows).isWellFormedWtf8())
+    fun `a Windows path holding a byte outside UTF-8 is refused as not WTF-8`() {
+        assertTrue(Path(OsString.fromSystemBytes(bytes(0x63, 0x61, 0x66, 0xE9)), Flavour.Windows).isRefusedAsNotWtf8())
     }
 
     @Test
-    fun `a Windows path holding a pair as two halves is not WTF-8`() {
+    fun `a Windows path holding a pair as two halves is refused as not WTF-8`() {
         val halves = OsString.fromSystemBytes(bytes(0x61, 0xED, 0xA0, 0x80, 0xED, 0xB0, 0x80))
 
-        assertFalse(Path(halves, Flavour.Windows).isWellFormedWtf8())
+        assertTrue(Path(halves, Flavour.Windows).isRefusedAsNotWtf8())
+    }
+
+    @Test
+    fun `a POSIX path holding a byte outside UTF-8 is taken`() {
+        assertFalse(Path(OsString.fromSystemBytes(bytes(0x63, 0x61, 0x66, 0xE9)), Flavour.Posix).isRefusedAsNotWtf8())
+    }
+
+    @Test
+    fun `a name is refused as not WTF-8 on Windows only`() {
+        val name = OsString.fromSystemBytes(bytes(0x63, 0x61, 0x66, 0xE9))
+
+        assertTrue(name.isRefusedAsNotWtf8(Flavour.Windows))
+        assertFalse(name.isRefusedAsNotWtf8(Flavour.Posix))
     }
 
     @Test

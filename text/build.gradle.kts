@@ -26,7 +26,7 @@ kotlin {
             .forEach { whenPresent(it) { dependsOn(slashOnlyMain) } }
 
         commonMain.dependencies {
-            // api: ChunkedLines answers a Result.
+            // api: ChunkedLinesAndRecords answers a Result.
             api(project(":result"))
         }
     }

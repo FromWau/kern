@@ -6,7 +6,7 @@ private const val MOST_BYTES = Int.MAX_VALUE - 8
 private const val LF = '\n'.code.toByte()
 private const val CR = '\r'.code.toByte()
 
-/** What [Lines] found for the next line or record: [T] is a line's text or a record's bytes. */
+/** What [LinesAndRecords] found for the next line or record: [T] is a line's text or a record's bytes. */
 internal sealed interface Split<out T> {
     data class Piece<out T>(val value: T) : Split<T>
 
@@ -19,13 +19,14 @@ internal sealed interface Split<out T> {
 
 /**
  * Splits bytes into lines as they arrive: a line ends at `\n` or `\r\n`, both left out, and a lone `\r` stays in the
- * line. A `\n` never occurs inside a UTF-8 character, so each line decodes on its own. For [ChunkedLines.records] it
- * splits at any byte instead, keeping each record's bytes as they came, with or without its separator.
+ * line. A `\n` never occurs inside a UTF-8 character, so each line decodes on its own. For
+ * [ChunkedLinesAndRecords.records] it splits at any byte instead, keeping each record's bytes as they came, with or
+ * without its separator.
  *
  * @property mostBytes the most bytes it holds, near the most one array can hold; a test lowers it.
  */
 @InternalKernApi
-public class Lines(public val mostBytes: Int = MOST_BYTES) {
+public class LinesAndRecords(public val mostBytes: Int = MOST_BYTES) {
     private var held = ByteArray(0)
     private var start = 0
     private var end = 0

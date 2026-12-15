@@ -30,8 +30,8 @@ class ChunkedRecordsTest {
 
     private fun chunked(
         readChunk: (ByteArray) -> Result<Int, PieceError>,
-        held: Lines = Lines(),
-    ) = ChunkedLines(
+        held: LinesAndRecords = LinesAndRecords(),
+    ) = ChunkedLinesAndRecords(
         chunkBytes = 64,
         readChunk = readChunk,
         tooLong = { limit, atLeast -> PieceError.TooLong(limit, atLeast) },
@@ -41,7 +41,7 @@ class ChunkedRecordsTest {
     private fun String.nul(): ByteArray = replace('0', '\u0000').encodeToByteArray()
 
     /** Each record as text, or the error that ended them. */
-    private fun ChunkedLines<PieceError>.recordsAsText(
+    private fun ChunkedLinesAndRecords<PieceError>.recordsAsText(
         separator: Byte = 0,
         maxRecordBytes: Int? = null,
         keepSeparator: Boolean = false,
@@ -131,7 +131,7 @@ class ChunkedRecordsTest {
 
     @Test
     fun `a record longer than can be held is the tooLong error naming the most held`() {
-        val input = chunked(Pieces("abc".nul(), "def".nul())::read, held = Lines(mostBytes = 4))
+        val input = chunked(Pieces("abc".nul(), "def".nul())::read, held = LinesAndRecords(mostBytes = 4))
 
         assertEquals(listOf(PieceError.TooLong(limitBytes = 4, atLeastBytes = 6)), input.recordsAsText())
     }

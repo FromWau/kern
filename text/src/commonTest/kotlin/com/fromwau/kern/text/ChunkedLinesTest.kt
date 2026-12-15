@@ -30,8 +30,8 @@ class ChunkedLinesTest {
 
     private fun chunked(
         readChunk: (ByteArray) -> Result<Int, PieceError>,
-        held: Lines = Lines(),
-    ) = ChunkedLines(
+        held: LinesAndRecords = LinesAndRecords(),
+    ) = ChunkedLinesAndRecords(
         chunkBytes = 64,
         readChunk = readChunk,
         tooLong = { limit, atLeast -> PieceError.TooLong(limit, atLeast) },
@@ -82,7 +82,7 @@ class ChunkedLinesTest {
 
     @Test
     fun `a line longer than can be held is the tooLong error naming the most held`() {
-        val input = chunked(Pieces("abc", "def")::read, held = Lines(mostBytes = 4))
+        val input = chunked(Pieces("abc", "def")::read, held = LinesAndRecords(mostBytes = 4))
 
         assertEquals(
             listOf(Err(PieceError.TooLong(limitBytes = 4, atLeastBytes = 6))),
@@ -92,14 +92,14 @@ class ChunkedLinesTest {
 
     @Test
     fun `a line that fits ending in a chunk the rest of which does not still comes and the rest is kept`() {
-        val input = chunked(Pieces("abc", "\nxy")::read, held = Lines(mostBytes = 4))
+        val input = chunked(Pieces("abc", "\nxy")::read, held = LinesAndRecords(mostBytes = 4))
 
         assertEquals(listOf(Ok("abc"), Ok("xy")), input.lines(maxLineBytes = null).toList())
     }
 
     @Test
     fun `a read after a line too long to hold gets every byte not handed out`() {
-        val input = chunked(Pieces("abc", "def")::read, held = Lines(mostBytes = 4))
+        val input = chunked(Pieces("abc", "def")::read, held = LinesAndRecords(mostBytes = 4))
         val _ = input.lines(maxLineBytes = null).toList()
         val into = ByteArray(16)
         val read = mutableListOf<Byte>()

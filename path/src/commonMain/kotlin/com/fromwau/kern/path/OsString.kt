@@ -72,7 +72,7 @@ internal fun osStringOrNull(
     bytes: ByteArray,
     flavour: Flavour,
 ): OsString? = when {
-    flavour == Flavour.Windows && !bytes.isWellFormedWtf8() -> null
+    bytes.isRefusedAsNotWtf8(flavour) -> null
     else -> OsString(bytes.copyOf())
 }
 

@@ -8,7 +8,7 @@ import com.fromwau.kern.path.cutToPrint
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.hostFlavour
-import com.fromwau.kern.path.isWellFormedWtf8
+import com.fromwau.kern.path.isRefusedAsNotWtf8
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.text.MAX_NAME_BYTES
 import com.fromwau.kern.text.OneNameProblem
@@ -51,7 +51,7 @@ internal fun OsString.plainNameProblem(flavour: Flavour = hostFlavour): NameProb
     val units = encodedBytes()
     return when {
         NUL_UNIT in units -> NameProblem.Nul
-        flavour == Flavour.Windows && !isWellFormedWtf8() -> NameProblem.NotWtf8
+        isRefusedAsNotWtf8(flavour) -> NameProblem.NotWtf8
         units.isEmpty() -> NameProblem.Empty
         this == CURRENT_DIR -> NameProblem.Dot
         this == PARENT_DIR -> NameProblem.DotDot

@@ -16,11 +16,11 @@ import com.fromwau.kern.result.ResultError
  * @param held where the bytes read past a line or record wait, and how many it may hold.
  */
 @InternalKernApi
-public class ChunkedLines<E : ResultError>(
+public class ChunkedLinesAndRecords<E : ResultError>(
     chunkBytes: Int,
     private val readChunk: (buffer: ByteArray) -> Result<Int, E>,
     private val tooLong: (limitBytes: Long, atLeastBytes: Long) -> E,
-    private val held: Lines = Lines(),
+    private val held: LinesAndRecords = LinesAndRecords(),
 ) {
     // Made on the first line or record read, so an input only ever read as raw bytes holds none.
     private val buffer by lazy(LazyThreadSafetyMode.NONE) { ByteArray(chunkBytes) }

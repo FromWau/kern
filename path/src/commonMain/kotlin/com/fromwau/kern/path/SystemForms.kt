@@ -16,26 +16,27 @@ public fun OsString.toCBytesOrNull(): ByteArray? = if (units.contains(0)) null e
 
 /**
  * This name as the UTF-16 a Windows `W` call takes, each lone surrogate kept; `OsString(text)` turns it back when the
- * units are WTF-8, while other units, see [isWellFormedWtf8], come out as another name.
+ * units are WTF-8, while other units, see [isRefusedAsNotWtf8], come out as another name.
  */
 @InternalKernApi
 public fun OsString.toWideString(): String = units.wtf8ToUtf16()
 
 /**
- * Whether this name's units are WTF-8, which [toWideString] spells exactly. Other units, which only a record read from
- * a byte stream can hold, come out there as another name, each byte outside UTF-8 as U+FFFD and a pair written as its
- * two halves as that pair, so a Windows call would reach the file of that name.
+ * Whether a call on [flavour] refuses this name as not WTF-8: on Windows, units that are not WTF-8, which only a record
+ * read from a byte stream can hold, come out in [toWideString] as another name, each byte outside UTF-8 as U+FFFD and a
+ * pair written as its two halves as that pair, so a Windows call would reach the file of that name. Every other
+ * flavour takes any units.
  */
 @InternalKernApi
-public fun OsString.isWellFormedWtf8(): Boolean = units.isWellFormedWtf8()
+public fun OsString.isRefusedAsNotWtf8(flavour: Flavour): Boolean = units.isRefusedAsNotWtf8(flavour)
 
-/** [OsString.isWellFormedWtf8] for a path. */
+/** [OsString.isRefusedAsNotWtf8] for a path, on its own flavour. */
 @InternalKernApi
-public fun Path.isWellFormedWtf8(): Boolean = units.isWellFormedWtf8()
+public fun Path.isRefusedAsNotWtf8(): Boolean = units.isRefusedAsNotWtf8(flavour)
 
 /**
  * This path as the UTF-16 a Windows `W` call takes, lone surrogates kept; `Path(text, Flavour.Windows)` reads it back
- * when the units are WTF-8, while other units, see [isWellFormedWtf8], come out as another path.
+ * when the units are WTF-8, while other units, see [isRefusedAsNotWtf8], come out as another path.
  */
 @InternalKernApi
 public fun Path.toWideString(): String = units.wtf8ToUtf16()

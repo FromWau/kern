@@ -8,7 +8,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
-import com.fromwau.kern.text.ChunkedLines
+import com.fromwau.kern.text.ChunkedLinesAndRecords
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 
@@ -149,7 +149,7 @@ internal class SourceReadFile(
     private val source: FileSource,
 ) : ReadFile {
     private val staged = Buffer()
-    private val input = ChunkedLines<FileError>(
+    private val input = ChunkedLinesAndRecords<FileError>(
         CHUNK_BYTES,
         readChunk = { readSource(it) },
         tooLong = { limit, atLeast -> FileError.TooLarge(path, limit, atLeast) },

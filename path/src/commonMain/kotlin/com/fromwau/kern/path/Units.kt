@@ -55,6 +55,9 @@ internal fun ByteArray.isWellFormedWtf8(): Boolean {
     return true
 }
 
+/** Whether [flavour] refuses these units as not WTF-8, which only Windows does. */
+internal fun ByteArray.isRefusedAsNotWtf8(flavour: Flavour): Boolean = flavour == Flavour.Windows && !isWellFormedWtf8()
+
 /** The UTF-16 these WTF-8 units spell, each lone surrogate kept and each ill-formed part one U+FFFD. */
 internal fun ByteArray.wtf8ToUtf16(): String {
     val text = StringBuilder(size)

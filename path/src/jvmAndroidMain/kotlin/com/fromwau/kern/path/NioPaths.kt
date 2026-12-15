@@ -24,8 +24,9 @@ private val rootDirectory: java.nio.file.Path = Paths.get("/")
 
 /**
  * This path as a java.nio path naming the same entry, or null when the units hold a NUL, the path is of another
- * flavour than the host's, or, on Windows, nio refuses it. Repeated and trailing separators are dropped, as nio's
- * parser drops them; a relative path stays relative, its `.` and `..` kept.
+ * flavour than the host's, or, on Windows, its units are not WTF-8, so its UTF-16 would name another entry, or nio
+ * refuses it. Repeated and trailing separators are dropped, as nio's parser drops them; a relative path stays
+ * relative, its `.` and `..` kept.
  *
  * On POSIX hosts a path the JDK's charset cannot spell (any name that is not UTF-8, or `café` under `LANG=C`, where
  * `Paths.get` throws `InvalidPathException`) is built from its file URI, each byte escaped, which the JDK decodes to
@@ -33,9 +34,13 @@ private val rootDirectory: java.nio.file.Path = Paths.get("/")
  * turns into NFD (JDK source, not run here). On Windows the UTF-16 text goes to `Paths.get` (JDK source, not run here).
  */
 @InternalKernApi
-public fun Path.toJavaPathOrNull(): java.nio.file.Path? {
-    if (flavour != hostFlavour) return null
+public fun Path.toJavaPathOrNull(): java.nio.file.Path? = toJavaPathOrNull(hostFlavour)
+
+/** [toJavaPathOrNull] on a host of [host]'s flavour, so a test reaches the Windows rules on any host. */
+internal fun Path.toJavaPathOrNull(host: Flavour): java.nio.file.Path? {
+    if (flavour != host) return null
     if (flavour == Flavour.Windows) {
+        if (isRefusedAsNotWtf8()) return null
         return try {
             Paths.get(toWideString())
         } catch (_: InvalidPathException) {

@@ -136,8 +136,8 @@ check(path.toString() == "caf\uFFFD")
   text but for a backslash, which prints doubled, so a Windows path shows `C:\\a`. Two paths that differ print apart.
   A path prints whole, never cut, and so does an `OsString` that is a value, such as an argv word in an `exec` error
   or a variable's value in an `env` or `dirs` error. Only a file or folder name on its own, such as the `name` of a
-  `BadName`, and each name in a `MirrorReport` line or in the path of a `NameTooLong`, is cut past 64 characters, so
-  two long names that differ only after the cut can print alike.
+  `BadName`, and each name in a `MirrorReport` line or in the path of a `NameTooLong`, is cut past 64 characters,
+  never inside an escape such as `\xE9`, so two long names that differ only after the cut can print alike.
 - `toEscapedString()` on an `OsString` or a `Path` gives that escaped form, for a library's own errors and logs.
 
 ## Bridges to kotlinx-io

@@ -4,20 +4,20 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
-import com.fromwau.kern.text.ChunkedLines
+import com.fromwau.kern.text.ChunkedLinesAndRecords
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 
 /**
- * Standard input, read through one [ChunkedLines] under a lock, so [readAll], [lines] and the records share what was
- * read ahead and calls from several threads take turns. [readChunk] reads the system's next bytes: how many, 0 at the
- * end.
+ * Standard input, read through one [ChunkedLinesAndRecords] under a lock, so [readAll], [lines] and the records share
+ * what was read ahead and calls from several threads take turns. [readChunk] reads the system's next bytes: how many,
+ * 0 at the end.
  */
 @InternalKernApi
 public class StandardInput(readChunk: (buffer: ByteArray) -> Result<Int, ReadError>) {
     private val lock = reentrantLock()
-    private val input = ChunkedLines(READ_CHUNK_BYTES, readChunk, ReadError::TooLarge)
+    private val input = ChunkedLinesAndRecords(READ_CHUNK_BYTES, readChunk, ReadError::TooLarge)
 
     /** [Terminal.readIn]: what is held, then the rest of the input. */
     public fun readAll(maxBytes: Long?): Result<ByteArray, ReadError> = lock.withLock {
