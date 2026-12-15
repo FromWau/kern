@@ -34,8 +34,11 @@ class WasiPipeJvmTest {
     }
 
     @Test
-    fun `a write into a full pipe under wasmtime whose reader goes is BrokenPipe`() {
-        assertEquals(Run(0, "BrokenPipe(stream=Out)", 4), closed(WasiRuntime.Wasmtime.command(child), Stream.Out))
+    fun `a write into a full pipe under wasmtime whose reader goes is Refused as InputOutput`() {
+        assertEquals(
+            Run(0, "Refused(stream=Out, cause=InputOutput, errno=29)", 4),
+            closed(WasiRuntime.Wasmtime.command(child), Stream.Out),
+        )
     }
 
     private data class Run(val code: Int, val report: String, val bytesRead: Int)

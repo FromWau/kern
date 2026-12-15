@@ -4,6 +4,8 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeHostTest
 import org.jetbrains.kotlin.gradle.targets.js.EnvSpec
+import org.jetbrains.kotlin.gradle.targets.wasm.wasmtime.WasmtimeEnvSpec
+import org.jetbrains.kotlin.gradle.targets.wasm.wasmtime.WasmtimePlugin
 import org.jetbrains.kotlin.konan.target.KonanTarget
 
 // The Android namespace and framework name are derived from the Gradle project name, like the coordinates
@@ -171,6 +173,8 @@ kotlin.targets.withType<KotlinNativeTarget>()
         tasks.named("allTests") { dependsOn(run) }
         tasks.named("check") { dependsOn(run) }
     }
+
+plugins.withType<WasmtimePlugin> { the<WasmtimeEnvSpec>().version.set(catalogVersion("wasmtime")) }
 
 // Tests reach native code through the FFM API, which the JDK warns about on every run unless it is enabled.
 tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }

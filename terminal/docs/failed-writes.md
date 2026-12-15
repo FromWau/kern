@@ -78,8 +78,18 @@ that overrides only `writeResult()` reports at most the stream that one names.
 - **A non-blocking stdout.** On native, a process sharing the pipe, such as Node, can make it non-blocking. A write
   it cannot take yet is then `Refused(WouldBlock)`, as POSIX `write` reports it, and the bytes after the ones that
   fit are not written; kern does not wait, as neither Rust nor C's stdio does. Under Node, the WASI module included,
-  the write waits for the reader instead, so every byte arrives and there is no `WouldBlock`. wasmtime answers such a
-  write with `EIO`: `Refused(InputOutput)`.
+  the write waits for the reader instead, so every byte arrives and there is no `WouldBlock`.
+- **wasmtime and a non-blocking stdout.** When the parent hands wasmtime a pipe it made non-blocking (`O_NONBLOCK`)
+  and the reader falls behind until the pipe is full, wasmtime answers the write with `EIO`, so kern reports
+  `Refused(InputOutput)` after the bytes that fit. kern does not wait on it: `EIO` is a real I/O error in POSIX, not a
+  "try again", and wasmtime does not say how many bytes of the failed call it already wrote. The cause is in
+  wasmtime (46.0.1 and 51.0.1 alike): its stdout stream gets `EAGAIN` from the host's `write`, and its table of
+  system errors has no entry for `EAGAIN`, so the error falls through to `EIO`. A blocking pipe, the usual case,
+  never meets it, and neither does a reader that keeps up.
+- **wasmtime and a closed pipe.** From wasmtime 48.0.0 on, a write after the reader closed the pipe is `EIO` too, so
+  `yourtool | head -1` reports `Refused(InputOutput)` where Node and wasmtime before 48.0.0 give `BrokenPipe`.
+  wasmtime turns the host's `EPIPE` into a closed stream, and its preview1 layer answers every closed stream with
+  `EIO`.
 - **JVM and Android.** `Unknown` carries the JDK's exception.
 
 The JVM raises every failed write as the same exception, without the system's error code, so it cannot tell a

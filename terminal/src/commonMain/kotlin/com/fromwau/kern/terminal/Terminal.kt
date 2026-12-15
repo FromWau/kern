@@ -205,7 +205,9 @@ public sealed interface WriteError : ResultError {
      * The system refused the write for [cause], read from the error number [errno] it set. The causes a write can
      * meet: [SystemCause.NoSpace] (`ENOSPC`, `EDQUOT`), [SystemCause.BadDescriptor] (`EBADF`, as after `>&-`),
      * [SystemCause.FileTooLarge] (`EFBIG`, past `ulimit -f`, once kern:process's `handleWriteSignals()` keeps `SIGXFSZ`
-     * from ending the process first), [SystemCause.InputOutput] (`EIO`, a failing device or a terminal that hung up),
+     * from ending the process first), [SystemCause.InputOutput] (`EIO`, a failing device or a terminal that hung up;
+     * under wasmtime also a full pipe its parent made non-blocking, which kern does not wait on, and from 48.0.0 on a
+     * closed pipe),
      * [SystemCause.WouldBlock] (`EAGAIN`, a non-blocking stream that is full; native only, as kern waits where Node or
      * a WASI host answers it), [SystemCause.Denied] (`EPERM`, `EACCES`), [SystemCause.InvalidInput] (`EINVAL`),
      * [SystemCause.WriteZero] (a WASI host that took none of the bytes, or a Windows console that took none of the

@@ -59,3 +59,33 @@ jobs:
             **/build/test-results/mingwX64Test/
           if-no-files-found: ignore
           retention-days: 14
+
+  node-tests:
+    name: JS, Wasm and WASI tests on Node.js on Windows Server 2025
+    # kern's Node code takes Windows paths and, for file locks, will reach Windows calls through node:ffi (todo 120).
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Run web tests on Node.js
+        shell: pwsh
+        run: .\gradlew.bat jsTest wasmJsTest wasmWasiNodeTest --continue
+
+      - name: Upload test reports
+        if: ${{ (failure()) && !env.ACT }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-node-test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
