@@ -46,13 +46,14 @@ dependencies {
 - It answers for every name in the map as given, an empty name and names holding `=` or NUL too, which `SystemVariables`
   never sets. A name matches exactly, whatever the host.
 - `FakeVariables.ofOs(map)` takes names and values as `OsString`s, for a value that is not valid text, such as a POSIX
-  folder name whose bytes are not UTF-8: `getOs` answers it as given and `variables[name]` as
-  `VariableError.NotText`.
+  folder name whose bytes are not UTF-8: `getOs` answers it as given, `variables[name]` as `VariableError.NotText` and
+  `all()` as `VariablesError.NotText`.
 
 ## Breaking changes
 
 - `FakeVariables` implements `getOs` and `allOs` of the new `Variables`; `variables[name]` is a
-  `Result<String, VariableError>` and `all()` is gone (see [`kern:env`](../env/README.md#breaking-changes)).
+  `Result<String, VariableError>` and `all()` a `Result<Map<String, String>, VariablesError>` (see
+  [`kern:env`](../env/README.md#breaking-changes)).
 
 ## License
 

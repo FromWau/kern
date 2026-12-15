@@ -26,13 +26,6 @@ class ReadmeSnippets {
     }
 
     @Test
-    fun `the arguments sample falls back to the words main was not handed`() {
-        val args = emptyArray<String>()
-        val words = args.toList().ifEmpty { arguments().getOrElse { emptyList() } }
-        println("arguments: $words")
-    }
-
-    @Test
     fun `the working directory sample falls back to the relative folder`() {
         val folder: Path = workingDirectory().getOrElse { Path(".") }
         println("working directory: $folder")

@@ -1,10 +1,9 @@
 # env
 
 Read environment variables from Kotlin Multiplatform: one by name, or all of them, as the system holds them or as
-text, the shape of Rust's `std::env::var_os`, `vars_os` and `var`. Code that reads them takes a `Variables`, so the
-program hands it the real environment and a test hands it a fake from [`env-test`](../env-test/README.md). It also
-names the process's [working directory](#the-working-directory) and reads the program's [arguments](#the-arguments)
-outside `main`.
+text, the shape of Rust's `std::env::var_os`, `vars_os`, `var` and `vars`. Code that reads them takes a `Variables`, so
+the program hands it the real environment and a test hands it a fake from [`env-test`](../env-test/README.md). It also
+names the process's [working directory](#the-working-directory).
 
 **Targets:** JVM, Android, linuxX64, js, wasmJs and wasmWasi.
 
@@ -51,9 +50,8 @@ dependencies {
 ```
 
 - KMP consumers put it in `commonMain`.
-- `Variables`, `SystemVariables`, `VariableError`, `workingDirectory`, `argumentsOs`, `arguments` and `splitPaths` are in
-  the package `com.fromwau.kern.env`. `OsString` and `Path` come from [`kern:path`](../path/README.md), an `api`
-  dependency.
+- `Variables`, `SystemVariables`, `VariableError`, `VariablesError`, `workingDirectory` and `splitPaths` are in the package `com.fromwau.kern.env`. `OsString` and `Path` come from
+  [`kern:path`](../path/README.md), an `api` dependency.
 - Needs what [every kern module needs](../README.md#requirements).
 
 ## Breaking changes
@@ -62,12 +60,12 @@ dependencies {
   `Result<String, VariableError>`, as Rust's `env::var` answers: `VariableError.NotPresent` when the variable is not
   set, `VariableError.NotText(value)` when its value is not valid Unicode. `getOs(name)` is the old shape without the
   loss: the value as an `OsString`, or null.
-- `all()` is gone; `allOs()` lists every variable as `OsString`s. Rust's `env::vars()` panics on a variable that is not
-  text, and kern never throws: read `allOs()` and turn each name or value into text with `toStringOrNull()` where you
-  need it.
+- `all()` was `Map<String, String>`, decoded with `�`. It is now a `Result<Map<String, String>, VariablesError>`:
+  `VariablesError.NotText(name, value)` for the first variable whose name or value is not valid Unicode, where Rust's
+  `env::vars()` panics. `allOs()` lists every variable as `OsString`s, without the loss.
 - A `Variables` of your own implements `getOs` and `allOs`; `get` follows from `getOs`.
-- `arguments()` no longer decodes a word with `�`: a word that is not text is `ArgumentsError.NotText(index, word)`.
-  `argumentsOs()` gives every word as an `OsString`.
+- The argument API is removed: `argumentsOs()`, `arguments()` and `ArgumentsError`. kern does no command line; reading
+  the program's arguments moved to klap.
 
 ## How it behaves
 
@@ -76,9 +74,11 @@ dependencies {
   `VariableError.NotText`. In `SystemVariables` a name that is empty or holds `=` or NUL is never set.
 - `allOs()` is every variable that is set, names and values as the system holds them. A name that is not valid text is
   listed too; on POSIX no `String` can ask for one whose bytes are not UTF-8. Unlike Rust's `vars_os`, it leaves out an
-  entry whose name is empty, such as Windows' hidden per-drive `=C:`, since no `getOs` could ask for it.
-- `variables[name]` and `arguments()` add no lossy decoding of their own. Where the platform hands over only decoded
-  text (below), a part that is not text is already `�` and reads as text.
+  entry whose name starts with `=`, such as Windows' hidden per-drive `=C:`, since no `getOs` could ask for it.
+- `all()` is every variable as text, in the order `allOs()` lists them, or `VariablesError.NotText(name, value)` for the
+  first whose name or value is not valid Unicode.
+- `variables[name]` and `all()` add no lossy decoding of their own. Where the platform hands over only
+  decoded text (below), a part that is not text is already `�` and reads as text.
 - `SystemVariables` reads the environment anew on every call, except on the JVM, so a variable set since the start is
   seen where the platform lets a process set one. The JVM reads the copy the JDK takes once, by its first read of the
   environment; Android reads the live one.
@@ -134,36 +134,6 @@ val folder: Path = workingDirectory().getOrElse { Path(".") }
 - A name that is not valid UTF-8, or UTF-16 on Windows, comes back as the bytes or units the system holds, so the
   path names the same folder. On the JVM where it answers `user.dir`, such a name loses each byte the JDK cannot
   decode.
-
-## The arguments
-
-`argumentsOs()` reads the program's arguments without its own name, the words Kotlin hands `main(args)`, as the system
-holds them, as Rust's `std::env::args_os().skip(1)` does, from anywhere. `arguments()` reads them as text, as Rust's
-`std::env::args().skip(1)` does: a word that is not valid Unicode is `ArgumentsError.NotText`, naming its index and the
-word. Its use is the targets where Kotlin leaves `main(args)` empty: wasmJs
-and WASI always, and JS unless the build passes them with `nodejs { passCliArgumentsToMainFunction() }`.
-
-```kotlin
-import com.fromwau.kern.env.arguments
-import com.fromwau.kern.result.getOrElse
-
-fun main(args: Array<String>) {
-    val words = args.toList().ifEmpty { arguments().getOrElse { emptyList() } }
-}
-```
-
-- Linux and Android native read `/proc/self/cmdline`. Apple asks Foundation's `NSProcessInfo.arguments`, which
-  decodes them itself. Windows splits the Unicode `GetCommandLineW` with `CommandLineToArgvW`.
-- Node answers `process.argv` without Node's path and the script's, on JS and wasmJs. WASI answers `args_get`
-  without its first word, the program's name. Kotlin's own Node.js loader for WASI passes Node's whole `process.argv`
-  as the WASI arguments, so under it the script's path comes first.
-- The JVM and Android hand the arguments to `main` alone, and a browser page has none: both answer
-  `ArgumentsError.Unsupported`. Any other refusal is `ArgumentsError.Refused`, with the system's cause and error
-  number.
-- A word that is not valid text keeps the bytes on Linux, Android native and WASI, and the UTF-16 units on Windows, a
-  lone surrogate included. Node and Apple hand over only decoded text, so there such a word arrives with one `�`
-  (U+FFFD) for each bad sequence already: Node decodes `process.argv` as UTF-8, and Foundation decodes
-  `NSProcessInfo.arguments` itself, as the C `argv` behind it (`_NSGetArgv`) is in the macOS bindings only.
 
 ## License
 

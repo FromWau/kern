@@ -1,9 +1,16 @@
+@file:OptIn(InternalKernApi::class)
+
 package com.fromwau.kern.env.test
 
 import com.fromwau.kern.env.VariableError
+import com.fromwau.kern.env.VariablesError
 import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.fromSystemBytes
+import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -34,5 +41,46 @@ class FakeVariablesTest {
     @Test
     fun `an empty fake has nothing set`() {
         assertEquals(emptyMap(), FakeVariables().allOs())
+    }
+
+    @Test
+    fun `a fake whose variables are all text reads whole as text in its order`() {
+        val variables = FakeVariables(linkedMapOf("LANG" to "de_AT.UTF-8", "EMPTY" to "", "HOME" to "/home/a"))
+
+        val all = variables.all()
+
+        assertEquals(Ok(mapOf("LANG" to "de_AT.UTF-8", "EMPTY" to "", "HOME" to "/home/a")), all)
+        assertEquals(listOf("LANG", "EMPTY", "HOME"), all.getOrNull()?.keys?.toList())
+    }
+
+    @Test
+    fun `reading all as text fails on the first entry whose value is not UTF-8 and names it`() {
+        val bad = OsString.fromSystemBytes(byteArrayOf('a'.code.toByte(), 0xFF.toByte()))
+        val variables = FakeVariables.ofOs(
+            linkedMapOf(
+                OsString("LANG") to OsString("C"),
+                OsString("RAW") to bad,
+                OsString("LATER") to OsString.fromSystemBytes(byteArrayOf(0xFE.toByte())),
+            ),
+        )
+
+        assertEquals(Err(VariablesError.NotText(OsString("RAW"), bad)), variables.all())
+    }
+
+    @Test
+    fun `reading all as text fails on an entry whose name is not text and names it`() {
+        // A lone surrogate is not text on any host; built from its code, as Kotlin/JS may write a literal one as `?`.
+        val name = OsString("KERN_${Char(0xD800)}")
+        val variables = FakeVariables.ofOs(linkedMapOf(OsString("LANG") to OsString("C"), name to OsString("value")))
+
+        assertEquals(Err(VariablesError.NotText(name, OsString("value"))), variables.all())
+    }
+
+    @Test
+    fun `a name or value that is not text prints escaped in the error`() {
+        val value = OsString.fromSystemBytes(byteArrayOf(0xFF.toByte()))
+        val error = VariablesError.NotText(OsString("RAW"), value)
+
+        assertEquals("NotText(name=RAW, value=${value.toEscapedString()})", error.toString())
     }
 }

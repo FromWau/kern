@@ -12,7 +12,8 @@ import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.text.wellFormed
 
 /**
- * Environment variables, read one by name or all at once, the shape of Rust's `std::env::var_os`, `vars_os` and `var`.
+ * Environment variables, read one by name or all at once, the shape of Rust's `std::env::var_os`, `vars_os`, `var` and
+ * `vars`.
  *
  * Code that reads variables takes a [Variables], so the program hands it [SystemVariables] and a test a fake with the
  * variables it chooses:
@@ -43,6 +44,22 @@ public interface Variables {
         val value = getOs(name) ?: return Err(VariableError.NotPresent)
         return value.toStringOrNull()?.let(::Ok) ?: Err(VariableError.NotText(value))
     }
+
+    /**
+     * Every variable that is set as text, in the order [allOs] lists them, as Rust's `vars` reads them:
+     * [VariablesError.NotText] for the first whose name or value is not valid Unicode, where Rust's `vars` panics. It
+     * adds no lossy decoding of its own, as [get] adds none.
+     */
+    public fun all(): Result<Map<String, String>, VariablesError> {
+        val text = LinkedHashMap<String, String>()
+        for ((name, value) in allOs()) {
+            val textName = name.toStringOrNull()
+            val textValue = value.toStringOrNull()
+            if (textName == null || textValue == null) return Err(VariablesError.NotText(name, value))
+            text[textName] = textValue
+        }
+        return Ok(text)
+    }
 }
 
 /** Why [Variables.get] has no text to give, as Rust's `VarError` says. */
@@ -56,13 +73,22 @@ public sealed interface VariableError : ResultError {
     }
 }
 
+/** Why [Variables.all] has no text to give. */
+public sealed interface VariablesError : ResultError {
+    /** The variable [name] is set to [value], and one of them is not valid Unicode. */
+    public data class NotText(val name: OsString, val value: OsString) : VariablesError {
+        override fun toString(): String = printed("NotText", "name" to name, "value" to value)
+    }
+}
+
 /**
  * This process's environment, read anew on every call except on the JVM, which reads one copy. A name that is empty or
- * holds `=` or NUL is never set. [allOs] leaves out an entry whose name is empty, such as Windows' hidden per-drive
- * `=C:`, which Rust's `vars_os` lists: no call to [getOs] could ask for it. On a Windows host a name matches in any case, in a native build, on the JVM and on
- * Node alike, as Windows, `System.getenv(name)` and Node's `process.env` match it: each UTF-16 unit by its one-to-one
- * uppercase, so `ß` is not `SS`. Of two stored names that match, the first [allOs] lists counts, and [allOs] keeps each
- * name as stored. On every other host a name matches exactly, as POSIX has it.
+ * holds `=` or NUL is never set. [allOs] leaves out an entry whose name starts with `=`, such as Windows' hidden
+ * per-drive `=C:`, which Rust's `vars_os` lists: no call to [getOs] could ask for it. On a Windows host a name matches
+ * in any case, in a native build, on the JVM and on Node alike, as Windows, `System.getenv(name)` and Node's
+ * `process.env` match it: each UTF-16 unit by its one-to-one uppercase, so `ß` is not `SS`. Of two stored names that
+ * match, the first [allOs] lists counts, and [allOs] keeps each name as stored. On every other host a name matches
+ * exactly, as POSIX has it.
  *
  * Names and values are kept as the system holds them, so one that is not valid text survives: the bytes on Linux,
  * Android native, Apple and WASI, the UTF-16 units on Windows, lone surrogates included. Where the platform hands over

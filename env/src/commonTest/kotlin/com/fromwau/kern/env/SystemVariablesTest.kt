@@ -45,4 +45,19 @@ class SystemVariablesTest {
         val textNamed = SystemVariables.allOs().filterKeys { it.toStringOrNull() != null }
         assertEquals(textNamed, textNamed.mapValues { (name, _) -> SystemVariables.getOs(name.toString()) })
     }
+
+    @Test
+    fun `all answers what allOs holds as text or names its first entry that is not`() {
+        val entries = SystemVariables.allOs().entries
+        val firstNotText = entries.firstOrNull { (name, value) ->
+            name.toStringOrNull() == null || value.toStringOrNull() == null
+        }
+        val expected = if (firstNotText == null) {
+            Ok(entries.associate { (name, value) -> name.toString() to value.toString() })
+        } else {
+            Err(VariablesError.NotText(firstNotText.key, firstNotText.value))
+        }
+
+        assertEquals(expected, SystemVariables.all())
+    }
 }
