@@ -45,7 +45,7 @@ internal actual fun moveLink(
  * by a second call: [text], slash kept, where it is [exact] with slashes after; else [exact], as when the link was
  * replaced between the two reads.
  */
-internal fun linkTargetOf(
+internal fun targetKeepingTrailingSlash(
     exact: OsString,
     text: String?,
 ): OsString {

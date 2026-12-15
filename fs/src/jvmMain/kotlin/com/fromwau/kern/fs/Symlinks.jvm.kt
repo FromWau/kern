@@ -3,13 +3,16 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 
-internal actual fun readLinkTarget(path: Path): OsString =
-    FfmFiles.here?.readLinkTarget(path) ?: nioCall(path, followLast = false) { readLinkTargetByNio(path) }
+internal actual fun readLinkTarget(path: Path): OsString = FfmFiles.calls().readLinkTarget(path)
 
 internal actual fun createLink(
     path: Path,
     target: Path,
 ): Exception? {
-    val calls = FfmFiles.here ?: return createLinkByNio(path, target)
+    val calls = try {
+        FfmFiles.calls()
+    } catch (e: NativeUnavailableFailure) {
+        return e
+    }
     return calls.symlink(path, target)
 }

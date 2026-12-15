@@ -8,7 +8,7 @@ import com.fromwau.kern.path.Path
 internal actual fun readLinkTarget(path: Path): OsString {
     val target = nioCall(path, followLast = false) { readLinkTargetByNio(path) }
     val text = path.toStringOrNull() ?: return target
-    return linkTargetOf(target, osCall(path) { Os.readlink(text) })
+    return targetKeepingTrailingSlash(target, osCall(path) { Os.readlink(text) })
 }
 
 // Os.symlink takes only text, so a name without an exact text goes through java.nio, which drops a trailing slash.
