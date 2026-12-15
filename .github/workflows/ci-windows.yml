@@ -62,7 +62,7 @@ jobs:
 
   node-tests:
     name: JS, Wasm and WASI tests on Node.js on Windows Server 2025
-    # kern's Node code takes Windows paths and, for file locks, will reach Windows calls through node:ffi (todo 120).
+    # kern's Node code takes Windows paths here, which no Linux runner exercises.
     runs-on: windows-2025
     timeout-minutes: 60
     steps:

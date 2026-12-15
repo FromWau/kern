@@ -18,6 +18,15 @@ class SystemFormsTest {
     fun `a path holding a NUL has no C string`() = assertNull(Path("a\u0000b").toCBytesOrNull())
 
     @Test
+    fun `a name is a C string of its units and one NUL`() {
+        assertContentEquals(bytes(0x61, 0xFF, 0x00), OsString.fromSystemBytes(bytes(0x61, 0xFF)).toCBytesOrNull())
+        assertContentEquals(bytes(0x00), OsString("").toCBytesOrNull())
+    }
+
+    @Test
+    fun `a name holding a NUL has no C string`() = assertNull(OsString("a\u0000b").toCBytesOrNull())
+
+    @Test
     fun `the encoded bytes are a copy`() {
         val path = Path("ab")
         path.encodedBytes()[0] = 0x7A

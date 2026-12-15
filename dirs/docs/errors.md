@@ -14,7 +14,7 @@ Part of [`dirs`](../README.md).
 | `HoldsNul(name, value)` | a factory made with `strict = true` read the environment variable `name` as `value`, which holds a NUL character |
 
 - In `NotAbsolute`, `NotPrivate`, `Blank` and `HoldsNul`, `value` is an `OsString`, the value as the system holds it;
-  printed, what is not text shows escaped (`\xFF`).
+  printed whole, what is not text shows escaped (`\xFF`).
 - In `UnableToResolve`, `kind` is a `DirKind`: `Home`, `Config`, `Cache` or `Temp`. `ignored` lists the variables
   read on the way that counted as unset, as `BaseDirs.ignored` does.
 - `InvalidAppName` means empty, `.`, `..`, holding `/` (or `\` on Windows), a NUL or half of a surrogate pair standing

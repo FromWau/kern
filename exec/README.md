@@ -312,10 +312,11 @@ cases alone. `stop` returns `Result<Unit, ExecError>`, and a `Failed` event carr
 | `TimedOut(after, stdout, stderr)` | `run` in [`exec-coroutines`](../exec-coroutines/README.md) | the command still ran at the timeout; it was stopped, and both streams hold what they had got |
 | `Detached` | `awaitExit` in [`exec-coroutines`](../exec-coroutines/README.md) | no exit is left to read: the child was detached, or its events were read to the end |
 
-`program` is the name as given in the argv, an `OsString`, and `argv` the command's own; each prints what is not
-text escaped (`\xFF`), so two names that differ always print apart. Where the system refused a call, `cause` is kern's `SystemCause` for it
-and `errno` the raw error number beside it, null only where the system gave none; each case's KDoc lists the causes it
-can carry. kern holds no English text for an error: decide the words where you show it, from the type.
+`program` is the name as given in the argv, an `OsString`, and `argv` the command's own; each prints whole, what is
+not text escaped (`\xFF`), so two that differ always print apart. Where the system refused a call, `cause` is kern's
+`SystemCause` for it and `errno` the raw error number beside it, null only where the system gave none; each case's
+KDoc lists the causes it can carry. kern holds no English text for an error: decide the words where you show it, from
+the type.
 
 ## Sharp edges
 

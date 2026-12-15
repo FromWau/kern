@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.io.IOException
 
@@ -160,7 +161,7 @@ class FileErrorTest {
     }
 
     @Test
-    fun `an InvalidRelativePath prints an entry over 64 characters cut with its length in bytes and keeps the entry`() {
+    fun `an InvalidRelativePath prints an entry whole and cuts only each name over 64 characters`() {
         val long = "é".repeat(150)
         val folder = Path("/a")
         val error = FileError.InvalidRelativePath(folder, OsString(long), assertNotNull(long.relativePathProblem()))
@@ -171,6 +172,20 @@ class FileErrorTest {
             error.toString(),
         )
         assertEquals(OsString(long), error.entry)
+    }
+
+    @Test
+    fun `two InvalidRelativePath entries that differ past 64 characters print apart`() {
+        val deep = "x/".repeat(40)
+        val folder = Path("/a")
+        fun printed(entry: String) =
+            FileError.InvalidRelativePath(folder, OsString(entry), assertNotNull(entry.relativePathProblem())).toString()
+
+        val one = printed("$deep../a")
+        val other = printed("$deep../b")
+
+        assertNotEquals(one, other)
+        assertTrue("entry=${deep}../a," in one)
     }
 
     @Test

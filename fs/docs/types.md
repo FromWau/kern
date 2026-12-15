@@ -43,7 +43,7 @@ Part of [`fs`](../README.md).
 - When a folder on the way, or the file a link leads to, was refused, it prints as
   `Refused(/srv/app for /srv/app/config/app.toml: OtherOwner)`.
 - Printed, `BadName`, `InvalidRelativePath` and `NameTooLong` cut a name over 64 characters, followed by its length in
-  bytes. The fields keep the name whole.
+  bytes; an `InvalidRelativePath` prints its entry whole and cuts each name in it. The fields keep the name whole.
 
 ## Tasks
 
@@ -136,7 +136,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `LockLost(path)` | `check()` of a lock still held found it no longer on the file at the path |
 | `Closed(path)` | an `AppendFile`, `ReadFile`, `Writer` or `Reader` was used after `close()`, or a `FileOut` after its `writeStreamed` block |
 | `FolderReplaced(path)` | the root of a [`Writer`](writer.md) is gone or replaced, so the writer did nothing, or stopped a write under way |
-| `InvalidRelativePath(folder: Path, entry: String, problem: RelativePathProblem)` | the name a `Writer` was given is no relative path below its root |
+| `InvalidRelativePath(folder: Path, entry: OsString, problem: RelativePathProblem)` | the name a `Writer` was given is no relative path below its root |
 | `PendingBackup(path, backup: Leftover.Backup)` | a write found the backup of a killed in-place write, and wrote nothing |
 | `ChangedSince(path)` | a write given `unchangedSince` found the file changed since its stamp, and wrote nothing |
 | `OutputClash(path, firstRelative: Path)` | two entries of a `mirrorTo` source go to one output |

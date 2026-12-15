@@ -3,8 +3,7 @@
 Read environment variables from Kotlin Multiplatform: one by name, or all of them, as the system holds them or as
 text, the shape of Rust's `std::env::var_os`, `vars_os`, `var` and `vars`. Code that reads them takes a `Variables`, so
 the program hands it the real environment and a test, or a program that got its variables from elsewhere, hands it a
-`MapVariables`. It also
-names the process's [working directory](#the-working-directory).
+`MapVariables`. It also names the process's [working directory](#the-working-directory).
 
 **Targets:** JVM, Android, linuxX64, js, wasmJs and wasmWasi.
 
@@ -63,7 +62,8 @@ dependencies {
 ```
 
 - KMP consumers put it in `commonMain`.
-- `Variables`, `SystemVariables`, `MapVariables`, `VariableError`, `VariablesError`, `workingDirectory` and `splitPaths` are in the package `com.fromwau.kern.env`. `OsString` and `Path` come from
+- `Variables`, `SystemVariables`, `MapVariables`, `VariableError`, `VariablesError`, `workingDirectory` and
+  `splitPaths` are in the package `com.fromwau.kern.env`. `OsString` and `Path` come from
   [`kern:path`](../path/README.md), an `api` dependency.
 - Needs what [every kern module needs](../README.md#requirements).
 
@@ -78,7 +78,7 @@ dependencies {
   `env::vars()` panics. `allOs()` lists every variable as `OsString`s, without the loss.
 - `FakeVariables` of the removed `kern:env-test` is now `MapVariables` here, in the package `com.fromwau.kern.env`;
   `MapVariables(map)` and `MapVariables.ofOs(map)` are as they were.
-- A `Variables` of your own implements `getOs` and `allOs`; `get` follows from `getOs`.
+- A `Variables` of your own implements `getOs` and `allOs`; `get` follows from `getOs`, and `all()` from `allOs`.
 - The argument API is removed: `argumentsOs()`, `arguments()` and `ArgumentsError`. kern does no command line; reading
   the program's arguments moved to klap.
 
@@ -96,8 +96,6 @@ dependencies {
   entry whose name starts with `=`, such as Windows' hidden per-drive `=C:`, since no `getOs` could ask for it.
 - `all()` is every variable as text, in the order `allOs()` lists them, or `VariablesError.NotText(name, value)` for the
   first whose name or value is not valid Unicode.
-- `variables[name]` and `all()` add no lossy decoding of their own. Where the platform hands over only
-  decoded text (below), a part that is not text is already `�` and reads as text.
 - `SystemVariables` reads the environment anew on every call, except on the JVM, so a variable set since the start is
   seen where the platform lets a process set one. The JVM reads the copy the JDK takes once, by its first read of the
   environment; Android reads the live one.
@@ -107,12 +105,16 @@ dependencies {
   process was started with, whatever its locale; a variable a host process set or changed before starting the JVM
   keeps the JDK's reading.
 - Where the platform hands over only decoded text, a part that is not text arrives as `�` (U+FFFD) already, so
-  `getOs` holds that `�`: a JVM on a system other than Linux, which decodes as `System.getenv` does, with its locale;
-  Android, which reads `android.system.Os` as Android's JNI decodes it, since no Android API gives the bytes of the
-  live environment; Node, which decodes `process.env` as UTF-8 (`/proc/self/environ` would not follow a change to
-  `process.env`); and the names Apple lists from Foundation, whose values are still read as bytes. kern's tests run the
-  Android implementation only on the host JVM, where `android.system.Os` is a stub and it reads `System.getenv`
-  instead: the `Os` path is not tested, since kern has no device to run on.
+  `getOs` holds that `�` and `variables[name]` and `all()` read it as text. Those are a JVM on a system other than
+  Linux, which decodes as `System.getenv` does, with its locale; Node, which decodes `process.env` as UTF-8
+  (`/proc/self/environ` would not follow a change to `process.env`); and the names Apple lists from Foundation, whose
+  values are still read as bytes.
+- Android reads the live environment through `android.system.Os`, since no Android API gives its bytes. libcore hands
+  each entry to JNI's `NewStringUTF`, and only native code in the app can set an entry whose bytes are not Modified
+  UTF-8. Under CheckJNI, which is on in a debuggable app and on the emulator, such an entry aborts the process on the
+  first read of any variable, since that read lists the whole environment. Without CheckJNI it reads as whatever ART's
+  conversion makes of it. env's tests run the Android implementation only on the host JVM, where `android.system.Os`
+  is a stub and it reads `System.getenv` instead.
 - On a Windows host a name matches in any case, in a native (mingwX64) build, on the JVM and on Node alike, as
   `GetEnvironmentVariableW`, Rust's `env::var`, the JDK's `System.getenv(name)` and Node's `process.env` match it:
   `variables["PATH"]` reads the variable Windows stores as `Path`. Case is compared as Windows compares it, each UTF-16

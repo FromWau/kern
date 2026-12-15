@@ -6,6 +6,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cutToPrint
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.Ok
@@ -453,8 +454,8 @@ public sealed interface FileError : ResultError {
 
     /**
      * [entry], the name a [Writer] was given, is no relative path below its root [folder], for the [problem] given.
-     * Nothing was looked up or done. [path] is [folder]. Printed, a NUL in [entry] shows as `\0`, and an [entry] over
-     * 64 characters is cut there and followed by its length in bytes.
+     * Nothing was looked up or done. [path] is [folder]. Printed, a NUL in [entry] shows as `\0`, the [entry] shows
+     * whole, and only a name in it over 64 characters is cut there and followed by its length in bytes.
      */
     public data class InvalidRelativePath(
         val folder: Path,
@@ -464,7 +465,8 @@ public sealed interface FileError : ResultError {
         override val path: Path get() = folder
 
         override fun toString(): String {
-            val printed = printed("InvalidRelativePath", "folder" to folder, "entry" to entry, "problem" to problem)
+            val printed =
+                printed("InvalidRelativePath", "folder" to folder, "entry" to entry.namesCutToPrint(), "problem" to problem)
             return printed.replace("${Char(0)}", "\\0")
         }
     }

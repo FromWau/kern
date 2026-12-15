@@ -205,7 +205,8 @@ class BaseDirsFactoryLinuxTest {
             dataDirs = xdgDataDirs,
             configDirs = xdgConfigDirs,
         )
-        assertEquals(Ok(expected), BaseDirs.fromXdg(MapVariables(env), accountHome = Path("/home/account"), strict = true))
+        val dirs = BaseDirs.fromXdg(MapVariables(env), accountHome = Path("/home/account"), strict = true)
+        assertEquals(Ok(expected), dirs)
     }
 
     @Test
@@ -224,7 +225,8 @@ class BaseDirsFactoryLinuxTest {
         madeByUnits += folder
         assertEquals(0, memScoped { chmod(cPath(folder), 0b111_000_000.convert()) })
 
-        val dirs = BaseDirs.fromXdg(MapVariables(mapOf("XDG_RUNTIME_DIR" to runtime)), accountHome = Path("/home/account"))
+        val variables = MapVariables(mapOf("XDG_RUNTIME_DIR" to runtime))
+        val dirs = BaseDirs.fromXdg(variables, accountHome = Path("/home/account"))
 
         assertEquals(folder, dirs.assertSuccess().runtimeHome)
     }

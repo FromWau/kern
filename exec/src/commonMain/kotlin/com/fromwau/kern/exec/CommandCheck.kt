@@ -9,12 +9,10 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
 
-private const val NUL: Byte = 0
-
 /** What in this command no process can be given, as an [ExecError.InvalidCommand] says, or null when nothing. */
 internal fun Command.problem(): CommandProblem? {
     argv.forEachIndexed { index, argument ->
-        if (argument.holdsNul()) return CommandProblem.ArgumentHoldsNul(index)
+        if (argument.toCBytesOrNull() == null) return CommandProblem.ArgumentHoldsNul(index)
     }
     val variables = when (val environment = environment) {
         Environment.Inherit -> emptyMap()
@@ -23,7 +21,7 @@ internal fun Command.problem(): CommandProblem? {
     }
     for ((name, value) in variables) {
         nameProblemOf(name)?.let { return CommandProblem.BadEnvironmentName(name, it) }
-        if (value.holdsNul()) return CommandProblem.EnvironmentValueHoldsNul(name)
+        if (value.toCBytesOrNull() == null) return CommandProblem.EnvironmentValueHoldsNul(name)
     }
     if (workingDirectory?.let { it.toCBytesOrNull() == null } == true) return CommandProblem.WorkingDirectoryHoldsNul
     for ((stream, output) in listOf(ChildStream.Stdout to stdout, ChildStream.Stderr to stderr)) {
@@ -32,8 +30,6 @@ internal fun Command.problem(): CommandProblem? {
     }
     return null
 }
-
-private fun OsString.holdsNul(): Boolean = NUL in encodedBytes()
 
 /** `0666`, which the umask narrows: the mode a shell's `>` creates an output file with. */
 internal const val NEW_FILE_MODE: Int = 0b110_110_110

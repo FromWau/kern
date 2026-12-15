@@ -1,9 +1,10 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.env.splitPaths
 import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.toCBytesOrNull
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -43,8 +44,8 @@ internal class CheckedVariables(private val env: (String) -> OsString?) {
      */
     fun rootList(name: String): List<Path>? {
         val value = valueOf(name) ?: return null
-        val roots = value
-            .splitAtColons()
+        // An XDG list is cut at `:` on every host, as a POSIX `PATH` is.
+        val roots = splitPaths(value, Flavour.Posix)
             .filterNot { it.isBlank() }
             .mapNotNull { entry -> rootOrIgnored(name, entry) }
             .distinct()
@@ -56,7 +57,7 @@ internal class CheckedVariables(private val env: (String) -> OsString?) {
         name: String,
         value: OsString,
     ): Path? = when {
-        NUL in value.encodedBytes() -> ignore(name, value, IgnoredBecause.HoldsNul)
+        value.toCBytesOrNull() == null -> ignore(name, value, IgnoredBecause.HoldsNul)
         else -> Path(value).asRoot() ?: ignore(name, value, IgnoredBecause.NotAbsolute)
     }
 
@@ -80,21 +81,6 @@ internal class CheckedVariables(private val env: (String) -> OsString?) {
 /** Whether this is empty or only whitespace; a value that is not text never is. */
 private fun OsString.isBlank(): Boolean = toStringOrNull()?.isBlank() == true
 
-/** This value cut at each `:`, as an XDG list is on every host; `:` is one byte in any of its encodings. */
-private fun OsString.splitAtColons(): List<OsString> {
-    val units = encodedBytes()
-    val entries = mutableListOf<OsString>()
-    var start = 0
-    for (index in 0..units.size) {
-        if (index < units.size && units[index] != COLON) continue
-        entries += OsString.fromSystemBytes(units.copyOfRange(start, index))
-        start = index + 1
-    }
-    return entries
-}
-
-private const val COLON = ':'.code.toByte()
-
 /**
  * This answer with the variables [variables] ignored attached, to the roots or to the root that could not be had; or,
  * when [strict], the error for the first of them, as [toError] gives it.
@@ -117,8 +103,6 @@ internal fun Result<BaseDirs, DirsError>.withIgnored(
  * relative one would move with the working directory. A trailing separator is kept as written.
  */
 internal fun Path.asRoot(): Path? = takeIf { it.isAbsolute && it.toCBytesOrNull() != null }
-
-private const val NUL: Byte = 0
 
 /**
  * The XDG roots, the one rule every XDG layout resolves by: home from `$HOME`, else [accountHome], the account's own

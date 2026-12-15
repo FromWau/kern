@@ -15,8 +15,8 @@ import com.fromwau.kern.text.wellFormed
  * Environment variables, read one by name or all at once, the shape of Rust's `std::env::var_os`, `vars_os`, `var` and
  * `vars`.
  *
- * Code that reads variables takes a [Variables], so the program hands it [SystemVariables] and a test a fake with the
- * variables it chooses:
+ * Code that reads variables takes a [Variables], so the program hands it [SystemVariables] and a test a [MapVariables]
+ * with the variables it chooses:
  *
  * ```kotlin
  * fun locale(variables: Variables): String? = variables["LC_ALL"].getOrNull() ?: variables["LANG"].getOrNull()
@@ -37,8 +37,8 @@ public interface Variables {
     /**
      * The value of the variable [name] as text, as Rust's `var` reads it: [VariableError.NotPresent] when it is not
      * set, [VariableError.NotText] when its value is not valid Unicode. It adds no lossy decoding of its own; where the
-     * platform hands over only decoded text (Android, Node, a JVM off Linux, Apple's names: see [SystemVariables]), a
-     * part that is not text is already U+FFFD and reads as text.
+     * platform hands over only decoded text (see [SystemVariables]), a part that is not text is already U+FFFD and
+     * reads as text.
      */
     public operator fun get(name: String): Result<String, VariableError> {
         val value = getOs(name) ?: return Err(VariableError.NotPresent)
@@ -98,13 +98,17 @@ public sealed interface VariablesError : ResultError {
  *   through native code does not reach. A JVM on Linux reads the bytes the process started with from
  *   `/proc/self/environ`, as the JDK confirms them, whatever its locale; a variable a host process set or changed
  *   before starting the JVM keeps the JDK's reading. A JVM elsewhere decodes with its locale, as `System.getenv` does.
- * - Android reads the live environment through `Os`, which decodes it as Android's JNI does; a local unit test, where
- *   `Os` is a stub, reads the host JVM's environment through `System.getenv`.
  * - Node decodes `process.env` as UTF-8; `/proc/self/environ` would not follow a change to `process.env`.
  * - On macOS, iOS, tvOS and watchOS [allOs] takes its names from Foundation's list, which Apple describes as the
  *   environment the process was launched with and which decodes them, and reads each value live as bytes: it may lack
  *   a variable set since.
  * - A browser page has no environment, so nothing is set there.
+ *
+ * Android reads the live environment through `Os`, whose libcore code hands each entry to JNI's `NewStringUTF`. Only
+ * native code in the app can set an entry whose bytes are not Modified UTF-8. Under CheckJNI, which is on in a
+ * debuggable app and on the emulator, such an entry aborts the process on the first read of any variable, since that
+ * read lists the whole environment. Without CheckJNI it reads as whatever ART's conversion makes of it. A local unit
+ * test, where `Os` is a stub, reads the host JVM's environment through `System.getenv`.
  *
  * On Linux, Android, Android native and Apple it reads the process's environment as `getenv` does, without a lock: do
  * not run it while another thread changes the environment with `setenv`, `putenv`, `unsetenv` or Android's `Os.setenv`.

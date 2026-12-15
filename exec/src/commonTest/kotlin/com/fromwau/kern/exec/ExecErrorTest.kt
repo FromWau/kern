@@ -1,6 +1,7 @@
 package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toEscapedString
 import kotlin.test.Test
@@ -36,6 +37,17 @@ class ExecErrorTest {
         errors(odd)
             .zip(errors(lookAlike))
             .forEach { (one, other) -> assertNotEquals(one.toString(), other.toString()) }
+    }
+
+    @Test
+    fun `an argv word past 64 characters prints whole`() {
+        val word = "a".repeat(100)
+        val argv = listOf(OsString("echo"), OsString(word))
+
+        assertEquals(
+            "StartFailed(argv=[echo, $word], cause=Denied, errno=13)",
+            ExecError.StartFailed(argv, SystemCause.Denied, errno = 13).toString(),
+        )
     }
 
     private fun errors(path: Path): List<ExecError> = listOf(

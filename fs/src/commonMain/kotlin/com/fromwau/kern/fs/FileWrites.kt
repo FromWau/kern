@@ -1224,15 +1224,15 @@ internal fun AutoCloseable.closeQuietly() {
     }
 }
 
-
 /**
  * Why this path, ending in a separator, names no folder, given [looked], its lookup: that lookup's error, or NotFound
  * where something other than a folder is there; null when it ends in none or a folder is there. A trailing separator
  * names a folder, as POSIX reads it, so a write never lands on a file the path did not name.
  */
-internal fun Path.notAFolderNamed(looked: Result<Found, FileError.LookupError>): Result.Error<FileError.LookupError>? =
-    when {
-        !hasTrailingSeparator -> null
-        (looked as? Result.Success)?.value?.type == FileType.Directory -> null
-        else -> looked as? Result.Error ?: Err(FileError.NotFound(this))
-    }
+internal fun Path.notAFolderNamed(
+    looked: Result<Found, FileError.LookupError>,
+): Result.Error<FileError.LookupError>? = when {
+    !hasTrailingSeparator -> null
+    (looked as? Result.Success)?.value?.type == FileType.Directory -> null
+    else -> looked as? Result.Error ?: Err(FileError.NotFound(this))
+}

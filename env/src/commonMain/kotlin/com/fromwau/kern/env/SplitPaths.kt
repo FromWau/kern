@@ -5,6 +5,7 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.hostFlavour
+import com.fromwau.kern.text.InternalKernApi
 
 /**
  * The paths a list variable such as `PATH` holds, as Rust's `std::env::split_paths` cuts it: at each `:`, or on a
@@ -19,7 +20,8 @@ import com.fromwau.kern.path.hostFlavour
 public fun splitPaths(paths: OsString): List<Path> = splitPaths(paths, hostFlavour).map(::Path)
 
 /** The entries of [paths] by [flavour]'s rule, as [splitPaths] cuts them. */
-internal fun splitPaths(
+@InternalKernApi
+public fun splitPaths(
     paths: OsString,
     flavour: Flavour,
 ): List<OsString> {

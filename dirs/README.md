@@ -57,14 +57,14 @@ dependencies {
   system holds it, through `SystemVariables.getOs` from [`kern:env`](../env/README.md), so a folder named in `HOME`,
   `XDG_*`, `TMPDIR` or a Windows variable becomes a `Path` with no text step: a name whose bytes are not UTF-8 (on
   Windows, a lone surrogate) still names that folder. A variable's name is a `String`; its value, in `ignored` and in
-  the errors, is an `OsString`, which prints what is not text escaped (`\xFF`).
+  the errors, is an `OsString`, which prints whole, what is not text escaped (`\xFF`).
 - [`env`](../env/README.md) comes along as `api` too: `BaseDirs.fromXdg` takes a `Variables`.
 - Needs what [every kern module needs](../README.md#requirements).
 
 ## Breaking changes
 
-- `BaseDirs.fromXdg` takes a `Variables` (`MapVariables(map)` from `kern:env`, in a test or for variables received from elsewhere) instead of a
-  `Map<String, String>`.
+- `BaseDirs.fromXdg` takes a `Variables` (`MapVariables(map)` from `kern:env`, in a test or for variables received
+  from elsewhere) instead of a `Map<String, String>`.
 - `IgnoredVariable.value` and the `value` of `DirsError.NotAbsolute`, `NotPrivate`, `Blank` and `HoldsNul` are
   `OsString`s, the value as the system holds it, no longer a `String` decoded with `�` (U+FFFD). Build one with
   `OsString("...")` in a test; `toStringOrNull()` gives its text.

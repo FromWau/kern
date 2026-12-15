@@ -2,6 +2,7 @@ package com.fromwau.kern.env
 
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.fromSystemBytes
+import com.fromwau.kern.path.toCBytesOrNull
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.wellFormed
 
@@ -107,9 +108,7 @@ internal fun Map<OsString, OsString>.named(): Map<OsString, OsString> =
 
 private fun OsString.isVariableName(): Boolean {
     val units = encodedBytes()
-    return units.isNotEmpty() && units.none { it == EQUALS || it == NUL }
+    return units.isNotEmpty() && EQUALS !in units && toCBytesOrNull() != null
 }
 
 private const val EQUALS = '='.code.toByte()
-
-private const val NUL: Byte = 0

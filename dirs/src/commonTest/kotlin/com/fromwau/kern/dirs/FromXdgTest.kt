@@ -12,7 +12,8 @@ import kotlin.test.assertNull
 class FromXdgTest {
     @Test
     fun `fromXdg lists a blank variable as Blank and keeps the root under HOME`() {
-        val base = BaseDirs.fromXdg(MapVariables(mapOf("HOME" to absolute("/home/me"), "XDG_CONFIG_HOME" to " ")), accountHome = null)
+        val variables = MapVariables(mapOf("HOME" to absolute("/home/me"), "XDG_CONFIG_HOME" to " "))
+        val base = BaseDirs.fromXdg(variables, accountHome = null)
             .assertSuccess()
 
         assertEquals(Path(absolute("/home/me"), ".config"), base.configHome)
@@ -21,7 +22,9 @@ class FromXdgTest {
 
     @Test
     fun `fromXdg lists an empty HOME as Blank and takes the account home`() {
-        val base = BaseDirs.fromXdg(MapVariables(mapOf("HOME" to "")), accountHome = absolutePath("/home/account")).assertSuccess()
+        val base = BaseDirs
+            .fromXdg(MapVariables(mapOf("HOME" to "")), accountHome = absolutePath("/home/account"))
+            .assertSuccess()
 
         assertEquals(absolutePath("/home/account"), base.home)
         assertEquals(listOf(IgnoredVariable("HOME", OsString(""), IgnoredBecause.Blank)), base.ignored)
@@ -52,7 +55,11 @@ class FromXdgTest {
 
     @Test
     fun `fromXdg with strict refuses a blank HOME as Blank though the account home would answer`() {
-        val refused = BaseDirs.fromXdg(MapVariables(mapOf("HOME" to " ")), accountHome = absolutePath("/home/account"), strict = true)
+        val refused = BaseDirs.fromXdg(
+            MapVariables(mapOf("HOME" to " ")),
+            accountHome = absolutePath("/home/account"),
+            strict = true,
+        )
 
         assertEquals(Err(DirsError.Blank("HOME", OsString(" "))), refused)
     }
@@ -128,7 +135,9 @@ class FromXdgTest {
 
     @Test
     fun `fromXdg lists no variable that is unset`() {
-        val base = BaseDirs.fromXdg(MapVariables(mapOf("HOME" to absolute("/home/me"))), accountHome = null).assertSuccess()
+        val base = BaseDirs
+            .fromXdg(MapVariables(mapOf("HOME" to absolute("/home/me"))), accountHome = null)
+            .assertSuccess()
 
         assertEquals(emptyList(), base.ignored)
     }
@@ -186,12 +195,17 @@ class FromXdgTest {
 
     @Test
     fun `fromXdg without HOME or an account home is UnableToResolve Home`() {
-        assertEquals(Err(DirsError.UnableToResolve(DirKind.Home)), BaseDirs.fromXdg(MapVariables(emptyMap()), accountHome = null))
+        assertEquals(
+            Err(DirsError.UnableToResolve(DirKind.Home)),
+            BaseDirs.fromXdg(MapVariables(emptyMap()), accountHome = null),
+        )
     }
 
     @Test
     fun `fromXdg without HOME takes the account home and a relative one counts as missing`() {
-        val base = BaseDirs.fromXdg(MapVariables(emptyMap()), accountHome = absolutePath("/home/account")).assertSuccess()
+        val base = BaseDirs
+            .fromXdg(MapVariables(emptyMap()), accountHome = absolutePath("/home/account"))
+            .assertSuccess()
 
         assertEquals(absolutePath("/home/account"), base.home)
         assertEquals(Path(absolute("/home/account"), ".cache"), base.cacheHome)
@@ -212,7 +226,9 @@ class FromXdgTest {
 
     @Test
     fun `fromXdg without XDG_DATA_DIRS or XDG_CONFIG_DIRS takes the spec defaults`() {
-        val base = BaseDirs.fromXdg(MapVariables(mapOf("HOME" to absolute("/home/me"))), accountHome = null).assertSuccess()
+        val base = BaseDirs
+            .fromXdg(MapVariables(mapOf("HOME" to absolute("/home/me"))), accountHome = null)
+            .assertSuccess()
 
         assertEquals(listOf(Path("/usr/local/share"), Path("/usr/share")), base.dataDirs)
         assertEquals(listOf(Path("/etc/xdg")), base.configDirs)
@@ -302,7 +318,9 @@ class FromXdgTest {
         fun with(
             name: String,
             value: String,
-        ) = BaseDirs.fromXdg(MapVariables(mapOf("HOME" to absolute("/home/me"), name to value)), accountHome = null).assertSuccess()
+        ) = BaseDirs
+            .fromXdg(MapVariables(mapOf("HOME" to absolute("/home/me"), name to value)), accountHome = null)
+            .assertSuccess()
 
         val relative = with("XDG_DATA_DIRS", "share")
         val onlyEmpty = with("XDG_DATA_DIRS", ":")

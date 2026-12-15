@@ -85,7 +85,8 @@ class BaseDirsFactoryJvmTest {
                 dataDirs = xdgDataDirs,
                 configDirs = xdgConfigDirs,
             )
-            assertEquals(Ok(expected), BaseDirs.fromXdg(MapVariables(env), accountHome = Path("/home/account"), strict = true))
+            val dirs = BaseDirs.fromXdg(MapVariables(env), accountHome = Path("/home/account"), strict = true)
+            assertEquals(Ok(expected), dirs)
         } finally {
             Files.walk(scratch).sorted(Comparator.reverseOrder()).forEach(Files::delete)
         }

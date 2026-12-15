@@ -63,9 +63,8 @@ fun KotlinMultiplatformExtension.kernTerminalTargets() {
 }
 
 /**
- * Every target on top of the kern-module convention's, for the modules the others build on: kern:host, kern:env,
- * kern:env-test and kern:test-support. The web always, as kern:terminal builds it; Android's NDK, tvOS and watchOS
- * where opted in.
+ * Every target on top of the kern-module convention's, for the modules the others build on, such as kern:host and
+ * kern:env. The web always, as kern:terminal builds it; Android's NDK, tvOS and watchOS where opted in.
  */
 fun KotlinMultiplatformExtension.kernAllTargets() {
     kernLinuxArm64()

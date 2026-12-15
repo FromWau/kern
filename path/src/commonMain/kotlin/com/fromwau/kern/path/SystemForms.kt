@@ -10,6 +10,10 @@ public fun Path.encodedBytes(): ByteArray = units.copyOf()
 @InternalKernApi
 public fun Path.toCBytesOrNull(): ByteArray? = if (units.contains(0)) null else units + 0
 
+/** This name's units and one NUL for a C call, or null when the units hold a NUL, as Rust's `CString::new` refuses. */
+@InternalKernApi
+public fun OsString.toCBytesOrNull(): ByteArray? = if (units.contains(0)) null else units + 0
+
 /** This name as the UTF-16 a Windows `W` call takes, each lone surrogate kept; `OsString(text)` turns it back. */
 @InternalKernApi
 public fun OsString.toWideString(): String = units.wtf8ToUtf16()

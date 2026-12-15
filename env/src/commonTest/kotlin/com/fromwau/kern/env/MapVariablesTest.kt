@@ -84,6 +84,14 @@ class MapVariablesTest {
     }
 
     @Test
+    fun `a value past 64 characters prints whole in the error`() {
+        val value = "a".repeat(100) + Char(0xD800)
+        val error = VariablesError.NotText(OsString("LONG"), OsString(value))
+
+        assertEquals("NotText(name=LONG, value=${OsString(value).toEscapedString()})", error.toString())
+    }
+
+    @Test
     fun `two MapVariables of the same entries are equal and hash alike`() {
         val one = MapVariables(mapOf("LANG" to "de_AT.UTF-8", "HOME" to "/home/me"))
         val two = MapVariables(mapOf("HOME" to "/home/me", "LANG" to "de_AT.UTF-8"))

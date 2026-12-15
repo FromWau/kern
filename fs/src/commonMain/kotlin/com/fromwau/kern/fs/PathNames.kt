@@ -148,17 +148,22 @@ public sealed interface RelativePathProblem {
         val name: OsString,
         val problem: NameProblem,
     ) : RelativePathProblem {
-        override fun toString(): String = printed("BadName", "index" to index, "name" to name, "problem" to problem)
+        override fun toString(): String =
+            printed("BadName", "index" to index, "name" to name.cutToPrint(), "problem" to problem)
     }
 }
 
-/** This path as an error prints it: its root with its separators as written and each name in it [cutToPrint], then
- * each name [cutToPrint], between separators.
+/**
+ * This path as an error prints it: its root with the separators it was written with, then its names between
+ * separators, every name, the root's own included, [cutToPrint].
  */
 internal fun Path.namesCutToPrint(): String {
     val names = components().mapNotNull { it.stepOrNull()?.cutToPrint() }
     return rootCutToPrint() + names.joinToString(hostFlavour.separator.toString())
 }
+
+/** This relative path as an error prints it: its names between `/`s, every name [cutToPrint], the path itself whole. */
+internal fun OsString.namesCutToPrint(): String = namesBetweenSlashes().joinToString("/") { it.cutToPrint() }
 
 /** This path's root as written, its separators as they are and each name in it, such as a UNC share, [cutToPrint]. */
 private fun Path.rootCutToPrint(): String {

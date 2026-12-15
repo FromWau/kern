@@ -1292,7 +1292,10 @@ class ReadmeSnippetsJvmTest {
     @Test
     fun `the defaults search takes the first folder holding the file`() {
         val env = mapOf("HOME" to "$dir/home", "XDG_CONFIG_DIRS" to "$dir/etc1:$dir/etc2")
-        val dirs = BaseDirs.fromXdg(MapVariables(env), accountHome = null).flatMap { it.forApp("myapp") }.assertSuccess()
+        val dirs = BaseDirs
+            .fromXdg(MapVariables(env), accountHome = null)
+            .flatMap { it.forApp("myapp") }
+            .assertSuccess()
         createDirectoriesRaw(dir / "etc2" / "myapp")
         val installed = (dir / "etc2" / "myapp" / "defaults.toml").writeRaw("a = 1")
 

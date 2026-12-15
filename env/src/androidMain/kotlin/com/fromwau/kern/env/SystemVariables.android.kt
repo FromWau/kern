@@ -4,8 +4,7 @@ import android.system.Os
 import com.fromwau.kern.path.OsString
 
 // Through Os, which reads the live environment for one name and for all, whatever System.getenv() keeps, but hands it
-// over decoded: no Android API gives the bytes of the live environment. A local unit test on the host JVM, where Os is
-// a stub, reads the host's environment through System.getenv instead, decoded with the host JVM's locale.
+// over decoded: no Android API gives the bytes of the live environment.
 internal actual fun variableHere(name: String): OsString? =
     (if (osWorks) Os.getenv(name) else System.getenv()[name])?.let(::OsString)
 
