@@ -2,7 +2,7 @@
 
 package com.fromwau.kern.env
 
-import com.fromwau.kern.text.wellFormed
+import com.fromwau.kern.path.OsString
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.get
 import kotlinx.cinterop.plus
@@ -11,14 +11,14 @@ import platform.windows.FreeEnvironmentStringsW
 import platform.windows.GetEnvironmentStringsW
 
 // Never asked: on Windows common code finds a name among variablesHere() in any case.
-internal actual fun variableHere(name: String): String? = variablesHere()[name]
+internal actual fun variableHere(name: String): OsString? = variablesHere()[OsString(name)]
 
-// Win32's wide block: the C runtime's getenv and _wgetenv read its own copies, made from the ANSI environment at
-// startup, which lose what the code page cannot hold and miss later changes.
-internal actual fun variablesHere(): Map<String, String> {
-    val variables = LinkedHashMap<String, String>()
+// Win32's wide block, its UTF-16 units kept as they are: the C runtime's getenv and _wgetenv read its own copies, made
+// from the ANSI environment at startup, which lose what the code page cannot hold and miss later changes.
+internal actual fun variablesHere(): Map<OsString, OsString> {
+    val variables = LinkedHashMap<OsString, OsString>()
     forEachEntry(variables::putEntry)
-    return variables.mapValues { it.value.wellFormed() }
+    return variables
 }
 
 /** Hands [action] each `NAME=value` entry of Win32's wide block in order. */

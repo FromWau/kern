@@ -3,6 +3,7 @@
 package com.fromwau.kern.env
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -22,7 +23,7 @@ import platform.posix.read
 // In posixMain for Linux and Android native, which share no narrower set; Apple has no /proc and asks Foundation.
 
 /** The program's arguments as Linux keeps them in `/proc/self/cmdline`, without its name. */
-internal fun procCmdlineArguments(): Result<List<String>, ArgumentsError> {
+internal fun procCmdlineArguments(): Result<List<OsString>, ArgumentsError> {
     val file = open("/proc/self/cmdline", O_RDONLY or O_CLOEXEC)
     if (file < 0) return Err(refusalOf(errno))
     try {

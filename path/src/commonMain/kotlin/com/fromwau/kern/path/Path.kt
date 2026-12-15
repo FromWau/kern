@@ -23,6 +23,14 @@ public class Path internal constructor(
     public val hasRoot: Boolean
         get() = parsed().hasRoot
 
+    /**
+     * Whether this path is read from the working directory: no root and no prefix leads it, as `/` does, and on Windows
+     * also `\` and a drive such as `C:`, whose `C:a` is read from that drive's own working directory.
+     */
+    @InternalKernApi
+    public val startsInWorkingDirectory: Boolean
+        get() = parsed().let { !it.hasRoot && it.prefix == null }
+
     /** Whether this path ends in a separator, which tells `a/` from `a`. */
     public val hasTrailingSeparator: Boolean
         get() = units.isNotEmpty() && isSeparator(units.last(), flavour, parsed().verbatim)

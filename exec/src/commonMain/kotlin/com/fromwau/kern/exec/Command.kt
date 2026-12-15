@@ -1,9 +1,11 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 
 /**
- * A program to start and how to start it.
+ * A program to start and how to start it, as Rust's `std::process::Command` takes it: the program, its arguments and
+ * the values of its environment as [OsString]s, so a word that is not valid text reaches the child as its bytes.
  *
  * ```kotlin
  * val command = Command(
@@ -14,10 +16,10 @@ import com.fromwau.kern.path.Path
  *
  * @property argv the program followed by its arguments, passed to it exactly as given: no shell reads them, so
  * spaces, quotes, empty strings and `*` mean nothing special. A name without a `/` is looked up in the `PATH` of
- * the child's [environment]. An empty list starts nothing and is [ExecError.EmptyCommand]; an argument holding a NUL
- * character is [ExecError.InvalidCommand].
+ * the child's [environment], folder names kept as the system holds them. An empty list starts nothing and is
+ * [ExecError.EmptyCommand]; an argument holding a NUL is [ExecError.InvalidCommand].
  * @property environment the variables the child sees. A name that is empty or holds `=`, or a name or value holding a
- * NUL character, is [ExecError.InvalidCommand].
+ * NUL, is [ExecError.InvalidCommand].
  * @property workingDirectory the folder the child starts in, or this process's own when null. A path holding a NUL
  * character is [ExecError.InvalidCommand].
  * @property stdin what the child reads from its standard input.
@@ -29,14 +31,27 @@ import com.fromwau.kern.path.Path
  * child runs in a process group of its own, which [Child.stop] signals.
  */
 public data class Command(
-    val argv: List<String>,
+    val argv: List<OsString>,
     val environment: Environment = Environment.Inherit,
     val workingDirectory: Path? = null,
     val stdin: Stdin = Stdin.Empty,
     val stdout: Output = Output.Pipe,
     val stderr: ErrorOutput = Output.Pipe,
     val newSession: Boolean = false,
-)
+) {
+    public companion object {
+        /** A [Command] whose [argv] is text, each word the [OsString] it spells. */
+        public operator fun invoke(
+            argv: List<String>,
+            environment: Environment = Environment.Inherit,
+            workingDirectory: Path? = null,
+            stdin: Stdin = Stdin.Empty,
+            stdout: Output = Output.Pipe,
+            stderr: ErrorOutput = Output.Pipe,
+            newSession: Boolean = false,
+        ): Command = Command(argv.map(::OsString), environment, workingDirectory, stdin, stdout, stderr, newSession)
+    }
+}
 
 /** The variables a child starts with. */
 public sealed interface Environment {
@@ -54,16 +69,31 @@ public sealed interface Environment {
      * @property unset names of variables to remove; a name in both [set] and [unset] is removed.
      */
     public data class InheritWith(
-        val set: Map<String, String>,
+        val set: Map<String, OsString>,
         val unset: Set<String> = emptySet(),
-    ) : Environment
+    ) : Environment {
+        public companion object {
+            /** [InheritWith] setting values that are text, each the [OsString] it spells. */
+            public operator fun invoke(
+                set: Map<String, String>,
+                unset: Set<String> = emptySet(),
+            ): InheritWith = InheritWith(set.asOsStrings(), unset)
+        }
+    }
 
     /**
      * Only [variables]: nothing is inherited, `PATH` included, so a bare program name is
      * [ExecError.ProgramNotFound] unless [variables] holds a `PATH` that finds it.
      */
-    public data class Exactly(val variables: Map<String, String>) : Environment
+    public data class Exactly(val variables: Map<String, OsString>) : Environment {
+        public companion object {
+            /** [Exactly] these variables, whose values are text, each the [OsString] it spells. */
+            public operator fun invoke(variables: Map<String, String>): Exactly = Exactly(variables.asOsStrings())
+        }
+    }
 }
+
+private fun Map<String, String>.asOsStrings(): Map<String, OsString> = mapValues { OsString(it.value) }
 
 /** What a child reads from its standard input. */
 public sealed interface Stdin {

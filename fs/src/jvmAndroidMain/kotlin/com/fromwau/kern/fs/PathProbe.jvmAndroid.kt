@@ -1,13 +1,12 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.env.workingDirectory
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toJavaPathOrNull
 import com.fromwau.kern.result.getOrNull
-import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
-import java.nio.file.NoSuchFileException
 import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
 
@@ -37,39 +36,22 @@ private fun resolvedFromWorkingDirectory(path: java.nio.file.Path): java.nio.fil
 
 /** [probePath] through java.nio, for a runtime fs cannot call libc on. */
 internal fun probePathByNio(path: Path): PathProbe = try {
-    val attributes = Files.readAttributes(path.toNio(), BasicFileAttributes::class.java)
+    val attributes = nioCall(path, followLast = true) {
+        Files.readAttributes(path.toNio(), BasicFileAttributes::class.java)
+    }
     presentProbe(attributes.fileType(), attributes.size())
 } catch (e: Exception) {
     e.asProbe()
 }
+
+/** What a failed lookup means: [PathProbe.Absent] when the path cannot resolve, [PathProbe.Denied] otherwise. */
+internal fun Exception.asProbe(): PathProbe =
+    // Nothing is at a missing name, and nothing can be at one the platform refuses to parse at all.
+    if (this is InvalidPathException || ioCause() == SystemCause.NotFound) PathProbe.Absent else PathProbe.Denied(this)
 
 // java.nio names no FIFO or device, which typeOf then asks the platform about.
 private fun BasicFileAttributes.fileType(): FileType = when {
     isRegularFile -> FileType.Regular
     isDirectory -> FileType.Directory
     else -> FileType.Other
-}
-
-/** What a failed lookup means: [PathProbe.Absent] when the path cannot resolve, [PathProbe.Denied] otherwise. */
-internal fun Exception.asProbe(): PathProbe = when (this) {
-    // Nothing is at a missing name, and nothing can be at one the platform refuses to parse at all.
-    is NoSuchFileException, is InvalidPathException -> PathProbe.Absent
-    is FileSystemException -> if (runsThroughFile()) PathProbe.Absent else PathProbe.Denied(this)
-    else -> PathProbe.Denied(this)
-}
-
-// A path running through a file is absent, as ENOTDIR is natively. JDK 25 raises it as NoSuchFileException, but JDK
-// 22 as a bare FileSystemException with only the system's message, so the nearest existing ancestor is asked instead.
-private fun FileSystemException.runsThroughFile(): Boolean {
-    var ancestor = file?.let { Path(it).folderOrNull() }
-    while (ancestor != null) {
-        val found = try {
-            Files.readAttributes(ancestor.toNio(), BasicFileAttributes::class.java)
-        } catch (_: Exception) {
-            null
-        }
-        if (found != null) return !found.isDirectory
-        ancestor = ancestor.folderOrNull()
-    }
-    return false
 }

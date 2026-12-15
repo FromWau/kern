@@ -13,6 +13,8 @@ kotlin {
         commonMain.dependencies {
             api(libs.kotlinx.coroutines.core)
             api(project(":host"))
+            // api: Path.io bridges a kern Path to the kotlinx-io calls a test sets files up with.
+            api(project(":path"))
         }
     }
 }

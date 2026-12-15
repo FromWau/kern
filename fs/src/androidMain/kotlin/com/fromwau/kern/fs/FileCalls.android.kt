@@ -10,8 +10,10 @@ internal actual val fileCalls: FileCalls = NioFileCalls
 /** A folder listed through java.nio, whose listing fails on a failed read where `File.list` answers a short one. */
 internal object NioFileCalls : JavaFileCalls() {
     override fun list(folder: Path): Collection<Path> = try {
-        Files.newDirectoryStream(folder.toNio()).use { entries ->
-            entries.map { folder / it.fileName.toKernPath() }
+        nioCall(folder, followLast = true) {
+            Files.newDirectoryStream(folder.toNio()).use { entries ->
+                entries.map { folder / it.fileName.toKernPath() }
+            }
         }
     } catch (e: DirectoryIteratorException) {
         throw e.cause ?: e

@@ -3,6 +3,8 @@ package com.fromwau.kern.exec
 import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.libcHandle
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.test.support.javaCommand
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -45,7 +47,7 @@ object StartWithEndsOnStandardNumbers {
         fds.stdoutChild = 0
         fds.stderrChild = Libc.duplicate(state, 2, 3L)
         val echo = Command(listOf("/bin/sh", "-c", "echo out"))
-        System.err.println(FfmStarter.spawn(echo, "/bin/sh", "/bin/sh", emptyList(), fds))
+        System.err.println(FfmStarter.spawn(echo, OsString("/bin/sh"), Path("/bin/sh"), emptyList(), fds))
         fds.closeChildEnds()
     }
 }

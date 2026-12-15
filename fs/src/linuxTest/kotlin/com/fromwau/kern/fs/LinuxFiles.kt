@@ -4,6 +4,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.io
 import com.fromwau.kern.test.support.withFileSizeLimit
 import com.fromwau.kern.test.support.thisTestBinary
 import com.fromwau.kern.test.support.withSizeLimit

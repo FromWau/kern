@@ -13,6 +13,7 @@ import com.fromwau.kern.fs.permissions
 import com.fromwau.kern.fs.setFilePermissions
 import com.fromwau.kern.fs.setLastModified
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -43,7 +44,7 @@ import kotlin.uuid.Uuid
  * Throws [IllegalStateException] when the folder cannot be made, since a test cannot go on without it.
  */
 public fun scratchDir(): Path {
-    val root = tempRoot(SystemVariables::get).canonicalPath()
+    val root = tempRoot(SystemVariables::getOs).canonicalPath()
     check(root is Result.Success) { "no temp folder for a scratch folder: $root" }
     val dir = Path(root.value, "kern-scratch-${Uuid.random()}")
     val created = dir.createDirectories().flatMap {
@@ -56,13 +57,13 @@ public fun scratchDir(): Path {
 private const val SCRATCH_MODE = 0b111_101_101
 
 /** `TMPDIR` as [env] gives it when that is an absolute path, else the platform's own temp folder. */
-internal fun tempRoot(env: (String) -> String?): Path =
+internal fun tempRoot(env: (String) -> OsString?): Path =
     env("TMPDIR")?.let(::Path)?.takeIf { it.isAbsolute } ?: platformTempRoot()
 
 /** The platform's own temp folder, or `/tmp` where that is not absolute, as Linux's is empty without TMPDIR or TMP. */
 internal fun platformTempRoot(): Path = systemTempRoot().takeIf { it.isAbsolute } ?: Path("/tmp")
 
-/** The temp folder the platform names, relative or empty where it names none. */
+/** The temp folder the platform names: relative or empty where kotlinx-io names none, an error on Windows. */
 internal expect fun systemTempRoot(): Path
 
 /**

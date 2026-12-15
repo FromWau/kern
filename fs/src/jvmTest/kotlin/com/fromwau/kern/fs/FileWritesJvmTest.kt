@@ -9,6 +9,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.io
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -489,8 +490,7 @@ class FileWritesJvmTest {
             val toFile = links.make(dir / "to-file", file)
 
             for (through in listOf(file / "a" / "b", toFile / "a")) {
-                val failure = FileSystemException(through.toString())
-                assertEquals(PathProbe.Absent, failure.asProbe())
+                assertEquals(PathProbe.Absent, bareFailureAt(through).asProbe())
             }
         } finally {
             links.removeAll()
@@ -504,7 +504,8 @@ class FileWritesJvmTest {
             val toFolder = links.make(dir / "to-folder", dir)
 
             for (below in listOf(dir / "missing" / "a", toFolder / "missing" / "a")) {
-                val failure = FileSystemException(below.toString())
+                val failure = bareFailureAt(below)
+                assertIs<FileSystemException>(failure)
                 assertEquals(PathProbe.Denied(failure), failure.asProbe())
             }
         } finally {

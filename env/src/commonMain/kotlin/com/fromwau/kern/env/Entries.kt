@@ -1,7 +1,8 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.text.InternalKernApi
-import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.text.wellFormed
 
 /** Why a name cannot name an environment variable. */
@@ -60,27 +61,29 @@ private fun ByteArray.asKey(): String = CharArray(size) { (this[it].toInt() and 
 /**
  * Adds the `NAME=value` [entry], split at its first `=`, unless its name is empty or already here: for a name set
  * twice the first counts, as `getenv` reads it. Windows' hidden per-drive entries, named like `=C:`, have an empty
- * name by this rule.
+ * name by this rule. For the platforms that hand over each entry as text, lone surrogates kept.
  */
-internal fun MutableMap<String, String>.putEntry(entry: String) {
+internal fun MutableMap<OsString, OsString>.putEntry(entry: String) {
     val separator = entry.indexOf('=')
     if (separator <= 0) return
-    val name = entry.substring(0, separator)
-    if (name !in this) this[name] = entry.substring(separator + 1)
+    putFirst(OsString(entry.substring(0, separator)), OsString(entry.substring(separator + 1)))
 }
 
-/**
- * [putEntry] for an entry as bytes, the value decoded as UTF-8 with U+FFFD for what is not. An entry whose name is not
- * UTF-8 is skipped: no `String` could name it to `getenv`, so `get` could never read it.
- */
-internal fun MutableMap<String, String>.putEntry(entry: ByteArray) {
+/** [putEntry] for an entry as bytes. */
+internal fun MutableMap<OsString, OsString>.putEntry(entry: ByteArray) {
     putEntry(splitEntry(entry) ?: return)
 }
 
 /** [putEntry] for an entry already split by [splitEntry]. */
-internal fun MutableMap<String, String>.putEntry(entry: EnvironmentEntry) {
-    val name = entry.utf8Name() ?: return
-    if (name !in this) this[name] = entry.value.decodeUtf8()
+internal fun MutableMap<OsString, OsString>.putEntry(entry: EnvironmentEntry) {
+    putFirst(OsString.fromSystemBytes(entry.name), OsString.fromSystemBytes(entry.value))
+}
+
+private fun <K, V> MutableMap<K, V>.putFirst(
+    key: K,
+    value: V,
+) {
+    if (key !in this) this[key] = value
 }
 
 /** The `NAME=value` entries of [block] that have a name, each ending in a NUL as an environment block packs them. */
@@ -95,18 +98,18 @@ internal fun entriesOf(block: ByteArray): List<EnvironmentEntry> {
     return entries
 }
 
-/** This entry's name as UTF-8, or null when its bytes are not UTF-8. */
-internal fun EnvironmentEntry.utf8Name(): String? {
-    val decoded = name.decodeUtf8()
-    return decoded.takeIf { it.encodeToByteArray().contentEquals(name) }
-}
-
-/** Whether [name] can name a variable, by [nameProblemOf]'s rule. */
-internal fun isVariableName(name: String): Boolean = nameProblemOf(name) == null
-
 /**
- * These variables without the names [isVariableName] refuses, such as Windows' hidden `=C:`, never set by `get`; this
+ * These variables without the names no lookup reads, empty or holding `=` or NUL, such as Windows' hidden `=C:`; this
  * same map when it holds none, so a read-only one stays read-only.
  */
-internal fun Map<String, String>.named(): Map<String, String> =
-    if (keys.all(::isVariableName)) this else filterKeys(::isVariableName)
+internal fun Map<OsString, OsString>.named(): Map<OsString, OsString> =
+    if (keys.all(OsString::isVariableName)) this else filterKeys(OsString::isVariableName)
+
+private fun OsString.isVariableName(): Boolean {
+    val units = encodedBytes()
+    return units.isNotEmpty() && units.none { it == EQUALS || it == NUL }
+}
+
+private const val EQUALS = '='.code.toByte()
+
+private const val NUL: Byte = 0

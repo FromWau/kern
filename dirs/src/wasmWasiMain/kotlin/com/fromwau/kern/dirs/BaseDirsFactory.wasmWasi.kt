@@ -14,7 +14,7 @@ import com.fromwau.kern.result.Result
  */
 public actual class BaseDirsFactory(private val strict: Boolean = false) {
     public actual fun create(): Result<BaseDirs, DirsError> =
-        linuxBaseDir(SystemVariables::get, ::platformAccountHome, strict)
+        linuxBaseDir(SystemVariables::getOs, ::platformAccountHome, strict)
 }
 
 internal actual fun currentPlatformFactory(strict: Boolean): BaseDirsFactory = BaseDirsFactory(strict = strict)

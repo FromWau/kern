@@ -7,6 +7,7 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.test.support.io
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

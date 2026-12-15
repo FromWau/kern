@@ -17,6 +17,7 @@ import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.ffm.libcHandleOrNull
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
@@ -200,8 +201,8 @@ internal object FfmStarter : ChildStarter {
 
     override fun spawn(
         command: Command,
-        name: String,
-        program: String,
+        name: OsString,
+        program: Path,
         environment: List<ByteArray>,
         fds: StartFds,
     ): Result<Spawned, ExecError.StartError> = spawnByHelper(command, name, program, environment, fds)
@@ -265,8 +266,8 @@ private class FfmStreamCalls(private val arena: Arena) : StreamCalls {
  */
 private fun spawnByHelper(
     command: Command,
-    name: String,
-    program: String,
+    name: OsString,
+    program: Path,
     environment: List<ByteArray>,
     fds: StartFds,
     overrides: HelperOverrides? = testHelper.get(),
@@ -309,8 +310,8 @@ private const val HELPER_IMAGE = HELPER_SOCKET + 1
 
 private fun spawn(
     command: Command,
-    name: String,
-    program: String,
+    name: OsString,
+    program: Path,
     environment: List<ByteArray>,
     fds: StartFds,
     overrides: HelperOverrides?,
@@ -414,8 +415,8 @@ private fun posixSpawnHelper(
 private fun handOver(
     arena: Arena,
     command: Command,
-    name: String,
-    program: String,
+    name: OsString,
+    program: Path,
     environment: List<ByteArray>,
     messageBytes: Int,
     pid: Int,
@@ -456,7 +457,7 @@ private fun handOver(
 /** The start the helper reads: flags, the program, the working directory if any, the arguments and the environment. */
 private fun startRequest(
     command: Command,
-    program: String,
+    program: Path,
     environment: List<ByteArray>,
 ): ByteArray {
     val body = Buffer()
@@ -469,10 +470,10 @@ private fun startRequest(
         (if (command.newSession) SpawnRequestFlag.NewSession.bit else 0) or
             (if (directory != null) SpawnRequestFlag.HasDirectory.bit else 0),
     )
-    field(Path(program).encodedBytes())
+    field(program.encodedBytes())
     directory?.let(::field)
     body.writeIntLe(command.argv.size)
-    command.argv.forEach { field(it.encodeUtf8()) }
+    command.argv.forEach { field(it.encodedBytes()) }
     body.writeIntLe(environment.size)
     environment.forEach(::field)
     val request = Buffer()
@@ -592,7 +593,7 @@ internal data class HelperEnd(
 
 /** Why a start of [argv] failed whose helper ended as [end] before its greeting; [end] is null if not waited for. */
 internal fun helperEnded(
-    argv: List<String>,
+    argv: List<OsString>,
     end: HelperEnd?,
 ): ExecError.StartError = when {
     end == null || end.exited -> unusable(HelperProblem.Refused)
@@ -605,7 +606,7 @@ private class HelperNotStarted(val errno: Int) : ResultError
 
 /** Why the spawn helper read from [file], null for a memfd, could not be started with [errno], for [argv]. */
 internal fun helperSpawnFailed(
-    argv: List<String>,
+    argv: List<OsString>,
     file: Path?,
     errno: Int,
 ): ExecError.StartError = when (Errno.fromLinuxOrNull(errno)) {

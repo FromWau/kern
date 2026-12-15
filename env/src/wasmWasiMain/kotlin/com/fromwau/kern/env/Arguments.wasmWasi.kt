@@ -3,6 +3,7 @@
 package com.fromwau.kern.env
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -11,7 +12,7 @@ import kotlin.wasm.WasmImport
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 
-internal actual fun argumentsHere(): Result<List<String>, ArgumentsError> = withScopedMemoryAllocator { allocator ->
+internal actual fun argumentsHere(): Result<List<OsString>, ArgumentsError> = withScopedMemoryAllocator { allocator ->
     val sizes = allocator.allocate(8)
     val sized = argsSizesGet(sizes.address.toInt(), (sizes + 4).address.toInt())
     if (sized != SUCCESS) return@withScopedMemoryAllocator Err(refusalOf(sized))

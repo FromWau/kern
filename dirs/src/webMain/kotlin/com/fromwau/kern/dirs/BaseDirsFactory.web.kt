@@ -24,7 +24,7 @@ public actual class BaseDirsFactory(
     public actual fun create(): Result<BaseDirs, DirsError> =
         baseDirFor(
             os = hostOs,
-            env = SystemVariables::get,
+            env = SystemVariables::getOs,
             userHome = platformAccountHome(),
             layout = layout,
             strict = strict,

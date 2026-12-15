@@ -1,19 +1,20 @@
 package com.fromwau.kern.exec
 
 import com.fromwau.kern.env.nameProblemOf
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.toCBytesOrNull
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
-import com.fromwau.kern.text.decodeUtf8
 
-private const val NUL = '\u0000'
+private const val NUL: Byte = 0
 
 /** What in this command no process can be given, as an [ExecError.InvalidCommand] says, or null when nothing. */
 internal fun Command.problem(): CommandProblem? {
     argv.forEachIndexed { index, argument ->
-        if (NUL in argument) return CommandProblem.ArgumentHoldsNul(index)
+        if (argument.holdsNul()) return CommandProblem.ArgumentHoldsNul(index)
     }
     val variables = when (val environment = environment) {
         Environment.Inherit -> emptyMap()
@@ -22,7 +23,7 @@ internal fun Command.problem(): CommandProblem? {
     }
     for ((name, value) in variables) {
         nameProblemOf(name)?.let { return CommandProblem.BadEnvironmentName(name, it) }
-        if (NUL in value) return CommandProblem.EnvironmentValueHoldsNul(name)
+        if (value.holdsNul()) return CommandProblem.EnvironmentValueHoldsNul(name)
     }
     if (workingDirectory?.let { it.toCBytesOrNull() == null } == true) return CommandProblem.WorkingDirectoryHoldsNul
     for ((stream, output) in listOf(ChildStream.Stdout to stdout, ChildStream.Stderr to stderr)) {
@@ -31,6 +32,8 @@ internal fun Command.problem(): CommandProblem? {
     }
     return null
 }
+
+private fun OsString.holdsNul(): Boolean = NUL in encodedBytes()
 
 /** `0666`, which the umask narrows: the mode a shell's `>` creates an output file with. */
 internal const val NEW_FILE_MODE: Int = 0b110_110_110
@@ -47,13 +50,14 @@ internal fun startChecked(
     command: Command,
     inherited: () -> List<ByteArray>,
     unsupported: () -> ExecError.Unsupported?,
-    start: (name: String, program: String, environment: List<ByteArray>) -> Result<Child, ExecError.StartError>,
+    start: (name: OsString, program: Path, environment: List<ByteArray>) -> Result<Child, ExecError.StartError>,
 ): Result<Child, ExecError.StartError> {
     val name = command.argv.firstOrNull() ?: return Err(ExecError.EmptyCommand)
     command.problem()?.let { return Err(ExecError.InvalidCommand(command.argv, it)) }
     unsupported()?.let { return Err(it) }
     val environment = childEnvironment(command.environment, inherited)
-    return command.lookUp(name, environment.valueOf("PATH")?.decodeUtf8()).flatMap { program ->
+    val path = environment.valueOf("PATH")?.let { OsString.fromSystemBytes(it) }
+    return command.lookUp(name, path).flatMap { program ->
         start(name, program, environmentEntries(environment))
     }
 }

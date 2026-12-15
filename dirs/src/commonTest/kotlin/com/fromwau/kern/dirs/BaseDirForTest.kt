@@ -1,6 +1,7 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -17,16 +18,16 @@ class BaseDirForTest {
     private val linuxHome = absolutePath("/home/me")
     private val accountHome = absolutePath("/home/account")
 
-    private fun envOf(vararg variables: Pair<String, String>): (String) -> String? = mapOf(*variables)::get
+    private fun envOf(vararg variables: Pair<String, String>): (String) -> OsString? = mapOf(*variables).lookup()
 
     private fun notAbsolute(
         name: String,
         value: String,
-    ) = IgnoredVariable(name, value, IgnoredBecause.NotAbsolute)
+    ) = IgnoredVariable(name, OsString(value), IgnoredBecause.NotAbsolute)
 
     /** Linux's roots from [env], taking every runtime folder as private. */
     private fun linuxWith(
-        env: (String) -> String?,
+        env: (String) -> OsString?,
         userHome: () -> Path?,
     ) = linuxBaseDir(env, userHome, strict = false, isPrivateFolder = { true })
 
@@ -78,7 +79,7 @@ class BaseDirForTest {
         val base = baseDirFor(HostOs.of("Linux"), env, userHome = null).assertSuccess()
 
         assertEquals(absolutePath("/home/me/.config"), base.configHome)
-        assertEquals(listOf(IgnoredVariable("XDG_CONFIG_HOME", " ", IgnoredBecause.Blank)), base.ignored)
+        assertEquals(listOf(IgnoredVariable("XDG_CONFIG_HOME", OsString(" "), IgnoredBecause.Blank)), base.ignored)
     }
 
     @Test
@@ -128,7 +129,7 @@ class BaseDirForTest {
 
         val dirs = baseDirFor(HostOs.of("Linux"), env, userHome = accountHome).assertSuccess()
 
-        val blank = IgnoredVariable("XDG_STATE_HOME", " ", IgnoredBecause.Blank)
+        val blank = IgnoredVariable("XDG_STATE_HOME", OsString(" "), IgnoredBecause.Blank)
         assertEquals(listOf(notAbsolute("HOME", "rel"), notAbsolute("XDG_CONFIG_HOME", "cfg"), blank), dirs.ignored)
     }
 
@@ -199,7 +200,7 @@ class BaseDirForTest {
     fun `strict turns an XDG_RUNTIME_DIR that names no private folder into NotPrivate`() {
         val env = envOf("HOME" to absolute("/home/me"), "XDG_RUNTIME_DIR" to absolute("/nowhere/run"))
 
-        val refused = Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", absolute("/nowhere/run")))
+        val refused = Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", OsString(absolute("/nowhere/run"))))
         assertEquals(refused, baseDirFor(HostOs.of("Linux"), env, userHome = null, strict = true))
     }
 
@@ -211,7 +212,7 @@ class BaseDirForTest {
             "XDG_RUNTIME_DIR" to absolute("/nowhere/run"),
         )
 
-        val refused = Err(DirsError.NotAbsolute("XDG_CACHE_HOME", "cache"))
+        val refused = Err(DirsError.NotAbsolute("XDG_CACHE_HOME", OsString("cache")))
         assertEquals(refused, baseDirFor(HostOs.of("Linux"), env, userHome = null, strict = true))
     }
 
@@ -256,7 +257,7 @@ class BaseDirForTest {
             naming = AppNaming.Windows,
         )
 
-        assertEquals(Ok(expected), windowsBaseDir(env, userHome = profile))
+        assertEquals(Ok(expected), windowsBaseDir(CheckedVariables(env)::invoke, userHome = profile))
     }
 
     @Test
@@ -269,13 +270,13 @@ class BaseDirForTest {
 
         val set = baseDirFor(
             HostOs.of("Windows 11"),
-            (all + ("ProgramData" to absolute("/programdata")))::get,
+            (all + ("ProgramData" to absolute("/programdata"))).lookup(),
             profile,
         ).assertSuccess()
-        val unset = baseDirFor(HostOs.of("Windows 11"), all::get, profile).assertSuccess()
+        val unset = baseDirFor(HostOs.of("Windows 11"), all.lookup(), profile).assertSuccess()
         val relative = baseDirFor(
             HostOs.of("Windows 11"),
-            (all + ("ProgramData" to "data"))::get,
+            (all + ("ProgramData" to "data")).lookup(),
             profile,
         ).assertSuccess()
 
@@ -313,18 +314,21 @@ class BaseDirForTest {
             "TEMP" to absolute("/temp"),
         )
 
-        assertEquals(Err(DirsError.UnableToResolve(DirKind.Home)), windowsBaseDir(all::get, userHome = null))
+        assertEquals(
+            Err(DirsError.UnableToResolve(DirKind.Home)),
+            windowsBaseDir(CheckedVariables(all.lookup())::invoke, userHome = null),
+        )
         assertEquals(
             Err(DirsError.UnableToResolve(DirKind.Config)),
-            windowsBaseDir((all - "APPDATA")::get, userHome = profile),
+            windowsBaseDir(CheckedVariables((all - "APPDATA").lookup())::invoke, userHome = profile),
         )
         assertEquals(
             Err(DirsError.UnableToResolve(DirKind.Cache)),
-            windowsBaseDir((all - "LOCALAPPDATA")::get, userHome = profile),
+            windowsBaseDir(CheckedVariables((all - "LOCALAPPDATA").lookup())::invoke, userHome = profile),
         )
         assertEquals(
             Err(DirsError.UnableToResolve(DirKind.Temp)),
-            windowsBaseDir((all - "TEMP")::get, userHome = profile),
+            windowsBaseDir(CheckedVariables((all - "TEMP").lookup())::invoke, userHome = profile),
         )
     }
 
@@ -338,15 +342,15 @@ class BaseDirForTest {
 
         assertEquals(
             Err(DirsError.UnableToResolve(DirKind.Config, listOf(notAbsolute("APPDATA", "roaming")))),
-            baseDirFor(HostOs.of("Windows 11"), (all + ("APPDATA" to "roaming"))::get, userHome = profile),
+            baseDirFor(HostOs.of("Windows 11"), (all + ("APPDATA" to "roaming")).lookup(), userHome = profile),
         )
         assertEquals(
             Err(DirsError.UnableToResolve(DirKind.Cache, listOf(notAbsolute("LOCALAPPDATA", "local")))),
-            baseDirFor(HostOs.of("Windows 11"), (all + ("LOCALAPPDATA" to "local"))::get, userHome = profile),
+            baseDirFor(HostOs.of("Windows 11"), (all + ("LOCALAPPDATA" to "local")).lookup(), userHome = profile),
         )
         assertEquals(
             Err(DirsError.UnableToResolve(DirKind.Temp, listOf(notAbsolute("TEMP", "temp")))),
-            baseDirFor(HostOs.of("Windows 11"), (all + ("TEMP" to "temp"))::get, userHome = profile),
+            baseDirFor(HostOs.of("Windows 11"), (all + ("TEMP" to "temp")).lookup(), userHome = profile),
         )
     }
 
@@ -365,7 +369,7 @@ class BaseDirForTest {
             naming = AppNaming.Apple,
         )
 
-        assertEquals(Ok(expected), macosBaseDir(envOf(), userHome = macHome))
+        assertEquals(Ok(expected), macosBaseDir(CheckedVariables(envOf())::invoke, userHome = macHome))
     }
 
     @Test
@@ -451,7 +455,10 @@ class BaseDirForTest {
 
     @Test
     fun `macos without a home is UnableToResolve Home`() {
-        assertEquals(Err(DirsError.UnableToResolve(DirKind.Home)), macosBaseDir(envOf(), userHome = null))
+        assertEquals(
+            Err(DirsError.UnableToResolve(DirKind.Home)),
+            macosBaseDir(CheckedVariables(envOf())::invoke, userHome = null),
+        )
     }
 
     @Test
@@ -565,11 +572,11 @@ class BaseDirForTest {
         val env = envOf("HOME" to "rel", "XDG_CONFIG_HOME" to "cfg")
 
         assertEquals(
-            Err(DirsError.NotAbsolute("HOME", "rel")),
+            Err(DirsError.NotAbsolute("HOME", OsString("rel"))),
             baseDirFor(HostOs.of("Linux"), env, linuxHome, strict = true),
         )
         assertEquals(
-            Err(DirsError.NotAbsolute("APPDATA", "roaming")),
+            Err(DirsError.NotAbsolute("APPDATA", OsString("roaming"))),
             baseDirFor(HostOs.of("Windows 11"), envOf("APPDATA" to "roaming"), userHome = profile, strict = true),
         )
     }
@@ -589,7 +596,7 @@ class BaseDirForTest {
         val env = envOf("HOME" to absolute("/home/me"), "XDG_STATE_HOME" to " ")
 
         assertEquals(
-            Err(DirsError.Blank("XDG_STATE_HOME", " ")),
+            Err(DirsError.Blank("XDG_STATE_HOME", OsString(" "))),
             baseDirFor(HostOs.of("Linux"), env, linuxHome, strict = true),
         )
     }
@@ -597,7 +604,7 @@ class BaseDirForTest {
     @Test
     fun `strict names the variable rather than the root it left missing`() {
         assertEquals(
-            Err(DirsError.NotAbsolute("HOME", "home/me")),
+            Err(DirsError.NotAbsolute("HOME", OsString("home/me"))),
             baseDirFor(HostOs.of("Linux"), envOf("HOME" to "home/me"), userHome = null, strict = true),
         )
     }
@@ -606,7 +613,7 @@ class BaseDirForTest {
     fun `linux reads HOME then TMPDIR then the XDG variables then the XDG lists in a fixed order`() {
         val read = mutableListOf<String>()
 
-        linuxWith({ name -> absolute("/${name.lowercase()}").also { read += name } }) { null }.assertSuccess()
+        linuxWith({ name -> OsString(absolute("/${name.lowercase()}")).also { read += name } }) { null }.assertSuccess()
 
         val expected = listOf(
             "HOME",
@@ -633,7 +640,7 @@ class BaseDirForTest {
     @Test
     fun `strict with the Xdg layout on macos turns a relative XDG variable into NotAbsolute`() {
         assertEquals(
-            Err(DirsError.NotAbsolute("XDG_CONFIG_HOME", "cfg")),
+            Err(DirsError.NotAbsolute("XDG_CONFIG_HOME", OsString("cfg"))),
             baseDirFor(HostOs.of("Mac OS X"), envOf("XDG_CONFIG_HOME" to "cfg"), macHome, DirLayout.Xdg, strict = true),
         )
     }

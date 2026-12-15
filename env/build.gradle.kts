@@ -1,7 +1,10 @@
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
+import org.jetbrains.kotlin.konan.target.Family
 
 plugins {
     id("kern-module")
@@ -26,6 +29,25 @@ kotlin {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
     }
 
+    // The Linux tests start a child with an argument and a variable that are not UTF-8: this binary, built from the
+    // test sources.
+    targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family == Family.LINUX }
+        .configureEach {
+            val target = this
+            binaries.executable("argumentsChild", listOf(NativeBuildType.DEBUG)) {
+                compilation = compilations.getByName("test")
+                entryPoint = "com.fromwau.kern.env.argumentsChildMain"
+            }
+            tasks.withType<KotlinNativeTest>()
+                .matching { it.name == "${target.name}Test" }
+                .configureEach {
+                    val child = target.binaries.getExecutable("argumentsChild", NativeBuildType.DEBUG)
+                    inputs.files(child.linkTaskProvider)
+                    environment("KERN_ENV_ARGUMENTS_CHILD", child.outputFile.absolutePath)
+                }
+        }
+
     sourceSets {
         commonMain.dependencies {
             // api: WorkingDirectoryError.Refused carries host's SystemCause. Which OS this is, the JVM's user and Node,
@@ -34,7 +56,7 @@ kotlin {
             // api: workingDirectory returns a Result of a kern Path.
             api(project(":path"))
             api(project(":result"))
-            // Values decoded as every kern module decodes text.
+            // A name checked for lone surrogates as every kern module checks text.
             implementation(project(":text"))
         }
 

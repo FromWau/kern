@@ -31,7 +31,7 @@ import platform.posix.sysconf
  */
 public actual class BaseDirsFactory(private val strict: Boolean = false) {
     public actual fun create(): Result<BaseDirs, DirsError> =
-        linuxBaseDir(SystemVariables::get, ::platformAccountHome, strict)
+        linuxBaseDir(SystemVariables::getOs, ::platformAccountHome, strict)
 }
 
 /** This user's home from the account database, when it names an absolute path. */

@@ -2,11 +2,10 @@
 
 package com.fromwau.kern.env
 
+import com.fromwau.kern.path.OsString
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.toKString
 import platform.posix.environ
-import platform.posix.getenv
 
-internal actual fun variableHere(name: String): String? = getenv(name)?.toKString()
+internal actual fun variableHere(name: String): OsString? = getenvBytes(name)
 
-internal actual fun variablesHere(): Map<String, String> = variablesOf(environ)
+internal actual fun variablesHere(): Map<OsString, OsString> = variablesOf(environ)

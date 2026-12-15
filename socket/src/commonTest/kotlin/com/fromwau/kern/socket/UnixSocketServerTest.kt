@@ -16,6 +16,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.test.support.io
 import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers

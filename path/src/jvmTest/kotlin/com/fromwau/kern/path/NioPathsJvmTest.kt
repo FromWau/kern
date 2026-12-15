@@ -210,6 +210,19 @@ class SpelledBytesTest {
     }
 
     @Test
+    fun `text beyond ASCII is spelled in a charset of one byte per character without a file system call off macOS`() {
+        val spelled = "café".spelledBytesOrNull(Charsets.ISO_8859_1)
+        if (hostOs == HostOs.MacOs) assertNull(spelled) else assertTrue(spelled.contentEquals(cafe.encodedBytes()))
+    }
+
+    @Test
+    fun `text a charset of one byte per character reads from two bytes is not spelled`() {
+        val ibm874 = Charset.forName("x-IBM874")
+        // 0xA0 and 0xE8 both read as U+0E48.
+        assertNull(String(byteArrayOf(0xE8.toByte()), ibm874).spelledBytesOrNull(ibm874))
+    }
+
+    @Test
     fun `text Big5 reads from two byte sequences is not spelled as the other one`() {
         val held = byteArrayOf(0xA1.toByte(), 0x5A)
         val spelled = String(held, big5).spelledBytesOrNull(big5)

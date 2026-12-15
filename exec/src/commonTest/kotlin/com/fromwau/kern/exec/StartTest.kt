@@ -3,6 +3,7 @@ package com.fromwau.kern.exec
 import com.fromwau.kern.env.NameProblem
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.test.support.linuxNumber
@@ -21,7 +22,7 @@ class StartTest {
 
     @Test
     fun `a missing program is ProgramNotFound`() = assertEquals(
-        Err(ExecError.ProgramNotFound("kern-no-such-program")),
+        Err(ExecError.ProgramNotFound(OsString("kern-no-such-program"))),
         SystemStarter.start(Command(listOf("kern-no-such-program"))),
     )
 
@@ -30,9 +31,9 @@ class StartTest {
         val plain = "$folder/plain"
         assertTrue(ChildEvent.Exited(0) in sh("printf x > \"$1\" && chmod 644 \"$1\"", plain).events())
 
-        assertEquals(Err(ExecError.NotExecutable(plain)), SystemStarter.start(Command(listOf(plain))))
+        assertEquals(Err(ExecError.NotExecutable(OsString(plain))), SystemStarter.start(Command(listOf(plain))))
         assertEquals(
-            Err(ExecError.NotExecutable("plain")),
+            Err(ExecError.NotExecutable(OsString("plain"))),
             SystemStarter.start(
                 Command(listOf("plain"), environment = Environment.Exactly(mapOf("PATH" to folder.toString()))),
             ),
@@ -46,7 +47,7 @@ class StartTest {
         assertTrue(ChildEvent.Exited(0) in sh(write, script).events())
 
         assertEquals(
-            Err(ExecError.InterpreterMissing(script)),
+            Err(ExecError.InterpreterMissing(OsString(script))),
             SystemStarter.start(Command(listOf(script))),
         )
     }
@@ -68,7 +69,7 @@ class StartTest {
         assertTrue(ChildEvent.Exited(0) in sh("printf 'echo hi\\n' > \"$1\" && chmod 755 \"$1\"", script).events())
 
         assertEquals(
-            Err(ExecError.StartFailed(listOf(script), SystemCause.NotExecutable, Errno.ENOEXEC.linuxNumber)),
+            Err(ExecError.StartFailed(listOf(OsString(script)), SystemCause.NotExecutable, Errno.ENOEXEC.linuxNumber)),
             SystemStarter.start(Command(listOf(script))),
         )
     }
@@ -93,7 +94,8 @@ class StartTest {
 
             val started = SystemStarter.start(Command(listOf("/bin/echo"), workingDirectory = shut))
 
-            val denied = ExecError.StartFailed(listOf("/bin/echo"), SystemCause.Denied, Errno.EACCES.linuxNumber)
+            val echo = listOf(OsString("/bin/echo"))
+            val denied = ExecError.StartFailed(echo, SystemCause.Denied, Errno.EACCES.linuxNumber)
             assertEquals(Err(denied), started)
         }
 
@@ -108,7 +110,8 @@ class StartTest {
             try {
                 val started = SystemStarter.start(Command(listOf("/bin/echo"), workingDirectory = inside))
 
-                val denied = ExecError.StartFailed(listOf("/bin/echo"), SystemCause.Denied, Errno.EACCES.linuxNumber)
+                val echo = listOf(OsString("/bin/echo"))
+            val denied = ExecError.StartFailed(echo, SystemCause.Denied, Errno.EACCES.linuxNumber)
                 assertEquals(Err(denied), started)
             } finally {
                 val _ = sh("chmod 700 \"$1\"", Path(folder, "shut").toString()).events()
@@ -122,7 +125,7 @@ class StartTest {
         val found = Command(listOf("tool"), environment = Environment.Exactly(mapOf("PATH" to "::$folder")))
         assertEquals("tool\n", found.events().text(ChildStream.Stdout))
         assertEquals(
-            Err(ExecError.ProgramNotFound("sh")),
+            Err(ExecError.ProgramNotFound(OsString("sh"))),
             SystemStarter.start(Command(listOf("sh"), environment = Environment.Exactly(emptyMap()))),
         )
     }
@@ -146,7 +149,7 @@ class StartTest {
         makeTool(folder)
 
         val noPath = Command(listOf("tool"), environment = Environment.Exactly(emptyMap()), workingDirectory = folder)
-        assertEquals(Err(ExecError.ProgramNotFound("tool")), SystemStarter.start(noPath))
+        assertEquals(Err(ExecError.ProgramNotFound(OsString("tool"))), SystemStarter.start(noPath))
     }
 
     @Test
@@ -175,7 +178,8 @@ class StartTest {
             assertTrue(ChildEvent.Exited(0) in sh("chmod 600 \"$1\"", shut.toString()).events())
             try {
                 val alone = Environment.Exactly(mapOf("PATH" to shut.toString()))
-                assertEquals(Err(ExecError.NotExecutable("tool")), SystemStarter.start(Command(listOf("tool"), alone)))
+                val started = SystemStarter.start(Command(listOf("tool"), alone))
+                assertEquals(Err(ExecError.NotExecutable(OsString("tool"))), started)
 
                 val later = Environment.Exactly(mapOf("PATH" to "$shut:$open"))
                 assertEquals("tool\n", Command(listOf("tool"), later).events().text(ChildStream.Stdout))
@@ -190,7 +194,8 @@ class StartTest {
             assertTrue(ChildEvent.Exited(0) in sh("mkdir \"$1\"", "$folder/tool").events())
 
             val path = Environment.Exactly(mapOf("PATH" to folder.toString()))
-            assertEquals(Err(ExecError.NotExecutable("tool")), SystemStarter.start(Command(listOf("tool"), path)))
+            val started = SystemStarter.start(Command(listOf("tool"), path))
+            assertEquals(Err(ExecError.NotExecutable(OsString("tool"))), started)
         }
 
     @Test
@@ -201,7 +206,7 @@ class StartTest {
         assertTrue(ChildEvent.Exited(0) in made, "$made")
         makeTool(open)
 
-        val argv = listOf("tool")
+        val argv = listOf("tool").map(::OsString)
         assertEquals(
             Err(ExecError.StartFailed(argv, SystemCause.Loop, Errno.ELOOP.linuxNumber)),
             SystemStarter.start(Command(argv, Environment.Exactly(mapOf("PATH" to "$loop:$open")))),
@@ -218,7 +223,7 @@ class StartTest {
 
     @Test
     fun `a bare name longer than a file name may be is StartFailed NameTooLong`() {
-        val argv = listOf("a".repeat(256))
+        val argv = listOf("a".repeat(256)).map(::OsString)
         assertEquals(
             Err(ExecError.StartFailed(argv, SystemCause.NameTooLong, Errno.ENAMETOOLONG.linuxNumber)),
             SystemStarter.start(Command(argv)),
@@ -293,7 +298,7 @@ class StartTest {
 
     @Test
     fun `a NUL in an argument is InvalidCommand`() {
-        val argv = listOf("/bin/echo", "a\u0000b")
+        val argv = listOf("/bin/echo", "a\u0000b").map(::OsString)
         assertEquals(
             Err(ExecError.InvalidCommand(argv, CommandProblem.ArgumentHoldsNul(1))),
             SystemStarter.start(Command(argv)),
@@ -302,7 +307,7 @@ class StartTest {
 
     @Test
     fun `an environment name that is empty or holds an equals sign or NUL or a lone surrogate is InvalidCommand`() {
-        val argv = listOf("/usr/bin/env")
+        val argv = listOf("/usr/bin/env").map(::OsString)
         val problems = mapOf(
             "" to NameProblem.Empty,
             "A=B" to NameProblem.HoldsEquals,
@@ -319,7 +324,7 @@ class StartTest {
 
     @Test
     fun `a NUL in an environment value is InvalidCommand`() {
-        val argv = listOf("/usr/bin/env")
+        val argv = listOf("/usr/bin/env").map(::OsString)
         assertEquals(
             Err(ExecError.InvalidCommand(argv, CommandProblem.EnvironmentValueHoldsNul("K"))),
             SystemStarter.start(Command(argv, environment = Environment.InheritWith(mapOf("K" to "a\u0000b")))),
@@ -328,7 +333,7 @@ class StartTest {
 
     @Test
     fun `a NUL in the working folder is InvalidCommand`() {
-        val argv = listOf("/bin/echo")
+        val argv = listOf("/bin/echo").map(::OsString)
         assertEquals(
             Err(ExecError.InvalidCommand(argv, CommandProblem.WorkingDirectoryHoldsNul)),
             SystemStarter.start(Command(argv, workingDirectory = Path("/tmp/a\u0000b"))),

@@ -1,33 +1,39 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.fromSystemBytes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
 
 class EntriesTest {
+    private fun variables(vararg entries: Pair<String, String>): Map<OsString, OsString> =
+        entries.associate { OsString(it.first) to OsString(it.second) }
+
     @Test
     fun `an entry splits at its first equals sign and the first of a name set twice counts`() {
-        val variables = LinkedHashMap<String, String>()
+        val variables = LinkedHashMap<OsString, OsString>()
         listOf("A=1", "B=x=y", "EMPTY=", "A=2").forEach(variables::putEntry)
 
-        assertEquals(mapOf("A" to "1", "B" to "x=y", "EMPTY" to ""), variables)
+        assertEquals(variables("A" to "1", "B" to "x=y", "EMPTY" to ""), variables)
     }
 
     @Test
     fun `an entry without a name is skipped as the hidden drive entries of Windows are`() {
-        val variables = LinkedHashMap<String, String>()
+        val variables = LinkedHashMap<OsString, OsString>()
         listOf("=C:=C:\\work", "=x", "no equals sign", "PATH=/bin").forEach(variables::putEntry)
 
-        assertEquals(mapOf("PATH" to "/bin"), variables)
+        assertEquals(variables("PATH" to "/bin"), variables)
     }
 
     @Test
-    fun `an encoded surrogate in a value reads as one replacement character per byte as every kern module reads it`() {
-        val variables = LinkedHashMap<String, String>()
-        val surrogate = byteArrayOf(0xED.toByte(), 0xA0.toByte(), 0x80.toByte())
-        variables.putEntry("A=".encodeToByteArray() + surrogate + "b".encodeToByteArray())
+    fun `an entry as bytes keeps its name and value as those bytes`() {
+        val variables = LinkedHashMap<OsString, OsString>()
+        val name = byteArrayOf('K'.code.toByte(), 0xE9.toByte())
+        val value = byteArrayOf(0xED.toByte(), 0xA0.toByte(), 0x80.toByte(), 'b'.code.toByte())
+        variables.putEntry(name + '='.code.toByte() + value)
 
-        assertEquals(mapOf("A" to "\uFFFD\uFFFD\uFFFDb"), variables)
+        assertEquals(mapOf(OsString.fromSystemBytes(name) to OsString.fromSystemBytes(value)), variables)
     }
 
     @Test
@@ -45,17 +51,17 @@ class EntriesTest {
         val high = Char(0xD800)
         val low = Char(0xDC00)
         assertEquals(
-            listOf(false, false, true),
-            listOf(isVariableName("A$high"), isVariableName("${low}B"), isVariableName("A$high$low")),
+            listOf(NameProblem.UnpairedSurrogate, NameProblem.UnpairedSurrogate, null),
+            listOf(nameProblemOf("A$high"), nameProblemOf("${low}B"), nameProblemOf("A$high$low")),
         )
     }
 
     @Test
-    fun `named drops the names get never reads and hands back a map without any as it is`() {
-        val clean = mapOf("A" to "1", "B" to "2")
-        val withRefused = mapOf("=C:" to "C:\\work", "A" to "1", "" to "x", "N\u0000UL" to "y")
+    fun `named drops the names no lookup reads and hands back a map without any as it is`() {
+        val clean = variables("A" to "1", "B" to "2")
+        val withRefused = variables("=C:" to "C:\\work", "A" to "1", "" to "x", "N\u0000UL" to "y")
 
         assertSame(clean, clean.named())
-        assertEquals(mapOf("A" to "1"), withRefused.named())
+        assertEquals(variables("A" to "1"), withRefused.named())
     }
 }

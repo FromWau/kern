@@ -18,12 +18,16 @@ Part of [`dirs`](../README.md).
 | `ProgramData` | Windows | no system folders | as unset, and listed as `Blank` | as unset, and listed as `NotAbsolute` | does not apply | blank: `Blank`; relative: `NotAbsolute` |
 
 - Trailing separators are dropped, so `HOME=/home/me/` gives the same roots as `/home/me`.
-- `BaseDirs.ignored` holds each listed variable as an `IgnoredVariable(name, value, reason)`, in the order read.
+- Values are read as the system holds them (`SystemVariables.getOs`), so a folder whose name is not valid text is that
+  folder byte for byte. A list such as `XDG_DATA_DIRS` is cut at each `:` byte. A value is blank when it is text that is
+  empty or only whitespace; one that is not text never is.
+- `BaseDirs.ignored` holds each listed variable as an `IgnoredVariable(name, value, reason)`, in the order read, its
+  value an `OsString`.
 - On Linux the variables are read in this order: `HOME`, `TMPDIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
   `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR`, `XDG_DATA_DIRS`, `XDG_CONFIG_DIRS`.
 - `strict = true` is taken by the JVM and Linux factories.
 - A value holding a NUL character, which no path can hold, counts as unset and is listed as `HoldsNul`, as is a list
-  entry holding one. Only a map given to `BaseDirs.fromXdg` can hold one; a real environment cannot.
+  entry holding one. Only the `Variables` given to `BaseDirs.fromXdg` can hold one; a real environment cannot.
 - Under `strict`, the first variable that would be listed in `ignored` is the error. That is `Blank(name, value)`,
   `HoldsNul(name, value)` or `NotAbsolute(name, value)`, also when it is why a root is missing. For `XDG_RUNTIME_DIR`
   it can also be `NotPrivate(name, value)`.

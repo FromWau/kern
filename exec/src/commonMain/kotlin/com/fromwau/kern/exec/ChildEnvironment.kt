@@ -3,6 +3,7 @@ package com.fromwau.kern.exec
 import com.fromwau.kern.env.EnvironmentEntry
 import com.fromwau.kern.env.firstOfEachName
 import com.fromwau.kern.env.splitEntry
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.text.encodeUtf8
 
 /** One entry of a child's environment. */
@@ -63,5 +64,5 @@ private fun inheritedEntries(entries: List<ByteArray>): List<ChildEntry> {
     }
 }
 
-private fun Map<String, String>.asEntries(): List<ChildEntry> =
-    map { (name, value) -> ChildEntry.Variable(EnvironmentEntry(name.encodeUtf8(), value.encodeUtf8())) }
+private fun Map<String, OsString>.asEntries(): List<ChildEntry> =
+    map { (name, value) -> ChildEntry.Variable(EnvironmentEntry(name.encodeUtf8(), value.encodedBytes())) }

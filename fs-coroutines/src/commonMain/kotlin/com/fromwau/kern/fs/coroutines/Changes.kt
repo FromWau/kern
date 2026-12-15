@@ -14,7 +14,6 @@ import com.fromwau.kern.fs.linksOnTheWay
 import com.fromwau.kern.fs.nameOrEmpty
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.path.Component
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
@@ -313,10 +312,7 @@ private suspend inline fun <T> FolderWaker.useOn(
 private fun Path.isFolder(): Boolean = info().getOrNull()?.type == FileType.Directory
 
 /** The folder this path is in, the working folder for a relative name, or null above a root, such as a drive's. */
-private fun Path.above(): Path? = folderOrNull() ?: Path(".").takeIf { startsInWorkingFolder() && it != this }
-
-/** Whether this path is read from the working folder: no root or prefix leads it, as `\` and `C:` do on Windows. */
-private fun Path.startsInWorkingFolder(): Boolean = !hasRoot && components().firstOrNull() !is Component.Prefix
+private fun Path.above(): Path? = folderOrNull() ?: Path(".").takeIf { startsInWorkingDirectory && it != this }
 
 /**
  * The identity of the folder each path in [chain] is in, looked up through any link on the way, so a link above

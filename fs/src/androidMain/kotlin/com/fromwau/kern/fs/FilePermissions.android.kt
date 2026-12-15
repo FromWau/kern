@@ -9,6 +9,7 @@ import com.fromwau.kern.text.InternalKernApi
 
 internal actual fun permissionBits(path: Path): Int? = byOsOrNio(
     path,
+    followLast = true,
     os = { text -> osCall(path) { Os.stat(text).st_mode } and PERMISSION_BITS },
     nio = ::nioPermissionBits,
 )
@@ -16,6 +17,7 @@ internal actual fun permissionBits(path: Path): Int? = byOsOrNio(
 // Os.access answers a refusal as an ErrnoException rather than false.
 internal actual fun mayExecuteAt(path: Path): Boolean = byOsOrNio(
     path,
+    followLast = true,
     os = { text ->
         try {
             Os.access(text, OsConstants.X_OK)
@@ -33,6 +35,7 @@ public actual fun setFilePermissions(
 ) {
     byOsOrNio(
         path,
+        followLast = true,
         os = { text -> osCall(path) { Os.chmod(text, bits) } },
         nio = { nioSetPermissions(it, bits) },
     )

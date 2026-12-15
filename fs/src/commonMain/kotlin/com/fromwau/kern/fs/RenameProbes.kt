@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 
 /** What decides whether a write may replace a file with a renamed copy without losing anything. */
 internal data class FileIdentity(
@@ -22,17 +24,17 @@ internal expect fun copyAttributes(
 
 /** One file's extended attributes of every namespace, a link to it followed; null or false where a call failed. */
 internal interface AttributeStore {
-    /** The attribute names, none where the file system keeps none. */
-    fun names(): List<String>?
+    /** The attribute names as the file system keeps them, none where it keeps none. */
+    fun names(): List<OsString>?
 
-    fun value(name: String): ByteArray?
+    fun value(name: OsString): ByteArray?
 
     fun set(
-        name: String,
+        name: OsString,
         value: ByteArray,
     ): Boolean
 
-    fun remove(name: String): Boolean
+    fun remove(name: OsString): Boolean
 }
 
 /** Gives [to] each attribute of [from] and takes off any [from] lacks; false where one could not be read or changed. */
@@ -54,13 +56,22 @@ internal fun copyAttributes(
 /** Whether the file holds an attribute besides its security labels; true where they cannot be read, to be safe. */
 internal fun AttributeStore.carriesAttributes(): Boolean = names()?.holdsMoreThanSecurityLabels() ?: true
 
-/** The names in a `listxattr` list, each ended by a NUL. */
-internal fun ByteArray.attributeNames(): List<String> = decodeToString()
-    .split('\u0000')
-    .filter { it.isNotEmpty() }
+/** The names in a `listxattr` list, each ended by a NUL, as their bytes. */
+internal fun ByteArray.attributeNames(): List<OsString> {
+    val names = mutableListOf<OsString>()
+    var start = 0
+    for (index in indices) {
+        if (this[index] != NUL) continue
+        if (index > start) names += OsString.fromSystemBytes(copyOfRange(start, index))
+        start = index + 1
+    }
+    return names
+}
+
+private const val NUL: Byte = 0
 
 /** Whether these attribute names hold one besides `security.*`, which SELinux puts on every file. */
-internal fun List<String>.holdsMoreThanSecurityLabels(): Boolean = any { !it.startsWith("security.") }
+internal fun List<OsString>.holdsMoreThanSecurityLabels(): Boolean = any { !it.startsWithText("security.") }
 
 /** [path]'s link count and whether this process's user owns it, following symlinks; null when it cannot be read. */
 internal expect fun fileIdentity(path: Path): FileIdentity?

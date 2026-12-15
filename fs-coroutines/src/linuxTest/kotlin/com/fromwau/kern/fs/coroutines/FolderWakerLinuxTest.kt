@@ -11,6 +11,7 @@ import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.io
 import com.fromwau.kern.test.support.linuxNumber
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers

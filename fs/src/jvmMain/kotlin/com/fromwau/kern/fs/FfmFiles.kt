@@ -26,6 +26,7 @@ import kotlin.time.Instant
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
+import com.fromwau.kern.path.fromSystemBytes
 
 /** The `AT_*` flags of the `*at` calls fs makes, by Linux's numbers. */
 private enum class AtFlag(val bit: Int) {
@@ -89,6 +90,12 @@ internal class FfmFiles private constructor() {
         errnoState,
     )
     private val renameCall = libcHandle("rename", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
+    private val symlinkCall = libcHandle("symlink", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
+    private val readlinkCall = libcHandle(
+        "readlink",
+        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG),
+        errnoState,
+    )
     private val strerror = libcHandle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
     private val closeCall = libcHandle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
     // syscall reads each argument after the number as a long.
@@ -142,6 +149,34 @@ internal class FfmFiles private constructor() {
         if (renameCall.invokeWithArguments(state, old, new) as Int == 0) null else failure(state.errno(), from)
     }
 
+    /** Makes [path] a symlink holding [target]'s bytes as given, a trailing slash too: null once made, else why not. */
+    fun symlink(
+        path: Path,
+        target: Path,
+    ): OsCallFailure? = Arena.ofConfined().use { arena ->
+        val state = CapturedErrno.allocate(arena)
+        val held = cString(arena, target.encodedBytes())
+        val link = cString(arena, path.encodedBytes())
+        if (symlinkCall.invokeWithArguments(state, held, link) as Int == 0) null else failure(state.errno(), path)
+    }
+
+    /** What the symlink [path] holds, as written, or throws why it cannot be read. */
+    fun readLinkTarget(
+        path: Path,
+        bufferBytes: Int = PATH_MAX_BYTES,
+    ): OsString = Arena.ofConfined().use { arena ->
+        val state = CapturedErrno.allocate(arena)
+        val buffer = arena.allocate(bufferBytes.toLong())
+        val link = cString(arena, path.encodedBytes())
+        val length = readlinkCall.invokeWithArguments(state, link, buffer, buffer.byteSize()) as Long
+        if (length < 0L) throw failure(state.errno(), path)
+        // The target comes without a terminating NUL, and one that fills the buffer may have been cut short.
+        if (length >= bufferBytes) {
+            throw OsCallFailure(SystemCause.Other, path, "link target longer than $bufferBytes bytes")
+        }
+        OsString.fromSystemBytes(buffer.asSlice(0, length).toArray(JAVA_BYTE))
+    }
+
     fun close(fd: Int) {
         val _ = closeCall.invokeWithArguments(fd) as Int
     }
@@ -150,7 +185,7 @@ internal class FfmFiles private constructor() {
     fun attributesOf(path: Path): AttributeStore = XattrStore(path.encodedBytes())
 
     private inner class XattrStore(private val path: ByteArray) : AttributeStore {
-        override fun names(): List<String>? = Arena.ofConfined().use { arena ->
+        override fun names(): List<OsString>? = Arena.ofConfined().use { arena ->
             val state = CapturedErrno.allocate(arena)
             val file = cString(arena, path)
             val size = listxattr.invokeWithArguments(state, file, MemorySegment.NULL, 0L) as Long
@@ -165,9 +200,9 @@ internal class FfmFiles private constructor() {
                 .attributeNames()
         }
 
-        override fun value(name: String): ByteArray? = Arena.ofConfined().use { arena ->
+        override fun value(name: OsString): ByteArray? = Arena.ofConfined().use { arena ->
             val file = cString(arena, path)
-            val key = arena.allocateFrom(name)
+            val key = cString(arena, name.encodedBytes())
             val size = getxattr.invokeWithArguments(file, key, MemorySegment.NULL, 0L) as Long
             if (size < 0L) return null
             if (size == 0L) return ByteArray(0)
@@ -177,16 +212,17 @@ internal class FfmFiles private constructor() {
         }
 
         override fun set(
-            name: String,
+            name: OsString,
             value: ByteArray,
         ): Boolean = Arena.ofConfined().use { arena ->
             val bytes = arena.allocate(value.size.coerceAtLeast(1).toLong()).copyFrom(MemorySegment.ofArray(value))
             val file = cString(arena, path)
-            setxattr.invokeWithArguments(file, arena.allocateFrom(name), bytes, value.size.toLong(), 0) as Int == 0
+            val key = cString(arena, name.encodedBytes())
+            setxattr.invokeWithArguments(file, key, bytes, value.size.toLong(), 0) as Int == 0
         }
 
-        override fun remove(name: String): Boolean = Arena.ofConfined().use { arena ->
-            removexattr.invokeWithArguments(cString(arena, path), arena.allocateFrom(name)) as Int == 0
+        override fun remove(name: OsString): Boolean = Arena.ofConfined().use { arena ->
+            removexattr.invokeWithArguments(cString(arena, path), cString(arena, name.encodedBytes())) as Int == 0
         }
     }
 

@@ -17,6 +17,7 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import com.fromwau.kern.test.support.becomesTrue
 import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.io
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -5,6 +5,8 @@ import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.cutToPrint
+import com.fromwau.kern.path.encodedBytes
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.text.MAX_NAME_BYTES
@@ -66,8 +68,9 @@ internal fun String.plainNameProblem(): NameProblem? = unpairedSurrogateOrNull()
 private fun String.unpairedSurrogateOrNull(): NameProblem? =
     NameProblem.UnpairedSurrogate.takeIf { oneNameProblem() == OneNameProblem.UnpairedSurrogate }
 
-/** Whether this unit separates names here: `/` everywhere, `\` on Windows too. */
-private fun Byte.isSeparator(): Boolean = this == SLASH_UNIT || hostFlavour == Flavour.Windows && this == BACKSLASH_UNIT
+/** Whether this unit separates names under [flavour]: `/` everywhere, `\` on Windows too. */
+private fun Byte.isSeparator(flavour: Flavour = hostFlavour): Boolean =
+    this == SLASH_UNIT || flavour == Flavour.Windows && this == BACKSLASH_UNIT
 
 /**
  * What keeps this string from being a relative path that stays below the folder it is joined to, such as a path a
@@ -117,21 +120,11 @@ internal fun String.relativePathProblem(problemOf: (index: Int, name: OsString) 
 internal fun OsString.relativePathProblem(
     problemOf: (index: Int, name: OsString) -> NameProblem?,
 ): RelativePathProblem? {
-    if (startsAtRoot()) return RelativePathProblem.Absolute
+    if (!Path(this).startsInWorkingDirectory) return RelativePathProblem.Absolute
     namesBetweenSlashes().forEachIndexed { index, name ->
         problemOf(index, name)?.let { return RelativePathProblem.BadName(index, name, it) }
     }
     return null
-}
-
-/** Whether this starts at a root: a `/`, or on Windows also a `\` or a drive, a letter and a colon, as `C:` is. */
-private fun OsString.startsAtRoot(): Boolean {
-    val units = encodedBytes()
-    val first = units.firstOrNull() ?: return false
-    if (first == SLASH_UNIT) return true
-    if (hostFlavour != Flavour.Windows) return false
-    val drive = units.size >= 2 && units[1] == ':'.code.toByte() && first.toInt().toChar().lowercaseChar() in 'a'..'z'
-    return first == BACKSLASH_UNIT || drive
 }
 
 private const val NUL_UNIT: Byte = 0
@@ -159,10 +152,26 @@ public sealed interface RelativePathProblem {
     }
 }
 
-/** This path as an error prints it: its root as written, then each name [cutToPrint], between separators. */
+/** This path as an error prints it: its root with its separators as written and each name in it [cutToPrint], then
+ * each name [cutToPrint], between separators.
+ */
 internal fun Path.namesCutToPrint(): String {
     val names = components().mapNotNull { it.stepOrNull()?.cutToPrint() }
-    return ancestors().last().toString() + names.joinToString(hostFlavour.separator.toString())
+    return rootCutToPrint() + names.joinToString(hostFlavour.separator.toString())
+}
+
+/** This path's root as written, its separators as they are and each name in it, such as a UNC share, [cutToPrint]. */
+private fun Path.rootCutToPrint(): String {
+    val units = ancestors().last().encodedBytes()
+    return buildString {
+        var start = 0
+        for (end in 0..units.size) {
+            if (end < units.size && !units[end].isSeparator(flavour)) continue
+            if (end > start) append(OsString.fromSystemBytes(units.copyOfRange(start, end)).cutToPrint())
+            if (end < units.size) append(units[end].toInt().toChar())
+            start = end + 1
+        }
+    }
 }
 
 /**

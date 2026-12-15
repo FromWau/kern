@@ -1,11 +1,12 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.env.splitPaths
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.encodeUtf8
 
 /** Linux's `NAME_MAX`: the most bytes one file name may hold. */
 private const val NAME_MAX = 255
@@ -64,15 +65,17 @@ internal fun programFileOf(
  * The path to start [program] by, from the child's working folder. A name with a `/` is used as given. A bare name is
  * looked up in the folders of [path], the child's `PATH`, as `execvp` does: an empty entry is the working folder, and
  * relative ones are taken from it. Without a `PATH` it is not found, where glibc's `execvp` would search
- * `/bin:/usr/bin`.
+ * `/bin:/usr/bin`. Folder names keep the bytes of [path], so one that is not valid text is still searched.
  */
-internal fun Command.lookUp(program: String, path: String?): Result<String, ExecError.StartError> {
-    if ('/' in program) return Ok(program)
-    if (program.encodeUtf8().size > NAME_MAX) return Err(startFailed(PassedOver.ENAMETOOLONG.linux))
+internal fun Command.lookUp(program: OsString, path: OsString?): Result<Path, ExecError.StartError> {
+    val units = program.encodedBytes()
+    if (SLASH in units) return Ok(Path(program))
+    if (units.size > NAME_MAX) return Err(startFailed(PassedOver.ENAMETOOLONG.linux))
     if (path == null) return Err(ExecError.ProgramNotFound(program))
     var seenNotExecutable = false
-    for (folder in path.split(':')) {
-        val candidate = if (folder.isEmpty()) "./$program" else "$folder/$program"
+    for (folder in splitPaths(path)) {
+        // An empty folder gives the bare name, which execve, unlike execvp, takes from the working folder.
+        val candidate = folder / program
         when (val found = programFile(fromWorkingDirectory(candidate, workingDirectory))) {
             ProgramFile.Executable -> return Ok(candidate)
             ProgramFile.NotExecutable -> seenNotExecutable = true
@@ -83,15 +86,17 @@ internal fun Command.lookUp(program: String, path: String?): Result<String, Exec
     return Err(if (seenNotExecutable) ExecError.NotExecutable(program) else ExecError.ProgramNotFound(program))
 }
 
+private const val SLASH = '/'.code.toByte()
+
 /** [candidate] as the child sees it from [workingDirectory]: a relative path is taken from there. */
-internal fun fromWorkingDirectory(candidate: String, workingDirectory: Path?): Path =
-    if (workingDirectory == null || candidate.startsWith('/')) Path(candidate) else Path(workingDirectory, candidate)
+internal fun fromWorkingDirectory(candidate: Path, workingDirectory: Path?): Path =
+    if (workingDirectory == null || candidate.hasRoot) candidate else workingDirectory / candidate
 
 /**
  * What "no such file" from starting [program], the path [lookUp] gave for [name], means: the program is gone, or, when
  * it is there and may be run, what it needs to run is.
  */
-internal fun programMissing(command: Command, name: String, program: String): ExecError.StartError =
+internal fun programMissing(command: Command, name: OsString, program: Path): ExecError.StartError =
     if (programFile(fromWorkingDirectory(program, command.workingDirectory)) == ProgramFile.Executable) {
         ExecError.InterpreterMissing(name)
     } else {

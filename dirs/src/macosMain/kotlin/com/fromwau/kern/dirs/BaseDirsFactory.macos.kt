@@ -28,7 +28,7 @@ public actual class BaseDirsFactory(
             systemSupport = listOfNotNull(searchPath(NSApplicationSupportDirectory, NSLocalDomainMask)),
         )
         // Foundation's temp folder rather than $TMPDIR.
-        DirLayout.Xdg -> macosXdgBaseDir(SystemVariables::get, ::platformAccountHome, strict) {
+        DirLayout.Xdg -> macosXdgBaseDir(SystemVariables::getOs, ::platformAccountHome, strict) {
             Path(NSTemporaryDirectory())
         }
     }

@@ -103,10 +103,15 @@ other. Some systems and runtimes hold or pass only UTF-8:
   `user.dir`, as [`kern:env`](../../env/README.md#the-working-directory)'s `workingDirectory()` answers it there, so
   a relative path under a working directory whose name is not UTF-8 still misses there.
 - **Android** reaches a path that has no exact text through java.nio, since `android.system.Os` takes paths as text.
-  java.nio types a refusal (`EACCES`), a missing name (`ENOENT`) and a name already there (`EEXIST`), and `fs` still
-  answers a loop of links as `Loop`; most other failures at such a path answer `SystemCause.Other`. Without `streams`
-  a FIFO at such a name is refused by a look before the open, so one put there between the look and the open makes
-  the read wait for a writer.
+  java.nio types only a refusal (`EACCES`), a missing name (`ENOENT`) and a name already there (`EEXIST`). For any
+  other failure `fs` looks up the folders on the way itself: a file where a folder should be answers `NotFound`, as
+  `ENOTDIR` does, and more than 40 links answer `Loop`. The tree can change between the failed call and that lookup,
+  so the cause describes it a moment later. A read-only file system (`EROFS`) and a busy mount point (`EBUSY`) still
+  answer `SystemCause.Other`: a lookup can tell what the place is like, not which of those the call met. Without
+  `streams` a FIFO at such a name is refused by a look before the open, so one put there between the look and the
+  open makes the read wait for a writer.
+- **A link target's trailing slash**, as in `createSymlink(Path("x/"))`, is kept everywhere but on Android when the
+  link's path or its target has no exact text: java.nio makes that link, and it stores `x`.
 - **Node.js** gets every path as a `Buffer`, so a name that is not UTF-8 works as on Linux. `fs.watchFile`, `fs.glob`,
   `file:` URLs and the JS `fs.realpath` cannot carry such a name, and `fs` calls none of them.
 - **[`fs-test`](../../fs-test/README.md)'s `mkfifo`** of such a name answers `NotUtf8` on Node.js, the JVM and Android,

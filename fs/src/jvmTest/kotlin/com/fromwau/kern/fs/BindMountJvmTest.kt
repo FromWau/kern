@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.test.support.io
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
 import kotlin.test.AfterTest

@@ -4,10 +4,10 @@ package com.fromwau.kern.dirs
 
 import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toWideString
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.wcstr
-import platform.posix._wputenv
+import platform.windows.SetEnvironmentVariableW
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -17,13 +17,16 @@ class BaseDirsMingwTest {
     @Test
     fun `a folder whose name is not ASCII reads as it is set`() {
         val config = "C:\\Users\\J\u00FCrgen \u65E5\u672C\\AppData\\Roaming"
-        val before = SystemVariables["APPDATA"]
-        check(_wputenv("APPDATA=$config".wcstr) == 0) { "_wputenv failed" }
-        try {
+        withVariables("APPDATA" to config) {
             assertEquals(Path(config), BaseDirsFactory().create().assertSuccess().configHome)
-        } finally {
-            // An empty value removes the variable, as it was when the test started without one.
-            check(_wputenv("APPDATA=${before.orEmpty()}".wcstr) == 0) { "_wputenv failed" }
+        }
+    }
+
+    @Test
+    fun `a folder whose name holds a lone surrogate keeps its units`() {
+        val config = "C:\\Users\\caf" + Char(0xD800) + "\\AppData\\Roaming"
+        withVariables("APPDATA" to config) {
+            assertEquals(Path(config), BaseDirsFactory().create().assertSuccess().configHome)
         }
     }
 
@@ -35,15 +38,34 @@ class BaseDirsMingwTest {
 
     @Test
     fun `without USERPROFILE the home is the profile folder and never HOME`() {
-        val profile = SystemVariables["USERPROFILE"]
-        val home = SystemVariables["HOME"]
-        check(_wputenv("USERPROFILE=".wcstr) == 0) { "_wputenv failed" }
-        check(_wputenv("HOME=C:\\elsewhere".wcstr) == 0) { "_wputenv failed" }
-        try {
+        withVariables("USERPROFILE" to null, "HOME" to "C:\\elsewhere") {
             assertEquals(BaseDirs.accountHome(), BaseDirsFactory().create().assertSuccess().home)
-        } finally {
-            check(_wputenv("USERPROFILE=${profile.orEmpty()}".wcstr) == 0) { "_wputenv failed" }
-            check(_wputenv("HOME=${home.orEmpty()}".wcstr) == 0) { "_wputenv failed" }
         }
+    }
+
+    /**
+     * Runs [test] with each of [values] set, or removed where its value is null, then puts back each as it was, a
+     * variable that was not set removed again.
+     */
+    private fun withVariables(
+        vararg values: Pair<String, String?>,
+        test: () -> Unit,
+    ) {
+        val before = values.map { (name, _) -> name to SystemVariables.getOs(name)?.toWideString() }
+        try {
+            values.forEach { (name, value) -> set(name, value) }
+            test()
+        } finally {
+            before.forEach { (name, value) -> set(name, value) }
+        }
+    }
+
+    /** Sets [name] to [value], or removes it where [value] is null, which may already be the case. */
+    private fun set(
+        name: String,
+        value: String?,
+    ) {
+        val done = SetEnvironmentVariableW(name, value) != 0
+        check(done || value == null) { "setting $name failed" }
     }
 }

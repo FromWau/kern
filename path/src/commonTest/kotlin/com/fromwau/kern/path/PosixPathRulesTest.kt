@@ -24,6 +24,14 @@ class PosixPathRulesTest {
     }
 
     @Test
+    fun `a POSIX path starts in the working directory unless a slash leads it`() {
+        val inWorkingDirectory = listOf("", "a", ".", "../a", "C:", "\\a", "\\\\server\\share")
+
+        assertEquals(inWorkingDirectory, inWorkingDirectory.filter { posix(it).startsInWorkingDirectory })
+        assertEquals(emptyList(), listOf("/", "/a", "//a").filter { posix(it).startsInWorkingDirectory })
+    }
+
+    @Test
     fun `names parents stems and extensions follow Rust on the POSIX flavour`() {
         for (row in posixQueries) {
             val path = posix(row.text)

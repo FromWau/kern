@@ -23,7 +23,8 @@ internal class PlatformIo(
     val ansiCapable: () -> Boolean,
     /** Whether the standard error handle can render ANSI escapes right now. */
     val errAnsiCapable: () -> Boolean = ansiCapable,
-    val env: (String) -> String? = SystemVariables::get,
+    // Lossy is enough: these variables are compared with ASCII words or checked for being set and not empty.
+    val env: (String) -> String? = { name -> SystemVariables.getOs(name)?.toString() },
     /** Why a write to the stream failed, or null while every write to it landed. */
     val failureOf: (Stream) -> WriteError? = { null },
     /** Calls back once every write so far has landed or failed, for a platform that reports failures later. */

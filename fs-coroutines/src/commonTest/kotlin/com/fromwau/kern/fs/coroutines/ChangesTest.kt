@@ -19,6 +19,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.test.support.io
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel

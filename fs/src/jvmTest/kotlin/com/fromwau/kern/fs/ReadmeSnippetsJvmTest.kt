@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
+import com.fromwau.kern.env.test.FakeVariables
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.setModifiedAt
 import com.fromwau.kern.host.SystemCause
@@ -23,6 +24,7 @@ import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.result.result
+import com.fromwau.kern.test.support.io
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.AfterTest
@@ -1290,7 +1292,7 @@ class ReadmeSnippetsJvmTest {
     @Test
     fun `the defaults search takes the first folder holding the file`() {
         val env = mapOf("HOME" to "$dir/home", "XDG_CONFIG_DIRS" to "$dir/etc1:$dir/etc2")
-        val dirs = BaseDirs.fromXdg(env, accountHome = null).flatMap { it.forApp("myapp") }.assertSuccess()
+        val dirs = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).flatMap { it.forApp("myapp") }.assertSuccess()
         createDirectoriesRaw(dir / "etc2" / "myapp")
         val installed = (dir / "etc2" / "myapp" / "defaults.toml").writeRaw("a = 1")
 

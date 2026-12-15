@@ -1,6 +1,7 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.hostFlavour
 
@@ -16,3 +17,6 @@ internal fun absolutePath(posix: String): Path = Path(absolute(posix))
 /** An XDG list variable's value: [entries] joined at `:`, each absolute one spelled by [absolute]. */
 internal fun xdgList(vararg entries: String): String =
     entries.joinToString(":") { if (it.startsWith("/")) absolute(it) else it }
+
+/** These variables as a lookup that answers each value as the system would hold its text. */
+internal fun Map<String, String>.lookup(): (String) -> OsString? = { name -> this[name]?.let(::OsString) }

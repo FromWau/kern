@@ -2,25 +2,31 @@ package com.fromwau.kern.env
 
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.fromSystemBytes
 import java.io.IOException
 import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.Collections
 
-internal actual fun variableHere(name: String): String? = startup[name]
+internal actual fun variableHere(name: String): OsString? = startup[OsString(name)]
 
-internal actual fun variablesHere(): Map<String, String> = startup
+internal actual fun variablesHere(): Map<OsString, OsString> = startup
 
 /** The environment the JVM started with, read-only. */
-private val startup: Map<String, String> by lazy {
-    val fromJdk = jdkVariables().named()
+private val startup: Map<OsString, OsString> by lazy {
+    val fromJdk = jdkVariables()
     val environ = if (hostOs == HostOs.Linux) environOf("/proc/self/environ") else null
     when {
         environ != null -> Collections.unmodifiableMap(redecoded(fromJdk, environ, jdkCharsets()))
-        else -> Collections.unmodifiableMap(fromJdk)
+        else -> Collections.unmodifiableMap(fromJdk.asOsStrings())
     }
 }
+
+/** These variables as the [OsString]s their text spells: on Windows the JDK's UTF-16, lone surrogates kept. */
+private fun Map<String, String>.asOsStrings(): Map<OsString, OsString> =
+    entries.associateTo(LinkedHashMap()) { OsString(it.key) to OsString(it.value) }
 
 // A SecurityManager may refuse the environment; to this process there is then none to read.
 private fun jdkVariables(): Map<String, String> = try {
@@ -30,24 +36,28 @@ private fun jdkVariables(): Map<String, String> = try {
 }
 
 /**
- * The variables of [environ], the bytes the process started with, read as UTF-8, as [fromJdk] confirms them. The JDK
- * decoded the same list with one of [charsets], its locale's, which is ASCII where none is set, and so it may read two
- * names alike; [environ] keeps them apart. Against the JDK's view: an entry it no longer holds was removed by a host
- * in-process before the JVM started and is left out; one whose value the JDK reads differently, under a name only that
- * entry reads as, was changed by such a host and takes the JDK's value; a name only the JDK holds was set by one and is
- * added as the JDK read it. A name that is not UTF-8 is left out, as on Linux native. Two host changes are missed: a
- * value replaced by one the JDK's locale reads the same, such as a non-ASCII value of the same length in an ASCII
- * locale; and the removal or change of one of two entries the JDK reads alike, since its view then cannot tell a
- * removed entry from one it merely shadowed, so both are kept as the process started with them.
+ * The variables of [environ], the bytes the process started with, kept as those bytes, as [fromJdk] confirms them. The
+ * JDK decoded the same list with one of [charsets], its locale's, which is ASCII where none is set, and so it may read
+ * two names alike; [environ] keeps them apart. Against the JDK's view: an entry it no longer holds was removed by a
+ * host in-process before the JVM started and is left out; one whose value the JDK reads differently, under a name only
+ * that entry reads as, was changed by such a host and takes the JDK's value as UTF-8; a name only the JDK holds was set
+ * by one and is added as the JDK read it. Two host changes are missed: a value replaced by one the JDK's locale reads
+ * the same, such as a non-ASCII value of the same length in an ASCII locale; and the removal or change of one of two
+ * entries the JDK reads alike, since its view then cannot tell a removed entry from one it merely shadowed, so both are
+ * kept as the process started with them.
  */
-internal fun redecoded(fromJdk: Map<String, String>, environ: ByteArray, charsets: List<Charset>): Map<String, String> {
+internal fun redecoded(
+    fromJdk: Map<String, String>,
+    environ: ByteArray,
+    charsets: List<Charset>,
+): Map<OsString, OsString> {
     val entries = entriesOf(environ)
     // How many entries each name the JDK may have read stands for: more than one, and the JDK kept one of them.
     val readers = HashMap<String, Int>()
     for (entry in entries) {
         for (name in entry.jdkNames(charsets)) readers[name] = (readers[name] ?: 0) + 1
     }
-    val variables = LinkedHashMap<String, String>()
+    val variables = LinkedHashMap<OsString, OsString>()
     val covered = HashSet<String>()
     for (entry in entries) {
         val names = entry.jdkNames(charsets)
@@ -55,12 +65,12 @@ internal fun redecoded(fromJdk: Map<String, String>, environ: ByteArray, charset
         val jdkName = names.firstOrNull { it in fromJdk } ?: continue
         val jdkValue = fromJdk.getValue(jdkName)
         if (readers[jdkName] == 1 && !entry.valueReadsAs(jdkValue, charsets)) {
-            entry.utf8Name()?.let { variables.putIfAbsent(it, jdkValue) }
+            variables.putIfAbsent(OsString.fromSystemBytes(entry.name), OsString(jdkValue))
         } else {
             variables.putEntry(entry)
         }
     }
-    for ((name, value) in fromJdk) if (name !in covered) variables.putIfAbsent(name, value)
+    for ((name, value) in fromJdk) if (name !in covered) variables.putIfAbsent(OsString(name), OsString(value))
     return variables
 }
 

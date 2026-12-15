@@ -5,6 +5,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cutToPrint
 import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.path.toEscapedString
 import kotlin.test.Test
@@ -184,6 +185,15 @@ class FileErrorTest {
     }
 
     @Test
+    fun `a path printed for Windows escapes what is not text in its root and keeps its separators`() {
+        val share = "\uD800x"
+
+        val printed = Path("\\\\server\\$share\\a", Flavour.Windows).namesCutToPrint()
+
+        assertEquals("\\\\server\\${OsString(share).cutToPrint()}\\a", printed)
+    }
+
+    @Test
     fun `a path printed for a POSIX host keeps a backslash inside the name it belongs to`() {
         val long = "a".repeat(100)
 
@@ -206,6 +216,39 @@ class FileErrorTest {
         val failure = OsCallFailure(SystemCause.Denied, path, "Permission denied")
 
         assertEquals("$path: Permission denied", failure.toString())
+    }
+
+    @Test
+    fun `a failed OS call names its path escaped`() {
+        // A Windows host holds no such name, so there is nothing to print.
+        val odd = Path(OsString.fromEncodedBytesOrNull(byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte())) ?: return)
+
+        assertEquals("caf\\xE9: Permission denied", OsCallFailure(SystemCause.Denied, odd, "Permission denied").message)
+    }
+
+    @Test
+    fun `an error prints the path of its failed OS call once`() {
+        val odd = Path(OsString.fromEncodedBytesOrNull(byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte())) ?: return)
+        val failure = OsCallFailure(SystemCause.Denied, odd, "Permission denied")
+
+        assertEquals(
+            "Inaccessible(path=caf\\xE9, cause=Denied, exception=Permission denied)",
+            FileError.Inaccessible(odd, SystemCause.Denied, failure).toString(),
+        )
+        assertEquals(
+            "WriteFailed(path=$path, cause=Denied, exception=Permission denied, at=Temp(path=caf\\xE9))",
+            FileError.WriteFailed(path, SystemCause.Denied, failure, FailedAt.Temp(odd)).toString(),
+        )
+    }
+
+    @Test
+    fun `an error prints the path of a failed OS call it does not name otherwise`() {
+        val failure = OsCallFailure(SystemCause.Denied, elsewhere, "Permission denied")
+
+        assertEquals(
+            "WriteFailed(path=$path, cause=Denied, exception=$elsewhere: Permission denied, at=null)",
+            FileError.WriteFailed(path, SystemCause.Denied, failure).toString(),
+        )
     }
 
     @Test

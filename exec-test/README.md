@@ -39,7 +39,7 @@ fun `the current branch is what the scripted git wrote`() = runTest {
     }
 
     assertEquals("main", currentBranch(starter))
-    assertEquals(listOf("git", "branch", "--show-current"), starter.started.single().argv)
+    assertEquals(listOf("git", "branch", "--show-current"), starter.started.single().argv.map { it.toString() })
 }
 ```
 
@@ -94,7 +94,7 @@ fun `the branch is what git wrote`() {
     }
 
     assertEquals("main", gitBranch(starter))
-    assertEquals(listOf("git", "branch", "--show-current"), starter.started.single().argv)
+    assertEquals(listOf("git", "branch", "--show-current"), starter.started.single().argv.map { it.toString() })
 }
 ```
 

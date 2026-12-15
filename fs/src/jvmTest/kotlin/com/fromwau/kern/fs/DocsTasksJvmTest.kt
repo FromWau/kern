@@ -16,6 +16,7 @@ import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.result.result
+import com.fromwau.kern.test.support.io
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

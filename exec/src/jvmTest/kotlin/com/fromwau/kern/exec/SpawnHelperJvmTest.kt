@@ -5,6 +5,8 @@ import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path as KernPath
 import com.fromwau.kern.path.toJavaPathOrNull
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
@@ -28,7 +30,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
-import com.fromwau.kern.path.Path as KernPath
 
 /** Where kern's spawn helper is written for this user, and why one cannot be used. */
 class SpawnHelperJvmTest {
@@ -261,7 +262,7 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `a helper ended by a signal before its greeting fails that start alone`() {
-        val argv = listOf("true")
+        val argv = listOf("true").map(::OsString)
 
         val killed = helperEnded(argv, HelperEnd(exited = false, value = 2))
         val refused = helperEnded(argv, HelperEnd(exited = true, value = SPAWN_HELPER_REFUSED))
@@ -284,7 +285,7 @@ class SpawnHelperJvmTest {
 
     @Test
     fun `a helper the system will not start for now fails that start alone`() {
-        val argv = listOf("true")
+        val argv = listOf("true").map(::OsString)
 
         val limited = helperSpawnFailed(argv, KernPath("/h"), Errno.EAGAIN.linuxNumber)
         val denied = helperSpawnFailed(argv, KernPath("/h"), Errno.EACCES.linuxNumber)

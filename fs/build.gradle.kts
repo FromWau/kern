@@ -89,6 +89,7 @@ kotlin {
 
         commonTest.dependencies {
             implementation(project(":test-support"))
+            implementation(project(":env-test"))
             implementation(project(":fs-test"))
             implementation(project(":result-test"))
             implementation(libs.kotlinx.coroutines.test)

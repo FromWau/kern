@@ -7,6 +7,7 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
+import com.fromwau.kern.test.support.io
 import kotlinx.io.files.SystemFileSystem
 import java.nio.file.Files
 import java.nio.file.Paths

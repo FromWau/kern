@@ -26,6 +26,7 @@ import com.fromwau.kern.fs.test.leaveLeftover
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.fs.writer
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -155,7 +156,7 @@ class DaemonSnippetTest {
 
     /** The code the daemon exits with on folders that could not be resolved. */
     internal suspend fun exitWithoutFolders(): Int =
-        runDaemon(Err(DirsError.NotAbsolute("HOME", "home"))) { errors += it }
+        runDaemon(Err(DirsError.NotAbsolute("HOME", OsString("home")))) { errors += it }
 
     /** Runs the daemon in the folders this process's environment gives, and exits with its code. */
     fun main() {
@@ -336,7 +337,7 @@ class DaemonSnippetTest {
     fun `the daemon exits 2 on folders that could not be resolved`() = runTest {
         assertEquals(2, exitWithoutFolders())
 
-        assertEquals(listOf("no folders: ${DirsError.NotAbsolute("HOME", "home")}"), errors)
+        assertEquals(listOf("no folders: ${DirsError.NotAbsolute("HOME", OsString("home"))}"), errors)
     }
 
     @Test

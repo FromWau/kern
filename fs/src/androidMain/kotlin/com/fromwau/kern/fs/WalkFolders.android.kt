@@ -41,6 +41,7 @@ private class FdWalkFolder(
     override fun ownInfo(entry: Path): Result<FileInfo, FileError.LookupError> = entry.ownInfoInHeld { name ->
         byOsOrNio(
             Path("/proc/self/fd/${held.fd}") / name,
+            followLast = false,
             os = { text -> osCall(entry) { Os.lstat(text) }.toFileInfo() },
             nio = { nioFileInfo(it, followLinks = false) },
         )

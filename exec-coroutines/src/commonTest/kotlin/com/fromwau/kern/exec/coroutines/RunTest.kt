@@ -9,6 +9,7 @@ import com.fromwau.kern.exec.SystemStarter
 import com.fromwau.kern.exec.test.FakeRun
 import com.fromwau.kern.exec.test.FakeStarter
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.becomesTrue
@@ -44,7 +45,7 @@ class RunTest {
     @Test
     fun `a command that cannot start is its start error`() = runBlocking {
         assertEquals(
-            Err(ExecError.ProgramNotFound("kern-no-such-program")),
+            Err(ExecError.ProgramNotFound(OsString("kern-no-such-program"))),
             SystemStarter.run(Command(listOf("kern-no-such-program"))),
         )
     }

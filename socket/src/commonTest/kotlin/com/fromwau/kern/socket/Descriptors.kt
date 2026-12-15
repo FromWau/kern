@@ -3,6 +3,7 @@ package com.fromwau.kern.socket
 import com.fromwau.kern.fs.readSymlink
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.test.support.io
 import kotlinx.io.files.SystemFileSystem
 
 /** A pipe's two ends: what is written into the second comes out of the first. */

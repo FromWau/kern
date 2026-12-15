@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.io
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

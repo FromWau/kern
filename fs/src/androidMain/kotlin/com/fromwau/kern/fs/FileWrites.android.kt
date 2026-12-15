@@ -10,6 +10,7 @@ internal actual fun createFolder(
     mode: Int,
 ): FolderMade = byOsOrNio(
     path,
+    followLast = false,
     os = { text ->
         try {
             Os.mkdir(text, mode)

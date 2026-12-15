@@ -12,6 +12,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.io
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.linuxNumber
 import com.fromwau.kern.test.support.runToEnd

@@ -42,6 +42,22 @@ class NodeAttributesTest {
     }
 
     @Test
+    fun `an Auto write on Linux keeps an attribute whose name is not UTF-8 byte for byte`() {
+        if (hostOs != HostOs.Linux) return println("skipped: extended attributes are copied on Linux only")
+        val file = (dir / "a.toml").writeRaw("old")
+        // setfattr reads the octal escape as the byte 0xFF.
+        if (!runs("setfattr", "-n", "$USER_ATTRIBUTE\\377", "-v", "0x04", file.toString())) {
+            return println("skipped: setfattr is missing or $dir takes no $USER_ATTRIBUTE")
+        }
+
+        assertEquals(Ok(WriteWay.Renamed), file.writeText("new").way())
+
+        // latin1 reads each byte of getfattr's output as one char, so the name's 0xFF reads as Char(0xFF).
+        val dump = output("getfattr", "-d", "-m", "^user\\.", "-e", "hex", file.toString(), encoding = "latin1")
+        assertEquals("$USER_ATTRIBUTE${Char(0xFF)}=0x04", dump.lines().last())
+    }
+
+    @Test
     fun `an Auto write on Linux renames a file with a named ACL entry and keeps the ACL`() {
         if (hostOs != HostOs.Linux) return println("skipped: extended attributes are copied on Linux only")
         val file = (dir / "a.toml").writeRaw("old")
@@ -83,10 +99,13 @@ class NodeAttributesTest {
     }
 }
 
-private fun runs(vararg command: String): Boolean = spawn(command.toList().toJsStrings()).status == 0
+private fun runs(vararg command: String): Boolean = spawn(command.toList().toJsStrings(), "utf8").status == 0
 
-private fun output(vararg command: String): String {
-    val run = spawn(command.toList().toJsStrings())
+private fun output(
+    vararg command: String,
+    encoding: String = "utf8",
+): String {
+    val run = spawn(command.toList().toJsStrings(), encoding)
     check(run.status == 0) { "${command.first()} failed: ${run.stderr}" }
     return run.stdout.trim()
 }
@@ -101,7 +120,10 @@ private external interface SpawnResult : JsAny {
     val stderr: String
 }
 
-private fun spawn(command: JsArray<JsString>): SpawnResult = js(
+private fun spawn(
+    command: JsArray<JsString>,
+    encoding: String,
+): SpawnResult = js(
     """process.getBuiltinModule('child_process')
-        .spawnSync(command[0], command.slice(1), { encoding: 'utf8', timeout: 20000 })""",
+        .spawnSync(command[0], command.slice(1), { encoding: encoding, timeout: 20000 })""",
 )

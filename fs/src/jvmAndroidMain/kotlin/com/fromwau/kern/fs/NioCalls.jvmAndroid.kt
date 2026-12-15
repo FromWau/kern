@@ -1,25 +1,123 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toKernPath
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import kotlin.time.Instant
 import java.nio.file.Path as JavaPath
 
 /**
- * [os] with [path]'s exact text where it has one, else [nio] with the java.nio path naming its bytes: Android's `Os`
- * types each failure by its errno but reaches a name only through text JNI encodes as UTF-8, java.nio by its bytes.
+ * [os] with [path]'s exact text where it has one, else [nio] with the java.nio path naming its bytes, its failures
+ * typed as [nioCall] types them: Android's `Os` types each failure by its errno but reaches a name only through text
+ * JNI encodes as UTF-8, java.nio by its bytes. [followLast] says whether the call follows a link at the last name.
  */
 internal inline fun <T> byOsOrNio(
     path: Path,
+    followLast: Boolean,
     os: (String) -> T,
     nio: (JavaPath) -> T,
 ): T {
     val text = path.toStringOrNull()
-    return if (text != null) os(text) else nio(path.toNio())
+    return if (text != null) os(text) else nioCall(path, followLast) { nio(path.toNio()) }
+}
+
+/**
+ * Runs [call], a java.nio call on [path] that follows a link at the last name when [followLast]. A failure java.nio
+ * gives no type, as Android's libcore gives none but EACCES, ENOENT and EEXIST and the JDK none to ELOOP, is typed by
+ * what kern's own lookup of the way to [path] finds there, as [wayCauseOrNull] looks. The tree can change between
+ * the failed call and that lookup, so the cause describes the tree a moment later.
+ */
+internal inline fun <T> nioCall(
+    path: Path,
+    followLast: Boolean,
+    call: () -> T,
+): T = try {
+    call()
+} catch (e: FileSystemException) {
+    throw e.typedAt(path, followLast)
+}
+
+/** This failure typed by what the way to [path] holds, or itself where it has a type or the way holds nothing. */
+internal fun FileSystemException.typedAt(
+    path: Path,
+    followLast: Boolean,
+): Exception {
+    if (platformCause() != SystemCause.Other) return this
+    val cause = path.wayCauseOrNull(followLast) ?: return this
+    return OsCallFailure(cause, path, reason ?: cause.name, cause = this)
+}
+
+/**
+ * What looking [this] path up meets on the way, found by java.nio lookups of one name at a time from folders that are
+ * no links: [SystemCause.NotFound] where a name with more after it, or written with a trailing slash, is no folder, as
+ * `ENOTDIR` says, and [SystemCause.Loop] past [LINKS_FOLLOWED] links, as `ELOOP` says. A link at the last name is
+ * followed only when [followLast]. Null where the way holds neither, or a lookup on it fails.
+ */
+internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
+    // Raw java.nio throughout, not kern's typed calls, which would come back here for a failure of their own.
+    val start = try {
+        if (isAbsolute) this else Path(".").toNio().toRealPath().toKernPath() / this
+    } catch (_: Exception) {
+        return null
+    }
+    val names = ArrayDeque(start.steps() + folderOnlyEnd(toOsString()))
+    var current = start.ancestors().last()
+    var followed = 0
+    while (names.isNotEmpty()) {
+        val next = current / names.removeFirst()
+        val last = names.isEmpty()
+        val found = try {
+            Files.readAttributes(next.toNio(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: Exception) {
+            return null
+        }
+        when {
+            found.isSymbolicLink && (followLast || !last) -> {
+                if (++followed > LINKS_FOLLOWED) return SystemCause.Loop
+                val target = try {
+                    readLinkTargetByNio(next)
+                } catch (_: Exception) {
+                    return null
+                }
+                val targetPath = Path(target)
+                names.addAll(0, targetPath.steps())
+                if (targetPath.isAbsolute) current = targetPath.ancestors().last()
+            }
+            !last && !found.isDirectory -> return SystemCause.NotFound
+            else -> current = next
+        }
+    }
+    return null
+}
+
+/** [pinFolder] where java.nio has no open that holds a folder: nothing is held, the key read as an open sees it. */
+internal fun pinFolderByNio(path: Path): FolderPin {
+    val attributes = try {
+        nioCall(path, followLast = false) {
+            Files.readAttributes(path.toNio(), "unix:dev,ino,mode", LinkOption.NOFOLLOW_LINKS)
+        }
+    } catch (e: Exception) {
+        // As ENOENT, ENOTDIR and ELOOP are natively.
+        if (e.ioCause() == SystemCause.NotFound || e.ioCause() == SystemCause.Loop) throw LevelMoved(path)
+        throw e
+    }
+    if (fileTypeOfMode(attributes["mode"] as Int) != FileType.Directory) throw LevelMoved(path)
+    return FolderPin(attributes.fileKey()) {}
+}
+
+/** [ownFileTypeAt] through java.nio: null where nothing is there, as for ENOENT and ENOTDIR natively. */
+internal fun ownFileTypeByNio(path: Path): FileType? = try {
+    nioCall(path, followLast = false) { nioFileInfo(path.toNio(), followLinks = false).type }
+} catch (e: Exception) {
+    if (e.ioCause() == SystemCause.NotFound) null else throw e
 }
 
 /** [createFolder] through java.nio, with the permission bits [mode] where the file system has them. */

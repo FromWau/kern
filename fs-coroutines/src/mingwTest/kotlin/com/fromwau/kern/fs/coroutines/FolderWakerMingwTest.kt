@@ -6,6 +6,7 @@ import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.io
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.SystemFileSystem

@@ -100,11 +100,16 @@ fun gitLog(): Int? {
 
 - The argv goes to the program exactly as given. No shell reads it, so spaces, quotes, empty strings and `*` mean
   nothing special.
+- `Command.argv` is a list of `OsString`s, the shape of Rust's `std::process::Command`, so a word that is not valid
+  text, such as a file name whose bytes are not UTF-8, reaches the program as its bytes. `Command(listOf("git", "log"))`
+  takes text and makes each word the `OsString` it spells; pass `OsString`s, such as a `Path`'s `toOsString()` or a
+  value from `SystemVariables.getOs`, to keep what is not text.
 - A shell line is yours to start: `listOf("/bin/sh", "-c", line)`.
 - A program name without a `/` is looked up in the `PATH` the child gets, not in this process's, as `execvp` does: an
   empty entry (`::`, or a `:` first or last) is the child's working folder, and a relative entry is taken from it.
   Without a `PATH` nothing is searched, not even the working folder (glibc's `execvp` would search `/bin:/usr/bin`). A
-  name with a `/` is used as given, a relative one from the child's working folder.
+  name with a `/` is used as given, a relative one from the child's working folder. The `PATH` is read as bytes and
+  cut as `splitPaths` from [`kern:env`](../env/README.md) cuts it, so a folder whose name is not UTF-8 is searched too.
 - The search goes past a folder that does not exist or that this user may not search, and past a name there that is
   not a file it may run. When nothing later is found, one it could not search or run makes the start `NotExecutable`
   rather than `ProgramNotFound`. Any other failure to look a name up, such as a link loop, ends the search as
@@ -132,6 +137,10 @@ val counted = Command(
 | `Inherit` (the default) | this process's variables |
 | `InheritWith(set, unset)` | this process's variables with `set` added or replaced, then `unset` removed |
 | `Exactly(variables)` | only `variables`; without a `PATH` in them, a bare program name is not found |
+
+Names are text; values are `OsString`s, so a value that is not valid text reaches the child as its bytes.
+`InheritWith(set = mapOf("LC_ALL" to "C"))` and `Exactly(mapOf(...))` also take text values and make each the
+`OsString` it spells.
 
 - Inherited variables reach the child as the bytes this process holds, names and values alike, even where they are not
   UTF-8. For a name set twice, the first counts, as `getenv` reads it.
@@ -267,6 +276,15 @@ later. The helper then becomes your program, keeping its pid, and starts it exac
   A cache folder that cannot be found at all (no `HOME`) is `Unsupported.CacheFolderUnknown`. Deleting the file
   while the JVM runs, as a cache cleaner does, changes nothing: the JVM keeps it open.
 
+## Breaking changes
+
+- `Command.argv` is a `List<OsString>`, and the values of `Environment.InheritWith.set` and `Environment.Exactly`
+  are `OsString`s. Code that builds a command from text compiles unchanged: `Command(listOf(...))`,
+  `InheritWith(mapOf(...))` and `Exactly(mapOf(...))` take text too. Code that reads `command.argv` gets
+  `OsString`s.
+- `ProgramNotFound`, `NotExecutable` and `InterpreterMissing` hold the program as an `OsString`; `InvalidCommand` and
+  `StartFailed` hold the argv as `List<OsString>`.
+
 ## Errors
 
 `start` returns `Result<Child, ExecError.StartError>`: only what a start can answer, so a `when` over it lists those
@@ -294,7 +312,8 @@ cases alone. `stop` returns `Result<Unit, ExecError>`, and a `Failed` event carr
 | `TimedOut(after, stdout, stderr)` | `run` in [`exec-coroutines`](../exec-coroutines/README.md) | the command still ran at the timeout; it was stopped, and both streams hold what they had got |
 | `Detached` | `awaitExit` in [`exec-coroutines`](../exec-coroutines/README.md) | no exit is left to read: the child was detached, or its events were read to the end |
 
-`program` is the name as given in the argv. Where the system refused a call, `cause` is kern's `SystemCause` for it
+`program` is the name as given in the argv, an `OsString`, and `argv` the command's own; each prints what is not
+text escaped (`\xFF`), so two names that differ always print apart. Where the system refused a call, `cause` is kern's `SystemCause` for it
 and `errno` the raw error number beside it, null only where the system gave none; each case's KDoc lists the causes it
 can carry. kern holds no English text for an error: decide the words where you show it, from the type.
 

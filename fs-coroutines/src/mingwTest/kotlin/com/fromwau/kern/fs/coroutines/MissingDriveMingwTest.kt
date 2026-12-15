@@ -5,6 +5,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
+import com.fromwau.kern.test.support.io
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.test.StandardTestDispatcher

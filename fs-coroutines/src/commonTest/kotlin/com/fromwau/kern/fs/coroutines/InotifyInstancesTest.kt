@@ -11,6 +11,7 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.test.support.io
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin

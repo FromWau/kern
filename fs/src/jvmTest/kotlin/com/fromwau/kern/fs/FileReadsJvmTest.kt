@@ -10,6 +10,7 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.test.support.io
 import java.io.File
 import java.io.FileInputStream
 import java.net.StandardProtocolFamily

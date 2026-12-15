@@ -14,7 +14,7 @@ class AsRootTest {
     fun `a root holding a lone surrogate keeps it`() {
         val home = (if (hostFlavour == Flavour.Windows) "C:\\Users\\caf" else "/home/caf") + Char(0xD800)
 
-        assertEquals(home, home.asRoot())
+        assertEquals(Path(home), Path(home).asRoot())
     }
 
     @Test

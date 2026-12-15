@@ -1,23 +1,25 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.toCBytesOrNull
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 
 /**
- * [env] with every value [asRoot], so a relative one reads as unset, and so does a blank one. Each value read as unset
- * that way, or by [privateFolder] or [rootList], is kept in [ignored], once per name and value, in the order it was
- * first read.
+ * [env] with every value [asRoot], so a relative one reads as unset, and so does a blank one. Values are read as the
+ * system holds them, so a folder whose name is not valid text is still that folder. Each value read as unset that way,
+ * or by [privateFolder] or [rootList], is kept in [ignored], once per name and value, in the order it was first read.
  */
-internal class CheckedVariables(private val env: (String) -> String?) {
-    private val rejected = LinkedHashMap<Pair<String, String>, IgnoredVariable>()
+internal class CheckedVariables(private val env: (String) -> OsString?) {
+    private val rejected = LinkedHashMap<Pair<String, OsString>, IgnoredVariable>()
 
     val ignored: List<IgnoredVariable> get() = rejected.values.toList()
 
-    operator fun invoke(name: String): String? {
+    operator fun invoke(name: String): Path? {
         val value = valueOf(name) ?: return null
         return rootOrIgnored(name, value)
     }
@@ -29,10 +31,10 @@ internal class CheckedVariables(private val env: (String) -> String?) {
     fun privateFolder(
         name: String,
         isPrivate: (Path) -> Boolean,
-    ): String? {
+    ): Path? {
         val value = valueOf(name) ?: return null
         val root = rootOrIgnored(name, value) ?: return null
-        return if (isPrivate(Path(root))) root else ignore(name, value, IgnoredBecause.NotPrivateFolder)
+        return if (isPrivate(root)) root else ignore(name, value, IgnoredBecause.NotPrivateFolder)
     }
 
     /**
@@ -42,9 +44,9 @@ internal class CheckedVariables(private val env: (String) -> String?) {
     fun rootList(name: String): List<Path>? {
         val value = valueOf(name) ?: return null
         val roots = value
-            .split(':')
-            .filter { it.isNotBlank() }
-            .mapNotNull { entry -> rootOrIgnored(name, entry)?.let(::Path) }
+            .splitAtColons()
+            .filterNot { it.isBlank() }
+            .mapNotNull { entry -> rootOrIgnored(name, entry) }
             .distinct()
         return roots.ifEmpty { null }
     }
@@ -52,21 +54,21 @@ internal class CheckedVariables(private val env: (String) -> String?) {
     /** [value] [asRoot], or null with the reason it is none kept in [ignored]. */
     private fun rootOrIgnored(
         name: String,
-        value: String,
-    ): String? = when {
-        NUL in value -> ignore(name, value, IgnoredBecause.HoldsNul)
-        else -> value.asRoot() ?: ignore(name, value, IgnoredBecause.NotAbsolute)
+        value: OsString,
+    ): Path? = when {
+        NUL in value.encodedBytes() -> ignore(name, value, IgnoredBecause.HoldsNul)
+        else -> Path(value).asRoot() ?: ignore(name, value, IgnoredBecause.NotAbsolute)
     }
 
     /** The variable [name] as set, a blank one read as unset. */
-    private fun valueOf(name: String): String? {
+    private fun valueOf(name: String): OsString? {
         val value = env(name) ?: return null
         return if (value.isBlank()) ignore(name, value, IgnoredBecause.Blank) else value
     }
 
     private fun ignore(
         name: String,
-        value: String,
+        value: OsString,
         reason: IgnoredBecause,
     ): Nothing? {
         val key = name to value
@@ -74,6 +76,24 @@ internal class CheckedVariables(private val env: (String) -> String?) {
         return null
     }
 }
+
+/** Whether this is empty or only whitespace; a value that is not text never is. */
+private fun OsString.isBlank(): Boolean = toStringOrNull()?.isBlank() == true
+
+/** This value cut at each `:`, as an XDG list is on every host; `:` is one byte in any of its encodings. */
+private fun OsString.splitAtColons(): List<OsString> {
+    val units = encodedBytes()
+    val entries = mutableListOf<OsString>()
+    var start = 0
+    for (index in 0..units.size) {
+        if (index < units.size && units[index] != COLON) continue
+        entries += OsString.fromSystemBytes(units.copyOfRange(start, index))
+        start = index + 1
+    }
+    return entries
+}
+
+private const val COLON = ':'.code.toByte()
 
 /**
  * This answer with the variables [variables] ignored attached, to the roots or to the root that could not be had; or,
@@ -92,16 +112,13 @@ internal fun Result<BaseDirs, DirsError>.withIgnored(
     }
 }
 
-/** This value as a root, or null where [Path.asRoot] refuses the path it spells. */
-internal fun String.asRoot(): String? = takeIf { Path(it).asRoot() != null }
-
 /**
  * This path as a root, or null when it holds a NUL, which no system call can take, or is not an absolute path, since a
  * relative one would move with the working directory. A trailing separator is kept as written.
  */
 internal fun Path.asRoot(): Path? = takeIf { it.isAbsolute && it.toCBytesOrNull() != null }
 
-private const val NUL = '\u0000'
+private const val NUL: Byte = 0
 
 /**
  * The XDG roots, the one rule every XDG layout resolves by: home from `$HOME`, else [accountHome], the account's own
@@ -117,19 +134,19 @@ internal fun resolveXdg(
     isPrivateFolder: ((Path) -> Boolean)?,
 ): Result<BaseDirs, DirsError> {
     // The account's home ignores $HOME, which XDG's defaults are relative to.
-    val home = env("HOME")?.let(::Path) ?: accountHome() ?: return Err(DirsError.UnableToResolve(DirKind.Home))
+    val home = env("HOME") ?: accountHome() ?: return Err(DirsError.UnableToResolve(DirKind.Home))
     val temp = tempHome()
 
     fun root(
         variable: String,
         vararg underHome: String,
-    ): Path = env(variable)?.let(::Path) ?: Path(home, *underHome)
+    ): Path = env(variable) ?: Path(home, *underHome)
 
     val configHome = root("XDG_CONFIG_HOME", ".config")
     val dataHome = root("XDG_DATA_HOME", ".local", "share")
     val stateHome = root("XDG_STATE_HOME", ".local", "state")
     val cacheHome = root("XDG_CACHE_HOME", ".cache")
-    val runtimeHome = isPrivateFolder?.let { env.privateFolder("XDG_RUNTIME_DIR", it) }?.let(::Path)
+    val runtimeHome = isPrivateFolder?.let { env.privateFolder("XDG_RUNTIME_DIR", it) }
     val dataDirs = env.rootList("XDG_DATA_DIRS") ?: listOf(Path("/usr/local/share"), Path("/usr/share"))
     val configDirs = env.rootList("XDG_CONFIG_DIRS") ?: listOf(Path("/etc/xdg"))
     return Ok(

@@ -1,6 +1,9 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.env.Variables
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -117,7 +120,7 @@ public data class BaseDirs(
          * `USERPROFILE`: the account database's on Linux native, Foundation's `NSHomeDirectory()` on macOS native,
          * `user.home` on the JVM, `os.homedir()` on Node and the profile folder `GetUserProfileDirectoryW` names on
          * Windows native. Null where the platform has no such home, as on Android, iOS, WASI and in a browser, or when
-         * it is not an absolute path. Pass it to [fromXdg] to resolve a variable map as [current] resolves the real
+         * it is not an absolute path. Pass it to [fromXdg] to resolve a set of variables as [current] resolves the real
          * environment.
          *
          * ```kotlin
@@ -152,13 +155,14 @@ public data class BaseDirs(
         )
 
         /**
-         * The roots the Linux factory resolves, read from [env] instead of this process's environment, so a test can
-         * check how an app starts under any set of variables. Each variable is read as the Linux factory reads it,
+         * The roots the Linux factory resolves, read from [variables] instead of this process's environment, so a test
+         * can check how an app starts under any set of variables. Each variable is read as the Linux factory reads it,
          * `strict` included, `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` among them. macOS under [DirLayout.Xdg] takes the
          * same home and XDG roots, but keeps the system's temp folder and has no runtime root.
          *
          * ```kotlin
-         * val base = BaseDirs.fromXdg(mapOf("HOME" to "/home/test"), accountHome = null).getOrElse { error("$it") }
+         * val variables = FakeVariables(mapOf("HOME" to "/home/test"))
+         * val base = BaseDirs.fromXdg(variables, accountHome = null).getOrElse { error("$it") }
          * ```
          *
          * It follows Linux's layout, and its defaults (`/tmp`, `/usr/local/share`, `/usr/share`, `/etc/xdg`) are POSIX
@@ -170,9 +174,10 @@ public data class BaseDirs(
          * factory does. That check can pass on Linux, native or on the JVM, on Apple native and on Android; on the JVM
          * on macOS and on Windows the folder counts as not private.
          *
-         * @param env the environment variables, by name. A blank value counts as unset and is listed in
-         *   [BaseDirs.ignored] as [IgnoredBecause.Blank], or is [DirsError.Blank] with [strict]: a blank `HOME` then
-         *   is that error even when [accountHome] would give a home.
+         * @param variables the environment variables, such as kern:env-test's `FakeVariables`, values read as the system
+         *   would hold them, so one that is not valid text names its folder byte for byte. A blank value counts as unset
+         *   and is listed in [BaseDirs.ignored] as [IgnoredBecause.Blank], or is [DirsError.Blank] with [strict]: a
+         *   blank `HOME` then is that error even when [accountHome] would give a home.
          * @param accountHome the account's own home, which the factory reads from the account database on native Linux
          *   and from `user.home` on the JVM, taken when `HOME` is unset, blank or relative. One that is not absolute
          *   counts as missing.
@@ -183,19 +188,21 @@ public data class BaseDirs(
          *   gives a home; or, when [strict], the error for the first variable it would list in [BaseDirs.ignored].
          */
         public fun fromXdg(
-            env: Map<String, String>,
+            variables: Variables,
             accountHome: Path?,
             strict: Boolean = false,
-        ): Result<BaseDirs, DirsError> = linuxBaseDir(env::get, { accountHome?.asRoot() }, strict)
+        ): Result<BaseDirs, DirsError> = linuxBaseDir(variables::getOs, { accountHome?.asRoot() }, strict)
     }
 }
 
 /** An environment variable a [BaseDirsFactory] read as unset because of its [value], for the [reason] given. */
 public data class IgnoredVariable(
     val name: String,
-    val value: String,
+    val value: OsString,
     val reason: IgnoredBecause,
-)
+) {
+    override fun toString(): String = printed("IgnoredVariable", "name" to name, "value" to value, "reason" to reason)
+}
 
 /** Why a [BaseDirsFactory] read an environment variable as unset. */
 public enum class IgnoredBecause {
@@ -301,8 +308,10 @@ public sealed interface DirsError : ResultError {
      */
     public data class NotAbsolute(
         val name: String,
-        val value: String,
-    ) : DirsError
+        val value: OsString,
+    ) : DirsError {
+        override fun toString(): String = printed("NotAbsolute", "name" to name, "value" to value)
+    }
 
     /**
      * A factory made with `strict = true` read `XDG_RUNTIME_DIR`, as [name], as [value], which names no folder this
@@ -311,8 +320,10 @@ public sealed interface DirsError : ResultError {
      */
     public data class NotPrivate(
         val name: String,
-        val value: String,
-    ) : DirsError
+        val value: OsString,
+    ) : DirsError {
+        override fun toString(): String = printed("NotPrivate", "name" to name, "value" to value)
+    }
 
     /**
      * A factory made with `strict = true` read the environment variable [name] as [value], which is empty or only
@@ -321,8 +332,10 @@ public sealed interface DirsError : ResultError {
      */
     public data class Blank(
         val name: String,
-        val value: String,
-    ) : DirsError
+        val value: OsString,
+    ) : DirsError {
+        override fun toString(): String = printed("Blank", "name" to name, "value" to value)
+    }
 
     /**
      * A factory made with `strict = true` read the environment variable [name] as [value], which holds a NUL
@@ -331,6 +344,8 @@ public sealed interface DirsError : ResultError {
      */
     public data class HoldsNul(
         val name: String,
-        val value: String,
-    ) : DirsError
+        val value: OsString,
+    ) : DirsError {
+        override fun toString(): String = printed("HoldsNul", "name" to name, "value" to value)
+    }
 }

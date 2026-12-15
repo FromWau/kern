@@ -4,6 +4,7 @@ import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.absolute
 import com.fromwau.kern.dirs.absolutePath
 import com.fromwau.kern.dirs.xdgList
+import com.fromwau.kern.env.test.FakeVariables
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
@@ -15,7 +16,7 @@ class SystemFoldersTest {
 
     @Test
     fun `an app searches its own config and then each system config folder`() {
-        val dirs = BaseDirs.fromXdg(env, accountHome = null)
+        val dirs = BaseDirs.fromXdg(FakeVariables(env), accountHome = null)
             .flatMap { it.forApp("myapp") }
             .getOrElse { error("no folders for myapp: $it") }
 
@@ -30,7 +31,7 @@ class SystemFoldersTest {
 
     @Test
     fun `a shared folder under every data root is searched from the base dirs`() {
-        val base = BaseDirs.fromXdg(env, accountHome = null).getOrElse { error("no roots: $it") }
+        val base = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).getOrElse { error("no roots: $it") }
 
         val applications = (listOf(base.dataHome) + base.dataDirs).map { Path(it, "applications") }
 

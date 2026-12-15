@@ -4,6 +4,7 @@ import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.env.NameProblem
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.ResultError
@@ -24,14 +25,18 @@ public sealed interface ExecError : ResultError {
      * @property argv the command's argv.
      * @property problem what is wrong with it.
      */
-    public data class InvalidCommand(val argv: List<String>, val problem: CommandProblem) : StartError
+    public data class InvalidCommand(val argv: List<OsString>, val problem: CommandProblem) : StartError {
+        override fun toString(): String = printed("InvalidCommand", "argv" to argv, "problem" to problem)
+    }
 
     /**
      * No program of this name was found.
      *
      * @property program the name, as given in argv.
      */
-    public data class ProgramNotFound(val program: String) : StartError
+    public data class ProgramNotFound(val program: OsString) : StartError {
+        override fun toString(): String = printed("ProgramNotFound", "program" to program)
+    }
 
     /**
      * The program exists but may not be run. For a bare name, nothing in `PATH` could be run, and a folder there could
@@ -39,7 +44,9 @@ public sealed interface ExecError : ResultError {
      *
      * @property program the name, as given in argv.
      */
-    public data class NotExecutable(val program: String) : StartError
+    public data class NotExecutable(val program: OsString) : StartError {
+        override fun toString(): String = printed("NotExecutable", "program" to program)
+    }
 
     /**
      * The command's working directory does not exist or is not a folder.
@@ -82,7 +89,9 @@ public sealed interface ExecError : ResultError {
      *
      * @property program the name, as given in argv.
      */
-    public data class InterpreterMissing(val program: String) : StartError
+    public data class InterpreterMissing(val program: OsString) : StartError {
+        override fun toString(): String = printed("InterpreterMissing", "program" to program)
+    }
 
     /**
      * This platform cannot start children, on the JVM alone: which reason is the subcase. Native Linux never answers
@@ -140,7 +149,9 @@ public sealed interface ExecError : ResultError {
      * @property errno the system's error number behind [cause], or null where it gave none: for a thread the JVM
      * could not start, which is [SystemCause.NoResources], and for a start ended by a signal.
      */
-    public data class StartFailed(val argv: List<String>, val cause: SystemCause, val errno: Int?) : StartError
+    public data class StartFailed(val argv: List<OsString>, val cause: SystemCause, val errno: Int?) : StartError {
+        override fun toString(): String = printed("StartFailed", "argv" to argv, "cause" to cause, "errno" to errno)
+    }
 
     /**
      * Sending a signal failed.

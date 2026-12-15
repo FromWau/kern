@@ -53,9 +53,21 @@ dependencies {
 - KMP consumers put it in `commonMain`.
 - kern's `result` and [`path`](../path/README.md) come along as `api`. `Result`, `ResultError` and `Path` appear in
   its signatures.
-- `Path` is kern's own `com.fromwau.kern.path.Path`, holding the bytes the system gave. A variable's name and value,
-  in `ignored` and in the map `fromXdg` reads, are `String`s.
+- `Path` is kern's own `com.fromwau.kern.path.Path`, holding the bytes the system gave. Every variable is read as the
+  system holds it, through `SystemVariables.getOs` from [`kern:env`](../env/README.md), so a folder named in `HOME`,
+  `XDG_*`, `TMPDIR` or a Windows variable becomes a `Path` with no text step: a name whose bytes are not UTF-8 (on
+  Windows, a lone surrogate) still names that folder. A variable's name is a `String`; its value, in `ignored` and in
+  the errors, is an `OsString`, which prints what is not text escaped (`\xFF`).
+- [`env`](../env/README.md) comes along as `api` too: `BaseDirs.fromXdg` takes a `Variables`.
 - Needs what [every kern module needs](../README.md#requirements).
+
+## Breaking changes
+
+- `BaseDirs.fromXdg` takes a `Variables` (`FakeVariables(map)` from `kern:env-test` in a test) instead of a
+  `Map<String, String>`.
+- `IgnoredVariable.value` and the `value` of `DirsError.NotAbsolute`, `NotPrivate`, `Blank` and `HoldsNul` are
+  `OsString`s, the value as the system holds it, no longer a `String` decoded with `�` (U+FFFD). Build one with
+  `OsString("...")` in a test; `toStringOrNull()` gives its text.
 
 ## Rules
 
@@ -241,10 +253,12 @@ folder. It creates nothing.
 
 ### Test your app's startup
 
-To test how your app reacts to the environment, pass the variables yourself.
+To test how your app reacts to the environment, pass the variables yourself, as a `FakeVariables` from
+[`kern:env-test`](../env-test/README.md) (`testImplementation("com.fromwau.kern:env-test:$kernVersion")`).
 
 ```kotlin
 import com.fromwau.kern.dirs.BaseDirs
+import com.fromwau.kern.env.test.FakeVariables
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.path.Path
@@ -256,7 +270,7 @@ class StartupTest {
     fun `a relative XDG_CONFIG_HOME is reported and the config stays under HOME`() {
         val env = mapOf("HOME" to "/home/test", "XDG_CONFIG_HOME" to "cfg")
 
-        val dirs = BaseDirs.fromXdg(env, accountHome = null)
+        val dirs = BaseDirs.fromXdg(FakeVariables(env), accountHome = null)
             .flatMap { it.forApp("myapp") }
             .getOrElse { error("no folders for myapp: $it") }
 
@@ -266,11 +280,12 @@ class StartupTest {
 }
 ```
 
-- `BaseDirs.fromXdg(env, accountHome, strict)` resolves the roots the Linux factory gives. It reads the variables
-  you pass instead of this process's, on every target.
+- `BaseDirs.fromXdg(variables, accountHome, strict)` resolves the roots the Linux factory gives. It reads the
+  `Variables` you pass instead of this process's, on every target: `FakeVariables(map)` for text, or
+  `FakeVariables.ofOs(map)` for a value that is not valid text.
 - `strict = true` refuses what a strict factory refuses.
 - `accountHome` stands in for the account's home. It is taken when `HOME` is unset, blank or relative. Pass
-  `BaseDirs.accountHome()`, the account's own home that `current()` falls back to, to resolve a variable map as
+  `BaseDirs.accountHome()`, the account's own home that `current()` falls back to, to resolve your variables as
   `current()` resolves the real environment; pass a path or null to decide it yourself, as a test does.
 - macOS under `DirLayout.Xdg` takes the same home and XDG roots. It keeps the system's temp folder and has no
   `runtime`.

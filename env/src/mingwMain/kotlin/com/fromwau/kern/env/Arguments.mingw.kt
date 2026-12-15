@@ -3,10 +3,10 @@
 package com.fromwau.kern.env
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.wellFormed
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.alloc
@@ -20,11 +20,12 @@ import platform.windows.GetCommandLineW
 import platform.windows.GetLastError
 import platform.windows.LocalFree
 
-internal actual fun argumentsHere(): Result<List<String>, ArgumentsError> = memScoped {
+internal actual fun argumentsHere(): Result<List<OsString>, ArgumentsError> = memScoped {
     val count = alloc<IntVar>()
     val words = CommandLineToArgvW(GetCommandLineW(), count.ptr) ?: return@memScoped Err(refusal())
     try {
-        Ok((1 until count.value).map { index -> words[index]?.toKStringFromUtf16()?.wellFormed().orEmpty() })
+        // Each word's UTF-16 units as they are, a lone surrogate kept.
+        Ok((1 until count.value).map { index -> OsString(words[index]?.toKStringFromUtf16().orEmpty()) })
     } finally {
         LocalFree(words)
     }

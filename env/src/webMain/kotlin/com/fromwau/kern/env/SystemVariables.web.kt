@@ -1,16 +1,17 @@
 package com.fromwau.kern.env
 
 import com.fromwau.kern.host.isNode
+import com.fromwau.kern.path.OsString
 
 // Asked only off Windows, where Node looks a name up exactly, as getenv does.
-internal actual fun variableHere(name: String): String? = if (isNode()) nodeVariable(name) else null
+internal actual fun variableHere(name: String): OsString? = if (isNode()) nodeVariable(name)?.let(::OsString) else null
 
-internal actual fun variablesHere(): Map<String, String> {
+internal actual fun variablesHere(): Map<OsString, OsString> {
     if (!isNode()) return emptyMap()
     // NUL can end a C string but never sit inside one, so no name holds it.
     return nodeVariableNames()
         .split('\u0000')
-        .mapNotNull { name -> nodeVariable(name)?.let { name to it } }
+        .mapNotNull { name -> nodeVariable(name)?.let { OsString(name) to OsString(it) } }
         .toMap()
 }
 

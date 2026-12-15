@@ -18,9 +18,10 @@ The code under test takes a `Variables`. The program passes `SystemVariables`, a
 ```kotlin
 import com.fromwau.kern.env.Variables
 import com.fromwau.kern.env.test.FakeVariables
+import com.fromwau.kern.result.getOrNull
 import kotlin.test.*
 
-fun locale(variables: Variables): String? = variables["LC_ALL"] ?: variables["LANG"]
+fun locale(variables: Variables): String? = variables["LC_ALL"].getOrNull() ?: variables["LANG"].getOrNull()
 
 @Test
 fun `the locale comes from LANG when LC_ALL is not set`() {
@@ -43,7 +44,15 @@ dependencies {
 - `FakeVariables` is in the package `com.fromwau.kern.env.test`.
 - `FakeVariables()` with no map is an environment where nothing is set.
 - It answers for every name in the map as given, an empty name and names holding `=` or NUL too, which `SystemVariables`
-  never sets.
+  never sets. A name matches exactly, whatever the host.
+- `FakeVariables.ofOs(map)` takes names and values as `OsString`s, for a value that is not valid text, such as a POSIX
+  folder name whose bytes are not UTF-8: `getOs` answers it as given and `variables[name]` as
+  `VariableError.NotText`.
+
+## Breaking changes
+
+- `FakeVariables` implements `getOs` and `allOs` of the new `Variables`; `variables[name]` is a
+  `Result<String, VariableError>` and `all()` is gone (see [`kern:env`](../env/README.md#breaking-changes)).
 
 ## License
 

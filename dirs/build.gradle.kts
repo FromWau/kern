@@ -52,11 +52,12 @@ kotlin {
             api(project(":result"))
             // api: every folder is a kern Path.
             api(project(":path"))
-            // The environment read as every kern module reads it.
-            implementation(project(":env"))
+            // api: BaseDirs.fromXdg reads a Variables; the environment read as every kern module reads it.
+            api(project(":env"))
         }
 
         commonTest.dependencies {
+            implementation(project(":env-test"))
             implementation(project(":result-test"))
             implementation(project(":test-support"))
         }

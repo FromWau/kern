@@ -6,6 +6,7 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.NodeBuffer
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toByteArray
 import com.fromwau.kern.path.toNodeBuffer
@@ -40,20 +41,21 @@ private class XattrStore(
     private val calls: AttributeCalls,
     private val path: NodeBuffer,
 ) : AttributeStore {
-    override fun names(): List<String>? {
+    override fun names(): List<OsString>? {
         val read = calls.list(path)
         val names = read.bytes ?: return if (Errno.hereOrNull(read.errno) == Errno.ENOTSUP) emptyList() else null
         return names.toByteArray().attributeNames()
     }
 
-    override fun value(name: String): ByteArray? = calls.get(path, name).bytes?.toByteArray()
+    override fun value(name: OsString): ByteArray? =
+        calls.get(path, name.encodedBytes().toNodeBuffer()).bytes?.toByteArray()
 
     override fun set(
-        name: String,
+        name: OsString,
         value: ByteArray,
-    ): Boolean = calls.set(path, name, value.toNodeBuffer()) == 0
+    ): Boolean = calls.set(path, name.encodedBytes().toNodeBuffer(), value.toNodeBuffer()) == 0
 
-    override fun remove(name: String): Boolean = calls.remove(path, name) == 0
+    override fun remove(name: OsString): Boolean = calls.remove(path, name.encodedBytes().toNodeBuffer()) == 0
 }
 
 internal actual fun isSameFile(

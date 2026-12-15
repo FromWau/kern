@@ -2,15 +2,16 @@
 
 package com.fromwau.kern.env
 
+import com.fromwau.kern.path.OsString
 import kotlin.wasm.ExperimentalWasmInterop
 import kotlin.wasm.WasmImport
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 
 // WASI has no lookup by name: the host hands over the whole list or nothing.
-internal actual fun variableHere(name: String): String? = variablesHere()[name]
+internal actual fun variableHere(name: String): OsString? = variablesHere()[OsString(name)]
 
-internal actual fun variablesHere(): Map<String, String> = withScopedMemoryAllocator { allocator ->
+internal actual fun variablesHere(): Map<OsString, OsString> = withScopedMemoryAllocator { allocator ->
     val sizes = allocator.allocate(8)
     if (environSizesGet(sizes.address.toInt(), (sizes + 4).address.toInt()) != SUCCESS) {
         return@withScopedMemoryAllocator emptyMap()
@@ -23,7 +24,7 @@ internal actual fun variablesHere(): Map<String, String> = withScopedMemoryAlloc
     if (environGet(pointers.address.toInt(), buffer.address.toInt()) != SUCCESS) {
         return@withScopedMemoryAllocator emptyMap()
     }
-    val variables = LinkedHashMap<String, String>()
+    val variables = LinkedHashMap<OsString, OsString>()
     entriesOf(ByteArray(bufferSize) { (buffer + it).loadByte() }).forEach(variables::putEntry)
     variables
 }

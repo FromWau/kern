@@ -2,11 +2,12 @@ package com.fromwau.kern.exec.test
 
 import com.fromwau.kern.exec.Child
 import com.fromwau.kern.exec.ChildEvent
+import com.fromwau.kern.exec.ChildStream
 import com.fromwau.kern.exec.Command
 import com.fromwau.kern.exec.ExecError
 import com.fromwau.kern.exec.Signal
-import com.fromwau.kern.exec.ChildStream
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Result
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,9 +40,9 @@ class FakeStarterTest {
 
     @Test
     fun `a scripted failure is the error of the start`() {
-        val starter = FakeStarter { FakeRun.Fails(ExecError.ProgramNotFound("x")) }
+        val starter = FakeStarter { FakeRun.Fails(ExecError.ProgramNotFound(OsString("x"))) }
 
-        assertEquals(Result.Error(ExecError.ProgramNotFound("x")), starter.start(Command(listOf("x"))))
+        assertEquals(Result.Error(ExecError.ProgramNotFound(OsString("x"))), starter.start(Command(listOf("x"))))
     }
 
     @Test
@@ -69,7 +70,7 @@ class FakeStarterTest {
     @Test
     fun `the script chooses by command`() {
         val starter = FakeStarter { command ->
-            if (command.argv.first() == "ls") FakeRun.Starts(listOf(ChildEvent.Exited(0)))
+            if (command.argv.first() == OsString("ls")) FakeRun.Starts(listOf(ChildEvent.Exited(0)))
             else FakeRun.Fails(ExecError.ProgramNotFound(command.argv.first()))
         }
 

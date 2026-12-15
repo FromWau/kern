@@ -7,6 +7,7 @@ import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.io
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -14,12 +15,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.set
 import kotlinx.cinterop.usePinned
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.writeString
@@ -84,6 +88,18 @@ class AttributesLinuxTest {
             assertContentEquals(ACL_WITH_A_NAMED_USER, file.attributeValue(ACL_ATTRIBUTE))
             assertEquals(mode, file.mode())
         }
+
+    @Test
+    fun `an Auto write keeps an attribute whose name is not UTF-8 byte for byte`() {
+        val name = "user.k".encodeToByteArray() + byteArrayOf(-1)
+        val file = (dir / "a.toml").writeRaw("old")
+        if (!file.setAttribute(name, byteArrayOf(4))) return println("skipped: $dir takes no user attribute")
+
+        assertEquals(Ok(WriteWay.Renamed), file.writeText("new").way())
+
+        assertEquals(listOf(name.toList()), file.attributeNameBytes())
+        assertContentEquals(byteArrayOf(4), file.attributeValue(name))
+    }
 
     @Test
     fun `an Atomic write of a file with an attribute renames and keeps it`() = withAttribute { file ->
@@ -186,6 +202,11 @@ class AttributesLinuxTest {
 private fun Path.setAttribute(
     name: String,
     value: ByteArray,
+): Boolean = setAttribute(name.encodeToByteArray(), value)
+
+private fun Path.setAttribute(
+    name: ByteArray,
+    value: ByteArray,
 ): Boolean {
     val path = toString()
     return memScoped {
@@ -193,37 +214,55 @@ private fun Path.setAttribute(
             syscall(
                 SYS_setxattr.toLong(),
                 path.cstr.ptr,
-                name.cstr.ptr,
+                cName(name),
                 pinned.addressOf(0),
                 value.size.toLong(),
                 0L,
             )
         }
-        if (answer != 0L) check(errno == ENOTSUP) { "cannot set $name on $path: errno $errno" }
+        if (answer != 0L) check(errno == ENOTSUP) { "cannot set ${name.decodeToString()} on $path: errno $errno" }
         answer == 0L
     }
 }
 
-private fun Path.attributeNames(): List<String> {
+private fun Path.attributeNames(): List<String> = attributeNameBytes().map { it.toByteArray().decodeToString() }
+
+/** The attribute names besides the security labels, each as its own bytes. */
+private fun Path.attributeNameBytes(): List<List<Byte>> {
     val path = toString()
-    return memScoped {
+    val listed = memScoped {
         val names = allocArray<ByteVar>(1024)
         val size = syscall(SYS_listxattr.toLong(), path.cstr.ptr, names, 1024L)
         check(size >= 0) { "cannot list the attributes of $path" }
-        names
-            .readBytes(size.toInt())
-            .decodeToString()
-            .split('\u0000')
-            .filter { it.isNotEmpty() && !it.startsWith("security.") }
+        names.readBytes(size.toInt()).toList()
     }
+    val security = "security.".encodeToByteArray().toList()
+    return listed
+        .split(0)
+        .filter { it.isNotEmpty() && it.take(security.size) != security }
 }
 
-private fun Path.attributeValue(name: String): ByteArray {
+private fun List<Byte>.split(separator: Byte): List<List<Byte>> {
+    val parts = mutableListOf(mutableListOf<Byte>())
+    for (byte in this) if (byte == separator) parts.add(mutableListOf()) else parts.last().add(byte)
+    return parts
+}
+
+private fun MemScope.cName(name: ByteArray): CPointer<ByteVar> {
+    val bytes = allocArray<ByteVar>(name.size + 1)
+    name.forEachIndexed { index, byte -> bytes[index] = byte }
+    bytes[name.size] = 0
+    return bytes
+}
+
+private fun Path.attributeValue(name: String): ByteArray = attributeValue(name.encodeToByteArray())
+
+private fun Path.attributeValue(name: ByteArray): ByteArray {
     val path = toString()
     return memScoped {
         val value = allocArray<ByteVar>(1024)
-        val size = syscall(SYS_getxattr.toLong(), path.cstr.ptr, name.cstr.ptr, value, 1024L)
-        check(size >= 0) { "cannot read $name of $path" }
+        val size = syscall(SYS_getxattr.toLong(), path.cstr.ptr, cName(name), value, 1024L)
+        check(size >= 0) { "cannot read ${name.decodeToString()} of $path" }
         value.readBytes(size.toInt())
     }
 }

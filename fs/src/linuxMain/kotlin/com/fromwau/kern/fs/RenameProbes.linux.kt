@@ -2,12 +2,13 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.cName
 import com.fromwau.kern.path.cPath
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.allocArray
-import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.set
@@ -28,7 +29,7 @@ internal actual fun copyAttributes(
 
 /** The attributes of the file at [path], through the xattr system calls. */
 private class XattrStore(private val path: Path) : AttributeStore {
-    override fun names(): List<String>? = memScoped {
+    override fun names(): List<OsString>? = memScoped {
         val size = syscall(SYS_listxattr.toLong(), cPath(path), 0L, 0L)
         if (size < 0L) return@memScoped if (errno == ENOTSUP) emptyList() else null
         if (size == 0L) return@memScoped emptyList()
@@ -38,24 +39,24 @@ private class XattrStore(private val path: Path) : AttributeStore {
         names.readBytes(read.toInt()).attributeNames()
     }
 
-    override fun value(name: String): ByteArray? = memScoped {
-        val size = syscall(SYS_getxattr.toLong(), cPath(path), name.cstr.ptr, 0L, 0L)
+    override fun value(name: OsString): ByteArray? = memScoped {
+        val size = syscall(SYS_getxattr.toLong(), cPath(path), cName(name), 0L, 0L)
         if (size < 0L) return@memScoped null
         if (size == 0L) return@memScoped ByteArray(0)
         val value = allocArray<ByteVar>(size)
-        val read = syscall(SYS_getxattr.toLong(), cPath(path), name.cstr.ptr, value, size)
+        val read = syscall(SYS_getxattr.toLong(), cPath(path), cName(name), value, size)
         if (read < 0L) null else value.readBytes(read.toInt())
     }
 
     override fun set(
-        name: String,
+        name: OsString,
         value: ByteArray,
     ): Boolean = memScoped {
         val bytes = allocArray<ByteVar>(value.size.coerceAtLeast(1))
         value.forEachIndexed { index, byte -> bytes[index] = byte }
-        syscall(SYS_setxattr.toLong(), cPath(path), name.cstr.ptr, bytes, value.size.toLong(), 0L) == 0L
+        syscall(SYS_setxattr.toLong(), cPath(path), cName(name), bytes, value.size.toLong(), 0L) == 0L
     }
 
-    override fun remove(name: String): Boolean =
-        memScoped { syscall(SYS_removexattr.toLong(), cPath(path), name.cstr.ptr) == 0L }
+    override fun remove(name: OsString): Boolean =
+        memScoped { syscall(SYS_removexattr.toLong(), cPath(path), cName(name)) == 0L }
 }

@@ -6,6 +6,7 @@ import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.io
 import com.fromwau.kern.test.support.linuxNumber
 import kotlin.test.AfterTest
 import kotlin.test.Test

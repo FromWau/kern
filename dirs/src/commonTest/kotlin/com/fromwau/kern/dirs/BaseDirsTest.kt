@@ -2,6 +2,7 @@ package com.fromwau.kern.dirs
 
 import com.fromwau.kern.dirs.IgnoredBecause.NotAbsolute
 import com.fromwau.kern.dirs.IgnoredBecause.NotPrivateFolder
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -27,16 +28,16 @@ class BaseDirsTest {
 
     @Test
     fun `an ignored relative variable as an error is NotAbsolute naming it and its value`() {
-        val ignored = IgnoredVariable("XDG_CONFIG_HOME", "cfg", NotAbsolute)
+        val ignored = IgnoredVariable("XDG_CONFIG_HOME", OsString("cfg"), NotAbsolute)
 
-        assertEquals(DirsError.NotAbsolute("XDG_CONFIG_HOME", "cfg"), ignored.toError())
+        assertEquals(DirsError.NotAbsolute("XDG_CONFIG_HOME", OsString("cfg")), ignored.toError())
     }
 
     @Test
     fun `an ignored runtime folder that is not private as an error is NotPrivate naming it and its value`() {
-        val ignored = IgnoredVariable("XDG_RUNTIME_DIR", "/run/open", NotPrivateFolder)
+        val ignored = IgnoredVariable("XDG_RUNTIME_DIR", OsString("/run/open"), NotPrivateFolder)
 
-        assertEquals(DirsError.NotPrivate("XDG_RUNTIME_DIR", "/run/open"), ignored.toError())
+        assertEquals(DirsError.NotPrivate("XDG_RUNTIME_DIR", OsString("/run/open")), ignored.toError())
     }
 
     @Test
@@ -171,7 +172,7 @@ class BaseDirsTest {
 
     @Test
     fun `forApp hands the app the variables its roots ignored`() {
-        val ignored = listOf(IgnoredVariable("XDG_CONFIG_HOME", "cfg", NotAbsolute))
+        val ignored = listOf(IgnoredVariable("XDG_CONFIG_HOME", OsString("cfg"), NotAbsolute))
 
         assertEquals(ignored, base.copy(ignored = ignored).forApp("myapp", runId).assertSuccess().ignored)
         assertEquals(ignored, base.copy(ignored = ignored).forApp(barApp, runId).assertSuccess().ignored)
@@ -179,13 +180,13 @@ class BaseDirsTest {
 
     @Test
     fun `a root that cannot be resolved carries the variables ignored on the way`() {
-        val variables = CheckedVariables(mapOf("HOME" to "rel", "TMPDIR" to absolute("/tmp"))::get)
+        val variables = CheckedVariables(mapOf("HOME" to "rel", "TMPDIR" to absolute("/tmp")).lookup())
         val _ = variables("HOME")
         val _ = variables("TMPDIR")
 
         val unresolved = Err(DirsError.UnableToResolve(DirKind.Home)).withIgnored(variables, strict = false)
 
-        val ignored = listOf(IgnoredVariable("HOME", "rel", NotAbsolute))
+        val ignored = listOf(IgnoredVariable("HOME", OsString("rel"), NotAbsolute))
         assertEquals(Err(DirsError.UnableToResolve(DirKind.Home, ignored)), unresolved)
     }
 

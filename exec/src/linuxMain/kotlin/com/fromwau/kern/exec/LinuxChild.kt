@@ -9,12 +9,12 @@ import com.fromwau.kern.exec.spawn.kern_exec_spawn
 import com.fromwau.kern.exec.spawn.kern_exec_start_thread
 import com.fromwau.kern.exec.spawn.kern_exec_write_all
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.cPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.encodeUtf8
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
@@ -86,16 +86,16 @@ internal object LinuxStarter : ChildStarter {
 
     override fun spawn(
         command: Command,
-        name: String,
-        program: String,
+        name: OsString,
+        program: Path,
         environment: List<ByteArray>,
         fds: StartFds,
     ): Result<Spawned, ExecError.StartError> = memScoped {
         val error = alloc<IntVar>()
         val pidfd = alloc<IntVar>()
         val result = kern_exec_spawn(
-            cPath(Path(program)),
-            cStrings(command.argv.map { it.encodeUtf8() }),
+            cPath(program),
+            cStrings(command.argv.map { it.encodedBytes() }),
             cStrings(environment),
             command.workingDirectory?.let { cPath(it) },
             fds.stdinChild,

@@ -1,6 +1,7 @@
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -33,14 +34,15 @@ public expect class BaseDirsFactory {
 }
 
 /**
- * Picks the rules for [os]. [env] reads the raw environment; a blank value counts as unset unless [strict] makes
- * it [DirsError.Blank], and so does a relative one unless [strict] makes it [DirsError.NotAbsolute]. A [userHome] that
- * is not an absolute path counts as unset as well: the JDK reports `?` when it cannot find the account.
+ * Picks the rules for [os]. [env] reads the raw environment, values as the system holds them; a blank value counts as
+ * unset unless [strict] makes it [DirsError.Blank], and so does a relative one unless [strict] makes it
+ * [DirsError.NotAbsolute]. A [userHome] that is not an absolute path counts as unset as well: the JDK reports `?` when
+ * it cannot find the account.
  * [isPrivateFolder] decides whether `XDG_RUNTIME_DIR` is taken.
  */
 internal fun baseDirFor(
     os: HostOs,
-    env: (String) -> String?,
+    env: (String) -> OsString?,
     userHome: Path?,
     layout: DirLayout = DirLayout.Native,
     strict: Boolean = false,
@@ -61,7 +63,7 @@ internal fun baseDirFor(
 
 /** macOS's roots under [userHome] as Foundation lays them out, with `$TMPDIR`, else `/tmp`, as the temp root. */
 internal fun macosBaseDir(
-    env: (String) -> String?,
+    env: (String) -> Path?,
     userHome: Path?,
 ): Result<BaseDirs, DirsError> {
     val home = userHome ?: return Err(DirsError.UnableToResolve(DirKind.Home))
@@ -111,23 +113,23 @@ private val SYSTEM_SUPPORT = Path("/Library/Application Support")
  * as the one system folder for data and config, none when it is unset.
  */
 internal fun windowsBaseDir(
-    env: (String) -> String?,
+    env: (String) -> Path?,
     userHome: Path?,
 ): Result<BaseDirs, DirsError> {
     val home = userHome ?: return Err(DirsError.UnableToResolve(DirKind.Home))
     val appData = env("APPDATA") ?: return Err(DirsError.UnableToResolve(DirKind.Config))
     val localAppData = env("LOCALAPPDATA") ?: return Err(DirsError.UnableToResolve(DirKind.Cache))
     val temp = env("TEMP") ?: return Err(DirsError.UnableToResolve(DirKind.Temp))
-    val programData = listOfNotNull(env("ProgramData")?.let(::Path))
+    val programData = listOfNotNull(env("ProgramData"))
 
     return Ok(
         BaseDirs(
             home = home,
-            configHome = Path(appData),
-            dataHome = Path(appData),
-            stateHome = Path(localAppData),
-            cacheHome = Path(localAppData),
-            tempHome = Path(temp),
+            configHome = appData,
+            dataHome = appData,
+            stateHome = localAppData,
+            cacheHome = localAppData,
+            tempHome = temp,
             dataDirs = programData,
             configDirs = programData,
             naming = AppNaming.Windows,
@@ -140,7 +142,7 @@ internal fun windowsBaseDir(
  * by [isPrivateFolder], with the variables read as unset attached, or the first of them as the error when [strict].
  */
 internal fun linuxBaseDir(
-    env: (String) -> String?,
+    env: (String) -> OsString?,
     accountHome: () -> Path?,
     strict: Boolean,
     isPrivateFolder: (Path) -> Boolean = ::isPrivateFolder,
@@ -155,7 +157,7 @@ internal fun linuxBaseDir(
  * folder on macOS has the guarantees of.
  */
 internal fun macosXdgBaseDir(
-    env: (String) -> String?,
+    env: (String) -> OsString?,
     accountHome: () -> Path?,
     strict: Boolean,
     tempHome: (CheckedVariables) -> Path,
@@ -166,7 +168,7 @@ internal fun macosXdgBaseDir(
 }
 
 /** Where scratch files go on Linux and macOS: `$TMPDIR`, else `/tmp`. */
-internal fun tempRoot(env: (String) -> String?): Path = Path(env("TMPDIR") ?: "/tmp")
+internal fun tempRoot(env: (String) -> Path?): Path = env("TMPDIR") ?: Path("/tmp")
 
 /** This account's own home as the platform knows it apart from `HOME`, when it is an absolute path; null where none. */
 internal expect fun platformAccountHome(): Path?

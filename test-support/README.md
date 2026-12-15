@@ -5,6 +5,7 @@ at once. Not published (`kern.publish=false` in its `gradle.properties`): only k
 
 - `eventually(timeout) { … }` waits until a condition holds, in real time, and fails the test when it has not;
   `becomesTrue(timeout) { … }` answers whether it did. `realDelay` waits real time inside `runTest`.
+- `Path.io` is a kern `Path` as kotlinx-io's, for a test that sets up or checks files through kotlinx-io's own calls.
 - On the JVM, `javaCommand(MainClass::class, args, jvmArgs)` builds the command line for a child JVM on the tests'
   own runtime and class path, and `runToEnd(command, timeout, environment)` runs a command to its end with its
   output merged, killing it at the timeout.

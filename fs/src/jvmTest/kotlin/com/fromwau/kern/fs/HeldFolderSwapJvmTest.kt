@@ -6,6 +6,7 @@ import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.io
 import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread

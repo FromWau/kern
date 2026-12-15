@@ -1,5 +1,6 @@
 package com.fromwau.kern.exec
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -42,8 +43,8 @@ internal interface ChildStarter {
     /** Starts [program], the path found for [name], with [environment] and the child ends of [fds]. */
     fun spawn(
         command: Command,
-        name: String,
-        program: String,
+        name: OsString,
+        program: Path,
         environment: List<ByteArray>,
         fds: StartFds,
     ): Result<Spawned, ExecError.StartError>
@@ -56,8 +57,8 @@ internal interface ChildStarter {
 @OptIn(ExperimentalAtomicApi::class)
 internal fun ChildStarter.start(
     command: Command,
-    name: String,
-    program: String,
+    name: OsString,
+    program: Path,
     environment: List<ByteArray>,
 ): Result<Child, ExecError.StartError> {
     val calls = startCalls()

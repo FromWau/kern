@@ -63,7 +63,7 @@ public sealed interface FileError : ResultError {
             "Inaccessible",
             "path" to path,
             "cause" to cause,
-            "exception" to exception,
+            "exception" to exception.shownBeside(path),
         )
 
         override fun equals(other: Any?): Boolean = other is Inaccessible && path == other.path && cause == other.cause
@@ -250,7 +250,7 @@ public sealed interface FileError : ResultError {
             "WriteFailed",
             "path" to path,
             "cause" to cause,
-            "exception" to exception,
+            "exception" to exception.shownBeside(path, at?.path),
             "at" to at,
         )
 
@@ -308,7 +308,7 @@ public sealed interface FileError : ResultError {
             "RestoreFailed",
             "path" to path,
             "cause" to cause,
-            "exception" to exception,
+            "exception" to exception.shownBeside(path, backup, at?.path),
             "backup" to backup,
             "at" to at,
         )
@@ -370,7 +370,7 @@ public sealed interface FileError : ResultError {
             "LockFailed",
             "path" to path,
             "cause" to cause,
-            "exception" to exception,
+            "exception" to exception.shownBeside(path),
         )
 
         override fun equals(other: Any?): Boolean = other is LockFailed && path == other.path && cause == other.cause
@@ -950,18 +950,26 @@ internal inline fun writeEvery(
 
 /**
  * A failed call kern made to the OS itself on [path], typed from the error code that call set, in [words]; [errno] is
- * that code where it was the C library's errno.
+ * that code where it was the C library's errno, and [cause] the platform's own exception where kern typed that one.
  */
 internal class OsCallFailure(
     val ioCause: SystemCause,
-    path: Path,
-    words: String,
+    val path: Path,
+    val words: String,
     val errno: Int? = null,
-) : IOException("$path: $words") {
+    cause: Throwable? = null,
+) : IOException("${path.toEscapedString()}: $words", cause) {
     override val message: String get() = super.message.orEmpty()
 
     // Printed where a caller shows a FileError, which should not name a class internal to this library.
     override fun toString(): String = message
+}
+
+/** This failure as an error prints it: [OsCallFailure.words] alone where [named] holds its path, which prints there. */
+internal fun Throwable?.shownBeside(vararg named: Path?): Any? {
+    if (this !is OsCallFailure) return this
+    val own = path.toOsString()
+    return if (named.any { it?.toOsString() == own }) words else this
 }
 
 /** The [OsCallFailure] [call] threw, or null when it passed. */

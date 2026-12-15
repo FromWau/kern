@@ -110,18 +110,18 @@ internal external interface AttributeCalls : JsAny {
 
     fun get(
         path: NodeBuffer,
-        name: String,
+        name: NodeBuffer,
     ): AttributeRead
 
     fun set(
         path: NodeBuffer,
-        name: String,
+        name: NodeBuffer,
         value: NodeBuffer,
     ): Int
 
     fun remove(
         path: NodeBuffer,
-        name: String,
+        name: NodeBuffer,
     ): Int
 }
 
@@ -154,9 +154,9 @@ private fun openLibc(
         calls[errnoCall] = { arguments: [], return: 'pointer' };
         if (!mac) {
             calls.listxattr = { arguments: ['buffer', 'buffer', 'int64'], return: 'int64' };
-            calls.getxattr = { arguments: ['buffer', 'string', 'buffer', 'int64'], return: 'int64' };
-            calls.setxattr = { arguments: ['buffer', 'string', 'buffer', 'int64', 'int32'], return: 'int32' };
-            calls.removexattr = { arguments: ['buffer', 'string'], return: 'int32' };
+            calls.getxattr = { arguments: ['buffer', 'buffer', 'buffer', 'int64'], return: 'int64' };
+            calls.setxattr = { arguments: ['buffer', 'buffer', 'buffer', 'int64', 'int32'], return: 'int32' };
+            calls.removexattr = { arguments: ['buffer', 'buffer'], return: 'int32' };
         }
         let c = null;
         for (const library of [mac ? 'libSystem.B.dylib' : 'libc.so.6', null]) {
@@ -178,7 +178,7 @@ private fun openLibc(
             b.writeBigInt64LE(BigInt(nanos), 24);
             return b;
         };
-        // A path crosses as its own bytes, which C reads up to a NUL.
+        // A path or an attribute name crosses as its own bytes, which C reads up to a NUL.
         const cPath = (path) => Buffer.concat([path, Buffer.alloc(1)]);
         const errno = () => ffi.getInt32(c[errnoCall](), 0);
         // errno must be read by the very next ffi call: JS work between replaced it 30 times in 300,000 on Node 26.15.
@@ -213,9 +213,10 @@ private fun openLibc(
                 },
                 attributes: !(wide && linux) ? null : {
                     list: (path) => read((buffer, size) => c.listxattr(cPath(path), buffer, size)),
-                    get: (path, name) => read((buffer, size) => c.getxattr(cPath(path), name, buffer, size)),
-                    set: (path, name, value) => failed(c.setxattr(cPath(path), name, value, BigInt(value.length), 0)),
-                    remove: (path, name) => failed(c.removexattr(cPath(path), name)),
+                    get: (path, name) => read((buffer, size) => c.getxattr(cPath(path), cPath(name), buffer, size)),
+                    set: (path, name, value) =>
+                        failed(c.setxattr(cPath(path), cPath(name), value, BigInt(value.length), 0)),
+                    remove: (path, name) => failed(c.removexattr(cPath(path), cPath(name))),
                 },
             },
         };

@@ -8,6 +8,7 @@ import com.fromwau.kern.dirs.IgnoredVariable
 import com.fromwau.kern.dirs.toError
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -163,21 +164,21 @@ class CliToolSnippetTest {
 
     @Test
     fun `the tool exits 2 on folders that could not be resolved`() {
-        environment = Err(DirsError.NotAbsolute("HOME", "home"))
+        environment = Err(DirsError.NotAbsolute("HOME", OsString("home")))
 
         assertEquals(2, exitOfMain())
 
-        assertEquals(listOf("tool: no folders: ${DirsError.NotAbsolute("HOME", "home")}\n"), errors)
+        assertEquals(listOf("tool: no folders: ${DirsError.NotAbsolute("HOME", OsString("home"))}\n"), errors)
     }
 
     @Test
     fun `the tool exits 2 on a relative state variable and runs nothing`() {
-        val state = IgnoredVariable("XDG_STATE_HOME", "state", IgnoredBecause.NotAbsolute)
+        val state = IgnoredVariable("XDG_STATE_HOME", OsString("state"), IgnoredBecause.NotAbsolute)
         environment = Ok(base.copy(ignored = listOf(state)))
 
         assertEquals(2, exitOfMain())
 
-        val refused = DirsError.NotAbsolute("XDG_STATE_HOME", "state")
+        val refused = DirsError.NotAbsolute("XDG_STATE_HOME", OsString("state"))
         assertEquals(listOf("tool: $refused; fix the variable and run again\n"), errors)
         assertFalse(followedExists(dir / "state"))
     }
@@ -185,7 +186,7 @@ class CliToolSnippetTest {
     @Test
     fun `the tool runs with a runtime variable that names no private folder`() {
         if (!locksHere) return println(NO_LOCKS)
-        val runtime = IgnoredVariable("XDG_RUNTIME_DIR", "/run/user/0", IgnoredBecause.NotPrivateFolder)
+        val runtime = IgnoredVariable("XDG_RUNTIME_DIR", OsString("/run/user/0"), IgnoredBecause.NotPrivateFolder)
         environment = Ok(base.copy(ignored = listOf(runtime)))
 
         assertEquals(0, exitOfMain())

@@ -5,6 +5,7 @@ import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.dirs.IgnoredBecause
 import com.fromwau.kern.dirs.IgnoredVariable
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -45,9 +46,9 @@ class AppsExitTableJvmTest {
         val refused = FileError.Refused(path, info, RefusedBecause.OtherOwner, path)
         val claimed = FileError.RunTempClaimed(path, holderPid = null)
         val backup = Leftover.Backup(file = path, copy = Path(".x.$A_WRITE_ID.bak"), startedAt = null)
-        val relativeState = IgnoredVariable("XDG_STATE_HOME", "state", IgnoredBecause.NotAbsolute)
+        val relativeState = IgnoredVariable("XDG_STATE_HOME", OsString("state"), IgnoredBecause.NotAbsolute)
         val needsFixing = Ok(BaseDirs.under(Path("/nowhere")).copy(ignored = listOf(relativeState)))
-        val unresolved = tool.runTool(Err(DirsError.NotAbsolute("HOME", "home"))) {}
+        val unresolved = tool.runTool(Err(DirsError.NotAbsolute("HOME", OsString("home")))) {}
         assertEquals(unresolved, tool.runTool(needsFixing) {})
         assertEquals(tool.exitCode(refused), tool.exitCode(claimed))
 

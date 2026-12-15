@@ -48,6 +48,25 @@ class WindowsPathRulesTest {
     }
 
     @Test
+    fun `a Windows path starts in the working directory unless a root or a prefix leads it`() {
+        val inWorkingDirectory = listOf("", "a", ".", "..\\a", "a\\b", "1:a")
+        val elsewhere = listOf(
+            "\\a",
+            "/a",
+            "C:",
+            "c:a",
+            "C:\\a",
+            "\\\\server\\share",
+            "//server/share",
+            "\\\\?\\x",
+            "\\\\.\\COM1",
+        )
+
+        assertEquals(inWorkingDirectory, inWorkingDirectory.filter { windows(it).startsInWorkingDirectory })
+        assertEquals(emptyList(), elsewhere.filter { windows(it).startsInWorkingDirectory })
+    }
+
+    @Test
     fun `a drive alone has no name and no parent`() {
         val drive = windows("C:")
 

@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -101,7 +102,7 @@ class SiteBuilderSnippetTest {
 
     /** The code the builder exits with on folders that could not be resolved. */
     internal fun exitWithoutFolders(): Int =
-        buildSite(Err(DirsError.NotAbsolute("HOME", "home")), pagesFolder, outFolder) { errors += it }
+        buildSite(Err(DirsError.NotAbsolute("HOME", OsString("home"))), pagesFolder, outFolder) { errors += it }
 
     /** Builds the site from the pages in the first argument into the folder in the second, and exits with its code. */
     fun main(args: Array<String>) {
@@ -250,7 +251,7 @@ class SiteBuilderSnippetTest {
     fun `the builder exits 2 on folders that could not be resolved`() {
         assertEquals(2, exitWithoutFolders())
 
-        assertEquals(listOf("no folders: ${DirsError.NotAbsolute("HOME", "home")}"), errors)
+        assertEquals(listOf("no folders: ${DirsError.NotAbsolute("HOME", OsString("home"))}"), errors)
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.result.Err
@@ -53,6 +54,17 @@ class SymlinkCallsTest {
 
         assertEquals(Ok(Path("a.txt")), link.readSymlink())
         assertEquals(Ok("a"), link.readText())
+    }
+
+    @Test
+    fun `a link made to a target ending in a slash keeps the slash and leads only to a folder`() {
+        if (hostFlavour == Flavour.Windows) return println("skipped: Windows stores a target with a backslash")
+        (dir / "sub").writeRaw("a file, not a folder")
+
+        assertEquals(Ok(Unit), link.createSymlink(Path("sub/")))
+
+        assertEquals(OsString("sub/"), readLinkTarget(link))
+        assertEquals(Err(FileError.NotFound(link)), link.readText())
     }
 
     @Test

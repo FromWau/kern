@@ -37,6 +37,6 @@ class FailuresTest {
 
         val refused = command.startFailed(Errno.EAGAIN.linuxNumber)
 
-        assertEquals(ExecError.StartFailed(listOf("make"), SystemCause.NoResources, Errno.EAGAIN.linuxNumber), refused)
+        assertEquals(ExecError.StartFailed(command.argv, SystemCause.NoResources, Errno.EAGAIN.linuxNumber), refused)
     }
 }

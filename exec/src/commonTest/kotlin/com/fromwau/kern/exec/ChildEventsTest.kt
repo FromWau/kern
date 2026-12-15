@@ -1,6 +1,7 @@
 package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import kotlin.test.Test
@@ -12,7 +13,7 @@ import kotlin.time.Duration.Companion.seconds
 
 class ChildEventsTest {
     private val failed = ChildEvent.Failed(ExecError.StdinFailed(SystemCause.InputOutput, 5))
-    private val startFailure = Err(ExecError.StartFailed(listOf("x"), SystemCause.Other, errno = null))
+    private val startFailure = Err(ExecError.StartFailed(listOf("x").map(::OsString), SystemCause.Other, errno = null))
     private val calls = FakeChildCalls()
 
     @Test

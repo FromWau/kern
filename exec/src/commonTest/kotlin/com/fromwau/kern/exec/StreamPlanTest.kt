@@ -2,13 +2,14 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.test.support.linuxNumber
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class StreamPlanTest {
-    private val argv = listOf("tool")
+    private val argv = listOf("tool").map(::OsString)
 
     @Test
     fun `bytes for stdin are a blocking pipe the child reads`() = assertEquals(

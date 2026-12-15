@@ -36,7 +36,7 @@ class ReadmeSnippets {
         }
 
         assertEquals("main", currentBranch(starter))
-        assertEquals(listOf("git", "branch", "--show-current"), starter.started.single().argv)
+        assertEquals(listOf("git", "branch", "--show-current"), starter.started.single().argv.map { it.toString() })
     }
 
     @Test
@@ -52,6 +52,6 @@ class ReadmeSnippets {
         }
 
         assertEquals("main", gitBranch(starter))
-        assertEquals(listOf("git", "branch", "--show-current"), starter.started.single().argv)
+        assertEquals(listOf("git", "branch", "--show-current"), starter.started.single().argv.map { it.toString() })
     }
 }

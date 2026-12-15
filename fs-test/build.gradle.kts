@@ -31,12 +31,21 @@ kotlin {
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
 
+        // Where kotlinx-io names the temp folder: every target but Windows, whose temp folder is read in UTF-16.
+        val kotlinxTempMain = create("kotlinxTempMain") {
+            dependsOn(commonMain.get())
+        }
+        jvmAndroidMain.dependsOn(kotlinxTempMain)
+        webMain.get().dependsOn(kotlinxTempMain)
+        wasmWasiMain.get().dependsOn(kotlinxTempMain)
+
         // Linux and Apple make FIFOs through the same POSIX mkfifo.
         val posixMain = create("posixMain") {
             dependsOn(nativeMain.get())
         }
         linuxMain.get().dependsOn(posixMain)
         whenPresent("appleMain") { dependsOn(posixMain) }
+        posixMain.dependsOn(kotlinxTempMain)
 
         // Linux and Apple answer a symlink loop with ELOOP and a chmod of another user's file with EPERM.
         val posixTest = create("posixTest") {

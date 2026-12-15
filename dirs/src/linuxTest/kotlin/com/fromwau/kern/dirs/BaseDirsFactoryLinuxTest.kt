@@ -1,15 +1,30 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.env.test.FakeVariables
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.cPath
+import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrElse
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
+import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.nativeHeap
 import kotlinx.cinterop.pointed
+import kotlinx.cinterop.set
 import kotlinx.cinterop.toKString
 import platform.posix.O_CREAT
 import platform.posix.O_EXCL
@@ -21,19 +36,12 @@ import platform.posix.getpwuid
 import platform.posix.getuid
 import platform.posix.mkdir
 import platform.posix.open
+import platform.posix.putenv
 import platform.posix.rmdir
 import platform.posix.setenv
 import platform.posix.symlink
 import platform.posix.unlink
 import platform.posix.unsetenv
-import kotlin.test.AfterTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalForeignApi::class)
 class BaseDirsFactoryLinuxTest {
@@ -94,6 +102,41 @@ class BaseDirsFactoryLinuxTest {
         )
 
         assertEquals(Ok(expected), BaseDirsFactory().create())
+    }
+
+    @Test
+    fun `a HOME and an XDG list whose bytes are not UTF-8 name those folders byte for byte`() {
+        environment()
+        val home = "/home/caf".encodeToByteArray() + 0xE9.toByte()
+        val data = "/data".encodeToByteArray() + 0xFF.toByte()
+        putenvBytes("HOME=".encodeToByteArray() + home)
+        putenvBytes("XDG_DATA_DIRS=".encodeToByteArray() + data + ":/usr/share".encodeToByteArray())
+
+        val base = BaseDirsFactory().create().assertSuccess()
+
+        val homePath = Path(OsString.fromSystemBytes(home))
+        assertEquals(listOf(homePath, homePath / ".config"), listOf(base.home, base.configHome))
+        assertEquals(listOf(Path(OsString.fromSystemBytes(data)), Path("/usr/share")), base.dataDirs)
+    }
+
+    @Test
+    fun `a relative variable whose bytes are not UTF-8 is listed with those bytes`() {
+        environment("HOME" to "/home/me")
+        val value = "cfg".encodeToByteArray() + 0xFF.toByte()
+        putenvBytes("XDG_CONFIG_HOME=".encodeToByteArray() + value)
+
+        val base = BaseDirsFactory().create().assertSuccess()
+
+        val ignored = IgnoredVariable("XDG_CONFIG_HOME", OsString.fromSystemBytes(value), IgnoredBecause.NotAbsolute)
+        assertEquals(listOf(ignored), base.ignored)
+    }
+
+    /** Sets the `NAME=value` [entry], as bytes no String could hold; putenv keeps the memory, so it is never freed. */
+    private fun putenvBytes(entry: ByteArray) {
+        val memory = nativeHeap.allocArray<ByteVar>(entry.size + 1)
+        entry.forEachIndexed { index, byte -> memory[index] = byte }
+        memory[entry.size] = 0
+        assertEquals(0, putenv(memory))
     }
 
     /** A new folder of this user's with [mode], removed again after the test. */
@@ -162,7 +205,7 @@ class BaseDirsFactoryLinuxTest {
             dataDirs = xdgDataDirs,
             configDirs = xdgConfigDirs,
         )
-        assertEquals(Ok(expected), BaseDirs.fromXdg(env, accountHome = Path("/home/account"), strict = true))
+        assertEquals(Ok(expected), BaseDirs.fromXdg(FakeVariables(env), accountHome = Path("/home/account"), strict = true))
     }
 
     @Test
@@ -181,7 +224,7 @@ class BaseDirsFactoryLinuxTest {
         madeByUnits += folder
         assertEquals(0, memScoped { chmod(cPath(folder), 0b111_000_000.convert()) })
 
-        val dirs = BaseDirs.fromXdg(mapOf("XDG_RUNTIME_DIR" to runtime), accountHome = Path("/home/account"))
+        val dirs = BaseDirs.fromXdg(FakeVariables(mapOf("XDG_RUNTIME_DIR" to runtime)), accountHome = Path("/home/account"))
 
         assertEquals(folder, dirs.assertSuccess().runtimeHome)
     }
@@ -215,10 +258,13 @@ class BaseDirsFactoryLinuxTest {
 
         assertNull(dirs.runtimeHome, runtime)
         assertEquals(
-            listOf(IgnoredVariable("XDG_RUNTIME_DIR", runtime, IgnoredBecause.NotPrivateFolder)),
+            listOf(IgnoredVariable("XDG_RUNTIME_DIR", OsString(runtime), IgnoredBecause.NotPrivateFolder)),
             dirs.ignored,
         )
-        assertEquals(Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", runtime)), BaseDirsFactory(strict = true).create())
+        assertEquals(
+            Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", OsString(runtime))),
+            BaseDirsFactory(strict = true).create(),
+        )
     }
 
     /** The README's check for an app that never uses runtime, as written there. */
@@ -238,7 +284,10 @@ class BaseDirsFactoryLinuxTest {
         environment("HOME" to "/home/me", "XDG_RUNTIME_DIR" to "$scratch/missing", "XDG_CACHE_HOME" to "cache")
 
         val refused = assertFailsWith<IllegalStateException> { relativeVariableCheck() }
-        assertEquals("no folders for this app: ${DirsError.NotAbsolute("XDG_CACHE_HOME", "cache")}", refused.message)
+        assertEquals(
+            "no folders for this app: ${DirsError.NotAbsolute("XDG_CACHE_HOME", OsString("cache"))}",
+            refused.message,
+        )
     }
 
     @Test
@@ -254,7 +303,7 @@ class BaseDirsFactoryLinuxTest {
 
         val refused = assertFailsWith<IllegalStateException> { relativeVariableCheck() }
 
-        assertEquals("no folders for this app: ${DirsError.Blank("XDG_CACHE_HOME", " ")}", refused.message)
+        assertEquals("no folders for this app: ${DirsError.Blank("XDG_CACHE_HOME", OsString(" "))}", refused.message)
     }
 
     @Test
@@ -287,14 +336,14 @@ class BaseDirsFactoryLinuxTest {
         val base = BaseDirsFactory().create().assertSuccess()
 
         assertEquals(Path("/home/me/.config"), base.configHome)
-        assertEquals(listOf(IgnoredVariable("XDG_CONFIG_HOME", " ", IgnoredBecause.Blank)), base.ignored)
+        assertEquals(listOf(IgnoredVariable("XDG_CONFIG_HOME", OsString(" "), IgnoredBecause.Blank)), base.ignored)
     }
 
     @Test
     fun `strict refuses a blank variable as Blank`() {
         environment("HOME" to "/home/me", "XDG_RUNTIME_DIR" to "")
 
-        assertEquals(Err(DirsError.Blank("XDG_RUNTIME_DIR", "")), BaseDirsFactory(strict = true).create())
+        assertEquals(Err(DirsError.Blank("XDG_RUNTIME_DIR", OsString(""))), BaseDirsFactory(strict = true).create())
     }
 
     @Test
@@ -334,12 +383,12 @@ class BaseDirsFactoryLinuxTest {
             dataDirs = xdgDataDirs,
             configDirs = xdgConfigDirs,
             ignored = listOf(
-                IgnoredVariable("TMPDIR", "tmp", IgnoredBecause.NotAbsolute),
-                IgnoredVariable("XDG_CONFIG_HOME", "config", IgnoredBecause.NotAbsolute),
-                IgnoredVariable("XDG_DATA_HOME", "./data", IgnoredBecause.NotAbsolute),
-                IgnoredVariable("XDG_STATE_HOME", "state", IgnoredBecause.NotAbsolute),
-                IgnoredVariable("XDG_CACHE_HOME", "~/.cache", IgnoredBecause.NotAbsolute),
-                IgnoredVariable("XDG_RUNTIME_DIR", "run", IgnoredBecause.NotAbsolute),
+                IgnoredVariable("TMPDIR", OsString("tmp"), IgnoredBecause.NotAbsolute),
+                IgnoredVariable("XDG_CONFIG_HOME", OsString("config"), IgnoredBecause.NotAbsolute),
+                IgnoredVariable("XDG_DATA_HOME", OsString("./data"), IgnoredBecause.NotAbsolute),
+                IgnoredVariable("XDG_STATE_HOME", OsString("state"), IgnoredBecause.NotAbsolute),
+                IgnoredVariable("XDG_CACHE_HOME", OsString("~/.cache"), IgnoredBecause.NotAbsolute),
+                IgnoredVariable("XDG_RUNTIME_DIR", OsString("run"), IgnoredBecause.NotAbsolute),
             ),
         )
 
@@ -353,9 +402,9 @@ class BaseDirsFactoryLinuxTest {
         val ignored = BaseDirsFactory().create().assertSuccess().ignored
 
         val expected = listOf(
-            IgnoredVariable("HOME", "rel", IgnoredBecause.NotAbsolute),
-            IgnoredVariable("XDG_CONFIG_HOME", "cfg", IgnoredBecause.NotAbsolute),
-            IgnoredVariable("XDG_STATE_HOME", " ", IgnoredBecause.Blank),
+            IgnoredVariable("HOME", OsString("rel"), IgnoredBecause.NotAbsolute),
+            IgnoredVariable("XDG_CONFIG_HOME", OsString("cfg"), IgnoredBecause.NotAbsolute),
+            IgnoredVariable("XDG_STATE_HOME", OsString(" "), IgnoredBecause.Blank),
         )
         assertEquals(expected, ignored)
     }
@@ -408,9 +457,12 @@ class BaseDirsFactoryLinuxTest {
     fun `a strict factory refuses a relative variable as NotAbsolute`() {
         environment("HOME" to "/home/me", "XDG_CONFIG_HOME" to "cfg")
 
-        assertEquals(Err(DirsError.NotAbsolute("XDG_CONFIG_HOME", "cfg")), BaseDirsFactory(strict = true).create())
         assertEquals(
-            listOf(IgnoredVariable("XDG_CONFIG_HOME", "cfg", IgnoredBecause.NotAbsolute)),
+            Err(DirsError.NotAbsolute("XDG_CONFIG_HOME", OsString("cfg"))),
+            BaseDirsFactory(strict = true).create(),
+        )
+        assertEquals(
+            listOf(IgnoredVariable("XDG_CONFIG_HOME", OsString("cfg"), IgnoredBecause.NotAbsolute)),
             BaseDirsFactory().create().assertSuccess().ignored,
         )
     }
@@ -420,6 +472,6 @@ class BaseDirsFactoryLinuxTest {
         environment("HOME" to "/home/me", "XDG_CONFIG_HOME" to "cfg")
 
         assertEquals(BaseDirsFactory().create(), BaseDirs.current())
-        assertEquals(Err(DirsError.NotAbsolute("XDG_CONFIG_HOME", "cfg")), BaseDirs.current(strict = true))
+        assertEquals(Err(DirsError.NotAbsolute("XDG_CONFIG_HOME", OsString("cfg"))), BaseDirs.current(strict = true))
     }
 }

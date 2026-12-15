@@ -15,6 +15,7 @@ import com.fromwau.kern.fs.readSymlink
 import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -56,9 +57,9 @@ class FsTestTest {
     @Test
     fun `the temp root is TMPDIR when it is an absolute path and the platform default otherwise`() {
         val scratch = Path(platformTempRoot(), "scratch")
-        assertEquals(scratch, tempRoot(mapOf("TMPDIR" to scratch.toString())::get))
-        assertEquals(platformTempRoot(), tempRoot(mapOf("TMPDIR" to "relative")::get))
-        assertEquals(platformTempRoot(), tempRoot(emptyMap<String, String>()::get))
+        assertEquals(scratch, tempRoot(mapOf("TMPDIR" to scratch.toOsString())::get))
+        assertEquals(platformTempRoot(), tempRoot(mapOf("TMPDIR" to OsString("relative"))::get))
+        assertEquals(platformTempRoot(), tempRoot(emptyMap<String, OsString>()::get))
         assertTrue(platformTempRoot().isAbsolute)
     }
 

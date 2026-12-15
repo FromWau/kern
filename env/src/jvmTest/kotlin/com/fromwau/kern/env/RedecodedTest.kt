@@ -1,5 +1,7 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.fromSystemBytes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -10,18 +12,33 @@ class RedecodedTest {
     private fun environ(vararg entries: String): ByteArray =
         entries.joinToString("") { "$it\u0000" }.encodeToByteArray()
 
+    private fun variables(vararg entries: Pair<String, String>): Map<OsString, OsString> =
+        entries.associate { OsString(it.first) to OsString(it.second) }
+
     @Test
-    fun `a value the JDK read with its locale is read again as UTF-8`() {
+    fun `a value the JDK read with its locale is kept as the bytes the process started with`() {
         val fromJdk = mapOf("A" to String("kü".encodeToByteArray(), ascii))
 
-        assertEquals(mapOf("A" to "kü"), redecoded(fromJdk, environ("A=kü"), listOf(ascii)))
+        assertEquals(variables("A" to "kü"), redecoded(fromJdk, environ("A=kü"), listOf(ascii)))
+    }
+
+    @Test
+    fun `a value that is not UTF-8 keeps its bytes`() {
+        val value = byteArrayOf('a'.code.toByte(), 0xFF.toByte())
+        val raw = "A=".encodeToByteArray() + value + 0
+        val fromJdk = mapOf("A" to String(value, ascii))
+
+        assertEquals(mapOf(OsString("A") to OsString.fromSystemBytes(value)), redecoded(fromJdk, raw, listOf(ascii)))
     }
 
     @Test
     fun `a value a host changed before the JVM started keeps the JDK's reading`() {
         val fromJdk = mapOf("A" to "changed", "B" to "only in the JVM")
 
-        assertEquals(fromJdk, redecoded(fromJdk, environ("A=original"), listOf(ascii)))
+        assertEquals(
+            variables("A" to "changed", "B" to "only in the JVM"),
+            redecoded(fromJdk, environ("A=original"), listOf(ascii)),
+        )
     }
 
     @Test
@@ -33,11 +50,11 @@ class RedecodedTest {
 
         val redecoded = redecoded(fromJdk, environ("K\u00dc=w\u00e4rt"), listOf(Charsets.UTF_8, latin1))
 
-        assertEquals(listOf("w\u00e4rt"), redecoded.values.toList())
+        assertEquals(listOf(OsString("w\u00e4rt")), redecoded.values.toList())
     }
 
     @Test
-    fun `a name the JDK read with its locale is read again as UTF-8 and one that is not UTF-8 is left out`() {
+    fun `a name the JDK read with its locale is kept as its bytes whether it is UTF-8 or not`() {
         val notUtf8 = byteArrayOf('L'.code.toByte(), 0xFF.toByte())
         val raw = environ("K\u00fc=1") + notUtf8 + "=2\u0000".encodeToByteArray()
         val fromJdk = mapOf(
@@ -45,7 +62,10 @@ class RedecodedTest {
             String(notUtf8, ascii) to "2",
         )
 
-        assertEquals(mapOf("K\u00fc" to "1"), redecoded(fromJdk, raw, listOf(ascii)))
+        assertEquals(
+            mapOf(OsString("K\u00fc") to OsString("1"), OsString.fromSystemBytes(notUtf8) to OsString("2")),
+            redecoded(fromJdk, raw, listOf(ascii)),
+        )
     }
 
     @Test
@@ -55,19 +75,22 @@ class RedecodedTest {
 
         val redecoded = redecoded(fromJdk, environ("X\u00c9=1", "X\u00dc=2"), listOf(ascii))
 
-        assertEquals(mapOf("X\u00c9" to "1", "X\u00dc" to "2"), redecoded)
+        assertEquals(variables("X\u00c9" to "1", "X\u00dc" to "2"), redecoded)
     }
 
     @Test
     fun `a variable a host removed before the JVM started stays removed`() {
-        assertEquals(mapOf("A" to "1"), redecoded(mapOf("A" to "1"), environ("A=1", "GONE=x"), listOf(ascii)))
+        assertEquals(variables("A" to "1"), redecoded(mapOf("A" to "1"), environ("A=1", "GONE=x"), listOf(ascii)))
     }
 
     @Test
-    fun `a changed value whose name is not UTF-8 is left out as native leaves it out`() {
+    fun `a changed value whose name is not UTF-8 keeps the name's bytes and the JDK's value`() {
         val notUtf8 = byteArrayOf('L'.code.toByte(), 0xFF.toByte())
         val raw = notUtf8 + "=old\u0000".encodeToByteArray()
 
-        assertEquals(emptyMap(), redecoded(mapOf(String(notUtf8, ascii) to "new"), raw, listOf(ascii)))
+        assertEquals(
+            mapOf(OsString.fromSystemBytes(notUtf8) to OsString("new")),
+            redecoded(mapOf(String(notUtf8, ascii) to "new"), raw, listOf(ascii)),
+        )
     }
 }

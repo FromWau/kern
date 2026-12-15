@@ -3,6 +3,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.env.SystemVariables
+import com.fromwau.kern.result.getOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
@@ -25,7 +26,7 @@ class WasiPreopenDriverTest {
 
     @Test
     fun `TMPDIR is the preopen`() {
-        assertEquals("/tmp", SystemVariables["TMPDIR"])
+        assertEquals("/tmp", SystemVariables["TMPDIR"].getOrNull())
     }
 
     private companion object {

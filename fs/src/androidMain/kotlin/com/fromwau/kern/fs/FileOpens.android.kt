@@ -21,7 +21,9 @@ internal actual fun renameOver(
     val fromText = from.toStringOrNull()
     val toText = to.toStringOrNull()
     if (fromText == null || toText == null) {
-        Files.move(from.toNio(), to.toNio(), StandardCopyOption.ATOMIC_MOVE)
+        nioCall(from, followLast = false) {
+            nioCall(to, followLast = false) { Files.move(from.toNio(), to.toNio(), StandardCopyOption.ATOMIC_MOVE) }
+        }
         return
     }
     osCall(from) { Os.rename(fromText, toText) }
@@ -37,6 +39,7 @@ internal actual fun openFileSource(
     streams: Boolean,
 ): FileSource = byOsOrNio(
     path,
+    followLast = followLinks,
     os = { text -> openByOs(path, text, followLinks, streams) },
     nio = { nio -> openByNio(path, nio, followLinks, streams) },
 )

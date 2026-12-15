@@ -1,5 +1,7 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.env.test.FakeVariables
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
@@ -10,32 +12,32 @@ import kotlin.test.assertNull
 class FromXdgTest {
     @Test
     fun `fromXdg lists a blank variable as Blank and keeps the root under HOME`() {
-        val base = BaseDirs.fromXdg(mapOf("HOME" to absolute("/home/me"), "XDG_CONFIG_HOME" to " "), accountHome = null)
+        val base = BaseDirs.fromXdg(FakeVariables(mapOf("HOME" to absolute("/home/me"), "XDG_CONFIG_HOME" to " ")), accountHome = null)
             .assertSuccess()
 
         assertEquals(Path(absolute("/home/me"), ".config"), base.configHome)
-        assertEquals(listOf(IgnoredVariable("XDG_CONFIG_HOME", " ", IgnoredBecause.Blank)), base.ignored)
+        assertEquals(listOf(IgnoredVariable("XDG_CONFIG_HOME", OsString(" "), IgnoredBecause.Blank)), base.ignored)
     }
 
     @Test
     fun `fromXdg lists an empty HOME as Blank and takes the account home`() {
-        val base = BaseDirs.fromXdg(mapOf("HOME" to ""), accountHome = absolutePath("/home/account")).assertSuccess()
+        val base = BaseDirs.fromXdg(FakeVariables(mapOf("HOME" to "")), accountHome = absolutePath("/home/account")).assertSuccess()
 
         assertEquals(absolutePath("/home/account"), base.home)
-        assertEquals(listOf(IgnoredVariable("HOME", "", IgnoredBecause.Blank)), base.ignored)
+        assertEquals(listOf(IgnoredVariable("HOME", OsString(""), IgnoredBecause.Blank)), base.ignored)
     }
 
     @Test
     fun `fromXdg lists a blank TMPDIR and XDG_RUNTIME_DIR as Blank`() {
         val env = mapOf("HOME" to absolute("/home/me"), "TMPDIR" to "", "XDG_RUNTIME_DIR" to "\t")
 
-        val base = BaseDirs.fromXdg(env, accountHome = null).assertSuccess()
+        val base = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).assertSuccess()
 
         assertEquals(Path("/tmp"), base.tempHome)
         assertNull(base.runtimeHome)
         val blank = listOf(
-            IgnoredVariable("TMPDIR", "", IgnoredBecause.Blank),
-            IgnoredVariable("XDG_RUNTIME_DIR", "\t", IgnoredBecause.Blank),
+            IgnoredVariable("TMPDIR", OsString(""), IgnoredBecause.Blank),
+            IgnoredVariable("XDG_RUNTIME_DIR", OsString("\t"), IgnoredBecause.Blank),
         )
         assertEquals(blank, base.ignored)
     }
@@ -43,29 +45,29 @@ class FromXdgTest {
     @Test
     fun `fromXdg with strict refuses a blank variable as Blank`() {
         val env = mapOf("HOME" to absolute("/home/me"), "XDG_STATE_HOME" to " ")
-        val refused = BaseDirs.fromXdg(env, accountHome = null, strict = true)
+        val refused = BaseDirs.fromXdg(FakeVariables(env), accountHome = null, strict = true)
 
-        assertEquals(Err(DirsError.Blank("XDG_STATE_HOME", " ")), refused)
+        assertEquals(Err(DirsError.Blank("XDG_STATE_HOME", OsString(" "))), refused)
     }
 
     @Test
     fun `fromXdg with strict refuses a blank HOME as Blank though the account home would answer`() {
-        val refused = BaseDirs.fromXdg(mapOf("HOME" to " "), accountHome = absolutePath("/home/account"), strict = true)
+        val refused = BaseDirs.fromXdg(FakeVariables(mapOf("HOME" to " ")), accountHome = absolutePath("/home/account"), strict = true)
 
-        assertEquals(Err(DirsError.Blank("HOME", " ")), refused)
+        assertEquals(Err(DirsError.Blank("HOME", OsString(" "))), refused)
     }
 
     @Test
     fun `fromXdg lists a variable holding NUL as HoldsNul and keeps the root under HOME`() {
         val base = BaseDirs.fromXdg(
-            mapOf("HOME" to absolute("/home/me"), "XDG_CONFIG_HOME" to absolute("/x\u0000y")),
+            FakeVariables(mapOf("HOME" to absolute("/home/me"), "XDG_CONFIG_HOME" to absolute("/x\u0000y"))),
             accountHome = null,
         )
             .assertSuccess()
 
         assertEquals(Path(absolute("/home/me"), ".config"), base.configHome)
         assertEquals(
-            listOf(IgnoredVariable("XDG_CONFIG_HOME", absolute("/x\u0000y"), IgnoredBecause.HoldsNul)),
+            listOf(IgnoredVariable("XDG_CONFIG_HOME", OsString(absolute("/x\u0000y")), IgnoredBecause.HoldsNul)),
             base.ignored,
         )
     }
@@ -73,37 +75,43 @@ class FromXdgTest {
     @Test
     fun `fromXdg lists a HOME holding NUL as HoldsNul and takes the account home`() {
         val base = BaseDirs.fromXdg(
-            mapOf("HOME" to absolute("/home/me\u0000")),
+            FakeVariables(mapOf("HOME" to absolute("/home/me\u0000"))),
             accountHome = absolutePath("/home/account"),
         )
             .assertSuccess()
 
         assertEquals(absolutePath("/home/account"), base.home)
-        assertEquals(listOf(IgnoredVariable("HOME", absolute("/home/me\u0000"), IgnoredBecause.HoldsNul)), base.ignored)
+        assertEquals(
+            listOf(IgnoredVariable("HOME", OsString(absolute("/home/me\u0000")), IgnoredBecause.HoldsNul)),
+            base.ignored,
+        )
     }
 
     @Test
     fun `fromXdg lists an XDG_RUNTIME_DIR holding NUL as HoldsNul and has no runtime root`() {
         val runtime = absolute("/run/user/1000\u0000x")
         val base = BaseDirs.fromXdg(
-            mapOf("HOME" to absolute("/home/me"), "XDG_RUNTIME_DIR" to runtime),
+            FakeVariables(mapOf("HOME" to absolute("/home/me"), "XDG_RUNTIME_DIR" to runtime)),
             accountHome = null,
         )
             .assertSuccess()
 
         assertNull(base.runtimeHome)
-        assertEquals(listOf(IgnoredVariable("XDG_RUNTIME_DIR", runtime, IgnoredBecause.HoldsNul)), base.ignored)
+        assertEquals(
+            listOf(IgnoredVariable("XDG_RUNTIME_DIR", OsString(runtime), IgnoredBecause.HoldsNul)),
+            base.ignored,
+        )
     }
 
     @Test
     fun `fromXdg drops an entry of a list variable holding NUL and lists it as HoldsNul`() {
         val env = mapOf("HOME" to absolute("/home/me"), "XDG_DATA_DIRS" to xdgList("/a\u0000", "/b"))
 
-        val base = BaseDirs.fromXdg(env, accountHome = null).assertSuccess()
+        val base = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).assertSuccess()
 
         assertEquals(listOf(absolutePath("/b")), base.dataDirs)
         assertEquals(
-            listOf(IgnoredVariable("XDG_DATA_DIRS", absolute("/a\u0000"), IgnoredBecause.HoldsNul)),
+            listOf(IgnoredVariable("XDG_DATA_DIRS", OsString(absolute("/a\u0000")), IgnoredBecause.HoldsNul)),
             base.ignored,
         )
     }
@@ -113,14 +121,14 @@ class FromXdgTest {
         val env = mapOf("HOME" to absolute("/home/me"), "XDG_CACHE_HOME" to absolute("/c\u0000"))
 
         assertEquals(
-            Err(DirsError.HoldsNul("XDG_CACHE_HOME", absolute("/c\u0000"))),
-            BaseDirs.fromXdg(env, null, strict = true),
+            Err(DirsError.HoldsNul("XDG_CACHE_HOME", OsString(absolute("/c\u0000")))),
+            BaseDirs.fromXdg(FakeVariables(env), null, strict = true),
         )
     }
 
     @Test
     fun `fromXdg lists no variable that is unset`() {
-        val base = BaseDirs.fromXdg(mapOf("HOME" to absolute("/home/me")), accountHome = null).assertSuccess()
+        val base = BaseDirs.fromXdg(FakeVariables(mapOf("HOME" to absolute("/home/me"))), accountHome = null).assertSuccess()
 
         assertEquals(emptyList(), base.ignored)
     }
@@ -128,13 +136,16 @@ class FromXdgTest {
     @Test
     fun `fromXdg lists a relative variable as ignored and keeps the root under HOME`() {
         val base = BaseDirs.fromXdg(
-            mapOf("HOME" to absolute("/home/me"), "XDG_CONFIG_HOME" to "cfg"),
+            FakeVariables(mapOf("HOME" to absolute("/home/me"), "XDG_CONFIG_HOME" to "cfg")),
             accountHome = null,
         )
             .assertSuccess()
 
         assertEquals(Path(absolute("/home/me"), ".config"), base.configHome)
-        assertEquals(listOf(IgnoredVariable("XDG_CONFIG_HOME", "cfg", IgnoredBecause.NotAbsolute)), base.ignored)
+        assertEquals(
+            listOf(IgnoredVariable("XDG_CONFIG_HOME", OsString("cfg"), IgnoredBecause.NotAbsolute)),
+            base.ignored,
+        )
     }
 
     @Test
@@ -142,8 +153,8 @@ class FromXdgTest {
         val env = mapOf("HOME" to absolute("/home/me"), "XDG_CONFIG_HOME" to "cfg")
 
         assertEquals(
-            Err(DirsError.NotAbsolute("XDG_CONFIG_HOME", "cfg")),
-            BaseDirs.fromXdg(env, accountHome = null, strict = true),
+            Err(DirsError.NotAbsolute("XDG_CONFIG_HOME", OsString("cfg"))),
+            BaseDirs.fromXdg(FakeVariables(env), accountHome = null, strict = true),
         )
     }
 
@@ -151,11 +162,14 @@ class FromXdgTest {
     fun `fromXdg lists an XDG_RUNTIME_DIR naming no private folder as ignored and has no runtime root`() {
         val env = mapOf("HOME" to absolute("/home/me"), "XDG_RUNTIME_DIR" to absolute("/nowhere/run"))
 
-        val base = BaseDirs.fromXdg(env, accountHome = null).assertSuccess()
+        val base = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).assertSuccess()
 
         assertNull(base.runtimeHome)
         assertEquals(
-            listOf(IgnoredVariable("XDG_RUNTIME_DIR", absolute("/nowhere/run"), IgnoredBecause.NotPrivateFolder)),
+            listOf(
+                IgnoredVariable("XDG_RUNTIME_DIR", OsString(absolute("/nowhere/run"),
+            ), IgnoredBecause.NotPrivateFolder),
+            ),
             base.ignored,
         )
     }
@@ -165,23 +179,23 @@ class FromXdgTest {
         val env = mapOf("HOME" to absolute("/home/me"), "XDG_RUNTIME_DIR" to absolute("/nowhere/run"))
 
         assertEquals(
-            Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", absolute("/nowhere/run"))),
-            BaseDirs.fromXdg(env, accountHome = null, strict = true),
+            Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", OsString(absolute("/nowhere/run")))),
+            BaseDirs.fromXdg(FakeVariables(env), accountHome = null, strict = true),
         )
     }
 
     @Test
     fun `fromXdg without HOME or an account home is UnableToResolve Home`() {
-        assertEquals(Err(DirsError.UnableToResolve(DirKind.Home)), BaseDirs.fromXdg(emptyMap(), accountHome = null))
+        assertEquals(Err(DirsError.UnableToResolve(DirKind.Home)), BaseDirs.fromXdg(FakeVariables(emptyMap()), accountHome = null))
     }
 
     @Test
     fun `fromXdg without HOME takes the account home and a relative one counts as missing`() {
-        val base = BaseDirs.fromXdg(emptyMap(), accountHome = absolutePath("/home/account")).assertSuccess()
+        val base = BaseDirs.fromXdg(FakeVariables(emptyMap()), accountHome = absolutePath("/home/account")).assertSuccess()
 
         assertEquals(absolutePath("/home/account"), base.home)
         assertEquals(Path(absolute("/home/account"), ".cache"), base.cacheHome)
-        val relative = BaseDirs.fromXdg(emptyMap(), accountHome = Path("account"))
+        val relative = BaseDirs.fromXdg(FakeVariables(emptyMap()), accountHome = Path("account"))
         assertEquals(Err(DirsError.UnableToResolve(DirKind.Home)), relative)
     }
 
@@ -189,16 +203,16 @@ class FromXdgTest {
     fun `fromXdg takes TMPDIR as the temp root and slash tmp without it`() {
         val env = mapOf("HOME" to absolute("/home/me"))
 
-        assertEquals(Path("/tmp"), BaseDirs.fromXdg(env, null).assertSuccess().tempHome)
+        assertEquals(Path("/tmp"), BaseDirs.fromXdg(FakeVariables(env), null).assertSuccess().tempHome)
         assertEquals(
             absolutePath("/scratch"),
-            BaseDirs.fromXdg(env + ("TMPDIR" to absolute("/scratch")), null).assertSuccess().tempHome,
+            BaseDirs.fromXdg(FakeVariables(env + ("TMPDIR" to absolute("/scratch"))), null).assertSuccess().tempHome,
         )
     }
 
     @Test
     fun `fromXdg without XDG_DATA_DIRS or XDG_CONFIG_DIRS takes the spec defaults`() {
-        val base = BaseDirs.fromXdg(mapOf("HOME" to absolute("/home/me")), accountHome = null).assertSuccess()
+        val base = BaseDirs.fromXdg(FakeVariables(mapOf("HOME" to absolute("/home/me"))), accountHome = null).assertSuccess()
 
         assertEquals(listOf(Path("/usr/local/share"), Path("/usr/share")), base.dataDirs)
         assertEquals(listOf(Path("/etc/xdg")), base.configDirs)
@@ -212,7 +226,7 @@ class FromXdgTest {
             "XDG_CONFIG_DIRS" to xdgList("/etc/a", "/etc/b"),
         )
 
-        val base = BaseDirs.fromXdg(env, accountHome = null).assertSuccess()
+        val base = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).assertSuccess()
 
         assertEquals(listOf(absolutePath("/opt/share"), absolutePath("/usr/share")), base.dataDirs)
         assertEquals(listOf(absolutePath("/etc/a"), absolutePath("/etc/b")), base.configDirs)
@@ -223,12 +237,12 @@ class FromXdgTest {
     fun `fromXdg lists each relative entry of a list variable with the entry as its value`() {
         val env = mapOf("HOME" to absolute("/home/me"), "XDG_DATA_DIRS" to xdgList("share", "/usr/share", "apps"))
 
-        val base = BaseDirs.fromXdg(env, accountHome = null).assertSuccess()
+        val base = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).assertSuccess()
 
         assertEquals(listOf(absolutePath("/usr/share")), base.dataDirs)
         val relative = listOf(
-            IgnoredVariable("XDG_DATA_DIRS", "share", IgnoredBecause.NotAbsolute),
-            IgnoredVariable("XDG_DATA_DIRS", "apps", IgnoredBecause.NotAbsolute),
+            IgnoredVariable("XDG_DATA_DIRS", OsString("share"), IgnoredBecause.NotAbsolute),
+            IgnoredVariable("XDG_DATA_DIRS", OsString("apps"), IgnoredBecause.NotAbsolute),
         )
         assertEquals(relative, base.ignored)
     }
@@ -238,8 +252,8 @@ class FromXdgTest {
         val env = mapOf("HOME" to absolute("/home/me"), "XDG_DATA_DIRS" to xdgList("share", "/usr/share", "apps"))
 
         assertEquals(
-            Err(DirsError.NotAbsolute("XDG_DATA_DIRS", "share")),
-            BaseDirs.fromXdg(env, accountHome = null, strict = true),
+            Err(DirsError.NotAbsolute("XDG_DATA_DIRS", OsString("share"))),
+            BaseDirs.fromXdg(FakeVariables(env), accountHome = null, strict = true),
         )
     }
 
@@ -250,8 +264,8 @@ class FromXdgTest {
             "XDG_DATA_DIRS" to xdgList("", "/opt/x/share", "", "/usr/share", ""),
         )
 
-        val lenient = BaseDirs.fromXdg(env, accountHome = null).assertSuccess()
-        val strict = BaseDirs.fromXdg(env, accountHome = null, strict = true).assertSuccess()
+        val lenient = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).assertSuccess()
+        val strict = BaseDirs.fromXdg(FakeVariables(env), accountHome = null, strict = true).assertSuccess()
 
         assertEquals(listOf(absolutePath("/opt/x/share"), absolutePath("/usr/share")), lenient.dataDirs)
         assertEquals(emptyList(), lenient.ignored)
@@ -265,7 +279,7 @@ class FromXdgTest {
             "XDG_DATA_DIRS" to xdgList("/usr/share/", "/usr/local/share", "/usr/share"),
         )
 
-        val base = BaseDirs.fromXdg(env, accountHome = null).assertSuccess()
+        val base = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).assertSuccess()
 
         assertEquals(listOf(absolutePath("/usr/share"), absolutePath("/usr/local/share")), base.dataDirs)
     }
@@ -274,8 +288,8 @@ class FromXdgTest {
     fun `fromXdg skips whitespace-only entries of a list variable as it skips empty ones`() {
         val env = mapOf("HOME" to absolute("/home/me"), "XDG_DATA_DIRS" to xdgList("/usr/share", " ", "\t"))
 
-        val lenient = BaseDirs.fromXdg(env, accountHome = null).assertSuccess()
-        val strict = BaseDirs.fromXdg(env, accountHome = null, strict = true).assertSuccess()
+        val lenient = BaseDirs.fromXdg(FakeVariables(env), accountHome = null).assertSuccess()
+        val strict = BaseDirs.fromXdg(FakeVariables(env), accountHome = null, strict = true).assertSuccess()
 
         assertEquals(listOf(absolutePath("/usr/share")), lenient.dataDirs)
         assertEquals(emptyList(), lenient.ignored)
@@ -288,18 +302,21 @@ class FromXdgTest {
         fun with(
             name: String,
             value: String,
-        ) = BaseDirs.fromXdg(mapOf("HOME" to absolute("/home/me"), name to value), accountHome = null).assertSuccess()
+        ) = BaseDirs.fromXdg(FakeVariables(mapOf("HOME" to absolute("/home/me"), name to value)), accountHome = null).assertSuccess()
 
         val relative = with("XDG_DATA_DIRS", "share")
         val onlyEmpty = with("XDG_DATA_DIRS", ":")
         val blank = with("XDG_DATA_DIRS", "   ")
 
         assertEquals(defaults, relative.dataDirs)
-        assertEquals(listOf(IgnoredVariable("XDG_DATA_DIRS", "share", IgnoredBecause.NotAbsolute)), relative.ignored)
+        assertEquals(
+            listOf(IgnoredVariable("XDG_DATA_DIRS", OsString("share"), IgnoredBecause.NotAbsolute)),
+            relative.ignored,
+        )
         assertEquals(defaults, onlyEmpty.dataDirs)
         assertEquals(emptyList(), onlyEmpty.ignored)
         assertEquals(defaults, blank.dataDirs)
-        assertEquals(listOf(IgnoredVariable("XDG_DATA_DIRS", "   ", IgnoredBecause.Blank)), blank.ignored)
+        assertEquals(listOf(IgnoredVariable("XDG_DATA_DIRS", OsString("   "), IgnoredBecause.Blank)), blank.ignored)
         assertEquals(listOf(Path("/etc/xdg")), with("XDG_CONFIG_DIRS", "xdg").configDirs)
     }
 }

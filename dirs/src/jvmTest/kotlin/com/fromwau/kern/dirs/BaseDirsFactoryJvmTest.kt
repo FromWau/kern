@@ -1,6 +1,8 @@
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.env.test.FakeVariables
 import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -16,7 +18,7 @@ class BaseDirsFactoryJvmTest {
     private val xdgDataDirs = listOf(Path("/usr/local/share"), Path("/usr/share"))
     private val xdgConfigDirs = listOf(Path("/etc/xdg"))
 
-    private fun envOf(vararg variables: Pair<String, String>): (String) -> String? = mapOf(*variables)::get
+    private fun envOf(vararg variables: Pair<String, String>): (String) -> OsString? = mapOf(*variables).lookup()
 
     private fun mode(bits: String) = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(bits))
 
@@ -47,7 +49,7 @@ class BaseDirsFactoryJvmTest {
                 val dirs = baseDirFor(HostOs.of("Linux"), envOf(home, "XDG_RUNTIME_DIR" to "$folder"), null).assertSuccess()
 
                 assertNull(dirs.runtimeHome)
-                val ignored = IgnoredVariable("XDG_RUNTIME_DIR", "$folder", IgnoredBecause.NotPrivateFolder)
+                val ignored = IgnoredVariable("XDG_RUNTIME_DIR", OsString("$folder"), IgnoredBecause.NotPrivateFolder)
                 assertEquals(listOf(ignored), dirs.ignored)
             }
         } finally {
@@ -83,7 +85,7 @@ class BaseDirsFactoryJvmTest {
                 dataDirs = xdgDataDirs,
                 configDirs = xdgConfigDirs,
             )
-            assertEquals(Ok(expected), BaseDirs.fromXdg(env, accountHome = Path("/home/account"), strict = true))
+            assertEquals(Ok(expected), BaseDirs.fromXdg(FakeVariables(env), accountHome = Path("/home/account"), strict = true))
         } finally {
             Files.walk(scratch).sorted(Comparator.reverseOrder()).forEach(Files::delete)
         }

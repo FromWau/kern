@@ -2,6 +2,8 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -29,8 +31,8 @@ internal enum class StartStep(val number: Int) {
 internal fun Command.startFailure(
     step: StartStep?,
     errno: Int,
-    name: String,
-    program: String,
+    name: OsString,
+    program: Path,
 ): ExecError.StartError {
     val folder = workingDirectory
     val known = Errno.fromLinuxOrNull(errno)

@@ -9,6 +9,7 @@ import java.nio.charset.Charset
 import java.nio.file.FileSystems
 import java.nio.file.InvalidPathException
 import java.nio.file.Paths
+import java.util.concurrent.ConcurrentHashMap
 
 // The charset the JDK turns a path's text into bytes with: the locale's on Unix, ASCII under LANG=C.
 private val jnuCharset: Charset? = try {
@@ -53,10 +54,11 @@ public fun Path.toJavaPathOrNull(): java.nio.file.Path? {
 }
 
 /**
- * The path this java.nio path names, byte for byte, with no file system call for ASCII text or, under a UTF-8 charset
- * off macOS, text that charset spells. On POSIX hosts any other path is read from its file URI, so a name the JDK's
- * charset cannot spell, or reads from more than one byte sequence, comes back as the bytes the system holds; building
- * that URI stats the path, or for a relative one the entry of that name at `/`. A relative path stays relative.
+ * The path this java.nio path names, byte for byte, with no file system call for ASCII text or, off macOS, text a UTF-8
+ * charset or a charset of one byte per character spells. On POSIX hosts any other path is read from its file URI, so a
+ * name the JDK's charset cannot spell, or reads from more than one byte sequence, comes back as the bytes the system
+ * holds; building that URI stats the path, or for a relative one the entry of that name at `/`. A relative path stays
+ * relative.
  */
 @InternalKernApi
 public fun java.nio.file.Path.toKernPath(): Path {
@@ -79,11 +81,12 @@ private fun String.spellsExactly(units: ByteArray): Boolean =
 /**
  * The bytes the JDK's charset spells this text with, or null when they may not be the bytes of the path it came from:
  * a U+FFFD stands for bytes the charset could not read, text that does not read back the same lost a character, and
- * beyond ASCII a charset other than UTF-8 may read one character from several byte sequences, as Big5 does.
+ * beyond ASCII a charset other than UTF-8 may read one character from several byte sequences, as Big5 does, unless it
+ * reads each character from one byte of its own, as ISO-8859-1 does.
  */
 internal fun String.spelledBytesOrNull(charset: Charset?): ByteArray? {
     if (charset == null) return null
-    if (charset != Charsets.UTF_8 && any { it.code >= 0x80 }) return null
+    if (charset != Charsets.UTF_8 && any { it.code >= 0x80 } && !charset.readsOneByteEach()) return null
     // JDK 17 on macOS turns every path beyond ASCII into NFD; 21 does when `jdk.nio.path.useNormalizationFormD` is set.
     if (hostOs == HostOs.MacOs && any { it.code >= 0x80 }) return null
     if (contains(REPLACEMENT)) return null
@@ -92,6 +95,17 @@ internal fun String.spelledBytesOrNull(charset: Charset?): ByteArray? {
 }
 
 private const val REPLACEMENT = '\uFFFD'
+
+private val oneByteEachByCharset = ConcurrentHashMap<Charset, Boolean>()
+
+/** Whether this charset reads each character from one byte no other byte reads as it: not so for x-IBM874's Thai. */
+private fun Charset.readsOneByteEach(): Boolean = oneByteEachByCharset.computeIfAbsent(this) {
+    if (!canEncode() || newEncoder().maxBytesPerChar() != 1f) return@computeIfAbsent false
+    val read = String(ByteArray(BYTE_VALUES) { it.toByte() }, this).filter { it != REPLACEMENT }
+    read.length == read.toSet().size
+}
+
+private const val BYTE_VALUES = 256
 
 private fun ByteArray.percentEscaped(): String = buildString {
     for (unit in this@percentEscaped) {

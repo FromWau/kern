@@ -25,8 +25,11 @@ internal fun JsException.asNodeFailure(path: Path): OsCallFailure? {
     val error = nodeErrorOrNull() ?: return null
     // libuv's errno is the negated C errno on POSIX, and a number of libuv's own on Windows.
     val errno = error.errno?.let { -it }?.takeIf { hostOs != HostOs.Windows }
-    return OsCallFailure(error.systemCause(), path, error.message, errno)
+    return OsCallFailure(error.systemCause(), path, error.words(), errno)
 }
+
+// Node's message holds the path decoded as UTF-8, losing each byte that is not, so only the call and code are kept.
+private fun NodeError.words(): String = listOfNotNull(syscall, code).joinToString(" ")
 
 /** The cause this error's `code` names, such as `ENOENT`. */
 internal fun NodeError.systemCause(): SystemCause =
@@ -45,5 +48,5 @@ private fun isNodeError(thrown: JsAny): Boolean = js("thrown instanceof Error &&
 internal external interface NodeError : JsAny {
     val code: String
     val errno: Int?
-    val message: String
+    val syscall: String?
 }
