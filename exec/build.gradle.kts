@@ -56,7 +56,7 @@ kotlin {
 
 // The JVM starts every child through this helper, which opens the child's pidfd from inside it: C over the child code
 // spawn.def shares, built as one static musl executable, so it runs alike on glibc, musl and distroless systems.
-val buildSpawnHelper by tasks.registering(Exec::class) {
+val buildSpawnHelper = tasks.register<Exec>("buildSpawnHelper") {
     val sources = layout.projectDirectory.dir("src/nativeInterop")
     val output = layout.buildDirectory.file("spawnHelper/spawn-helper")
     inputs.dir(sources)
@@ -91,7 +91,7 @@ val buildSpawnHelper by tasks.registering(Exec::class) {
 // A host without musl-gcc, such as the release job on macOS, takes the helper a Linux job built: -Pkern.spawnHelper=<file>.
 val prebuiltSpawnHelper = providers.gradleProperty("kern.spawnHelper").map { file(it) }
 
-val packSpawnHelper by tasks.registering(Sync::class) {
+val packSpawnHelper = tasks.register<Sync>("packSpawnHelper") {
     from(if (prebuiltSpawnHelper.isPresent) prebuiltSpawnHelper else buildSpawnHelper) {
         into("kern/exec/linux-x86_64")
         rename { "spawn-helper" }
