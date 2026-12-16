@@ -27,9 +27,9 @@ public enum class NativeUnavailable {
     Browser,
 
     /**
-     * A WASI host cannot do what was asked. Either it pre-opened no folder, so no path can be reached: pass one, such
-     * as wasmtime's `--dir` or the `preopens` of Node's `WASI`. Or WASI preview1 has no such call, as for a file lock:
-     * build the code for JS or wasmJs and run it on Node.js instead.
+     * A WASI host cannot do what was asked. Either it pre-opened no folder, so no path can be reached: pass one with
+     * wasmtime's `--dir`. Or WASI preview1 has no such call, as for a file lock: build the code for JS or wasmJs and run
+     * it on Node.js instead.
      */
     Wasi,
 
