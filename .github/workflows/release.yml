@@ -95,8 +95,6 @@ jobs:
       - uses: ./.github/actions/install-ndk
 
       # The dotenv plugin reads the environment before .env, so no .env is written.
-      # kern.androidNativeTargets stays off, so only the six modules on kernEveryTarget, which build on no platform code,
-      # publish the four NDK targets, as they always have.
       - name: Publish
         env:
           MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME }}
@@ -140,9 +138,6 @@ jobs:
             echo "  only; elsewhere they answer Unsupported(NotLinux), which one test per module pins."
             echo "- Android: host tests for the modules that have them, and device tests on an emulator for fs,"
             echo "  fs-coroutines and env; the other modules' Android code is compiled."
-            echo "- Android NDK, published for result, result-coroutines, result-test, number, text and fuzzy:"
-            echo "  androidNativeX64 and X86 run their tests on emulators, androidNativeArm64 through an x86_64"
-            echo "  emulator's ARM translation; androidNativeArm32 is linked, not run."
             echo "- exec, exec-coroutines and exec-test run their JVM tests on x86_64 Linux only."
           } > "$notes"
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "kern $version" --notes-file "$notes" --generate-notes
