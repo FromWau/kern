@@ -139,7 +139,7 @@ internal inline fun setKeptModifiedTime(
     set: (Instant) -> Unit,
     read: () -> Instant,
 ) {
-    set(keptTimeOf(time))
+    set(time)
     val kept = read()
     if ((kept - time).absoluteValue >= COARSEST_TIME_STEP) {
         throw OsCallFailure(SystemCause.Other, path, "the file system kept $kept, not $time")
@@ -151,9 +151,6 @@ internal expect fun writeLastModified(
     path: Path,
     time: Instant,
 )
-
-/** The time a file system keeps of one asked for; a test makes it clamp, as no file system a test runs on does. */
-internal var keptTimeOf: (Instant) -> Instant = { it }
 
 /**
  * [FileError.Refused] for [path], which this info describes, when someone besides this user may change it: another

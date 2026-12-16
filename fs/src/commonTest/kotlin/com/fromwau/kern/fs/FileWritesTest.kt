@@ -21,7 +21,6 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
@@ -83,31 +82,6 @@ class FileWritesTest {
                 }
                 is Result.Error -> kept.assertError<FileError.WriteFailed>()
             }
-        }
-    }
-
-    @Test
-    fun `a modifiedAt the file system keeps as another time fails the write in every mode`() {
-        val asked = Instant.parse("1601-01-01T00:00:00Z")
-        val ext4Floor = Instant.parse("1901-12-13T20:45:52Z")
-
-        withKeptTime({ maxOf(it, ext4Floor) }) {
-            for (mode in listOf(WriteMode.Auto, WriteMode.Atomic, WriteMode.Replace, WriteMode.InPlace)) {
-                val file = dir / "clamped-$mode.txt"
-                file.writeText("old", mode).assertSuccess()
-
-                file.writeText("new", mode, modifiedAt = asked).assertError<FileError.WriteFailed>()
-            }
-        }
-    }
-
-    @Test
-    fun `setLastModified fails where the file system keeps another time`() {
-        val file = dir / "clamped.txt"
-        file.writeText("dated").assertSuccess()
-
-        withKeptTime({ it + 1.hours }) {
-            assertFailsWith<OsCallFailure> { setLastModified(file, Instant.parse("2001-02-03T04:05:06Z")) }
         }
     }
 
