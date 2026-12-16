@@ -14,8 +14,9 @@ package com.fromwau.kern.process
  * terminal.afterWrites { written -> exit(if (written is Result.Success) 0 else 1) }
  * ```
  *
- * WASI ends with `proc_exit`, so wasmtime ends with [code]. wasmtime 47.0.0 and newer, which turn on Wasm GC and
- * exception handling by default, run the module as `wasmtime run your-app.wasm`.
+ * WASI ends with `proc_exit`, so wasmtime ends with [code]. Run the module as `wasmtime run your-app.wasm` on
+ * wasmtime 48.0.4 or newer: 47.0.0 turned on Wasm GC and exception handling by default, and 48.0.4 fixed a GC
+ * reference that could miss its root (GHSA-hw8m-q44c-ggrf).
  *
  * A browser page has no process to end: there it throws [UnsupportedOperationException], as Rust aborts on a target
  * without one.
