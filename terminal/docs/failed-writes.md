@@ -86,10 +86,10 @@ that overrides only `writeResult()` reports at most the stream that one names.
   wasmtime (46.0.1 and 51.0.1 alike): its stdout stream gets `EAGAIN` from the host's `write`, and its table of
   system errors has no entry for `EAGAIN`, so the error falls through to `EIO`. A blocking pipe, the usual case,
   never meets it, and neither does a reader that keeps up.
-- **wasmtime and a closed pipe.** From wasmtime 48.0.0 on, a write after the reader closed the pipe is `EIO` too, so
-  `yourtool | head -1` reports `Refused(InputOutput)` where Node and wasmtime before 48.0.0 give `BrokenPipe`.
-  wasmtime turns the host's `EPIPE` into a closed stream, and its preview1 layer answers every closed stream with
-  `EIO`.
+- **wasmtime and a closed pipe.** A write after the reader closed the pipe is `EIO` too, so `yourtool | head -1`
+  reports `Refused(InputOutput)` where native code gets `BrokenPipe`. wasmtime turns the host's `EPIPE` into a closed
+  stream, and its preview1 layer answers every closed stream with `EIO`. kern leaves it `InputOutput`: the same `EIO`
+  answers a full non-blocking pipe (above), so it cannot tell a reader that went from one that is slow.
 - **JVM and Android.** `Unknown` carries the JDK's exception.
 
 The JVM raises every failed write as the same exception, without the system's error code, so it cannot tell a
