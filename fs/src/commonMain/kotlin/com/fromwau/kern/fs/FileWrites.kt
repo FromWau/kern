@@ -74,7 +74,8 @@ import kotlinx.io.buffered
  *   a write in place clears them before any content goes in. Where it applies is as for [ownerOnly].
  * @param modifiedAt gives the file this modification time, as finely as the platform keeps it: a write by rename sets
  *   it on the new file before it takes the name, and an in-place write once the content is written. Null leaves the
- *   time the write gives it.
+ *   time the write gives it. A time the file system cannot keep, such as one before 1901 on ext4, 1677 on APFS or
+ *   1980 on FAT, fails the write with [FileError.WriteFailed], an in-place write undone.
  * @param unchangedSince refuses the write when the file is no longer the one this [stamp] describes, so a write of
  *   text read from the file does not replace what another process wrote since. It is compared before the write looks
  *   for a backup beside the file, and again right before a rename puts the new file in place or an in-place write
@@ -134,7 +135,7 @@ public fun Path.writeBytes(
  * @param executable adds an execute bit for each class that may read [target], as [writeText] describes, to whatever
  *   mode it gets otherwise: its own, the one [keepAttributes] carries over, or `600` with [ownerOnly].
  * @param modifiedAt gives [target] this modification time, as [writeText] sets it, in place of the one
- *   [keepAttributes] carries over.
+ *   [keepAttributes] carries over. A time the file system cannot keep fails the copy with [FileError.WriteFailed].
  * @return how [target] was written, as [writeText] answers, or [Copied.Unchanged] for this file itself;
  *   [FileError.NotFound], [FileError.NotRegularFile] or [FileError.Inaccessible] naming this path when it is not a
  *   regular file this process may read, checked before [target] is touched; otherwise what writing [target] returns,
