@@ -11,7 +11,8 @@ internal actual fun mayExecuteAt(path: Path): Boolean = try {
     false
 }
 
-internal actual fun permissionBits(path: Path): Int? = fileInfoAt(path).permissions?.bits
+internal actual fun permissionBits(path: Path): Int? =
+    nodeCall(path) { nodeFs.statSync(path.toNodeBuffer(), bigintStats) }.permissionBits()
 
 @InternalKernApi
 public actual fun setFilePermissions(

@@ -178,7 +178,7 @@ private class DescriptorSink(
 
     override fun setModifiedTime(time: Instant) = setModifiedAt(fd, path, time)
 
-    override fun permissionBits(): Int? = info().permissions?.bits
+    override fun permissionBits(): Int? = nodeCall(path) { nodeFs.fstatSync(fd, bigintStats) }.permissionBits()
 
     override fun setPermissions(bits: Int) = nodeCall(path) { nodeFs.fchmodSync(fd, bits) }
 
@@ -207,7 +207,7 @@ private class DescriptorFile(
 
     override fun setPermissions(bits: Int) = nodeCall(path) { nodeFs.fchmodSync(fd, bits) }
 
-    override fun permissionBits(): Int? = info().permissions?.bits
+    override fun permissionBits(): Int? = nodeCall(path) { nodeFs.fstatSync(fd, bigintStats) }.permissionBits()
 
     override fun sink(): RawSink = DescriptorSink(path, fd, onClose = {})
 

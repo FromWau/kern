@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toNodeBuffer
 import kotlin.time.Instant
@@ -20,14 +22,15 @@ internal actual fun writeLastModified(
     time: Instant,
 ): Unit = setModifiedAt(path, time)
 
-internal fun NodeStats.toFileInfo(): FileInfo {
+/** What these stats describe, with no permissions on a Windows [os], where Node makes them up. */
+internal fun NodeStats.toFileInfo(os: HostOs = hostOs): FileInfo {
     val mode = mode.toLongBits().toInt()
     return FileInfo(
         type = fileTypeOfMode(mode),
         size = size.toLongBits(),
         modifiedAt = mtimeNs.asInstant(),
         changedAt = ctimeNs.asInstant(),
-        permissions = Permissions(mode and PERMISSION_BITS),
+        permissions = if (os == HostOs.Windows) null else Permissions(permissionBits()),
         ownedByMe = effectiveUserId?.let { it == uid.toLongBits() },
         links = nlink.toLongBits().toInt(),
     )
@@ -36,6 +39,9 @@ internal fun NodeStats.toFileInfo(): FileInfo {
 internal fun NodeStats.fileKey(): FileKey = FileKey(device = dev.toLongBits(), inode = ino.toLongBits())
 
 internal fun NodeStats.fileType(): FileType = fileTypeOfMode(mode.toLongBits().toInt())
+
+/** The permission bits of the mode, which Node makes up from the read-only attribute on Windows. */
+internal fun NodeStats.permissionBits(): Int = mode.toLongBits().toInt() and PERMISSION_BITS
 
 /**
  * Seconds since the epoch as the one double Node's `utimes` takes, which is exact to about 240 nanoseconds in this
