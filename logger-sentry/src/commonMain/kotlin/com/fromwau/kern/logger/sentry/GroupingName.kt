@@ -9,7 +9,7 @@ internal expect val KClass<*>.qualifiedNameIfKept: String?
 /**
  * The name Sentry groups this error under: its class's name below its package, such as `PaymentError.Declined`, so
  * cases of the same name in two hierarchies stay apart. A local class, or any class on Kotlin/JS, has only its simple
- * name, and an anonymous object is `ResultError`.
+ * name. An anonymous object is `ResultError`, except on wasmJs, where Kotlin 2.5 names it `<no name provided>`.
  *
  * Native and wasm keep only the qualified name, with nothing marking where the package ends, so on every target the
  * package is the leading names that start lowercase, as Kotlin's naming conventions have it. A package name that

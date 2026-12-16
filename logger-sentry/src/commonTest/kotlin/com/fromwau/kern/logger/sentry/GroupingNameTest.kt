@@ -8,6 +8,9 @@ import kotlin.test.assertNotEquals
 /** Whether this target keeps a class's package and enclosing classes at run time, which Kotlin/JS does not. */
 internal expect val enclosingClassesKept: Boolean
 
+/** The grouping name of an anonymous object: `ResultError`, except where the target names the object itself. */
+internal expect val anonymousGroupingName: String
+
 class GroupingNameTest {
     @Test
     fun `a top-level error is named without its package`() {
@@ -36,8 +39,8 @@ class GroupingNameTest {
     }
 
     @Test
-    fun `an anonymous object is named ResultError`() {
-        assertEquals("ResultError", object : ResultError {}.groupingName())
+    fun `an anonymous object gets the anonymous name of its target`() {
+        assertEquals(anonymousGroupingName, object : ResultError {}.groupingName())
     }
 }
 
