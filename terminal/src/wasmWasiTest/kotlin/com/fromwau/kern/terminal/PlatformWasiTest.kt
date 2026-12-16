@@ -81,23 +81,14 @@ class PlatformWasiTest {
         assertEquals(12, taken.sum())
     }
 
-    @OptIn(ExperimentalWasmInterop::class, UnsafeWasmMemoryApi::class)
     @Test
-    fun `a write the host answers with EAGAIN waits and goes on with every byte`() {
-        var calls = 0
-        var taken = 0
-        // WASI's EAGAIN twice, as from a full non-blocking pipe, then all of it.
-        val stream = WasiStream(1, Stream.Out) { _, iovs, _, written ->
-            if (++calls <= 2) return@WasiStream 6
-            taken = Pointer((iovs + 4).toUInt()).loadInt()
-            Pointer(written.toUInt()).storeInt(taken)
-            0
-        }
+    fun `a write the host answers with EAGAIN is Refused as WouldBlock`() {
+        // WASI's EAGAIN, as from a full non-blocking pipe.
+        val stream = WasiStream(1, Stream.Out) { _, _, _, _ -> 6 }
 
         stream.write("would block\n".encodeToByteArray())
 
-        assertNull(stream.failure)
-        assertEquals(12, taken)
+        assertEquals(WriteError.Refused(Stream.Out, SystemCause.WouldBlock, 6), stream.failure)
     }
 
     @Test

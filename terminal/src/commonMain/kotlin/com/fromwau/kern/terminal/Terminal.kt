@@ -307,8 +307,7 @@ public sealed interface WriteError : ResultError {
      * from ending the process first), [SystemCause.InputOutput] (`EIO`, a failing device or a terminal that hung up;
      * under wasmtime also a full pipe its parent made non-blocking, which kern does not wait on, and from 48.0.0 on a
      * closed pipe),
-     * [SystemCause.WouldBlock] (`EAGAIN`, a non-blocking stream that is full; native only, as kern waits where Node or
-     * a WASI host answers it), [SystemCause.Denied] (`EPERM`, `EACCES`), [SystemCause.InvalidInput] (`EINVAL`),
+     * [SystemCause.WouldBlock] (`EAGAIN`, a non-blocking stream that is full; not on Node, where kern waits instead), [SystemCause.Denied] (`EPERM`, `EACCES`), [SystemCause.InvalidInput] (`EINVAL`),
      * [SystemCause.WriteZero] (a WASI host that took none of the bytes, or a Windows console that took none of the
      * text, with [errno] null) and [SystemCause.Other] for any number kern names no cause for. [errno] is the
      * platform's own number: the C library's errno on native targets, but the Win32 error `GetLastError` answers for a
