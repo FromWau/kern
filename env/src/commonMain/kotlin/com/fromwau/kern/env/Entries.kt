@@ -100,11 +100,22 @@ internal fun entriesOf(block: ByteArray): List<EnvironmentEntry> {
 }
 
 /**
- * These variables without the names no lookup reads, empty or holding `=` or NUL, such as Windows' hidden `=C:`; this
- * same map when it holds none, so a read-only one stays read-only.
+ * These variables without the names no lookup reads, empty or holding `=` or NUL, such as Windows' hidden `=C:`, as a
+ * map that cannot be changed, so no caller changes what another reads.
  */
 internal fun Map<OsString, OsString>.named(): Map<OsString, OsString> =
-    if (keys.all(OsString::isVariableName)) this else filterKeys(OsString::isVariableName)
+    ReadOnlyMap(if (keys.all(OsString::isVariableName)) this else filterKeys(OsString::isVariableName))
+
+/** [map] seen through [Map] alone: a cast to [MutableMap] fails, and on the JVM a change throws. */
+private class ReadOnlyMap<K, V>(
+    private val map: Map<K, V>,
+) : Map<K, V> by map {
+    override fun equals(other: Any?): Boolean = map == other
+
+    override fun hashCode(): Int = map.hashCode()
+
+    override fun toString(): String = map.toString()
+}
 
 private fun OsString.isVariableName(): Boolean {
     val units = encodedBytes()

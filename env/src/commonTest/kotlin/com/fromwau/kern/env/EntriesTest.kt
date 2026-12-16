@@ -4,7 +4,7 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.fromSystemBytes
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertSame
+import kotlin.test.assertFailsWith
 
 class EntriesTest {
     private fun variables(vararg entries: Pair<String, String>): Map<OsString, OsString> =
@@ -57,11 +57,23 @@ class EntriesTest {
     }
 
     @Test
-    fun `named drops the names no lookup reads and hands back a map without any as it is`() {
+    fun `named drops the names no lookup reads and keeps a map without any as it is`() {
         val clean = variables("A" to "1", "B" to "2")
         val withRefused = variables("=C:" to "C:\\work", "A" to "1", "" to "x", "N\u0000UL" to "y")
 
-        assertSame(clean, clean.named())
+        assertEquals(clean, clean.named())
         assertEquals(variables("A" to "1"), withRefused.named())
+    }
+
+    @Test
+    fun `named hands back a map no one can change whether it dropped a name or not`() {
+        for (variables in listOf(variables("A" to "1"), variables("=C:" to "C:\\work", "A" to "1"))) {
+            val named = variables.named()
+
+            assertFailsWith<RuntimeException> {
+                (named as MutableMap<OsString, OsString>)[OsString("B")] = OsString("2")
+            }
+            assertEquals(variables("A" to "1"), named)
+        }
     }
 }
