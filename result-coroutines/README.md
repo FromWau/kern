@@ -6,7 +6,7 @@ results through a flow, and to run fallible work in parallel.
 **Targets:** every target Kotlin has not deprecated: JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64,
 macosArm64, iosArm64, iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosSimulatorArm64,
 watchosDeviceArm64. It has no platform code, and its tests run on each compiler backend: the JVM, Kotlin/Native on
-linuxX64, and Node.js.
+linuxX64, Node.js for JS and Wasm, and wasmtime for WASI.
 
 ## Quick start
 

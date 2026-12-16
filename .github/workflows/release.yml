@@ -128,7 +128,7 @@ jobs:
             echo '```'
             echo
             echo "Every module is com.fromwau.kern:<module>:$version. Tested on Linux x64 and arm64, macOS arm64 and"
-            echo "Windows x64: the JVM, js, wasmJs and wasmWasi on Node, and wasmWasi on wasmtime."
+            echo "Windows x64: the JVM, js and wasmJs on Node, and wasmWasi on wasmtime."
             echo
             echo "- Native: linuxX64, linuxArm64, macosArm64, mingwX64 and the iOS, tvOS and watchOS simulators run"
             echo "  their tests. iosArm64, tvosArm64, watchosArm64 and watchosDeviceArm64 are linked, not run: their"

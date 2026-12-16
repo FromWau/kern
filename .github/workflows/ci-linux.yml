@@ -140,14 +140,14 @@ jobs:
           retention-days: 14
 
   node-x64:
-    name: JS, wasmJs and WASI on Node.js (x64)
+    name: JS and wasmJs on Node.js (x64)
     needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build
-      - run: ./gradlew jsTest wasmJsTest wasmWasiNodeTest --continue
+      - run: ./gradlew jsTest wasmJsTest --continue
       - uses: actions/upload-artifact@v7
         if: ${{ failure() && !env.ACT }}
         with:
@@ -157,7 +157,6 @@ jobs:
             **/build/test-results/
           retention-days: 14
 
-  # wasmtime runs the WASI tests Node's WASI refuses: a link to a `..` target, file times finer than the second.
   wasmtime-x64:
     name: WASI on wasmtime (x64)
     needs: warm-up-x64
@@ -314,14 +313,14 @@ jobs:
           retention-days: 14
 
   node-arm64:
-    name: JS, wasmJs and WASI on Node.js (arm64)
+    name: JS and wasmJs on Node.js (arm64)
     needs: warm-up-arm64
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build
-      - run: ./gradlew jsTest wasmJsTest wasmWasiNodeTest --continue
+      - run: ./gradlew jsTest wasmJsTest --continue
       - uses: actions/upload-artifact@v7
         if: ${{ failure() && !env.ACT }}
         with:

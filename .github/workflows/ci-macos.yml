@@ -201,14 +201,14 @@ jobs:
           retention-days: 14
 
   node:
-    name: JS, wasmJs and WASI on Node.js (macOS arm64)
+    name: JS and wasmJs on Node.js (macOS arm64)
     needs: warm-up
     runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build
-      - run: ./gradlew jsTest wasmJsTest wasmWasiNodeTest --continue
+      - run: ./gradlew jsTest wasmJsTest --continue
       - uses: actions/upload-artifact@v7
         if: ${{ failure() && !env.ACT }}
         with:

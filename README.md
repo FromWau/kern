@@ -64,14 +64,14 @@ Every kern function that returns a value marks it as one to use. With Kotlin's r
 `Result` warns. `onSuccess`, `onError`, `bind`, `collect` and the `result-test` assertions are exempt. See
 [must-use results](result/README.md#must-use-results).
 
-**Targets:** JVM, Android and linuxX64 in a local build, and the web (JS, Wasm and WASI, tested on Node.js, WASI also
-on wasmtime) where a module has code for it. A release also publishes the targets kern's CI tests on GitHub Actions,
+**Targets:** JVM, Android and linuxX64 in a local build, and the web (JS and Wasm tested on Node.js, WASI on
+wasmtime) where a module has code for it. A release also publishes the targets kern's CI tests on GitHub Actions,
 where a module has code for them: linuxArm64, Windows native (mingwX64), and macOS, iOS, tvOS and watchOS. These
 modules differ:
 
 - `result`, `result-test`, `result-coroutines`, `text`, `fuzzy` and `number` build every target Kotlin has not
-  deprecated. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js for JS, Wasm
-  and WASI, and wasmtime for WASI.
+  deprecated. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js for JS and
+  Wasm, and wasmtime for WASI.
 - `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM, linuxX64 and linuxArm64 only.
 - `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
   pre-opened; a browser answers `Unsupported`.

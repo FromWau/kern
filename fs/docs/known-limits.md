@@ -159,9 +159,8 @@ call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) h
 
 ## WASI
 
-`fs` runs on WASI preview1, the WASI that Kotlin/Wasm builds for, through its own calls. It is tested on Node.js's
-`node:wasi` and on wasmtime, on Linux. wasmtime takes only UTF-8 names, as
-[Names that are not UTF-8](#names-that-are-not-utf-8) says.
+`fs` runs on WASI preview1, the WASI that Kotlin/Wasm builds for, through its own calls. It is tested on wasmtime,
+on Linux. wasmtime takes only UTF-8 names, as [Names that are not UTF-8](#names-that-are-not-utf-8) says.
 
 - **Only what the host pre-opened is there.** A WASI program sees the folders its host hands it, and nothing above
   them. Node's `WASI` takes them as `preopens`, such as
