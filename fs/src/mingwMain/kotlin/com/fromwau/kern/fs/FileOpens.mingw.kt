@@ -1,7 +1,6 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -145,8 +144,7 @@ private class HandleSink(
         writeFully(handle, source.readByteArray(byteCount.toInt()), path)?.let { throw it }
     }
 
-    @OptIn(InternalKernApi::class)
-    override fun setModifiedTime(time: Instant) = setLastModified(path, time)
+    override fun setModifiedTime(time: Instant) = writeLastModified(path, time)
 
     override fun permissionBits(): Int? = permissionBits(path)
 
@@ -214,8 +212,7 @@ private class PathFile(
 
     override fun source(): RawSource = openFileSource(path)
 
-    @OptIn(InternalKernApi::class)
-    override fun setModifiedTime(time: Instant) = setLastModified(path, time)
+    override fun setModifiedTime(time: Instant) = writeLastModified(path, time)
 
     override fun sync() {
         syncFile(path)?.let { throw it }
