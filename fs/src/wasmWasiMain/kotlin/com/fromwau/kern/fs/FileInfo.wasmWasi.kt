@@ -61,3 +61,5 @@ private const val NANOS_PER_SECOND = 1_000_000_000L
 
 // The seconds that still fit the 64 unsigned bits of nanoseconds, kept in a signed Long.
 private const val MAX_EPOCH_SECONDS = Long.MAX_VALUE / NANOS_PER_SECOND - 1
+
+internal actual val changedAtIsChangeTime: Boolean = false

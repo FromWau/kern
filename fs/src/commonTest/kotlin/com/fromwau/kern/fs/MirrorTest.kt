@@ -92,8 +92,8 @@ class MirrorTest {
     fun `a same-size edit with the time the copy has is copied again when the copy was made within 2 s of it`() {
         val source = (root.makeFolders() / "a.txt").writeRaw("a = 1")
         root.mirrorTo(out()).assertSuccess()
-        // Windows keeps no time of the copy's making, so there the quick check alone decides.
-        if ((dst / "a.txt").info().assertSuccess().changedAt == null) return
+        // FAT keeps no time of the copy's making and WASI's may be its birth time: there the quick check alone decides.
+        if (!changedAtIsChangeTime || (dst / "a.txt").info().assertSuccess().changedAt == null) return
         source.writeRaw("a = 2")
         // Whole seconds, as a file system keeping only those leaves an edit in the second of its copy. Set on the copy
         // too, which makes its change time now, so the two stay within one second however slow the run.

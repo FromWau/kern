@@ -227,3 +227,5 @@ internal actual fun writeLastModified(
         CloseHandle(handle)
     }
 }
+
+internal actual val changedAtIsChangeTime: Boolean = true

@@ -61,3 +61,5 @@ private fun wholeSeconds(nanos: JsBigInt): JsBigInt =
 
 private fun nanosOfSecond(nanos: JsBigInt): Int =
     js("Number(((nanos % BigInt(1000000000)) + BigInt(1000000000)) % BigInt(1000000000))")
+
+internal actual val changedAtIsChangeTime: Boolean = true

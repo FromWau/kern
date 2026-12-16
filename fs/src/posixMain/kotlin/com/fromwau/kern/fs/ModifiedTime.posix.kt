@@ -48,3 +48,5 @@ private const val NANOS_PER_MICRO = 1_000
 
 /** The `tv_nsec` that tells `futimens` to leave that time as it is, a different number on each target. */
 internal expect val OMIT_TIME: Long
+
+internal actual val changedAtIsChangeTime: Boolean = true

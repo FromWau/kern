@@ -13,3 +13,5 @@ internal actual fun writeLastModified(
     val stamp = java.time.Instant.ofEpochSecond(time.epochSeconds, time.nanosecondsOfSecond.toLong())
     Files.setLastModifiedTime(file, FileTime.from(stamp))
 }
+
+internal actual val changedAtIsChangeTime: Boolean = true

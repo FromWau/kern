@@ -40,7 +40,8 @@ public fun Path.info(): Result<FileInfo, FileError.LookupError> {
  * @property modifiedAt when the content was last written, as [modifiedAt] says.
  * @property changedAt when the file's content or attributes last changed, such as its permissions or owner: the
  *   `ctime` of Linux and Apple, NTFS's change time on Windows native. kern never sets it, so a copy given an old
- *   [modifiedAt] still shows when it was made.
+ *   [modifiedAt] still shows when it was made. Under WASI it is what the runtime reports as the change time: the
+ *   `ctime` on Node, the file's birth time on wasmtime.
  * @property permissions the permission bits, as [permissions] gives them.
  * @property ownedByMe whether the user this process runs as owns the file, the one [currentUserId] names.
  * @property links how many hard links the file has, its names in all folders: `1` for a file with no other name. Null
@@ -103,6 +104,12 @@ internal fun typeOrNull(
 } catch (_: Exception) {
     null
 }
+
+/**
+ * Whether [FileInfo.changedAt] tells when a file last changed. Under WASI it need not: wasmtime reports the file's
+ * birth time as preview1's change time, and macOS moves a birth time back to an older modification time set on it.
+ */
+internal expect val changedAtIsChangeTime: Boolean
 
 /** The coarsest step a file system keeps modification times in: FAT's two seconds. */
 internal val COARSEST_TIME_STEP = 2.seconds
