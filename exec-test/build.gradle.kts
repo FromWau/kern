@@ -9,8 +9,6 @@ kotlin {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
     }
 
-    kernLinuxArm64()
-
     sourceSets {
         commonMain.dependencies {
             api(project(":exec"))

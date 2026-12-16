@@ -8,8 +8,6 @@ description = "Child processes for Kotlin Multiplatform on the JVM and Linux: st
     "read its output as it arrives, and stop it when you decide to."
 
 kotlin {
-    kernLinuxArm64()
-
     // Starting a child is C, from src/nativeInterop/cinterop/spawn.def: only async-signal-safe calls may run between
     // fork and exec, and Kotlin is not one.
     targets.withType<KotlinNativeTarget>().configureEach {

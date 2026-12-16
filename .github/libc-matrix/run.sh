@@ -33,7 +33,7 @@ declare -A old_libc_only=(
 )
 # socket's classes whose socket files lie in a scratch folder made through fs, or that read /proc through it.
 declare -A old_libc_excluded=(
-  [socket]='.*\.(ConnectTest|DispatcherTest|FdPassingTest|NativeAccessDeniedJvmTest|PollerLifecycleTest|ReadmeSnippetsTest|UnixSocketServerTest)'
+  [socket]='.*\.(ConnectTest|DispatcherTest|FdPassingTest|NativeAccessDeniedJvmTest|PollerLifecycleTest|ReadmeSnippetsTest|UnixSocketServerTest|UnixSocketTest)'
 )
 
 wanted=()

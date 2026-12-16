@@ -13,8 +13,6 @@ kotlin {
         freeCompilerArgs.add("-Xexpect-actual-classes")
     }
 
-    // exec, which builds linuxArm64 where opted in, depends on dirs.
-    kernLinuxArm64()
     kernWebTargets()
 
     // The account's profile folder is asked for in C, src/nativeInterop/cinterop/win32.def, which links userenv and reads

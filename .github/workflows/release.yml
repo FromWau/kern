@@ -134,7 +134,10 @@ jobs:
             echo
             echo "- Native: linuxX64, linuxArm64, macosArm64, mingwX64 and the iOS, tvOS and watchOS simulators run"
             echo "  their tests. iosArm64, tvosArm64, watchosArm64 and watchosDeviceArm64 are linked, not run: their"
-            echo "  simulators run the same code."
+            echo "  simulators run the same code. logger-sentry's Apple tests are compiled, not run: kern does not ship"
+            echo "  the Sentry framework they link against."
+            echo "- The JVM: fs, fs-test, fs-coroutines, socket, logger-file and permissions run their tests on Linux"
+            echo "  only; elsewhere they answer Unsupported(NotLinux), which one test per module pins."
             echo "- Android: host tests for the modules that have them, and device tests on an emulator for fs,"
             echo "  fs-coroutines and env; the other modules' Android code is compiled."
             echo "- Android NDK, published for result, result-coroutines, result-test, number, text and fuzzy:"

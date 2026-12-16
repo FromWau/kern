@@ -37,7 +37,9 @@ while IFS= read -r test; do
     count=$((count + 1))
     echo "::group::$task"
     start=$SECONDS
-    (cd "$workdir" && timeout -k 30 "$limit" env "${vars[@]}" "$binary" "${args[@]}") >"$log" 2>&1
+    # GitHub's runner starts a step with SIGPIPE ignored, which every child inherits and no shell can trap back; the
+    # tests expect it at its default, as a terminal's shell gives it.
+    (cd "$workdir" && timeout -k 30 "$limit" env --default-signal=PIPE "${vars[@]}" "$binary" "${args[@]}") >"$log" 2>&1
     code=$?
     elapsed=$((SECONDS - start))
     cat "$log"

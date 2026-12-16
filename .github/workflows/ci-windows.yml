@@ -21,6 +21,8 @@ permissions:
 
 jobs:
   # kern:exec starts children on x86_64 Linux alone, and builds its JVM jar's helper with an x86_64 musl-gcc.
+  # ffm holds Linux's constants and layouts. fs and everything built on it, fs-test, fs-coroutines, logger-file and
+  # permissions, and socket answer Unsupported(NotLinux) here, so each runs only its LinuxOnlyJvmTest, which pins that.
   jvm:
     name: JVM (Windows x64)
     runs-on: windows-2025
@@ -30,10 +32,19 @@ jobs:
       - uses: ./.github/actions/setup-build
       - shell: pwsh
         run: >-
-          .\gradlew.bat jvmTest jvmTestOnTarget :fs:jvmTestWithoutTempFolder
+          .\gradlew.bat jvmTest jvmTestOnTarget
           -x :exec:jvmTest -x :exec:jvmTestOnTarget
           -x :exec-coroutines:jvmTest -x :exec-coroutines:jvmTestOnTarget
           -x :exec-test:jvmTest -x :exec-test:jvmTestOnTarget
+          -x :ffm:jvmTest -x :ffm:jvmTestOnTarget
+          -x :fs:jvmTestOnTarget -x :fs-test:jvmTestOnTarget -x :fs-coroutines:jvmTestOnTarget
+          -x :logger-file:jvmTestOnTarget -x :permissions:jvmTestOnTarget -x :socket:jvmTestOnTarget
+          :fs:jvmTest --tests '*.LinuxOnlyJvmTest'
+          :fs-test:jvmTest --tests '*.LinuxOnlyJvmTest'
+          :fs-coroutines:jvmTest --tests '*.LinuxOnlyJvmTest'
+          :logger-file:jvmTest --tests '*.LinuxOnlyJvmTest'
+          :permissions:jvmTest --tests '*.LinuxOnlyJvmTest'
+          :socket:jvmTest --tests '*.LinuxOnlyJvmTest'
           --continue
       - uses: actions/upload-artifact@v7
         if: ${{ failure() && !env.ACT }}
@@ -55,7 +66,7 @@ jobs:
         with:
           konan: 'true'
       - shell: pwsh
-        run: .\gradlew.bat -Pkern.mingwTarget=true mingwX64Test --continue
+        run: .\gradlew.bat '-Pkern.mingwTarget=true' mingwX64Test --continue
       - uses: actions/cache/save@v6
         if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
         with:
@@ -80,6 +91,16 @@ jobs:
       - uses: ./.github/actions/setup-build
       - shell: pwsh
         run: .\gradlew.bat jsTest wasmJsTest wasmWasiNodeTest --continue
+      # A WASI test can leave a link in the folder WASI sees as /tmp that the upload's walk cannot stat (EPERM), which
+      # fails the upload. rmdir removes a link without following it.
+      - name: Remove the WASI tests' folders before the upload
+        if: ${{ failure() && !env.ACT }}
+        shell: pwsh
+        run: |
+          foreach ($root in Get-Item -Path */build/wasi-root -Force -ErrorAction SilentlyContinue) {
+            cmd /c rmdir /s /q "$root"
+            if (Test-Path -LiteralPath $root) { Write-Output "::warning::$root is still there" }
+          }
       - uses: actions/upload-artifact@v7
         if: ${{ failure() && !env.ACT }}
         with:

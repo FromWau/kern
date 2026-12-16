@@ -72,8 +72,7 @@ modules differ:
 - `result`, `result-test`, `result-coroutines`, `text`, `fuzzy` and `number` build every target Kotlin offers. Their tests run
   on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js for JS, Wasm and WASI, and wasmtime
   for WASI.
-- `exec`, `exec-coroutines` and `exec-test` build for the JVM, linuxX64 and linuxArm64; `socket` for the JVM and
-  linuxX64 only.
+- `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM, linuxX64 and linuxArm64 only.
 - `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
   pre-opened; a browser answers `Unsupported`.
 - `time` builds the web targets too, and finds region zones through `Intl` on JS and wasmJs; WASI answers

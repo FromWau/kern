@@ -1,4 +1,5 @@
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
+import java.time.Duration
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
@@ -106,6 +107,8 @@ kotlin {
     }
     if (linuxTarget) {
         linuxX64()
+        // CI tests linuxArm64 on an arm64 runner, so a module with Linux code builds it where opted in.
+        if (optIn.linuxArm64) linuxArm64()
     }
     if (optIn.mingw && mingwSupported) {
         mingwX64()
@@ -178,6 +181,10 @@ plugins.withType<WasmtimePlugin> { the<WasmtimeEnvSpec>().version.set(catalogVer
 
 // Tests reach native code through the FFM API, which the JDK warns about on every run unless it is enabled.
 tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }
+
+// A hung test fails its own task, so --continue runs the rest, instead of holding a CI job until the job is cancelled.
+// The slowest test task takes about a minute here.
+tasks.withType<AbstractTestTask>().configureEach { timeout = Duration.ofMinutes(30) }
 
 // The Kotlin plugin adds its own repositories for Node.js, Yarn, Binaryen and wasmtime, which settings.gradle.kts
 // forbids and declares itself instead.

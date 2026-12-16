@@ -57,7 +57,6 @@ fun KotlinMultiplatformExtension.kernLoggerTargets() {
  * command-line program may run on, the web on Node.js among them, Android's NDK ones where opted in.
  */
 fun KotlinMultiplatformExtension.kernTerminalTargets() {
-    kernLinuxArm64()
     kernWebTargets()
     kernAndroidNativeTargets()
 }
@@ -67,7 +66,6 @@ fun KotlinMultiplatformExtension.kernTerminalTargets() {
  * kern:env. The web always, as kern:terminal builds it; Android's NDK, tvOS and watchOS where opted in.
  */
 fun KotlinMultiplatformExtension.kernAllTargets() {
-    kernLinuxArm64()
     kernWebTargets()
     kernAndroidNativeTargets()
     if (kernOptIn.apple) {
@@ -77,11 +75,6 @@ fun KotlinMultiplatformExtension.kernAllTargets() {
         watchosSimulatorArm64()
         watchosDeviceArm64()
     }
-}
-
-/** linuxArm64 where opted in, its tests then run under qemu-user by the kern-module convention. */
-fun KotlinMultiplatformExtension.kernLinuxArm64() {
-    if (kernOptIn.linuxArm64) linuxArm64()
 }
 
 private fun KotlinMultiplatformExtension.kernAndroidNativeTargets() {
@@ -104,7 +97,7 @@ class KernOptIn(
     val mingw: Boolean,
     /** `kern.androidNativeTargets`: the four Android NDK targets. */
     val androidNative: Boolean,
-    /** `kern.linuxArm64Target`: linuxArm64, whose tests qemu-user runs but cannot vouch for threads and signals. */
+    /** `kern.linuxArm64Target`: linuxArm64, for every module that builds linuxX64. */
     val linuxArm64: Boolean,
 )
 

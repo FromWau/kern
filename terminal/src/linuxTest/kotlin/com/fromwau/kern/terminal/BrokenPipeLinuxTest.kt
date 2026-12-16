@@ -70,13 +70,17 @@ class BrokenPipeLinuxTest {
     fun `records written back with their separator copy the input byte for byte as head -z does`() {
         val program = getenv("KERN_TERMINAL_PIPE_CHILD")?.toKString() ?: fail("KERN_TERMINAL_PIPE_CHILD is not set")
         val copier = "${program.shellQuoted()} 'copy records'"
+        // head has -z from coreutils 8.25 on; amazonlinux:2 has 8.22, so there only the bytes are checked.
+        val headHasZ = runShell("head -z < /dev/null", limit = 30.seconds).code == 0
         for ((input, bytes) in listOf("printf 'a\\000b'" to "61 00 62", "printf 'a\\000b\\000'" to "61 00 62 00")) {
             val copied = runShell("$input | $copier | od -An -v -tx1", limit = 30.seconds)
-            val headZ = runShell("$input | head -z | od -An -v -tx1", limit = 30.seconds)
 
             assertEquals(0, copied.code, copied.output)
             assertEquals(bytes.split(" "), copied.output.trim().split(Regex("\\s+")), input)
-            assertEquals(headZ.output, copied.output, input)
+            if (headHasZ) {
+                val headZ = runShell("$input | head -z | od -An -v -tx1", limit = 30.seconds)
+                assertEquals(headZ.output, copied.output, input)
+            }
         }
     }
 

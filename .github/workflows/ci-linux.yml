@@ -175,6 +175,12 @@ jobs:
       - uses: ./.github/actions/enable-kvm
       # env reads the environment through a JNI library, which packaging builds with the catalog's NDK.
       - uses: ./.github/actions/install-ndk
+      # AGP installs the managed device's ATD image itself, but refuses to while the runner's SDK has not accepted its
+      # licence.
+      - name: Accept the Android SDK licences
+        run: |
+          # yes ends on SIGPIPE once sdkmanager stops reading, which pipefail would count as a failure.
+          { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
       - run: >-
           ./gradlew :fs:atdApi30AndroidDeviceTest :fs-coroutines:atdApi30AndroidDeviceTest :env:atdApi30AndroidDeviceTest
           -PkmpDeviceTests=true

@@ -38,9 +38,13 @@ runs:
       with:
         # The open-source provider: the default one is a commercial preview for private repositories.
         cache-provider: basic
+        # Saved from dev too, not only from master, the default branch, or every push to dev starts cold.
+        cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/master' }}
 
     # A toolchain these JDKs match is used as installed; one none of them matches, the foojay resolver downloads.
-    - name: Point Gradle at the runner's JDKs
+    # A cold cache meets Maven Central's 429: Gradle retries one 3 times over 3 s, then disables the repository, so
+    # here it tries 6 times over a minute.
+    - name: Point Gradle at the runner's JDKs, and retry a rate-limited download longer
       shell: bash
       run: |
         home="${GRADLE_USER_HOME:-$HOME/.gradle}"
@@ -48,6 +52,8 @@ runs:
         jdks="$(env | grep -oE '^JAVA_HOME_[0-9]+_[A-Z0-9]+' | paste -sd, -)"
         cat >> "$home/gradle.properties" <<PROPS
         org.gradle.java.installations.fromEnv=$jdks
+        systemProp.org.gradle.internal.repository.max.tentatives=6
+        systemProp.org.gradle.internal.repository.initial.backoff=2000
         PROPS
 
     # macOS arm64 runners have 7 GB even for a public repo, less than gradle.properties' 6 GB plus the Kotlin daemon's
@@ -87,3 +93,29 @@ runs:
       if: inputs.musl == 'true'
       shell: bash
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+
+    # Builds build-logic and resolves every plugin, which a cold cache fetches first, and tries again after a pause
+    # when that fails: Gradle retries no 409, which the plugin portal has answered. The job's timeout bounds it, as
+    # macOS has no timeout command.
+    - name: Resolve the build's plugins
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        for try in 1 2 3; do
+          ./gradlew help --quiet && exit 0
+          echo "::warning::resolving the build's plugins failed, try $try of 3"
+          if ((try < 3)); then sleep $((try * 60)); fi
+        done
+        exit 1
+
+    - name: Resolve the build's plugins (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        for ($try = 1; $try -le 3; $try++) {
+          .\gradlew.bat help --quiet
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          Write-Output "::warning::resolving the build's plugins failed, try $try of 3"
+          if ($try -lt 3) { Start-Sleep -Seconds ($try * 60) }
+        }
+        exit 1
