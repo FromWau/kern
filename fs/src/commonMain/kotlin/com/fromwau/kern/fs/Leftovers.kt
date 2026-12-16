@@ -10,7 +10,6 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
-import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
@@ -543,7 +542,6 @@ internal fun OsString.canonicalUuidOrNull(): Uuid? = toStringOrNull()?.canonical
 internal fun String.canonicalUuidOrNull(): Uuid? = Uuid.parseHexDashOrNull(this)?.takeIf { it.toString() == this }
 
 /** A new id for a write, whose first 48 bits count the milliseconds since the epoch, as [writeStartedAt] reads them. */
-@OptIn(ExperimentalUuidApi::class)
 internal fun newWriteId(): Uuid = Uuid.generateV7()
 
 /**
