@@ -69,9 +69,9 @@ on wasmtime) where a module has code for it. A release also publishes the target
 where a module has code for them: linuxArm64, Windows native (mingwX64), and macOS, iOS, tvOS and watchOS. These
 modules differ:
 
-- `result`, `result-test`, `result-coroutines`, `text`, `fuzzy` and `number` build every target Kotlin offers. Their tests run
-  on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js for JS, Wasm and WASI, and wasmtime
-  for WASI.
+- `result`, `result-test`, `result-coroutines`, `text`, `fuzzy` and `number` build every target Kotlin has not
+  deprecated. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js for JS, Wasm
+  and WASI, and wasmtime for WASI.
 - `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM, linuxX64 and linuxArm64 only.
 - `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
   pre-opened; a browser answers `Unsupported`.
@@ -80,9 +80,8 @@ modules differ:
 - `process` has no Apple targets, and `permissions` no iOS ones.
 
 A local build leaves the extra targets off; one line in `gradle.properties` turns each group on:
-`kern.linuxArm64Target=true`, `kern.mingwTarget=true` or `kern.appleTargets=true`. Outside the modules that build
-every target, Android's NDK targets (`kern.androidNativeTargets=true`) are compiled in CI but neither tested nor
-published.
+`kern.linuxArm64Target=true`, `kern.mingwTarget=true` or `kern.appleTargets=true`. A target Kotlin deprecates is
+dropped in the release that moves to that Kotlin.
 
 ## Requirements
 

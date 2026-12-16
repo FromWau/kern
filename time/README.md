@@ -80,7 +80,7 @@ Each target asks its own host, as POSIX programs and Go do, so nothing is bundle
 | target | database |
 |---|---|
 | JVM, Android | the JDK's or the device's tzdb, through kotlinx-datetime |
-| linuxX64, Apple, Android native | the system's TZif files, such as `/usr/share/zoneinfo`, through kotlinx-datetime |
+| linuxX64, Apple | the system's TZif files, such as `/usr/share/zoneinfo`, through kotlinx-datetime |
 | Windows (mingwX64) | the ICU of Windows, `icu.dll`, which Windows 10 version 1903 and newer carry |
 | js, wasmJs | `Intl.DateTimeFormat`, from the ICU of Node.js or the browser |
 

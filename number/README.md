@@ -6,10 +6,10 @@ between them.
 `String.toDouble()` reads a C hex float such as `0x1.8p1` on the JVM and native targets, but throws on JS, wasmJs and
 wasmWasi. `hexFloatToDoubleOrNull` reads it alike everywhere, rounded as glibc's `strtod` rounds it.
 
-**Targets:** every target Kotlin offers: JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64,
+**Targets:** every target Kotlin has not deprecated: JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64,
 macosArm64, iosArm64, iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosSimulatorArm64,
-watchosDeviceArm64, androidNativeArm64, androidNativeX64, androidNativeArm32, androidNativeX86. It has no
-platform code, and its tests run on each compiler backend: the JVM, Kotlin/Native on linuxX64, and Node.js.
+watchosDeviceArm64. It has no platform code, and its tests run on each compiler backend: the JVM, Kotlin/Native on
+linuxX64, and Node.js.
 
 ## Quick start
 

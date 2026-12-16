@@ -100,10 +100,10 @@ dependencies {
   seen where the platform lets a process set one. The JVM reads the copy the JDK takes once, by its first read of the
   environment; Android reads the live one.
 - Names and values keep what the system holds, so one that is not valid text survives the trip from the environment to
-  a `Path` or a child process: the bytes on Linux, Android, Android native, Apple and WASI; the UTF-16 units on
-  Windows, a lone surrogate included (in an `OsString` as WTF-8). A JVM on Linux reads them from `/proc/self/environ`,
-  the bytes the process was started with, whatever its locale; a variable a host process set or changed before
-  starting the JVM keeps the JDK's reading.
+  a `Path` or a child process: the bytes on Linux, Android, Apple and WASI; the UTF-16 units on Windows, a lone
+  surrogate included (in an `OsString` as WTF-8). A JVM on Linux reads them from `/proc/self/environ`, the bytes the
+  process was started with, whatever its locale; a variable a host process set or changed before starting the JVM
+  keeps the JDK's reading.
 - Where the platform hands over only decoded text, a part that is not text arrives as `�` (U+FFFD) already, so
   `getOs` holds that `�` and `variables[name]` and `all()` read it as text. Those are a JVM on a system other than
   Linux, which decodes as `System.getenv` does, with its locale; Node, which decodes `process.env` as UTF-8
@@ -147,7 +147,7 @@ import com.fromwau.kern.result.getOrElse
 val folder: Path = workingDirectory().getOrElse { Path(".") }
 ```
 
-- Linux, Android native and Apple ask `getcwd` on every call. A folder deleted since the process moved into it is
+- Linux and Apple ask `getcwd` on every call. A folder deleted since the process moved into it is
   `WorkingDirectoryError.Deleted`. Windows asks `GetCurrentDirectoryW`, and keeps a process's working directory from
   being deleted.
 - The JVM and Android read `/proc/self/cwd` on every call, so a deleted folder is `WorkingDirectoryError.Deleted`
