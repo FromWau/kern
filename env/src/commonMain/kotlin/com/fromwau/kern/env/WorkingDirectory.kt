@@ -16,9 +16,9 @@ import com.fromwau.kern.result.ResultError
  * The path holds the bytes the system gave, or on Windows its UTF-16 units, so a name that is not valid UTF-8, or
  * UTF-16 on Windows, names the same folder.
  *
- * - Linux, Android native and Apple ask `getcwd` on every call, so a folder deleted since the process moved into it
- *   is [WorkingDirectoryError.Deleted]. Windows asks `GetCurrentDirectoryW`, and keeps a process's working directory
- *   from being deleted.
+ * - Linux and Apple ask `getcwd` on every call, so a folder deleted since the process moved into it is
+ *   [WorkingDirectoryError.Deleted]. Windows asks `GetCurrentDirectoryW`, and keeps a process's working directory from
+ *   being deleted.
  * - The JVM and Android read `/proc/self/cwd` on every call, so a deleted folder is Deleted there too. Where there is
  *   no `/proc`, as on macOS, Windows and the BSDs, the JVM answers `user.dir`, set at start and decoded as the JDK
  *   decodes it.

@@ -252,10 +252,6 @@ static int kern_process_handle_write_signals(void) {
         if (sigaction(signal, 0, &previous[i]) == 0) {
             // The default and the ignore are the same values with or without SA_SIGINFO.
             int own_handler = previous[i].sa_handler != SIG_DFL && previous[i].sa_handler != SIG_IGN;
-#if defined(__ANDROID__)
-            // Android 5 and 6 install debuggerd's crash reporter as a three-argument handler before main; it re-raises.
-            if (previous[i].sa_flags & SA_SIGINFO) own_handler = 0;
-#endif
             if (own_handler) continue;
             if (sigaction(signal, &action, 0) == 0) {
                 replaced[i] = 1;

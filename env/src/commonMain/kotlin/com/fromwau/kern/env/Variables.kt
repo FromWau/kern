@@ -91,7 +91,7 @@ public sealed interface VariablesError : ResultError {
  * exactly, as POSIX has it.
  *
  * Names and values are kept as the system holds them, so one that is not valid text survives: the bytes on Linux,
- * Android, Android native, Apple and WASI, the UTF-16 units on Windows, lone surrogates included. Where the platform
+ * Android, Apple and WASI, the UTF-16 units on Windows, lone surrogates included. Where the platform
  * hands over only decoded text, each part that is not text is one U+FFFD (`�`) already:
  *
  * - The JVM reads the copy the JDK takes once, by its first read of the environment, which a variable set since
@@ -112,8 +112,8 @@ public sealed interface VariablesError : ResultError {
  * and reads as whatever ART's conversion makes of it otherwise. A local unit test, where `Os` is a stub, reads the
  * host JVM's environment through `System.getenv`.
  *
- * On Linux, Android, Android native and Apple it reads the process's environment as `getenv` does, without a lock: do
- * not run it while another thread changes the environment with `setenv`, `putenv`, `unsetenv` or Android's `Os.setenv`.
+ * On Linux, Android and Apple it reads the process's environment as `getenv` does, without a lock: do not run it
+ * while another thread changes the environment with `setenv`, `putenv`, `unsetenv` or Android's `Os.setenv`.
  */
 public object SystemVariables : Variables {
     override fun getOs(name: String): OsString? = variableNamed(name, hostOs, ::variableHere, ::variablesHere)

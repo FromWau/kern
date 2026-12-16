@@ -47,7 +47,6 @@ val frameworkName = moduleName.split('-').joinToString("") { part -> part.replac
 val optIn = KernOptIn(
     apple = flag("kern.appleTargets", default = false),
     mingw = flag("kern.mingwTarget", default = false),
-    androidNative = flag("kern.androidNativeTargets", default = false),
     linuxArm64 = flag("kern.linuxArm64Target", default = false),
 )
 

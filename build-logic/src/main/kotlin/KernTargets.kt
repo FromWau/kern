@@ -20,7 +20,6 @@ fun KotlinMultiplatformExtension.kernEveryTarget() {
     watchosArm64()
     watchosSimulatorArm64()
     watchosDeviceArm64()
-    androidNativeTargets()
     kernWebTargets()
 }
 
@@ -50,20 +49,18 @@ fun KotlinMultiplatformExtension.kernLoggerTargets() {
 
 /**
  * kern:terminal's targets on top of the kern-module convention's, which kern:terminal-test shares: every target a
- * command-line program may run on, the web on Node.js among them, Android's NDK ones where opted in.
+ * command-line program may run on, the web on Node.js among them.
  */
 fun KotlinMultiplatformExtension.kernTerminalTargets() {
     kernWebTargets()
-    kernAndroidNativeTargets()
 }
 
 /**
  * Every target on top of the kern-module convention's, for the modules the others build on, such as kern:host and
- * kern:env. The web always, as kern:terminal builds it; Android's NDK, tvOS and watchOS where opted in.
+ * kern:env. The web always, as kern:terminal builds it; tvOS and watchOS where opted in.
  */
 fun KotlinMultiplatformExtension.kernAllTargets() {
     kernWebTargets()
-    kernAndroidNativeTargets()
     if (kernOptIn.apple) {
         tvosArm64()
         tvosSimulatorArm64()
@@ -73,31 +70,16 @@ fun KotlinMultiplatformExtension.kernAllTargets() {
     }
 }
 
-private fun KotlinMultiplatformExtension.kernAndroidNativeTargets() {
-    if (kernOptIn.androidNative) androidNativeTargets()
-}
-
-// Kotlin deprecates the NDK targets; kern keeps building them until Kotlin removes them.
-@Suppress("DEPRECATION")
-private fun KotlinMultiplatformExtension.androidNativeTargets() {
-    androidNativeArm64()
-    androidNativeX64()
-    androidNativeArm32()
-    androidNativeX86()
-}
-
 /**
  * The targets a module builds beyond those it always builds, each off unless a property turns it on. CI turns each on
- * in the job that runs or links its tests, and a release publishes all but [androidNative]. A module on
- * [kernEveryTarget] builds and publishes every target without them.
+ * in the job that runs or links its tests, and a release publishes them all. A module on [kernEveryTarget] builds and
+ * publishes every target without them.
  */
 class KernOptIn(
     /** `kern.appleTargets`: macOS, iOS, tvOS and watchOS. */
     val apple: Boolean,
     /** `kern.mingwTarget`: Windows native. */
     val mingw: Boolean,
-    /** `kern.androidNativeTargets`: the four Android NDK targets. */
-    val androidNative: Boolean,
     /** `kern.linuxArm64Target`: linuxArm64, for every module that builds linuxX64. */
     val linuxArm64: Boolean,
 )
