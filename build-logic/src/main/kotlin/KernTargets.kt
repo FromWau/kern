@@ -6,8 +6,8 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSet
 
 /**
  * Every target, for a module with no platform code of its own: its common code behaves alike on every target of one
- * compiler backend, and each backend's tests run here, the JVM's, linuxX64's for all of Kotlin/Native, and Node's for
- * JS and Wasm.
+ * compiler backend, and each backend's tests run here, the JVM's, linuxX64's for all of Kotlin/Native, Node's for JS
+ * and wasmJs, and wasmtime's for WASI.
  */
 fun KotlinMultiplatformExtension.kernEveryTarget() {
     linuxArm64()
