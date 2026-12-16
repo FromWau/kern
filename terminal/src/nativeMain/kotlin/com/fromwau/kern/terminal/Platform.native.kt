@@ -87,8 +87,7 @@ internal class StdioSink(
         if (failure != null) return
         var written = 0
         while (written < bytes.size) {
-            // Written by length rather than as a C string, which would end the bytes at their first NUL. size_t is 32
-            // bits wide on the 32-bit Android targets and 64 on the rest; convert() bridges both.
+            // Written by length rather than as a C string, which would end the bytes at their first NUL.
             written += bytes.usePinned { pinned ->
                 fwrite(pinned.addressOf(written), 1.convert(), (bytes.size - written).convert(), file).convert<Int>()
             }
