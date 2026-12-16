@@ -495,8 +495,8 @@ when each one comes.
   swapped for a link in that moment is followed.
 - Linux and Android hold a writer's root open as a path alone, with `O_PATH`, so a root its owner may write and enter
   but not list still works on the JVM and Android.
-- macOS, iOS and Node.js hold a writer's root open for reading, so there a root its owner may not list cannot get a
-  writer.
+- macOS, iOS, Node.js and WASI hold a writer's root open for reading, so there a root its owner may not list cannot
+  get a writer.
 - Windows, native or under Node.js, holds no folder open, since a held folder there could not be removed or renamed,
   so a root replaced by another folder may go unnoticed.
 - WASI cannot tell a Windows host and holds a writer's root there too: under wasmtime on Windows the root of a living
