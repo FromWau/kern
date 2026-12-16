@@ -6,10 +6,9 @@ Some failures are expected: a user is missing, a form is invalid, a server is do
 a value, not a thrown exception, so the caller has to handle it to get at the value. It carries your own error type
 instead of a message string, so its payload arrives intact.
 
-**Targets:** every target Kotlin has not deprecated: JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64,
-macosArm64, iosArm64, iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosSimulatorArm64,
-watchosDeviceArm64. Its tests run on each compiler backend: the JVM, Kotlin/Native on linuxX64, Node.js for JS and Wasm,
-and wasmtime for WASI.
+**Targets:** JVM, Android, js, wasmJs, wasmWasi, linuxX64, linuxArm64, mingwX64, macosArm64, iosArm64,
+iosSimulatorArm64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosSimulatorArm64, watchosDeviceArm64. Its tests run
+on each compiler backend: the JVM, Kotlin/Native on linuxX64, Node.js for JS and Wasm, and wasmtime for WASI.
 
 ## Quick start
 

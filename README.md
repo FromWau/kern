@@ -69,9 +69,9 @@ wasmtime) where a module has code for it. A release also publishes the targets k
 where a module has code for them: linuxArm64, Windows native (mingwX64), and macOS, iOS, tvOS and watchOS. These
 modules differ:
 
-- `result`, `result-test`, `result-coroutines`, `text`, `fuzzy` and `number` build every target Kotlin has not
-  deprecated. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js for JS and
-  Wasm, and wasmtime for WASI.
+- `result`, `result-test`, `result-coroutines`, `text`, `fuzzy` and `number` build every target kern ships, as each
+  module's README lists. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js
+  for JS and Wasm, and wasmtime for WASI.
 - `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM, linuxX64 and linuxArm64 only.
 - `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
   pre-opened; a browser answers `Unsupported`.
