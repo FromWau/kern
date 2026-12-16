@@ -86,7 +86,7 @@ published.
 
 ## Requirements
 
-- Kotlin 2.4.20 or newer.
+- Kotlin 2.5.0 or newer.
 - The JVM and Android artifacts are Java 17 bytecode, so they need JDK 17 or newer; `exec`, `exec-coroutines`,
   `exec-test`, `ffm`, `fs`, `fs-coroutines`, `fs-test`, `logger-file`, `permissions`, `permissions-test` and `socket`
   need JDK 22 or newer on the JVM.

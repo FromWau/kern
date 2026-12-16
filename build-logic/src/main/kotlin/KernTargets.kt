@@ -20,10 +20,7 @@ fun KotlinMultiplatformExtension.kernEveryTarget() {
     watchosArm64()
     watchosSimulatorArm64()
     watchosDeviceArm64()
-    androidNativeArm64()
-    androidNativeX64()
-    androidNativeArm32()
-    androidNativeX86()
+    androidNativeTargets()
     kernWebTargets()
 }
 
@@ -40,7 +37,6 @@ private fun KotlinMultiplatformExtension.jsAndWasm() {
         browser { testTask { enabled = false } }
         nodejs()
     }
-    @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
         browser { testTask { enabled = false } }
         nodejs()
@@ -78,7 +74,12 @@ fun KotlinMultiplatformExtension.kernAllTargets() {
 }
 
 private fun KotlinMultiplatformExtension.kernAndroidNativeTargets() {
-    if (!kernOptIn.androidNative) return
+    if (kernOptIn.androidNative) androidNativeTargets()
+}
+
+// Kotlin deprecates the NDK targets; kern keeps building them until Kotlin removes them.
+@Suppress("DEPRECATION")
+private fun KotlinMultiplatformExtension.androidNativeTargets() {
     androidNativeArm64()
     androidNativeX64()
     androidNativeArm32()
@@ -124,6 +125,8 @@ private const val WASI_RUNTIME = "KERN_WASI_RUNTIME"
 @OptIn(ExperimentalWasmDsl::class)
 private fun KotlinMultiplatformExtension.wasiOnNodeAndWasmtime() {
     wasmWasi {
+        // Kotlin deprecates Node for WASI; kern keeps testing WASI on it beside wasmtime until Kotlin removes it.
+        @Suppress("DEPRECATION")
         nodejs {
             testTask {
                 nodeJsArgs += "--disable-warning=ExperimentalWarning"
