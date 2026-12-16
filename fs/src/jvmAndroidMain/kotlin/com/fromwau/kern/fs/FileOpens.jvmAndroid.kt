@@ -82,7 +82,7 @@ private class PathSink(
 ) : FileSink,
     RawSink by sink {
     @OptIn(InternalKernApi::class)
-    override fun setModifiedTime(time: Instant) = setLastModified(path, time)
+    override fun setModifiedTime(time: Instant) = writeLastModified(path, time)
 
     // A channel has no call of its own for these, so they go by the path, which this sink still holds.
     override fun permissionBits(): Int? = permissionBits(path)
@@ -188,7 +188,7 @@ private class ChannelFile(
 
     // A channel has no call of its own for this, so it goes by the path, which this file still holds.
     @OptIn(InternalKernApi::class)
-    override fun setModifiedTime(time: Instant) = setLastModified(path, time)
+    override fun setModifiedTime(time: Instant) = writeLastModified(path, time)
 
     override fun sync() = channel.force(true)
 

@@ -3,7 +3,6 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toNodeBuffer
-import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
 
 internal actual fun fileInfoAt(path: Path): FileInfo =
@@ -16,8 +15,7 @@ internal actual fun ownFileTypeAt(path: Path): FileType? = notFoundAsNull {
     nodeCall(path) { nodeFs.lstatSync(path.toNodeBuffer(), bigintStats) }.fileType()
 }
 
-@InternalKernApi
-public actual fun setLastModified(
+internal actual fun writeLastModified(
     path: Path,
     time: Instant,
 ): Unit = setModifiedAt(path, time)

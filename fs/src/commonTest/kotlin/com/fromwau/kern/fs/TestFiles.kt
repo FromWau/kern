@@ -338,3 +338,16 @@ internal fun oddNames(): List<OsString> = listOfNotNull(
     OsString.fromEncodedBytesOrNull(byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte(), 0x2E, 0x74, 0x78, 0x74)),
     OsString("caf" + Char(0xD800) + ".txt"),
 )
+
+/** Runs [block] with the file system keeping [kept] of each modification time asked, as ext4 and APFS clamp one. */
+internal fun withKeptTime(
+    kept: (Instant) -> Instant,
+    block: () -> Unit,
+) {
+    keptTimeOf = kept
+    try {
+        block()
+    } finally {
+        keptTimeOf = { it }
+    }
+}

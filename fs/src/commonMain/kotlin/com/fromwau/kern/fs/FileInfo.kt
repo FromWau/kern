@@ -115,10 +115,38 @@ internal val COARSEST_TIME_STEP = 2.seconds
  * time is set too.
  */
 @InternalKernApi
-public expect fun setLastModified(
+public fun setLastModified(
+    path: Path,
+    time: Instant,
+) {
+    setKeptModifiedTime(path, time, set = { writeLastModified(path, it) }, read = { fileInfoAt(path).modifiedAt })
+}
+
+/**
+ * Sets [time] on [path] through [set] and throws when [read] then finds another time: a file system clamps a time it
+ * cannot hold, ext4 one before 1901 and APFS one before 1677, and still answers success.
+ */
+internal inline fun setKeptModifiedTime(
+    path: Path,
+    time: Instant,
+    set: (Instant) -> Unit,
+    read: () -> Instant,
+) {
+    set(keptTimeOf(time))
+    val kept = read()
+    if ((kept - time).absoluteValue >= COARSEST_TIME_STEP) {
+        throw OsCallFailure(SystemCause.Other, path, "the file system kept $kept, not $time")
+    }
+}
+
+/** Sets the modification time of [path], following symlinks, to [time], throwing why the platform could not. */
+internal expect fun writeLastModified(
     path: Path,
     time: Instant,
 )
+
+/** The time a file system keeps of one asked for; a test makes it clamp, as no file system a test runs on does. */
+internal var keptTimeOf: (Instant) -> Instant = { it }
 
 /**
  * [FileError.Refused] for [path], which this info describes, when someone besides this user may change it: another

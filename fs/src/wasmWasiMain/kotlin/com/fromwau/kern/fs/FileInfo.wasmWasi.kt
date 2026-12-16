@@ -5,7 +5,6 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
@@ -18,8 +17,7 @@ internal actual fun ownFileTypeAt(path: Path): FileType? = notFoundAsNull { stat
 
 internal actual fun probePath(path: Path): PathProbe = probeByInfo { fileInfoAt(path) }
 
-@InternalKernApi
-public actual fun setLastModified(
+internal actual fun writeLastModified(
     path: Path,
     time: Instant,
 ) {

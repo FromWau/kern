@@ -611,7 +611,7 @@ internal class WritePlan(
                     failingAt(FailedAt.Temp(temp)) {
                         restoreSetIdGiven(copy::permissionBits, copy::setPermissions)
                     }
-                    modified?.let { copy.setModifiedTime(it) }
+                    modified?.let { setKeptModifiedTime(temp, it, copy::setModifiedTime) { copy.info().modifiedAt } }
                     copy.sync()
                     failingAt(FailedAt.Temp(temp)) { copy.keepForReading() }
                     changed = target.changedSince(unchangedSince)
@@ -695,7 +695,9 @@ internal class WritePlan(
                     failingAt(FailedAt.LinkTarget(target)) {
                         restoreSetIdGiven(file::permissionBits, file::setPermissions)
                     }
-                    if (modified != null) file.setModifiedTime(modified)
+                    if (modified != null) {
+                        setKeptModifiedTime(target, modified, file::setModifiedTime) { file.info().modifiedAt }
+                    }
                     failingAt(FailedAt.LinkTarget(target)) { file.info() }
                 }
             } catch (e: Exception) {

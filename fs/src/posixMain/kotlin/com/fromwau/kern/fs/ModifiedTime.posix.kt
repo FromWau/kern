@@ -4,7 +4,6 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.cPath
-import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.allocArray
@@ -30,8 +29,7 @@ internal fun setDescriptorModifiedTime(
 }
 
 // Linux lacks utimensat in its bindings, so posix uses utimes, which keeps microseconds.
-@InternalKernApi
-public actual fun setLastModified(
+internal actual fun writeLastModified(
     path: Path,
     time: Instant,
 ) {

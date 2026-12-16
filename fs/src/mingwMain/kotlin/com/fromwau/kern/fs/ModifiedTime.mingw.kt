@@ -207,8 +207,7 @@ private fun FILETIME.toInstant(): Instant =
 
 // Unverified on Windows.
 @OptIn(ExperimentalForeignApi::class)
-@InternalKernApi
-public actual fun setLastModified(
+internal actual fun writeLastModified(
     path: Path,
     time: Instant,
 ) {
