@@ -499,3 +499,5 @@ when each one comes.
   writer.
 - Windows, native or under Node.js, holds no folder open, since a held folder there could not be removed or renamed,
   so a root replaced by another folder may go unnoticed.
+- WASI cannot tell a Windows host and holds a writer's root there too: under wasmtime on Windows the root of a living
+  writer, a child writer's included, cannot be renamed or removed until that writer is closed.

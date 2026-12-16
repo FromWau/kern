@@ -116,7 +116,10 @@ internal fun Writer.makeStage(
     Ok(WriterStage(stageWriter, beside(stage.nameOrEmpty()), beside(claim.nameOrEmpty()), held))
 }
 
-/** Renames [stage] to [name], unless something is there by now; [afterCheck] runs between the two, for tests. */
+/**
+ * Renames [stage] to [name], unless something is there by now, its writer closed first; [afterCheck] runs between the
+ * check and the rename, for tests.
+ */
 @PublishedApi
 internal fun Writer.placeStage(
     name: OsString,
@@ -131,6 +134,8 @@ internal fun Writer.placeStage(
     }
     spot.level.typeOrError(spot.name, path).getOrElse { return@named Err(it) }
         ?.let { return@named Err(alreadyThere()) }
+    // The rename goes by name, and a folder held open on Windows, as wasmtime holds one, cannot be renamed.
+    stage.writer.close()
     afterCheck()
     val staged = stage.writer.root.nameOrEmpty()
     val failure = when (val renamed = spot.level.renameNoReplace(staged, spot.name)) {

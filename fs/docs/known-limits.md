@@ -60,6 +60,8 @@ it.
 - A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows, native or
   under Node.js, holds no folder open, since a held folder there could not be removed or renamed, so a root replaced
   there can go unnoticed.
+- WASI cannot tell a Windows host, so it holds the root there too. Under wasmtime on Windows the root of a living
+  writer, a child writer's included, cannot be renamed or removed until that writer is closed.
 - [Writer](writer.md#permissions-and-platforms) says more.
 
 **`createDirectoryAtomically` on the JVM, Android and Node.js** can replace an empty folder made at the path between

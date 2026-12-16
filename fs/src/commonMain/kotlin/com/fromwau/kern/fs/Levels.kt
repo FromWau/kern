@@ -111,8 +111,8 @@ internal fun holdFolderByPath(path: Path): HeldFolder {
 /**
  * Holds the folder at [path] open until closed, so its inode cannot be freed and given to a new folder there while a
  * [Writer] still tells its root by (device, inode). Linux and Android hold it with `O_PATH`, which needs no read
- * permission. Elsewhere it is held readable, and Windows, native or on Node, holds nothing. Throws [LevelMoved] when
- * no folder is there, or why it could not be opened.
+ * permission. Elsewhere it is held readable, WASI's included, which cannot tell a Windows host; Windows native and
+ * Node on Windows hold nothing. Throws [LevelMoved] when no folder is there, or why it could not be opened.
  */
 internal expect fun pinFolder(path: Path): FolderPin
 

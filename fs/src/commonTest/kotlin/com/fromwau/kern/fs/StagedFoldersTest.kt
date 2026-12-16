@@ -129,6 +129,28 @@ class StagedFoldersTest {
     }
 
     @Test
+    fun `a stage is renamed into place with its writer closed so no folder it held stops the rename`() {
+        if (!locksHere) return println(NO_LOCKS)
+        var atRename: Pair<Any, Int?>? = null
+
+        val placed = dir.writer().assertSuccess().use { writer ->
+            val stage = writer.makeStage(OsString("pkg")).assertSuccess()
+            try {
+                writer.placeStage(OsString("pkg"), stage, afterCheck = {
+                    atRename = stage.writer.reader.list() to heldOpenCount(stage.writer.root)
+                })
+            } finally {
+                writer.removeStage(stage)
+            }
+        }
+
+        assertEquals(Ok(Unit), placed)
+        // A stage's writer names its folder as placed.
+        assertEquals(Err(FileError.Closed(dir.realPath().assertSuccess() / "pkg")), atRename?.first)
+        atRename?.second?.let { assertEquals(0, it) }
+    }
+
+    @Test
     fun `what build throws is rethrown and the stage is removed`() {
         if (!locksHere) return println(NO_LOCKS)
         val target = dir / "pkg"
