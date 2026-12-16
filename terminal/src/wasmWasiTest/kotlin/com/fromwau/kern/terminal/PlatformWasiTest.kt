@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.wasm.ExperimentalWasmInterop
 import kotlin.wasm.unsafe.Pointer
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 
@@ -48,7 +49,7 @@ class PlatformWasiTest {
         assertEquals(WriteError.BrokenPipe(Stream.Err), stream.failure)
     }
 
-    @OptIn(UnsafeWasmMemoryApi::class)
+    @OptIn(ExperimentalWasmInterop::class, UnsafeWasmMemoryApi::class)
     @Test
     fun `a write the host takes none of is Refused as WriteZero with no errno`() {
         val stream = WasiStream(1, Stream.Out) { _, _, _, written ->
@@ -61,7 +62,7 @@ class PlatformWasiTest {
         assertEquals(WriteError.Refused(Stream.Out, SystemCause.WriteZero, null), stream.failure)
     }
 
-    @OptIn(UnsafeWasmMemoryApi::class)
+    @OptIn(ExperimentalWasmInterop::class, UnsafeWasmMemoryApi::class)
     @Test
     fun `a write the host interrupts goes on with every byte`() {
         val taken = mutableListOf<Int>()
@@ -80,7 +81,7 @@ class PlatformWasiTest {
         assertEquals(12, taken.sum())
     }
 
-    @OptIn(UnsafeWasmMemoryApi::class)
+    @OptIn(ExperimentalWasmInterop::class, UnsafeWasmMemoryApi::class)
     @Test
     fun `a write the host answers with EAGAIN waits and goes on with every byte`() {
         var calls = 0
