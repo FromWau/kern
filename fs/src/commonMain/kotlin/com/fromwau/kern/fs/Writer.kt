@@ -171,9 +171,9 @@ internal fun writerAt(
  *   with `keepAttributes`, its root, locks and appended files included: the umask may narrow that but never widen it.
  *   A file a write replaces by rename keeps that file's own mode.
  *
- * On the JVM, Android and Windows a folder swapped for a link just as a call reaches it can be followed. Windows holds
- * no folder open, since one held there could not be removed or renamed, so a root replaced by another folder can go
- * unnoticed there.
+ * On the JVM, Android and Windows a folder swapped for a link just as a call reaches it can be followed. Windows,
+ * native or on Node, holds no folder open, since one held there could not be removed or renamed, so a root replaced by
+ * another folder can go unnoticed there.
  */
 public class Writer internal constructor(
     override val root: Path,

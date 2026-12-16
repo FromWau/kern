@@ -258,13 +258,22 @@ private fun heldFoldersBelow(folder: Path): List<String> = heldOpenAtOrBelow(fol
  * where there is nothing to count, as where no folder is [held open][foldersHeldOpen].
  */
 internal fun heldOpenCount(path: Path): Int? =
-    if (foldersHeldOpen) heldOpenAtOrBelow(path)?.count { it == path.toString() } else null
+    if (rootsHeldOpen) heldOpenAtOrBelow(path)?.count { it == path.toString() } else null
 
-/** Whether kern holds a folder open while it works in it; Node and Windows hold none and reach each by its path. */
-internal val foldersHeldOpen: Boolean by lazy { pinFolder(runDir).use { it.key != null } }
+/** Whether kern holds a folder open while it works in it; Node, WASI and Windows hold none and reach each by its path. */
+internal val foldersHeldOpen: Boolean by lazy { holdFolder(runDir).use { it !is PathLevel } }
 
 /** Why a test of what kern holds open checks nothing where [foldersHeldOpen] is false. */
 internal const val NO_FOLDER_HELD = "skipped: kern holds no folder open here, it reaches each by its path"
+
+/**
+ * Whether a writer holds its root open, as it does on every host but Windows, where a folder held open could not be
+ * removed or renamed.
+ */
+internal val rootsHeldOpen: Boolean get() = hostOs != HostOs.Windows
+
+/** Why a test of a writer's held root checks nothing where [rootsHeldOpen] is false. */
+internal const val NO_ROOT_HELD = "skipped: a writer holds no root open on Windows"
 
 /** Whether this runtime takes an OS lock on a file, which WASI does not. */
 internal val locksHere: Boolean by lazy { lockUnsupportedHere(runDir) == null }

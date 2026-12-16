@@ -33,7 +33,7 @@ class WriterLifeTest {
 
     @Test
     fun `a writer holds its root open between calls`() {
-        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        if (!rootsHeldOpen) return println(NO_ROOT_HELD)
         val held = heldOpenCount(root) ?: return
         assertEquals(1, held)
     }
@@ -181,7 +181,7 @@ class WriterLifeTest {
         val sub = (rootPath / "sub").also { createDirectoriesRaw(it) }.realPath().assertSuccess()
         val before = sub.fileKey()
 
-        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        if (!rootsHeldOpen) return println(NO_ROOT_HELD)
         pinFolder(sub).use { pin ->
             fileCalls.delete(sub, mustExist = true)
             createDirectoriesRaw(sub)
@@ -203,7 +203,7 @@ class WriterLifeTest {
     fun `a child writer is not made on a folder swapped between reading its key and holding it`() {
         val sub = (rootPath / "sub").also { createDirectoriesRaw(it) }
         // Where no folder is held, the swap shows only once the child writer is used.
-        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        if (!rootsHeldOpen) return println(NO_ROOT_HELD)
 
         val swapped = swapBeforePin(sub) { writer.writer("sub").flatMap { it.use { made -> made.writeNotes() } } }
 

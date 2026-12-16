@@ -57,9 +57,9 @@ copy of your own such as `.app.toml.before-my-edit.bak` is never counted.
 **A `Writer` on the JVM, Android, Windows and Node.js** can follow a folder swapped for a link just as a call reaches
 it.
 
-- A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows holds no
-  folder open, since a held folder there could not be removed or renamed, and Node.js has no call that holds one, so a
-  root replaced there can go unnoticed.
+- A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows, native or
+  under Node.js, holds no folder open, since a held folder there could not be removed or renamed, so a root replaced
+  there can go unnoticed.
 - [Writer](writer.md#permissions-and-platforms) says more.
 
 **`createDirectoryAtomically` on the JVM, Android and Node.js** can replace an empty folder made at the path between

@@ -131,7 +131,7 @@ internal external interface NodeFs : JsAny {
     val constants: NodeFsConstants
 }
 
-/** The `fs.constants` kern opens files with; the two a Windows host lacks are null there. */
+/** The `fs.constants` kern opens files with; the three a Windows host lacks are null there. */
 internal external interface NodeFsConstants : JsAny {
     val O_RDONLY: Int
     val O_WRONLY: Int
@@ -139,6 +139,7 @@ internal external interface NodeFsConstants : JsAny {
     val O_CREAT: Int
     val O_EXCL: Int
     val O_APPEND: Int
+    val O_DIRECTORY: Int?
     val O_NOFOLLOW: Int?
     val O_NONBLOCK: Int?
 }
