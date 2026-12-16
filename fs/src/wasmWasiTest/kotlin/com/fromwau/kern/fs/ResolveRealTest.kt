@@ -7,7 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-/** [resolveReal] over a made-up tree, for the cases Node's WASI cannot make, such as a link to an absolute target. */
+/** [resolveReal] over a made-up tree, for the cases WASI cannot make, such as a link to an absolute target. */
 class ResolveRealTest {
     private val tree = mapOf(
         "/a" to Entry.Folder,

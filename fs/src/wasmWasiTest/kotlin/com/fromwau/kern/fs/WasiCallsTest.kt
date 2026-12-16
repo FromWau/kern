@@ -23,14 +23,14 @@ class WasiCallsTest {
 
     /** wasmtime's preview1 `fd_sync` takes only a file's descriptor, though its WASI 0.2 sync takes a folder's. */
     @Test
-    fun `fd_sync of a folder works on Node and answers EBADF on wasmtime`() {
+    fun `fd_sync of a folder answers EBADF on wasmtime`() {
         val fd = openAt(preopen, OpenFlag.DIRECTORY.bit, Right.FOLDER, fdflags = 0, follow = true)
         val errno = try {
             fdSync(fd)
         } finally {
             closeFd(fd, preopen)
         }
-        assertEquals(if (wasiRuntime == WasiRuntime.Node) 0 else Errno.EBADF.wasi, errno)
+        assertEquals(Errno.EBADF.wasi, errno)
     }
 
     @Test

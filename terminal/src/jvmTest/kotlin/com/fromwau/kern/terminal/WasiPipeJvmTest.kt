@@ -1,6 +1,6 @@
 package com.fromwau.kern.terminal
 
-import com.fromwau.kern.test.support.WasiRuntime
+import com.fromwau.kern.test.support.wasmtimeCommand
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
@@ -14,30 +14,20 @@ import kotlin.test.fail
  */
 class WasiPipeJvmTest {
     @Test
-    fun `a write into a full pipe under Node waits for the reader and every byte arrives`() {
-        assertEquals(Run(0, "written", WRITTEN), drained(WasiRuntime.Node.command(child), Stream.Out))
-    }
-
-    @Test
-    fun `a write into a full pipe under Node whose reader goes is BrokenPipe`() {
-        assertEquals(Run(0, "BrokenPipe(stream=Out)", 4), closed(WasiRuntime.Node.command(child), Stream.Out))
-    }
-
-    @Test
-    fun `standard error into a full pipe under Node waits for the reader and every byte arrives`() {
-        assertEquals(Run(0, "written", WRITTEN), drained(WasiRuntime.Node.command(child), Stream.Err))
-    }
-
-    @Test
     fun `a write into a full pipe under wasmtime waits for the reader and every byte arrives`() {
-        assertEquals(Run(0, "written", WRITTEN), drained(WasiRuntime.Wasmtime.command(child), Stream.Out))
+        assertEquals(Run(0, "written", WRITTEN), drained(wasmtimeCommand(child), Stream.Out))
+    }
+
+    @Test
+    fun `standard error into a full pipe under wasmtime waits for the reader and every byte arrives`() {
+        assertEquals(Run(0, "written", WRITTEN), drained(wasmtimeCommand(child), Stream.Err))
     }
 
     @Test
     fun `a write into a full pipe under wasmtime whose reader goes is Refused as InputOutput`() {
         assertEquals(
             Run(0, "Refused(stream=Out, cause=InputOutput, errno=29)", 4),
-            closed(WasiRuntime.Wasmtime.command(child), Stream.Out),
+            closed(wasmtimeCommand(child), Stream.Out),
         )
     }
 

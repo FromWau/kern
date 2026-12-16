@@ -158,7 +158,6 @@ class FsTestTest {
 
     @Test
     fun `setModifiedAt sets the time info reads back`() {
-        if (!exactTimesHere) return println(NO_EXACT_TIMES)
         val file = dir / "a.txt"
         file.writeText("a").assertSuccess()
         val at = Instant.parse("2001-02-03T04:05:06.123456Z")

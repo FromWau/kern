@@ -5,4 +5,4 @@ import com.fromwau.kern.path.Path
 
 internal actual fun Path.symlinkHolding(target: String): Path = also { Os.symlink(target, toString()) }
 
-internal actual val wasiRuntime: WasiRuntime? = null
+internal actual val onWasi: Boolean = false

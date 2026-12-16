@@ -287,7 +287,7 @@ internal val chmodHere: Boolean by lazy { runDir.chmod(0b111_101_101) is Result.
 /** Why a test that sets permission bits checks nothing where [chmodHere] is false. */
 internal const val NO_CHMOD = "skipped: WASI has no permission bits to set"
 
-/** Whether this runtime makes a symlink to any target, which neither Node's WASI nor wasmtime does. */
+/** Whether this runtime makes a symlink to any target, which WASI does not. */
 internal val anyLinkTargetHere: Boolean by lazy {
     val probe = runDir / "link-probe-${Uuid.random()}"
     val made = probe.createSymlink(runDir) is Result.Success
@@ -296,27 +296,13 @@ internal val anyLinkTargetHere: Boolean by lazy {
 }
 
 /** Why a test that makes a link leading out of its folder checks nothing where [anyLinkTargetHere] is false. */
-internal const val NO_LINK_OUT =
-    "skipped: WASI refuses a symlink to an absolute target, on Node and on wasmtime"
+internal const val NO_LINK_OUT = "skipped: WASI refuses a symlink to an absolute target"
 
-/** Whether this runtime keeps a file time finer than the second, which Node's WASI does not. */
-internal val exactTimesHere: Boolean by lazy {
-    val probe = (runDir / "time-probe-${Uuid.random()}").writeRaw("")
-    val time = Instant.fromEpochSeconds(1_000_000_000, 500_000_000)
-    setLastModified(probe, time)
-    val kept = probe.modifiedAt() == Ok(time)
-    probe.delete().assertSuccess()
-    kept
-}
-
-/** Why a test that needs a file time finer than the second checks nothing where [exactTimesHere] is false. */
-internal const val NO_EXACT_TIMES = "skipped: Node's WASI keeps a file time to the second"
-
-/** The WASI runtime the tests run on, which the build names in `KERN_WASI_RUNTIME`; null off WASI. */
-internal expect val wasiRuntime: WasiRuntime?
+/** Whether the tests run on WASI. */
+internal expect val onWasi: Boolean
 
 /** Whether this runtime can run a program at all, which WASI cannot. */
-internal val programsRunHere: Boolean get() = wasiRuntime == null
+internal val programsRunHere: Boolean get() = !onWasi
 
 /** Why a test of whether a file may be run checks nothing where [programsRunHere] is false. */
 internal const val NO_PROGRAMS = "skipped: WASI has no execute bit and no call that runs a program"
@@ -334,7 +320,7 @@ internal fun osNames(vararg names: String): List<OsString> = names.map(::OsStrin
 internal val onlyUtf8NamesHere: Boolean
     // Decided by host, never by a probe, so a Linux that stops taking such names fails rather than skips.
     get() = hostOs in setOf(HostOs.MacOs, HostOs.Ios, HostOs.TvOs, HostOs.WatchOs) ||
-        wasiRuntime == WasiRuntime.Wasmtime
+        onWasi
 
 /** Why a test of a name not in UTF-8 checks nothing where [onlyUtf8NamesHere] is true. */
 internal const val ONLY_UTF8_NAMES = "skipped: this file system takes only names in UTF-8, as APFS and wasmtime"

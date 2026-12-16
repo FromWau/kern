@@ -7,9 +7,8 @@ import kotlin.test.assertEquals
 class RuntimeProbesTest {
     @Test
     fun `every probe answers true off WASI and as its runtime does on WASI`() {
-        val offWasi = wasiRuntime == null
+        val offWasi = !onWasi
         assertEquals(offWasi, chmodHere, "chmodHere")
         assertEquals(offWasi, anyLinkTargetHere, "anyLinkTargetHere")
-        assertEquals(wasiRuntime != WasiRuntime.Node, exactTimesHere, "exactTimesHere")
     }
 }

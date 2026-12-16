@@ -23,10 +23,10 @@ fun KotlinMultiplatformExtension.kernEveryTarget() {
     kernWebTargets()
 }
 
-/** JS, Wasm and WASI, for the browser and Node.js, their tests run on Node.js, WASI's also on wasmtime. */
+/** JS and Wasm for the browser and Node.js, their tests run on Node.js, and WASI, its tests on wasmtime. */
 fun KotlinMultiplatformExtension.kernWebTargets() {
     jsAndWasm()
-    wasiOnNodeAndWasmtime()
+    wasiOnWasmtime()
 }
 
 private fun KotlinMultiplatformExtension.jsAndWasm() {
@@ -97,29 +97,12 @@ fun NamedDomainObjectContainer<KotlinSourceSet>.whenPresent(
     configure: KotlinSourceSet.() -> Unit,
 ) = matching { it.name == name }.configureEach(configure)
 
-/** Names the WASI runtime to the tests, whose answers differ by runtime where preview1 leaves a call open. */
-private const val WASI_RUNTIME = "KERN_WASI_RUNTIME"
-
-/**
- * WASI on Node.js, whose test run silences every Node `ExperimentalWarning`, WASI's own among them, and on wasmtime.
- * Each test run sees the environment Gradle runs in, and [WASI_RUNTIME].
- */
+/** WASI, whose tests run on wasmtime and see the environment Gradle runs in. */
 @OptIn(ExperimentalWasmDsl::class)
-private fun KotlinMultiplatformExtension.wasiOnNodeAndWasmtime() {
+private fun KotlinMultiplatformExtension.wasiOnWasmtime() {
     wasmWasi {
-        // Kotlin deprecates Node for WASI, which lacks the Wasm component model.
-        @Suppress("DEPRECATION")
-        nodejs {
-            testTask {
-                nodeJsArgs += "--disable-warning=ExperimentalWarning"
-                environment(WASI_RUNTIME, "node")
-            }
-        }
         wasmtime {
-            testTask {
-                wasmtimeArgs.addAll("-S", "inherit-env")
-                environment(WASI_RUNTIME, "wasmtime")
-            }
+            testTask { wasmtimeArgs.addAll("-S", "inherit-env") }
         }
     }
 }
