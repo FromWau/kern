@@ -20,11 +20,25 @@ permissions:
   contents: read
 
 jobs:
+  # The jobs start from the Gradle home this job downloads alone: four cold jobs at once meet Maven Central's 429 and
+  # the plugin portal's 409.
+  warm-up:
+    name: Download the dependencies (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+        with:
+          warm-up: 'true'
+          warm-up-args: -Pkern.mingwTarget=true
+
   # kern:exec starts children on x86_64 Linux alone, and builds its JVM jar's helper with an x86_64 musl-gcc.
   # ffm holds Linux's constants and layouts. fs and everything built on it, fs-test, fs-coroutines, logger-file and
   # permissions, and socket answer Unsupported(NotLinux) here, so each runs only its LinuxOnlyJvmTest, which pins that.
   jvm:
     name: JVM (Windows x64)
+    needs: warm-up
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -57,6 +71,7 @@ jobs:
 
   mingw-x64:
     name: mingwX64
+    needs: warm-up
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -84,6 +99,7 @@ jobs:
   # kern's Node code takes Windows paths here, which no Linux runner exercises.
   node:
     name: JS, wasmJs and WASI on Node.js (Windows x64)
+    needs: warm-up
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -112,6 +128,7 @@ jobs:
 
   wasmtime:
     name: WASI on wasmtime (Windows x64)
+    needs: warm-up
     runs-on: windows-2025
     timeout-minutes: 60
     steps:

@@ -21,11 +21,26 @@ permissions:
   contents: read
 
 jobs:
+  # The jobs start from the Gradle home this job downloads alone: eight cold jobs at once meet Maven Central's 429 and
+  # the plugin portal's 409.
+  warm-up:
+    name: Download the dependencies (macOS arm64)
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+        with:
+          warm-up: 'true'
+          # The release's publish job builds on this image with every target opted in.
+          warm-up-args: -Pkern.appleTargets=true -Pkern.mingwTarget=true -Pkern.linuxArm64Target=true
+
   # kern:exec starts children on x86_64 Linux alone, and builds its JVM jar's helper with an x86_64 musl-gcc.
   # ffm holds Linux's constants and layouts. fs and everything built on it, fs-test, fs-coroutines, logger-file and
   # permissions, and socket answer Unsupported(NotLinux) here, so each runs only its LinuxOnlyJvmTest, which pins that.
   jvm:
     name: JVM (macOS arm64)
+    needs: warm-up
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -59,6 +74,7 @@ jobs:
   # binaries cannot link here: its Apple code and tests are compiled, not run.
   macos-arm64:
     name: macosArm64, and the Apple metadata
+    needs: warm-up
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -90,6 +106,7 @@ jobs:
   # toolchain, which runs on Apple silicon or not: this job tells before a release depends on it.
   android-package:
     name: Android, env's library packaged with the NDK (macOS arm64)
+    needs: warm-up
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -101,6 +118,7 @@ jobs:
   # logger-sentry's Apple test binaries are compiled, not linked, as in macos-arm64.
   ios:
     name: iOS simulator, iosArm64 linked
+    needs: warm-up
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -130,6 +148,7 @@ jobs:
 
   tvos:
     name: tvOS simulator, tvosArm64 linked
+    needs: warm-up
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -155,6 +174,7 @@ jobs:
 
   watchos:
     name: watchOS simulator, watchosArm64 and watchosDeviceArm64 linked
+    needs: warm-up
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -182,6 +202,7 @@ jobs:
 
   node:
     name: JS, wasmJs and WASI on Node.js (macOS arm64)
+    needs: warm-up
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -199,6 +220,7 @@ jobs:
 
   wasmtime:
     name: WASI on wasmtime (macOS arm64)
+    needs: warm-up
     runs-on: macos-26
     timeout-minutes: 60
     steps:

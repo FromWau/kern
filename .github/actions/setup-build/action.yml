@@ -4,6 +4,15 @@ description: >-
   the Kotlin/Native toolchain from the cache and musl-gcc.
 
 inputs:
+  warm-up:
+    description: >-
+      Whether this is the host's warm-up job: it downloads every dependency the other jobs on this runner image need
+      and saves the Gradle home for them. Every other job restores that entry and saves nothing, so one job per host
+      meets Maven Central and the plugin portal, not twenty at once, which they answer with 429 and 409.
+    default: 'false'
+  warm-up-args:
+    description: The Gradle arguments that opt in the targets this host's jobs build, for the warm-up's resolution.
+    default: ''
   konan:
     description: >-
       Whether to restore the Kotlin/Native toolchain (~/.konan). The job saves it with actions/cache/save and this
@@ -34,12 +43,42 @@ runs:
           22
           25
 
+    # Pinned before the restore: with no ~/.gradle yet, setup-gradle would move the home to D: on Windows, and the
+    # cache steps would save an empty C:\ folder.
+    - name: Pin the Gradle home
+      id: gradle-user-home
+      shell: bash
+      run: |
+        # cygpath gives Windows a path Gradle and actions/cache read the same way, not Git Bash's /c/Users/...
+        if [[ $RUNNER_OS != Windows ]]; then home="$HOME/.gradle"
+        elif [[ -d D:/a ]]; then home=D:/a/.gradle
+        else home="$(cygpath -m "$HOME")/.gradle"
+        fi
+        echo "GRADLE_USER_HOME=$home" >> "$GITHUB_ENV"
+        echo "path=$home" >> "$GITHUB_OUTPUT"
+
+    # setup-gradle's basic provider keys by build files alone and saves from whichever job ends first, so the entry
+    # held only that job's dependencies and could never be replaced. Here the warm-up job alone saves it.
+    - name: Restore the Gradle home
+      id: gradle-home
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ${{ steps.gradle-user-home.outputs.path }}/caches
+          ${{ steps.gradle-user-home.outputs.path }}/wrapper
+        # Bump the v1 to drop every entry, as one never changes once saved.
+        key: >-
+          gradle-home-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml',
+          'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts', '**/gradle.properties', 'build-logic/src/**',
+          '.github/resolve-dependencies.init.gradle.kts') }}
+        # After a build change the warm-up starts from the last entry and downloads only what changed; cache-hit is
+        # false then, so it saves the new key. A job after a warm-up whose save failed takes an older entry over none.
+        restore-keys: gradle-home-v1-${{ runner.os }}-${{ runner.arch }}-
+
     - uses: gradle/actions/setup-gradle@v6
       with:
-        # The open-source provider: the default one is a commercial preview for private repositories.
-        cache-provider: basic
-        # Saved from dev too, not only from master, the default branch, or every push to dev starts cold.
-        cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/master' }}
+        # The Gradle home is cached by the steps above and below.
+        cache-provider: external
 
     # A toolchain these JDKs match is used as installed; one none of them matches, the foojay resolver downloads.
     # A cold cache meets Maven Central's 429: Gradle retries one 3 times over 3 s, then disables the repository, so
@@ -64,6 +103,12 @@ runs:
       run: |
         home="${GRADLE_USER_HOME:-$HOME/.gradle}"
         echo 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' >> "$home/gradle.properties"
+
+    # So no daemon still writes to the Gradle home while the warm-up saves it.
+    - name: Run Gradle without a daemon (warm-up)
+      if: inputs.warm-up == 'true'
+      shell: bash
+      run: echo 'org.gradle.daemon=false' >> "$GRADLE_USER_HOME/gradle.properties"
 
     - name: Name the Kotlin/Native toolchain's cache
       id: konan-key
@@ -119,3 +164,45 @@ runs:
           if ($try -lt 3) { Start-Sleep -Seconds ($try * 60) }
         }
         exit 1
+
+    # Retried like the plugins above. A failed resolution saves nothing: an entry never changes once saved, so a partial
+    # one would stay partial.
+    - name: Resolve every dependency
+      if: inputs.warm-up == 'true' && steps.gradle-home.outputs.cache-hit != 'true' && runner.os != 'Windows'
+      shell: bash
+      env:
+        WARM_UP_ARGS: ${{ inputs.warm-up-args }}
+      run: |
+        read -ra args <<< "$WARM_UP_ARGS"
+        for try in 1 2 3; do
+          ./gradlew resolveDependencies --quiet "${args[@]}" \
+            --init-script .github/resolve-dependencies.init.gradle.kts && exit 0
+          echo "::warning::resolving the dependencies failed, try $try of 3"
+          if ((try < 3)); then sleep $((try * 60)); fi
+        done
+        exit 1
+
+    - name: Resolve every dependency (Windows)
+      if: inputs.warm-up == 'true' && steps.gradle-home.outputs.cache-hit != 'true' && runner.os == 'Windows'
+      shell: pwsh
+      env:
+        WARM_UP_ARGS: ${{ inputs.warm-up-args }}
+      run: |
+        $extra = @($env:WARM_UP_ARGS -split ' ' | Where-Object { $_ })
+        for ($try = 1; $try -le 3; $try++) {
+          .\gradlew.bat resolveDependencies --quiet @extra `
+            --init-script .github/resolve-dependencies.init.gradle.kts
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          Write-Output "::warning::resolving the dependencies failed, try $try of 3"
+          if ($try -lt 3) { Start-Sleep -Seconds ($try * 60) }
+        }
+        exit 1
+
+    - name: Save the Gradle home
+      if: inputs.warm-up == 'true' && steps.gradle-home.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          ${{ steps.gradle-user-home.outputs.path }}/caches
+          ${{ steps.gradle-user-home.outputs.path }}/wrapper
+        key: ${{ steps.gradle-home.outputs.cache-primary-key }}

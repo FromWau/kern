@@ -20,8 +20,32 @@ permissions:
   contents: read
 
 jobs:
+  # Each runner image's jobs start from the Gradle home its warm-up job downloads alone: twenty cold jobs at once meet
+  # Maven Central's 429 and the plugin portal's 409.
+  warm-up-x64:
+    name: Download the dependencies (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+        with:
+          warm-up: 'true'
+          warm-up-args: -Pkern.androidNativeTargets=true -Pkern.linuxArm64Target=true -PkmpDeviceTests=true
+
+  warm-up-arm64:
+    name: Download the dependencies (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+        with:
+          warm-up: 'true'
+
   checks-x64:
     name: Assemble, test names and shared metadata (x64)
+    needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -44,6 +68,7 @@ jobs:
 
   jvm-x64:
     name: JVM (x64)
+    needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -65,6 +90,7 @@ jobs:
   # and Kotlin/Native, and a break on old glibc or musl is cheapest to find on the push that made it.
   libc-matrix:
     name: libc matrix, glibc 2.41, 2.28, 2.26 and musl (x64)
+    needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -89,6 +115,7 @@ jobs:
 
   linux-x64:
     name: linuxX64 (x64)
+    needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -114,6 +141,7 @@ jobs:
 
   node-x64:
     name: JS, wasmJs and WASI on Node.js (x64)
+    needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -132,6 +160,7 @@ jobs:
   # wasmtime runs the WASI tests Node's WASI refuses: a link to a `..` target, file times finer than the second.
   wasmtime-x64:
     name: WASI on wasmtime (x64)
+    needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -150,6 +179,7 @@ jobs:
   # No Android test task compiles a module's Android main code, so this compiles it, and runs the host tests.
   android-x64:
     name: Android, compiled and host tests (x64)
+    needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -167,6 +197,7 @@ jobs:
 
   android-device:
     name: Android, fs, fs-coroutines and env on a managed emulator (x64)
+    needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -198,6 +229,7 @@ jobs:
   # emulators through adb, with the variables each module's linuxX64 test task sets.
   link-android-native:
     name: Link the Android NDK targets (x64)
+    needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -239,7 +271,8 @@ jobs:
   android-native-x86_64:
     name: androidNativeX64 and androidNativeArm64 on an x86_64 emulator
     needs: link-android-native
-    if: ${{ !cancelled() }}
+    # Not when the link job was skipped, as it is after a failed warm-up: there are no binaries to run.
+    if: ${{ !cancelled() && needs.link-android-native.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -268,7 +301,8 @@ jobs:
   android-native-x86:
     name: androidNativeX86 on an x86 emulator
     needs: link-android-native
-    if: ${{ !cancelled() }}
+    # Not when the link job was skipped, as it is after a failed warm-up: there are no binaries to run.
+    if: ${{ !cancelled() && needs.link-android-native.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -295,6 +329,7 @@ jobs:
   # lists them with the working directory and environment its test task would give them.
   link-linux-arm64:
     name: Link linuxArm64 (x64)
+    needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -334,7 +369,8 @@ jobs:
   linux-arm64:
     name: linuxArm64 (arm64)
     needs: link-linux-arm64
-    if: ${{ !cancelled() }}
+    # Not when the link job was skipped, as it is after a failed warm-up: there are no binaries to run.
+    if: ${{ !cancelled() && needs.link-linux-arm64.result != 'skipped' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -356,6 +392,7 @@ jobs:
   # kern:exec starts children on x86_64 Linux alone, and builds its JVM jar's helper with an x86_64 musl-gcc.
   jvm-arm64:
     name: JVM (arm64)
+    needs: warm-up-arm64
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -378,6 +415,7 @@ jobs:
 
   node-arm64:
     name: JS, wasmJs and WASI on Node.js (arm64)
+    needs: warm-up-arm64
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -395,6 +433,7 @@ jobs:
 
   wasmtime-arm64:
     name: WASI on wasmtime (arm64)
+    needs: warm-up-arm64
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
