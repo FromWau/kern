@@ -107,8 +107,7 @@ private fun Path.notASymlink(): Result<Nothing, FileError> =
  *   [FileError.InvalidName] with [NameProblem.DriveRelative] for a drive-relative [target] on Windows;
  *   [FileError.WriteFailed] with the platform's cause when the link could not be made otherwise, such as for a missing
  *   folder to make it in, which is not created and is the cause [SystemCause.NotFound]. Windows native, which is
- *   unverified, needs Developer Mode or the right to make links. Node's WASI makes a link only to a relative [target]
- *   that does not start with `..`: it refuses an absolute one, and one starting with `..` wherever the link is, as
+ *   unverified, needs Developer Mode or the right to make links. WASI refuses an absolute [target] as
  *   [FileError.WriteFailed] with the cause [SystemCause.Denied].
  */
 @OptIn(InternalKernApi::class)

@@ -7,7 +7,6 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeSource
 import kotlin.wasm.ExperimentalWasmInterop
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
@@ -24,14 +23,7 @@ public actual fun currentProcessIdOrNull(): Long? = null
 // Preview1 has no process ids, so no pid file can name a process still running.
 internal actual fun isProcessRunning(pid: Long): Boolean = false
 
-// Node's timer can wake a little before the time asked, so the wait goes on until the monotonic clock says it is up.
-internal actual fun sleepMillis(millis: Long): Boolean {
-    val wakeAt = TimeSource.Monotonic.markNow() + millis.milliseconds
-    while (wakeAt.hasNotPassedNow()) {
-        if (!pollClock(-wakeAt.elapsedNow())) return false
-    }
-    return true
-}
+internal actual fun sleepMillis(millis: Long): Boolean = pollClock(millis.milliseconds)
 
 /** Waits [timeout] by `poll_oneoff` on one relative monotonic clock; false when the call failed. */
 private fun pollClock(timeout: Duration): Boolean = withScopedMemoryAllocator { allocator ->

@@ -99,28 +99,19 @@ internal enum class Right(val bit: Int) {
     val mask: Long get() = 1L shl bit
 
     companion object {
-        // Node's WASI opens for writing when any of these is asked, so a read or a folder open must leave them out.
-        private val writing = listOf(FD_DATASYNC, FD_WRITE, FD_ALLOCATE, FD_FILESTAT_SET_SIZE)
-
-        // Node's WASI opens for reading when any of these is asked, so a write-only open must leave them out.
-        private val reading = listOf(FD_READ, FD_READDIR)
-
         private val all: Long = entries.fold(0L) { rights, right -> rights or right.mask }
 
         /** Every right a file opened for reading and writing may use. */
         val READ_AND_WRITE_FILE: Long = all
 
-        /** The rights of a file opened for reading only. */
-        val READ_FILE: Long = all without writing
+        /** The rights of a file opened for reading only: wasmtime opens for writing wherever [FD_WRITE] is asked. */
+        val READ_FILE: Long = all and FD_WRITE.mask.inv()
 
-        /** The rights of a file opened for writing only. */
-        val WRITE_FILE: Long = all without reading
+        /** The rights of a file opened for writing only: wasmtime opens for reading wherever [FD_READ] is asked. */
+        val WRITE_FILE: Long = all and FD_READ.mask.inv()
 
         /** The rights of a folder opened to look up and list the names in it. */
-        val FOLDER: Long = all without writing
-
-        private infix fun Long.without(rights: List<Right>): Long =
-            rights.fold(this) { left, right -> left and right.mask.inv() }
+        val FOLDER: Long = READ_FILE
     }
 }
 

@@ -71,7 +71,7 @@ internal fun readLinkWithin(
     }
 }
 
-// Null when the target may not fit: Node answers ENOBUFS, and wasmtime fills the buffer, as preview1 lets it.
+// Null when the target may not fit: wasmtime cuts it to the buffer, as preview1 lets it.
 private fun readLinkInto(
     path: Path,
     size: Int,
@@ -83,7 +83,6 @@ private fun readLinkInto(
         val used = allocator.allocate(Int.SIZE_BYTES)
         val errno = pathReadlink(at.fd, name.address, name.length, buffer.address.toInt(), size, used.address.toInt())
         when {
-            errno == Errno.ENOBUFS.wasi -> null
             errno != SUCCESS -> throw wasiFailure(path, errno)
             used.loadInt() >= size -> null
             else -> OsString.fromSystemBytes(buffer.bytes(used.loadInt()))

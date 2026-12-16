@@ -94,7 +94,7 @@ other. Some systems and runtimes hold or pass only UTF-8:
 - **wasmtime** takes every path and name as UTF-8. Creating a name that is not answers
   `InvalidName(path, NameProblem.NotUtf8)`. A folder that holds such a name, made by the host, cannot be listed:
   `list()`, a walk and `deleteRecursively()` answer `UnlistableName(folder)`, while every other entry in it still opens
-  by its name. Node's WASI passes the bytes, so there such a name works as on Linux.
+  by its name.
 - **APFS**, on macOS and iOS, holds only UTF-8 names. Creating one that is not answers
   `InvalidName(path, NameProblem.NotUtf8)`. An SMB, FAT or NFS volume mounted there may hold one, and `fs` reads its
   bytes as the system lists them; this is not tested.
@@ -163,8 +163,7 @@ call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) h
 on Linux. wasmtime takes only UTF-8 names, as [Names that are not UTF-8](#names-that-are-not-utf-8) says.
 
 - **Only what the host pre-opened is there.** A WASI program sees the folders its host hands it, and nothing above
-  them. Node's `WASI` takes them as `preopens`, such as
-  `new WASI({ version: "preview1", preopens: { "/tmp": "/tmp" } })`, and wasmtime as `--dir`, such as `--dir /tmp`.
+  them. wasmtime takes them as `--dir`, such as `--dir /tmp`.
   A path belongs to the pre-opened folder that is the longest whole-name prefix of it, as wasi-libc decides, so with
   `/a` and `/a/b` pre-opened `/a/b/c` is in `/a/b`. A path under no pre-opened folder is not found, `ENOENT` as in
   wasi-libc, and with no folder pre-opened at all every call answers `Unsupported` with `why` `Wasi`.
@@ -180,16 +179,8 @@ on Linux. wasmtime takes only UTF-8 names, as [Names that are not UTF-8](#names-
   `mayExecute()` answers false for every file, since WASI runs no program.
 - **No FIFOs, extended attributes or ACLs.** Preview1 has no call for any of them, so a write by rename drops a
   file's extended attributes and ACL, as on Android and macOS.
-- **Node's WASI keeps modification times to the second**, since it drops the fraction it is given, so `mirrorTo`
-  copies a file again on each run when the source's time has one. wasmtime keeps the whole time. A time before 1970
-  is refused as invalid input, since preview1 holds none.
-- **No link to an absolute target.** Node's WASI refuses one with `EPERM`, and wasmtime refuses one as cap-std
-  does, so that no program on the host follows it out of the sandbox: `createSymlink` answers `WriteFailed` with the
-  cause `Denied`. Node's WASI also refuses a target starting with `..` with `ENOTCAPABLE`, wherever the link is;
-  wasmtime makes it.
+- **No modification time before 1970.** Preview1 holds none, so one is refused as invalid input.
+- **No link to an absolute target.** wasmtime refuses one as cap-std does, so that no program on the host follows it
+  out of the sandbox: `createSymlink` answers `WriteFailed` with the cause `Denied`.
 - **wasmtime syncs no folder.** Its preview1 `fd_sync` takes only a file's descriptor, so a write by rename is not
   followed by a sync of its folder there, as on Windows.
-- **Node's WASI opens a link's target where it was asked not to.** So a read that must not follow a link looks at the
-  name first, and a link swapped in between the look and the open is followed.
-- **Node's WASI lists no folder on a Windows or Android host**, where its `fd_readdir` is `ENOSYS`, so `list()` and a
-  walk fail there. This is unverified here.
