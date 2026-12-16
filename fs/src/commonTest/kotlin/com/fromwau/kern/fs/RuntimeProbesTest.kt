@@ -15,7 +15,7 @@ class RuntimeProbesTest {
     }
 
     @Test
-    fun `every probe answers true off WASI and as its runtime does on WASI`() {
+    fun `every probe answers true off WASI and false on WASI`() {
         val offWasi = !onWasi
         assertEquals(offWasi, chmodHere, "chmodHere")
         assertEquals(offWasi, anyLinkTargetHere, "anyLinkTargetHere")
