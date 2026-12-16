@@ -231,7 +231,8 @@ fun main() {
 - Under Node, output still on its way to a pipe is lost when the process exits. `afterWrites` from
   [`kern:terminal`](../terminal/README.md) calls its block once Node has answered every write, so end from there, as
   above. Everywhere else a write has landed when it returns, and the block runs at once.
-- WASI ends with `proc_exit`, so wasmtime, which runs the module as `wasmtime run your-app.wasm`, ends with the code.
+- WASI ends with `proc_exit`, so wasmtime ends with the code. wasmtime 47.0.0 and newer, which turn on Wasm GC and
+  exception handling by default, run the module as `wasmtime run your-app.wasm`.
 - A browser page has no process to end, so there `exit` throws `UnsupportedOperationException`, as Rust aborts on a
   target without a process.
 

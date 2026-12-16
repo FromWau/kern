@@ -4,7 +4,8 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.path.Path
 
 // Preview1 has no rename that refuses a taken target, so a file is linked to its new name and unlinked from the old
-// one. A folder, which cannot be hard linked, or a link is renamed over the target instead.
+// one. A folder, which cannot be hard linked, or a link, as hard-linking one is unverified on macOS and Windows hosts,
+// is renamed over the target instead.
 internal actual fun renameNoReplace(
     from: Path,
     to: Path,
