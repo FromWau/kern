@@ -761,6 +761,25 @@ class WalkLookupsTest {
         assertOneOf(listOf(fileA(size = 1, viaLink = false), changedAt(dir / "a")), walked)
     }
 
+    @Test
+    fun `a link to a file whose target ends in a slash is dangling even where the system follows it`() {
+        val file = (dir / "app.png").writeRaw("png")
+        val slash = links.makeHolding(dir / "slash.png", "app.png/")
+        // Darwin's stat and realpath follow such a link to the file, against POSIX.
+        val followedToFile = object : WalkLookups by SystemLookups {
+            override fun info(path: Path) = SystemLookups.info(if (path == slash) file else path)
+
+            override fun realOrNull(path: Path) = SystemLookups.realOrNull(if (path == slash) file else path)
+
+            override fun realPath(path: Path) = SystemLookups.realPath(if (path == slash) file else path)
+        }
+        val dangling = listOf(Ok(WalkEntry.Skipped(slash, Path("slash.png"), WalkSkip.DanglingLink)))
+
+        for (symlinks in listOf(Symlinks.Inside, Symlinks.Anywhere)) {
+            assertEquals(dangling, at(slash, walk(symlinks, through = followedToFile)), "$symlinks")
+        }
+    }
+
     /**
      * The file system's lookups with each real path spelled so it is not its folder's spelling joined with its name, as
      * on Windows, where a real path has backslashes and a join puts `/`.

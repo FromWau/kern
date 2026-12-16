@@ -704,10 +704,24 @@ private fun Path.followingLook(
     // A link both before and after the lookup of what it leads to, or else what was read may be a file put there.
     if (!lookups.isLink(this)) return Look.Done(WalkStep.Skip(WalkSkip.Changed))
     return when (led) {
-        // A link that could not be resolved but leads somewhere now is resolved again where its real path is needed.
-        is Result.Success -> Look.Found(led.value, isLink = true, real)
+        is Result.Success -> {
+            // resolvedFrom refuses a target ending in a slash at a file; Darwin's stat follows it there, against POSIX.
+            val notAFolder = resolved == null && led.value.type != FileType.Directory && targetEndsInSlash()
+            when {
+                notAFolder -> Look.Done(WalkStep.Skip(WalkSkip.DanglingLink))
+                // A link not resolved but leading somewhere now is resolved again where its real path is needed.
+                else -> Look.Found(led.value, isLink = true, real)
+            }
+        }
         is Result.Error -> Look.Done(led.error.failedFollowStep())
     }
+}
+
+/** Whether the symlink at this path holds a target ending in a slash, which only a folder answers; false if unread. */
+private fun Path.targetEndsInSlash(): Boolean = try {
+    readLinkTarget(this).endsWithText("/")
+} catch (_: Exception) {
+    false
 }
 
 /**
