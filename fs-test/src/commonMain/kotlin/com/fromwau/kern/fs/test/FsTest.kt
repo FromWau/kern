@@ -149,8 +149,8 @@ public expect fun Path.mkfifo(): EmptyResult<FileError>
  * such as to make a copy look older than its source. Linux and Apple keep it to the microsecond and set the access time
  * to it too; the JVM and Windows keep what the file system keeps. Node on Linux and macOS on x64 or arm64 sets it to
  * the nanosecond through `node:ffi`, leaving the access time; without `node:ffi`, on another CPU, or on a Windows host,
- * it keeps about 240 nanoseconds and sets the access time too. Node's WASI keeps it to the second. The JVM and
- * Android need read access to the file, so there a file of yours with mode `000` is [FileError.WriteFailed].
+ * it keeps about 240 nanoseconds and sets the access time too. The JVM and Android need read access to the file, so
+ * there a file of yours with mode `000` is [FileError.WriteFailed].
  *
  * @return [FileError.NotFound] when nothing is at this path, and for an empty path; [FileError.InvalidName] or
  *   [FileError.NameTooLong] for a path an fs call would refuse; or [FileError.WriteFailed], with the cause an fs call
