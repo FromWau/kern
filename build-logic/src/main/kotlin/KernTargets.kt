@@ -125,7 +125,7 @@ private const val WASI_RUNTIME = "KERN_WASI_RUNTIME"
 @OptIn(ExperimentalWasmDsl::class)
 private fun KotlinMultiplatformExtension.wasiOnNodeAndWasmtime() {
     wasmWasi {
-        // Kotlin deprecates Node for WASI; kern keeps testing WASI on it beside wasmtime until Kotlin removes it.
+        // Kotlin deprecates Node for WASI, which lacks the Wasm component model.
         @Suppress("DEPRECATION")
         nodejs {
             testTask {
