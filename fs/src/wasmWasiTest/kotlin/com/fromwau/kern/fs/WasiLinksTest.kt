@@ -42,8 +42,9 @@ class WasiLinksTest {
     }
 
     @Test
-    fun `a link target of 4095 bytes reads back whole`() {
-        val target = "a/".repeat(2047) + "a"
+    fun `a link target as long as the host holds reads back whole`() {
+        // 4095 bytes on Linux; an Apple host holds at most 1023, still past the first read's 256.
+        val target = "a/".repeat(hostPathMaxBytes / 2 - 1) + "a"
         val link = (dir / "link").symlinkHolding(target)
 
         assertEquals(OsString(target), readLinkTarget(link))

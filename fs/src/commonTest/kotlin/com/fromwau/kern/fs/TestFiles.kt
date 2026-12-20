@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.hardLinkTo
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
@@ -272,6 +273,27 @@ internal const val NO_FOLDER_HELD = "skipped: kern holds no folder open here, it
  */
 internal val rootsHeldOpen: Boolean get() = hostOs != HostOs.Windows
 
+/**
+ * The OS of the machine the tests run on, also under WASI, whose runtime hides it: the build names it there in
+ * `KERN_WASI_HOST`, as Gradle's `os.name`.
+ */
+internal val testHostOs: HostOs by lazy {
+    if (wasiRuntime == null) hostOs else HostOs.of(SystemVariables["KERN_WASI_HOST"].getOrNull())
+}
+
+/** The longest path in bytes this host's system calls take: Apple's PATH_MAX is 1024, Linux's 4096. */
+internal val hostPathMaxBytes: Int
+    get() = if (testHostOs is HostOs.Apple) 1024 else 4096
+
+/**
+ * How many folders named [name] fit below [from] with room for a few more short names, so each path a test hands the
+ * system stays under [hostPathMaxBytes] while two such chains joined pass it.
+ */
+internal fun foldersUnderPathMax(
+    from: Path,
+    name: String,
+): Int = (hostPathMaxBytes - from.toString().encodeToByteArray().size - 64) / (name.encodeToByteArray().size + 1)
+
 /** Why a test of a writer's held root checks nothing where [rootsHeldOpen] is false. */
 internal const val NO_ROOT_HELD = "skipped: a writer holds no root open on Windows"
 
@@ -333,7 +355,7 @@ internal fun osNames(vararg names: String): List<OsString> = names.map(::OsStrin
 /** Whether this file system takes only names in UTF-8, as APFS and wasmtime do. */
 internal val onlyUtf8NamesHere: Boolean
     // Decided by host, never by a probe, so a Linux that stops taking such names fails rather than skips.
-    get() = hostOs is HostOs.Apple ||
+    get() = testHostOs is HostOs.Apple ||
         wasiRuntime == WasiRuntime.Wasmtime
 
 /** Why a test of a name not in UTF-8 checks nothing where [onlyUtf8NamesHere] is true. */

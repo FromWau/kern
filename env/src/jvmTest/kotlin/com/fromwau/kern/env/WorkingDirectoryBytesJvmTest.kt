@@ -1,5 +1,7 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -31,14 +33,19 @@ object DeletedFolderProgram {
     }
 }
 
+/** Why a test that makes a folder not named in UTF-8 checks nothing on an Apple host. */
+private const val NO_SUCH_NAME_HERE = "skipped: APFS holds no name not in UTF-8"
+
 class WorkingDirectoryBytesJvmTest {
     @Test
     fun `a working directory not in UTF-8 comes back byte for byte`() {
+        if (hostOs is HostOs.Apple) return println(NO_SUCH_NAME_HERE)
         assertEquals(listOf("636166e9"), inFolderNamedCafE9("C.UTF-8").printed())
     }
 
     @Test
     fun `a working directory not in UTF-8 comes back byte for byte under a C locale`() {
+        if (hostOs is HostOs.Apple) return println(NO_SUCH_NAME_HERE)
         assertEquals(listOf("636166e9"), inFolderNamedCafE9("C").printed())
     }
 

@@ -149,6 +149,7 @@ class NioPathsJvmTest {
 
     @Test
     fun `a name that is not UTF-8 lists back as the bytes it was created with`() {
+        if (hostOs is HostOs.Apple) return println(NO_SUCH_NAME_HERE)
         val dir = Files.createTempDirectory("kern-nio-paths")
         try {
             val created = Path(OsString("$dir/") + cafe)
@@ -161,6 +162,7 @@ class NioPathsJvmTest {
 
     @Test
     fun `a name the C locale cannot spell still crosses to nio exactly`() {
+        if (hostOs is HostOs.Apple) return println(NO_SUCH_NAME_HERE)
         val dir = Files.createTempDirectory("kern-nio-paths")
         try {
             val run = runToEnd(
@@ -176,6 +178,7 @@ class NioPathsJvmTest {
 
     @Test
     fun `a relative path crosses exactly in a working directory that is not UTF-8 under any locale`() {
+        if (hostOs is HostOs.Apple) return println(NO_SUCH_NAME_HERE)
         val dir = Files.createTempDirectory("kern-nio-paths")
         try {
             for (locale in listOf("C", "C.UTF-8")) {
@@ -202,6 +205,9 @@ class NioPathsJvmTest {
     private fun Ended.printed(): List<String> =
         output.lines().filter { it.isNotBlank() && !it.startsWith("Picked up") }
 }
+
+/** Why a test that makes a name not in UTF-8 checks nothing on an Apple host. */
+private const val NO_SUCH_NAME_HERE = "skipped: APFS holds no name not in UTF-8"
 
 class SpelledBytesTest {
     private val big5 = Charset.forName("Big5")

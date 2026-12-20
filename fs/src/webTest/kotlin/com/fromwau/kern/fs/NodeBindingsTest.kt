@@ -81,6 +81,7 @@ class NodeBindingsTest {
 
     @Test
     fun `a name that is not UTF-8 lists and walks on Node by its bytes`() {
+        if (onlyUtf8NamesHere) return println(ONLY_UTF8_NAMES)
         nodeWriteFileWithByte(dir.toString(), prefix = "a", byte = 0xFF, suffix = "b")
         val listed = dir / OsString.fromEncodedBytesOrNull(byteArrayOf(0x61, 0xFF.toByte(), 0x62))!!
 

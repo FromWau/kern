@@ -117,9 +117,12 @@ fun NamedDomainObjectContainer<KotlinSourceSet>.whenPresent(
 /** Names the WASI runtime to the tests, whose answers differ by runtime where preview1 leaves a call open. */
 private const val WASI_RUNTIME = "KERN_WASI_RUNTIME"
 
+/** Names the host's OS to the tests, as Gradle's `os.name`: a WASI runtime hides it, and file systems differ by host. */
+private const val WASI_HOST = "KERN_WASI_HOST"
+
 /**
  * WASI on Node.js, whose test run silences every Node `ExperimentalWarning`, WASI's own among them, and on wasmtime.
- * Each test run sees the environment Gradle runs in, and [WASI_RUNTIME].
+ * Each test run sees the environment Gradle runs in, [WASI_RUNTIME] and [WASI_HOST].
  */
 @OptIn(ExperimentalWasmDsl::class)
 private fun KotlinMultiplatformExtension.wasiOnNodeAndWasmtime() {
@@ -128,12 +131,14 @@ private fun KotlinMultiplatformExtension.wasiOnNodeAndWasmtime() {
             testTask {
                 nodeJsArgs += "--disable-warning=ExperimentalWarning"
                 environment(WASI_RUNTIME, "node")
+                environment(WASI_HOST, System.getProperty("os.name"))
             }
         }
         wasmtime {
             testTask {
                 wasmtimeArgs.addAll("-S", "inherit-env")
                 environment(WASI_RUNTIME, "wasmtime")
+                environment(WASI_HOST, System.getProperty("os.name"))
             }
         }
     }

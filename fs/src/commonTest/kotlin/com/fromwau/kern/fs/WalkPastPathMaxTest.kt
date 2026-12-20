@@ -16,11 +16,12 @@ class WalkPastPathMaxTest {
     private val lower = dir / "lower"
     private val links = TestLinks()
     private val name = "d".repeat(200)
+    private val levels = foldersUnderPathMax(upper, name)
 
     /** Where [lower] is moved to, below [upper]'s own folders, so its real path passes PATH_MAX. */
     private val lowerMoved = chain(upper) / "lower"
 
-    private fun chain(from: Path): Path = (1..LEVELS).fold(from) { path, _ -> path / name }
+    private fun chain(from: Path): Path = (1..levels).fold(from) { path, _ -> path / name }
 
     @AfterTest
     fun cleanUp() {
@@ -41,8 +42,8 @@ class WalkPastPathMaxTest {
         fileCalls.move(lower, lowerMoved)
         val hop = links.make(dir / "hop", chain(upper))
         createDirectoriesRaw(root)
-        val deep = links.make(root / "deep", Path("..", hop.nameOrEmpty().toString(), "lower", *Array(LEVELS) { name }))
-        assertTrue((chain(lowerMoved).toString()).encodeToByteArray().size > PATH_MAX_BYTES)
+        val deep = links.make(root / "deep", Path("..", hop.nameOrEmpty().toString(), "lower", *Array(levels) { name }))
+        assertTrue((chain(lowerMoved).toString()).encodeToByteArray().size > hostPathMaxBytes)
 
         val walked = root.walkTopDown(Symlinks.Anywhere).assertSuccess().toList()
 
@@ -60,12 +61,5 @@ class WalkPastPathMaxTest {
             seen.sorted(),
             "walked under $deep",
         )
-    }
-
-    private companion object {
-        /** Folders of 200 bytes each on either side of the move, so their sum passes [PATH_MAX_BYTES]. */
-        const val LEVELS = 12
-
-        const val PATH_MAX_BYTES = 4096
     }
 }

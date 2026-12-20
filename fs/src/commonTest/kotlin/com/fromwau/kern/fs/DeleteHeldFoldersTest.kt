@@ -19,11 +19,12 @@ class DeleteHeldFoldersTest {
     private val name = "d".repeat(200)
     private val upper = dir / "upper"
     private val lower = dir / "lower"
+    private val levels = foldersUnderPathMax(upper, name)
 
     /** Where [lower] is moved to, below [upper]'s own folders, so its real path passes PATH_MAX. */
     private val lowerMoved = chain(upper) / "lower"
 
-    private fun chain(from: Path): Path = (1..LEVELS).fold(from) { path, _ -> path / name }
+    private fun chain(from: Path): Path = (1..levels).fold(from) { path, _ -> path / name }
 
     @AfterTest
     fun cleanUp() {
@@ -73,7 +74,7 @@ class DeleteHeldFoldersTest {
         (deepest / "inner" / "g").writeRaw("g")
         // Each path handed to the system stays short: the move names both ends by paths under PATH_MAX.
         fileCalls.move(lower, lowerMoved)
-        assertTrue(chain(lowerMoved).toString().encodeToByteArray().size > PATH_MAX_BYTES)
+        assertTrue(chain(lowerMoved).toString().encodeToByteArray().size > hostPathMaxBytes)
 
         assertEquals(Ok(Unit), upper.deleteRecursively())
         assertFalse(followedExists(upper))
@@ -113,10 +114,5 @@ class DeleteHeldFoldersTest {
         ) = inner.remove(name, folder)
 
         override fun close() = inner.close()
-    }
-
-    private companion object {
-        /** Folders of 200 bytes each on either side of the move, so their sum passes PATH_MAX. */
-        const val LEVELS = 12
     }
 }

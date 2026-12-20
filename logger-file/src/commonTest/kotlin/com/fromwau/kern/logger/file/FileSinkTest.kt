@@ -7,6 +7,7 @@ import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.fs.realPath
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.CloseError
@@ -117,7 +118,9 @@ class FileSinkTest {
         val writer = state.writer().assertSuccess()
 
         assertEquals("file:logs/app.log", FileSink(Path("logs/app.log")).name)
-        assertEquals(FileSink(Path(state, "app.log")).name, FileSink(writer, "app.log").name)
+        // The writer's root is the folder's real path: a temp folder reached through a link, as macOS's is, differs.
+        val real = state.realPath().assertSuccess()
+        assertEquals(FileSink(Path(real, "app.log")).name, FileSink(writer, "app.log").name)
         writer.close()
     }
 

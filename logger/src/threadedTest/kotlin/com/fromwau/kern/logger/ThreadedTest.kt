@@ -596,7 +596,8 @@ class ThreadedTest {
         val installed = logger.addOrFail(slow)
         repeat(5) { logger.tag("app").i { "entry $it" } }
 
-        val closed = withContext(Dispatchers.Default) { installed.close(300.milliseconds) }
+        // Midway between the second write and the third, so a slow runner's late start still finishes one.
+        val closed = withContext(Dispatchers.Default) { installed.close(500.milliseconds) }
 
         val timedOut = closed.assertError<CloseError>().errors.getValue(installed.name).single() as SinkError.TimedOut
         val pending = timedOut.pending
@@ -1198,16 +1199,17 @@ class ThreadedTest {
 
     @Test
     fun `a removed sink whose slow writes all return drains everything however long it takes`() = runTest {
-        val logger = testLogger(retireTimeout = 200.milliseconds)
+        // Each write well inside the give-up, as a slow runner's sleeps overshoot, and all of them together past it.
+        val logger = testLogger(retireTimeout = 500.milliseconds)
         val slow = Recorder(name = "slow", onWrite = { val _ = runBlockingOrNull { delay(100.milliseconds) } })
         val installed = logger.addOrFail(slow)
-        repeat(5) { logger.tag("app").i { "entry $it" } }
+        repeat(10) { logger.tag("app").i { "entry $it" } }
 
         logger.removeOrFail(slow)
         eventually { installed.state.value != SinkState.Draining }
 
         assertEquals(SinkState.Closed, installed.state.value)
-        assertEquals(List(5) { "entry $it" }, slow.messages)
+        assertEquals(List(10) { "entry $it" }, slow.messages)
         assertEquals(SinkHealth(), installed.health.value)
     }
 

@@ -104,7 +104,7 @@ class JvmBrokenPipeTest {
     fun `find -print0 output read as NUL records comes name by name with its exact bytes`() {
         val child = javaCommand(JvmNulRecordsChild::class).joinToString(" ") { it.shellQuoted() }
         val input = "printf 'a b\\000caf\\351\\000new\\nline\\000\\000last'"
-        val process = ProcessBuilder("sh", "-c", "$input | timeout -s KILL 60 $child").start()
+        val process = startPiped(input, child)
         try {
             val output = process.inputStream.bufferedReader().readText()
             if (!process.waitFor(90, TimeUnit.SECONDS)) fail("the child did not exit")
@@ -124,19 +124,16 @@ class JvmBrokenPipeTest {
     fun `records written back with their separator copy the input byte for byte as head -z does`() {
         val child = javaCommand(JvmCopyRecordsChild::class).joinToString(" ") { it.shellQuoted() }
         for ((input, bytes) in listOf("printf 'a\\000b'" to "a\u0000b", "printf 'a\\000b\\000'" to "a\u0000b\u0000")) {
-            val headZ = ProcessBuilder("sh", "-c", "$input | head -z").start()
-            val process = ProcessBuilder("sh", "-c", "$input | timeout -s KILL 60 $child").start()
+            // The bytes GNU `head -z` gives; macOS's head has no -z.
+            val process = startPiped(input, child)
             try {
-                val expected = headZ.inputStream.readAllBytes()
                 val output = process.inputStream.readAllBytes()
                 if (!process.waitFor(90, TimeUnit.SECONDS)) fail("the child did not exit")
 
                 assertEquals(0, process.exitValue(), process.errorStream.bufferedReader().readText())
                 assertContentEquals(bytes.encodeToByteArray(), output, input)
-                assertContentEquals(expected, output, input)
             } finally {
                 process.destroyForcibly()
-                headZ.destroyForcibly()
             }
         }
     }
@@ -144,7 +141,7 @@ class JvmBrokenPipeTest {
     @Test
     fun `the first line of an input that never ends comes and the program ends as head -n 1 does`() {
         val child = javaCommand(JvmFirstLineChild::class).joinToString(" ") { it.shellQuoted() }
-        val process = ProcessBuilder("sh", "-c", "yes | timeout -s KILL 60 $child").start()
+        val process = startPiped("yes", child)
         try {
             val output = process.inputStream.bufferedReader().readText()
             if (!process.waitFor(90, TimeUnit.SECONDS)) fail("the child did not exit")
@@ -181,5 +178,25 @@ class JvmBrokenPipeTest {
             process.destroyForcibly()
             stderrFile.delete()
         }
+    }
+
+    /**
+     * Starts `input | child` in a shell. After 60 s it is killed with every process it started, so a read of its output
+     * ends: killing the shell alone leaves the child holding the pipe. No `timeout`, which macOS lacks.
+     */
+    private fun startPiped(
+        input: String,
+        child: String,
+    ): Process {
+        val process = ProcessBuilder("sh", "-c", "$input | $child").start()
+        val watchdog = Thread {
+            if (!process.waitFor(60, TimeUnit.SECONDS)) {
+                process.descendants().forEach { it.destroyForcibly() }
+                process.destroyForcibly()
+            }
+        }
+        watchdog.isDaemon = true
+        watchdog.start()
+        return process
     }
 }
