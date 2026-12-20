@@ -16,12 +16,11 @@ internal const val SUCCESS = 0
 internal fun wasiFailure(
     path: Path,
     errno: Int,
-): OsCallFailure = OsCallFailure(
-    SystemCause.ofErrno(errno),
-    path,
-    Errno.hereOrNull(errno)?.name ?: "errno $errno",
-    errno,
-)
+): OsCallFailure {
+    // Node's WASI layer, uvwasi, has no EILSEQ and answers ENOSYS for it, as when APFS refuses a name not in UTF-8.
+    val meant = if (errno == Errno.ENOSYS.wasi && path.toStringOrNull() == null) Errno.EILSEQ.wasi else errno
+    return OsCallFailure(SystemCause.ofErrno(meant), path, Errno.hereOrNull(errno)?.name ?: "errno $errno", meant)
+}
 
 internal actual fun Throwable.platformCause(): SystemCause =
     if (this is NativeUnavailableFailure) SystemCause.Unsupported else SystemCause.Other

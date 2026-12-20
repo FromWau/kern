@@ -2,10 +2,12 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 
 class WasiCallsTest {
     private val preopen = Path("/tmp")
@@ -31,6 +33,25 @@ class WasiCallsTest {
             closeFd(fd, preopen)
         }
         assertEquals(if (wasiRuntime == WasiRuntime.Node) 0 else Errno.EBADF.wasi, errno)
+    }
+
+    /** Node's WASI layer, uvwasi, has no EILSEQ: APFS refusing such a name reaches the module as ENOSYS. */
+    @Test
+    fun `an ENOSYS at a path not in UTF-8 is the refusal of that name, InvalidName NotUtf8`() {
+        val path = Path(assertNotNull(OsString.fromEncodedBytesOrNull(byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte()))))
+        val failure = wasiFailure(path, Errno.ENOSYS.wasi)
+
+        assertEquals(FileError.InvalidName(path, NameProblem.NotUtf8), failure.notUtf8At(path))
+        assertEquals("ENOSYS", failure.words)
+    }
+
+    @Test
+    fun `an ENOSYS at a path in UTF-8 stays a call the runtime does not have`() {
+        val path = Path("/tmp/caf\u00E9")
+        val failure = wasiFailure(path, Errno.ENOSYS.wasi)
+
+        assertEquals(null, failure.notUtf8At(path))
+        assertEquals(SystemCause.Unsupported to Errno.ENOSYS.wasi, failure.ioCause to failure.errno)
     }
 
     @Test
