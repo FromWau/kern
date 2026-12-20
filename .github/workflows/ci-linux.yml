@@ -31,7 +31,10 @@ jobs:
       - uses: ./.github/actions/setup-build
         with:
           warm-up: 'true'
-          warm-up-args: -Pkern.androidNativeTargets=true -Pkern.linuxArm64Target=true -PkmpDeviceTests=true
+          # The libc matrix's init script adds the JUnit launcher it runs the JVM tests with.
+          warm-up-args: >-
+            -Pkern.androidNativeTargets=true -Pkern.linuxArm64Target=true -PkmpDeviceTests=true
+            -I .github/libc-matrix/jvm-test-launch.init.gradle.kts
 
   warm-up-arm64:
     name: Download the dependencies (arm64)

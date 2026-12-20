@@ -31,8 +31,10 @@ gradle.lifecycle.beforeProject {
         // Resolved in the action, not declared as inputs: an input's build dependencies would compile the projects
         // it depends on. External components alone, as a project's own artifacts are not built here.
         // The Kotlin/Native toolchain's archive too: every build resolves it, even where ~/.konan holds it unpacked.
+        // AGP's androidJdkImage holds only a file of the Android SDK, and asks for the SDK's location even when lenient:
+        // on the arm64 image, which has no SDK, it fails the warm-up and would download nothing anywhere.
         val artifacts = project.configurations
-            .filter { it.isCanBeResolved }
+            .filter { it.isCanBeResolved && it.name != "androidJdkImage" }
             .map { configuration ->
                 configuration.name to configuration.incoming.artifactView {
                     lenient(true)
