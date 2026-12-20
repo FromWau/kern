@@ -333,7 +333,7 @@ internal fun osNames(vararg names: String): List<OsString> = names.map(::OsStrin
 /** Whether this file system takes only names in UTF-8, as APFS and wasmtime do. */
 internal val onlyUtf8NamesHere: Boolean
     // Decided by host, never by a probe, so a Linux that stops taking such names fails rather than skips.
-    get() = hostOs in setOf(HostOs.MacOs, HostOs.Ios, HostOs.TvOs, HostOs.WatchOs) ||
+    get() = hostOs is HostOs.Apple ||
         wasiRuntime == WasiRuntime.Wasmtime
 
 /** Why a test of a name not in UTF-8 checks nothing where [onlyUtf8NamesHere] is true. */

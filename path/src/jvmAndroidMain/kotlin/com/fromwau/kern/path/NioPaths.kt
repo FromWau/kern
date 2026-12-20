@@ -93,7 +93,7 @@ internal fun String.spelledBytesOrNull(charset: Charset?): ByteArray? {
     if (charset == null) return null
     if (charset != Charsets.UTF_8 && any { it.code >= 0x80 } && !charset.readsOneByteEach()) return null
     // JDK 17 on macOS turns every path beyond ASCII into NFD; 21 does when `jdk.nio.path.useNormalizationFormD` is set.
-    if (hostOs == HostOs.MacOs && any { it.code >= 0x80 }) return null
+    if (hostOs == HostOs.Apple.MacOs && any { it.code >= 0x80 }) return null
     if (contains(REPLACEMENT)) return null
     val bytes = toByteArray(charset)
     return bytes.takeIf { String(it, charset) == this }

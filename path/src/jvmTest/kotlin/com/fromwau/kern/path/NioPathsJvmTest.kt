@@ -209,7 +209,7 @@ class SpelledBytesTest {
     @Test
     fun `text beyond ASCII is spelled in UTF-8 without a file system call off macOS`() {
         val spelled = "größe".spelledBytesOrNull(Charsets.UTF_8)
-        if (hostOs == HostOs.MacOs) assertNull(spelled) else assertTrue(spelled.contentEquals("größe".toByteArray()))
+        if (hostOs == HostOs.Apple.MacOs) assertNull(spelled) else assertTrue(spelled.contentEquals("größe".toByteArray()))
     }
 
     @Test
@@ -220,7 +220,7 @@ class SpelledBytesTest {
     @Test
     fun `text beyond ASCII is spelled in a charset of one byte per character without a file system call off macOS`() {
         val spelled = "café".spelledBytesOrNull(Charsets.ISO_8859_1)
-        if (hostOs == HostOs.MacOs) assertNull(spelled) else assertTrue(spelled.contentEquals(cafe.encodedBytes()))
+        if (hostOs == HostOs.Apple.MacOs) assertNull(spelled) else assertTrue(spelled.contentEquals(cafe.encodedBytes()))
     }
 
     @Test

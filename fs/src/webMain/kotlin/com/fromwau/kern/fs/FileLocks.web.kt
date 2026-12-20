@@ -55,7 +55,7 @@ internal fun nodeLockUnavailable(
     when (os) {
         // LockFileEx takes a HANDLE, which Node's descriptors do not give.
         HostOs.Windows -> NativeUnavailable.NodeOnWindows
-        HostOs.Linux, HostOs.MacOs -> ffiAnswer()
+        HostOs.Linux, HostOs.Apple.MacOs -> ffiAnswer()
         // kern knows the C library's name and errno call only of Linux and macOS.
         else -> NativeUnavailable.NodeOnOtherSystem
     }

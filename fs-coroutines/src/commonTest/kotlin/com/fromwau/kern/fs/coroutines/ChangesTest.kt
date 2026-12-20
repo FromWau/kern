@@ -149,7 +149,7 @@ class ChangesTest {
 
     @Test
     fun `a file in a folder whose name is not text is watched by the bytes of both names`() {
-        if (hostOs in setOf(HostOs.MacOs, HostOs.Ios, HostOs.TvOs, HostOs.WatchOs)) {
+        if (hostOs is HostOs.Apple) {
             return println("skipped: APFS takes only names in UTF-8")
         }
         // `caf`, the byte E9 and `.txt`, which a Windows host cannot hold, and `caf`, a lone surrogate and `.txt`.

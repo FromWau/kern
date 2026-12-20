@@ -33,7 +33,7 @@ class NodeTimesTest {
 
     @Test
     fun `setLastModified reads back to the nanosecond and leaves the access time`() {
-        if (hostOs != HostOs.Linux && hostOs != HostOs.MacOs) return
+        if (hostOs != HostOs.Linux && hostOs != HostOs.Apple.MacOs) return
         val file = newFile("a.txt")
         val accessed = accessNanos(nodeFs, file.toString())
 
@@ -45,7 +45,7 @@ class NodeTimesTest {
 
     @Test
     fun `an open file's modified time reads back to the nanosecond and leaves the access time`() {
-        if (hostOs != HostOs.Linux && hostOs != HostOs.MacOs) return
+        if (hostOs != HostOs.Linux && hostOs != HostOs.Apple.MacOs) return
         val file = newFile("b.txt")
         val accessed = accessNanos(nodeFs, file.toString())
 
@@ -68,7 +68,7 @@ class NodeTimesTest {
 
     @Test
     fun `a failed time call on an open file is typed by its errno`() {
-        if (hostOs != HostOs.Linux && hostOs != HostOs.MacOs) return
+        if (hostOs != HostOs.Linux && hostOs != HostOs.Apple.MacOs) return
         val file = newFile("c.txt")
         val fd = nodeFs.openSync(file.toNodeBuffer(), nodeFs.constants.O_RDONLY, 0)
         nodeFs.closeSync(fd)

@@ -47,8 +47,8 @@ private sealed interface LibcOutcome {
 private val libcOutcome: LibcOutcome by lazy {
     val ffi = builtinModuleOrNull("node:ffi") ?: return@lazy LibcOutcome.Unavailable(NativeUnavailable.NodeWithoutFfi)
     val wide = nodeProcessArch() in WIDE_CPUS
-    val exact = wide && (hostOs == HostOs.Linux || hostOs == HostOs.MacOs)
-    val opening = openLibc(ffi, wide, exact, hostOs == HostOs.Linux, hostOs == HostOs.MacOs)
+    val exact = wide && (hostOs == HostOs.Linux || hostOs == HostOs.Apple.MacOs)
+    val opening = openLibc(ffi, wide, exact, hostOs == HostOs.Linux, hostOs == HostOs.Apple.MacOs)
     val calls = opening.calls
     when {
         calls != null -> LibcOutcome.Loaded(calls)

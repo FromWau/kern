@@ -40,7 +40,7 @@ internal actual fun openFolderWaker(
     above: Map<Path, Set<OsString>>?,
 ): FolderWatch {
     if (!testWatchService.get()) inotify?.let { return it.subscribe(folders, above) }
-    if (hostOs == HostOs.MacOs) return WatchRefusal(SystemCause.Unsupported, errno = null)
+    if (hostOs == HostOs.Apple.MacOs) return WatchRefusal(SystemCause.Unsupported, errno = null)
     val service = try {
         FileSystems.getDefault().newWatchService()
     } catch (e: Exception) {

@@ -16,7 +16,7 @@ class NodeFileInfoTest {
     @Test
     fun `Node on Linux or macOS reports the permission bits of the mode`() {
         assertEquals(Permissions(0b110_100_100), regular644.toFileInfo(HostOs.Linux).permissions)
-        assertEquals(Permissions(0b110_100_100), regular644.toFileInfo(HostOs.MacOs).permissions)
+        assertEquals(Permissions(0b110_100_100), regular644.toFileInfo(HostOs.Apple.MacOs).permissions)
     }
 }
 

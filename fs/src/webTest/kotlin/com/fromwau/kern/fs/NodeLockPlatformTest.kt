@@ -16,7 +16,7 @@ class NodeLockPlatformTest {
     fun `a Node on Linux or macOS defers to the node ffi check`() {
         val injected = NativeUnavailable.FfiDenied
         assertEquals(injected, nodeLockUnavailable(HostOs.Linux) { injected })
-        assertEquals(injected, nodeLockUnavailable(HostOs.MacOs) { injected })
+        assertEquals(injected, nodeLockUnavailable(HostOs.Apple.MacOs) { injected })
     }
 
     @Test

@@ -9,7 +9,7 @@ class NodeAttributeHostTest {
 
     @Test
     fun `a Node on a system that is not Linux does not load node ffi for attributes`() {
-        listOf(HostOs.MacOs, HostOs.Windows, HostOs.Other, HostOs.Android).forEach { os ->
+        listOf(HostOs.Apple.MacOs, HostOs.Windows, HostOs.Other, HostOs.Android).forEach { os ->
             assertNull(nodeAttributeCalls(os, "x64", ::neverLoaded))
         }
     }
