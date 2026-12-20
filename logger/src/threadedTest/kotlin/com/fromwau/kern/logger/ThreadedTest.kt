@@ -368,7 +368,11 @@ class ThreadedTest {
         withContext(Dispatchers.Default) {
             val loggers = List(4) {
                 launch {
-                    while (isActive) logger.tag("app").i { "entry" }
+                    while (isActive) {
+                        logger.tag("app").i { "entry" }
+                        // A runner has as many Default threads as loggers here: without it the body never resumes.
+                        yield()
+                    }
                 }
             }
             repeat(300) {
