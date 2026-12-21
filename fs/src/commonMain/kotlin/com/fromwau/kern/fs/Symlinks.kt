@@ -372,10 +372,16 @@ internal fun Path.realPath(
     systemReads: (Path) -> Path = { it },
 ): Result<Path, FileError.LookupError> {
     if (dotDotByName && Component.ParentDir in components()) {
-        val linuxOrder = canonicalPath(dotDotByName, systemReads).getOrElse { return Err(it) }
-        return linuxOrder.realPath(dotDotByName, systemReads).mapError { error ->
-            if (error is FileError.NotFound) FileError.NotFound(this) else error
-        }
+        // Linux names the asked path in an error, not the one with each `..` taken away.
+        return canonicalPath(dotDotByName, systemReads)
+            .flatMap { linuxOrder -> linuxOrder.realPath(dotDotByName, systemReads) }
+            .mapError { error ->
+                when (error) {
+                    is FileError.NotFound -> FileError.NotFound(this)
+                    is FileError.Inaccessible -> error.copy(path = this)
+                    else -> error
+                }
+            }
     }
     return systemReads(this).metadata().flatMap {
         try {

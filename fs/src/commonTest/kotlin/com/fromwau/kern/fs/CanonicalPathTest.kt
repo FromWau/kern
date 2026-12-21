@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.hostFlavour
@@ -160,4 +161,23 @@ class CanonicalPathTest {
 
         assertEquals(Ok(real / "t" / "x"), (dir / "a" / ".." / "l" / "x").canonicalPathAsWin32())
     }
+
+    @Test
+    fun `a dot dot path under a folder it may not search is Inaccessible by its own name when dot dot goes by name`() {
+        if (!chmodHere) return println(NO_CHMOD)
+        createDirectoriesRaw(dir / "a")
+        val locked = dir / "locked"
+        createDirectoriesRaw(locked / "inner")
+        val path = dir / "a" / ".." / "locked" / "inner"
+
+        locked.whileUnlistable {
+            val byName = path.realPath(dotDotByName = true) { it.byNames() }
+            val plain = path.realPath()
+            assertEquals(path to SystemCause.Denied, byName.inaccessibleOrNull())
+            assertEquals(path to SystemCause.Denied, plain.inaccessibleOrNull())
+        }
+    }
+
+    private fun Result<Path, FileError.LookupError>.inaccessibleOrNull(): Pair<Path, SystemCause>? =
+        ((this as? Result.Error)?.error as? FileError.Inaccessible)?.let { it.path to it.cause }
 }
