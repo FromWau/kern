@@ -132,8 +132,8 @@ class JvmBrokenPipeTest {
     @Test
     fun `records written back with their separator copy the input byte for byte as head -z does`() {
         val child = javaCommand(JvmCopyRecordsChild::class).joinToString(" ") { it.shellQuoted() }
+        // The bytes GNU `head -z` gives, written out as macOS's head has no -z.
         for ((input, bytes) in listOf("printf 'a\\000b'" to "a\u0000b", "printf 'a\\000b\\000'" to "a\u0000b\u0000")) {
-            // The bytes GNU `head -z` gives; macOS's head has no -z.
             val process = startPiped(input, child)
             try {
                 val output = process.inputStream.readAllBytes()
