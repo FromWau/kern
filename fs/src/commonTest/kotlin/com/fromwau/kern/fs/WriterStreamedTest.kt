@@ -236,7 +236,7 @@ class WriterStreamedTest {
 
     @Test
     fun `a private root others may read once fill returns is Refused and places nothing`() {
-        if (!chmodHere) return println(NO_CHMOD)
+        if (!hasPermissions()) return println("skipped: only POSIX modes let others read a folder")
         val folder = rootPath / "p"
         val private = writer.privateWriter("p").assertSuccess()
         (folder / "notes.txt").writeRaw("old")
