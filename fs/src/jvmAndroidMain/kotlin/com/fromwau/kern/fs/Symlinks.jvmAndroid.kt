@@ -1,16 +1,16 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.text.InternalKernApi
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
-import com.fromwau.kern.path.Flavour
-import com.fromwau.kern.path.hostFlavour
 
 // A name java.nio cannot parse, as Windows refuses one holding `<` or `?`, can be no link.
 internal actual fun isSymlink(path: Path): Boolean = try {

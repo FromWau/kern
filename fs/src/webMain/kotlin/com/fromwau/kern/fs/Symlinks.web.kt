@@ -1,11 +1,11 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.text.InternalKernApi
-import com.fromwau.kern.path.Flavour
-import com.fromwau.kern.path.hostFlavour
 
 internal actual fun createLink(
     path: Path,

@@ -1,8 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.hardLinkTo
-import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
@@ -297,7 +297,7 @@ internal fun foldersUnderPathMax(
 ): Int = (hostPathMaxBytes - from.toString().encodeToByteArray().size - 64) / (name.encodeToByteArray().size + 1)
 
 /** Why a test of a writer's held root checks nothing where [rootsHeldOpen] is false. */
-internal const val NO_ROOT_HELD = "skipped: a writer holds no root open on Windows"
+internal const val NO_ROOT_HELD = "skipped: a writer holds no root open on Windows or WASI"
 
 /** Whether this runtime takes an OS lock on a file, which WASI does not. */
 internal val locksHere: Boolean
