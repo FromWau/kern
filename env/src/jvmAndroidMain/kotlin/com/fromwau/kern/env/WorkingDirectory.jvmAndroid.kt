@@ -1,8 +1,6 @@
 package com.fromwau.kern.env
 
-import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
@@ -51,7 +49,8 @@ internal fun workingDirectoryWithoutProc(getcwd: Getcwd? = foreignGetcwd): Resul
     } catch (_: NoSuchFileException) {
         false
     } catch (_: AccessDeniedException) {
-        return Err(WorkingDirectoryError.Refused(SystemCause.Denied, Errno.EACCES.valueHere()!!))
+        // As getcwd, which names a folder under one that may not be searched.
+        true
     } catch (_: IOException) {
         return Err(WorkingDirectoryError.Refused(SystemCause.Other, NO_ERRNO))
     }

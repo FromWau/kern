@@ -156,8 +156,8 @@ val folder: Path = workingDirectory().getOrElse { Path(".") }
   or puts `Enable-Native-Access: ALL-UNNAMED` in an executable jar's manifest.
 - A JDK before 22, one that denies native access, and every JVM on Windows answer `user.dir`, set at start and
   decoded as the JDK decodes it. Once `.` is no longer that folder, deleted or moved since the start, they answer
-  `WorkingDirectoryError.Deleted`. A folder above it that may not be searched is `WorkingDirectoryError.Refused` with
-  `SystemCause.Denied`, as `getcwd` answers.
+  `WorkingDirectoryError.Deleted`. Under a folder that may not be searched, where `.` cannot be checked, they name the
+  folder they started in, as `getcwd` does.
 - Node asks `process.cwd()`, which keeps the name it last read and reads again after `process.chdir`, so it still
   names a folder deleted after that read. Only when that name holds `�` (U+FFFD) does it read the bytes again, through
   `fs.realpathSync.native`.

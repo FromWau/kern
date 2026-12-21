@@ -1,10 +1,7 @@
 package com.fromwau.kern.env
 
-import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.HostOs
-import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.hostOs
-import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
@@ -145,8 +142,10 @@ class WorkingDirectoryBytesJvmTest {
     }
 
     @Test
-    fun `a working directory under a folder that cannot be searched is Refused where there is no proc nor FFM`() {
+    fun `a working directory under a folder that cannot be searched is named where there is no proc nor FFM`() {
         if (hostOs == HostOs.Windows) return println("skipped: Windows has no search right on a folder")
+        // Root searches a folder whatever its mode, so the folder above would not refuse.
+        if (System.getProperty("user.name") == "root") return println("skipped: root searches every folder")
         val dir = Files.createTempDirectory("kern-env-cwd").toRealPath()
         val locked = dir.resolve("locked")
         try {
@@ -154,8 +153,7 @@ class WorkingDirectoryBytesJvmTest {
             val program = LockedParentWithoutProcOrFfmProgram::class
             val run = runToEnd(javaCommand(program, locked.toString()), directory = File(inside))
             assertEquals(0, run.code, run.output)
-            val refused = Err(WorkingDirectoryError.Refused(SystemCause.Denied, Errno.EACCES.valueHere()!!))
-            assertEquals(listOf(refused.toString()), run.printed())
+            assertEquals(listOf(Ok(Path(inside)).toString()), run.printed())
         } finally {
             locked.toFile().setExecutable(true, false)
             deleteTree(dir)

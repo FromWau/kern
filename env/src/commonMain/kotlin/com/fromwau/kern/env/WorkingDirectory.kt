@@ -24,8 +24,8 @@ import com.fromwau.kern.result.ResultError
  *   no `/proc`, as on macOS and the BSDs, a JVM from JDK 22 asks `getcwd` as Apple native does; the JDK prints a
  *   warning on its first use unless the app runs with `--enable-native-access=ALL-UNNAMED`. A JDK before 22, one that
  *   denies native access, and every JVM on Windows answer `user.dir`, set at start and decoded as the JDK decodes it.
- *   Once `.` is no longer that folder, deleted or moved since the start, they answer Deleted; a folder above it that
- *   may not be searched is Refused with [SystemCause.Denied], as `getcwd` answers.
+ *   Once `.` is no longer that folder, deleted or moved since the start, they answer Deleted. Under a folder that may
+ *   not be searched, where `.` cannot be checked, they name the folder they started in, as `getcwd` does.
  * - Node asks `process.cwd()`, which keeps the name it last read and reads again after `process.chdir`, so it still
  *   names a folder deleted after that read. Only a name holding U+FFFD (`�`) is read again as bytes.
  * - WASI answers `/`, the folder C and Rust on wasip1 read a relative path from. A browser page has no working
@@ -44,7 +44,7 @@ public sealed interface WorkingDirectoryError : ResultError {
     /**
      * The system refused for [cause], read from the error number [errno]: `getcwd`'s errno, or the Win32 error
      * `GetLastError` answers on Windows. [SystemCause.Denied] (`EACCES`) is a folder on the way that may not be read.
-     * A JVM that answers `user.dir` is told no number for a cause other than Denied, and gives 0.
+     * A JVM that answers `user.dir` is told no number, and gives 0.
      */
     public data class Refused(val cause: SystemCause, val errno: Int) : WorkingDirectoryError
 }
