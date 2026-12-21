@@ -134,7 +134,7 @@ internal fun Writer.placeStage(
     }
     spot.level.typeOrError(spot.name, path).getOrElse { return@named Err(it) }
         ?.let { return@named Err(alreadyThere()) }
-    // The rename goes by name, and a folder held open on Windows, as wasmtime holds one, cannot be renamed.
+    // The rename goes by name, so the stage writer must not write into the folder once it is published.
     stage.writer.close()
     afterCheck()
     val staged = stage.writer.root.nameOrEmpty()

@@ -174,10 +174,9 @@ internal fun writerAt(
  *   with `keepAttributes`, its root, locks and appended files included: the umask may narrow that but never widen it.
  *   A file a write replaces by rename keeps that file's own mode.
  *
- * On the JVM, Android and Windows a folder swapped for a link just as a call reaches it can be followed. Windows
- * native and Node on Windows hold no folder open, since one held there could not be removed or renamed, so a root
- * replaced by another folder can go unnoticed there. WASI cannot tell a Windows host and holds the root there too, so
- * under wasmtime on Windows a writer's root cannot be renamed or removed until that writer is closed.
+ * On the JVM, Android and Windows a folder swapped for a link just as a call reaches it can be followed. Windows,
+ * native or under Node.js, and WASI hold no folder open, since a held folder on Windows could not be removed or renamed
+ * and WASI cannot tell a Windows host, so a root replaced by another folder can go unnoticed there.
  */
 public class Writer internal constructor(
     override val root: Path,
