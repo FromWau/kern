@@ -94,6 +94,37 @@ class NioPathsJvmTest {
     }
 
     @Test
+    fun `a JDK before 20 on macOS hands every path in NFD`() {
+        assertTrue(handsPathsInNfd(HostOs.Apple.MacOs, feature = 17, formD = null))
+        assertTrue(handsPathsInNfd(HostOs.Apple.MacOs, feature = 19, formD = "false"))
+    }
+
+    @Test
+    fun `a JDK from 20 on macOS hands paths in NFD only when its property asks`() {
+        assertFalse(handsPathsInNfd(HostOs.Apple.MacOs, feature = 21, formD = null))
+        assertFalse(handsPathsInNfd(HostOs.Apple.MacOs, feature = 21, formD = "false"))
+        assertTrue(handsPathsInNfd(HostOs.Apple.MacOs, feature = 21, formD = "true"))
+        assertTrue(handsPathsInNfd(HostOs.Apple.MacOs, feature = 21, formD = ""))
+    }
+
+    @Test
+    fun `a JDK off macOS hands paths as written`() {
+        assertFalse(handsPathsInNfd(HostOs.Linux, feature = 17, formD = "true"))
+    }
+
+    @Test
+    fun `NFD bytes compose to the NFC text`() {
+        val decomposed = "gro\u0308\u00dfe".encodeToByteArray()
+        assertEquals("gr\u00f6\u00dfe", decomposed.composedToNfc().decodeToString())
+    }
+
+    @Test
+    fun `bytes that are not UTF-8 are not composed`() {
+        val notUtf8 = byteArrayOf(0x6F, 0xCC.toByte(), 0x63)
+        assertTrue(notUtf8.composedToNfc().contentEquals(notUtf8))
+    }
+
+    @Test
     fun `the URI route keeps a parent component`() {
         notWtf8Here?.let { return println(it) }
         assertTrue(Path(OsString("/a/../b/") + cafe).crossesExactly())

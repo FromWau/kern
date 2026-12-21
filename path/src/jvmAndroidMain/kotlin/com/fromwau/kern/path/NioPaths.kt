@@ -9,6 +9,7 @@ import java.nio.charset.Charset
 import java.nio.file.FileSystems
 import java.nio.file.InvalidPathException
 import java.nio.file.Paths
+import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 
 // The charset the JDK turns a path's text into bytes with: the locale's on Unix, ASCII under LANG=C.
@@ -63,7 +64,9 @@ internal fun Path.toJavaPathOrNull(host: Flavour): java.nio.file.Path? {
  * charset or a charset of one byte per character spells. On POSIX hosts any other path is read from its file URI, so a
  * name the JDK's charset cannot spell, or reads from more than one byte sequence, comes back as the bytes the system
  * holds; building that URI stats the path, or for a relative one the entry of that name at `/`. A relative path stays
- * relative.
+ * relative. On macOS a JDK before 20, or one with `jdk.nio.path.useNormalizationFormD` set, hands the system every name
+ * beyond ASCII in NFD; there the name comes back composed to NFC, as it was most likely written, which APFS opens as
+ * the same entry.
  */
 @InternalKernApi
 public fun java.nio.file.Path.toKernPath(): Path {
@@ -77,7 +80,35 @@ public fun java.nio.file.Path.toKernPath(): Path {
     // The URI of a folder ends in a `/` the path never had; one read from a link, such as `dir/`, had it.
     val added = bytes.size > start + 1 && bytes.last() == SLASH && !toString().endsWith('/')
     val end = if (added) bytes.size - 1 else bytes.size
-    return Path(bytes.copyOfRange(start, end), Flavour.Posix)
+    val named = bytes.copyOfRange(start, end)
+    // APFS opens a name in either form, so the text as written is the NFC the JDK decomposed.
+    return Path(if (jdkHandsPathsInNfd) named.composedToNfc() else named, Flavour.Posix)
+}
+
+/**
+ * Whether a JDK of the [feature] release on [os], with `jdk.nio.path.useNormalizationFormD` set to [formD], hands the
+ * system every path beyond ASCII in NFD: macOS's before JDK 20 always, and from 20 only when that property is set.
+ */
+internal fun handsPathsInNfd(
+    os: HostOs,
+    feature: Int,
+    formD: String?,
+): Boolean = os == HostOs.Apple.MacOs && (feature < 20 || formD == "" || formD.toBoolean())
+
+private val jdkHandsPathsInNfd: Boolean by lazy {
+    // Asked of macOS alone: Android has no Runtime.version before API 33.
+    hostOs == HostOs.Apple.MacOs &&
+        handsPathsInNfd(hostOs, Runtime.version().feature(), System.getProperty("jdk.nio.path.useNormalizationFormD"))
+}
+
+/** These UTF-8 bytes composed to NFC, or the bytes as they are when they are not UTF-8. */
+internal fun ByteArray.composedToNfc(): ByteArray {
+    val text = try {
+        decodeToString(throwOnInvalidSequence = true)
+    } catch (_: CharacterCodingException) {
+        return this
+    }
+    return Normalizer.normalize(text, Normalizer.Form.NFC).encodeToByteArray()
 }
 
 private fun String.spellsExactly(units: ByteArray): Boolean =
