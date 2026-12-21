@@ -46,9 +46,9 @@ abstract class WriteJvmTestLaunch : DefaultTask() {
     private fun quoted(arg: String): String = "\"" + arg.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }
 
-// Only kern's library modules, whose tests run on JUnit through kotlin-test: elsewhere the launcher has no JUnit version
-// to align with. After evaluation, so the configuration exists before any task does: CI's warm-up applies this script
-// too, so its resolution downloads the launcher for the libc matrix job.
+// Only kern's library modules, whose tests run on JUnit through kotlin-test: elsewhere the launcher has no JUnit
+// version to align with. After evaluation, so the configuration exists before any task does: CI's warm-up applies this
+// script too, so its resolution downloads the launcher for the libc matrix job.
 gradle.lifecycle.afterProject {
     if (!plugins.hasPlugin("kern-module")) return@afterProject
     val testRuntime = configurations.findByName("jvmTestRuntimeClasspath") ?: return@afterProject

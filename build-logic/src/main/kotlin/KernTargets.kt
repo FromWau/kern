@@ -117,7 +117,9 @@ fun NamedDomainObjectContainer<KotlinSourceSet>.whenPresent(
 /** Names the WASI runtime to the tests, whose answers differ by runtime where preview1 leaves a call open. */
 private const val WASI_RUNTIME = "KERN_WASI_RUNTIME"
 
-/** Names the host's OS to the tests, as Gradle's `os.name`: a WASI runtime hides it, and file systems differ by host. */
+/**
+ * Names the host's OS to the tests, as Gradle's `os.name`: a WASI runtime hides it, and file systems differ by host.
+ */
 private const val WASI_HOST = "KERN_WASI_HOST"
 
 /**
