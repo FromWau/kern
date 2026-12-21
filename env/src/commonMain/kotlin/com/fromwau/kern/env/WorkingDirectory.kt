@@ -21,7 +21,8 @@ import com.fromwau.kern.result.ResultError
  *   from being deleted.
  * - The JVM and Android read `/proc/self/cwd` on every call, so a deleted folder is Deleted there too. Where there is
  *   no `/proc`, as on macOS, Windows and the BSDs, the JVM answers `user.dir`, set at start and decoded as the JDK
- *   decodes it.
+ *   decodes it; on macOS and the BSDs it first reads the link count of `.`, so a deleted folder is Deleted there
+ *   too.
  * - Node asks `process.cwd()`, which keeps the name it last read and reads again after `process.chdir`, so it still
  *   names a folder deleted after that read. Only a name holding U+FFFD (`�`) is read again as bytes.
  * - WASI answers `/`, the folder C and Rust on wasip1 read a relative path from. A browser page has no working
