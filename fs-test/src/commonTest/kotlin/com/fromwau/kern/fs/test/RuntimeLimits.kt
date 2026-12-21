@@ -35,13 +35,16 @@ internal const val NO_LINK_OUT =
     "skipped: WASI refuses a symlink to an absolute target, on Node and on wasmtime"
 
 /** Whether this runtime keeps a file time finer than the second, which Node's WASI does not. */
-internal val exactTimesHere: Boolean by lazy {
-    probing { dir ->
-        val file = (dir / "probe").also { it.writeText("").assertSuccess() }
-        val time = Instant.fromEpochSeconds(1_000_000_000, 500_000_000)
-        file.setModifiedAt(time).assertSuccess()
-        file.modifiedAt() == Ok(time)
-    }
+internal val exactTimesHere: Boolean
+    // Decided by host, never by a probe, so Node on Windows, which keeps a time less finely, fails the time tests.
+    get() = wasiRuntime != WasiRuntime.Node
+
+/** Whether a file time finer than the second set on a file reads back as it was set. */
+internal fun keepsExactTimes(): Boolean = probing { dir ->
+    val file = (dir / "probe").also { it.writeText("").assertSuccess() }
+    val time = Instant.fromEpochSeconds(1_000_000_000, 500_000_000)
+    file.setModifiedAt(time).assertSuccess()
+    file.modifiedAt() == Ok(time)
 }
 
 /** Why a test that needs a file time finer than the second checks nothing where [exactTimesHere] is false. */

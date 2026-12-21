@@ -300,7 +300,9 @@ internal fun foldersUnderPathMax(
 internal const val NO_ROOT_HELD = "skipped: a writer holds no root open on Windows"
 
 /** Whether this runtime takes an OS lock on a file, which WASI does not. */
-internal val locksHere: Boolean by lazy { lockUnsupportedHere(runDir) == null }
+internal val locksHere: Boolean
+    // Decided by host, never by a probe, so Node on Windows, which answers Unsupported, fails the lock tests.
+    get() = wasiRuntime == null
 
 /** Why a test that takes a lock checks nothing where [locksHere] is false. */
 internal const val NO_LOCKS = "skipped: this runtime takes no file lock"
@@ -332,14 +334,9 @@ internal const val NO_LINK_OUT =
     "skipped: WASI refuses a symlink to an absolute target, on Node and on wasmtime"
 
 /** Whether this runtime keeps a file time finer than the second, which Node's WASI does not. */
-internal val exactTimesHere: Boolean by lazy {
-    val probe = (runDir / "time-probe-${Uuid.random()}").writeRaw("")
-    val time = Instant.fromEpochSeconds(1_000_000_000, 500_000_000)
-    setLastModified(probe, time)
-    val kept = probe.modifiedAt() == Ok(time)
-    probe.delete().assertSuccess()
-    kept
-}
+internal val exactTimesHere: Boolean
+    // Decided by host, never by a probe, so Node on Windows, which keeps a time less finely, fails the time tests.
+    get() = wasiRuntime != WasiRuntime.Node
 
 /** Why a test that needs a file time finer than the second checks nothing where [exactTimesHere] is false. */
 internal const val NO_EXACT_TIMES = "skipped: Node's WASI keeps a file time to the second"
