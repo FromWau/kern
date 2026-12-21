@@ -18,9 +18,10 @@ public sealed interface WriteMode {
 
     /**
      * Always renames, and refuses with [FileError.AtomicRefused] a file it knows a rename would change: one with
-     * other hard links, another owner, or a group, ACL or extended attributes the new file cannot be given. When the
-     * links or the owner cannot be read, it renames. A rename the system refuses as busy, as over a mount point, is
-     * [FileError.WriteFailed] with [com.fromwau.kern.host.SystemCause.Busy], the file as it was.
+     * other hard links, another owner, or a group, ACL or extended attributes the new file cannot be given. What
+     * cannot be read refuses nothing, so it renames when the links cannot be read, and where only the owner cannot,
+     * as on Node on Windows, other hard links still refuse it. A rename the system refuses as busy, as over a mount
+     * point, is [FileError.WriteFailed] with [com.fromwau.kern.host.SystemCause.Busy], the file as it was.
      */
     public data object Atomic : WriteMode
 

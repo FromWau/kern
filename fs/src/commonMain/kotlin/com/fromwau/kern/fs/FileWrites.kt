@@ -371,7 +371,7 @@ private fun replacementFor(
     WriteMode.Auto -> when {
         isSymlink(target) -> Replacement.InPlace
         !existed -> Replacement.Rename
-        renameReplacesAtomically && identity?.let { whyRenameLoses(it) == null } == true ->
+        renameReplacesAtomically && identity?.ownedByCurrentUser == true && whyRenameLoses(identity) == null ->
             Replacement.Rename
         else -> Replacement.InPlace
     }
@@ -383,10 +383,13 @@ private fun replacementFor(
     WriteMode.Replace -> if (isSymlink(target)) Replacement.InPlace else Replacement.Rename
 }
 
-/** What replacing a file of this [identity] by a renamed copy would lose, or null when nothing. */
-private fun whyRenameLoses(identity: FileIdentity): AtomicRefusal? = when {
+/**
+ * What replacing a file of this [identity] by a renamed copy would lose, or null when nothing known: an owner the
+ * platform does not say refuses nothing, other links refuse whoever owns it.
+ */
+internal fun whyRenameLoses(identity: FileIdentity): AtomicRefusal? = when {
     identity.hasOtherLinks -> AtomicRefusal.OtherHardLinks
-    !identity.ownedByCurrentUser -> AtomicRefusal.OtherOwner
+    identity.ownedByCurrentUser == false -> AtomicRefusal.OtherOwner
     else -> null
 }
 

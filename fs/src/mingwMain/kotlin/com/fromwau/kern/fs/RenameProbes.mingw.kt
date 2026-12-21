@@ -47,8 +47,7 @@ internal actual fun fileIdentity(path: Path): FileIdentity? {
             val info = alloc<BY_HANDLE_FILE_INFORMATION>()
             if (GetFileInformationByHandle(handle, info.ptr) != 0) info.nNumberOfLinks.toLong() else null
         } ?: return null
-        val mine = ownedByCurrentUser(handle) ?: return null
-        return FileIdentity(linkCount = links, ownedByCurrentUser = mine)
+        return FileIdentity(linkCount = links, ownedByCurrentUser = ownedByCurrentUser(handle))
     } finally {
         CloseHandle(handle)
     }
