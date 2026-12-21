@@ -235,8 +235,8 @@ fun main() {
   `WASI` is made with `returnOnExit: false`. The loader Kotlin generates for Node leaves that option out, and there the
   code is lost: Node ends with 0. Inside a `try` that catches `Throwable`, that `catch` receives the exit as an
   exception and the program runs on. A `suspend fun main` that calls a suspend function runs its whole body inside
-  such a `catch`, so Node ends with 1 and an uncaught `WebAssembly.Exception`. Under Node, run the module with a
-  loader of your own:
+  such a `catch`, so Node ends with 1 and an uncaught `WebAssembly.Exception`. Under Node, which kern's tests do not
+  run WASI on, run the module with a loader of your own:
 
   ```js
   import { WASI } from 'node:wasi';

@@ -61,8 +61,9 @@ public fun Instant.toLocalDateTime(zone: Zone): Result<LocalDateTime, ZoneLookup
     }
 
 /**
- * The instant a clock in [zone] shows this date and time, as kotlinx-datetime's `toInstant` answers it: in a gap,
- * such as the hour skipped when summer time starts, the offset before the gap; in an overlap, the earlier instant.
+ * The instant a clock in [zone] shows this date and time, as kotlinx-datetime's `toInstant` answers it with
+ * `TransitionHandler.USE_OFFSET_BEFORE`: in a gap, such as the hour skipped when summer time starts, the offset before
+ * the gap; in an overlap, the earlier instant.
  *
  * @return the instant, or [ZoneLookupError.Unsupported] as [Zone.offsetAt] answers it.
  */
