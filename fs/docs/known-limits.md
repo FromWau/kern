@@ -99,8 +99,9 @@ other. Some systems and runtimes hold or pass only UTF-8:
 - **The JVM** reads a relative path from `user.dir`, decoded text that loses each byte that is not UTF-8, so java.nio
   cannot reach any relative path when the working directory's name is not UTF-8. `fs` resolves a relative path through
   `/proc/self/cwd` instead on Linux. Without `/proc`, as on macOS and the BSDs, the working directory comes from
-  `user.dir`, as [`kern:env`](../../env/README.md#the-working-directory)'s `workingDirectory()` answers it there, so
-  a relative path under a working directory whose name is not UTF-8 still misses there.
+  [`kern:env`](../../env/README.md#the-working-directory)'s `workingDirectory()`. Where that answers `user.dir`, on a
+  JDK before 22 or one that denies native access, a relative path under a working directory whose name is not UTF-8
+  still misses there.
 - **Android** reaches a path that has no exact text through java.nio, since `android.system.Os` takes paths as text.
   java.nio types only a refusal (`EACCES`), a missing name (`ENOENT`) and a name already there (`EEXIST`). For any
   other failure `fs` looks up the folders on the way itself: a file where a folder should be answers `NotFound`, as

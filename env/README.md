@@ -151,8 +151,11 @@ val folder: Path = workingDirectory().getOrElse { Path(".") }
   `WorkingDirectoryError.Deleted`. Windows asks `GetCurrentDirectoryW`, and keeps a process's working directory from
   being deleted.
 - The JVM and Android read `/proc/self/cwd` on every call, so a deleted folder is `WorkingDirectoryError.Deleted`
-  there too. Where there is no `/proc`, as on macOS, Windows and the BSDs, the JVM answers `user.dir`, set at start
-  and decoded as the JDK decodes it.
+  there too. Where there is no `/proc`, as on macOS and the BSDs, a JVM from JDK 22 asks `getcwd` as Apple native
+  does. The JDK prints a warning on its first use unless your app runs with `--enable-native-access=ALL-UNNAMED`.
+- A JDK before 22, one that denies native access, and every JVM on Windows answer `user.dir`, set at start and
+  decoded as the JDK decodes it. Once `.` is no longer that folder, deleted or moved since the start, they answer
+  `WorkingDirectoryError.Deleted`.
 - Node asks `process.cwd()`, which keeps the name it last read and reads again after `process.chdir`, so it still
   names a folder deleted after that read. Only when that name holds `�` (U+FFFD) does it read the bytes again, through
   `fs.realpathSync.native`.
