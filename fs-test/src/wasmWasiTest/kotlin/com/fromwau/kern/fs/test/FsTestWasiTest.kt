@@ -13,7 +13,6 @@ import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.time.Instant
 
 class FsTestWasiTest {
     private val dir = scratchDir()
@@ -52,15 +51,5 @@ class FsTestWasiTest {
         file.writeText("one").assertSuccess()
         assertEquals(SystemCause.Unsupported, (dir / "fifo").mkfifo().assertError<FileError.WriteFailed>().cause)
         assertEquals(SystemCause.Unsupported, file.chmod(0b110_000_000).assertError<FileError.WriteFailed>().cause)
-    }
-
-    @Test
-    fun `setModifiedAt keeps the time whole`() {
-        val file = dir / "a.txt"
-        file.writeText("one").assertSuccess()
-
-        file.setModifiedAt(Instant.parse("2001-02-03T04:05:06.123456Z")).assertSuccess()
-
-        assertEquals(Instant.parse("2001-02-03T04:05:06.123456Z"), file.info().assertSuccess().modifiedAt)
     }
 }

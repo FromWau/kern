@@ -2,7 +2,6 @@
 
 package com.fromwau.kern.terminal
 
-import kotlin.wasm.ExperimentalWasmInterop
 import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
@@ -11,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.wasm.ExperimentalWasmInterop
 import kotlin.wasm.unsafe.Pointer
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 
