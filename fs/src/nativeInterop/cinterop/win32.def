@@ -5,6 +5,7 @@ compilerOpts = -DUNICODE -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <aclapi.h>
 
 // Each wrapper reads GetLastError in the same native call as the Win32 call it wraps, as .NET's marshaller does for
 // SetLastError: once back in Kotlin, the runtime may itself set the thread's last error before the next line runs.
@@ -208,4 +209,9 @@ static inline BOOL kern_fs_GetTokenInformation(HANDLE token, TOKEN_INFORMATION_C
 static inline BOOL kern_fs_GetKernelObjectSecurity(HANDLE handle, SECURITY_INFORMATION requested,
         PSECURITY_DESCRIPTOR descriptor, DWORD size, LPDWORD needed) {
     KERN_FS_CAPTURED(BOOL, GetKernelObjectSecurity(handle, requested, descriptor, size, needed))
+}
+
+// SetSecurityInfo answers its error itself rather than through GetLastError.
+static inline DWORD kern_fs_SetFileDacl(HANDLE file, SECURITY_INFORMATION information, PACL dacl) {
+    return SetSecurityInfo(file, SE_FILE_OBJECT, information, NULL, NULL, dacl, NULL);
 }

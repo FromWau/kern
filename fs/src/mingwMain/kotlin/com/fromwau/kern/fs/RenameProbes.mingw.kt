@@ -6,6 +6,7 @@ import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.UIntVar
+import kotlinx.cinterop.UShortVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
@@ -15,28 +16,38 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.value
 import platform.windows.BY_HANDLE_FILE_INFORMATION
+import platform.windows.DACL_SECURITY_INFORMATION
 import platform.windows.ERROR_INSUFFICIENT_BUFFER
+import platform.windows.ERROR_SUCCESS
 import platform.windows.EqualSid
 import platform.windows.FILE_FLAG_BACKUP_SEMANTICS
 import platform.windows.GetCurrentProcess
+import platform.windows.GetSecurityDescriptorControl
+import platform.windows.GetSecurityDescriptorDacl
 import platform.windows.GetSecurityDescriptorOwner
 import platform.windows.HANDLE
 import platform.windows.HANDLEVar
 import platform.windows.OPEN_EXISTING
 import platform.windows.OWNER_SECURITY_INFORMATION
 import platform.windows.OpenProcessToken
+import platform.windows.PACLVar
+import platform.windows.PROTECTED_DACL_SECURITY_INFORMATION
 import platform.windows.PSIDVar
 import platform.windows.READ_CONTROL
+import platform.windows.SE_DACL_PROTECTED
 import platform.windows.TOKEN_OWNER
 import platform.windows.TOKEN_QUERY
 import platform.windows.TOKEN_USER
 import platform.windows.TokenOwner
 import platform.windows.TokenUser
+import platform.windows.UNPROTECTED_DACL_SECURITY_INFORMATION
 import platform.windows.WINBOOLVar
+import platform.windows.WRITE_DAC
 import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
 import com.fromwau.kern.fs.win32.kern_fs_GetFileInformationByHandle as GetFileInformationByHandle
 import com.fromwau.kern.fs.win32.kern_fs_GetKernelObjectSecurity as GetKernelObjectSecurity
 import com.fromwau.kern.fs.win32.kern_fs_GetTokenInformation as GetTokenInformation
+import com.fromwau.kern.fs.win32.kern_fs_SetFileDacl as SetFileDacl
 
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun fileIdentity(path: Path): FileIdentity? {
@@ -114,8 +125,48 @@ internal fun openExisting(
     access: UInt,
 ): HANDLE? = openHandle(path, access, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS.convert())
 
-// Windows has no extended attributes of this kind, and Auto does not rename an existing file there.
+/**
+ * Gives [to] the DACL of [from], protected from inheritance where that one is, so a file replaced by a renamed temp
+ * keeps who may use it. Windows has no extended attributes of this kind.
+ */
+@OptIn(ExperimentalForeignApi::class)
 internal actual fun copyAttributes(
     from: Path,
     to: Path,
-): Boolean = true
+): Boolean {
+    val source = openExisting(from, READ_CONTROL.convert()) ?: return false
+    try {
+        val target = openExisting(to, (READ_CONTROL or WRITE_DAC).convert()) ?: return false
+        try {
+            return copyDacl(source, target)
+        } finally {
+            CloseHandle(target)
+        }
+    } finally {
+        CloseHandle(source)
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun copyDacl(
+    from: HANDLE,
+    to: HANDLE,
+): Boolean = memScoped {
+    val descriptor = securityData { buffer, size, needed ->
+        GetKernelObjectSecurity(from, DACL_SECURITY_INFORMATION.convert(), buffer, size, needed)
+    } ?: return@memScoped false
+    val control = alloc<UShortVar>()
+    val revision = alloc<UIntVar>()
+    if (GetSecurityDescriptorControl(descriptor, control.ptr, revision.ptr) == 0) return@memScoped false
+    val present = alloc<WINBOOLVar>()
+    val dacl = alloc<PACLVar>()
+    val defaulted = alloc<WINBOOLVar>()
+    if (GetSecurityDescriptorDacl(descriptor, present.ptr, dacl.ptr, defaulted.ptr) == 0) return@memScoped false
+    val inheritance = if (control.value.toInt() and SE_DACL_PROTECTED != 0) {
+        PROTECTED_DACL_SECURITY_INFORMATION.convert<UInt>()
+    } else {
+        UNPROTECTED_DACL_SECURITY_INFORMATION.convert()
+    }
+    val information = DACL_SECURITY_INFORMATION.convert<UInt>() or inheritance
+    SetFileDacl(to, information, dacl.value) == ERROR_SUCCESS.toUInt()
+}
