@@ -706,7 +706,7 @@ private fun Path.followingLook(
     return when (led) {
         is Result.Success -> {
             // resolvedFrom refuses a target ending in a slash at a file; Darwin's stat follows it there, against POSIX.
-            val notAFolder = resolved == null && led.value.type != FileType.Directory && targetEndsInSlash()
+            val notAFolder = resolved == null && led.value.type != FileType.Directory && targetEndsInSeparator()
             when {
                 notAFolder -> Look.Done(WalkStep.Skip(WalkSkip.DanglingLink))
                 // A link not resolved but leading somewhere now is resolved again where its real path is needed.
@@ -718,7 +718,7 @@ private fun Path.followingLook(
 }
 
 /** Whether the symlink here holds a target ending in a separator, which only a folder answers; false if unread. */
-private fun Path.targetEndsInSlash(): Boolean = try {
+private fun Path.targetEndsInSeparator(): Boolean = try {
     readLinkTarget(this).endsInSeparator()
 } catch (_: Exception) {
     false
