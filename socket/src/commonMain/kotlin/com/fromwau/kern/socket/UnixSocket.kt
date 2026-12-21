@@ -276,7 +276,7 @@ public class UnixSocket internal constructor(private val connection: Connection)
          * the other, or pass one end's descriptor to a child process.
          *
          * ```kotlin
-         * val (client, server) = UnixSocket.pair().getOrElse { return Err(it) }
+         * (val client = one, val server = other) = UnixSocket.pair().getOrElse { return Err(it) }
          * client.write("ping\n".encodeToByteArray()).getOrElse { return Err(it) }
          * server.readLine() // Ok("ping")
          * ```
@@ -285,12 +285,15 @@ public class UnixSocket internal constructor(private val connection: Connection)
          *   sockets, and [SocketError.Failed] where the system makes no pair, such as when the process has as many
          *   descriptors open as it may.
          */
-        public fun pair(): Result<Pair<UnixSocket, UnixSocket>, SocketError> {
+        public fun pair(): Result<UnixSocketPair, SocketError> {
             unableToReach?.let { return Err(SocketError.Unsupported(it)) }
-            return connectedPair().map { (first, second) -> UnixSocket(first) to UnixSocket(second) }
+            return connectedPair().map { (val one, val other) -> UnixSocketPair(UnixSocket(one), UnixSocket(other)) }
         }
     }
 }
+
+/** Two sockets connected to each other and to nothing else, as [UnixSocket.pair] makes them. */
+public data class UnixSocketPair(val one: UnixSocket, val other: UnixSocket)
 
 /** Where [end] first starts at or after [from], or -1 where it does not appear whole. */
 private fun Buffer.positionOf(

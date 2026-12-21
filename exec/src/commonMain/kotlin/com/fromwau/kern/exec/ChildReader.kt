@@ -252,7 +252,7 @@ private class ChildReader(
             awaitExit()
             return
         }
-        for ((index, pipe) in open.withIndex()) {
+        for ((val index, val pipe = value) in open.withIndex()) {
             if (ready[index]) {
                 val _ = readOnce(pipe)
             }

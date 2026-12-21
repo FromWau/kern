@@ -23,10 +23,10 @@ private const val O_CLOEXEC = 0x80000
 private const val F_GETFD = 1
 private const val FD_CLOEXEC = 1
 
-internal actual fun pipe(): Pair<OwnedFd, OwnedFd> = Arena.ofConfined().use { arena ->
+internal actual fun pipe(): Pipe = Arena.ofConfined().use { arena ->
     val ends = arena.allocate(JAVA_INT, 2)
     check(pipe2.invoke(ends, O_CLOEXEC) as Int == 0) { "pipe2 failed" }
-    OwnedFd(ends.getAtIndex(JAVA_INT, 0)) to OwnedFd(ends.getAtIndex(JAVA_INT, 1))
+    Pipe(readEnd = OwnedFd(ends.getAtIndex(JAVA_INT, 0)), writeEnd = OwnedFd(ends.getAtIndex(JAVA_INT, 1)))
 }
 
 internal actual fun OwnedFd.writeAll(bytes: ByteArray) {

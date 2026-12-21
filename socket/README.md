@@ -155,7 +155,7 @@ import com.fromwau.kern.socket.SocketError
 import com.fromwau.kern.socket.UnixSocket
 
 suspend fun pingPong(): Result<String, SocketError> {
-    val (client, server) = UnixSocket.pair().getOrElse { return Err(it) }
+    (val client = one, val server = other) = UnixSocket.pair().getOrElse { return Err(it) }
     client.use {
         server.use {
             client.write("ping\n".encodeToByteArray()).getOrElse { return Err(it) }

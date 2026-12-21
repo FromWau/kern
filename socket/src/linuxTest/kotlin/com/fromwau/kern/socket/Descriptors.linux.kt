@@ -17,10 +17,10 @@ import platform.posix.write
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun pipe(): Pair<OwnedFd, OwnedFd> = memScoped {
+internal actual fun pipe(): Pipe = memScoped {
     val ends = allocArray<IntVar>(2)
     check(pipe(ends) == 0) { "pipe failed" }
-    OwnedFd(ends[0]) to OwnedFd(ends[1])
+    Pipe(readEnd = OwnedFd(ends[0]), writeEnd = OwnedFd(ends[1]))
 }
 
 @OptIn(ExperimentalForeignApi::class)

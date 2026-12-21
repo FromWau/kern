@@ -43,10 +43,10 @@ class SocketErrorTest {
         assertEquals(lookAlike.toString(), odd.toString())
         socketErrors(odd)
             .zip(socketErrors(lookAlike))
-            .forEach { (one, other) -> assertNotEquals(one.toString(), other.toString()) }
+            .forEach { (val first, val second) -> assertNotEquals(first.toString(), second.toString()) }
         listenErrors(odd)
             .zip(listenErrors(lookAlike))
-            .forEach { (one, other) -> assertNotEquals(one.toString(), other.toString()) }
+            .forEach { (val first, val second) -> assertNotEquals(first.toString(), second.toString()) }
     }
 
     private fun socketErrors(path: Path): List<SocketError> = listOf(

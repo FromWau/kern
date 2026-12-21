@@ -33,18 +33,22 @@ class ControlTest {
     fun `a child started in a new session leads it and one started without stays in this one`() {
         // Field 1 of /proc/PID/stat is the pid, field 6 the session.
         val script = "set -- \$(cat /proc/\$\$/stat); echo \"\$1 \$6\""
-        fun pidAndSession(newSession: Boolean): List<String> =
-            Command(listOf("/bin/sh", "-c", script), newSession = newSession)
+        data class PidAndSession(val pid: String, val session: String)
+
+        fun pidAndSession(newSession: Boolean): PidAndSession {
+            val fields = Command(listOf("/bin/sh", "-c", script), newSession = newSession)
                 .events()
                 .text(ChildStream.Stdout)
                 .trim()
                 .split(' ')
+            return PidAndSession(pid = fields[0], session = fields[1])
+        }
 
-        val (leader, itsSession) = pidAndSession(newSession = true)
-        val (member, ourSession) = pidAndSession(newSession = false)
+        val leader = pidAndSession(newSession = true)
+        val member = pidAndSession(newSession = false)
 
-        assertEquals(leader, itsSession)
-        assertNotEquals(member, ourSession)
+        assertEquals(leader.pid, leader.session)
+        assertNotEquals(member.pid, member.session)
     }
 
     @Test

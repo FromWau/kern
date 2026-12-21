@@ -18,7 +18,7 @@ class LinuxOnlyJvmTest {
         val pair = UnixSocket.pair()
 
         if (hostOs == HostOs.Linux) {
-            val (one, other) = assertIs<Result.Success<Pair<UnixSocket, UnixSocket>>>(pair, "$pair").value
+            (val one, val other) = assertIs<Result.Success<UnixSocketPair>>(pair, "$pair").value
             one.close()
             other.close()
         } else {

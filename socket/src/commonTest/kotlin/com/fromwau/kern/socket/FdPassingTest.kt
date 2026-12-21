@@ -27,8 +27,8 @@ class FdPassingTest {
     @Test
     fun `a pipe end sent beside a byte arrives as a descriptor that writes into the same pipe`() =
         runBlocking<Unit> {
-            val (client, peer) = connectedPair()
-            val (readEnd, writeEnd) = pipe().also { opened += it.first; opened += it.second }
+            (val client, val peer) = connectedPair()
+            (val readEnd, val writeEnd) = openedPipe()
 
             client.write(byteArrayOf(1), listOf(writeEnd)).assertSuccess()
             withTimeout(SETTLE) { peer.readExactly(1) }.assertSuccess()
@@ -40,24 +40,24 @@ class FdPassingTest {
 
     @Test
     fun `descriptors come out oldest first and no more than were asked for or arrived`() = runBlocking<Unit> {
-        val (client, peer) = connectedPair()
-        val first = pipe().also { opened += it.first; opened += it.second }
-        val second = pipe().also { opened += it.first; opened += it.second }
+        (val client, val peer) = connectedPair()
+        val first = openedPipe()
+        val second = openedPipe()
 
-        client.write(byteArrayOf(1), listOf(first.second)).assertSuccess()
-        client.write(byteArrayOf(2), listOf(second.second)).assertSuccess()
+        client.write(byteArrayOf(1), listOf(first.writeEnd)).assertSuccess()
+        client.write(byteArrayOf(2), listOf(second.writeEnd)).assertSuccess()
         withTimeout(SETTLE) { peer.readExactly(2) }.assertSuccess()
         val one = peer.takeReceivedFds(1).also(opened::addAll)
         val rest = peer.takeReceivedFds(5).also(opened::addAll)
 
-        assertEquals(listOf(openFileOf(first.second.number)), one.map { openFileOf(it.number) })
-        assertEquals(listOf(openFileOf(second.second.number)), rest.map { openFileOf(it.number) })
+        assertEquals(listOf(openFileOf(first.writeEnd.number)), one.map { openFileOf(it.number) })
+        assertEquals(listOf(openFileOf(second.writeEnd.number)), rest.map { openFileOf(it.number) })
     }
 
     @Test
     fun `descriptors nobody took are closed with the socket they arrived on`() = runBlocking<Unit> {
-        val (client, peer) = connectedPair()
-        val (_, writeEnd) = pipe().also { opened += it.first; opened += it.second }
+        (val client, val peer) = connectedPair()
+        val writeEnd = openedPipe().writeEnd
         val file = assertNotNull(openFileOf(writeEnd.number))
         val pipeEnds = descriptorsOpenOn(file)
 
@@ -71,8 +71,8 @@ class FdPassingTest {
 
     @Test
     fun `a received descriptor is closed on exec`() = runBlocking<Unit> {
-        val (client, peer) = connectedPair()
-        val (_, writeEnd) = pipe().also { opened += it.first; opened += it.second }
+        (val client, val peer) = connectedPair()
+        val writeEnd = openedPipe().writeEnd
 
         client.write(byteArrayOf(1), listOf(writeEnd)).assertSuccess()
         withTimeout(SETTLE) { peer.readExactly(1) }.assertSuccess()
@@ -83,8 +83,8 @@ class FdPassingTest {
 
     @Test
     fun `the most descriptors one message carries all arrive`() = runBlocking<Unit> {
-        val (client, peer) = connectedPair()
-        val (_, writeEnd) = pipe().also { opened += it.first; opened += it.second }
+        (val client, val peer) = connectedPair()
+        val writeEnd = openedPipe().writeEnd
 
         client.write(byteArrayOf(1), List(MAX_FDS) { writeEnd }).assertSuccess()
         withTimeout(SETTLE) { peer.readExactly(1) }.assertSuccess()
@@ -94,8 +94,8 @@ class FdPassingTest {
 
     @Test
     fun `more descriptors than one message carries are refused and the socket goes on`() = runBlocking<Unit> {
-        val (client, peer) = connectedPair()
-        val (_, writeEnd) = pipe().also { opened += it.first; opened += it.second }
+        (val client, val peer) = connectedPair()
+        val writeEnd = openedPipe().writeEnd
 
         assertEquals(
             Err(SocketError.TooManyFds(MAX_FDS + 1)),
@@ -107,8 +107,8 @@ class FdPassingTest {
 
     @Test
     fun `descriptors without a byte to carry them are refused`() = runBlocking<Unit> {
-        val (client, _) = connectedPair()
-        val (_, writeEnd) = pipe().also { opened += it.first; opened += it.second }
+        val client = connectedPair().client
+        val writeEnd = openedPipe().writeEnd
 
         val written = withTimeout(SETTLE) { client.write(ByteArray(0), listOf(writeEnd)) }
 
@@ -117,8 +117,8 @@ class FdPassingTest {
 
     @Test
     fun `taking a negative count of descriptors takes none`() = runBlocking<Unit> {
-        val (client, peer) = connectedPair()
-        val (_, writeEnd) = pipe().also { opened += it.first; opened += it.second }
+        (val client, val peer) = connectedPair()
+        val writeEnd = openedPipe().writeEnd
         client.write(byteArrayOf(1), listOf(writeEnd)).assertSuccess()
         withTimeout(SETTLE) { peer.readExactly(1) }.assertSuccess()
 
@@ -128,8 +128,8 @@ class FdPassingTest {
 
     @Test
     fun `a write closed while its descriptors wait their turn sends nothing`() = runBlocking<Unit> {
-        val (client, peer) = connectedPair()
-        val (_, writeEnd) = pipe().also { opened += it.first; opened += it.second }
+        (val client, val peer) = connectedPair()
+        val writeEnd = openedPipe().writeEnd
         // More than the system holds, so what follows waits in the queue behind it.
         client.write(ByteArray(QUEUED_BYTES)).assertSuccess()
         val withFds = async { client.write(byteArrayOf(1), listOf(writeEnd)) }
@@ -143,8 +143,18 @@ class FdPassingTest {
         assertEquals(emptyList(), peer.takeReceivedFds(1))
     }
 
-    private fun connectedPair(): Pair<UnixSocket, UnixSocket> =
-        UnixSocket.pair().assertSuccess().also { opened += it.first; opened += it.second }
+    private fun openedPipe(): Pipe = pipe().also {
+        opened += it.readEnd
+        opened += it.writeEnd
+    }
+
+    private data class Connected(val client: UnixSocket, val peer: UnixSocket)
+
+    private fun connectedPair(): Connected =
+        UnixSocket.pair().assertSuccess().let { Connected(client = it.one, peer = it.other) }.also {
+            opened += it.client
+            opened += it.peer
+        }
 
     private companion object {
         val SETTLE = 5.seconds

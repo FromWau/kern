@@ -340,6 +340,9 @@ private fun spawn(
     }
 }
 
+/** Descriptor [from] of this process, placed at number [to] in the helper. */
+private data class Move(val from: Int, val to: Int)
+
 /**
  * Starts [helper], asking for [protocol], with [fds] as its stdin, stdout and stderr and [socket] at [HELPER_SOCKET]:
  * its pid, or the errno that kept it from starting.
@@ -351,19 +354,23 @@ private fun startHelper(
     fds: StartFds,
     socket: Int,
 ): Result<Int, HelperNotStarted> {
-    val moves = listOf(fds.stdinChild to 0, fds.stdoutChild to 1, fds.stderrChild to 2, socket to HELPER_SOCKET) +
-        if (helper.fd >= 0) listOf(helper.fd to HELPER_IMAGE) else emptyList()
+    val moves = listOf(
+        Move(from = fds.stdinChild, to = 0),
+        Move(from = fds.stdoutChild, to = 1),
+        Move(from = fds.stderrChild, to = 2),
+        Move(from = socket, to = HELPER_SOCKET),
+    ) + if (helper.fd >= 0) listOf(Move(from = helper.fd, to = HELPER_IMAGE)) else emptyList()
     // A source among the targets could be overwritten by an earlier move, or be moved onto itself, which keeps
     // close-on-exec on older glibc.
     val state = CapturedErrno.allocate(arena)
     val copies = mutableListOf<Int>()
     try {
-        val above = moves.map { (from, to) ->
-            if (from > HELPER_IMAGE) return@map from to to
-            val copy = Libc.duplicate(state, from, HELPER_IMAGE + 1L)
+        val above = moves.map { move ->
+            if (move.from > HELPER_IMAGE) return@map move
+            val copy = Libc.duplicate(state, move.from, HELPER_IMAGE + 1L)
             if (copy < 0) return Err(HelperNotStarted(CapturedErrno.of(state)))
             copies += copy
-            copy to to
+            move.copy(from = copy)
         }
         return posixSpawnHelper(arena, helper, protocol, above)
     } finally {
@@ -379,13 +386,13 @@ private fun posixSpawnHelper(
     arena: Arena,
     helper: HelperStart,
     protocol: Int,
-    moves: List<Pair<Int, Int>>,
+    moves: List<Move>,
 ): Result<Int, HelperNotStarted> {
     val actions = arena.allocate(FILE_ACTIONS_BYTES, 16)
     var failure = Libc.fileActionsInit.invokeWithArguments(actions) as Int
     if (failure != 0) return Err(HelperNotStarted(failure))
     try {
-        for ((from, to) in moves) {
+        for ((val from, val to) in moves) {
             failure = Libc.addDup2.invokeWithArguments(actions, from, to) as Int
             if (failure != 0) return Err(HelperNotStarted(failure))
         }
