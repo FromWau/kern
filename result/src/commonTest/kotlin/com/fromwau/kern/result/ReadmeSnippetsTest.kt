@@ -174,7 +174,7 @@ class ReadmeSnippetsTest {
     @Test
     fun `several results combine stop partition keep what was done or report every error`() {
         val ports = listOf("80", "443").mapResult(::parsePort)
-        val entries = lines.withIndex().mapResultAll { (val index, val line = value) ->     // every bad line, numbered
+        val entries = lines.withIndex().mapResultAll { (val index, val line = value) -> // every bad line, numbered
             parseLine(line).mapError { RowError(index + 1, it) }
         }
         (val orders = values, val rejected = errors) = lines.map(::parseLine).partition()

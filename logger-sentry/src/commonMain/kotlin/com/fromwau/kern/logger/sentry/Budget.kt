@@ -49,7 +49,7 @@ internal class FittedEntry(
     val sinkValues: Map<String, String>,
 )
 
-/** One key and its value as an entry's object takes it. */
+/** A key and the value an entry's object holds under it. */
 internal data class Keyed<out V : Any>(val key: String, val value: V)
 
 private fun <V : Any> List<Keyed<V>>.toMap(): Map<String, V> = associate { it.key to it.value }
