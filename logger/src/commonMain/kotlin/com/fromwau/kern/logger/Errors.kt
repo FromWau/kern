@@ -17,7 +17,7 @@ public sealed interface SinkError : ResultError {
     /**
      * The sink was closed and cannot take the entry. No built-in sink returns it, since each reopens what it needs on
      * the next entry; it is there for a sink of your own that cannot. [InstalledSink.close] also returns it for a
-     * handle that is [SinkState.Closed] or [SinkState.Abandoned].
+     * handle that is [SinkState.Done].
      */
     public data object ClosedAlready : SinkError
 

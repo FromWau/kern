@@ -141,7 +141,7 @@ internal fun testLogger(
     // A close that finds a removed sink still being closed by its worker reports it TimedOut(0), as any slow close.
     // JS and Wasm cannot block here and need not: on their one thread no close is ever found half done.
     val _ = runBlockingOrNull {
-        withTimeoutOrNull(5.seconds) { initial.forEach { sink -> sink.state.first { it == SinkState.Closed } } }
+        withTimeoutOrNull(5.seconds) { initial.forEach { sink -> sink.state.first { it == SinkState.Done.Closed } } }
     }
 }
 

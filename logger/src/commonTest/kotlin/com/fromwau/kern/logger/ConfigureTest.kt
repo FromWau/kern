@@ -217,7 +217,7 @@ class ConfigureTest {
         val sink = Recorder("returning")
         val first = logger.addOrFail(sink)
         logger.removeOrFail(sink)
-        eventually { first.state.value == SinkState.Closed }
+        eventually { first.state.value == SinkState.Done.Closed }
 
         val second = logger.addOrFail(sink, SinkConfig(LogLevel.WARN))
         logger.tag("app").i { "below the new level" }
@@ -227,7 +227,7 @@ class ConfigureTest {
         assertTrue(first !== second, "the closed handle came back")
         assertEquals(SinkConfig(LogLevel.WARN), second.config.value)
         assertEquals(listOf("written"), sink.messages)
-        assertEquals(SinkState.Closed, first.state.value)
+        assertEquals(SinkState.Done.Closed, first.state.value)
         assertEquals(SinkState.Active, second.state.value)
     }
 
@@ -255,7 +255,7 @@ class ConfigureTest {
         assertEquals("InstalledSink(name=draining, state=Draining, queued=1)", installed.toString())
 
         failing.value = false
-        eventually { installed.state.value == SinkState.Closed }
+        eventually { installed.state.value == SinkState.Done.Closed }
         assertEquals(1, sink.closes)
         assertEquals(listOf("queued"), sink.messages)
     }
@@ -337,7 +337,7 @@ class ConfigureTest {
         eventually(2.seconds) { installed.isDone }
         realDelay(50.milliseconds)
 
-        assertEquals(SinkState.Closed, installed.state.value)
+        assertEquals(SinkState.Done.Closed, installed.state.value)
         assertEquals(1, sink.closes)
     }
 

@@ -304,7 +304,7 @@ class FlushCloseTest {
         logger.removeOrFail(sink)
 
         val closed = logger.awaitClosed()
-        eventually { installed.state.value == SinkState.Closed }
+        eventually { installed.state.value == SinkState.Done.Closed }
         val closedAgain = logger.awaitClosed()
 
         assertEquals(installed.closeFailed(unclosable, SinkError.Lost(1)), closed)

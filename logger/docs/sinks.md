@@ -57,12 +57,16 @@ Its `state` is a `StateFlow<SinkState>`:
 
 - `Active` while the sink is configured. It stays `Active` after you call its `close()`.
 - `Draining` from the `configure` that removed it until it has written its queue, given up on it under `Retry`, or
-  been abandoned. Added back now, it keeps its handle and is `Active` again.
+  been abandoned. Added back now, it keeps its handle and is `Active` again, unless its last close has begun: then
+  the sink gets a new handle.
 - `Closed` once it is closed for good. Its `close()` then returns `ClosedAlready`. Adding the sink back gives it a new
   handle.
 - `Abandoned` when, once it was removed, one write had run for five seconds without returning. That write may have
   started before or after the removal. The entries in that write and those still queued count as lost. No flush or
   close waits for the sink again. Its `close()` and adding it back behave as after `Closed`.
+
+`Closed` and `Abandoned` are both `SinkState.Done`, so `old.state.first { it is SinkState.Done }` waits until a removed
+sink is done either way.
 
 Say you want to wait until a removed sink is closed, before you delete the file it wrote:
 
@@ -70,7 +74,7 @@ Say you want to wait until a removed sink is closed, before you delete the file 
 val old = Log.sinks.value.single { it.sink === file }
 Log.configure { config -> config.copy(sinks = config.sinks.filter { it.sink !== file }) }
     .onError { error -> System.err.println("still logging to the file: $error") }
-withTimeoutOrNull(10.seconds) { old.state.first { it == SinkState.Closed } }
+withTimeoutOrNull(10.seconds) { old.state.first { it == SinkState.Done.Closed } }
 ```
 
 This waits for `Closed` alone, because an `Abandoned` sink may still be inside the write it hung in.

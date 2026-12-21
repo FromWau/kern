@@ -108,9 +108,9 @@ public class Logger {
     public val draining: StateFlow<List<InstalledSink>> = mutableDraining.asStateFlow()
 
     /**
-     * The removed sinks [SinkState.Abandoned] in a call that has not returned yet, oldest abandonment first. A sink
-     * joins as it leaves [draining], and leaves once that call has returned and its close has run; its state stays
-     * Abandoned.
+     * The removed sinks [SinkState.Done.Abandoned] in a call that has not returned yet, oldest abandonment first. A
+     * sink joins as it leaves [draining], and leaves once that call has returned and its close has run; its state
+     * stays Abandoned.
      */
     public val abandoned: StateFlow<List<InstalledSink>> = mutableAbandoned.asStateFlow()
 
@@ -137,8 +137,9 @@ public class Logger {
      * entries, writes what it had queued and is then closed on its own worker; this call does not wait for that.
      * Added back before that close, it takes its [InstalledSink] back, queue and all. A removed sink that keeps
      * failing under [SinkFailure.Retry] gives up after five seconds and counts what it still had as dropped. One whose
-     * single write runs for five seconds without returning is [SinkState.Abandoned]: what it still had, that write
-     * included, counts as lost, and the logger waits for it no more. [draining] lists the removed sinks not yet done.
+     * single write runs for five seconds without returning is [SinkState.Done.Abandoned]: what it still had, that
+     * write included, counts as lost, and the logger waits for it no more. [draining] lists the removed sinks not yet
+     * done.
      *
      * Unlike logging, configuring catches nothing: a throw from [transform], or from a new sink's [LogSink.name],
      * [LogSink.onFailure], [LogSink.capacity] or [LogSink.drop], read here on your thread, reaches you with nothing
@@ -506,7 +507,7 @@ public class Logger {
         val pruned = retiring.removeAll { sink ->
             sink.isDone.also { done ->
                 if (done) keepErrors(sink)
-                if (sink.state.value == SinkState.Abandoned && !sink.callsReturned.isCompleted) stalled += sink
+                if (sink.state.value == SinkState.Done.Abandoned && !sink.callsReturned.isCompleted) stalled += sink
             }
         }
         if (pruned) {
