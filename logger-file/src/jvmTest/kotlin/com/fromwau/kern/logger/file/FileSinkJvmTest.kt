@@ -95,7 +95,7 @@ class FileSinkJvmTest {
         val sink = failingOnce()
 
         sink.write(entry, SinkConfig()).assertError<SinkError>()
-        val (retried, took) = measureTimedValue { sink.write(entry, SinkConfig()) }
+        (val retried = value, val took = duration) = measureTimedValue { sink.write(entry, SinkConfig()) }
         val _ = sink.close()
 
         assertEquals(Ok(Unit), retried)

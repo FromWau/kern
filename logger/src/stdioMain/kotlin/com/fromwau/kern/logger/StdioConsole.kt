@@ -37,7 +37,7 @@ internal class ConsoleWriter(
     private var opened: Opened? = null
 
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {
-        val (terminal, inColorMode) = opened ?: open().also { opened = it }
+        (val terminal, val inColorMode) = opened ?: open().also { opened = it }
         val line = colorize(render(entry, config.timestamp), entry.level) + "\n"
         val failure = streamLocks.getValue(stream).withLock {
             if (stream == Stream.Out) inColorMode.out(line) else inColorMode.err(line)

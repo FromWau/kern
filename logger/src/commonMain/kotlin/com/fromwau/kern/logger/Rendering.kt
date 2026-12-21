@@ -84,7 +84,7 @@ private fun LogEntry.jsonLine(): String = json.encodeToString(
         tag = tag,
         level = level.name,
         message = message,
-        fields = JsonObject(fields.mapValues { (key, value) -> value.toJsonField(key) }),
+        fields = JsonObject(fields.mapValues { (val key, val value) -> value.toJsonField(key) }),
         stackTrace = throwable?.safeStackTrace(),
         error = error?.let { fieldText(it, ERROR_SUBJECT) },
     ),
@@ -103,7 +103,7 @@ private fun Any?.toJsonField(key: String): JsonElement = when (
 private fun ResultError?.asErrorText(): String = if (this == null) "" else " error=${fieldText(this, ERROR_SUBJECT)}"
 
 /** The fields as ` key=value` pairs, ready to follow the message. */
-private fun Map<String, Any?>.asText(): String = entries.joinToString(separator = "") { (key, value) ->
+private fun Map<String, Any?>.asText(): String = entries.joinToString(separator = "") { (val key, val value) ->
     " $key=${fieldText(value, fieldSubject(key))}"
 }
 

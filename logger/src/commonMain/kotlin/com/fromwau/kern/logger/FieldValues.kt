@@ -50,7 +50,7 @@ private fun Any?.contentText(enclosing: List<Any>, subject: String): String {
         is Collection<*> -> elementsText(enclosing.plusElement(this), subject)
         is Map<*, *> -> {
             val inside = enclosing.plusElement(this)
-            entries.joinToString(prefix = "{", postfix = "}") { (key, value) ->
+            entries.joinToString(prefix = "{", postfix = "}") { (val key, val value) ->
                 "${key.contentText(inside, subject)}=${value.contentText(inside, subject)}"
             }
         }

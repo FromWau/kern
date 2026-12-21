@@ -6,14 +6,14 @@ import com.fromwau.kern.result.Ok
 
 /** Each name's counts summed into one, in the order each name first comes. */
 internal fun sumByName(counts: List<Pair<String, Long>>): Map<String, Long> =
-    counts.groupBy({ it.first }, { it.second }).mapValues { (_, all) -> all.sum() }
+    counts.groupBy({ it.first }, { it.second }).mapValues { (val value) -> value.sum() }
 
 /**
  * Each name's [Pending]s summed into one, in the order each name first comes: [Pending.TimedOut] when all timed out,
  * otherwise [Pending.GaveUp] with the error of the first that gave up.
  */
 internal fun pendingByName(pending: List<Pair<String, Pending>>): Map<String, Pending> =
-    pending.groupBy({ it.first }, { it.second }).mapValues { (_, all) ->
+    pending.groupBy({ it.first }, { it.second }).mapValues { (val all = value) ->
         val count = all.sumOf { it.count }
         all.firstNotNullOfOrNull { it as? Pending.GaveUp }?.copy(count = count) ?: Pending.TimedOut(count)
     }
@@ -22,7 +22,7 @@ internal fun pendingByName(pending: List<Pair<String, Pending>>): Map<String, Pe
 internal fun closeResult(errors: List<Pair<String, List<SinkError>>>): EmptyResult<CloseError> {
     val failed = errors
         .groupBy({ it.first }, { it.second })
-        .mapValues { (_, lists) -> foldCloseErrors(lists.flatten()) }
+        .mapValues { (val value) -> foldCloseErrors(value.flatten()) }
         .filterValues { it.isNotEmpty() }
     return if (failed.isEmpty()) Ok(Unit) else Err(CloseError(failed))
 }

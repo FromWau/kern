@@ -156,7 +156,7 @@ public class Logger {
         val current = mutableSinks.value
         pruneRetiring()
         pruneStalled()
-        val planned = next.sinks.map { (sink, config) ->
+        val planned = next.sinks.map { (val sink, val config) ->
             current.firstOrNull { it.sink === sink }?.let { Kept(it) } ?: run {
                 val settings = settingsOf(sink, config).getOrElse { return Err(it) }
                 retiring.firstOrNull { it.sink === sink }?.let { Reclaim(it, settings) } ?: settings

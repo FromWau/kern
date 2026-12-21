@@ -32,14 +32,16 @@ class FlushCloseTest {
         name: String = "failing",
         backoff: Duration = 10.seconds,
         logger: Logger = this.logger,
-    ): Pair<Recorder, InstalledSink> {
+    ): FailingSink {
         val sink = Recorder(
             name = name,
             onFailure = SinkFailure.Retry(backoff = backoff),
             failWith = { _, _ -> refused },
         )
-        return sink to logger.addOrFail(sink)
+        return FailingSink(sink, logger.addOrFail(sink))
     }
+
+    private data class FailingSink(val sink: Recorder, val installed: InstalledSink)
 
     @Test
     fun `awaitFlushed makes a sink in a Retry backoff try again at once`() = runTest {
@@ -51,7 +53,8 @@ class FlushCloseTest {
         logger.tag("app").i { "retried" }
         eventually { sink.attempts == 1 }
 
-        val (flushed, took) = TimeSource.Monotonic.measureTimedValue { logger.awaitFlushed(5.seconds) }
+        (val flushed = value, val took = duration) =
+            TimeSource.Monotonic.measureTimedValue { logger.awaitFlushed(5.seconds) }
 
         assertEquals(Ok(Flushed.FullyWritten), flushed)
         assertEquals(listOf("retried"), sink.messages)
@@ -60,11 +63,12 @@ class FlushCloseTest {
 
     @Test
     fun `awaitFlushed gives up at a failed retry with that failure and keeps the entries queued`() = runTest {
-        val (sink, installed) = failingSink()
+        (val sink, val installed) = failingSink()
         repeat(2) { logger.tag("app").i { "entry $it" } }
         eventually { installed.health.value.failingSince != null }
 
-        val (flushed, took) = TimeSource.Monotonic.measureTimedValue { logger.awaitFlushed(5.seconds) }
+        (val flushed = value, val took = duration) =
+            TimeSource.Monotonic.measureTimedValue { logger.awaitFlushed(5.seconds) }
 
         assertEquals(Ok(Flushed.StillQueued(mapOf(installed.name to Pending.GaveUp(2, refused)))), flushed)
         assertTrue(took < 2.seconds, "flush waited $took for a failing sink")
@@ -75,11 +79,12 @@ class FlushCloseTest {
 
     @Test
     fun `close of a Retry sink that never recovers drops at its deadline exactly what it reports`() = runTest {
-        val (sink, installed) = failingSink("stuck", backoff = 20.milliseconds)
+        (val sink, val installed) = failingSink("stuck", backoff = 20.milliseconds)
         repeat(2) { logger.tag("app").i { "never written $it" } }
         eventually { installed.health.value.failingSince != null }
 
-        val (closed, took) = TimeSource.Monotonic.measureTimedValue { logger.awaitClosed(300.milliseconds) }
+        (val closed = value, val took = duration) =
+            TimeSource.Monotonic.measureTimedValue { logger.awaitClosed(300.milliseconds) }
 
         assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 2)), closed)
         // Node's timers can fire up to a millisecond before their delay.
@@ -135,7 +140,7 @@ class FlushCloseTest {
     @Test
     fun `a flush that finds a loss also names each sink still holding entries`() = runTest {
         val losing = logger.addOrFail(losingSink())
-        val (_, failing) = failingSink()
+        (val failing = installed) = failingSink()
         logger.tag("app").i { "lost" }
         eventually { losing.health.value.dropped == 1L && failing.health.value.failingSince != null }
 
@@ -215,11 +220,12 @@ class FlushCloseTest {
     fun `close times out a failing sink and still closes every sink`() = runTest {
         val fine = Recorder("fine")
         val _ = logger.addOrFail(fine)
-        val (stuck, installed) = failingSink("stuck")
+        (val stuck = sink, val installed) = failingSink("stuck")
         logger.tag("app").i { "entry" }
         eventually { installed.health.value.failingSince != null && fine.messages.isNotEmpty() }
 
-        val (closed, took) = TimeSource.Monotonic.measureTimedValue { logger.awaitClosed(300.milliseconds) }
+        (val closed = value, val took = duration) =
+            TimeSource.Monotonic.measureTimedValue { logger.awaitClosed(300.milliseconds) }
 
         assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 1)), closed)
         assertTrue(took < 2.seconds, "close waited $took past its deadline")
@@ -230,7 +236,7 @@ class FlushCloseTest {
     @Test
     fun `flush reports a removed sink still failing`() = runTest {
         val logger = testLogger(retireTimeout = 10.seconds)
-        val (sink, installed) = failingSink(logger = logger)
+        (val sink, val installed) = failingSink(logger = logger)
         repeat(2) { logger.tag("app").i { "entry $it" } }
         eventually { installed.health.value.failingSince != null }
         logger.removeOrFail(sink)
@@ -245,12 +251,13 @@ class FlushCloseTest {
     @Test
     fun `close reports a removed sink still failing and counts what it dropped`() = runTest {
         val logger = testLogger(retireTimeout = 10.seconds)
-        val (sink, installed) = failingSink("stuck", logger = logger)
+        (val sink, val installed) = failingSink("stuck", logger = logger)
         repeat(2) { logger.tag("app").i { "never written $it" } }
         eventually { installed.health.value.failingSince != null }
         logger.removeOrFail(sink)
 
-        val (closed, took) = TimeSource.Monotonic.measureTimedValue { logger.awaitClosed(300.milliseconds) }
+        (val closed = value, val took = duration) =
+            TimeSource.Monotonic.measureTimedValue { logger.awaitClosed(300.milliseconds) }
 
         assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 2)), closed)
         assertTrue(took < 2.seconds, "close waited $took past its deadline")
@@ -261,7 +268,7 @@ class FlushCloseTest {
     @Test
     fun `the blocking close reports a removed sink still failing too`() = runTest {
         val logger = testLogger(retireTimeout = 10.seconds)
-        val (sink, installed) = failingSink("stuck", logger = logger)
+        (val sink, val installed) = failingSink("stuck", logger = logger)
         logger.tag("app").i { "never written" }
         eventually { installed.health.value.failingSince != null }
         logger.removeOrFail(sink)
@@ -314,7 +321,7 @@ class FlushCloseTest {
     @Test
     fun `close reports what a removed sink dropped when it gave up retrying`() = runTest {
         val logger = testLogger(retireTimeout = 200.milliseconds)
-        val (sink, installed) = failingSink("stuck", backoff = 20.milliseconds, logger = logger)
+        (val sink, val installed) = failingSink("stuck", backoff = 20.milliseconds, logger = logger)
         repeat(2) { logger.tag("app").i { "never written $it" } }
         eventually { installed.health.value.failingSince != null }
         logger.removeOrFail(sink)

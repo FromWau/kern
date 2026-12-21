@@ -90,7 +90,7 @@ class RenderingTest {
     fun `a throwable whose message and toString throw is still rendered`() {
         val hostile = entry.copy(throwable = HostileException())
 
-        val (lines, reports) = renderingReports {
+        (val lines = result, val reports) = renderingReports {
             hostile.toTextLine(TimeZone.UTC.asLocalClock()) to hostile.toJsonLine()
         }
 
@@ -178,7 +178,7 @@ class RenderingTest {
             ),
         )
 
-        val (lines, reports) = renderingReports {
+        (val lines = result, val reports) = renderingReports {
             hostile.toTextLine(TimeZone.UTC.asLocalClock()) to hostile.toJsonLine()
         }
 
@@ -255,10 +255,12 @@ class RenderingTest {
 private const val STACK_TRACE_THREW = "kern.logger: could not render the entry's throwable: its stack trace threw"
 
 /** [block]'s result, and each report of a throw while it rendered, which would otherwise go to standard error. */
-private fun <T> renderingReports(block: () -> T): Pair<T, List<String>> {
+private fun <T> renderingReports(block: () -> T): Rendered<T> {
     val reports = mutableListOf<String>()
-    return withRenderingReportsTo({ reports += it }, block) to reports
+    return Rendered(withRenderingReportsTo({ reports += it }, block), reports)
 }
+
+private data class Rendered<T>(val result: T, val reports: List<String>)
 
 private data class Missing(val id: Int) : ResultError
 

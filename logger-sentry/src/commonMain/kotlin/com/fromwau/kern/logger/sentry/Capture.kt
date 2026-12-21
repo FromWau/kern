@@ -42,7 +42,7 @@ internal class SentryEntry(
     val userId: String? = userField?.let { key -> entry.fields[key]?.let { fieldText(it, fieldSubject(key)) } }
 
     /** The non-null fields, each a string, a boolean or a finite number. */
-    private val values = entry.fields.mapNotNull { (key, value) ->
+    private val values = entry.fields.mapNotNull { (val key, val value) ->
         value?.let { key to typedFieldValue(it, fieldSubject(key)) }
     }
 
@@ -82,7 +82,7 @@ internal class SentryEntry(
     /** The fields as text, then the sink's own keys, so a field of the same name gives way. */
     val eventExtras: Map<String, String>
         get() = buildMap {
-            forEvent.fields.forEach { (key, value) -> put(key, value.toString()) }
+            forEvent.fields.forEach { (val key, val value) -> put(key, value.toString()) }
             putAll(forEvent.sinkValues)
         }
 
@@ -103,7 +103,7 @@ internal class SentryEntry(
     /** The fields, typed where Sentry Logs has the type, and the sink's own keys after them. */
     val logAttributes: SentryAttributes
         get() = SentryAttributes.empty().apply {
-            forLog.fields.forEach { (key, value) ->
+            forLog.fields.forEach { (val key, val value) ->
                 when (value) {
                     is String -> this[key] = value
                     is Int -> this[key] = value
@@ -116,7 +116,7 @@ internal class SentryEntry(
                     else -> this[key] = value.toString()
                 }
             }
-            forLog.sinkValues.forEach { (key, value) -> this[key] = value }
+            forLog.sinkValues.forEach { (val key, val value) -> this[key] = value }
         }
 }
 

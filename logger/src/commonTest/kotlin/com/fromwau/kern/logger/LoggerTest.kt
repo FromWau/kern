@@ -212,7 +212,9 @@ class LoggerTest {
         logger.tag("Scanner").w(NotFound(7), "id" to 7) { "no such user" }
         val _ = logger.awaitFlushed()
 
-        val (thrown, typed) = sink.received
+        val received = sink.received
+        val thrown = received[0]
+        val typed = received[1]
         assertEquals(mapOf("count" to 412, "cached" to true, "user" to null), thrown.fields)
         assertSame(cause, thrown.throwable)
         assertEquals(NotFound(7), typed.error)

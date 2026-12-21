@@ -163,7 +163,7 @@ class FileBatchJvmTest {
         assertTrue(recorded.all { it.endsWith("\n") }, "an append ended inside a line")
         val lines = file.messages()
         assertEquals(threads * perThread, lines.size)
-        lines.groupBy { it.substringBefore(" seq") }.forEach { (thread, mine) ->
+        lines.groupBy { it.substringBefore(" seq") }.forEach { (val thread = key, val mine = value) ->
             assertEquals(List(perThread) { "$thread seq $it" }, mine, thread)
         }
     }

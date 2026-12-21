@@ -81,10 +81,10 @@ internal fun fitToEntryBudget(
     destination: Destination,
 ): FittedEntry {
     val budget = destination.budget - OBJECT_OVERHEAD -
-        sinkKeys.sumOf { (key, value) -> destination.keyCost(key, value) + value.jsonCost() } -
-        sinkTexts.sumOf { (key, text) -> destination.keyCost(key, text) }
-    val weighed = fields.map { (key, value) -> WeighedField(key, value, destination) }
-    val sinkTextCosts = sinkTexts.map { (_, text) -> text.jsonCost() }
+        sinkKeys.sumOf { (val key = first, val value = second) -> destination.keyCost(key, value) + value.jsonCost() } -
+        sinkTexts.sumOf { (val key = first, val text = second) -> destination.keyCost(key, text) }
+    val weighed = fields.map { (val key = first, val value = second) -> WeighedField(key, value, destination) }
+    val sinkTextCosts = sinkTexts.map { (val text = second) -> text.jsonCost() }
     val wholeCost = weighed.sumOf { it.fullCost } + sinkTextCosts.sumOf { it.toLong() }
     if (wholeCost <= budget) return FittedEntry(fields.toMap(), (sinkKeys + sinkTexts).toMap())
 
@@ -104,7 +104,7 @@ internal fun fitToEntryBudget(
 
     val kept = weighed.filterNot { it in leftOut }
     val texts = kept.filter { it.isText }.map { CuttableText(it.value as String, it.valueCost, CUT_FLOOR) } +
-        sinkTexts.mapIndexed { i, (_, text) -> CuttableText(text, sinkTextCosts[i], SINK_TEXT_FLOOR) }
+        sinkTexts.mapIndexed { i, (val text = second) -> CuttableText(text, sinkTextCosts[i], SINK_TEXT_FLOOR) }
     val textBudget = budget - kept.sumOf { it.uncutCost } - leftOutCost(leftOut.size)
     val fitted = cutLargestFirst(texts, textBudget).iterator()
 
@@ -112,7 +112,8 @@ internal fun fitToEntryBudget(
         kept.forEach { field -> put(field.key, if (field.isText) fitted.next() else field.value) }
         if (leftOut.isNotEmpty()) put(LEFT_OUT, leftOutText(leftOut.size))
     }
-    return FittedEntry(fittedFields, sinkKeys.toMap() + sinkTexts.associate { (key, _) -> key to fitted.next() })
+    val fittedSinkTexts = sinkTexts.associate { (val key = first) -> key to fitted.next() }
+    return FittedEntry(fittedFields, sinkKeys.toMap() + fittedSinkTexts)
 }
 
 private fun leftOutText(count: Int) = if (count == 1) "1 field left out" else "$count fields left out"

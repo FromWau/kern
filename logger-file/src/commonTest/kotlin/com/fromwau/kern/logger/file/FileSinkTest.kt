@@ -331,7 +331,9 @@ class FileSinkTest {
         assertEquals(Err(CloseError(mapOf(installed.name to listOf(SinkError.Lost(2))))), logger.close())
 
         assertEquals(2, installed.health.value.dropped)
-        val (after, gap) = file.messages()
+        val messages = file.messages()
+        val after = messages[0]
+        val gap = messages[1]
         assertEquals("after", after)
         assertContains(gap, "dropped 2 entries")
     }
@@ -464,7 +466,7 @@ class FileSinkTest {
         kept: List<LogEntry>,
         after: LogEntry,
         rewriting: (AppendFile) -> AppendFile,
-    ): Pair<FileSink, EmptyResult<SinkError>> {
+    ): KeptThenDeleted {
         val time = TestTimeSource()
         var opens = 0
         val sink = testFileSink(file, timeSource = time) { path ->
@@ -473,8 +475,10 @@ class FileSinkTest {
         kept.forEach { sink.write(it, SinkConfig()).assertSuccess() }
         SystemFileSystem.delete(file.io)
         time += FILE_CHECK_INTERVAL
-        return sink to sink.write(after, SinkConfig())
+        return KeptThenDeleted(sink, sink.write(after, SinkConfig()))
     }
+
+    private data class KeptThenDeleted(val sink: FileSink, val written: EmptyResult<SinkError>)
 
     @Test
     fun `a retry after a write cut short inside the kept lines of a deleted file writes every kept line`() {
@@ -484,7 +488,8 @@ class FileSinkTest {
         val after = entry.copy(message = "after")
         val cutAt = lineBytes(dir, kept[0]) * 2 + 5
 
-        val (sink, failed) = keptThenDeleted(file, kept, after) { CutShort(it, cutAt, thenRefuse = false) }
+        (val sink, val failed = written) =
+            keptThenDeleted(file, kept, after) { CutShort(it, cutAt, thenRefuse = false) }
         val retried = sink.write(after, SinkConfig())
         val _ = sink.close()
 
@@ -500,7 +505,7 @@ class FileSinkTest {
         val kept = (1..5).map { entry.copy(message = "kept $it") }
         val cutAt = lineBytes(dir, kept[0]) * 2 + 5
 
-        val (sink, failed) = keptThenDeleted(file, kept, entry.copy(message = "after")) {
+        (val sink, val failed = written) = keptThenDeleted(file, kept, entry.copy(message = "after")) {
             CutShort(it, cutAt, thenRefuse = false)
         }
         val closed = sink.close()
@@ -517,12 +522,12 @@ class FileSinkTest {
         val kept = (1..5).map { entry.copy(message = "kept $it") }
         val cutAt = lineBytes(dir, kept[0]) * 2 + 5
 
-        val (sink, _) = keptThenDeleted(file, kept, entry.copy(message = "after")) {
+        (val sink) = keptThenDeleted(file, kept, entry.copy(message = "after")) {
             CutShort(it, cutAt, thenRefuse = true)
         }
         val _ = sink.close()
 
-        val (whole, torn) = file.lines().partition { it.contains(" - ") }
+        (val whole = first, val torn = second) = file.lines().partition { it.contains(" - ") }
         assertEquals(kept.map { it.message }, whole.map { it.substringAfter(" - ") })
         assertEquals(1, torn.size, "the torn start of the third kept line")
     }
@@ -534,8 +539,10 @@ class FileSinkTest {
         val installed = logger.addOrFail(FileSink(file))
         logger.tag("app").i { "lost" }
 
-        val (flushed, flushTook) = TimeSource.Monotonic.measureTimedValue { logger.flush(5.seconds) }
-        val (closed, closeTook) = TimeSource.Monotonic.measureTimedValue { logger.close(300.milliseconds) }
+        (val flushed = value, val flushTook = duration) =
+            TimeSource.Monotonic.measureTimedValue { logger.flush(5.seconds) }
+        (val closed = value, val closeTook = duration) =
+            TimeSource.Monotonic.measureTimedValue { logger.close(300.milliseconds) }
 
         val directory = SinkError.Dropped(FileError.NotRegularFile(file, FileType.Directory))
         assertEquals(Ok(Flushed.StillQueued(mapOf(installed.name to Pending.GaveUp(1, directory)))), flushed)
@@ -552,7 +559,7 @@ class FileSinkTest {
         val installed = logger.addOrFail(FileSink(file, onFailure = SinkFailure.Drop()))
         logger.tag("app").i { "lost" }
 
-        val (closed, took) = TimeSource.Monotonic.measureTimedValue { logger.close(5.seconds) }
+        (val closed = value, val took = duration) = TimeSource.Monotonic.measureTimedValue { logger.close(5.seconds) }
 
         val directory = SinkError.Dropped(FileError.NotRegularFile(file, FileType.Directory))
         assertEquals(Err(CloseError(mapOf(installed.name to listOf(directory, SinkError.Lost(1))))), closed)
@@ -650,7 +657,9 @@ class FileSinkTest {
         logger.tag("app").i { "plain" }
         val _ = logger.flush()
 
-        val (stamped, plain) = file.lines()
+        val lines = file.lines()
+        val stamped = lines[0]
+        val plain = lines[1]
         assertTrue(stamped.first().isDigit(), stamped)
         assertEquals("INFO    app - plain", plain)
     }

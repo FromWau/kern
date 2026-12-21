@@ -51,7 +51,7 @@ class ConfigureTest {
     fun `a new Logger starts with one PlatformSink`() {
         val fresh = Logger()
 
-        val (sink, config) = fresh.config.value.sinks.single()
+        (val sink, val config) = fresh.config.value.sinks.single()
         assertIs<PlatformSink>(sink)
         assertEquals(SinkConfig(), config)
         assertIs<PlatformSink>(fresh.sinks.value.single().sink)

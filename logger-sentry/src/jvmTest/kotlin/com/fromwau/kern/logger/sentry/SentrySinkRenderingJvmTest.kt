@@ -124,14 +124,16 @@ class SentrySinkRenderingJvmTest {
     @Test
     fun `an event with a throwable carries the exception Sentry builds for captureException`() = withSentry {
         // Two of the same shape, since Sentry drops a throwable it has captured before.
-        val (forSink, forSentry) = List(2) {
+        val throwables = List(2) {
             IllegalStateException("disk gone", IllegalArgumentException("bad sector"))
         }
+        val forSink = throwables[0]
+        val forSentry = throwables[1]
 
         SentrySink().writeAll(entry(LogLevel.ERROR, "saving failed", throwable = forSink))
         Sentry.captureException(forSentry)
 
-        val (fromSink, fromSentry) = events.map { event ->
+        val exceptions = events.map { event ->
             event.exceptions.orEmpty().map { exception ->
                 listOf(
                     exception.type,
@@ -142,6 +144,8 @@ class SentrySinkRenderingJvmTest {
                 )
             }
         }
+        val fromSink = exceptions[0]
+        val fromSentry = exceptions[1]
         assertEquals(2, fromSink.size)
         assertEquals(fromSentry, fromSink)
     }
@@ -153,7 +157,9 @@ class SentrySinkRenderingJvmTest {
             entry(LogLevel.ERROR, "saving failed", throwable = IllegalStateException()),
         )
 
-        val (withMessage, withoutMessage) = logs.map { it.attributes.orEmpty() }
+        val logAttributes = logs.map { it.attributes.orEmpty() }
+        val withMessage = logAttributes[0]
+        val withoutMessage = logAttributes[1]
         assertEquals("IllegalStateException", withMessage["exception.type"]?.value)
         assertEquals("disk gone", withMessage["exception.message"]?.value)
         assertFalse("exception" in withMessage)
@@ -269,7 +275,8 @@ class SentrySinkRenderingJvmTest {
             ),
         )
 
-        val (typed, thrown) = events
+        val typed = events[0]
+        val thrown = events[1]
         assertEquals("DiskFull(free=3)", typed.getExtra("error"))
         assertEquals("DiskFull", typed.getTag("error.type"))
         assertEquals("f", typed.getExtra("tag"))
@@ -314,7 +321,7 @@ class SentrySinkRenderingJvmTest {
             ),
             attributes
                 .filterKeys { it in fields }
-                .mapValues { (_, value) -> value.type to value.value },
+                .mapValues { (val value) -> value.type to value.value },
         )
         assertFalse("n" in attributes)
 
@@ -379,8 +386,13 @@ class SentrySinkRenderingJvmTest {
         assertEquals(text, events.single().extras.orEmpty().filterKeys { it in fields })
         assertEquals(text, breadcrumbs.single().data.filterKeys { it in fields })
         assertEquals(
-            text.mapValues { (_, value) -> "string" to value },
-            logs.single().attributes.orEmpty().filterKeys { it in fields }.mapValues { (_, it) -> it.type to it.value },
+            text.mapValues { (val value) -> "string" to value },
+            logs
+                .single()
+                .attributes
+                .orEmpty()
+                .filterKeys { it in fields }
+                .mapValues { (val attribute = value) -> attribute.type to attribute.value },
         )
     }
 
@@ -462,8 +474,13 @@ class SentrySinkRenderingJvmTest {
 
         val text = mapOf("nan" to "NaN", "inf" to "Infinity", "negInf" to "-Infinity")
         assertEquals(
-            text.mapValues { (_, value) -> "string" to value },
-            logs.single().attributes.orEmpty().filterKeys { it in text }.mapValues { (_, it) -> it.type to it.value },
+            text.mapValues { (val value) -> "string" to value },
+            logs
+                .single()
+                .attributes
+                .orEmpty()
+                .filterKeys { it in text }
+                .mapValues { (val attribute = value) -> attribute.type to attribute.value },
         )
         assertEquals(text, breadcrumbs.single().data.filterKeys { it in text })
     }

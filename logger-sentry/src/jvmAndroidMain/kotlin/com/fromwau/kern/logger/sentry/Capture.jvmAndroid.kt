@@ -58,8 +58,8 @@ internal fun forkSentryRootScopes(): IScopes = Sentry.forkedRootScopes("kern")
 
 private fun IScope.describe(sent: SentryEntry) {
     level = sent.entry.level.toSentryLevel().toJava()
-    sent.eventTags.forEach { (key, value) -> setTag(key, value) }
-    sent.eventExtras.forEach { (key, value) -> setExtra(key, value) }
+    sent.eventTags.forEach { (val key, val value) -> setTag(key, value) }
+    sent.eventExtras.forEach { (val key, val value) -> setExtra(key, value) }
     sent.fingerprint?.let { fingerprint = it }
     sent.userId?.let { user = User().apply { id = it } }
 }
@@ -70,13 +70,15 @@ internal actual fun addBreadcrumb(sent: SentryEntry) {
         message = sent.entry.message
         level = sent.entry.level.toSentryLevel().toJava()
         category = sent.entry.tag
-        sent.breadcrumbData.forEach { (key, value) -> setData(key, value) }
+        sent.breadcrumbData.forEach { (val key, val value) -> setData(key, value) }
     }
     Sentry.configureScope(ScopeType.GLOBAL) { scope -> scope.addBreadcrumb(breadcrumb) }
 }
 
 internal actual fun sendLog(sent: SentryEntry) {
-    val attributes = SentryAttributes.fromMap(sent.logAttributes.mapValues { (_, attribute) -> attribute.value })
+    val attributes = SentryAttributes.fromMap(
+        sent.logAttributes.mapValues { (val attribute = value) -> attribute.value },
+    )
     val parameters = SentryLogParameters.create(SentryInstantDate(sent.entry.timestamp.toJavaInstant()), attributes)
     val logger = logScopes(sent.userId)?.logger() ?: Sentry.logger()
     // No arguments, so sentry-java takes the message as it is rather than as a format string.
