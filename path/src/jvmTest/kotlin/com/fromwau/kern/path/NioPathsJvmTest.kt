@@ -179,10 +179,13 @@ class NioPathsJvmTest {
     fun `a link target that ends in a separator reads back with it`() {
         val dir = Files.createTempDirectory("kern-nio-paths")
         try {
-            symlinkAsWritten(dir.resolve("link"), "missing/")
-            symlinkAsWritten(dir.resolve("folder"), "tmp/")
-            assertEquals(OsString("missing/"), Files.readSymbolicLink(dir.resolve("link")).toKernPath().toOsString())
-            assertEquals(OsString("tmp/"), Files.readSymbolicLink(dir.resolve("folder")).toKernPath().toOsString())
+            // mklink reads the / in a target as the start of a switch.
+            val missing = hostSpelling("missing/")
+            val tmp = hostSpelling("tmp/")
+            symlinkAsWritten(dir.resolve("link"), missing)
+            symlinkAsWritten(dir.resolve("folder"), tmp)
+            assertEquals(OsString(missing), Files.readSymbolicLink(dir.resolve("link")).toKernPath().toOsString())
+            assertEquals(OsString(tmp), Files.readSymbolicLink(dir.resolve("folder")).toKernPath().toOsString())
         } finally {
             deleteTree(dir)
         }
