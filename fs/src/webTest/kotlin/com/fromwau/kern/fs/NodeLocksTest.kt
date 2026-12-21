@@ -90,9 +90,9 @@ class NodeLocksTest {
     }
 
     @Test
-    fun `isProcessRunning is true for pid 1`() {
-        // Run as anyone but root, this is a process the user may not signal, which kill answers with EPERM.
-        assertTrue(isProcessRunning(INIT_PID))
+    fun `isProcessRunning is true for a system process this user may not signal`() {
+        // kill answers EPERM: for init run as anyone but root, for Windows' System, which even an admin may not end.
+        assertTrue(isProcessRunning(if (hostOs == HostOs.Windows) WINDOWS_SYSTEM_PID else INIT_PID))
     }
 
     @Test
@@ -124,6 +124,7 @@ class NodeLocksTest {
 }
 
 private const val INIT_PID = 1L
+private const val WINDOWS_SYSTEM_PID = 4L
 private const val NO_OFD_LOCKS = "skipped: only Linux has locks of an open file description"
 private const val NO_PYTHON = "skipped: no python3 to hold an fcntl lock"
 private const val SLEEP_MILLIS = 120L

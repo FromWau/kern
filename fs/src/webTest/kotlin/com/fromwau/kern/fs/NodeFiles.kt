@@ -4,12 +4,19 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
 
-internal actual fun Path.symlinkHolding(target: String): Path = also { nodeSymlink(target, toString()) }
+// Windows marks a link to a folder when it is made; a trailing separator is how the target says it names one. With no
+// type Node picks by what the target is now, which makes a file link to a folder not there yet.
+internal actual fun Path.symlinkHolding(target: String): Path = also {
+    val folder = target.endsWith('/') || target.endsWith('\\')
+    nodeSymlink(target, toString(), if (folder) "dir" else null)
+}
 
+// Node reads the type on Windows alone.
 private fun nodeSymlink(
     target: String,
     path: String,
-): Unit = js("process.getBuiltinModule('fs').symlinkSync(target, path)")
+    type: String?,
+): Unit = js("process.getBuiltinModule('fs').symlinkSync(target, path, type)")
 
 /** A new empty folder in the temp folder, made by Node itself rather than by the fs calls under test. */
 internal fun nodeMakeTempFolder(): String =

@@ -1,9 +1,11 @@
-@file:OptIn(ExperimentalWasmJsInterop::class)
+@file:OptIn(ExperimentalWasmJsInterop::class, InternalKernApi::class)
 
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.copyInto
@@ -11,6 +13,7 @@ import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -45,7 +48,8 @@ class NodeBindingsTest {
         }
 
         assertEquals(SystemCause.NotFound, failure.ioCause)
-        assertEquals(ENOENT, failure.errno)
+        // libuv's errno on Windows is a number of its own, which no C errno names.
+        assertEquals(if (hostOs == HostOs.Windows) null else ENOENT, failure.errno)
     }
 
     @Test

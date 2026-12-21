@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -79,7 +80,7 @@ class ReaderTest {
         assertFalse(reader is Writer)
         assertEquals(root, reader.root)
         assertEquals(Ok("a"), reader.readText("a"))
-        assertEquals("Reader(root=$root, isPrivate=false)", reader.toString())
+        assertEquals("Reader(root=${root.toEscapedString()}, isPrivate=false)", reader.toString())
         writer.close()
     }
 
@@ -241,7 +242,7 @@ class ReaderTest {
         rootPath.chmod(OWNER_ONLY_FOLDER).assertSuccess()
 
         assertEquals(
-            "Reader(root=$root, isPrivate=true)",
+            "Reader(root=${root.toEscapedString()}, isPrivate=true)",
             rootPath.privateReader().assertSuccess().use { it.toString() },
         )
     }
