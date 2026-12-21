@@ -243,7 +243,9 @@ fun `a dropped upload is announced`() = runTest {
     logger.tag("app").i { "refused" }
     logger.tag("app").i { "accepted" }
 
-    val (refused, warning, accepted) = List(3) { sink.awaitCall(timeout = 3.seconds) }
+    val refused = sink.awaitCall(timeout = 3.seconds)
+    val warning = sink.awaitCall(timeout = 3.seconds)
+    val accepted = sink.awaitCall(timeout = 3.seconds)
     assertEquals("refused", refused.entry.message)
     assertEquals("kern.logger", warning.entry.tag)
     assertEquals(1L, warning.entry.fields["dropped"])

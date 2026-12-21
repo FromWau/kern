@@ -74,7 +74,9 @@ of its name. So does one that lost entries before it was removed:
 ```kotlin
 Log.flush().onError { error ->
     when (error) {
-        is FlushError.Lost -> error.lost.forEach { (name, count) -> System.err.println("$name lost $count") }
+        is FlushError.Lost -> error.lost.forEach { (val name = key, val count = value) ->
+            System.err.println("$name lost $count")
+        }
         FlushError.CannotWait -> Unit
     }
 }

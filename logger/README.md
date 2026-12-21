@@ -325,7 +325,7 @@ fun main() {
         run()
     } finally {
         Log.close().onError { failed ->
-            failed.errors.forEach { (name, errors) -> System.err.println("$name: $errors") }
+            failed.errors.forEach { (val name = key, val errors = value) -> System.err.println("$name: $errors") }
         }
     }
 }
