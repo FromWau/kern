@@ -389,9 +389,8 @@ private fun entriesUnder(
 ): Sequence<Result<WalkEntry, WalkFailure>> = sequence {
     val lookups = rules.lookups
     val pending = ArrayDeque<Judged>()
-    // Each link to a folder, in the order met, taken once no real folder is left, so a folder is walked under its own
-    // path before any link reaches it.
-    // Each with the folder it was listed in, which it is resolved from again when judged.
+    // Each link to a folder with the folder it was listed in, in the order met, taken once no real folder is left, so a
+    // folder is walked under its own path before any link reaches it.
     val linkedFolders = ArrayDeque<Pair<WalkEntry.Folder, RealFolder>>()
     val symlinks = rules.symlinks
     val rootReal = lookups.realOrNull(root)
@@ -626,8 +625,8 @@ private fun Path.walkStep(
     entered: MutableMap<Path, Path?>?,
     linksStayIn: Path?,
     rules: WalkRules,
+    inFolder: RealFolder,
     deferLinks: Boolean = true,
-    inFolder: RealFolder? = null,
     own: Result<FileInfo, FileError.LookupError>? = null,
     heldIn: Path? = null,
 ): WalkStep {
@@ -687,7 +686,7 @@ private fun Path.walkStep(
  */
 private fun Path.firstLook(
     rules: WalkRules,
-    inFolder: RealFolder?,
+    inFolder: RealFolder,
     own: Result<FileInfo, FileError.LookupError>?,
 ): Look = if (rules.symlinks.followsLinks()) followingLook(rules.lookups, inFolder, own) else ownLook(rules, own)
 
@@ -697,7 +696,7 @@ private fun Path.firstLook(
  */
 private fun Path.followingLook(
     lookups: WalkLookups,
-    inFolder: RealFolder?,
+    inFolder: RealFolder,
     ownLooked: Result<FileInfo, FileError.LookupError>?,
 ): Look {
     val own = when (val looked = ownLooked ?: lookups.ownInfo(this)) {
@@ -706,8 +705,8 @@ private fun Path.followingLook(
     }
     if (own.type != FileType.Symlink) return Look.Found(own, isLink = false)
     // A link's real path is never its own, so the same path back says it could not be resolved. Worked out from the
-    // folder's real path where the walk knows it, since resolving every folder from the root again is most of the cost.
-    val resolved = inFolder?.let { lookups.resolvedFrom(it, this) }
+    // folder's real path, since resolving every folder from the root again is most of the cost.
+    val resolved = lookups.resolvedFrom(inFolder, this)
     val real = resolved?.path ?: lookups.oneName(this).takeIf { it != this }
     val led = resolved?.let { Ok(it.info) } ?: lookups.info(real ?: this)
     // A link both before and after the lookup of what it leads to, or else what was read may be a file put there.
