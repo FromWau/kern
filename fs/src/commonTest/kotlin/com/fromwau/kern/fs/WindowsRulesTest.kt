@@ -108,27 +108,48 @@ class WindowsRulesTest {
     @Test
     fun `an absolute link target of 260 units or more is stored behind the verbatim prefix`() {
         val long = "d".repeat(257)
-        assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("C:/$long", Flavour.Windows)))
+        assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("C:/$long", Flavour.Windows), onDriveC))
         assertEquals(
             "\\\\?\\UNC\\server\\share\\$long",
-            storedLinkTarget(Path("\\\\server\\share\\$long", Flavour.Windows)),
+            storedLinkTarget(Path("\\\\server\\share\\$long", Flavour.Windows), onDriveC),
         )
     }
 
     @Test
     fun `a long absolute link target loses its dots before it goes behind the verbatim prefix`() {
         val long = "d".repeat(257)
-        assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("C:\\x\\..\\.\\$long", Flavour.Windows)))
+        assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("C:\\x\\..\\.\\$long", Flavour.Windows), onDriveC))
+    }
+
+    @Test
+    fun `a long link target rooted on no drive is stored behind the verbatim prefix on the drive of the link`() {
+        val long = "d".repeat(300)
+        assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("/$long", Flavour.Windows), onDriveC))
+        assertEquals(
+            "\\\\?\\UNC\\server\\share\\$long",
+            storedLinkTarget(Path("\\x\\..\\$long", Flavour.Windows)) { "\\\\server\\share\\links\\link" },
+        )
+    }
+
+    @Test
+    fun `a short rooted link target never asks where the link is`() {
+        val asked = { error("the link was looked up") }
+        assertEquals("\\short", storedLinkTarget(Path("/short", Flavour.Windows), asked))
+    }
+
+    @Test
+    fun `a long rooted link target whose link cannot be made absolute is stored as written`() {
+        val long = "d".repeat(300)
+        assertEquals("\\$long", storedLinkTarget(Path("/$long", Flavour.Windows)) { null })
     }
 
     @Test
     fun `a short or relative or verbatim link target is stored with a backslash for each slash only`() {
         val short = "d".repeat(256)
-        assertEquals("C:\\$short", storedLinkTarget(Path("C:/$short", Flavour.Windows)))
+        assertEquals("C:\\$short", storedLinkTarget(Path("C:/$short", Flavour.Windows), onDriveC))
         val long = "d".repeat(300)
-        assertEquals("..\\$long", storedLinkTarget(Path("../$long", Flavour.Windows)))
-        assertEquals("\\$long", storedLinkTarget(Path("/$long", Flavour.Windows)))
-        assertEquals("\\\\?\\C:\\a/$long", storedLinkTarget(Path("\\\\?\\C:\\a/$long", Flavour.Windows)))
+        assertEquals("..\\$long", storedLinkTarget(Path("../$long", Flavour.Windows), onDriveC))
+        assertEquals("\\\\?\\C:\\a/$long", storedLinkTarget(Path("\\\\?\\C:\\a/$long", Flavour.Windows), onDriveC))
     }
 
     @Test
@@ -198,3 +219,6 @@ class WindowsRulesTest {
         assertFalse(ownedByToken("other", user = "runner", defaultOwner = "Administrators") { a, b -> a == b })
     }
 }
+
+/** Where a link on drive C is, as `GetFullPathNameW` names it. */
+private val onDriveC = { "C:\\links\\link" }

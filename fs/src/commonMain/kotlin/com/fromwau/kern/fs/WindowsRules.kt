@@ -56,13 +56,30 @@ internal fun Path.windowsSpelling(): String {
 /**
  * The text Windows native stores as a link's [target]: its [windowsSpelling], and an absolute target of 260 units or
  * more, which Windows refuses as it is, with its dots resolved behind `\\?\`, as Node stores every absolute target.
+ * A target rooted on no drive, `\name`, is absolute on the drive of the link, whose full path [linkFullPath] gives.
  */
-internal fun storedLinkTarget(target: Path): String {
+internal fun storedLinkTarget(
+    target: Path,
+    linkFullPath: () -> String?,
+): String {
     val spelled = target.windowsSpelling()
-    if (spelled.length < LEGACY_MAX_PATH || !target.isAbsolute || target.isVerbatim()) return spelled
+    if (spelled.length < LEGACY_MAX_PATH || target.isVerbatim()) return spelled
+    val absolute = when {
+        target.isAbsolute -> target
+        target.isRootedOnNoDrive() -> linkFullPath()?.let(target::onDriveOf) ?: return spelled
+        else -> return spelled
+    }
     // Behind `\\?\` Windows takes `.` and `..` as names.
-    val resolved = target.normalizedOrNull() ?: return spelled
+    val resolved = absolute.normalizedOrNull() ?: return spelled
     return verbatimOf(resolved.windowsSpelling())
+}
+
+private fun Path.isRootedOnNoDrive(): Boolean = components().firstOrNull() == Component.Root
+
+/** This rooted path on the drive or share of the path [full] names. */
+private fun Path.onDriveOf(full: String): Path {
+    val drive = Path(full, flavour).ancestors().last().windowsSpelling().trimEnd('\\')
+    return Path(drive + windowsSpelling(), flavour)
 }
 
 /** Whether this path starts with the verbatim prefix `\\?\`, behind which Windows takes the name as written. */
