@@ -49,23 +49,29 @@ class MkfifoNodeTest {
         assertEquals(Ok(emptyList()), dir.list())
     }
 
+    @OptIn(InternalKernApi::class)
     @Test
     fun `mkfifo of a name not in UTF-8 is InvalidName NotUtf8 and makes nothing`() {
-        val fifo = dir / notUtf8Name()
+        if (hostOs == HostOs.Windows) return println(WINDOWS_TAKES_THE_NAME)
+        val fifo = dir / assertNotNull(OsString.fromEncodedBytesOrNull(byteArrayOf(0x61, 0xFF.toByte(), 0x62)))
 
         assertEquals(Err(FileError.InvalidName(fifo, NameProblem.NotUtf8)), fifo.mkfifo())
         assertEquals(Ok(emptyList()), dir.list())
     }
+
+    // A lone surrogate is the Windows name no UTF-8 spells, and fs takes it there, so it gets no FIFO, as mingw answers.
+    @OptIn(InternalKernApi::class)
+    @Test
+    fun `mkfifo of a lone surrogate name on Windows is WriteFailed as Unsupported and makes nothing`() {
+        val fifo = dir / OsString("a" + Char(0xD800) + "b")
+
+        val failed = assertIs<FileError.WriteFailed>(fifo.mkfifoOn(HostOs.Windows).errorOrNull())
+        assertEquals(SystemCause.Unsupported, failed.cause)
+        assertEquals(Ok(emptyList()), dir.list())
+    }
 }
 
-// Windows names are UTF-16, so the name no UTF-8 spells there is a lone surrogate rather than a stray byte.
-@OptIn(InternalKernApi::class)
-private fun notUtf8Name(): OsString =
-    if (hostOs == HostOs.Windows) {
-        OsString("a" + Char(0xD800) + "b")
-    } else {
-        assertNotNull(OsString.fromEncodedBytesOrNull(byteArrayOf(0x61, 0xFF.toByte(), 0x62)))
-    }
+private const val WINDOWS_TAKES_THE_NAME = "Windows names are UTF-16: a name no UTF-8 spells is a lone surrogate there"
 
 private inline fun <T> withEmptyPath(block: () -> T): T {
     val path = swapPath("")
