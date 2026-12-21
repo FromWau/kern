@@ -89,8 +89,8 @@ class ChangesFakeWatchTest {
             above: Map<Path, Set<OsString>>?,
         ): FolderWatch {
             calls++
-            asked += folders.mapValues { (_, names) -> names.mapTo(mutableSetOf()) { it.toString() } }
-            askedAbove += above?.mapValues { (_, names) -> names.mapTo(mutableSetOf()) { it.toString() } }
+            asked += folders.mapValues { (val names = value) -> names.mapTo(mutableSetOf()) { it.toString() } }
+            askedAbove += above?.mapValues { (val names = value) -> names.mapTo(mutableSetOf()) { it.toString() } }
             onCall(calls)
             return left.removeFirstOrNull() ?: REFUSED
         }
@@ -158,7 +158,9 @@ class ChangesFakeWatchTest {
     private fun chainOf(links: Int) {
         (dir / "dotfiles" / "app.toml").writeText("a = 1").assertSuccess()
         val names = listOf("app.toml") + (1 until links).map { "link$it" }
-        names.zipWithNext().forEach { (link, next) -> (dir / link).createSymlink(Path(next)).assertSuccess() }
+        names.zipWithNext().forEach { (val link = first, val next = second) ->
+            (dir / link).createSymlink(Path(next)).assertSuccess()
+        }
         (dir / names.last()).createSymlink(Path("dotfiles/app.toml")).assertSuccess()
     }
 

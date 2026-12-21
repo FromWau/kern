@@ -70,7 +70,9 @@ internal fun redecoded(
             variables.putEntry(entry)
         }
     }
-    for ((name, value) in fromJdk) if (name !in covered) variables.putIfAbsent(OsString(name), OsString(value))
+    for ((val name = key, val value) in fromJdk) {
+        if (name !in covered) variables.putIfAbsent(OsString(name), OsString(value))
+    }
     return variables
 }
 

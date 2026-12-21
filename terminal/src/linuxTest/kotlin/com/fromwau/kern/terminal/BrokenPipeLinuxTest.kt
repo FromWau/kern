@@ -72,7 +72,11 @@ class BrokenPipeLinuxTest {
         val copier = "${program.shellQuoted()} 'copy records'"
         // head has -z from coreutils 8.25 on; amazonlinux:2 has 8.22, so there only the bytes are checked.
         val headHasZ = runShell("head -z < /dev/null", limit = 30.seconds).code == 0
-        for ((input, bytes) in listOf("printf 'a\\000b'" to "61 00 62", "printf 'a\\000b\\000'" to "61 00 62 00")) {
+        val headZBytes = mapOf(
+            "printf 'a\\000b'" to "61 00 62",
+            "printf 'a\\000b\\000'" to "61 00 62 00",
+        )
+        for ((val input = key, val bytes = value) in headZBytes) {
             val copied = runShell("$input | $copier | od -An -v -tx1", limit = 30.seconds)
 
             assertEquals(0, copied.code, copied.output)

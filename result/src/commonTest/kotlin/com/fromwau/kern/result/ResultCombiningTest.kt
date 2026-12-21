@@ -84,22 +84,25 @@ class ResultCombiningTest {
         val results = listOf(parse("1"), parse("x"), parse("2"), parse("-3"))
 
         assertEquals(
-            listOf(1, 2) to listOf(ParseError.NotANumber("x"), ParseError.Negative(-3)),
+            Partitioned(listOf(1, 2), listOf(ParseError.NotANumber("x"), ParseError.Negative(-3))),
             results.partition(),
         )
     }
 
     @Test
     fun `partition of all successes has no errors and of all errors no values`() {
-        assertEquals(listOf(1, 2) to emptyList(), listOf(parse("1"), parse("2")).partition())
-        assertEquals(emptyList<Int>() to listOf(ParseError.NotANumber("x")), listOf(parse("x")).partition())
+        assertEquals(Partitioned(listOf(1, 2), emptyList()), listOf(parse("1"), parse("2")).partition())
+        assertEquals(
+            Partitioned(emptyList<Int>(), listOf(ParseError.NotANumber("x"))),
+            listOf(parse("x")).partition(),
+        )
     }
 
     @Test
     fun `partition keeps a success whose value is null`() {
         val results: List<Result<Int?, ParseError>> = listOf(Ok(null), Err(ParseError.NotANumber("x")), Ok(1))
 
-        assertEquals(listOf(null, 1) to listOf(ParseError.NotANumber("x")), results.partition())
+        assertEquals(Partitioned(listOf(null, 1), listOf(ParseError.NotANumber("x"))), results.partition())
     }
 
     @Test

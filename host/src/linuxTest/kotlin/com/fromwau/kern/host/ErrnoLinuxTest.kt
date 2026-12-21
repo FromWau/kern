@@ -60,6 +60,6 @@ class ErrnoLinuxTest {
             Errno.EMLINK to EMLINK,
         )
         assertEquals(Errno.entries.filter { it.linux != null }.toSet(), system.keys)
-        system.forEach { (name, value) -> assertEquals(value, name.linux, "$name") }
+        system.forEach { (val name = key, val value) -> assertEquals(value, name.linux, "$name") }
     }
 }

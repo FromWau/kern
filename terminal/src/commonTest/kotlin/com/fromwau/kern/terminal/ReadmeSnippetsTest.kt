@@ -165,11 +165,14 @@ fun describe(error: ReadError): String = when (error) {
     is ReadError.Unknown -> error.cause?.message ?: "unknown failure"
 }
 
-private fun readingTerminals(): Pair<RecordingTerminal, RecordingTerminal> {
+/** A terminal with a config piped in, and one whose read fails. */
+private data class ReadingTerminals(val piped: RecordingTerminal, val broken: RecordingTerminal)
+
+private fun readingTerminals(): ReadingTerminals {
     val piped = RecordingTerminal(input = "name = \"kern\"\n".encodeToByteArray())
     val broken = RecordingTerminal()
     broken.failWith(ReadError.IsADirectory)
-    return piped to broken
+    return ReadingTerminals(piped, broken)
 }
 
 suspend fun finish(terminal: Terminal): Int = exitCode(terminal, terminal.awaitWriteResult())
@@ -407,7 +410,7 @@ class ReadmeSnippetsTest {
 
     @Test
     fun `reading a piped config gives its text`() {
-        val (piped, _) = readingTerminals()
+        val piped = readingTerminals().piped
 
         assertEquals("name = \"kern\"\n", readConfig(piped))
         assertEquals("", piped.err)
@@ -423,7 +426,7 @@ class ReadmeSnippetsTest {
 
     @Test
     fun `reading a config that fails says why`() {
-        val (_, broken) = readingTerminals()
+        val broken = readingTerminals().broken
 
         assertNull(readConfig(broken))
         assertEquals("error: cannot read standard input: it is a directory\n", broken.err)
@@ -456,7 +459,7 @@ class ReadmeSnippetsTest {
 
     @Test
     fun `a failed read of the first line says why`() {
-        val (_, broken) = readingTerminals()
+        val broken = readingTerminals().broken
 
         assertEquals(1, firstLine(broken))
         assertEquals("error: cannot read standard input: it is a directory\n", broken.err)

@@ -51,12 +51,12 @@ class BaseDirsMingwTest {
         vararg values: Pair<String, String?>,
         test: () -> Unit,
     ) {
-        val before = values.map { (name, _) -> name to SystemVariables.getOs(name)?.toWideString() }
+        val before = values.associate { (val name = first) -> name to SystemVariables.getOs(name)?.toWideString() }
         try {
-            values.forEach { (name, value) -> set(name, value) }
+            values.forEach { (val name = first, val value = second) -> set(name, value) }
             test()
         } finally {
-            before.forEach { (name, value) -> set(name, value) }
+            before.forEach { (val name = key, val value) -> set(name, value) }
         }
     }
 

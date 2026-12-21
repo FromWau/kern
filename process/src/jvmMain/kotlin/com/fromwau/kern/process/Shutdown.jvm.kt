@@ -64,7 +64,7 @@ private fun installSignals(
     } catch (_: IllegalStateException) {
         return Err(ShutdownError.AlreadyShuttingDown)
     }
-    val replaced = mutableListOf<Pair<Signal, SignalHandler>>()
+    val replaced = mutableListOf<ReplacedHandler>()
     val reserved = mutableSetOf<ShutdownRequest>()
     for (request in ShutdownRequest.entries) {
         // Windows has no SIGHUP, and the JVM there refuses to name it.
@@ -82,14 +82,17 @@ private fun installSignals(
         if (previous == SignalHandler.SIG_IGN) {
             Signal.handle(signal, SignalHandler.SIG_IGN)
         } else {
-            replaced += signal to previous
+            replaced += ReplacedHandler(signal, previous)
         }
     }
     if (reserved.isEmpty()) return Ok(Unit)
-    replaced.forEach { (installed, original) -> Signal.handle(installed, original) }
+    replaced.forEach { (val signal, val previous) -> Signal.handle(signal, previous) }
     Runtime.getRuntime().removeShutdownHook(hookThread)
     return Err(ShutdownError.Reserved(reserved))
 }
+
+/** A signal whose handler was replaced, and the handler it had before. */
+private data class ReplacedHandler(val signal: Signal, val previous: SignalHandler)
 
 private fun onSignal(
     request: ShutdownRequest,

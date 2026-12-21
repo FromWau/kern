@@ -25,7 +25,7 @@ class HexFloatTest {
             "123456789abcdef0123p0" to 0x44723456789ABCDF,
             "0000.0001p4" to 0x3F30000000000000,
             "0p0" to 0x0000000000000000,
-        ).forEach { (text, bits) ->
+        ).forEach { (val text = key, val bits = value) ->
             assertEquals(Double.fromBits(bits), text.hexFloatToDoubleOrNull(), "0x$text")
         }
     }

@@ -53,7 +53,7 @@ class AwaitLockReleaseJvmTest : AwaitLockReleaseTest() {
         check(devNull.fd.valid())
         val source = descriptorsOn("/dev/null").first()
         check(!isFree(source))
-        val (free, reused) = closed.partition(::isFree)
+        (val free = first, val reused = second) = closed.partition(::isFree)
         free.forEach { fd -> assertEquals(fd, dup2.invokeWithArguments(source, fd)) }
         closed.clear()
         assertEquals(emptyList(), reused, "descriptors reused before they were given back, left alone")

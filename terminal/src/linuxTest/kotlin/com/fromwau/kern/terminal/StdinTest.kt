@@ -120,11 +120,7 @@ class StdinTest {
 
     @Test
     fun `a non-blocking standard input with nothing yet is Refused for WouldBlock`() {
-        val (reader, writer) = memScoped {
-            val ends = allocArray<IntVar>(2)
-            check(pipe(ends) == 0)
-            ends[0] to ends[1]
-        }
+        (val reader, val writer) = openPipe()
         check(fcntl(reader, F_SETFL, fcntl(reader, F_GETFL) or O_NONBLOCK) == 0)
         val worker = Worker.start()
         // The writer only closes, late: a read that waited would end at that close instead of refusing, and a write

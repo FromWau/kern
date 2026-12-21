@@ -62,8 +62,10 @@ internal class OffsetLookupRules(private val lookup: (Instant) -> Result<UtcOffs
         after: UtcOffset,
     ): Result<Instant, ZoneLookupError> = listOf(before, after)
         .distinct()
-        .map { offset -> dateTime.toInstant(offset) to offset }
-        .mapResult { (instant, offset) -> offsetAt(instant).map { at -> instant.takeIf { at == offset } } }
+        .mapResult { offset ->
+            val instant = dateTime.toInstant(offset)
+            offsetAt(instant).map { at -> instant.takeIf { at == offset } }
+        }
         // None shows it in a gap, where kotlinx-datetime takes the offset before the gap.
         .map { shown -> shown.filterNotNull().minOrNull() ?: dateTime.toInstant(before) }
 }

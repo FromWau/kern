@@ -246,7 +246,7 @@ class DispatcherTest {
     private class Gate : CoroutineDispatcher() {
         private val lock = reentrantLock()
         private var isOpen = false
-        private val held = mutableListOf<Pair<CoroutineContext, Runnable>>()
+        private val held = mutableListOf<Held>()
 
         val holds: Int get() = lock.withLock { held.size }
 
@@ -254,7 +254,7 @@ class DispatcherTest {
             context: CoroutineContext,
             block: Runnable,
         ) {
-            val now = lock.withLock { isOpen.also { if (!it) held += context to block } }
+            val now = lock.withLock { isOpen.also { if (!it) held += Held(context, block) } }
             if (now) Dispatchers.Default.dispatch(context, block)
         }
 
@@ -263,7 +263,9 @@ class DispatcherTest {
                 isOpen = true
                 held.toList().also { held.clear() }
             }
-            waiting.forEach { (context, block) -> Dispatchers.Default.dispatch(context, block) }
+            waiting.forEach { (val context, val block) -> Dispatchers.Default.dispatch(context, block) }
         }
+
+        private data class Held(val context: CoroutineContext, val block: Runnable)
     }
 }

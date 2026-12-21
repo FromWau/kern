@@ -11,10 +11,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
-import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.set
@@ -28,10 +26,10 @@ import platform.posix.close
 import platform.posix.fclose
 import platform.posix.fcntl
 import platform.posix.fdopen
-import platform.posix.pipe
 import platform.posix.posix_errno
 import platform.posix.pthread_kill
 import platform.posix.pthread_self
+import platform.posix.pthread_t
 import platform.posix.read
 import platform.posix.sigaction
 import platform.posix.sigemptyset
@@ -41,17 +39,13 @@ import platform.posix.write
 class StdioSinkInterruptTest {
     @Test
     fun `a write a signal interrupts while the pipe is full goes on and writes every byte`() {
-        val (reader, writer) = memScoped {
-            val ends = allocArray<IntVar>(2)
-            check(pipe(ends) == 0)
-            ends[0] to ends[1]
-        }
+        (val reader, val writer) = openPipe()
         val filled = fill(writer)
         val file = assertNotNull(fdopen(writer, "w"))
         val text = "x".repeat(100_000)
         val worker = Worker.start()
         // Interrupts the blocked write once, then drains the pipe to its end, counting every byte.
-        val drained = worker.execute(TransferMode.SAFE, { pthread_self() to reader }) { (writing, fd) ->
+        val drained = worker.execute(TransferMode.SAFE, { Drain(pthread_self(), reader) }) { (val writing, val fd) ->
             usleep(300_000u)
             pthread_kill(writing, SIGALRM)
             usleep(300_000u)
@@ -116,4 +110,7 @@ class StdioSinkInterruptTest {
             sigaction(SIGALRM, previous.ptr, null)
         }
     }
+
+    /** The thread a signal interrupts, and the pipe's read end drained after it. */
+    private data class Drain(val writing: pthread_t, val fd: Int)
 }

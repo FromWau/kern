@@ -85,7 +85,7 @@ public fun didYouMean(
 ): String? {
     val needle = written.lowercase()
     val expected = preferred.toSet()
-    val (first, rest) = (preferred + candidates)
+    (val first, val rest = second) = (preferred + candidates)
         .distinct()
         .filter { it != written }
         .map(::Name)

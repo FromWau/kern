@@ -28,7 +28,7 @@ internal class FakeInotifyCalls(
     private val lock = reentrantLock()
     private val existing = existing.mapTo(mutableSetOf(), ::Path)
     private val forbidden = forbidden.map(::Path).toSet()
-    private val sameAs = sameAs.entries.associate { (from, to) -> Path(from) to Path(to) }
+    private val sameAs = sameAs.entries.associate { (val from = key, val to = value) -> Path(from) to Path(to) }
     private var nextFd = 3
     private val fds = mutableSetOf<Int>()
     private val watches = mutableMapOf<Path, Int>()
