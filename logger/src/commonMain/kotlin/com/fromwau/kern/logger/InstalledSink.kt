@@ -511,6 +511,9 @@ public class InstalledSink internal constructor(
                 null
             }
         }
+        // abandonIfRunning marks the write before it publishes Abandoned, both under lifeLock: a close that saw the
+        // mark returns only once the sink's state says so too.
+        if (isAbandoned) lifeLock.withLock { }
         val failure = when {
             pending > 0 -> SinkError.TimedOut(pending)
             isAbandoned -> null
