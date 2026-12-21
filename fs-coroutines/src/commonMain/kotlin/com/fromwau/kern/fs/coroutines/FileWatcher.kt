@@ -34,6 +34,8 @@ public class FileWatcher(
      * The file's [info][com.fromwau.kern.fs.info] now, and again each time the file may have changed: on every write
      * the system tells of, even one that leaves the info as it was, and whenever a lookup finds other info. So the same
      * info can come again, as for a file opened for writing and closed unchanged, or a watched folder's mode changing.
+     * The several events one write can raise, as a replace by rename does, give one answer: the same info told again
+     * within a quarter second of an answer to a change is not repeated.
      */
     public val changes: Flow<Result<FileInfo, FileError>> get() = path.everyChange(watch, dispatcher)
 

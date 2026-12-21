@@ -43,6 +43,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 private val REFUSED = WatchRefusal(SystemCause.NoResources, Errno.ENOSPC.linuxNumber)
@@ -100,7 +101,9 @@ class ChangesFakeWatchTest {
     private fun real(folder: Path): Path = folder.canonicalPath().assertSuccess()
 
     private fun TestScope.answers(opener: Opener, path: Path = file): ReceiveChannel<Result<FileInfo, FileError>> {
-        val answers = path.changes(Watch.System(), StandardTestDispatcher(testScheduler), opener).produceIn(backgroundScope)
+        val answers = path
+            .changes(Watch.System(), StandardTestDispatcher(testScheduler), opener, testScheduler.timeSource)
+            .produceIn(backgroundScope)
         runCurrent()
         return answers
     }
@@ -802,6 +805,57 @@ class ChangesFakeWatchTest {
         assertEquals(first, answers.tryReceive().getOrNull())
         assertNull(answers.tryReceive().getOrNull())
     }
+
+    @Test
+    fun `two events the system tells of one write by rename give one answer`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        val waker = FakeWaker()
+        val answers = answers(Opener(waker))
+        assertEquals(5, answers.size())
+
+        file.writeText("a = 10").assertSuccess()
+        waker.wakes.send(Wake.Changed)
+        waker.wakes.send(Wake.Changed)
+        runCurrent()
+
+        assertEquals(6, answers.size())
+        assertNull(answers.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `a folder event then an event of the replaced file give one answer`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        val waker = FakeWaker()
+        val answers = answers(Opener(waker))
+        assertEquals(5, answers.size())
+
+        file.writeText("a = 10").assertSuccess()
+        waker.wakes.send(Wake.Look)
+        waker.wakes.send(Wake.Changed)
+        runCurrent()
+
+        assertEquals(6, answers.size())
+        assertNull(answers.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `a change told a wait slice after the last answer answers again though the file looks the same`() =
+        runTest {
+            file.writeText("a = 1").assertSuccess()
+            val waker = FakeWaker()
+            val answers = answers(Opener(waker))
+            assertEquals(5, answers.size())
+            file.writeText("a = 10").assertSuccess()
+            waker.wakes.send(Wake.Changed)
+            runCurrent()
+            val written = answers.tryReceive().getOrNull()
+
+            advanceTimeBy(WAIT_SLICE_MILLIS.milliseconds)
+            waker.wakes.send(Wake.Changed)
+            runCurrent()
+
+            assertEquals(written, answers.tryReceive().getOrNull())
+        }
 
     @Test
     fun `an overflow answers again though the file looks the same`() = runTest {

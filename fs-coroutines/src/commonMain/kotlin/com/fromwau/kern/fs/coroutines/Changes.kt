@@ -29,6 +29,9 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * What [info] answers for this path now, and again each time that answer changes, for as long as you collect.
@@ -123,6 +126,7 @@ internal fun Path.changes(
     watch: Watch,
     dispatcher: CoroutineDispatcher,
     openWaker: (folders: Map<Path, Set<OsString>>, above: Map<Path, Set<OsString>>?) -> FolderWatch,
+    timeSource: TimeSource = TimeSource.Monotonic,
 ): Flow<Result<FileInfo, FileError>> {
     return flow {
         var last: Result<FileInfo, FileError>? = null
@@ -132,17 +136,24 @@ internal fun Path.changes(
         // The refusal answered last, while no watch has been granted since, so the same one again is no answer.
         var answeredRefusal: WatchRefusal? = null
 
+        // When an answer to a wake was given, so the other events of that write, as a replace by rename raises, repeat
+        // nothing.
+        var wokenAnswerAt: TimeMark? = null
+
         // A change the system told of is answered even when the info looks the same, as a same-size write in the same
         // time tick of a file system with coarse times does.
-        suspend fun look(folders: Set<Path>, told: Boolean = false) {
+        suspend fun look(folders: Set<Path>, wake: Wake? = null) {
             answeredRefusal = null
             val (trust, now) = withContext(dispatcher) {
                 folders.mapNotNull { folder -> folder.trust()?.let { folder to it } }.toMap() to info()
             }
             val trustChanged = trust.any { (folder, current) -> seenTrust[folder].let { it != null && it != current } }
             seenTrust = seenTrust + trust
+            val sameWrite = wokenAnswerAt?.let { it.elapsedNow() < SAME_WRITE } == true
+            val told = wake == Wake.Overflow || wake == Wake.Changed && !sameWrite
             if (now != last || trustChanged || told) {
                 last = now
+                wokenAnswerAt = wake?.let { timeSource.markNow() }
                 emit(now)
             }
         }
@@ -220,11 +231,7 @@ internal fun Path.changes(
                 while (wake in WATCH_GOES_ON && unmoved()) {
                     wake = waker.nextThenYield(dispatcher)
                     if (wake != Wake.Refused) retryIn = firstRetry
-                    when (wake) {
-                        Wake.Quiet -> {}
-                        Wake.Changed, Wake.Overflow -> look(folders.keys, told = true)
-                        Wake.Look, Wake.FolderGone, Wake.Refused -> look(folders.keys)
-                    }
+                    if (wake != Wake.Quiet) look(folders.keys, wake)
                 }
                 wake
             }
@@ -392,6 +399,9 @@ internal enum class Wake {
     /** The watch failed and the system may refuse another. */
     Refused,
 }
+
+// The events one write raises come within a wait slice of each other.
+private val SAME_WRITE = WAIT_SLICE_MILLIS.milliseconds
 
 private val WATCH_GOES_ON = setOf(Wake.Changed, Wake.Look, Wake.Quiet)
 

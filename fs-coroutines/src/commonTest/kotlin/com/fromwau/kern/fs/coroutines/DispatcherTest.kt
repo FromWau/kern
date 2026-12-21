@@ -83,10 +83,14 @@ class DispatcherTest {
         val waker = OnceChanged()
         val openedThere = mutableListOf<Boolean>()
 
-        val answers = file.changes(Watch.System(), dispatcher) { _, _ ->
-            openedThere += dispatcher.isRunning
-            waker
-        }.take(2).toList()
+        val answers = file.changes(
+            Watch.System(),
+            dispatcher,
+            openWaker = { _, _ ->
+                openedThere += dispatcher.isRunning
+                waker
+            },
+        ).take(2).toList()
 
         assertEquals(2, answers.size)
         assertEquals(listOf(true), openedThere)
@@ -209,13 +213,17 @@ class DispatcherTest {
         val cancelled = AtomicBoolean(false)
         val waker = OnceChanged()
         val collector = launch {
-            file.changes(Watch.System(), dispatcher) { _, _ ->
-                opening.complete(Unit)
-                while (!cancelled.load()) {
-                    // the collector is cancelled while its watch opens
-                }
-                waker
-            }.collect {}
+            file.changes(
+                Watch.System(),
+                dispatcher,
+                openWaker = { _, _ ->
+                    opening.complete(Unit)
+                    while (!cancelled.load()) {
+                        // the collector is cancelled while its watch opens
+                    }
+                    waker
+                },
+            ).collect {}
         }
         opening.await()
 
