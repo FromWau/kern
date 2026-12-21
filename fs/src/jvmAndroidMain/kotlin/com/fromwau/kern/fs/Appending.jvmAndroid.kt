@@ -27,9 +27,10 @@ internal fun openAppendFile(
     path: Path,
     permissions: Int?,
     newMode: Int = NEW_FILE_MODE,
+    procFolder: JavaPath = Paths.get("/proc/self/fd"),
     onOpened: () -> Unit,
 ): Result<AppendFile, FileError> = try {
-    openAppendChannel(path, permissions, newMode, onOpened)
+    openAppendChannel(path, permissions, newMode, procFolder, onOpened)
 } catch (e: Exception) {
     Err(writeFailed(path, e))
 }
@@ -38,6 +39,7 @@ private fun openAppendChannel(
     path: Path,
     permissions: Int?,
     newMode: Int,
+    procFolder: JavaPath,
     onOpened: () -> Unit,
 ): Result<AppendFile, FileError> {
     val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)
@@ -58,7 +60,7 @@ private fun openAppendChannel(
         // checked.
         if (kept) {
             val opened = (after as? PathKey.Found)?.key
-            return Ok(ChannelAppendFile(path, out.withPermissionsAt(path, permissions), opened))
+            return Ok(ChannelAppendFile(path, out.withPermissionsAt(path, permissions), opened, procFolder))
         }
         // Created, moved or deleted around the open: the channel may hold a file the path no longer names.
         out.close()
@@ -70,6 +72,7 @@ private class ChannelAppendFile(
     override val path: Path,
     private val out: FileChannel,
     private val opened: FileKey?,
+    private val procFolder: JavaPath,
 ) : AppendFile {
     @Volatile
     private var closed = false
@@ -139,11 +142,21 @@ private class ChannelAppendFile(
         return Ok(appendStateOf(deleted, keyAtPath = (now as? PathKey.Found)?.key, opened))
     }
 
-    /** How many names the open file has, read through [descriptor]; null without `/proc`, as on macOS. */
+    // The descriptor's entry under /dev/fd where there is no /proc, as on macOS: it describes the open file, but
+    // opening it shares this channel's offset and write-only mode, so it is never read through.
+    private var describingLink: JavaPath? = null
+
+    /** How many names the open file has, read through its descriptor; null where neither folder lists it. */
     private fun linkCount(key: FileKey): Int? = try {
-        descriptor(key)?.let { Files.getAttribute(it, "unix:nlink") as? Int }
+        (descriptor(key) ?: describingDescriptor(key))?.let { Files.getAttribute(it, "unix:nlink") as? Int }
     } catch (_: Exception) {
         null
+    }
+
+    private fun describingDescriptor(key: FileKey): JavaPath? {
+        val link = describingLink?.takeIf { keyOrNull(it) == key } ?: findDescriptor(key, Paths.get("/dev/fd"))
+        describingLink = link
+        return link
     }
 
     /**
@@ -152,7 +165,7 @@ private class ChannelAppendFile(
      * can have while this one is open.
      */
     private fun descriptor(key: FileKey): JavaPath? {
-        val link = descriptorLink?.takeIf { keyOrNull(it) == key } ?: findDescriptor(key)
+        val link = descriptorLink?.takeIf { keyOrNull(it) == key } ?: findDescriptor(key, procFolder)
         descriptorLink = link
         return link
     }
@@ -198,8 +211,11 @@ private inline fun <T> uninterrupted(block: () -> T): T {
     }
 }
 
-private fun findDescriptor(key: FileKey): JavaPath? = try {
-    Files.newDirectoryStream(Paths.get("/proc/self/fd")).use { links -> links.firstOrNull { keyOrNull(it) == key } }
+private fun findDescriptor(
+    key: FileKey,
+    folder: JavaPath,
+): JavaPath? = try {
+    Files.newDirectoryStream(folder).use { links -> links.firstOrNull { keyOrNull(it) == key } }
 } catch (_: Exception) {
     null
 }

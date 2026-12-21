@@ -66,8 +66,8 @@ class FileSinkTest {
     private fun tempPath(name: String): Path = Path(dir, "$name-${sequence++}")
 
     /**
-     * What this platform reports for an open file once it is deleted: [AppendState.Deleted], [AppendState.Unknown] on
-     * the JVM on macOS, or null where an open file cannot be deleted at all, as on the JVM on Windows.
+     * What this platform reports for an open file once it is deleted: [AppendState.Deleted], or null where an open
+     * file cannot be deleted at all, as on the JVM on Windows.
      */
     private fun deletedState(): AppendState? {
         val probe = tempPath("probe")
@@ -84,7 +84,7 @@ class FileSinkTest {
 
     /**
      * What this platform reports for an open file once it is moved: [AppendState.Moved], [AppendState.Unknown] on the
-     * JVM without /proc, or null where an open file cannot be moved at all, as on the JVM on Windows.
+     * JVM with neither /proc nor /dev/fd, or null where an open file cannot be moved at all, as on the JVM on Windows.
      */
     private fun movedState(): AppendState? {
         val probe = tempPath("probe")

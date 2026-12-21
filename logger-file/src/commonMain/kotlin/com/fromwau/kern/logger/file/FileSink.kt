@@ -57,9 +57,7 @@ internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
  * every ~100 ms, and starts a new file at [path]. Lines written to a moved file before then stay in it. Lines written
  * to a deleted file in the ~100 ms before the deletion was noticed, up to [capacity] of them, are written again at
  * the start of the new file; any beyond that are counted as dropped. Lines written before that window went with the
- * deleted file: they are neither written again nor counted as dropped. The JVM on macOS cannot tell a deleted file
- * from a moved one, so there the lines of that window are counted as dropped, after a move as well, even though the
- * moved file kept them. The JVM on Windows opens the file so that no other process can move or delete it until the
+ * deleted file: they are neither written again nor counted as dropped. The JVM on Windows opens the file so that no other process can move or delete it until the
  * sink is closed.
  *
  * A failure is [SinkError.Dropped] carrying kern:fs's [FileError]: [FileError.WriteFailed] with its cause for a

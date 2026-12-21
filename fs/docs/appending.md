@@ -116,8 +116,8 @@ not expect.
 - `Same` when it does.
 - `Moved` when the file still has a name elsewhere, and `Deleted` when it has none.
 - `Closed` once closed.
-- `Unknown` where `Moved` and `Deleted` cannot be told apart: on the JVM and Android when `/proc/self/fd` cannot be
-  read. Close and open the path again, which is safe whichever it was.
+- `Unknown` where `Moved` and `Deleted` cannot be told apart: on the JVM and Android when neither `/proc/self/fd` nor,
+  as on macOS, `/dev/fd` can be read, as on Windows. Close and open the path again, which is safe whichever it was.
 - `state()` and `lastByte()` answer for the file open now, after any reopen.
 - Sometimes the path cannot be looked up for another reason than nothing being there. A folder on the way you may not
   search is one. That is `Inaccessible`, naming the path.
