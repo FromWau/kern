@@ -52,10 +52,10 @@ internal fun environmentEntries(entries: List<ChildEntry>): List<ByteArray> = en
 
 /** [entries] in their order: an entry that names no variable kept whole, the rest split, a name set twice once. */
 private fun inheritedEntries(entries: List<ByteArray>): List<ChildEntry> {
-    val split = entries.map { it to splitEntry(it) }
+    val split = entries.map { SplitEntry(bytes = it, entry = splitEntry(it)) }
     // EnvironmentEntry compares by identity, so this holds exactly the entries firstOfEachName kept.
-    val kept = split.mapNotNull { it.second }.firstOfEachName().toHashSet()
-    return split.mapNotNull { (bytes, entry) ->
+    val kept = split.mapNotNull { it.entry }.firstOfEachName().toHashSet()
+    return split.mapNotNull { (val bytes, val entry) ->
         when (entry) {
             null -> ChildEntry.Unsplit(bytes)
             in kept -> ChildEntry.Variable(entry)
@@ -64,5 +64,10 @@ private fun inheritedEntries(entries: List<ByteArray>): List<ChildEntry> {
     }
 }
 
+/** An inherited entry's [bytes], and the variable they name, or null when they name none. */
+private class SplitEntry(val bytes: ByteArray, val entry: EnvironmentEntry?)
+
 private fun Map<String, OsString>.asEntries(): List<ChildEntry> =
-    map { (name, value) -> ChildEntry.Variable(EnvironmentEntry(name.encodeUtf8(), value.encodedBytes())) }
+    map { (val name = key, val value) ->
+        ChildEntry.Variable(EnvironmentEntry(name.encodeUtf8(), value.encodedBytes()))
+    }

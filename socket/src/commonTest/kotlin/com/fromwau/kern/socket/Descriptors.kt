@@ -6,8 +6,10 @@ import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.test.support.io
 import kotlinx.io.files.SystemFileSystem
 
-/** A pipe's two ends: what is written into the second comes out of the first. */
-internal expect fun pipe(): Pair<OwnedFd, OwnedFd>
+/** A pipe's two ends: what is written into [writeEnd] comes out of [readEnd]. */
+internal data class Pipe(val readEnd: OwnedFd, val writeEnd: OwnedFd)
+
+internal expect fun pipe(): Pipe
 
 internal expect fun OwnedFd.writeAll(bytes: ByteArray)
 

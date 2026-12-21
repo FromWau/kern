@@ -14,8 +14,8 @@ import kotlin.time.Duration.Companion.seconds
  * with a low descriptor limit, which fills quickly.
  */
 internal suspend fun droppedDescriptorsReport(): String {
-    val (client, peer) = UnixSocket.pair().assertSuccess()
-    val (readEnd, writeEnd) = pipe()
+    (val client = one, val peer = other) = UnixSocket.pair().assertSuccess()
+    (val readEnd, val writeEnd) = pipe()
     // A JVM reads each class from a file when first used, which it cannot at the limit: these use them all first.
     client.write(byteArrayOf(0), listOf(writeEnd)).assertSuccess()
     peer.readExactly(1).assertSuccess()

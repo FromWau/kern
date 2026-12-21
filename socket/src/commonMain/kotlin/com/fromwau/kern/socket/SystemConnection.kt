@@ -34,11 +34,13 @@ internal suspend fun connectTo(
     return calls.connection(fd, poller)
 }
 
+internal data class ConnectionPair(val one: Connection, val other: Connection)
+
 /** Two sockets connected to each other, as `socketpair` makes them. */
 internal fun connectedPair(
     calls: SocketCalls = systemSocketCalls,
     poller: SharedPoller = com.fromwau.kern.socket.poller,
-): Result<Pair<Connection, Connection>, SocketError> {
+): Result<ConnectionPair, SocketError> {
     val ends = IntArray(2)
     val paired = calls.pair(ends)
     if (paired < 0) return Err(SocketCall.SocketPair.failed(-paired))
@@ -50,7 +52,7 @@ internal fun connectedPair(
         one.close()
         return Err(it)
     }
-    return Ok(one to other)
+    return Ok(ConnectionPair(one, other))
 }
 
 /** [fd] as a [Connection] waiting on [poller], or closed where the poller will not take it. */

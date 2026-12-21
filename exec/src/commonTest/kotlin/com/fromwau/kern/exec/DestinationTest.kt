@@ -51,7 +51,9 @@ class DestinationTest {
             "echo \"\$child \$parent\" >&2"
         val events = sh(script).copy(stdout = Output.Inherit).events()
 
-        val (child, parent) = events.text(ChildStream.Stderr).trim().split(' ')
+        val links = events.text(ChildStream.Stderr).trim().split(' ')
+        val child = links[0]
+        val parent = links[1]
         assertEquals(parent, child)
     }
 

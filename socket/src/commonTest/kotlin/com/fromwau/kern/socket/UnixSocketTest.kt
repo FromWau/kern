@@ -44,7 +44,7 @@ class UnixSocketTest {
 
     @Test
     fun `a line split across two reads comes out whole`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
 
         peer.send("workspa")
         val line = async { socket.readLine() }
@@ -56,7 +56,7 @@ class UnixSocketTest {
 
     @Test
     fun `a character split across two reads is not mangled`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
         val bytes = "title>>a,◐ x\n".encodeToByteArray()
         val cut = bytes.indexOfFirst { it == 0xE2.toByte() } + 1
 
@@ -70,7 +70,7 @@ class UnixSocketTest {
 
     @Test
     fun `a line decodes each bad byte sequence as the kern UTF-8 rule does`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
 
         // E0 needs A0 to BF next, so E0, 80 and 80 are three bad parts.
         peer.send(byteArrayOf(0xE0.toByte(), 0x80.toByte(), 0x80.toByte(), '\n'.code.toByte()))
@@ -80,7 +80,7 @@ class UnixSocketTest {
 
     @Test
     fun `what arrives after a line is kept for the next read`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
 
         peer.send("OK 1234\r\n".encodeToByteArray() + byteArrayOf(1, 2, 3))
 
@@ -90,7 +90,7 @@ class UnixSocketTest {
 
     @Test
     fun `a peer that hangs up before the bytes asked for is a closed socket`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
 
         peer.send(byteArrayOf(1, 2))
         peer.close()
@@ -100,7 +100,7 @@ class UnixSocketTest {
 
     @Test
     fun `a request is written whole and the answer read to its end`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
         val heard = async { peer.readToEnd() }
 
         socket.write("j/monitors".encodeToByteArray()).assertSuccess()
@@ -114,7 +114,7 @@ class UnixSocketTest {
 
     @Test
     fun `lines go on until the peer hangs up and then say so`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
 
         peer.send("a\nb\n")
         peer.close()
@@ -124,7 +124,7 @@ class UnixSocketTest {
 
     @Test
     fun `closing the socket ends a read that is waiting on it`() = runBlocking<Unit> {
-        val (socket, _) = connected()
+        val socket = connected().socket
         val waiting = CompletableDeferred<Unit>()
 
         val line = async {
@@ -140,7 +140,7 @@ class UnixSocketTest {
 
     @Test
     fun `cancelling a read closes the socket so no later read starts mid-stream`() = runBlocking<Unit> {
-        val (socket, _) = connected()
+        val socket = connected().socket
 
         val reader = background.launch { val _ = socket.readLine() }
         delay(SEPARATE_READS)
@@ -151,7 +151,7 @@ class UnixSocketTest {
 
     @Test
     fun `a second read while one waits is refused and the first goes on`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
         val first = async { socket.readLine() }
         delay(SEPARATE_READS)
 
@@ -162,7 +162,7 @@ class UnixSocketTest {
 
     @Test
     fun `a negative count to read is refused and the bytes stay for the next read`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
         peer.send("x")
 
         assertEquals(Err(SocketError.NegativeCount(-1)), socket.readExactly(-1))
@@ -171,14 +171,14 @@ class UnixSocketTest {
 
     @Test
     fun `an empty terminator ends an empty line at once`() = runBlocking<Unit> {
-        val (socket, _) = connected()
+        val socket = connected().socket
 
         assertEquals(Ok(""), withTimeout(SETTLE) { socket.readLine(terminator = "") })
     }
 
     @Test
     fun `a write longer than the system holds at once arrives whole`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
         val big = ByteArray(BIG_BYTES) { it.toByte() }
 
         val written = async { socket.write(big) }
@@ -190,7 +190,7 @@ class UnixSocketTest {
 
     @Test
     fun `an empty write sends nothing and the socket goes on`() = runBlocking<Unit> {
-        val (socket, peer) = connected()
+        (val socket, val peer) = connected()
 
         assertEquals(Ok(Unit), withTimeout(SETTLE) { socket.write(ByteArray(0)) })
         socket.send("x")
@@ -244,8 +244,13 @@ class UnixSocketTest {
         OsString.fromEncodedBytesOrNull(ByteArray(prefix) { 's'.code.toByte() } + 0xE9.toByte())
 
     /** One end of a pair of this test's own, and the other end it talks to. */
-    private fun connected(): Pair<UnixSocket, UnixSocket> =
-        UnixSocket.pair().assertSuccess().also { opened += it.first; opened += it.second }
+    private data class Connected(val socket: UnixSocket, val peer: UnixSocket)
+
+    private fun connected(): Connected =
+        UnixSocket.pair().assertSuccess().let { Connected(socket = it.one, peer = it.other) }.also {
+            opened += it.socket
+            opened += it.peer
+        }
 
     private suspend fun UnixSocket.send(text: String) = send(text.encodeToByteArray())
 

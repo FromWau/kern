@@ -19,17 +19,23 @@ internal fun Command.problem(): CommandProblem? {
         is Environment.InheritWith -> environment.set
         is Environment.Exactly -> environment.variables
     }
-    for ((name, value) in variables) {
+    for ((val name = key, val value) in variables) {
         nameProblemOf(name)?.let { return CommandProblem.BadEnvironmentName(name, it) }
         if (value.toCBytesOrNull() == null) return CommandProblem.EnvironmentValueHoldsNul(name)
     }
     if (workingDirectory?.let { it.toCBytesOrNull() == null } == true) return CommandProblem.WorkingDirectoryHoldsNul
-    for ((stream, output) in listOf(ChildStream.Stdout to stdout, ChildStream.Stderr to stderr)) {
+    val outputs = listOf(
+        StreamOutput(ChildStream.Stdout, stdout),
+        StreamOutput(ChildStream.Stderr, stderr),
+    )
+    for ((val stream, val output) in outputs) {
         val holdsNul = output is Output.File && output.path.toCBytesOrNull() == null
         if (holdsNul) return CommandProblem.OutputFileHoldsNul(stream)
     }
     return null
 }
+
+private data class StreamOutput(val stream: ChildStream, val output: ErrorOutput)
 
 /** `0666`, which the umask narrows: the mode a shell's `>` creates an output file with. */
 internal const val NEW_FILE_MODE: Int = 0b110_110_110

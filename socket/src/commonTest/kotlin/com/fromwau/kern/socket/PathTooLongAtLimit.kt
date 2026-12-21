@@ -18,7 +18,7 @@ internal suspend fun pathTooLongAtLimitReport(): String {
     val _ = UnixSocket.connect(TOO_LONG_PATH)
     val _ = UnixSocketServer.listen(TOO_LONG_PATH)
     val _ = SocketCall.Duplicate.failed(Errno.EMFILE.linuxNumber)
-    val (readEnd, writeEnd) = pipe()
+    (val readEnd, val writeEnd) = pipe()
     val held = mutableListOf<OwnedFd>()
     while (true) held += readEnd.dup().getOrElse { break }
     val connect = UnixSocket.connect(TOO_LONG_PATH)

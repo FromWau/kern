@@ -36,7 +36,7 @@ class ExecErrorTest {
         assertEquals(lookAlike.toString(), odd.toString())
         errors(odd)
             .zip(errors(lookAlike))
-            .forEach { (one, other) -> assertNotEquals(one.toString(), other.toString()) }
+            .forEach { (val first, val second) -> assertNotEquals(first.toString(), second.toString()) }
     }
 
     @Test
