@@ -3,8 +3,8 @@ package com.fromwau.kern.env
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
