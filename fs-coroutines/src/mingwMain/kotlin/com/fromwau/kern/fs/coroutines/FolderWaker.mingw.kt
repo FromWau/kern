@@ -83,7 +83,7 @@ internal actual fun openFolderWaker(
     above: Map<Path, Set<OsString>>?,
 ): FolderWatch {
     val reads = mutableListOf<FolderChanges>()
-    for ((folder, names) in folders) {
+    for ((val folder = key, val names = value) in folders) {
         val directory = CreateFileW(
             folder.systemName(),
             FILE_LIST_DIRECTORY.convert(),

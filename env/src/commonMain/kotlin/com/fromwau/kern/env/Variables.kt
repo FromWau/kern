@@ -52,7 +52,7 @@ public interface Variables {
      */
     public fun all(): Result<Map<String, String>, VariablesError> {
         val text = LinkedHashMap<String, String>()
-        for ((name, value) in allOs()) {
+        for ((val name = key, val value) in allOs()) {
             val textName = name.toStringOrNull()
             val textValue = value.toStringOrNull()
             if (textName == null || textValue == null) return Err(VariablesError.NotText(name, value))

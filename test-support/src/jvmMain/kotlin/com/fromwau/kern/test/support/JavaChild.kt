@@ -49,7 +49,7 @@ public fun runToEnd(
     try {
         val builder = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output).directory(directory)
         if (!inherit) builder.environment().clear()
-        for ((name, value) in environment) {
+        for ((val name = key, val value) in environment) {
             if (value == null) builder.environment().remove(name) else builder.environment()[name] = value
         }
         val process = builder.start()

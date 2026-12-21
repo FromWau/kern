@@ -53,7 +53,7 @@ fun find(id: Long): Result<User, CrudError> = Err(CrudError.NotFound(id))       
 find(id).map { it.name }.getOrElse { "unknown" }                                // consume: operators, or a `when`
 result { save(find(id).bind().copy(name = name)).bind() }                       // chain: the first error ends it
 resultAll { val a by checkA(raw).collect(); val b by checkB(raw).collect(); Pair(a, b) }   // every error at once
-val (good, bad) = lines.map(::parse).partition()                                // keep what succeeded
+(val good = values, val bad = errors) = lines.map(::parse).partition()          // keep what succeeded
 catching(SQLException::class, { CrudError.DbError(it) }) { dao.findById(id) }   // an SQLException becomes an error
 ```
 
@@ -214,16 +214,16 @@ Sometimes you have a list of results, or a list of items to check. Pick by what 
 | `mapResult`        | `Iterable<T>`            | `Result<List<R>, E>`             | stops at the first one         |
 | `mapResultPartial` | `Iterable<T>`            | `Result<List<R>, Partial<R, E>>` | stops, keeping what was done   |
 | `mapResultAll`     | `Iterable<T>`            | `Result<List<R>, AllErrors<E>>`  | runs every item, keeps all     |
-| `partition`        | `Iterable<Result<S, E>>` | `Pair<List<S>, List<E>>`         | splits values from errors      |
+| `partition`        | `Iterable<Result<S, E>>` | `Partitioned<S, E>`              | splits values from errors      |
 | `zip`              | two or three results     | `Result<T, E>`                   | the first one                  |
 | `zipAll`           | two or three results     | `Result<T, AllErrors<E>>`        | every one                      |
 
 ```kotlin
 val ports = listOf("80", "443").mapResult(::parsePort)                         // Result<List<Int>, PortError>
-val entries = lines.withIndex().mapResultAll { (i, line) ->                    // every bad line, numbered
-    parseLine(line).mapError { RowError(i + 1, it) }
+val entries = lines.withIndex().mapResultAll { (val index, val line = value) ->   // every bad line, numbered
+    parseLine(line).mapError { RowError(index + 1, it) }
 }
-val (orders, rejected) = lines.map(::parseLine).partition()                    // import the good, report the bad
+(val orders = values, val rejected = errors) = lines.map(::parseLine).partition()   // import the good, report the bad
 val saved = orders.mapResultPartial { save(it) }                               // on failure: Partial(done, error)
 val config = zipAll(checkPort(raw.port), checkHost(raw.host)) { port, host -> Config(port, host) }
 ```

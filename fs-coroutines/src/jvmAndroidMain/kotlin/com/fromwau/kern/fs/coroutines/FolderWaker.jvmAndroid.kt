@@ -48,7 +48,7 @@ internal actual fun openFolderWaker(
     }
     return try {
         val watched = mutableMapOf<WatchKey, Set<OsString>>()
-        for ((folder, names) in folders) {
+        for ((val folder = key, val names = value) in folders) {
             // Null for a NUL, or a name nio refuses on Windows.
             val nio = folder.toJavaPathOrNull() ?: throw InvalidPathException(folder.toString(), "no java.nio path")
             val key = nio.register(service, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY)

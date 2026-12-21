@@ -267,8 +267,8 @@ internal val viennaTransitions: List<Transition> = """
 4078429200 3600 7200
 4096573200 7200 3600
 """.trim().lines().map { line ->
-    val (at, before, after) = line.split(' ')
-    Transition(at.toLong(), before.toInt(), after.toInt())
+    val fields = line.split(' ')
+    Transition(epochSecond = fields[0].toLong(), before = fields[1].toInt(), after = fields[2].toInt())
 }
 
 internal data class Transition(val epochSecond: Long, val before: Int, val after: Int)

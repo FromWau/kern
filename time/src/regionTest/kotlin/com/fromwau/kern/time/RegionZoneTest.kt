@@ -33,7 +33,7 @@ class RegionZoneTest {
     @Test
     fun `Vienna changes offset at every transition from 1850 to 2100 the JDK lists and nowhere between`() {
         val ends = viennaTransitions.map { it.epochSecond }.drop(1) + Instant.parse("2100-01-01T00:00:00Z").epochSeconds
-        viennaTransitions.zip(ends).forEach { (transition, next) ->
+        viennaTransitions.zip(ends).forEach { (val transition = first, val next = second) ->
             val at = transition.epochSecond
             val justBefore = Instant.fromEpochSeconds(at - 1)
             assertEquals(transition.before, offsetOf(vienna, justBefore).totalSeconds, "before $at")

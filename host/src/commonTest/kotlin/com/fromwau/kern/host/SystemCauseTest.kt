@@ -73,7 +73,7 @@ class SystemCauseTest {
             1117u to SystemCause.InputOutput,
             206u to SystemCause.NameTooLong,
         )
-        assertEquals(expected, expected.mapValues { (code, _) -> SystemCause.ofWindowsError(code) })
+        assertEquals(expected, expected.mapValues { (val code = key) -> SystemCause.ofWindowsError(code) })
     }
 
     @Test

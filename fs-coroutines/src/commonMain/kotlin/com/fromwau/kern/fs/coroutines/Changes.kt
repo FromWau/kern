@@ -136,10 +136,15 @@ internal fun Path.changes(
         // time tick of a file system with coarse times does.
         suspend fun look(folders: Set<Path>, wake: Wake? = null) {
             answeredRefusal = null
-            val (trust, now) = withContext(dispatcher) {
-                folders.mapNotNull { folder -> folder.trust()?.let { folder to it } }.toMap() to info()
+            (val trust, val now) = withContext(dispatcher) {
+                TrustAndInfo(
+                    trust = folders.mapNotNull { folder -> folder.trust()?.let { folder to it } }.toMap(),
+                    now = info(),
+                )
             }
-            val trustChanged = trust.any { (folder, current) -> seenTrust[folder].let { it != null && it != current } }
+            val trustChanged = trust.any { (val folder = key, val current = value) ->
+                seenTrust[folder].let { it != null && it != current }
+            }
             seenTrust = seenTrust + trust
             val told = wake == Wake.Overflow || wake == Wake.Changed
             if (now != last || trustChanged || told) {
@@ -172,10 +177,10 @@ internal fun Path.changes(
         }
 
         while (true) {
-            val (chain, folders, identities) = withContext(dispatcher) {
+            (val chain, val folders, val identities) = withContext(dispatcher) {
                 val chain = linkChain()
                 // Read before the watch is set, so a folder put at its path while it is set up is told apart.
-                Triple(chain, watchedFolders(chain), folderIdentities(chain))
+                WatchedPath(chain, watchedFolders(chain), folderIdentities(chain))
             }
             val above = withContext(dispatcher) { foldersAbove(chain, folders.keys) }
 
@@ -364,6 +369,16 @@ internal fun Path.watchedFolders(chain: List<Path>?): Map<Path, Set<OsString>> {
 private data class FolderTrust(
     val permissions: Permissions?,
     val ownedByMe: Boolean?,
+)
+
+/** The trust of each folder that could be looked up, and the file's info, read together. */
+private data class TrustAndInfo(val trust: Map<Path, FolderTrust>, val now: Result<FileInfo, FileError>)
+
+/** The links on the way to the file, the folders watched for it, and their identities, read before the watch is set. */
+private data class WatchedPath(
+    val chain: List<Path>?,
+    val folders: Map<Path, Set<OsString>>,
+    val identities: List<FileKey?>,
 )
 
 /** This folder's [FolderTrust], or null when it cannot be looked up. */

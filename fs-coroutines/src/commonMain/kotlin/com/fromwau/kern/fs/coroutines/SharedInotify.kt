@@ -38,10 +38,10 @@ internal class SharedInotify(private val calls: InotifyCalls) {
             is InotifyFds -> start(opened)
             is WatchRefusal -> return opened
         }
-        val files = folders.flatMap { (folder, names) -> names.map { folder / it } }
+        val files = folders.flatMap { (val folder = key, val names = value) -> names.map { folder / it } }
         val subscription = Subscription(instance, files)
         instance.subscriptions += subscription
-        for ((folder, names) in folders) {
+        for ((val folder = key, val names = value) in folders) {
             when (val added = instance.hold(subscription, folder, FOLDER_WATCH_MASK)) {
                 is AddedWatch.Added -> subscription.watchFolder(added.wd, names)
                 AddedWatch.Missing -> return subscription.closeWith(FolderWatch.Missing)
@@ -50,7 +50,7 @@ internal class SharedInotify(private val calls: InotifyCalls) {
         }
         subscription.watchFiles()
         var allAboveWatched = above != null
-        for ((folder, names) in above.orEmpty()) {
+        for ((val folder = key, val names = value) in above.orEmpty()) {
             when (val added = instance.hold(subscription, folder, ABOVE_WATCH_MASK)) {
                 is AddedWatch.Added -> subscription.watchAbove(added.wd, names)
                 is WatchRefusal -> return subscription.closeWith(added)

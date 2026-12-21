@@ -69,7 +69,7 @@ class BaseDirsFactoryLinuxTest {
 
     @AfterTest
     fun restoreEnvironment() {
-        saved.forEach { (name, value) -> setOrUnset(name, value) }
+        saved.forEach { (val name = key, val value) -> setOrUnset(name, value) }
     }
 
     /** Leaves exactly [values] set among [variables]. */

@@ -72,7 +72,7 @@ internal actual fun openFolderWaker(
         }
         folderFds += folderFd
     }
-    val files = folders.flatMap { (folder, names) -> names.map { folder / it } }
+    val files = folders.flatMap { (val folder = key, val names = value) -> names.map { folder / it } }
     return KqueueWaker(queue, folderFds, files)
 }
 

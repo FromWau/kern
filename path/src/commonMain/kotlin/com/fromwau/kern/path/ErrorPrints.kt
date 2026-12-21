@@ -14,7 +14,9 @@ import com.fromwau.kern.text.InternalKernApi
 public fun printed(
     case: String,
     vararg fields: Pair<String, Any?>,
-): String = fields.joinToString(prefix = "$case(", postfix = ")") { (field, value) -> "$field=${shown(value)}" }
+): String = fields.joinToString(prefix = "$case(", postfix = ")") { (val field = first, val value = second) ->
+    "$field=${shown(value)}"
+}
 
 private fun shown(value: Any?): String = when (value) {
     is Path -> value.toEscapedString()

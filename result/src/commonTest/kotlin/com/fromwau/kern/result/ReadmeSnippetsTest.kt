@@ -103,7 +103,7 @@ class ReadmeSnippetsTest {
         val both: Result<Pair<Int, String>, AllErrors<Bad>> =
             resultAll { val a by checkA(raw).collect(); val b by checkB(raw).collect(); Pair(a, b) }
         assertEquals(Err(AllErrors(listOf(Bad("a"), Bad("b")))), both)
-        val (good, bad) = lines.map(::parse).partition()
+        (val good = values, val bad = errors) = lines.map(::parse).partition()
         assertEquals(listOf(1, 3), good)
         assertEquals(listOf(Bad("x")), bad)
         assertEquals(Ok(null), catching(SQLException::class, { CrudError.DbError(it) }) { dao.findById(id) })
@@ -174,10 +174,10 @@ class ReadmeSnippetsTest {
     @Test
     fun `several results combine stop partition keep what was done or report every error`() {
         val ports = listOf("80", "443").mapResult(::parsePort)                         // Result<List<Int>, PortError>
-        val entries = lines.withIndex().mapResultAll { (i, line) ->                    // every bad line, numbered
-            parseLine(line).mapError { RowError(i + 1, it) }
+        val entries = lines.withIndex().mapResultAll { (val index, val line = value) ->   // every bad line, numbered
+            parseLine(line).mapError { RowError(index + 1, it) }
         }
-        val (orders, rejected) = lines.map(::parseLine).partition()
+        (val orders = values, val rejected = errors) = lines.map(::parseLine).partition()
         val saved = orders.mapResultPartial { save(it) }
         val config = zipAll(checkPort(raw.port), checkHost(raw.host)) { port, host -> Config(port, host) }
 

@@ -129,14 +129,14 @@ private fun ByteArray.unitAt(index: Int): Int = this[index].toInt() and 0xFF
 /** The length of the sequence at [index] spelling one code point, a surrogate's three-byte form included, else 0. */
 private fun ByteArray.sequenceLengthAt(index: Int): Int {
     val lead = unitAt(index)
-    val (length, second) = when (lead) {
+    (val length, val second) = when (lead) {
         in 0x00..0x7F -> return 1
-        in 0xC2..0xDF -> 2 to CONTINUATION
-        0xE0 -> 3 to 0xA0..0xBF
-        in 0xE1..0xEF -> 3 to CONTINUATION
-        0xF0 -> 4 to 0x90..0xBF
-        in 0xF1..0xF3 -> 4 to CONTINUATION
-        0xF4 -> 4 to 0x80..0x8F
+        in 0xC2..0xDF -> SequenceShape(2, CONTINUATION)
+        0xE0 -> SequenceShape(3, 0xA0..0xBF)
+        in 0xE1..0xEF -> SequenceShape(3, CONTINUATION)
+        0xF0 -> SequenceShape(4, 0x90..0xBF)
+        in 0xF1..0xF3 -> SequenceShape(4, CONTINUATION)
+        0xF4 -> SequenceShape(4, 0x80..0x8F)
         else -> return 0
     }
     if (index + length > size || unitAt(index + 1) !in second) return 0
@@ -145,6 +145,9 @@ private fun ByteArray.sequenceLengthAt(index: Int): Int {
     }
     return length
 }
+
+/** A UTF-8 sequence's byte count by its lead byte, and the range its second byte must fall in. */
+private data class SequenceShape(val length: Int, val second: IntRange)
 
 private fun ByteArray.isSurrogateAt(index: Int): Boolean = isLeadSurrogateAt(index) || isTrailSurrogateAt(index)
 
