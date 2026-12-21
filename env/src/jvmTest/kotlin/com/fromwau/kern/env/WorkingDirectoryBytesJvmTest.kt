@@ -1,6 +1,9 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
@@ -69,6 +72,18 @@ object MovedFolderWithoutProcOrFfmProgram {
     }
 }
 
+/**
+ * The program [WorkingDirectoryBytesJvmTest] starts in a folder under `args[0]`: takes every right on `args[0]`, prints
+ * the answer the JVM gives without `/proc` on a JDK without FFM.
+ */
+object LockedParentWithoutProcOrFfmProgram {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        File(args[0]).setExecutable(false, false)
+        println(workingDirectoryWithoutProc(getcwd = null))
+    }
+}
+
 private fun moveUnlessHeld(
     folder: String,
     to: String,
@@ -129,6 +144,24 @@ class WorkingDirectoryBytesJvmTest {
         assertMovedIn(MovedFolderWithoutProcOrFfmProgram::class) { null }
     }
 
+    @Test
+    fun `a working directory under a folder that cannot be searched is Refused where there is no proc nor FFM`() {
+        if (hostOs == HostOs.Windows) return println("skipped: Windows has no search right on a folder")
+        val dir = Files.createTempDirectory("kern-env-cwd").toRealPath()
+        val locked = dir.resolve("locked")
+        try {
+            val inside = locked.resolve("here").also(Files::createDirectories).toString()
+            val program = LockedParentWithoutProcOrFfmProgram::class
+            val run = runToEnd(javaCommand(program, locked.toString()), directory = File(inside))
+            assertEquals(0, run.code, run.output)
+            val refused = Err(WorkingDirectoryError.Refused(SystemCause.Denied, Errno.EACCES.valueHere()!!))
+            assertEquals(listOf(refused.toString()), run.printed())
+        } finally {
+            locked.toFile().setExecutable(true, false)
+            deleteTree(dir)
+        }
+    }
+
     /**
      * Runs [program] in a folder it moves; it answers what [answer] gives for the new path, Deleted for null, or the
      * folder on Windows, which keeps it.
@@ -137,7 +170,8 @@ class WorkingDirectoryBytesJvmTest {
         program: KClass<*>,
         answer: (String) -> Ok<Path>?,
     ) {
-        val dir = Files.createTempDirectory("kern-env-cwd")
+        // The real path: getcwd answers /private/var on macOS, where the temp folder is named under /var.
+        val dir = Files.createTempDirectory("kern-env-cwd").toRealPath()
         try {
             val inside = dir.resolve("here").also(Files::createDirectory).toString()
             val moved = dir.resolve("there").toString()

@@ -5,7 +5,11 @@ import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.valueHere
 import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -35,11 +39,10 @@ private fun systemWorkingDirectoryOrNull(): java.nio.file.Path? = try {
  * the JVM started in, so a folder no longer there under that name, deleted or moved, is Deleted.
  */
 internal fun workingDirectoryWithoutProc(getcwd: Getcwd? = foreignGetcwd): Result<Path, WorkingDirectoryError> {
-    if (getcwd != null) {
-        return when (val answer = getcwd.call()) {
-            is GetcwdAnswer.Named -> Ok(answer.path)
-            is GetcwdAnswer.Failed -> Err(getcwdRefusal(answer.errno))
-        }
+    when (val answer = getcwd?.callOrNull()) {
+        is GetcwdAnswer.Named -> return Ok(answer.path)
+        is GetcwdAnswer.Failed -> return Err(getcwdRefusal(answer.errno))
+        null -> {}
     }
     val started = Paths.get(System.getProperty("user.dir"))
     // Not by a link count of 0: macOS counts a deleted folder's links as its entries plus two.
@@ -47,6 +50,20 @@ internal fun workingDirectoryWithoutProc(getcwd: Getcwd? = foreignGetcwd): Resul
         Files.isSameFile(Paths.get("."), started)
     } catch (_: NoSuchFileException) {
         false
+    } catch (_: AccessDeniedException) {
+        return Err(WorkingDirectoryError.Refused(SystemCause.Denied, Errno.EACCES.valueHere()!!))
+    } catch (_: IOException) {
+        return Err(WorkingDirectoryError.Refused(SystemCause.Other, NO_ERRNO))
     }
     return if (stillThere) Ok(started.toAbsolutePath().toKernPath()) else Err(WorkingDirectoryError.Deleted)
+}
+
+// The JDK keeps a failed call's errno to itself.
+private const val NO_ERRNO = 0
+
+// A foreign call reached by reflection that fails at call time leaves the user.dir answer.
+private fun Getcwd.callOrNull(): GetcwdAnswer? = try {
+    call()
+} catch (_: ReflectiveOperationException) {
+    null
 }
