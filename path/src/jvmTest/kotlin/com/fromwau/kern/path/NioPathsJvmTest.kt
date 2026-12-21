@@ -59,6 +59,7 @@ object NioRelativeProgram {
 class NioPathsJvmTest {
     @Test
     fun `a path that is not UTF-8 crosses to nio through its file URI and back exactly`() {
+        notWtf8Here?.let { return println(it) }
         val path = Path(OsString("/tmp/a/") + cafe)
         val nio = assertNotNull(path.toJavaPathOrNull())
         assertEquals("/tmp/a/caf%E9", nio.toUri().rawPath)
@@ -67,6 +68,7 @@ class NioPathsJvmTest {
 
     @Test
     fun `a relative path stays relative on the way to nio and back`() {
+        notWtf8Here?.let { return println(it) }
         val path = Path(OsString("a/") + cafe)
         val nio = assertNotNull(path.toJavaPathOrNull())
         assertFalse(nio.isAbsolute)
@@ -75,6 +77,7 @@ class NioPathsJvmTest {
 
     @Test
     fun `a relative path keeps its dot and parent components on the way to nio and back`() {
+        notWtf8Here?.let { return println(it) }
         listOf(
             Path(OsString("./a/") + cafe),
             Path(OsString("a/../") + cafe),
@@ -86,12 +89,13 @@ class NioPathsJvmTest {
     fun `a relative path comes back as written whatever stands at the root under its name`() {
         val replacement = Char(0xFFFD).toString()
         listOf("tmp", "tmp/x", "nosuch-kern-entry", "a/../b", "caf$replacement", "größe").forEach {
-            assertEquals(OsString(it), Paths.get(it).toKernPath().toOsString(), it)
+            assertEquals(OsString(hostSpelling(it)), Paths.get(it).toKernPath().toOsString(), it)
         }
     }
 
     @Test
     fun `the URI route keeps a parent component`() {
+        notWtf8Here?.let { return println(it) }
         assertTrue(Path(OsString("/a/../b/") + cafe).crossesExactly())
     }
 
@@ -103,6 +107,12 @@ class NioPathsJvmTest {
 
     @Test
     fun `a path of another flavour does not cross to nio`() {
+        if (hostFlavour == Flavour.Windows) {
+            assertNull(Path(OsString("/a/") + cafe, Flavour.Posix).toJavaPathOrNull())
+            assertNull(Path("/tmp/a", Flavour.Posix).toJavaPathOrNull())
+            assertNull(Path("a", Flavour.Posix).toJavaPathOrNull())
+            return
+        }
         val surrogate = Char(0xD800).toString()
         assertNull(Path("C:\\a$surrogate", Flavour.Windows).toJavaPathOrNull())
         assertNull(Path("\\\\server\\share\\a$surrogate", Flavour.Windows).toJavaPathOrNull())
@@ -120,14 +130,15 @@ class NioPathsJvmTest {
     @Test
     fun `repeated and trailing separators do not reach nio`() {
         assertEquals("a", Path("a/").toJavaPathOrNull()?.toString())
-        assertEquals("a/b", Path("a//b").toJavaPathOrNull()?.toString())
-        assertEquals("/a", Path("//a").toJavaPathOrNull()?.toString())
+        assertEquals(hostSpelling("a/b"), Path("a//b").toJavaPathOrNull()?.toString())
+        // On Windows a leading `//` starts a UNC path, no repeated separator.
+        if (hostOs != HostOs.Windows) assertEquals("/a", Path("//a").toJavaPathOrNull()?.toString())
     }
 
     @Test
     fun `a folder comes back without the separator its URI adds`() {
-        assertEquals(OsString("/"), Paths.get("/").toKernPath().toOsString())
-        val tmp = System.getProperty("java.io.tmpdir").trimEnd('/')
+        assertEquals(OsString(hostSpelling("/")), Paths.get("/").toKernPath().toOsString())
+        val tmp = System.getProperty("java.io.tmpdir").trimEnd(hostSpelling("/").single())
         assertEquals(OsString(tmp), Paths.get(tmp).toKernPath().toOsString())
         assertEquals(OsString(""), Paths.get("").toKernPath().toOsString())
         assertEquals(OsString("."), Paths.get(".").toKernPath().toOsString())
@@ -149,7 +160,7 @@ class NioPathsJvmTest {
 
     @Test
     fun `a name that is not UTF-8 lists back as the bytes it was created with`() {
-        if (hostOs is HostOs.Apple) return println(NO_SUCH_NAME_HERE)
+        noSuchNameHere?.let { return println(it) }
         val dir = Files.createTempDirectory("kern-nio-paths")
         try {
             val created = Path(OsString("$dir/") + cafe)
@@ -162,7 +173,7 @@ class NioPathsJvmTest {
 
     @Test
     fun `a name the C locale cannot spell still crosses to nio exactly`() {
-        if (hostOs is HostOs.Apple) return println(NO_SUCH_NAME_HERE)
+        noSuchNameHere?.let { return println(it) }
         val dir = Files.createTempDirectory("kern-nio-paths")
         try {
             val run = runToEnd(
@@ -178,7 +189,7 @@ class NioPathsJvmTest {
 
     @Test
     fun `a relative path crosses exactly in a working directory that is not UTF-8 under any locale`() {
-        if (hostOs is HostOs.Apple) return println(NO_SUCH_NAME_HERE)
+        noSuchNameHere?.let { return println(it) }
         val dir = Files.createTempDirectory("kern-nio-paths")
         try {
             for (locale in listOf("C", "C.UTF-8")) {
@@ -206,8 +217,17 @@ class NioPathsJvmTest {
         output.lines().filter { it.isNotBlank() && !it.startsWith("Picked up") }
 }
 
-/** Why a test that makes a name not in UTF-8 checks nothing on an Apple host. */
-private const val NO_SUCH_NAME_HERE = "skipped: APFS holds no name not in UTF-8"
+/** Why a test of a path not in UTF-8 checks nothing on Windows, where no such path names an entry. */
+private val notWtf8Here: String? =
+    if (hostOs == HostOs.Windows) "skipped: Windows holds no name not in WTF-8" else null
+
+/** Why a test that makes a name not in UTF-8 checks nothing on this host, or null where such a name exists. */
+private val noSuchNameHere: String? =
+    if (hostOs is HostOs.Apple) "skipped: APFS holds no name not in UTF-8" else notWtf8Here
+
+/** [posix] as the host spells it: Windows' nio turns each `/` into `\`. */
+private fun hostSpelling(posix: String): String =
+    if (hostOs == HostOs.Windows) posix.replace('/', '\\') else posix
 
 class SpelledBytesTest {
     private val big5 = Charset.forName("Big5")
