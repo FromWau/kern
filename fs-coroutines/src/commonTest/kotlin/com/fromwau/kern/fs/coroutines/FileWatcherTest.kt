@@ -81,8 +81,9 @@ class FileWatcherTest {
         answering(watcher.changes) {
             assertEquals(5, receive().assertSuccess().size)
             file.writeText("a = 10").assertSuccess()
-            assertEquals(6, receive().assertSuccess().size)
-            assertNull(quietFor())
+            val written = receive()
+            assertEquals(6, written.assertSuccess().size)
+            assertNull(quietFor(), "a second answer after $written")
         }
     }
 
