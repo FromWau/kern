@@ -47,7 +47,8 @@ internal actual val fileCalls: FileCalls = object : FileCalls {
 
 /**
  * The `ENOTDIR` a move of [from] to [to] answers on Linux when [to] ends in a separator and [typeAt] finds something
- * other than a folder at its name; null otherwise. Wasmtime off Linux checks only that [from] is a folder, and moves it.
+ * other than a folder at its name; null otherwise. Wasmtime off Linux checks only that [from] is a folder, and moves
+ * it.
  */
 internal fun notAFolderNamed(
     from: Path,
