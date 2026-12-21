@@ -440,7 +440,7 @@ internal class WritePlan(
                 }
             }
             // Empty until it has the file's group and permissions.
-            val (madeAt, copy) = failingAt(FailedAt.Temp(temp)) { createTemp(temp) }
+            (val madeAt = path, val copy = file) = failingAt(FailedAt.Temp(temp)) { createTemp(temp) }
             temp = madeAt
             made = copy
             keptOnto(copy, temp, existed) ?: return Ok(failingAt(FailedAt.Temp(temp)) { RenameWrite(copy, temp) })
@@ -461,13 +461,13 @@ internal class WritePlan(
      * Creates the temp [named], or the short `.<id>.tmp` beside the file when the file system refuses [named] as too
      * long, as one that takes fewer bytes in a name than 255 does: where it was made, and the file held open there.
      */
-    private fun createTemp(named: Path): Pair<Path, HeldFile> = try {
-        named to folder.createHeldFile(named.nameOrEmpty(), ownerOnlyFileMode(ownerOnly), newFileMode)
+    private fun createTemp(named: Path): HeldTemp = try {
+        HeldTemp(named, folder.createHeldFile(named.nameOrEmpty(), ownerOnlyFileMode(ownerOnly), newFileMode))
     } catch (e: Exception) {
         val short = target.unnamedTempBeside(newWriteId())
         val shorter = short.nameOrEmpty().byteSize() < named.nameOrEmpty().byteSize()
         if (e.ioCause() != SystemCause.NameTooLong || !shorter) throw e
-        short to folder.createHeldFile(short.nameOrEmpty(), ownerOnlyFileMode(ownerOnly), newFileMode)
+        HeldTemp(short, folder.createHeldFile(short.nameOrEmpty(), ownerOnlyFileMode(ownerOnly), newFileMode))
     }
 
     /**
@@ -1244,3 +1244,5 @@ internal fun Path.notAFolderNamed(
     (looked as? Result.Success)?.value?.type == FileType.Directory -> null
     else -> looked as? Result.Error ?: Err(FileError.NotFound(this))
 }
+
+private data class HeldTemp(val path: Path, val file: HeldFile)

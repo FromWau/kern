@@ -391,7 +391,7 @@ private fun entriesUnder(
     val pending = ArrayDeque<Judged>()
     // Each link to a folder with the folder it was listed in, in the order met, taken once no real folder is left, so a
     // folder is walked under its own path before any link reaches it.
-    val linkedFolders = ArrayDeque<Pair<WalkEntry.Folder, RealFolder>>()
+    val linkedFolders = ArrayDeque<PendingLink>()
     val symlinks = rules.symlinks
     val rootReal = lookups.realOrNull(root)
     val realRoot = rootReal ?: root
@@ -446,7 +446,7 @@ private fun entriesUnder(
                                 )
                                 when (step) {
                                     is WalkStep.Folder -> subdirectories += step.judged(throughLink, above)
-                                    is WalkStep.LinkedFolder -> linkedFolders += step.entry to listedIn
+                                    is WalkStep.LinkedFolder -> linkedFolders += PendingLink(step.entry, listedIn)
                                     is WalkStep.Yielded -> yielded += step.yielded(child, childRelative)
                                 }
                             }
@@ -485,7 +485,7 @@ private fun entriesUnder(
                 yield(Ok(WalkEntry.Skipped(next.entry.path, next.entry.relative, WalkSkip.Changed)))
                 continue
             }
-            val (link, listedIn) = linkedFolders.removeFirstOrNull() ?: break
+            (val link, val listedIn) = linkedFolders.removeFirstOrNull() ?: break
             val step = link.path.walkStep(
                 link.relative,
                 entered,
@@ -631,7 +631,7 @@ private fun Path.walkStep(
     heldIn: Path? = null,
 ): WalkStep {
     val lookups = rules.lookups
-    val (found, isLink, linkReal) = when (val looked = firstLook(rules, inFolder, own)) {
+    (val found = info, val isLink, val linkReal = real) = when (val looked = firstLook(rules, inFolder, own)) {
         is Look.Found -> looked
         is Look.Done -> return looked.step
     }
@@ -731,6 +731,9 @@ private fun Path.targetEndsInSeparator(): Boolean = try {
 } catch (_: Exception) {
     false
 }
+
+/** A linked folder a walk enters after the folder it is [listedIn]. */
+private data class PendingLink(val link: WalkEntry.Folder, val listedIn: RealFolder)
 
 /**
  * What a walk's first look at an entry found, whether it is a symlink, and the real path a link resolved to, or the

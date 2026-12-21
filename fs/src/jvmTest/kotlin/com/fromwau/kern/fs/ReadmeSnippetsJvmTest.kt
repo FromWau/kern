@@ -168,7 +168,8 @@ class ReadmeSnippetsJvmTest {
 
         buildSite(pages, site, render) { error("no warning expected: $it") }
         buildSite(pages, site, render) { error("no warning expected: $it") }
-        val (first, second) = siteReports
+        val first = siteReports[0]
+        val second = siteReports[1]
 
         assertEquals("<h1>hello</h1>", (site / "posts" / "hello.html").readRaw())
         assertEquals("body {}", (site / "style.css").readRaw())
@@ -491,7 +492,7 @@ class ReadmeSnippetsJvmTest {
         cache.writer().bind().use { packages ->
             packages.createDirectoryAtomically("$name/$version") { stage ->
                 // A name such as ../evil is InvalidRelativePath, written nowhere, and the stage then goes.
-                for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
+                for ((val file = key, val bytes = value) in files) stage.writeBytes(file, bytes).bind()
             }.bind()
         }
     }
@@ -535,7 +536,7 @@ class ReadmeSnippetsJvmTest {
     ): EmptyResult<FileError> = result {
         cache.writer().bind().use { packages ->
             packages.createDirectoryAtomically("$name/$version") { stage ->
-                for ((file, bytes) in files) {
+                for ((val file = key, val bytes = value) in files) {
                     stage.writeBytes(file, bytes).onError { failure ->
                         if (failure is FileError.NameRefused) {
                             println("left out $file: $failure")
@@ -579,7 +580,7 @@ class ReadmeSnippetsJvmTest {
     private fun AppDirs.installHooks(hooks: Map<String, String>): EmptyResult<FileError> = result {
         data.writer().bind().use { tools ->
             tools.createDirectoryAtomically("tool") { stage ->
-                for ((name, script) in hooks) {
+                for ((val name = key, val script = value) in hooks) {
                     stage.writeText("hooks/$name", script, executable = true)
                         .onError { println("hooks/$name not written: $it") }
                         .bind()
@@ -681,7 +682,7 @@ class ReadmeSnippetsJvmTest {
     ) {
         dirs.config.writer().getOrElse { return report(it) }.use { config ->
             val scan = config.leftovers().getOrElse { return report(it) }
-            for ((file, leftovers) in scan.byFile()) {
+            for ((val file = key, val leftovers = value) in scan.byFile()) {
                 val backups = leftovers.filterIsInstance<Leftover.Backup>()
                 val oldest = backups.firstOrNull() ?: continue
                 if (!confirm("$file may be cut short; restore it?")) continue
@@ -995,7 +996,7 @@ class ReadmeSnippetsJvmTest {
         stage: Writer,
         manifest: Map<String, ByteArray>,
     ) {
-        for ((entry, bytes) in manifest) {
+        for ((val entry = key, val bytes = value) in manifest) {
             entry.relativePathProblem()?.let { problem ->
                 return println("$entry is not a path in the package: $problem")
             }

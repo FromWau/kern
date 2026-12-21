@@ -874,7 +874,7 @@ internal fun restoreFailed(
     failure: Exception,
     backup: Path?,
 ): FileError.RestoreFailed {
-    val (located, at) = failure.located()
+    (val located = failure, val at) = failure.located()
     return FileError.RestoreFailed(path, located.ioCause(), located, backup, at.unlessAt(path))
 }
 
@@ -909,9 +909,12 @@ internal inline fun <T> failingAt(
     throw LocatedFailure(at, e)
 }
 
+/** A [failure] and the spot it was made on when [failingAt] named one. */
+internal data class Located(val failure: Exception, val at: FailedAt?)
+
 /** The failure this exception stands for, and the spot it was made on when [failingAt] named one. */
-internal fun Exception.located(): Pair<Exception, FailedAt?> =
-    if (this is LocatedFailure) failure to at else this to null
+internal fun Exception.located(): Located =
+    if (this is LocatedFailure) Located(failure, at) else Located(this, null)
 
 /** The cause [failure] stands for, read from its type alone, as every fs call that reports one types it. */
 @InternalKernApi

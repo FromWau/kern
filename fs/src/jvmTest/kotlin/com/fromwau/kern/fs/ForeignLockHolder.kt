@@ -12,7 +12,9 @@ import java.io.RandomAccessFile
 object ForeignLockHolder {
     @JvmStatic
     fun main(args: Array<String>) {
-        val (lockPath, markerPath, holdMillis) = args
+        val lockPath = args[0]
+        val markerPath = args[1]
+        val holdMillis = args[2]
         RandomAccessFile(lockPath, "rw").use { handle ->
             handle.channel.lock().use {
                 File(markerPath).writeText("held") // tells the test the lock is genuinely taken

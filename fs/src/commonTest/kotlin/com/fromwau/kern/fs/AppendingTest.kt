@@ -71,7 +71,7 @@ class AppendingTest {
         val writers = lines.map { file.openAppend().assertSuccess() }
 
         withContext(Dispatchers.Default) {
-            for ((writer, line) in writers.zip(lines)) {
+            for ((val writer = first, val line = second) in writers.zip(lines)) {
                 launch { repeat(2_000) { writer.appendLine(line).assertSuccess() } }
             }
         }

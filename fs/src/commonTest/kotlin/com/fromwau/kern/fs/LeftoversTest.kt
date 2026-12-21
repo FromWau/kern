@@ -759,12 +759,12 @@ class LeftoversTest {
     }
 
     /** One leftover at the root, one in `sub` and one in `sub/deeper`, each started a second after the next. */
-    private fun threeLevelsOfLeftovers(): List<Leftover> {
+    private fun threeLevelsOfLeftovers(): ThreeLevels {
         createDirectoriesRaw(dir / "sub" / "deeper")
         val deep = Instant.fromEpochMilliseconds(1_000)
         val middle = Instant.fromEpochMilliseconds(2_000)
         val top = Instant.fromEpochMilliseconds(3_000)
-        return listOf(
+        return ThreeLevels(
             Leftover.Backup(
                 dir / "sub" / "deeper" / "c.toml",
                 (dir / "sub" / "deeper" / ".c.toml.${idStartedAt(deep)}.bak").writeRaw("x"),
@@ -781,7 +781,7 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn with depth 0 reads the folder alone`() {
-        val (_, _, top) = threeLevelsOfLeftovers()
+        (val top) = threeLevelsOfLeftovers()
 
         assertEquals(nothingFailed(listOf(top)), dir.leftoversIn(depth = 0))
         assertEquals(nothingFailed(listOf(top)), dir.leftoversIn())
@@ -789,14 +789,14 @@ class LeftoversTest {
 
     @Test
     fun `leftoversIn with depth 1 reads the folder and each folder directly in it`() {
-        val (_, middle, top) = threeLevelsOfLeftovers()
+        (val middle, val top) = threeLevelsOfLeftovers()
 
         assertEquals(nothingFailed(listOf(middle, top)), dir.leftoversIn(depth = 1))
     }
 
     @Test
     fun `leftoversIn with depth Int MAX_VALUE reads every folder below and lists them oldest first`() {
-        val expected = threeLevelsOfLeftovers()
+        val expected = threeLevelsOfLeftovers().oldestFirst
 
         assertEquals(nothingFailed(expected), dir.leftoversIn(depth = Int.MAX_VALUE))
     }
@@ -974,4 +974,8 @@ class LeftoversTest {
         if (token.permissions().assertSuccess() != null) token.assertPermissions(0b110_000_000)
         assertEquals(listOf(token), secrets.list().assertSuccess().map { secrets / it.nameOrEmpty() })
     }
+}
+
+private data class ThreeLevels(val deep: Leftover, val middle: Leftover, val top: Leftover) {
+    val oldestFirst: List<Leftover> get() = listOf(deep, middle, top)
 }

@@ -58,7 +58,7 @@ class InterruptsLinuxTest {
             close(descriptor)
         }
 
-        val (read, signals) = interrupted { fifo.readText(streams = true) }
+        (val read = answer, val signals) = interrupted { fifo.readText(streams = true) }
         writing.result
 
         assertTrue(signals > 0)
@@ -71,7 +71,7 @@ class InterruptsLinuxTest {
         val wait = 300.milliseconds
         lockFile.tryLock().assertSuccess().use {
             val started = TimeSource.Monotonic.markNow()
-            val (answer, signals) = interrupted { lockFile.withLock(wait) { } }
+            (val answer, val signals) = interrupted { lockFile.withLock(wait) { } }
             val took = started.elapsedNow()
 
             assertTrue(signals > 0)
@@ -83,7 +83,7 @@ class InterruptsLinuxTest {
     @Test
     fun `a pause lasts its whole time through signals`() {
         val started = TimeSource.Monotonic.markNow()
-        val (slept, signals) = interrupted { sleepMillis(PAUSE.inWholeMilliseconds) }
+        (val slept = answer, val signals) = interrupted { sleepMillis(PAUSE.inWholeMilliseconds) }
         val took = started.elapsedNow()
 
         assertTrue(signals > 0)
@@ -92,7 +92,7 @@ class InterruptsLinuxTest {
     }
 
     /** What [block] answers while this thread gets a signal every millisecond, with how many were sent. */
-    private fun <T> interrupted(block: () -> T): Pair<T, Long> {
+    private fun <T> interrupted(block: () -> T): Interrupted<T> {
         check(kern_fs_start_interrupting(INTERVAL_NANOS) == 0)
         var sent = 0L
         val answer = try {
@@ -100,7 +100,7 @@ class InterruptsLinuxTest {
         } finally {
             sent = kern_fs_stop_interrupting()
         }
-        return answer to sent
+        return Interrupted(answer, sent)
     }
 
     private companion object {
@@ -109,3 +109,5 @@ class InterruptsLinuxTest {
         val PAUSE: Duration = 200.milliseconds
     }
 }
+
+private data class Interrupted<T>(val answer: T, val signals: Long)

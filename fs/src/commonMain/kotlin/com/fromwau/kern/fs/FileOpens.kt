@@ -126,7 +126,7 @@ internal class NotRegularFileFailure(val type: FileType) : IOException("not a re
  * where it was refused when [failingAt] marked that.
  */
 internal fun Exception.writeError(path: Path): FileError.WriteFileError {
-    val (failure, at) = located()
+    (val failure, val at) = located()
     return (failure as? NotRegularFileFailure)?.let { FileError.NotRegularFile(path, it.type) }
         ?: writeFailed(path, failure, at)
 }

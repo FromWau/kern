@@ -498,14 +498,14 @@ private class MirrorRun(
                 }
             }
         }
-        for ((placement, inside) in inTheWay) {
+        for ((val placement = key, val inside = value) in inTheWay) {
             if (placement.unclearable == null) placement.clearing = inside.asReversed() + placement.output
         }
         // Each folder came before what it holds, so in reverse every folder is empty by the time it is removed. One
         // above an entry that stays cannot be emptied.
         val blocked = staying.flatMap { it.ancestors() }.toSet()
         // A stale backup beside a file makes its copy fail as [FileError.PendingBackup], so it goes first.
-        val (leftovers, rest) = stale
+        (val leftovers = first, val rest = second) = stale
             .asReversed()
             .filter { it !in blocked }
             .partition { it.isInLeftover() }
