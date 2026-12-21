@@ -179,14 +179,26 @@ class NioPathsJvmTest {
     fun `a link target that ends in a separator reads back with it`() {
         val dir = Files.createTempDirectory("kern-nio-paths")
         try {
-            // java.nio drops the separator from a target it parses, so the links are made by ln.
-            assertEquals(0, runToEnd(listOf("ln", "-s", "missing/", "$dir/link")).code)
-            assertEquals(0, runToEnd(listOf("ln", "-s", "tmp/", "$dir/folder")).code)
+            symlinkAsWritten(dir.resolve("link"), "missing/")
+            symlinkAsWritten(dir.resolve("folder"), "tmp/")
             assertEquals(OsString("missing/"), Files.readSymbolicLink(dir.resolve("link")).toKernPath().toOsString())
             assertEquals(OsString("tmp/"), Files.readSymbolicLink(dir.resolve("folder")).toKernPath().toOsString())
         } finally {
             deleteTree(dir)
         }
+    }
+
+    // java.nio drops the separator from a target it parses, so the host's own tool stores it as written.
+    private fun symlinkAsWritten(
+        link: java.nio.file.Path,
+        target: String,
+    ) {
+        val command = when (hostOs) {
+            HostOs.Windows -> listOf("cmd", "/c", "mklink", link.toString(), target)
+            else -> listOf("ln", "-s", target, link.toString())
+        }
+        val run = runToEnd(command)
+        assertEquals(0, run.code, run.output)
     }
 
     @Test
