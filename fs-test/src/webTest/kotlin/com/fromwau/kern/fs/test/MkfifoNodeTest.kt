@@ -4,16 +4,20 @@ import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.NameProblem
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.list
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 
 class MkfifoNodeTest {
     private val dir = scratchDir()
@@ -34,12 +38,21 @@ class MkfifoNodeTest {
 
     @Test
     fun `mkfifo of a name not in UTF-8 is InvalidName NotUtf8 and makes nothing`() {
-        val fifo = dir / OsString.fromEncodedBytesOrNull(byteArrayOf(0x61, 0xFF.toByte(), 0x62))!!
+        val fifo = dir / notUtf8Name()
 
         assertEquals(Err(FileError.InvalidName(fifo, NameProblem.NotUtf8)), fifo.mkfifo())
         assertEquals(Ok(emptyList()), dir.list())
     }
 }
+
+// Windows names are UTF-16, so the name no UTF-8 spells there is a lone surrogate rather than a stray byte.
+@OptIn(InternalKernApi::class)
+private fun notUtf8Name(): OsString =
+    if (hostOs == HostOs.Windows) {
+        OsString("a" + Char(0xD800) + "b")
+    } else {
+        assertNotNull(OsString.fromEncodedBytesOrNull(byteArrayOf(0x61, 0xFF.toByte(), 0x62)))
+    }
 
 private inline fun <T> withEmptyPath(block: () -> T): T {
     val path = swapPath("")
