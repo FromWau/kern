@@ -1,7 +1,6 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.path.Component
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -238,8 +237,28 @@ internal fun readLink(path: Path): Path = Path(readLinkTarget(path))
  * A last `.` for a link [target], as written, that ends in a slash, which only a folder answers, as it answers
  * `name/.`; nothing for any other. Resolving a link a name at a time needs it, since a path drops that slash.
  */
-internal fun folderOnlyEnd(target: OsString): List<OsString> =
-    if (target.endsWithText("/")) listOf(CURRENT_DIR) else emptyList()
+internal fun folderOnlyEnd(
+    target: OsString,
+    flavour: Flavour = hostFlavour,
+): List<OsString> = if (target.endsInSeparator(flavour)) listOf(CURRENT_DIR) else emptyList()
+
+/** Whether this link target, as written, ends in a separator of [flavour]: `/`, and on Windows `\` too. */
+internal fun OsString.endsInSeparator(flavour: Flavour = hostFlavour): Boolean =
+    endsWithText("/") || flavour == Flavour.Windows && endsWithText("\\")
+
+/**
+ * The root a link's [target] is read from, for a link reached while reading names from [root]: the target's own root
+ * when it is absolute, [root] for a target that starts at a root alone, as `\x` on Windows, or none; null for a target
+ * read from a drive's working directory, as `C:x`, which no name read so far leads to.
+ */
+internal fun rootAfterLink(
+    root: Path,
+    target: Path,
+): Path? = when {
+    target.isAbsolute -> target.ancestors().last()
+    target.hasRoot || target.startsInWorkingDirectory -> root
+    else -> null
+}
 
 /** Where [target], as the link at [link] holds it, leads: a relative [target] is read from the link's folder. */
 internal fun linkedPath(
@@ -436,18 +455,19 @@ internal fun resolvedFrom(
     folder: RealFolder,
     link: Path,
 ): Resolved? {
-    // Windows spells real paths with drives and shares, which a name at a time does not rebuild.
-    if (hostFlavour == Flavour.Windows || folder.path.components().firstOrNull() != Component.Root) return null
+    if (!folder.path.isAbsolute) return null
     val names = folder.names.toMutableList()
     val pending = ArrayDeque<OsString>()
     var followed = 0
-    fun pathOf(names: List<OsString>) = names.fold(Path("/")) { path, name -> path / name }
+    var root = folder.path.ancestors().last()
+    fun pathOf(names: List<OsString>) = names.fold(root) { path, name -> path / name }
     fun follow(at: Path): Boolean {
         if (++followed > LINKS_FOLLOWED) return false
         val target = readLinkTarget(at)
-        val parts = Path(target).components()
-        if (parts.firstOrNull() == Component.Root) names.clear()
-        pending.addAll(0, parts.mapNotNull { it.stepOrNull() } + folderOnlyEnd(target))
+        val targetPath = Path(target)
+        root = rootAfterLink(root, targetPath) ?: return false
+        if (targetPath.hasRoot) names.clear()
+        pending.addAll(0, targetPath.steps() + folderOnlyEnd(target))
         return true
     }
     // The last name's lookup, kept so what is there is not looked up again.

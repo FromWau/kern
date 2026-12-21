@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.fold
@@ -143,5 +145,41 @@ class LinkResolvedFromTest {
         links.make(places / "ping", Path("pong"))
         assertNull(resolved(links.make(places / "pong", Path("ping"))))
         assertNull(resolved(links.make(places / "through-file", Path("../../../../other/file.txt/x"))))
+    }
+
+    @Test
+    fun `a link to a path on another drive is read from the root of that drive`() {
+        val root = Path("C:\\", Flavour.Windows)
+
+        assertEquals(Path("D:\\", Flavour.Windows), rootAfterLink(root, Path("D:\\x\\y", Flavour.Windows)))
+    }
+
+    @Test
+    fun `a link starting at a root alone is read from the root of the drive it was reached on`() {
+        val root = Path("C:\\", Flavour.Windows)
+
+        assertEquals(root, rootAfterLink(root, Path("\\x\\y", Flavour.Windows)))
+    }
+
+    @Test
+    fun `a relative link is read from the root it was reached on`() {
+        val root = Path("C:\\", Flavour.Windows)
+
+        assertEquals(root, rootAfterLink(root, Path("..\\x", Flavour.Windows)))
+    }
+
+    @Test
+    fun `a link read from the working directory of a drive is not resolved a name at a time`() {
+        assertNull(rootAfterLink(Path("C:\\", Flavour.Windows), Path("D:x", Flavour.Windows)))
+    }
+
+    @Test
+    fun `a Windows link target ending in a backslash leads only to a folder`() {
+        assertEquals(listOf(CURRENT_DIR), folderOnlyEnd(OsString("app.png\\"), Flavour.Windows))
+    }
+
+    @Test
+    fun `a POSIX link target ending in a backslash is a name`() {
+        assertEquals(emptyList(), folderOnlyEnd(OsString("app.png\\"), Flavour.Posix))
     }
 }

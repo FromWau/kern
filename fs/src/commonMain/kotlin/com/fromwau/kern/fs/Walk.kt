@@ -1,9 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -708,9 +706,7 @@ private fun Path.followingLook(
     return when (led) {
         is Result.Success -> {
             // resolvedFrom refuses a target ending in a slash at a file; Darwin's stat follows it there, against POSIX.
-            // Windows' never does, so its links cost no extra read.
-            val notAFolder = resolved == null && led.value.type != FileType.Directory &&
-                hostFlavour != Flavour.Windows && targetEndsInSlash()
+            val notAFolder = resolved == null && led.value.type != FileType.Directory && targetEndsInSlash()
             when {
                 notAFolder -> Look.Done(WalkStep.Skip(WalkSkip.DanglingLink))
                 // A link not resolved but leading somewhere now is resolved again where its real path is needed.
@@ -721,9 +717,9 @@ private fun Path.followingLook(
     }
 }
 
-/** Whether the symlink at this path holds a target ending in a slash, which only a folder answers; false if unread. */
+/** Whether the symlink here holds a target ending in a separator, which only a folder answers; false if unread. */
 private fun Path.targetEndsInSlash(): Boolean = try {
-    readLinkTarget(this).endsWithText("/")
+    readLinkTarget(this).endsInSeparator()
 } catch (_: Exception) {
     false
 }
