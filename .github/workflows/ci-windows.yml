@@ -98,7 +98,7 @@ jobs:
 
   # kern's Node code takes Windows paths here, which no Linux runner exercises.
   node:
-    name: JS, wasmJs and WASI on Node.js (Windows x64)
+    name: JS and wasmJs on Node.js (Windows x64)
     needs: warm-up
     runs-on: windows-2025
     timeout-minutes: 60
@@ -106,18 +106,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build
       - shell: pwsh
-        run: .\gradlew.bat jsTest wasmJsTest wasmWasiNodeTest --continue
-      # A WASI test can leave a link in the folder WASI sees as /tmp that the upload's walk cannot stat (EPERM), which
-      # fails the upload. rmdir removes a link without following it.
-      - name: Remove the WASI tests' folders before the upload
-        if: ${{ failure() && !env.ACT }}
-        shell: pwsh
-        run: |
-          $roots = Get-Item -Path */build/wasi-root, */build/wasi-node-root -Force -ErrorAction SilentlyContinue
-          foreach ($root in $roots) {
-            cmd /c rmdir /s /q "$root"
-            if (Test-Path -LiteralPath $root) { Write-Output "::warning::$root is still there" }
-          }
+        run: .\gradlew.bat jsTest wasmJsTest --continue
       # An install that passes can still leave mocha out of build/js/node_modules: keep what it left.
       - name: List what the JS install left
         if: ${{ failure() && !env.ACT }}

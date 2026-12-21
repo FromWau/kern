@@ -19,7 +19,7 @@ class WasiLinksTest {
     @AfterTest
     fun cleanUp() = dir.deleteTree()
 
-    /** Node's WASI (uvwasi) refuses a symlink whose target starts with `/`, and so does wasmtime (cap-std). */
+    /** wasmtime (cap-std) refuses a symlink whose target starts with `/`. */
     @Test
     fun `a symlink to an absolute target answers Denied`() {
         val link = dir / "link"
@@ -27,18 +27,14 @@ class WasiLinksTest {
         assertEquals(SystemCause.Denied, error.cause)
     }
 
-    /** Node's WASI reads a new link's target from the preopen, not from the link's folder, so `..` leaves it. */
     @Test
-    fun `a symlink to a target starting with dot dot answers Denied on Node and is made on wasmtime`() {
+    fun `a symlink to a target starting with dot dot is made`() {
         createDirectoriesRaw(dir / "sub")
         val link = dir / "sub" / "link"
-        val made = link.createSymlink(Path("../a.txt"))
-        if (wasiRuntime == WasiRuntime.Node) {
-            assertEquals(SystemCause.Denied, assertIs<FileError.WriteFailed>(made.errorOrNull()).cause)
-        } else {
-            made.assertSuccess()
-            assertEquals(OsString("../a.txt"), readLinkTarget(link))
-        }
+
+        link.createSymlink(Path("../a.txt")).assertSuccess()
+
+        assertEquals(OsString("../a.txt"), readLinkTarget(link))
     }
 
     @Test
@@ -73,7 +69,7 @@ class WasiLinksTest {
 
     @Test
     fun `a relative symlink holds its target as written`() {
-        val link = (dir / "link").also { it.createSymlink(Path("sub/a.txt")) }
+        val link = (dir / "link").also { it.createSymlink(Path("sub/a.txt")).assertSuccess() }
         assertEquals(OsString("sub/a.txt"), readLinkTarget(link))
     }
 

@@ -21,7 +21,7 @@ internal actual fun renameOver(
     val fromText = from.toStringOrNull()
     val toText = to.toStringOrNull()
     if (fromText == null || toText == null) {
-        nioCall(from, followLast = false) {
+        val _ = nioCall(from, followLast = false) {
             nioCall(to, followLast = false) { Files.move(from.toNio(), to.toNio(), StandardCopyOption.ATOMIC_MOVE) }
         }
         return

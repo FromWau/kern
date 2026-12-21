@@ -4,8 +4,8 @@ package com.fromwau.kern.logger
 
 import kotlinx.datetime.IllegalTimeZoneException
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.UtcOffset
-import kotlinx.datetime.offsetAt
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Instant
@@ -25,7 +25,7 @@ internal fun TimeZone.asLocalClock(): LocalClock = LocalClock { offsetAt(it) }
  * platform cannot read the system's zone.
  */
 internal fun kotlinxSystemClock(
-    systemZone: () -> TimeZone = TimeZone::currentSystemDefault,
+    systemZone: () -> TimeZone = TimeZoneContext.System::currentTimeZone,
     fallbackNote: OnceNote = zoneFallbackNote,
 ): LocalClock {
     val zone = try {

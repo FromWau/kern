@@ -1,6 +1,6 @@
 package com.fromwau.kern.process
 
-import com.fromwau.kern.test.support.WasiRuntime
+import com.fromwau.kern.test.support.wasmtimeCommand
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
@@ -11,14 +11,7 @@ import kotlin.test.fail
 class ExitWasiJvmTest {
     @Test
     fun `exit in a suspend main ends wasmtime with the code and runs nothing after it`() {
-        val run = run(WasiRuntime.Wasmtime.command(child))
-
-        assertEquals(Exit(3, listOf("exiting")), run.exit, run.stderr)
-    }
-
-    @Test
-    fun `exit in a suspend main ends Node with the code under a loader that turns returnOnExit off`() {
-        val run = run(WasiRuntime.Node.command(child))
+        val run = run(wasmtimeCommand(child))
 
         assertEquals(Exit(3, listOf("exiting")), run.exit, run.stderr)
     }

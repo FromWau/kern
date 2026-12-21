@@ -85,9 +85,9 @@ handler:
 | `kill` (`SIGTERM`) | `Terminate` | 143 |
 | the terminal closes (`SIGHUP`) | `Hangup` | 129 |
 
-- On Linux and androidNative the process ends by the request's signal itself, so the program that started it sees a
-  death by that signal. bash then stops a script loop on Ctrl-C, `xargs` stops, and Python's `subprocess` reports
-  `-15` for `SIGTERM`. Most shells, bash and dash among them, show such a death as 128+N, the `exitCode` above.
+- On Linux the process ends by the request's signal itself, so the program that started it sees a death by that
+  signal. bash then stops a script loop on Ctrl-C, `xargs` stops, and Python's `subprocess` reports `-15` for
+  `SIGTERM`. Most shells, bash and dash among them, show such a death as 128+N, the `exitCode` above.
 - On the JVM, Node and Windows the process exits with the `exitCode` above, as the JVM does without a handler.
 - The exit is the platform's normal one: shutdown hooks run on the JVM, and natively `atexit` handlers registered after
   the call, then C stdio's buffered output is flushed.

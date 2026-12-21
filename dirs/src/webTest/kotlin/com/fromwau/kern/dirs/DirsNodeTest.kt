@@ -1,4 +1,4 @@
-@file:OptIn(InternalKernApi::class)
+@file:OptIn(InternalKernApi::class, ExperimentalWasmJsInterop::class)
 
 package com.fromwau.kern.dirs
 

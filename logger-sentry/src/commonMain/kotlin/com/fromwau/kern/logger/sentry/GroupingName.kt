@@ -16,7 +16,8 @@ internal expect val KClass<*>.qualifiedNameIfKept: String?
  * starts uppercase, as in `com.Acme.billing.PaymentError`, stays in the grouping name: `Acme.billing.PaymentError`.
  */
 internal fun ResultError.groupingName(): String {
-    val simpleName = this::class.simpleName ?: return "ResultError"
+    // Kotlin/Wasm from 2.5.0 names an anonymous object `<no name provided>`; no declared name may hold `<`.
+    val simpleName = this::class.simpleName?.takeUnless { '<' in it } ?: return "ResultError"
     val qualifiedName = this::class.qualifiedNameIfKept ?: return simpleName
     val classNames = qualifiedName.split('.').filter { it.isNotEmpty() }.dropWhile { it.first().isLowerCase() }
     return classNames.joinToString(".").ifEmpty { simpleName }

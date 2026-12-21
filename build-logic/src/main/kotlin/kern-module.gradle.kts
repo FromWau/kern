@@ -1,5 +1,6 @@
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import java.time.Duration
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
@@ -47,7 +48,6 @@ val frameworkName = moduleName.split('-').joinToString("") { part -> part.replac
 val optIn = KernOptIn(
     apple = flag("kern.appleTargets", default = false),
     mingw = flag("kern.mingwTarget", default = false),
-    androidNative = flag("kern.androidNativeTargets", default = false),
     linuxArm64 = flag("kern.linuxArm64Target", default = false),
 )
 
@@ -177,6 +177,7 @@ kotlin.targets.withType<KotlinNativeTarget>()
         tasks.named("check") { dependsOn(run) }
     }
 
+@OptIn(ExperimentalWasmDsl::class)
 plugins.withType<WasmtimePlugin> { the<WasmtimeEnvSpec>().version.set(catalogVersion("wasmtime")) }
 
 // Tests reach native code through the FFM API, which the JDK warns about on every run unless it is enabled.

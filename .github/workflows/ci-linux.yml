@@ -1,7 +1,7 @@
 # kern's repo is public, so standard runners are free: every workflow runs on every push. Were it private, run macOS
 # and Windows on master only, as their runners would cost, and lower Linux's heap, as a private runner has less memory.
-# One job per host and flavor, so each is its own check and fails alone. Android runs here too: the JVM side, the
-# library on a managed emulator, and the NDK test binaries on emulators, all on x64, the one Linux runner with KVM.
+# One job per host and flavor, so each is its own check and fails alone. Android runs here too: the JVM side and the
+# library on a managed emulator, both on x64, the one Linux runner with KVM.
 name: CI Linux
 
 on:
@@ -33,7 +33,7 @@ jobs:
           warm-up: 'true'
           # The libc matrix's init script adds the JUnit launcher it runs the JVM tests with.
           warm-up-args: >-
-            -Pkern.androidNativeTargets=true -Pkern.linuxArm64Target=true -PkmpDeviceTests=true
+            -Pkern.linuxArm64Target=true -PkmpDeviceTests=true
             -I .github/libc-matrix/jvm-test-launch.init.gradle.kts
 
   warm-up-arm64:
@@ -143,14 +143,14 @@ jobs:
           retention-days: 14
 
   node-x64:
-    name: JS, wasmJs and WASI on Node.js (x64)
+    name: JS and wasmJs on Node.js (x64)
     needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build
-      - run: ./gradlew jsTest wasmJsTest wasmWasiNodeTest --continue
+      - run: ./gradlew jsTest wasmJsTest --continue
       - uses: actions/upload-artifact@v7
         if: ${{ failure() && !env.ACT }}
         with:
@@ -160,7 +160,6 @@ jobs:
             **/build/test-results/
           retention-days: 14
 
-  # wasmtime runs the WASI tests Node's WASI refuses: a link to a `..` target, file times finer than the second.
   wasmtime-x64:
     name: WASI on wasmtime (x64)
     needs: warm-up-x64
@@ -226,106 +225,6 @@ jobs:
           path: |
             **/build/reports/
             **/build/outputs/androidTest-results/
-          retention-days: 14
-
-  # Kotlin/Native gives the Android NDK targets no test task, so their test binaries are linked here and run on
-  # emulators through adb, with the variables each module's linuxX64 test task sets.
-  link-android-native:
-    name: Link the Android NDK targets (x64)
-    needs: warm-up-x64
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-build
-        id: setup
-        with:
-          konan: 'true'
-      - run: >-
-          ./gradlew androidNativeX64TestBinaries androidNativeArm64TestBinaries androidNativeX86TestBinaries
-          androidNativeArm32TestBinaries linuxX64RemoteTestManifest -Pkern.androidNativeTargets=true --continue
-      - uses: actions/cache/save@v6
-        if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
-        with:
-          path: ~/.konan
-          key: ${{ steps.setup.outputs.konan-key }}
-
-      # androidNativeArm32 is linked only: no emulator image here runs a 32-bit ARM program from the shell.
-      # An artifact drops the executable bit, a tar keeps it.
-      - name: Pack the binaries that run
-        if: ${{ !cancelled() }}
-        run: |
-          find . \( -path '*/build/bin/androidNativeX64/debugTest/test.kexe' \
-            -o -path '*/build/bin/androidNativeArm64/debugTest/test.kexe' \
-            -o -path '*/build/bin/androidNativeX86/debugTest/test.kexe' \
-            -o -path '*/build/remote-tests/linuxX64.json' \) -print0 \
-            | tar --null -cf android-native-tests.tar -T -
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && !env.ACT }}
-        with:
-          name: android-native-tests
-          path: android-native-tests.tar
-          retention-days: 3
-          if-no-files-found: error
-
-  # The 64-bit image runs x86_64 programs natively and arm64 ones through its ARM translation, which proves the
-  # arm64 code right but, as qemu would, says nothing of a real ARM CPU's threads and memory order.
-  android-native-x86_64:
-    name: androidNativeX64 and androidNativeArm64 on an x86_64 emulator
-    needs: link-android-native
-    # Not when the link job was skipped, as it is after a failed warm-up: there are no binaries to run.
-    if: ${{ !cancelled() && needs.link-android-native.result != 'skipped' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: android-native-tests
-      - run: tar -xf android-native-tests.tar
-      - uses: ./.github/actions/enable-kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 36
-          target: google_apis_playstore
-          arch: x86_64
-          script: >-
-            .github/scripts/run-android-native-tests.sh android-native-results 900
-            androidNativeX64 androidNativeArm64
-      - uses: actions/upload-artifact@v7
-        if: ${{ failure() && !env.ACT }}
-        with:
-          name: reports-android-native-x86_64
-          path: android-native-results/
-          retention-days: 14
-
-  # Newer x86_64 images run no 32-bit program; this x86 one does.
-  android-native-x86:
-    name: androidNativeX86 on an x86 emulator
-    needs: link-android-native
-    # Not when the link job was skipped, as it is after a failed warm-up: there are no binaries to run.
-    if: ${{ !cancelled() && needs.link-android-native.result != 'skipped' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: android-native-tests
-      - run: tar -xf android-native-tests.tar
-      - uses: ./.github/actions/enable-kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          target: aosp_atd
-          arch: x86
-          script: .github/scripts/run-android-native-tests.sh android-native-results 900 androidNativeX86
-      - uses: actions/upload-artifact@v7
-        if: ${{ failure() && !env.ACT }}
-        with:
-          name: reports-android-native-x86
-          path: android-native-results/
           retention-days: 14
 
   # The arm64 runner has no Kotlin/Native compiler, so linuxArm64's test binaries are linked here, and each module
@@ -417,14 +316,14 @@ jobs:
           retention-days: 14
 
   node-arm64:
-    name: JS, wasmJs and WASI on Node.js (arm64)
+    name: JS and wasmJs on Node.js (arm64)
     needs: warm-up-arm64
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build
-      - run: ./gradlew jsTest wasmJsTest wasmWasiNodeTest --continue
+      - run: ./gradlew jsTest wasmJsTest --continue
       - uses: actions/upload-artifact@v7
         if: ${{ failure() && !env.ACT }}
         with:

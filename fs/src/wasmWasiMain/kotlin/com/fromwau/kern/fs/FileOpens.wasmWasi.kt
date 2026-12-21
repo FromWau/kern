@@ -1,10 +1,11 @@
-@file:OptIn(UnsafeWasmMemoryApi::class)
+@file:OptIn(UnsafeWasmMemoryApi::class, ExperimentalWasmInterop::class)
 
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.path.Path
 import kotlin.time.Instant
+import kotlin.wasm.ExperimentalWasmInterop
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 import kotlinx.io.Buffer
@@ -64,7 +65,7 @@ private fun refuseLinkUnless(
 }
 
 internal fun closeQuietly(fd: Int) {
-    fdClose(fd)
+    val _ = fdClose(fd)
 }
 
 /** One open of [path] for reading, over preview1's file descriptors. */

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause

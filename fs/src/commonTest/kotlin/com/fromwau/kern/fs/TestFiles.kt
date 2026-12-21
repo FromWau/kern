@@ -68,10 +68,8 @@ internal fun Path.readRaw(): String = openFileSource(this)
 /**
  * Deletes a tree, each symlink in it as a link, then removes the run folder once it holds no more test directories.
  * A folder in it still held open by this process, as by a writer left unclosed, fails the test once it is deleted.
- * Where the runtime cannot list a folder, as Node's WASI on Windows, it leaves the tree for the build to remove.
  */
 internal fun Path.deleteTree() {
-    if (!foldersListHere) return
     val held = if (parentOrNull() == runDir) heldFoldersBelow(this) else emptyList()
     deleteTreeOnly()
     check(held.isEmpty()) { "still held open: $held" }
@@ -273,14 +271,14 @@ internal const val NO_FOLDER_HELD = "skipped: kern holds no folder open here, it
  * Whether a writer holds its root open, as it does on every host but Windows, where a folder held open could not be
  * removed or renamed, and WASI, which cannot tell a Windows host.
  */
-internal val rootsHeldOpen: Boolean get() = hostOs != HostOs.Windows && wasiRuntime == null
+internal val rootsHeldOpen: Boolean get() = hostOs != HostOs.Windows && !underWasi
 
 /**
  * The OS of the machine the tests run on, also under WASI, whose runtime hides it: the build names it there in
  * `KERN_WASI_HOST`, as Gradle's `os.name`.
  */
 internal val testHostOs: HostOs by lazy {
-    if (wasiRuntime == null) hostOs else HostOs.of(SystemVariables["KERN_WASI_HOST"].getOrNull())
+    if (underWasi) HostOs.of(SystemVariables["KERN_WASI_HOST"].getOrNull()) else hostOs
 }
 
 /** The longest path in bytes this host's system calls take: Apple's PATH_MAX is 1024, Linux's 4096. */
@@ -306,18 +304,10 @@ internal const val NO_ROOT_HELD = "skipped: a writer holds no root open on Windo
 /** Whether this runtime takes an OS lock on a file, which WASI does not. */
 internal val locksHere: Boolean
     // Decided by host, never by a probe, so Node on Windows, which answers Unsupported, fails the lock tests.
-    get() = wasiRuntime == null
+    get() = !underWasi
 
 /** Why a test that takes a lock checks nothing where [locksHere] is false. */
 internal const val NO_LOCKS = "skipped: this runtime takes no file lock"
-
-/**
- * Whether this runtime lists a folder, which Node's WASI does not on Windows: its uvwasi answers ENOSYS to every
- * `fd_readdir` there.
- */
-internal val foldersListHere: Boolean
-    // Decided by host, never by a probe, so a runtime that stops listing anywhere else fails rather than skips.
-    get() = !(wasiRuntime == WasiRuntime.Node && testHostOs == HostOs.Windows)
 
 /** Whether this runtime sets permission bits, which WASI has none of. */
 internal val chmodHere: Boolean by lazy { runDir.chmod(0b111_101_101) is Result.Success }
@@ -325,7 +315,7 @@ internal val chmodHere: Boolean by lazy { runDir.chmod(0b111_101_101) is Result.
 /** Why a test that sets permission bits checks nothing where [chmodHere] is false. */
 internal const val NO_CHMOD = "skipped: WASI has no permission bits to set"
 
-/** Whether this runtime makes a symlink to any target, which neither Node's WASI nor wasmtime does. */
+/** Whether this runtime makes a symlink to any target, which wasmtime does not. */
 internal val anyLinkTargetHere: Boolean by lazy {
     val probe = runDir / "link-probe-${Uuid.random()}"
     val made = probe.createSymlink(runDir) is Result.Success
@@ -334,22 +324,13 @@ internal val anyLinkTargetHere: Boolean by lazy {
 }
 
 /** Why a test that makes a link leading out of its folder checks nothing where [anyLinkTargetHere] is false. */
-internal const val NO_LINK_OUT =
-    "skipped: WASI refuses a symlink to an absolute target, on Node and on wasmtime"
+internal const val NO_LINK_OUT = "skipped: wasmtime refuses a symlink to an absolute target"
 
-/** Whether this runtime keeps a file time finer than the second, which Node's WASI does not. */
-internal val exactTimesHere: Boolean
-    // Decided by host, never by a probe, so Node on Windows, which keeps a time less finely, fails the time tests.
-    get() = wasiRuntime != WasiRuntime.Node
-
-/** Why a test that needs a file time finer than the second checks nothing where [exactTimesHere] is false. */
-internal const val NO_EXACT_TIMES = "skipped: Node's WASI keeps a file time to the second"
-
-/** The WASI runtime the tests run on, which the build names in `KERN_WASI_RUNTIME`; null off WASI. */
-internal expect val wasiRuntime: WasiRuntime?
+/** Whether the tests run under WASI. */
+internal expect val underWasi: Boolean
 
 /** Whether this runtime can run a program at all, which WASI cannot. */
-internal val programsRunHere: Boolean get() = wasiRuntime == null
+internal val programsRunHere: Boolean get() = !underWasi
 
 /** Why a test of whether a file may be run checks nothing where [programsRunHere] is false. */
 internal const val NO_PROGRAMS = "skipped: WASI has no execute bit and no call that runs a program"
@@ -366,8 +347,7 @@ internal fun osNames(vararg names: String): List<OsString> = names.map(::OsStrin
 /** Whether this file system takes only names in UTF-8, as APFS and wasmtime do. */
 internal val onlyUtf8NamesHere: Boolean
     // Decided by host, never by a probe, so a Linux that stops taking such names fails rather than skips.
-    get() = testHostOs is HostOs.Apple ||
-        wasiRuntime == WasiRuntime.Wasmtime
+    get() = testHostOs is HostOs.Apple || underWasi
 
 /** Why a test of a name not in UTF-8 checks nothing where [onlyUtf8NamesHere] is true. */
 internal const val ONLY_UTF8_NAMES = "skipped: this file system takes only names in UTF-8, as APFS and wasmtime"

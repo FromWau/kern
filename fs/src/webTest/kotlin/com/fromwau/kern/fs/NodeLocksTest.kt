@@ -108,7 +108,7 @@ class NodeLocksTest {
     private fun waitForReady() {
         repeat(WAIT_TRIES) {
             if (fileKeyOrNull(ready) != null) return
-            sleepMillis(WAIT_STEP_MILLIS)
+            val _ = sleepMillis(WAIT_STEP_MILLIS)
         }
         error("the holder never took the lock")
     }
@@ -117,7 +117,7 @@ class NodeLocksTest {
         repeat(WAIT_TRIES) {
             val taken = tryLock()
             if (taken is Result.Success) return taken.value
-            sleepMillis(WAIT_STEP_MILLIS)
+            val _ = sleepMillis(WAIT_STEP_MILLIS)
         }
         error("the lock was never freed when its holder was killed")
     }

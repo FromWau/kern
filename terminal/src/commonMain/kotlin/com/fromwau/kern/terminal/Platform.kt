@@ -19,7 +19,7 @@ internal class PlatformIo(
     val isTty: () -> Boolean,
     /** Whether standard error is a tty. The JVM has no probe for it. */
     val errIsTty: () -> Boolean = { false },
-    /** Detected width in columns, or null where it cannot be detected: JVM, Android, androidNative, WASI, a browser. */
+    /** Detected width in columns, or null where it cannot be detected: JVM, Android, WASI, a browser. */
     val width: () -> Int?,
     /** Whether the standard output handle can render ANSI escapes right now. */
     val ansiCapable: () -> Boolean,

@@ -69,7 +69,7 @@ object NativeAccessDeniedWritesProgram {
         )
         println(file.writeText("b", WriteMode.Atomic))
         println(file.writeText("b", WriteMode.InPlace))
-        println(file.writeStreamed { it.writeText("b") })
+        println(file.writeStreamed { val _ = it.writeText("b") })
         println(file.copyTo(dir / "copy.txt"))
         println(file.moveTo(dir / "moved.txt"))
         println((dir / "built").createDirectoryAtomically { })

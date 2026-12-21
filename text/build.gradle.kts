@@ -22,7 +22,7 @@ kotlin {
         val slashOnlyMain = create("slashOnlyMain") {
             dependsOn(commonMain.get())
         }
-        listOf("androidMain", "linuxMain", "appleMain", "androidNativeMain", "wasmWasiMain")
+        listOf("androidMain", "linuxMain", "appleMain", "wasmWasiMain")
             .forEach { whenPresent(it) { dependsOn(slashOnlyMain) } }
 
         commonMain.dependencies {

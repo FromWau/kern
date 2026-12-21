@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -36,7 +37,7 @@ class StdioRenderingTest {
     @Test
     fun `a text line stamps ISO 8601 local time to the millisecond with its offset`() {
         val utc = entry.toTextLine(TimeZone.UTC.asLocalClock())
-        val vienna = entry.toTextLine(TimeZone.of("Europe/Vienna").asLocalClock())
+        val vienna = entry.toTextLine(TimeZoneContext.System.get("Europe/Vienna").asLocalClock())
 
         assertEquals("2026-08-11T12:34:56.789Z", utc.substringBefore(' '))
         assertEquals("2026-08-11T14:34:56.789+02:00", vienna.substringBefore(' '))

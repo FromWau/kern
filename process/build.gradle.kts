@@ -96,12 +96,5 @@ kotlin {
             // The README's closed-pipe sample writes through kern:terminal; the Linux tests quote with its shellQuoted.
             implementation(project(":terminal"))
         }
-
-        // Linux and androidNative share the sigaction handler; mingw has console control events instead.
-        val posixMain = create("posixMain") {
-            dependsOn(nativeMain.get())
-        }
-        linuxMain.get().dependsOn(posixMain)
-        whenPresent("androidNativeMain") { dependsOn(posixMain) }
     }
 }

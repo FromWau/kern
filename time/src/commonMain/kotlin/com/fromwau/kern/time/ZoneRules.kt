@@ -7,8 +7,8 @@ import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapResult
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TransitionHandler
 import kotlinx.datetime.UtcOffset
-import kotlinx.datetime.offsetAt
 import kotlinx.datetime.toInstant
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
@@ -38,7 +38,8 @@ internal class KotlinxRules(private val zone: TimeZone) : ZoneRules {
     override fun offsetAt(instant: Instant): Result<UtcOffset, ZoneLookupError> =
         Ok(zone.offsetAt(instant.coerceIn(earliest, latest)))
 
-    override fun instantOf(dateTime: LocalDateTime): Result<Instant, ZoneLookupError> = Ok(dateTime.toInstant(zone))
+    override fun instantOf(dateTime: LocalDateTime): Result<Instant, ZoneLookupError> =
+        Ok(dateTime.toInstant(zone, TransitionHandler.USE_OFFSET_BEFORE))
 }
 
 /**

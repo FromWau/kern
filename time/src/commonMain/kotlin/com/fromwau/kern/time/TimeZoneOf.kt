@@ -8,6 +8,7 @@ import com.fromwau.kern.result.ResultError
 import kotlinx.datetime.FixedOffsetTimeZone
 import kotlinx.datetime.IllegalTimeZoneException
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 
 /**
  * Finds the time zone [name] names: a zone of the host's time zone database by its IANA name (`Europe/Vienna`), `UTC`,
@@ -63,7 +64,7 @@ private val notIanaNames = setOf(
 )
 
 private fun kotlinxZoneOrNull(name: String): TimeZone? = try {
-    TimeZone.of(name)
+    TimeZoneContext.System.get(name)
 } catch (_: IllegalTimeZoneException) {
     null
 }

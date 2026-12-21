@@ -101,4 +101,4 @@ internal fun systemMessage(errno: Errno): String {
     return message.reinterpret(Long.MAX_VALUE).getString(0)
 }
 
-internal actual val wasiRuntime: WasiRuntime? = null
+internal actual val underWasi: Boolean = false

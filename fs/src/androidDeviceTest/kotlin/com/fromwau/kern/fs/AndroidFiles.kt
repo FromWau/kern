@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import android.system.Os
 import com.fromwau.kern.path.Path
 
+@IgnorableReturnValue
 internal actual fun Path.symlinkHolding(target: String): Path = also { Os.symlink(target, toString()) }
 
-internal actual val wasiRuntime: WasiRuntime? = null
+internal actual val underWasi: Boolean = false

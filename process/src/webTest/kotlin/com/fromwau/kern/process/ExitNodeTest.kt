@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 package com.fromwau.kern.process
 
 import kotlin.test.Test

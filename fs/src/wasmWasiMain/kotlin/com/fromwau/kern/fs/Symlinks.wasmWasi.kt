@@ -1,4 +1,4 @@
-@file:OptIn(UnsafeWasmMemoryApi::class)
+@file:OptIn(UnsafeWasmMemoryApi::class, ExperimentalWasmInterop::class)
 
 package com.fromwau.kern.fs
 
@@ -7,6 +7,7 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.text.InternalKernApi
+import kotlin.wasm.ExperimentalWasmInterop
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 

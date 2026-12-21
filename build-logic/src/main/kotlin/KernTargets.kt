@@ -6,8 +6,8 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSet
 
 /**
  * Every target, for a module with no platform code of its own: its common code behaves alike on every target of one
- * compiler backend, and each backend's tests run here, the JVM's, linuxX64's for all of Kotlin/Native, and Node's for
- * JS and Wasm.
+ * compiler backend, and each backend's tests run here, the JVM's, linuxX64's for all of Kotlin/Native, Node's for JS
+ * and Wasm, and wasmtime's for WASI.
  */
 fun KotlinMultiplatformExtension.kernEveryTarget() {
     linuxArm64()
@@ -20,17 +20,13 @@ fun KotlinMultiplatformExtension.kernEveryTarget() {
     watchosArm64()
     watchosSimulatorArm64()
     watchosDeviceArm64()
-    androidNativeArm64()
-    androidNativeX64()
-    androidNativeArm32()
-    androidNativeX86()
     kernWebTargets()
 }
 
-/** JS, Wasm and WASI, for the browser and Node.js, their tests run on Node.js, WASI's also on wasmtime. */
+/** JS, Wasm and WASI, for the browser and Node.js: JS and Wasm tests run on Node.js, WASI's on wasmtime. */
 fun KotlinMultiplatformExtension.kernWebTargets() {
     jsAndWasm()
-    wasiOnNodeAndWasmtime()
+    wasiOnWasmtime()
 }
 
 private fun KotlinMultiplatformExtension.jsAndWasm() {
@@ -54,20 +50,18 @@ fun KotlinMultiplatformExtension.kernLoggerTargets() {
 
 /**
  * kern:terminal's targets on top of the kern-module convention's, which kern:terminal-test shares: every target a
- * command-line program may run on, the web on Node.js among them, Android's NDK ones where opted in.
+ * command-line program may run on, the web on Node.js among them.
  */
 fun KotlinMultiplatformExtension.kernTerminalTargets() {
     kernWebTargets()
-    kernAndroidNativeTargets()
 }
 
 /**
  * Every target on top of the kern-module convention's, for the modules the others build on, such as kern:host and
- * kern:env. The web always, as kern:terminal builds it; Android's NDK, tvOS and watchOS where opted in.
+ * kern:env. The web always, as kern:terminal builds it; tvOS and watchOS where opted in.
  */
 fun KotlinMultiplatformExtension.kernAllTargets() {
     kernWebTargets()
-    kernAndroidNativeTargets()
     if (kernOptIn.apple) {
         tvosArm64()
         tvosSimulatorArm64()
@@ -77,26 +71,16 @@ fun KotlinMultiplatformExtension.kernAllTargets() {
     }
 }
 
-private fun KotlinMultiplatformExtension.kernAndroidNativeTargets() {
-    if (!kernOptIn.androidNative) return
-    androidNativeArm64()
-    androidNativeX64()
-    androidNativeArm32()
-    androidNativeX86()
-}
-
 /**
  * The targets a module builds beyond those it always builds, each off unless a property turns it on. CI turns each on
- * in the job that runs or links its tests, and a release publishes all but [androidNative]. A module on
- * [kernEveryTarget] builds and publishes every target without them.
+ * in the job that runs or links its tests, and a release publishes them all. A module on [kernEveryTarget] builds and
+ * publishes every target without them.
  */
 class KernOptIn(
     /** `kern.appleTargets`: macOS, iOS, tvOS and watchOS. */
     val apple: Boolean,
     /** `kern.mingwTarget`: Windows native. */
     val mingw: Boolean,
-    /** `kern.androidNativeTargets`: the four Android NDK targets. */
-    val androidNative: Boolean,
     /** `kern.linuxArm64Target`: linuxArm64, for every module that builds linuxX64. */
     val linuxArm64: Boolean,
 )
@@ -114,32 +98,18 @@ fun NamedDomainObjectContainer<KotlinSourceSet>.whenPresent(
     configure: KotlinSourceSet.() -> Unit,
 ) = matching { it.name == name }.configureEach(configure)
 
-/** Names the WASI runtime to the tests, whose answers differ by runtime where preview1 leaves a call open. */
-private const val WASI_RUNTIME = "KERN_WASI_RUNTIME"
-
 /**
  * Names the host's OS to the tests, as Gradle's `os.name`: a WASI runtime hides it, and file systems differ by host.
  */
 private const val WASI_HOST = "KERN_WASI_HOST"
 
-/**
- * WASI on Node.js, whose test run silences every Node `ExperimentalWarning`, WASI's own among them, and on wasmtime.
- * Each test run sees the environment Gradle runs in, [WASI_RUNTIME] and [WASI_HOST].
- */
+/** WASI on wasmtime, whose test run sees the environment Gradle runs in and [WASI_HOST]. */
 @OptIn(ExperimentalWasmDsl::class)
-private fun KotlinMultiplatformExtension.wasiOnNodeAndWasmtime() {
+private fun KotlinMultiplatformExtension.wasiOnWasmtime() {
     wasmWasi {
-        nodejs {
-            testTask {
-                nodeJsArgs += "--disable-warning=ExperimentalWarning"
-                environment(WASI_RUNTIME, "node")
-                environment(WASI_HOST, System.getProperty("os.name"))
-            }
-        }
         wasmtime {
             testTask {
                 wasmtimeArgs.addAll("-S", "inherit-env")
-                environment(WASI_RUNTIME, "wasmtime")
                 environment(WASI_HOST, System.getProperty("os.name"))
             }
         }

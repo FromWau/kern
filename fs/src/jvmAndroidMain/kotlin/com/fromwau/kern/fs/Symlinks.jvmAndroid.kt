@@ -43,7 +43,7 @@ internal actual fun moveLink(
     if (target.hasTrailingSeparator && !Files.isDirectory(path.toNio(), LinkOption.NOFOLLOW_LINKS)) {
         throw OsCallFailure(SystemCause.NotFound, target, "Not a directory")
     }
-    nioCall(path, followLast = false) {
+    val _ = nioCall(path, followLast = false) {
         nioCall(target, followLast = false) {
             Files.move(path.toNio(), target.toNio(), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.ATOMIC_MOVE)
         }
@@ -71,7 +71,7 @@ internal fun createLinkByNio(
     path: Path,
     target: Path,
 ): Exception? = try {
-    nioCall(path, followLast = false) { Files.createSymbolicLink(path.toNio(), target.toNioAsGiven()) }
+    val _ = nioCall(path, followLast = false) { Files.createSymbolicLink(path.toNio(), target.toNioAsGiven()) }
     null
 } catch (e: Exception) {
     e
@@ -82,7 +82,7 @@ public actual fun createHardLink(
     path: Path,
     target: Path,
 ): Exception? = try {
-    nioCall(path, followLast = false) {
+    val _ = nioCall(path, followLast = false) {
         nioCall(target, followLast = false) { Files.createLink(path.toNio(), target.toNio()) }
     }
     null

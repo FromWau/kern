@@ -1,10 +1,8 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.result.Ok
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.time.Instant
 
 // The probes and host decisions choose which tests run; one wrongly false would turn every test it guards into a pass.
 class RuntimeProbesTest {
@@ -18,7 +16,7 @@ class RuntimeProbesTest {
 
     @Test
     fun `every probe answers true off WASI and as its runtime does on WASI`() {
-        val offWasi = wasiRuntime == null
+        val offWasi = !underWasi
         assertEquals(offWasi, chmodHere, "chmodHere")
         assertEquals(offWasi, anyLinkTargetHere, "anyLinkTargetHere")
         assertEquals(offWasi, workingDirectoryHere, "workingDirectoryHere")
@@ -27,14 +25,5 @@ class RuntimeProbesTest {
     @Test
     fun `a lock is taken wherever the lock tests run`() {
         assertEquals(locksHere, lockUnsupportedHere(dir) == null)
-    }
-
-    @Test
-    fun `a file time finer than the second is kept wherever the exact time tests run`() {
-        val file = (dir / "a.txt").writeRaw("")
-        val time = Instant.fromEpochSeconds(1_000_000_000, 500_000_000)
-        setLastModified(file, time)
-
-        assertEquals(exactTimesHere, file.modifiedAt() == Ok(time))
     }
 }

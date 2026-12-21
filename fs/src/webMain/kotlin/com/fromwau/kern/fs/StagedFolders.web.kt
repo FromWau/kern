@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
@@ -33,7 +35,7 @@ internal actual fun renameNoReplace(
         // An old name already gone means something else took it away: the rename is done.
         if (e.nodeErrorOrNull()?.code == "ENOENT") return NoReplaceRename.Renamed
         // Leaving both names would be a copy, which no rename is.
-        failureOrNull { nodeCall(to) { nodeFs.unlinkSync(to.toNodeBuffer()) } }
+        val _ = failureOrNull { nodeCall(to) { nodeFs.unlinkSync(to.toNodeBuffer()) } }
         NoReplaceRename.Failed(failure)
     }
 }

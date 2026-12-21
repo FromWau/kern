@@ -4,6 +4,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 
 internal actual fun regionZoneOf(
     name: String,
@@ -15,4 +16,4 @@ internal actual fun regionZoneOf(
     return Ok(Zone(kotlinx.id, KotlinxRules(kotlinx)))
 }
 
-private val kotlinxZoneIds: Set<String> by lazy { TimeZone.availableZoneIds }
+private val kotlinxZoneIds: Set<String> by lazy { TimeZoneContext.System.availableZoneIds() }

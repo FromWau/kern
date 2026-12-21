@@ -7,6 +7,7 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.test.support.io
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -18,6 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
 
 class MissingDriveMingwTest {
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `a file on a drive that is not there answers its lookup then WatchRefused as NotFound and asks again`() = runTest {
         val drive = ('D'..'Z').first { !SystemFileSystem.exists(Path("$it:/").io) }

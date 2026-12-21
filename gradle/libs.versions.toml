@@ -1,8 +1,8 @@
 [versions]
 kernVersion = "0.7.0"
 
-agp = "9.5.1"
-androidx-activity = "1.13.0"
+agp = "9.5.3"
+androidx-activity = "1.13.1"
 android-compileSdk = "37"
 # 26 is where Android got `java.nio.file`, which is how kotlinx-io moves a file, so below it a failed write
 # cannot put its backup back and reports a damaged file instead. Lower it and that case stops working.
@@ -16,17 +16,17 @@ dotenv-gradle = "0.1.0"
 jdk-build = "25"
 jdk-target = "17"
 
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 kotlinx-atomicfu = "0.33.0"
-kotlinx-benchmark = "0.5.0"
+kotlinx-benchmark = "0.6.0"
 kotlinx-coroutines = "1.11.0"
-kotlinx-datetime = "0.8.0"
-kotlinx-io = "0.9.2"
+kotlinx-datetime = "0.9.0"
+kotlinx-io = "0.9.3"
 kotlinx-serialization = "1.13.0"
-sentry-kmp = "0.29.0"
-# The WASI tests run on this wasmtime, not Kotlin's 46.0.1: before 48.0.4 a GC reference live across a call that
-# can throw could miss its root (GHSA-hw8m-q44c-ggrf), which crashed fs's tests in the copying collector.
-wasmtime = "51.0.1"
+sentry-kmp = "0.30.0"
+# The WASI tests run on this wasmtime, not Kotlin's 49.0.1: from 52.0.0 a symlink on Windows is made relative to its
+# own folder and may name a missing target, as on every other host.
+wasmtime = "52.0.0"
 
 [libraries]
 androidx-activity = { module = "androidx.activity:activity", version.ref = "androidx-activity" }

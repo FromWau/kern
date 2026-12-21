@@ -92,7 +92,7 @@ other. Some systems and runtimes hold or pass only UTF-8:
 - **wasmtime** takes every path and name as UTF-8. Creating a name that is not answers
   `InvalidName(path, NameProblem.NotUtf8)`. A folder that holds such a name, made by the host, cannot be listed:
   `list()`, a walk and `deleteRecursively()` answer `UnlistableName(folder)`, while every other entry in it still opens
-  by its name. Node's WASI passes the bytes, so there such a name works as on Linux.
+  by its name. Node's WASI, untested here, passes the bytes, so there such a name works as on Linux.
 - **APFS**, on macOS and iOS, holds only UTF-8 names. Creating one that is not answers
   `InvalidName(path, NameProblem.NotUtf8)`. An SMB, FAT or NFS volume mounted there may hold one, and `fs` reads its
   bytes as the system lists them; this is not tested.
@@ -158,8 +158,9 @@ call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) h
 
 ## WASI
 
-`fs` runs on WASI preview1, the WASI that Kotlin/Wasm builds for, through its own calls. It is tested on Node.js's
-`node:wasi` and on wasmtime, on Linux. wasmtime takes only UTF-8 names, as
+`fs` runs on WASI preview1, the WASI that Kotlin/Wasm builds for, through its own calls. It is tested on wasmtime,
+on Linux. Node.js's `node:wasi` is not tested: the limits below that name it are known from its uvwasi layer, not
+checked here. wasmtime takes only UTF-8 names, as
 [Names that are not UTF-8](#names-that-are-not-utf-8) says.
 
 - **Only what the host pre-opened is there.** A WASI program sees the folders its host hands it, and nothing above
@@ -192,4 +193,4 @@ call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) h
 - **Node's WASI opens a link's target where it was asked not to.** So a read that must not follow a link looks at the
   name first, and a link swapped in between the look and the open is followed.
 - **Node's WASI lists no folder on a Windows or Android host**, where its `fd_readdir` is `ENOSYS`, so `list()` and a
-  walk fail there. This is unverified here.
+  walk fail there.

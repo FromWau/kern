@@ -6,6 +6,7 @@ import com.fromwau.kern.path.Path
 
 // Windows marks a link to a folder when it is made; a trailing separator is how the target says it names one. With no
 // type Node picks by what the target is now, which makes a file link to a folder not there yet.
+@IgnorableReturnValue
 internal actual fun Path.symlinkHolding(target: String): Path = also {
     val folder = target.endsWith('/') || target.endsWith('\\')
     nodeSymlink(target, toString(), if (folder) "dir" else null)
@@ -43,4 +44,4 @@ private fun spawnNode(
         ".spawnSync(process.execPath, ['-e', script, argument], { encoding: 'utf8', timeout: 20000 }).stdout",
 )
 
-internal actual val wasiRuntime: WasiRuntime? = null
+internal actual val underWasi: Boolean = false

@@ -115,10 +115,9 @@ private val installation = Installation(::installShutdownHandler, ::installShutd
  *   would, running shutdown hooks on the JVM and natively the `atexit` handlers registered after this call. A throw
  *   from this block is not caught: it is reported as an uncaught exception, and the process ends as the request would.
  *   If `main` returns or exits meanwhile, the process still waits for [handler] and then ends as it decides, on the
- *   JVM, Linux and androidNative. On the JVM it also waits when `main` throws; natively a throw escaping `main` ends
- *   the process as Kotlin/Native does, at once. Do not call `exitProcess` in [handler]: natively that hangs when
- *   `main` has returned or is exiting, and on the JVM, when `main` is exiting at the same time, that call leaves
- *   `main`'s code.
+ *   JVM and Linux. On the JVM it also waits when `main` throws; natively a throw escaping `main` ends the process
+ *   as Kotlin/Native does, at once. Do not call `exitProcess` in [handler]: natively that hangs when `main` has
+ *   returned or is exiting, and on the JVM, when `main` is exiting at the same time, that call leaves `main`'s code.
  * @return success once installed, or why nothing was installed, [ShutdownError.ExitCodeOutOfRange] and on the JVM
  *   [ShutdownError.AlreadyShuttingDown] among them. Only a successful call makes later calls answer
  *   [ShutdownError.AlreadyInstalled].

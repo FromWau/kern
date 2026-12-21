@@ -59,7 +59,7 @@ private fun openAppendChannel(
         // A channel has no call to set its file's mode, so it goes by the path, which named the open file when last
         // checked.
         if (kept) {
-            val opened = (after as? PathKey.Found)?.key
+            val opened = after.key
             return Ok(ChannelAppendFile(path, out.withPermissionsAt(path, permissions), opened, procFolder))
         }
         // Created, moved or deleted around the open: the channel may hold a file the path no longer names.

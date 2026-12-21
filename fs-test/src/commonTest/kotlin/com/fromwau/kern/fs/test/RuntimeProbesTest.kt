@@ -7,13 +7,8 @@ import kotlin.test.assertEquals
 class RuntimeProbesTest {
     @Test
     fun `every probe answers true off WASI and as its runtime does on WASI`() {
-        val offWasi = wasiRuntime == null
+        val offWasi = !underWasi
         assertEquals(offWasi, chmodHere, "chmodHere")
         assertEquals(offWasi, anyLinkTargetHere, "anyLinkTargetHere")
-    }
-
-    @Test
-    fun `a file time finer than the second is kept wherever the exact time tests run`() {
-        assertEquals(exactTimesHere, keepsExactTimes())
     }
 }

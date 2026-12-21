@@ -1,5 +1,8 @@
+@file:OptIn(ExperimentalWasmInterop::class)
+
 package com.fromwau.kern.terminal
 
+import kotlin.wasm.ExperimentalWasmInterop
 import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
