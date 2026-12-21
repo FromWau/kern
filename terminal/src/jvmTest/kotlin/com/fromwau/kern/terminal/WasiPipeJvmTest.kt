@@ -9,8 +9,8 @@ import kotlin.test.assertEquals
 import kotlin.test.fail
 
 /**
- * Runs `src/wasmWasiPipeChild`, which writes 256 KiB, four times what a Linux pipe holds, to one stream and reports on
- * the other, into a pipe this test leaves unread until the child says the pipe is full.
+ * Runs `src/wasmWasiPipeChild`, which writes 256 KiB, four times what a Linux pipe holds, to one stream and reports
+ * each write on the other, into a pipe this test leaves unread until the child's writes stop: the pipe is full.
  */
 class WasiPipeJvmTest {
     @Test
@@ -77,15 +77,24 @@ class WasiPipeJvmTest {
         }
     }
 
+    /** Waits until the started child reported no write for a second: each host's pipe holds a size of its own. */
     private fun awaitFull(process: Process, report: File) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
-        while ("full" !in report.readLines()) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(50)
+        var reported = report.readLines()
+        var changedAt = System.nanoTime()
+        while ("started" !in reported || System.nanoTime() - changedAt < STALL_NANOSECONDS) {
             if (!process.isAlive) fail("the child ended before it filled the pipe: ${report.readText()}")
-            if (System.nanoTime() > deadline) fail("the child did not fill the pipe within 60 s")
+            if (System.nanoTime() > deadline) fail("the child did not fill the pipe within 50 s")
             Thread.sleep(10)
+            val now = report.readLines()
+            if (now != reported) {
+                reported = now
+                changedAt = System.nanoTime()
+            }
         }
     }
 }
 
 private const val WRITTEN = 64 * 4096
 private const val GRACE_MILLISECONDS = 500L
+private const val STALL_NANOSECONDS = 1_000_000_000L
