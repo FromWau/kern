@@ -283,8 +283,10 @@ You do not need this part on a first read. Come back when a folder, move or link
 
 **Symlinks:**
 
-- `createSymlink` stores `target` as given, a missing one included. On Windows a drive-relative `target` such as
-  `C:notes.txt` is `InvalidName` with `DriveRelative`, since Windows would store it as absolute.
+- `createSymlink` stores `target` as given, a missing one included, but Windows stores each `/` as `\`, so `sub/b.txt`
+  reads back as `sub\b.txt`. Windows native also stores an absolute `target` of 260 units or more behind `\\?\`.
+- On Windows a drive-relative `target` such as `C:notes.txt` is `InvalidName` with `DriveRelative`, since Windows
+  would store it as absolute.
 - Anything at `link` is `AlreadyExists`.
 - It creates no folder, so a missing one is `WriteFailed` with the cause `NotFound`.
 - `readSymlink()` gives what a link holds, as written. Anything else is `NotASymlink` naming what is there.
