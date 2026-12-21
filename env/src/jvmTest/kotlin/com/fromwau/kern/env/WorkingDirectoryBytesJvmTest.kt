@@ -2,12 +2,15 @@ package com.fromwau.kern.env
 
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.Ended
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
+import java.io.File
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.Test
@@ -28,24 +31,32 @@ object LastNameProgram {
 object DeletedFolderProgram {
     @JvmStatic
     fun main(args: Array<String>) {
-        Files.delete(Paths.get(args[0]))
+        try {
+            Files.delete(Paths.get(args[0]))
+        } catch (_: FileSystemException) {
+            // Windows keeps a process's working directory from being deleted.
+        }
         println(workingDirectory())
     }
 }
 
-/** Why a test that makes a folder not named in UTF-8 checks nothing on an Apple host. */
-private const val NO_SUCH_NAME_HERE = "skipped: APFS holds no name not in UTF-8"
+/** Why a test that makes a folder not named in UTF-8 checks nothing on this host, or null where such a name exists. */
+private val noSuchNameHere: String? = when {
+    hostOs is HostOs.Apple -> "skipped: APFS holds no name not in UTF-8"
+    hostOs == HostOs.Windows -> "skipped: Windows holds no name not in WTF-8"
+    else -> null
+}
 
 class WorkingDirectoryBytesJvmTest {
     @Test
     fun `a working directory not in UTF-8 comes back byte for byte`() {
-        if (hostOs is HostOs.Apple) return println(NO_SUCH_NAME_HERE)
+        noSuchNameHere?.let { return println(it) }
         assertEquals(listOf("636166e9"), inFolderNamedCafE9("C.UTF-8").printed())
     }
 
     @Test
     fun `a working directory not in UTF-8 comes back byte for byte under a C locale`() {
-        if (hostOs is HostOs.Apple) return println(NO_SUCH_NAME_HERE)
+        noSuchNameHere?.let { return println(it) }
         assertEquals(listOf("636166e9"), inFolderNamedCafE9("C").printed())
     }
 
@@ -55,11 +66,12 @@ class WorkingDirectoryBytesJvmTest {
         try {
             val inside = dir.resolve("gone").also(Files::createDirectory).toString()
             val run = runToEnd(
-                listOf("sh", "-c", "cd \"\$1\" && shift && exec \"\$@\"", "sh", inside) +
-                    javaCommand(DeletedFolderProgram::class, inside, jvmArgs = nativeAccess),
+                javaCommand(DeletedFolderProgram::class, inside, jvmArgs = nativeAccess),
+                directory = File(inside),
             )
             assertEquals(0, run.code, run.output)
-            assertEquals(listOf(Err(WorkingDirectoryError.Deleted).toString()), run.printed())
+            val answer = if (hostOs == HostOs.Windows) Ok(Path(inside)) else Err(WorkingDirectoryError.Deleted)
+            assertEquals(listOf(answer.toString()), run.printed())
         } finally {
             deleteTree(dir)
         }
