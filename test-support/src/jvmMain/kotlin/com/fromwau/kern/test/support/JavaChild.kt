@@ -35,18 +35,19 @@ public data class Ended(
 /**
  * Runs [command] to its end, with standard error merged into standard output, and kills it once [timeout] has passed.
  * [environment] sets a variable to a value, or removes it for null, after [inherit] kept this process's variables or
- * started from none. The output goes to a file, not a pipe, so the timeout bounds a child that never ends rather than
- * a read that never returns.
+ * started from none. It runs in [directory], or in this process's working directory for null. The output goes to a
+ * file, not a pipe, so the timeout bounds a child that never ends rather than a read that never returns.
  */
 public fun runToEnd(
     command: List<String>,
     timeout: Duration = 60.seconds,
     environment: Map<String, String?> = emptyMap(),
     inherit: Boolean = true,
+    directory: File? = null,
 ): Ended {
     val output = File.createTempFile("kern-test-child", ".txt")
     try {
-        val builder = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output)
+        val builder = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output).directory(directory)
         if (!inherit) builder.environment().clear()
         for ((name, value) in environment) {
             if (value == null) builder.environment().remove(name) else builder.environment()[name] = value
