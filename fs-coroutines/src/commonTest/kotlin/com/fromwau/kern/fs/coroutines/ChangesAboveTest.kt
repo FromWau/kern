@@ -77,7 +77,7 @@ class ChangesAboveTest {
         watching(config) {
             assertEquals(5, receive())
             val moved = (dir / "top").moveTo(dir / "top.old")
-            if (hostOs is HostOs.Windows) return@watching refusedAboveWatch(moved)
+            if (hostOs == HostOs.Windows) return@watching refusedAboveWatch(moved)
             moved.assertSuccess()
             (dir / "new").moveTo(dir / "top").assertSuccess()
             var size = receive()
@@ -111,7 +111,7 @@ class ChangesAboveTest {
         watching(current / "app.toml") {
             assertEquals(5, receive())
             val moved = (dir / "releases").moveTo(dir / "old")
-            if (hostOs is HostOs.Windows) return@watching refusedAboveWatch(moved)
+            if (hostOs == HostOs.Windows) return@watching refusedAboveWatch(moved)
             moved.assertSuccess()
             // Well inside the safety re-check, so only an event can answer it.
             assertEquals(null, withTimeout(2.seconds) { receive() })

@@ -21,7 +21,7 @@ internal actual fun createHeldFile(
     return DescriptorFile(path, openAt(path, oflags, Right.READ_AND_WRITE_FILE, fdflags = 0, follow = false))
 }
 
-/** A file held open as [fd], made at [path], which [moveTo] renames with [rename], [renameOver] but in a test. */
+/** A file held open as [fd], made at [path], which [moveTo] renames through [rename]. */
 internal class DescriptorFile(
     private var path: Path,
     private var fd: Int,

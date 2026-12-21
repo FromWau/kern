@@ -24,7 +24,7 @@ class DirsNodeTest {
         val folder = nodeMakeTempFolder()
         try {
             nodeChmod(folder, 0b111_000_000)
-            // Windows has no user id to match the owner against, so isPrivateFolder can not tell and answers false.
+            // Windows has no user id to match the owner against, so isPrivateFolder cannot tell and answers false.
             assertEquals(hostOs != HostOs.Windows, isPrivateFolder(Path(folder)))
             nodeChmod(folder, 0b111_101_101)
             assertFalse(isPrivateFolder(Path(folder)))

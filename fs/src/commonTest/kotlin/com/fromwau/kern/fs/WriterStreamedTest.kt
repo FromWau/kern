@@ -310,7 +310,7 @@ internal fun moveHeldFolder(
     from: Path,
     to: Path,
 ): Boolean {
-    if (testHostOs !is HostOs.Windows) {
+    if (testHostOs != HostOs.Windows) {
         fileCalls.move(from, to)
         return true
     }
