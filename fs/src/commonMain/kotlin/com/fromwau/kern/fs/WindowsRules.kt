@@ -137,3 +137,15 @@ internal fun verbatimDrivePathOf(
     }
     return null
 }
+
+/**
+ * Whether a file whose owner is [owner] is this process's: owned by its token's [user], or by the token's
+ * [defaultOwner], which Windows makes the owner of what the process creates, such as Administrators for an elevated
+ * administrator. [same] compares two owners.
+ */
+internal fun <Sid> ownedByToken(
+    owner: Sid,
+    user: Sid,
+    defaultOwner: Sid,
+    same: (Sid, Sid) -> Boolean,
+): Boolean = same(owner, user) || same(owner, defaultOwner)

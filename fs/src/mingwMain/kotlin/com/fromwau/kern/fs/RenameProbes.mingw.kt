@@ -28,8 +28,10 @@ import platform.windows.OWNER_SECURITY_INFORMATION
 import platform.windows.OpenProcessToken
 import platform.windows.PSIDVar
 import platform.windows.READ_CONTROL
+import platform.windows.TOKEN_OWNER
 import platform.windows.TOKEN_QUERY
 import platform.windows.TOKEN_USER
+import platform.windows.TokenOwner
 import platform.windows.TokenUser
 import platform.windows.WINBOOLVar
 import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
@@ -53,7 +55,10 @@ internal actual fun fileIdentity(path: Path): FileIdentity? {
     }
 }
 
-/** Whether the owner of the file open at [handle] is this process's user, or null when either cannot be read. */
+/**
+ * Whether the owner of the file open at [handle] is this process's, as [ownedByToken] decides, or null when either
+ * cannot be read.
+ */
 @OptIn(ExperimentalForeignApi::class)
 private fun ownedByCurrentUser(handle: HANDLE): Boolean? = memScoped {
     val token = alloc<HANDLEVar>()
@@ -62,6 +67,9 @@ private fun ownedByCurrentUser(handle: HANDLE): Boolean? = memScoped {
         val user = securityData { buffer, size, needed ->
             GetTokenInformation(token.value, TokenUser, buffer, size, needed)
         } ?: return@memScoped null
+        val defaultOwner = securityData { buffer, size, needed ->
+            GetTokenInformation(token.value, TokenOwner, buffer, size, needed)
+        } ?: return@memScoped null
         val descriptor = securityData { buffer, size, needed ->
             GetKernelObjectSecurity(handle, OWNER_SECURITY_INFORMATION.convert(), buffer, size, needed)
         } ?: return@memScoped null
@@ -69,7 +77,11 @@ private fun ownedByCurrentUser(handle: HANDLE): Boolean? = memScoped {
         val defaulted = alloc<WINBOOLVar>()
         if (GetSecurityDescriptorOwner(descriptor, owner.ptr, defaulted.ptr) == 0) return@memScoped null
         val ownerSid = owner.value ?: return@memScoped null
-        EqualSid(ownerSid, user.reinterpret<TOKEN_USER>().pointed.User.Sid) != 0
+        ownedByToken(
+            owner = ownerSid,
+            user = user.reinterpret<TOKEN_USER>().pointed.User.Sid,
+            defaultOwner = defaultOwner.reinterpret<TOKEN_OWNER>().pointed.Owner,
+        ) { a, b -> a != null && b != null && EqualSid(a, b) != 0 }
     } finally {
         CloseHandle(token.value)
     }

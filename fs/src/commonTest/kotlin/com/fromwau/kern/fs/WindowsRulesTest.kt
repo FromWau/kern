@@ -7,7 +7,9 @@ import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.result.Err
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 class WindowsRulesTest {
@@ -153,5 +155,20 @@ class WindowsRulesTest {
 
         assertNull(verbatimDrivePathOf("\\Device\\HarddiskVolume30\\x", drives))
         assertNull(verbatimDrivePathOf("\\Device\\Ramdisk0\\x", drives))
+    }
+
+    @Test
+    fun `a file owned by the default owner of the token is owned by this process as an elevated admin makes it`() {
+        assertTrue(ownedByToken("Administrators", user = "runner", defaultOwner = "Administrators") { a, b -> a == b })
+    }
+
+    @Test
+    fun `a file owned by the user of the token is owned by this process`() {
+        assertTrue(ownedByToken("runner", user = "runner", defaultOwner = "Administrators") { a, b -> a == b })
+    }
+
+    @Test
+    fun `a file owned by neither the user nor the default owner of the token is not owned by this process`() {
+        assertFalse(ownedByToken("other", user = "runner", defaultOwner = "Administrators") { a, b -> a == b })
     }
 }
