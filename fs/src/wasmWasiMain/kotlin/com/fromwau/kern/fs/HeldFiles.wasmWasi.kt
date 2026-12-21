@@ -51,14 +51,13 @@ internal class DescriptorFile(
         closeFd(fd, path)
         // WASI hands a closed number to the next file opened, so a stale one would read and write that file.
         fd = NO_FD
-        val at = try {
+        try {
             rename(path, target)
-            target
         } catch (e: Exception) {
             reopen(path, key)
             throw e
         }
-        reopen(at, key)
+        reopen(target, key)
     }
 
     /** Holds the file at [at] again, with the rights it had, failing when the file there is not the one of [key]. */
