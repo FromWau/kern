@@ -36,6 +36,17 @@ class MkfifoNodeTest {
         assertEquals(SystemCause.Unsupported, assertIs<FileError.WriteFailed>(failed.errorOrNull()).cause)
     }
 
+    // A mkfifo command on a Windows PATH, as Git's, makes no FIFO, which Windows has none of.
+    @OptIn(InternalKernApi::class)
+    @Test
+    fun `mkfifo on a Windows host is WriteFailed as Unsupported and makes nothing`() {
+        val fifo = dir / "pipe"
+
+        val failed = assertIs<FileError.WriteFailed>(fifo.mkfifoOn(HostOs.Windows).errorOrNull())
+        assertEquals(SystemCause.Unsupported, failed.cause)
+        assertEquals(Ok(emptyList()), dir.list())
+    }
+
     @Test
     fun `mkfifo of a name not in UTF-8 is InvalidName NotUtf8 and makes nothing`() {
         val fifo = dir / notUtf8Name()

@@ -7,7 +7,9 @@ import com.fromwau.kern.fs.NameProblem
 import com.fromwau.kern.fs.alreadyExists
 import com.fromwau.kern.fs.isSymlink
 import com.fromwau.kern.fs.pathError
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -16,8 +18,12 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.IOException
 
-public actual fun Path.mkfifo(): EmptyResult<FileError> {
+public actual fun Path.mkfifo(): EmptyResult<FileError> = mkfifoOn(hostOs)
+
+/** [mkfifo] on a [host] of that OS. */
+internal fun Path.mkfifoOn(host: HostOs): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }
+    if (host == HostOs.Windows) return noFifosOnWindows()
     // The command says why it failed only in words, so what is already there is asked of kern:fs first.
     if (isSymlink() is Result.Success) return Err(alreadyExists())
     // spawnSync passes its arguments as strings, so a path that is no exact text cannot reach mkfifo.
@@ -26,7 +32,13 @@ public actual fun Path.mkfifo(): EmptyResult<FileError> {
     return made(this, runMkfifo(text, NO_MKFIFO))
 }
 
-/** What [runMkfifo] answers where there is no `mkfifo` command to run, as on Windows. */
+// As Windows native answers: a mkfifo command on the PATH there, as Git's, would make no FIFO.
+private fun Path.noFifosOnWindows(): EmptyResult<FileError> {
+    parentsMade()?.let { return Err(it) }
+    return Err(FileError.WriteFailed(this, SystemCause.Unsupported, IOException("$this: Windows has no FIFOs")))
+}
+
+/** What [runMkfifo] answers where there is no `mkfifo` command to run. */
 private const val NO_MKFIFO = "kern:no-mkfifo"
 
 /** What a call that made [path] came to: [failure] is the error code Node threw, or null when it passed. */

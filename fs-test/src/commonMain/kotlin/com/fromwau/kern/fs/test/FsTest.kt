@@ -134,8 +134,8 @@ public fun Path.chmod(bits: Int): EmptyResult<FileError> = changed { setFilePerm
  * Makes a FIFO, a named pipe, at this path, with the permissions the umask leaves of `666`, and the missing folders on
  * the way first, as `createDirectories` makes them. The JVM and Node run the `mkfifo` command, so they need one on the
  * `PATH`; Node without one answers [FileError.WriteFailed] with [SystemCause.Unsupported], as WASI, which has no FIFOs,
- * does for every path fs would accept. Windows has no FIFOs either, so on Windows native this is
- * [FileError.WriteFailed] for every path fs would accept.
+ * does for every path fs would accept. Windows has no FIFOs either, so there, native or on Node, this is
+ * [FileError.WriteFailed] with [SystemCause.Unsupported] for every path fs would accept.
  *
  * @return [FileError.AlreadyExists] when anything is at this path; [FileError.InvalidName], [FileError.NameTooLong]
  *   or [FileError.NotFound] for a path an fs call would refuse; [FileError.NotFound] naming this path's folder when a
