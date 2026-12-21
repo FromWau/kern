@@ -294,7 +294,8 @@ A wrapper with a code outside 0..255 makes the library's install call answer `Sh
 | `System(code)` | the system refused for another reason |
 
 - For `AlreadyInstalled`, a call that failed does not count as installed.
-- The JVM keeps all three requests for itself with `-Xrs`.
+- The JVM keeps all three requests for itself with `-Xrs`; on Windows, which has no `SIGHUP`, `Interrupt` and
+  `Terminate`.
 - The `code` of `System` is the system's `errno`.
 
 ```kotlin
@@ -331,7 +332,7 @@ Import kern's `Result`. Without it, `Result` is Kotlin's own and the `when` does
 |---|---|---|
 | Linux | `SIGINT`, `SIGTERM`, `SIGHUP` | a C signal handler wakes a thread of the module's own |
 | JVM on Linux and macOS | `SIGINT`, `SIGTERM`, `SIGHUP` | `sun.misc.Signal` |
-| JVM on Windows | `SIGINT`, `SIGTERM` | the JVM there has no `SIGHUP` |
+| JVM on Windows | `SIGINT`, `SIGTERM` | the JVM there has no `SIGHUP`: a console closing, a logoff and a shutdown arrive as `Terminate`, and Ctrl-Break stays the JVM's thread dump |
 | Android app | none | `Unsupported` |
 
 - On Linux, the module's own thread runs your handler.

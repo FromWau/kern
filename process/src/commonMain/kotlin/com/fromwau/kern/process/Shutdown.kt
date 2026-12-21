@@ -18,16 +18,23 @@ public enum class ShutdownRequest(
     /** The name of its signal without the `SIG` prefix, as the JVM's `sun.misc.Signal` takes it. */
     internal val signalName: String,
 ) {
-    /** Ctrl-C: SIGINT, or a console's Ctrl-C or Ctrl-Break on Windows. */
+    /**
+     * Ctrl-C: SIGINT, or a console's Ctrl-C or Ctrl-Break on Windows. On the JVM on Windows only Ctrl-C: Ctrl-Break
+     * stays the JVM's thread dump.
+     */
     Interrupt(2, "INT"),
 
-    /** SIGTERM, as sent by `kill`, a service manager or a container runtime. */
+    /**
+     * SIGTERM, as sent by `kill`, a service manager or a container runtime. On the JVM on Windows also a console window
+     * closing, a logoff and a system shutdown, for each of which the JVM raises SIGTERM, with the time [Hangup]
+     * describes; a logoff reaches only a process in an interactive session, not a service.
+     */
     Terminate(15, "TERM"),
 
     /**
      * SIGHUP, as when the terminal closes, or a console window closing on Windows. There Windows gives the process
      * `SPI_GETHUNGAPPTIMEOUT`, 5 seconds by default, after the event and then ends it, whatever the handler or `main`
-     * is doing.
+     * is doing. The JVM on Windows has no SIGHUP and gives a console window closing as [Terminate].
      */
     Hangup(1, "HUP"),
     ;
@@ -63,7 +70,10 @@ public sealed interface ShutdownError : ResultError {
      */
     public data class MissingModule(val module: String) : ShutdownError
 
-    /** The JVM keeps [requests] for itself, as it does for all three when started with `-Xrs`. */
+    /**
+     * The JVM keeps [requests] for itself, as it does when started with `-Xrs`: all three, or on Windows, which has no
+     * SIGHUP, [ShutdownRequest.Interrupt] and [ShutdownRequest.Terminate].
+     */
     public data class Reserved(val requests: Set<ShutdownRequest>) : ShutdownError
 
     /** The system ran out of file descriptors, threads or memory. */
