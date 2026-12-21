@@ -162,6 +162,8 @@ private fun copyDacl(
     val dacl = alloc<PACLVar>()
     val defaulted = alloc<WINBOOLVar>()
     if (GetSecurityDescriptorDacl(descriptor, present.ptr, dacl.ptr, defaulted.ptr) == 0) return@memScoped false
+    // A NULL DACL set on the temp would grant everyone full access, so it keeps the one it inherited.
+    if (present.value == 0) return@memScoped true
     val inheritance = if (control.value.toInt() and SE_DACL_PROTECTED != 0) {
         PROTECTED_DACL_SECURITY_INFORMATION.convert<UInt>()
     } else {

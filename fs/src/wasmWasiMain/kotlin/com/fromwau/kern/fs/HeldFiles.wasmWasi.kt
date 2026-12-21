@@ -54,7 +54,12 @@ internal class DescriptorFile(
         try {
             rename(path, target)
         } catch (e: Exception) {
-            reopen(path, key)
+            try {
+                reopen(path, key)
+            } catch (notReopened: Exception) {
+                notReopened.addSuppressed(e)
+                throw notReopened
+            }
             throw e
         }
         reopen(target, key)
