@@ -92,9 +92,9 @@ class WalkLinkOrderTest {
         val outside = dir / "outside"
         createDirectoriesRaw(outside)
         (outside / "f").writeRaw("f")
-        (outside / "back").linkTo(Path("../root/sub"))
         createDirectoriesRaw(root / "sub")
         (root / "sub" / "x").writeRaw("x")
+        (outside / "back").linkTo(Path("../root/sub"))
         (root / "out").linkTo(Path("../outside"))
 
         val expected = listOf(

@@ -1225,7 +1225,8 @@ class MirrorTest {
 
     /** Mirrors [root], which holds a `sub` the copy keeps, into its own `out` under [Symlinks.AsLinks], then [mode]. */
     private fun linksToTheDestinationMadeThenFollowed(mode: Symlinks): MirrorReport {
-        val inside = (root / "out").makeFolders()
+        // Windows fixes a link's kind when it is made, so each folder a link leads to is made first.
+        val inside = (root / "out" / "sub").makeFolders().parentOrNull()!!
         (root / "sub").makeFolders()
         (root / "a.txt").writeRaw("a")
         links.make(root / "site-link", Path("out"))
@@ -1264,6 +1265,7 @@ class MirrorTest {
     fun `under Inside a source link to a destination outside the source leads outside and is not held`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         root.makeFolders()
+        dst.makeFolders()
         (root / "a.txt").writeRaw("a")
         links.make(root / "site-link", dst)
 
