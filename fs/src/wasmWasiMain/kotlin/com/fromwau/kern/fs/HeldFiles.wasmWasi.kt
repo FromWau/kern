@@ -41,22 +41,41 @@ internal class DescriptorFile(
         path = target
     }
 
-    /** Closes the file, renames it to [target] and opens it there again, failing when another file is there by then. */
+    /**
+     * Closes the file, renames it to [target] and opens it there again, failing when another file is there by then. A
+     * rename that fails holds the file again where it was; a file that cannot be held again fails every later call.
+     */
     private fun moveClosed(target: Path) {
         val key = statOf(fd, path).fileKey()
         closed = true
         closeFd(fd, path)
-        rename(path, target)
-        val reopened = openAt(target, oflags = 0, rights, fdflags = 0, follow = false)
+        // WASI hands a closed number to the next file opened, so a stale one would read and write that file.
+        fd = NO_FD
+        val at = try {
+            rename(path, target)
+            target
+        } catch (e: Exception) {
+            reopen(path, key)
+            throw e
+        }
+        reopen(at, key)
+    }
+
+    /** Holds the file at [at] again, with the rights it had, failing when the file there is not the one of [key]. */
+    private fun reopen(
+        at: Path,
+        key: FileKey,
+    ) {
+        val reopened = openAt(at, oflags = 0, rights, fdflags = 0, follow = false)
         val same = try {
-            statOf(reopened, target).fileKey() == key
+            statOf(reopened, at).fileKey() == key
         } catch (e: Exception) {
             closeQuietly(reopened)
             throw e
         }
         if (!same) {
             closeQuietly(reopened)
-            throw HeldFileSwapped(target)
+            throw HeldFileSwapped(at)
         }
         fd = reopened
         closed = false
@@ -133,3 +152,6 @@ internal fun seekTo(
     path: Path,
     offset: Long,
 ) = seek(fd, path, offset, Whence.SET)
+
+/** A descriptor number WASI never hands out, so a call through it fails with EBADF. */
+private const val NO_FD = -1
