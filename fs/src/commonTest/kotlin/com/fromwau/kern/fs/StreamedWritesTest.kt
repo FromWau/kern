@@ -171,6 +171,20 @@ class StreamedWritesTest {
     }
 
     @Test
+    fun `a write by rename whose temp cannot be synced is WriteFailed at the temp and places nothing`() {
+        val file = (dir / "a.txt").writeRaw("old")
+        val plan = planThrough(file, UnsyncedFolder(PathFolder(dir)))
+
+        val written = StreamedWrite(plan.beginByRename(existed = true).assertSuccess()).fillAndFinish({ out ->
+            out.write("new".encodeToByteArray()).assertSuccess()
+        }) { it.finish() }
+
+        assertIs<FailedAt.Temp>(written.assertError<FileError.WriteFailed>().at)
+        assertEquals("old", file.readRaw())
+        assertEquals(setOf("a.txt"), names())
+    }
+
+    @Test
     fun `a failed write by rename is sticky and the call answers it with nothing placed`() {
         val file = (dir / "a.txt").writeRaw("old")
         val plan = failingPlan(file)
@@ -315,6 +329,20 @@ private class HeldSinks(
         val held = folder.createHeldFile(name, permissions, newMode)
         return object : HeldFile by held {
             override fun sink(): RawSink = sinkOf(held)
+        }
+    }
+}
+
+/** A folder whose held files fail to sync, as a disk that cannot flush them would. */
+private class UnsyncedFolder(private val folder: WriteFolder) : WriteFolder by folder {
+    override fun createHeldFile(
+        name: OsString,
+        permissions: Int?,
+        newMode: Int,
+    ): HeldFile {
+        val held = folder.createHeldFile(name, permissions, newMode)
+        return object : HeldFile by held {
+            override fun sync(): Unit = throw IOException("device lost")
         }
     }
 }

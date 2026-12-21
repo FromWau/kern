@@ -18,7 +18,6 @@ import platform.windows.BY_HANDLE_FILE_INFORMATION
 import platform.windows.ERROR_INSUFFICIENT_BUFFER
 import platform.windows.EqualSid
 import platform.windows.FILE_FLAG_BACKUP_SEMANTICS
-import platform.windows.GENERIC_WRITE
 import platform.windows.GetCurrentProcess
 import platform.windows.GetSecurityDescriptorOwner
 import platform.windows.HANDLE
@@ -35,7 +34,6 @@ import platform.windows.TokenOwner
 import platform.windows.TokenUser
 import platform.windows.WINBOOLVar
 import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
-import com.fromwau.kern.fs.win32.kern_fs_FlushFileBuffers as FlushFileBuffers
 import com.fromwau.kern.fs.win32.kern_fs_GetFileInformationByHandle as GetFileInformationByHandle
 import com.fromwau.kern.fs.win32.kern_fs_GetKernelObjectSecurity as GetKernelObjectSecurity
 import com.fromwau.kern.fs.win32.kern_fs_GetTokenInformation as GetTokenInformation
@@ -97,14 +95,6 @@ private fun MemScope.securityData(fill: (CPointer<ByteVar>?, UInt, CPointer<UInt
     if (fill(null, 0u, needed.ptr) == 0 && lastWindowsError() != ERROR_INSUFFICIENT_BUFFER.convert<UInt>()) return null
     val buffer = allocArray<ByteVar>(needed.value.toInt())
     return buffer.takeIf { fill(it, needed.value, needed.ptr) != 0 }
-}
-
-@OptIn(ExperimentalForeignApi::class)
-internal fun syncFile(path: Path): Exception? {
-    val handle = openExisting(path, access = GENERIC_WRITE.convert()) ?: return windowsFailure(lastWindowsError(), path)
-    val failure = if (FlushFileBuffers(handle) != 0) null else windowsFailure(lastWindowsError(), path)
-    CloseHandle(handle)
-    return failure
 }
 
 // Windows has no call that syncs a directory's entries.

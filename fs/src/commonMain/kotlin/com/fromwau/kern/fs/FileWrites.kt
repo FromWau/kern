@@ -616,8 +616,10 @@ internal class WritePlan(
                         restoreSetIdGiven(copy::permissionBits, copy::setPermissions)
                     }
                     modified?.let { setKeptModifiedTime(temp, it, copy::setModifiedTime) { copy.info().modifiedAt } }
-                    copy.sync()
-                    failingAt(FailedAt.Temp(temp)) { copy.keepForReading() }
+                    failingAt(FailedAt.Temp(temp)) {
+                        copy.sync()
+                        copy.keepForReading()
+                    }
                     changed = target.changedSince(unchangedSince)
                     if (!changed) {
                         if (failingAt(FailedAt.Temp(temp)) { movedUnlessBusy() }) {
