@@ -1,6 +1,5 @@
 package com.fromwau.kern.env
 
-import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
@@ -33,17 +32,17 @@ private fun systemWorkingDirectoryOrNull(): java.nio.file.Path? = try {
 
 /**
  * Where there is no `/proc`, as on macOS, [getcwd] answers as native kern does. Without it, `user.dir` is the folder
- * the JVM started in, so a folder no longer there under that name, deleted or moved, is Deleted: macOS counts a
- * deleted folder's links as its entries plus two, never 0.
+ * the JVM started in, so a folder no longer there under that name, deleted or moved, is Deleted.
  */
 internal fun workingDirectoryWithoutProc(getcwd: Getcwd? = foreignGetcwd): Result<Path, WorkingDirectoryError> {
     if (getcwd != null) {
         return when (val answer = getcwd.call()) {
             is GetcwdAnswer.Named -> Ok(answer.path)
-            is GetcwdAnswer.Failed -> Err(refusalOf(answer.errno))
+            is GetcwdAnswer.Failed -> Err(getcwdRefusal(answer.errno))
         }
     }
     val started = Paths.get(System.getProperty("user.dir"))
+    // Not by a link count of 0: macOS counts a deleted folder's links as its entries plus two.
     val stillThere = try {
         Files.isSameFile(Paths.get("."), started)
     } catch (_: NoSuchFileException) {
@@ -51,10 +50,3 @@ internal fun workingDirectoryWithoutProc(getcwd: Getcwd? = foreignGetcwd): Resul
     }
     return if (stillThere) Ok(started.toAbsolutePath().toKernPath()) else Err(WorkingDirectoryError.Deleted)
 }
-
-private fun refusalOf(errno: Int): WorkingDirectoryError = when (errno) {
-    ENOENT -> WorkingDirectoryError.Deleted
-    else -> WorkingDirectoryError.Refused(SystemCause.ofErrno(errno), errno)
-}
-
-private const val ENOENT = 2

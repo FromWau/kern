@@ -1,5 +1,6 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
@@ -22,9 +23,8 @@ import com.fromwau.kern.result.ResultError
  * - The JVM and Android read `/proc/self/cwd` on every call, so a deleted folder is Deleted there too. Where there is
  *   no `/proc`, as on macOS and the BSDs, a JVM from JDK 22 asks `getcwd` as Apple native does; the JDK prints a
  *   warning on its first use unless the app runs with `--enable-native-access=ALL-UNNAMED`. A JDK before 22, one that
- *   denies native access, and every JVM on Windows answer `user.dir`, set at start and decoded as the JDK decodes it,
- *   while `.` is still that folder, and Deleted once it is not, so a working directory moved since the start is
- *   Deleted there.
+ *   denies native access, and every JVM on Windows answer `user.dir`, set at start and decoded as the JDK decodes it.
+ *   Once `.` is no longer that folder, deleted or moved since the start, they answer Deleted.
  * - Node asks `process.cwd()`, which keeps the name it last read and reads again after `process.chdir`, so it still
  *   names a folder deleted after that read. Only a name holding U+FFFD (`�`) is read again as bytes.
  * - WASI answers `/`, the folder C and Rust on wasip1 read a relative path from. A browser page has no working
@@ -48,3 +48,11 @@ public sealed interface WorkingDirectoryError : ResultError {
 }
 
 internal expect fun workingDirectoryHere(): Result<Path, WorkingDirectoryError>
+
+/** Why `getcwd` failed with [errno], as this platform numbers it. */
+internal fun getcwdRefusal(errno: Int): WorkingDirectoryError =
+    if (Errno.hereOrNull(errno) == Errno.ENOENT) {
+        WorkingDirectoryError.Deleted
+    } else {
+        WorkingDirectoryError.Refused(SystemCause.ofErrno(errno), errno)
+    }
