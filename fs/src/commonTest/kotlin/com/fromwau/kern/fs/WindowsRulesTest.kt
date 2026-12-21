@@ -132,9 +132,17 @@ class WindowsRulesTest {
     }
 
     @Test
-    fun `a short rooted link target never asks where the link is`() {
-        val asked = { error("the link was looked up") }
-        assertEquals("\\short", storedLinkTarget(Path("/short", Flavour.Windows), asked))
+    fun `a rooted link target of 260 units only with its drive goes behind the verbatim prefix`() {
+        for (units in 257..258) {
+            val long = "d".repeat(units)
+            assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("/$long", Flavour.Windows), onDriveC))
+        }
+    }
+
+    @Test
+    fun `a rooted link target under 260 units with its drive is stored as written`() {
+        val short = "d".repeat(256)
+        assertEquals("\\$short", storedLinkTarget(Path("/$short", Flavour.Windows), onDriveC))
     }
 
     @Test

@@ -56,19 +56,21 @@ internal fun Path.windowsSpelling(): String {
 /**
  * The text Windows native stores as a link's [target]: its [windowsSpelling], and an absolute target of 260 units or
  * more, which Windows refuses as it is, with its dots resolved behind `\\?\`, as Node stores every absolute target.
- * A target rooted on no drive, `\name`, is absolute on the drive of the link, whose full path [linkFullPath] gives.
+ * A target rooted on no drive, `\name`, is absolute on the drive of the link, whose full path [linkFullPath] gives,
+ * and is measured with that drive.
  */
 internal fun storedLinkTarget(
     target: Path,
     linkFullPath: () -> String?,
 ): String {
     val spelled = target.windowsSpelling()
-    if (spelled.length < LEGACY_MAX_PATH || target.isVerbatim()) return spelled
+    if (target.isVerbatim()) return spelled
     val absolute = when {
         target.isAbsolute -> target
         target.isRootedOnNoDrive() -> linkFullPath()?.let(target::onDriveOf) ?: return spelled
         else -> return spelled
     }
+    if (absolute.windowsSpelling().length < LEGACY_MAX_PATH) return spelled
     // Behind `\\?\` Windows takes `.` and `..` as names.
     val resolved = absolute.normalizedOrNull() ?: return spelled
     return verbatimOf(resolved.windowsSpelling())

@@ -285,7 +285,8 @@ You do not need this part on a first read. Come back when a folder, move or link
 
 - `createSymlink` stores `target` as given, a missing one included, but Windows stores each `/` as `\`, so `sub/b.txt`
   reads back as `sub\b.txt`. Windows native also stores an absolute `target` of 260 units or more behind `\\?\`.
-  One that long rooted on no drive, such as `\name`, is stored so on the drive of the link.
+  One rooted on no drive, such as `\name`, that long once the drive of the link is put before it is stored so on that
+  drive.
 - On Windows a drive-relative `target` such as `C:notes.txt` is `InvalidName` with `DriveRelative`, since Windows
   would store it as absolute.
 - Anything at `link` is `AlreadyExists`.
