@@ -79,25 +79,28 @@ internal val RootRule?.isPrivate: Boolean get() = this != null
 
 /**
  * A [Writer] on this folder, private under [rootRule] unless that is null, making the missing levels when [create]
- * says so.
+ * says so. The root is the real path [realPathOf] gives.
  */
 internal fun Path.newWriter(
     rootRule: RootRule?,
     create: Boolean,
     asked: Path = this,
+    realPathOf: (Path) -> Result<Path, FileError.LookupError> = { it.realPath() },
 ): Result<Writer, FileError> {
+    // The target a dangling link leads to, once made, is reached by its path: Windows may refuse to follow the link.
+    var reached = this
     if (create) {
         refusedPath()?.let { return it }
         val end = if (isSymlink(this)) linkChainEnd() else null
         end?.fileAbove()?.let { return Err(it) }
-        val folder = if (end != null && isGone()) end else this
+        if (end != null && isGone()) reached = end
         val folderMode = writerFolderMode(rootRule.isPrivate)
-        makeFolders(folder, SHARED_FOLDER_MODE, folderMode).onError { return Err(it) }
+        makeFolders(reached, SHARED_FOLDER_MODE, folderMode).onError { return Err(it) }
     } else {
         val type = fileType().getOrElse { return Err(it) }
         if (type != FileType.Directory) return Err(FileError.NotADirectory(this, type))
     }
-    val real = realPath().getOrElse { return Err(it) }
+    val real = realPathOf(reached).getOrElse { return Err(it) }
     return writerAt(real, rootRule, asked)
 }
 

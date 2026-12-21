@@ -126,6 +126,20 @@ class WriterTest {
     }
 
     @Test
+    fun `writer on a dangling link reaches the target it made where the link cannot be followed to a folder`() {
+        val link = (dir / "link").also { it.createSymlink(Path("made/data")).assertSuccess() }
+        // Windows makes a link to a missing target as a link to a file, and refuses to follow it to a folder.
+        val refusingTheLink = { path: Path ->
+            if (path == link) Err(FileError.Inaccessible(link, SystemCause.Denied, null)) else path.realPath()
+        }
+
+        val made = link.newWriter(rootRule = null, create = true, realPathOf = refusingTheLink).assertSuccess()
+
+        assertEquals((dir / "made" / "data").realPath().assertSuccess(), made.root)
+        made.close()
+    }
+
+    @Test
     fun `writer with create false and reader on a dangling link are NotFound and make nothing`() {
         val link = (dir / "link").also { it.createSymlink(Path("made/data")).assertSuccess() }
 
