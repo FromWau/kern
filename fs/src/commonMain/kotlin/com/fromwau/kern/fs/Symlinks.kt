@@ -380,7 +380,7 @@ public fun Path.realPath(): Result<Path, FileError.LookupError> = metadata().fla
  *   lookup of such a path answers; [FileError.Inaccessible] for a part that may not be looked up, or a symlink loop.
  */
 public fun Path.canonicalPath(): Result<Path, FileError.LookupError> =
-    canonicalPath(dotDotByName = hostFlavour == Flavour.Windows)
+    canonicalPath(dotDotByName = systemTakesDotDotByName)
 
 /**
  * [canonicalPath], where [dotDotByName] says the system takes `a/..` away by name before it looks `a` up, as Win32
@@ -463,6 +463,9 @@ private class Canonical(
 /** This path, taken from the working directory when relative, throwing why the working directory cannot be had. */
 private fun Path.fromWorkingDirectory(): Path =
     if (isAbsolute) this else realPath(Path(".")) / this
+
+/** Whether the system's own calls take `..` by name before any link is followed, as Win32 and WASI runtimes do. */
+internal expect val systemTakesDotDotByName: Boolean
 
 /** One absolute name for what [path] reaches with every link on the way followed, throwing why it cannot be had. */
 internal expect fun realPath(path: Path): Path

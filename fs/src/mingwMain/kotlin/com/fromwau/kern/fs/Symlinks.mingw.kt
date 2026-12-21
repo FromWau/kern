@@ -340,3 +340,5 @@ private fun dosDevices(): Map<Char, String> = memScoped {
 
 // GetLogicalDrives' bits, A to Z.
 private const val DRIVE_LETTERS = 26
+
+internal actual val systemTakesDotDotByName: Boolean = true

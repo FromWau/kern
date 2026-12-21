@@ -9,6 +9,8 @@ import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.hostFlavour
 
 // A name java.nio cannot parse, as Windows refuses one holding `<` or `?`, can be no link.
 internal actual fun isSymlink(path: Path): Boolean = try {
@@ -90,3 +92,5 @@ public actual fun createHardLink(
 
 internal actual fun realPath(path: Path): Path =
     nioCall(path, followLast = true) { path.toNio().toRealPath().toKernPath() }
+
+internal actual val systemTakesDotDotByName: Boolean = hostFlavour == Flavour.Windows

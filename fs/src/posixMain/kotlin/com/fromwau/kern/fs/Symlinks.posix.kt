@@ -61,3 +61,5 @@ internal actual fun realPath(path: Path): Path = memScoped {
     realpath(cPath(path), buffer) ?: throw errnoFailure(about = path)
     Path(OsString.fromSystemBytes(buffer.bytesToNul()))
 }
+
+internal actual val systemTakesDotDotByName: Boolean = false

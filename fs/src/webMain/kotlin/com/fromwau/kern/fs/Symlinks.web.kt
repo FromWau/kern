@@ -4,6 +4,8 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.text.InternalKernApi
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.hostFlavour
 
 internal actual fun createLink(
     path: Path,
@@ -29,3 +31,5 @@ internal actual fun moveLink(
 ): Exception? = failureOrNull { nodeCall(path) { nodeFs.renameSync(path.toNodeBuffer(), target.toNodeBuffer()) } }
 
 internal actual fun realPath(path: Path): Path = nodeCall(path) { nodeFs.nativeRealPath(path.toNodeBuffer()) }
+
+internal actual val systemTakesDotDotByName: Boolean = hostFlavour == Flavour.Windows

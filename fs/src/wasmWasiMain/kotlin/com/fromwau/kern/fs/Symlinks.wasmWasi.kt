@@ -208,3 +208,5 @@ internal fun resolveReal(
 private fun OsString.namesIn(): List<OsString> = namesBetweenSlashes().filterNot { it.isEmpty() }
 
 private fun List<OsString>.asPath(): Path = fold(Path("/")) { path, name -> path / name }
+
+internal actual val systemTakesDotDotByName: Boolean = true
