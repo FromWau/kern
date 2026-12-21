@@ -271,12 +271,12 @@ private class ListedTree(
     val unlisted: List<ScanFailure>,
 )
 
+private data class PendingFolder(val folder: Path, val level: Int)
+
 /**
  * This folder with its entries, and every folder [depth] levels below it with theirs, not following a link to a
  * folder and putting one below that cannot be listed into [ListedTree.unlisted]; or what listing this folder answers.
  */
-private data class PendingFolder(val folder: Path, val level: Int)
-
 private fun Path.listedTree(depth: Int): Result<ListedTree, FileError> {
     val listed = mutableListOf<ListedFolder>()
     val unlisted = mutableListOf<ScanFailure>()

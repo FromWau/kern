@@ -352,9 +352,9 @@ class UnixSocketServerTest {
         assertEquals(Err(SocketError.Closed), withTimeout(SETTLE) { second.readLine() })
     }
 
-    /** A client connected to a server of this test's own, and the server's end of it. */
     private data class Connected(val client: UnixSocket, val peer: UnixSocket)
 
+    /** A client connected to a server of this test's own, and the server's end of it. */
     private suspend fun connectedPair(): Connected {
         val server = UnixSocketServer.listen(path).assertSuccess().also(opened::add)
         val client = UnixSocket.connect(path).assertSuccess().also(opened::add)

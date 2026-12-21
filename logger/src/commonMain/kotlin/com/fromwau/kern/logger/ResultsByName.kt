@@ -6,7 +6,7 @@ import com.fromwau.kern.result.Ok
 
 /** Each name's counts summed into one, in the order each name first comes. */
 internal fun sumByName(counts: List<Pair<String, Long>>): Map<String, Long> =
-    counts.groupBy({ it.first }, { it.second }).mapValues { (val value) -> value.sum() }
+    counts.groupBy({ it.first }, { it.second }).mapValues { (val all = value) -> all.sum() }
 
 /**
  * Each name's [Pending]s summed into one, in the order each name first comes: [Pending.TimedOut] when all timed out,
@@ -22,7 +22,7 @@ internal fun pendingByName(pending: List<Pair<String, Pending>>): Map<String, Pe
 internal fun closeResult(errors: List<Pair<String, List<SinkError>>>): EmptyResult<CloseError> {
     val failed = errors
         .groupBy({ it.first }, { it.second })
-        .mapValues { (val value) -> foldCloseErrors(value.flatten()) }
+        .mapValues { (val lists = value) -> foldCloseErrors(lists.flatten()) }
         .filterValues { it.isNotEmpty() }
     return if (failed.isEmpty()) Ok(Unit) else Err(CloseError(failed))
 }

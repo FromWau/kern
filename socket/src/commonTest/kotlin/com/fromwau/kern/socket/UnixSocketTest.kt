@@ -243,9 +243,9 @@ class UnixSocketTest {
     private fun notUtf8Name(prefix: Int): OsString? =
         OsString.fromEncodedBytesOrNull(ByteArray(prefix) { 's'.code.toByte() } + 0xE9.toByte())
 
-    /** One end of a pair of this test's own, and the other end it talks to. */
     private data class Connected(val socket: UnixSocket, val peer: UnixSocket)
 
+    /** One end of a pair of this test's own, and the other end it talks to. */
     private fun connected(): Connected =
         UnixSocket.pair().assertSuccess().let { Connected(socket = it.one, peer = it.other) }.also {
             opened += it.socket

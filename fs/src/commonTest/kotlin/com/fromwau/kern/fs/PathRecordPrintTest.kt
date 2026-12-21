@@ -113,7 +113,7 @@ class PathRecordPrintTest {
         assertEquals(lookAlike.toString(), odd.toString())
         records(odd)
             .zip(records(lookAlike))
-            .forEach { (val one = first, val other = second) -> assertNotEquals(one, other) }
+            .forEach { (val first, val second) -> assertNotEquals(first, second) }
     }
 
     private fun records(path: Path): List<String> = listOf(
