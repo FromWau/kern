@@ -1,5 +1,6 @@
 package com.fromwau.kern.env
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
@@ -8,6 +9,7 @@ import com.fromwau.kern.result.Result
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Paths
 
 // Linux names a deleted working directory by its old path with this suffix.
@@ -29,21 +31,30 @@ private fun systemWorkingDirectoryOrNull(): java.nio.file.Path? = try {
     null
 }
 
-// A relative path reaches the system as written, so `.` is the real working directory, whatever `user.dir` says.
-internal fun workingDirectoryWithoutProc(): Result<Path, WorkingDirectoryError> =
-    if (linkCountOfWorkingDirectoryOrNull() == 0) {
-        Err(WorkingDirectoryError.Deleted)
-    } else {
-        Ok(Paths.get("").toAbsolutePath().toKernPath())
+/**
+ * Where there is no `/proc`, as on macOS, [getcwd] answers as native kern does. Without it, `user.dir` is the folder
+ * the JVM started in, so a folder no longer there under that name, deleted or moved, is Deleted: macOS counts a
+ * deleted folder's links as its entries plus two, never 0.
+ */
+internal fun workingDirectoryWithoutProc(getcwd: Getcwd? = foreignGetcwd): Result<Path, WorkingDirectoryError> {
+    if (getcwd != null) {
+        return when (val answer = getcwd.call()) {
+            is GetcwdAnswer.Named -> Ok(answer.path)
+            is GetcwdAnswer.Failed -> Err(refusalOf(answer.errno))
+        }
     }
-
-// Absent where the file system has no unix view, as on Windows.
-private fun linkCountOfWorkingDirectoryOrNull(): Int? = try {
-    Files.getAttribute(Paths.get("."), "unix:nlink") as Int
-} catch (_: IOException) {
-    null
-} catch (_: UnsupportedOperationException) {
-    null
-} catch (_: IllegalArgumentException) {
-    null
+    val started = Paths.get(System.getProperty("user.dir"))
+    val stillThere = try {
+        Files.isSameFile(Paths.get("."), started)
+    } catch (_: NoSuchFileException) {
+        false
+    }
+    return if (stillThere) Ok(started.toAbsolutePath().toKernPath()) else Err(WorkingDirectoryError.Deleted)
 }
+
+private fun refusalOf(errno: Int): WorkingDirectoryError = when (errno) {
+    ENOENT -> WorkingDirectoryError.Deleted
+    else -> WorkingDirectoryError.Refused(SystemCause.ofErrno(errno), errno)
+}
+
+private const val ENOENT = 2

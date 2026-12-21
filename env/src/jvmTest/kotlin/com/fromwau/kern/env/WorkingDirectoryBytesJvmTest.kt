@@ -19,6 +19,8 @@ import kotlin.test.assertEquals
 
 private val nativeAccess = listOf("--enable-native-access=ALL-UNNAMED")
 
+private const val FIRST_JDK_WITH_FFM = 22
+
 /** The program [WorkingDirectoryBytesJvmTest] starts in a folder: prints the units of its last name as hex. */
 object LastNameProgram {
     @JvmStatic
@@ -43,6 +45,38 @@ object DeletedFolderWithoutProcProgram {
     fun main(args: Array<String>) {
         deleteUnlessHeld(args[0])
         println(workingDirectoryWithoutProc())
+    }
+}
+
+/**
+ * The program [WorkingDirectoryBytesJvmTest] starts in the folder `args[0]`: moves it to `args[1]`, prints the answer
+ * the JVM gives on a host without `/proc`.
+ */
+object MovedFolderWithoutProcProgram {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        moveUnlessHeld(args[0], args[1])
+        println(workingDirectoryWithoutProc())
+    }
+}
+
+/** As [MovedFolderWithoutProcProgram], but answers as the JVM does without `/proc` on a JDK without FFM. */
+object MovedFolderWithoutProcOrFfmProgram {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        moveUnlessHeld(args[0], args[1])
+        println(workingDirectoryWithoutProc(getcwd = null))
+    }
+}
+
+private fun moveUnlessHeld(
+    folder: String,
+    to: String,
+) {
+    try {
+        Files.move(Paths.get(folder), Paths.get(to))
+    } catch (_: FileSystemException) {
+        // Windows keeps a process's working directory from being moved.
     }
 }
 
@@ -82,6 +116,41 @@ class WorkingDirectoryBytesJvmTest {
     @Test
     fun `a working directory deleted after the start is Deleted where there is no proc`() {
         assertDeletedIn(DeletedFolderWithoutProcProgram::class)
+    }
+
+    @Test
+    fun `a working directory moved after the start is named where it is now where there is no proc`() {
+        val viaFfm = Runtime.version().feature() >= FIRST_JDK_WITH_FFM
+        assertMovedIn(MovedFolderWithoutProcProgram::class) { moved -> if (viaFfm) Ok(Path(moved)) else null }
+    }
+
+    @Test
+    fun `a working directory moved after the start is Deleted where there is no proc nor FFM`() {
+        assertMovedIn(MovedFolderWithoutProcOrFfmProgram::class) { null }
+    }
+
+    /**
+     * Runs [program] in a folder it moves; it answers what [answer] gives for the new path, Deleted for null, or the
+     * folder on Windows, which keeps it.
+     */
+    private fun assertMovedIn(
+        program: KClass<*>,
+        answer: (String) -> Ok<Path>?,
+    ) {
+        val dir = Files.createTempDirectory("kern-env-cwd")
+        try {
+            val inside = dir.resolve("here").also(Files::createDirectory).toString()
+            val moved = dir.resolve("there").toString()
+            val run = runToEnd(javaCommand(program, inside, moved, jvmArgs = nativeAccess), directory = File(inside))
+            assertEquals(0, run.code, run.output)
+            val expected = when {
+                hostOs == HostOs.Windows -> Ok(Path(inside))
+                else -> answer(moved) ?: Err(WorkingDirectoryError.Deleted)
+            }
+            assertEquals(listOf(expected.toString()), run.printed())
+        } finally {
+            deleteTree(dir)
+        }
     }
 
     /** Runs [program] in a folder it deletes; it answers Deleted, or the folder on Windows, which keeps it. */
