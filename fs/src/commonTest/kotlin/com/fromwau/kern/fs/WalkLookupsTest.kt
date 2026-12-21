@@ -602,8 +602,11 @@ class WalkLookupsTest {
     @Test
     fun `under Inside from a relative root a folder below a followed link removed before its listing is Changed`() {
         if (!workingDirectoryHere) return println(NO_WORKING_DIRECTORY)
-        // Below the working directory, as no relative path reaches the temp folder from another drive on Windows.
-        val near = Path(".").realPath().assertSuccess() / "build" / "walk-${Uuid.random()}"
+        val workingDirectory = Path(".").realPath().assertSuccess()
+        // A relative path reaches the temp folder only from its own drive: on Windows the tree goes below the working
+        // directory, which elsewhere may not be writable, as Android's `/` is not.
+        val sameRoot = workingDirectory.ancestors().last() == dir.ancestors().last()
+        val near = (if (sameRoot) dir else workingDirectory / "build") / "walk-${Uuid.random()}"
         try {
             createDirectoriesRaw(near / "d" / "s")
             val root = near.fromWorkingDirectoryRelatively()

@@ -71,6 +71,7 @@ class WriterStreamedTest {
     @Test
     @OptIn(ExperimentalAtomicApi::class)
     fun `a root replaced before a streamed write begins is FolderReplaced as writeText answers`() {
+        if (!rootsHeldOpen) return println(NO_ROOT_HELD)
         val moved = dir / "moved"
         // The old root goes, so a begin held in it fails; the new one has a file where the folder would go.
         testBeforeBegin.store {
