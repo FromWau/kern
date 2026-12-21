@@ -44,26 +44,33 @@ internal fun openAt(
     rights: Long,
     fdflags: Int,
     follow: Boolean,
-): Int {
-    val at = path.wasiPath()
-    return withScopedMemoryAllocator { allocator ->
-        val name = allocator.units(at.relative)
-        val opened = allocator.allocate(Int.SIZE_BYTES)
-        wasiCall(path) {
-            pathOpen(
-                fd = at.fd,
-                lookupFlags = LookupFlag.following(follow),
-                path = name.address,
-                pathLength = name.length,
-                openFlags = oflags,
-                rightsBase = rights,
-                rightsInheriting = rights,
-                fdFlags = fdflags,
-                opened = opened.address.toInt(),
-            )
-        }
-        opened.loadInt()
+): Int = openIn(path.wasiPath(), oflags, rights, fdflags, follow, path)
+
+/** [openAt] of [at], a name below a folder fd, its failure naming [path]. */
+internal fun openIn(
+    at: WasiPath,
+    oflags: Int,
+    rights: Long,
+    fdflags: Int,
+    follow: Boolean,
+    path: Path,
+): Int = withScopedMemoryAllocator { allocator ->
+    val name = allocator.units(at.relative)
+    val opened = allocator.allocate(Int.SIZE_BYTES)
+    wasiCall(path) {
+        pathOpen(
+            fd = at.fd,
+            lookupFlags = LookupFlag.following(follow),
+            path = name.address,
+            pathLength = name.length,
+            openFlags = oflags,
+            rightsBase = rights,
+            rightsInheriting = rights,
+            fdFlags = fdflags,
+            opened = opened.address.toInt(),
+        )
     }
+    opened.loadInt()
 }
 
 /** Runs [call], one preview1 call that names [this] as a folder fd, a name pointer and a name length. */

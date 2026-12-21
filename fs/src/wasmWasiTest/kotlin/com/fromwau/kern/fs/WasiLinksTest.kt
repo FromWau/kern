@@ -42,6 +42,18 @@ class WasiLinksTest {
     }
 
     @Test
+    fun `a link is made in the folder it is named in`() {
+        assertEquals(LinkPlace(OsString("sub/deeper"), OsString("link")), linkPlace(OsString("sub/deeper/link")))
+        assertEquals(LinkPlace(OsString("sub"), OsString("link/")), linkPlace(OsString("sub//link/")))
+    }
+
+    @Test
+    fun `a link named in the preopen itself is made there`() {
+        assertEquals(LinkPlace(null, OsString("link")), linkPlace(OsString("link")))
+        assertEquals(LinkPlace(null, OsString("link/")), linkPlace(OsString("link/")))
+    }
+
+    @Test
     fun `a link target as long as the host holds reads back whole`() {
         // 4095 bytes on Linux; an Apple host holds at most 1023, still past the first read's 256.
         val target = "a/".repeat(hostPathMaxBytes / 2 - 1) + "a"

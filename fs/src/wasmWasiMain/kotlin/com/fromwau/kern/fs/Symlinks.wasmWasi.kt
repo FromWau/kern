@@ -15,18 +15,48 @@ internal actual fun createLink(
     target: Path,
 ): Exception? = failureOrNull { symlinkAt(path, target.toOsString()) }
 
-/** Makes [path] a symlink holding [target] as it is. */
+/**
+ * Makes [path] a symlink holding [target] as it is, made from the folder it is named in: wasmtime on Windows looks a
+ * relative target up from the folder it is handed, to pick a file or a folder link.
+ */
 internal fun symlinkAt(
     path: Path,
     target: OsString,
 ) {
     val at = path.wasiPath()
-    withScopedMemoryAllocator { allocator ->
-        val text = allocator.units(target)
-        val name = allocator.units(at.relative)
-        wasiCall(path) { pathSymlink(text.address, text.length, at.fd, name.address, name.length) }
+    val place = linkPlace(at.relative)
+    val folder = place.folder?.let {
+        openIn(WasiPath(at.fd, it), OpenFlag.DIRECTORY.bit, Right.FOLDER, fdflags = 0, follow = true, path = path)
+    }
+    try {
+        withScopedMemoryAllocator { allocator ->
+            val text = allocator.units(target)
+            val name = allocator.units(place.name)
+            wasiCall(path) { pathSymlink(text.address, text.length, folder ?: at.fd, name.address, name.length) }
+        }
+    } finally {
+        folder?.let(::closeQuietly)
     }
 }
+
+/** Where a link at [relative] is made: the [folder] it is named in, null for the preopen itself, and its [name]. */
+internal data class LinkPlace(val folder: OsString?, val name: OsString)
+
+/** The [LinkPlace] of [relative], a path below a preopen, its last name kept with any trailing separator. */
+internal fun linkPlace(relative: OsString): LinkPlace {
+    val bytes = relative.encodedBytes()
+    val nameEnd = bytes.indexOfLast { it != SLASH } + 1
+    val nameStart = (nameEnd - 1 downTo 0).firstOrNull { bytes[it] == SLASH }?.plus(1)
+        ?: return LinkPlace(null, relative)
+    val folderEnd = (nameStart - 1 downTo 0).firstOrNull { bytes[it] != SLASH }?.plus(1)
+        ?: return LinkPlace(null, relative)
+    return LinkPlace(
+        folder = OsString.fromSystemBytes(bytes.copyOfRange(0, folderEnd)),
+        name = OsString.fromSystemBytes(bytes.copyOfRange(nameStart, bytes.size)),
+    )
+}
+
+private const val SLASH = '/'.code.toByte()
 
 // The lookup flags stay 0, as wasmtime refuses symlink_follow in path_link.
 @InternalKernApi
