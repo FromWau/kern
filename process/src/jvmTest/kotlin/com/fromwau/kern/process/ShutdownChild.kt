@@ -12,6 +12,7 @@ import sun.misc.SignalHandler
 object ShutdownChild {
     @JvmStatic
     fun main(args: Array<String>) {
+        raiseWhatStdinNames()
         when (args.single()) {
             "exit 300" -> {
                 println("exiting")
@@ -226,6 +227,22 @@ object ShutdownChild {
         }
         println("ready")
         CountDownLatch(1).await()
+    }
+
+    /** Raises each signal a `raise NAME` line on stdin names, the way [ShutdownJvmTest] signals a Windows child. */
+    private fun raiseWhatStdinNames() {
+        val reader = Thread {
+            System.`in`.bufferedReader().forEachLine { line ->
+                val name = line.removePrefix("raise ")
+                try {
+                    Signal.raise(Signal(name))
+                } catch (e: IllegalArgumentException) {
+                    System.err.println("cannot raise $name: ${e.message}")
+                }
+            }
+        }
+        reader.isDaemon = true
+        reader.start()
     }
 
     /** Installs a stop, prints `ready`, and polls it until a request arrives. */

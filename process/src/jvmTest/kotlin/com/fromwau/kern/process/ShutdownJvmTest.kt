@@ -1,5 +1,7 @@
 package com.fromwau.kern.process
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -49,11 +51,11 @@ class ShutdownJvmTest {
         val child = Child.start("block")
         child.signal("TERM")
         child.awaitLine("handling Terminate")
-        child.signal("HUP")
+        child.signal(secondRequest.signal)
 
         val exit = child.finish()
         assertTrue("rest of the handler" !in exit.lines, exit.toString())
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(secondRequest.code, exit.code, exit.toString())
     }
 
     @Test
@@ -134,6 +136,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `SIGQUIT is no request and the JVM prints its thread dump and keeps running`() {
+        if (hostOs == HostOs.Windows) return println("skipped: Windows has no SIGQUIT")
         val child = Child.start("handle")
         child.signal("QUIT")
         child.awaitLine("a thread dump") { it.startsWith("Full thread dump") }
@@ -146,6 +149,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `SIGPIPE is no request and the JVM catches it and keeps running`() {
+        if (hostOs == HostOs.Windows) return println("skipped: Windows has no SIGPIPE")
         val child = Child.start("handle")
         child.signal("PIPE")
         child.signal("TERM")
@@ -189,6 +193,11 @@ class ShutdownJvmTest {
     private fun handled(exit: Child.Exit): List<String> =
         exit.lines.filter { it.startsWith("handled") }.map { it.substringBefore(" on ") }
 
+    /** A request that follows a TERM and ends the process with a code of its own; Windows has no SIGHUP. */
+    private data class SecondRequest(val signal: String, val code: Int)
+
+    private val secondRequest = if (hostOs == HostOs.Windows) SecondRequest("INT", 130) else SecondRequest("HUP", 129)
+
     @Test
     fun `main returning while the handler runs still exits 143 once the handler is done`() {
         val child = Child.start("main returns")
@@ -224,10 +233,10 @@ class ShutdownJvmTest {
         val child = Child.start("block exit 0")
         child.signal("TERM")
         child.awaitLine("handling Terminate")
-        child.signal("HUP")
+        child.signal(secondRequest.signal)
 
         val exit = child.finish()
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(secondRequest.code, exit.code, exit.toString())
     }
 
     @Test
@@ -416,11 +425,11 @@ class ShutdownJvmTest {
         val child = Child.start("stop, slow job")
         child.signal("TERM")
         child.awaitLine("stop requested")
-        child.signal("HUP")
+        child.signal(secondRequest.signal)
 
         val exit = child.finish()
         assertTrue("rest of the job" !in exit.lines, exit.toString())
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(secondRequest.code, exit.code, exit.toString())
     }
 
     @Test
@@ -463,6 +472,7 @@ class ShutdownJvmTest {
 
 internal class Child(private val process: Process, private val stderrFile: File) {
     private val stdout = process.inputStream.bufferedReader()
+    private val stdin = process.outputStream.bufferedWriter()
     private val seen = mutableListOf<String>()
     private val killed = AtomicBoolean(false)
 
@@ -493,6 +503,12 @@ internal class Child(private val process: Process, private val stderrFile: File)
     }
 
     fun signal(name: String) {
+        if (hostOs == HostOs.Windows) {
+            // No kill reaches a Windows JVM: the child raises the signal on itself, which reaches the same handler.
+            stdin.write("raise $name\n")
+            stdin.flush()
+            return
+        }
         val kill = ProcessBuilder("kill", "-s", name, process.pid().toString()).inheritIO().start()
         check(kill.waitFor() == 0) { "kill -s $name failed" }
     }
