@@ -80,7 +80,7 @@ Every call is safe to make from your main thread: each moves its own blocking wo
 - `FileWatcher(path).collect { }` answers the path's `info()` when collection starts, then again each time the file may
   have changed, for as long as you collect. Every write the system tells of is an answer, even one that leaves the
   info as it was, so the same info can come again. The events one write raises, as a replace by rename does, give one
-  answer: the same info told again within a quarter second of an answer is not repeated.
+  answer: the same info told again within a quarter second of an answer to a change is not repeated.
 - `changes()` answers the path's `info()` when collection starts. It answers again each time that answer changes, for
   as long as you collect. It is `FileWatcher(path, watch).metadata`.
 - Errors are answers too. They never end the flow, but for `Unwatchable`: a `Watch` of a file on procfs or sysfs
@@ -184,8 +184,8 @@ FileWatcher(inbox).collect { change -> change.onSuccess { process(inbox) } }
 
 - The same info can come again, as for a file opened for writing and closed unchanged. Act on the file's state, not
   on the count of answers.
-- Writes that leave the info as it was within a quarter second of an answer come as that one answer, since one write
-  by rename raises several events.
+- Writes that leave the info as it was within a quarter second of an answer to a change come as that one answer,
+  since one write by rename raises several events.
 - `FileWatcher(path).metadata` is `changes()`, and `FileWatcher(path).text(maxBytes)` is `textChanges()`.
 
 ### Reload a file when its text changes
