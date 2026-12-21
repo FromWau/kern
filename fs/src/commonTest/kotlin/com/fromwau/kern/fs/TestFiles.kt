@@ -271,9 +271,9 @@ internal const val NO_FOLDER_HELD = "skipped: kern holds no folder open here, it
 
 /**
  * Whether a writer holds its root open, as it does on every host but Windows, where a folder held open could not be
- * removed or renamed.
+ * removed or renamed, and WASI, which cannot tell a Windows host.
  */
-internal val rootsHeldOpen: Boolean get() = hostOs != HostOs.Windows
+internal val rootsHeldOpen: Boolean get() = hostOs != HostOs.Windows && wasiRuntime == null
 
 /**
  * The OS of the machine the tests run on, also under WASI, whose runtime hides it: the build names it there in

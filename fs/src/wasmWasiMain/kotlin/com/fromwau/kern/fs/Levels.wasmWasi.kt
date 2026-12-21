@@ -6,20 +6,9 @@ import com.fromwau.kern.path.Path
 // its path.
 internal actual fun holdFolder(path: Path): HeldFolder = holdFolderByPath(path)
 
-internal actual fun pinFolder(path: Path): FolderPin {
-    val fd = try {
-        openAt(path, OpenFlag.DIRECTORY.bit, Right.FOLDER, fdflags = 0, follow = false)
-    } catch (e: OsCallFailure) {
-        throw if (e.errno?.meansFolderMoved() == true) LevelMoved(path) else e
-    }
-    val key = try {
-        statOf(fd, path).fileKey()
-    } catch (e: Exception) {
-        closeQuietly(fd)
-        throw e
-    }
-    return FolderPin(key) { closeQuietly(fd) }
-}
+// WASI cannot tell a Windows host, where a held folder could be neither renamed nor removed, so it holds none, as
+// Windows does, and every host answers a moved root alike.
+internal actual fun pinFolder(path: Path): FolderPin = FolderPin(key = null) {}
 
 // kern's held folders are built on POSIX openat, which WASI does not compile, so a writer reaches each folder by its
 // path, as on Node.
