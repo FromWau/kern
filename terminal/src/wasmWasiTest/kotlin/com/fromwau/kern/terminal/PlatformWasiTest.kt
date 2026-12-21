@@ -1,5 +1,6 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -105,8 +106,12 @@ class PlatformWasiTest {
         assertEquals(Err(ReadError.Unavailable), readChunk(99, ByteArray(16)))
     }
 
+    // WASI matches a name exactly whatever the host, and Windows stores PATH as Path.
     @Test
     fun `the environment is read from the host`() {
-        assertNotNull(platformIo().env("PATH"))
+        val names = SystemVariables.allOs().keys.mapNotNull { it.toStringOrNull() }
+        val name = names.first { it.equals("PATH", ignoreCase = true) }
+
+        assertNotNull(platformIo().env(name))
     }
 }
