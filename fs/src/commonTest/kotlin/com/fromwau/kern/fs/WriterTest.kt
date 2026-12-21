@@ -962,13 +962,15 @@ class WriterTest {
     fun `a build whose folder is replaced is FolderReplaced and leaves its stage where the folder went`() {
         if (!locksHere) return println(NO_LOCKS)
         val moved = dir / "moved"
+        var held = false
 
         val built = writer.createDirectoryAtomically("pkg") { stage ->
             stage.writeText("a.txt", "a").assertSuccess()
-            fileCalls.move(rootPath, moved)
-            createDirectoriesRaw(rootPath)
+            held = !moveHeldFolder(rootPath, moved)
+            if (!held) createDirectoriesRaw(rootPath)
         }
 
+        if (held) return println(HELD_FOLDER_STAYS)
         assertEquals(Err(FileError.FolderReplaced(root)), built)
         assertEquals(emptyList(), fileCalls.list(rootPath))
         val staged = moved.leftoversIn().assertSuccess().found.single()

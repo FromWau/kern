@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
@@ -124,13 +125,15 @@ class WriterStreamedTest {
     @Test
     fun `a root replaced while fill runs is FolderReplaced and places nothing`() {
         val moved = dir / "moved"
+        var held = false
 
         val written = writer.writeStreamed("notes.txt") { out ->
             out.writeText("new").assertSuccess()
-            fileCalls.move(rootPath, moved)
-            createDirectoriesRaw(rootPath)
+            held = !moveHeldFolder(rootPath, moved)
+            if (!held) createDirectoriesRaw(rootPath)
         }
 
+        if (held) return println(HELD_FOLDER_STAYS)
         assertEquals(Err(FileError.FolderReplaced(root)), written)
         // Reached by path, as on the JVM, the temp stays in the folder the root went to, as a leftover.
         assertEquals(emptyList(), moved.tree().keys.filterNot { it.endsWith(".tmp") })
@@ -145,13 +148,15 @@ class WriterStreamedTest {
             val writer = rootPath.writer().assertSuccess()
             val root = rootPath.realPath().assertSuccess()
             if (existed) (rootPath / name).writeRaw("old")
+            var held = false
 
             val written = writer.writeStreamed(name, inPlace = true) { out ->
                 out.writeText("new").assertSuccess()
-                replaceRoot(moved, theirs = name)
+                held = !replaceRoot(moved, theirs = name)
             }
             writer.close()
 
+            if (held) return println(HELD_FOLDER_STAYS)
             assertEquals(Err(FileError.FolderReplaced(root)), written, "existed $existed")
             assertEquals(mapOf(name to "theirs"), rootPath.tree(), "existed $existed")
             // Held open, the folder the root went to is put back; reached by path, the write stays in it as it was.
@@ -165,15 +170,17 @@ class WriterStreamedTest {
     fun `a throw out of an inPlace fill after the root is replaced leaves the new root alone`() {
         (rootPath / "notes.txt").writeRaw("old")
         val moved = dir / "moved"
+        var held = false
 
         assertFailsWith<IllegalStateException> {
             writer.writeStreamed("notes.txt", inPlace = true) { out ->
                 out.writeText("new").assertSuccess()
-                replaceRoot(moved, theirs = "notes.txt")
+                held = !replaceRoot(moved, theirs = "notes.txt")
                 error("caller failed")
             }
         }
 
+        if (held) return println(HELD_FOLDER_STAYS)
         assertEquals(mapOf("notes.txt" to "theirs"), rootPath.tree())
         assertTrue("old" in moved.tree().values)
     }
@@ -219,17 +226,21 @@ class WriterStreamedTest {
             val sub = rootPath / "sub-$existed"
             createDirectoriesRaw(sub)
             if (existed) (sub / "notes.txt").writeRaw("old")
+            var held = false
 
             assertFailsWith<IllegalStateException> {
                 writer.writeStreamed("sub-$existed/notes.txt", inPlace = true) { out ->
                     out.writeText("new").assertSuccess()
-                    fileCalls.move(sub, rootPath / "moved-$existed")
-                    createDirectoriesRaw(sub)
-                    (sub / "notes.txt").writeRaw("theirs")
+                    held = !moveHeldFolder(sub, rootPath / "moved-$existed")
+                    if (!held) {
+                        createDirectoriesRaw(sub)
+                        (sub / "notes.txt").writeRaw("theirs")
+                    }
                     error("caller failed")
                 }
             }
 
+            if (held) return println(HELD_FOLDER_STAYS)
             assertEquals(mapOf("notes.txt" to "theirs"), sub.tree(), "existed $existed")
         }
     }
@@ -252,14 +263,18 @@ class WriterStreamedTest {
         assertEquals(mapOf("notes.txt" to "old"), folder.tree())
     }
 
-    /** Moves the root to [moved] and makes a new one in its place, holding a file [theirs] of someone else's. */
+    /**
+     * Moves the root to [moved] and makes a new one in its place, holding a file [theirs] of someone else's; false
+     * where [moveHeldFolder] is.
+     */
     private fun replaceRoot(
         moved: Path,
         theirs: String,
-    ) {
-        fileCalls.move(rootPath, moved)
+    ): Boolean {
+        if (!moveHeldFolder(rootPath, moved)) return false
         createDirectoriesRaw(rootPath)
         (rootPath / theirs).writeRaw("theirs")
+        return true
     }
 
     @Test
@@ -286,3 +301,23 @@ class WriterStreamedTest {
         assertEquals(Err(FileError.Closed(root / "f")), assertNotNull(kept).write("late".encodeToByteArray()))
     }
 }
+
+/**
+ * Moves the folder [from], which holds a handle open, to [to] and answers true; on Windows, which refuses to rename
+ * such a folder, checks that the move is refused as [SystemCause.Denied] and answers false.
+ */
+internal fun moveHeldFolder(
+    from: Path,
+    to: Path,
+): Boolean {
+    if (testHostOs !is HostOs.Windows) {
+        fileCalls.move(from, to)
+        return true
+    }
+    val refused = assertFailsWith<OsCallFailure> { fileCalls.move(from, to) }
+    assertEquals(SystemCause.Denied, refused.ioCause)
+    return false
+}
+
+/** Why a test that renames a folder holding an open handle checks nothing more on Windows. */
+internal const val HELD_FOLDER_STAYS = "skipped: Windows refuses to rename a folder holding an open handle"

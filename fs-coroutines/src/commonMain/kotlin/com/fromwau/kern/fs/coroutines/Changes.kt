@@ -58,7 +58,8 @@ import kotlinx.coroutines.yield
  * begun, the answer is [FileError.WatchRefused], with the cause and the errno of the call that refused, and the flow
  * goes on, asking the system again as [Watch.System] says; so it does for a root such as a drive that is missing, and
  * on the JVM on macOS, whose `WatchService` polls at a pace you cannot set and is refused each time. Use [Watch.Poll]
- * there, and where the system's watch misses changes, such as on a network file system.
+ * there, and where the system's watch misses changes, such as on a network file system. On Windows a watch holds its
+ * folder open, so while you collect, Windows refuses to rename any folder above it.
  *
  * A symlink is watched in the folder of every link in its chain and in the folder of the file the chain ends at, up
  * to as many links as Linux follows, each folder once however the chain spells it. On Linux every watch in the process
