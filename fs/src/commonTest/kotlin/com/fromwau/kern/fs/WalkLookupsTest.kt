@@ -16,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 import kotlinx.io.files.SystemFileSystem
 
 /**
@@ -601,16 +602,22 @@ class WalkLookupsTest {
     @Test
     fun `under Inside from a relative root a folder below a followed link removed before its listing is Changed`() {
         if (!workingDirectoryHere) return println(NO_WORKING_DIRECTORY)
-        createDirectoriesRaw(dir / "d" / "s")
-        val root = dir.fromWorkingDirectoryRelatively()
-        val link = root / "a"
-        createLink(link, Path("d"))?.let { throw it }
-        lookups.after(Lookup.RealOrNull, link / "s") { (dir / "d" / "s").deleteTree() }
+        // Below the working directory, as no relative path reaches the temp folder from another drive on Windows.
+        val near = Path(".").realPath().assertSuccess() / "build" / "walk-${Uuid.random()}"
+        try {
+            createDirectoriesRaw(near / "d" / "s")
+            val root = near.fromWorkingDirectoryRelatively()
+            val link = root / "a"
+            createLink(link, Path("d"))?.let { throw it }
+            lookups.after(Lookup.RealOrNull, link / "s") { (near / "d" / "s").deleteTree() }
 
-        val walk = root.walkTopDownWith(lookups, Symlinks.Inside, enter = { it.relative != Path("d") })
+            val walk = root.walkTopDownWith(lookups, Symlinks.Inside, enter = { it.relative != Path("d") })
 
-        val changed = listOf(Ok(WalkEntry.Skipped(link / "s", Path("a/s"), WalkSkip.Changed)))
-        assertEquals(changed, walk.assertSuccess().filter { it.getOrNull()?.relative == Path("a/s") }.toList())
+            val changed = listOf(Ok(WalkEntry.Skipped(link / "s", Path("a/s"), WalkSkip.Changed)))
+            assertEquals(changed, walk.assertSuccess().filter { it.getOrNull()?.relative == Path("a/s") }.toList())
+        } finally {
+            near.deleteTree()
+        }
     }
 
     /** This absolute path spelled from the working directory, climbing to the root with `..` first. */
