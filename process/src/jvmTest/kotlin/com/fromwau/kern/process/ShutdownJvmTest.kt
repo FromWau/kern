@@ -212,9 +212,11 @@ class ShutdownJvmTest {
         exit.lines.filter { it.startsWith("handled") }.map { it.substringBefore(" on ") }
 
     /** A request that follows a TERM and ends the process with a code of its own; Windows has no SIGHUP. */
-    private data class SecondRequest(val signal: String, val code: Int)
-
-    private val secondRequest = if (hostOs == HostOs.Windows) SecondRequest("INT", 130) else SecondRequest("HUP", 129)
+    private val secondRequest = if (hostOs == HostOs.Windows) {
+        Delivered("INT", ShutdownRequest.Interrupt, 130)
+    } else {
+        Delivered("HUP", ShutdownRequest.Hangup, 129)
+    }
 
     @Test
     fun `main returning while the handler runs still exits 143 once the handler is done`() {
