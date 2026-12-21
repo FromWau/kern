@@ -1,12 +1,19 @@
+@file:OptIn(InternalKernApi::class)
+
 package com.fromwau.kern.fs.test
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.modifiedAt
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
 
 /** Whether this runtime sets permission bits, which WASI has none of. */
@@ -46,9 +53,30 @@ private fun probing(probe: (Path) -> Boolean): Boolean {
     return try {
         probe(dir)
     } finally {
-        dir.deleteRecursively().assertSuccess()
+        dir.removeScratch()
     }
 }
 
 /** The WASI runtime the tests run on, which the build names in `KERN_WASI_RUNTIME`; null off WASI. */
 internal expect val wasiRuntime: WasiRuntime?
+
+/**
+ * The OS of the machine the tests run on, also under WASI, whose runtime hides it: the build names it there in
+ * `KERN_WASI_HOST`, as Gradle's `os.name`.
+ */
+internal val testHostOs: HostOs by lazy {
+    if (wasiRuntime == null) hostOs else HostOs.of(SystemVariables["KERN_WASI_HOST"].getOrNull())
+}
+
+/**
+ * Whether this runtime lists a folder, which Node's WASI does not on Windows: its uvwasi answers ENOSYS to every
+ * `fd_readdir` there.
+ */
+internal val foldersListHere: Boolean
+    // Decided by host, never by a probe, so a runtime that stops listing anywhere else fails rather than skips.
+    get() = !(wasiRuntime == WasiRuntime.Node && testHostOs == HostOs.Windows)
+
+/** Deletes this scratch folder; where [foldersListHere] is false it is left for the build to remove. */
+internal fun Path.removeScratch() {
+    if (foldersListHere) deleteRecursively().assertSuccess()
+}

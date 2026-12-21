@@ -33,7 +33,7 @@ class FsTestTest {
 
     @AfterTest
     fun cleanUp() {
-        dir.deleteRecursively().assertSuccess()
+        dir.removeScratch()
     }
 
     @Test

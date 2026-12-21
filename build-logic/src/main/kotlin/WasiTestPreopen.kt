@@ -15,16 +15,22 @@ private const val DRIVER_REWRITE = "env: { ...env, TMPDIR: '/tmp' }, preopens: {
 /**
  * Makes the WASI tests of this module run with `/tmp` pre-opened onto `<build>/wasi-root` and `TMPDIR` set to `/tmp`,
  * on Node.js and on wasmtime: Kotlin's generated Node driver gives `new WASI(...)` no preopens, and its wasmtime runner
- * passes no `--dir`. wasmtime also pre-opens `/unlistable` onto `<build>/wasi-unlistable`, a folder holding a name
- * not in UTF-8, and `/unlistable-below` onto `<build>/wasi-unlistable-below`, whose `sub` holds one.
+ * passes no `--dir`. Node's `/tmp` is `<build>/wasi-node-root` instead, removed after its run, since Node's WASI on
+ * Windows cannot list a folder for the tests to clear. wasmtime also pre-opens `/unlistable` onto
+ * `<build>/wasi-unlistable`, a folder holding a name not in UTF-8, and `/unlistable-below` onto
+ * `<build>/wasi-unlistable-below`, whose `sub` holds one.
  */
 fun Project.wasiTestPreopen() {
     val root = layout.buildDirectory.dir("wasi-root").get().asFile
+    val nodeRoot = layout.buildDirectory.dir("wasi-node-root").get().asFile
     val unlistable = layout.buildDirectory.dir("wasi-unlistable").get().asFile
     val unlistableBelow = layout.buildDirectory.dir("wasi-unlistable-below").get().asFile
     val drivers = layout.buildDirectory.dir("compileSync/wasmWasi/test/testDevelopmentExecutable/kotlin").get().asFile
+    // A finalizer, since a failed test run skips a doLast; a root of its own, so wasmtime's run beside it keeps its.
+    val removeNodeRoot = tasks.register("removeWasiNodeRoot") { doLast(RemoveTreeAction(nodeRoot)) }
     tasks.withType(KotlinJsTest::class.java).matching { it.name == "wasmWasiNodeTest" }.configureEach {
-        doFirst(PreopenDriverAction(root, drivers))
+        doFirst(PreopenDriverAction(nodeRoot, drivers))
+        finalizedBy(removeNodeRoot)
     }
     tasks.withType(KotlinJsTest::class.java).matching { it.name == "wasmWasiWasmtimeTest" }.configureEach {
         doFirst(MakeFolderAction(root))

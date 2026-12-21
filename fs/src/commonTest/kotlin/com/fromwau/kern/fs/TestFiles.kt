@@ -68,8 +68,10 @@ internal fun Path.readRaw(): String = openFileSource(this)
 /**
  * Deletes a tree, each symlink in it as a link, then removes the run folder once it holds no more test directories.
  * A folder in it still held open by this process, as by a writer left unclosed, fails the test once it is deleted.
+ * Where the runtime cannot list a folder, as Node's WASI on Windows, it leaves the tree for the build to remove.
  */
 internal fun Path.deleteTree() {
+    if (!foldersListHere) return
     val held = if (parentOrNull() == runDir) heldFoldersBelow(this) else emptyList()
     deleteTreeOnly()
     check(held.isEmpty()) { "still held open: $held" }
@@ -302,6 +304,14 @@ internal val locksHere: Boolean by lazy { lockUnsupportedHere(runDir) == null }
 
 /** Why a test that takes a lock checks nothing where [locksHere] is false. */
 internal const val NO_LOCKS = "skipped: this runtime takes no file lock"
+
+/**
+ * Whether this runtime lists a folder, which Node's WASI does not on Windows: its uvwasi answers ENOSYS to every
+ * `fd_readdir` there.
+ */
+internal val foldersListHere: Boolean
+    // Decided by host, never by a probe, so a runtime that stops listing anywhere else fails rather than skips.
+    get() = !(wasiRuntime == WasiRuntime.Node && testHostOs == HostOs.Windows)
 
 /** Whether this runtime sets permission bits, which WASI has none of. */
 internal val chmodHere: Boolean by lazy { runDir.chmod(0b111_101_101) is Result.Success }
