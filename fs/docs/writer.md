@@ -491,7 +491,7 @@ when each one comes.
   so files kern's base directories hold are private there all the same.
 - Linux opens each folder on the way one at a time without following a link, so a folder swapped for a link while a
   call runs is never entered.
-- The JVM, Android, Windows and Node.js reach each folder by its path and check it just before use, so a folder
+- The JVM, Android, Windows, Node.js and WASI reach each folder by its path and check it just before use, so a folder
   swapped for a link in that moment is followed.
 - Linux and Android hold a writer's root open as a path alone, with `O_PATH`, so a root its owner may write and enter
   but not list still works on the JVM and Android.

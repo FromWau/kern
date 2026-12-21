@@ -54,8 +54,8 @@ copy of your own such as `.app.toml.before-my-edit.bak` is never counted.
 - Both are created afresh, never over a file at their name. They get the file's permissions, or `600` with
   `ownerOnly`, before any content goes in.
 
-**A `Writer` on the JVM, Android, Windows and Node.js** can follow a folder swapped for a link just as a call reaches
-it.
+**A `Writer` on the JVM, Android, Windows, Node.js and WASI** can follow a folder swapped for a link just as a call
+reaches it.
 
 - A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows, native or
   under Node.js, and WASI hold no folder open, since a held folder on Windows could not be removed or renamed and
