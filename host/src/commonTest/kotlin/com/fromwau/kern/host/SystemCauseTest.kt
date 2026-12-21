@@ -14,8 +14,10 @@ class SystemCauseTest {
 
     @Test
     fun `no two errno names this platform numbers share a value`() {
-        val numbered = Errno.entries.mapNotNull { name -> name.valueHere()?.let { it to name } }
-        val shared = numbered.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }
+        val shared = Errno.entries
+            .groupBy { it.valueHere() }
+            .filterKeys { it != null }
+            .filterValues { it.size > 1 }
         assertEquals(emptyMap(), shared)
     }
 

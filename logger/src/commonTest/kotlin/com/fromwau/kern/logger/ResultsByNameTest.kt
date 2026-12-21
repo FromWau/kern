@@ -11,22 +11,28 @@ class ResultsByNameTest {
 
     @Test
     fun `two sinks of a name timed out are one TimedOut with both counts`() {
-        val pending = pendingByName(listOf("file" to Pending.TimedOut(2), "file" to Pending.TimedOut(3)))
+        val pending = pendingByName(listOf(Named("file", Pending.TimedOut(2)), Named("file", Pending.TimedOut(3))))
 
         assertEquals(mapOf("file" to Pending.TimedOut(5)), pending)
     }
 
     @Test
     fun `two sinks of a name that gave up are one GaveUp with both counts and the first error`() {
-        val pending = pendingByName(listOf("file" to Pending.GaveUp(2, refused), "file" to Pending.GaveUp(3, full)))
+        val pending = pendingByName(
+            listOf(Named("file", Pending.GaveUp(2, refused)), Named("file", Pending.GaveUp(3, full))),
+        )
 
         assertEquals(mapOf("file" to Pending.GaveUp(5, refused)), pending)
     }
 
     @Test
     fun `a sink that gave up and one of the same name that timed out are one GaveUp with its error`() {
-        val gaveUpFirst = pendingByName(listOf("file" to Pending.GaveUp(2, refused), "file" to Pending.TimedOut(3)))
-        val timedOutFirst = pendingByName(listOf("file" to Pending.TimedOut(3), "file" to Pending.GaveUp(2, refused)))
+        val gaveUpFirst = pendingByName(
+            listOf(Named("file", Pending.GaveUp(2, refused)), Named("file", Pending.TimedOut(3))),
+        )
+        val timedOutFirst = pendingByName(
+            listOf(Named("file", Pending.TimedOut(3)), Named("file", Pending.GaveUp(2, refused))),
+        )
 
         assertEquals(mapOf("file" to Pending.GaveUp(5, refused)), gaveUpFirst)
         assertEquals(mapOf("file" to Pending.GaveUp(5, refused)), timedOutFirst)
@@ -34,7 +40,15 @@ class ResultsByNameTest {
 
     @Test
     fun `the losses of every sink of a name add up and other names stay apart in the order they came`() {
-        val lost = sumByName(listOf("debug" to 2L, "file" to 1L, "debug" to 3L, "file" to 4L, "debug" to 5L))
+        val lost = sumByName(
+            listOf(
+                Named("debug", 2L),
+                Named("file", 1L),
+                Named("debug", 3L),
+                Named("file", 4L),
+                Named("debug", 5L),
+            ),
+        )
 
         assertEquals(mapOf("debug" to 10L, "file" to 5L), lost)
         assertEquals(listOf("debug", "file"), lost.keys.toList())
@@ -44,11 +58,11 @@ class ResultsByNameTest {
     fun `the close errors of a name keep one TimedOut and one Lost summed and every other error once in order`() {
         val closed = closeResult(
             listOf(
-                "file" to listOf(SinkError.TimedOut(2)),
-                "console" to emptyList(),
-                "file" to listOf(full, SinkError.TimedOut(1), SinkError.Lost(3)),
-                "file" to listOf(SinkError.ClosedAlready, SinkError.Lost(4)),
-                "file" to listOf(full, SinkError.ClosedAlready),
+                Named("file", listOf(SinkError.TimedOut(2))),
+                Named("console", emptyList()),
+                Named("file", listOf(full, SinkError.TimedOut(1), SinkError.Lost(3))),
+                Named("file", listOf(SinkError.ClosedAlready, SinkError.Lost(4))),
+                Named("file", listOf(full, SinkError.ClosedAlready)),
             ),
         )
 
@@ -60,9 +74,9 @@ class ResultsByNameTest {
     fun `close errors list each name once in the order the names first came`() {
         val closed = closeResult(
             listOf(
-                "file" to listOf(SinkError.Lost(1)),
-                "debug" to listOf(SinkError.Lost(2)),
-                "file" to listOf(SinkError.Lost(3)),
+                Named("file", listOf(SinkError.Lost(1))),
+                Named("debug", listOf(SinkError.Lost(2))),
+                Named("file", listOf(SinkError.Lost(3))),
             ),
         )
 
@@ -73,6 +87,6 @@ class ResultsByNameTest {
 
     @Test
     fun `close is Ok when no sink of any name has an error`() {
-        assertEquals(Ok(Unit), closeResult(listOf("file" to emptyList(), "file" to emptyList())))
+        assertEquals(Ok(Unit), closeResult(listOf(Named("file", emptyList()), Named("file", emptyList()))))
     }
 }

@@ -827,17 +827,21 @@ class WriterTest {
             stageRoot = stage.root
             (stage.root / "up").createSymlink(Path("..")).assertSuccess()
             (stage.root / "out").createSymlink(outside).assertSuccess()
-            Triple(stage.writeText("f", "x"), stage.writeText("up/g", "y"), stage.writeText("out/h", "z"))
+            StageWrites(
+                inside = stage.writeText("f", "x"),
+                up = stage.writeText("up/g", "y"),
+                out = stage.writeText("out/h", "z"),
+            )
         }
 
         val stage = checkNotNull(stageRoot)
         val placed = root / "s"
         val up = Err(FileError.Escapes(placed / "up" / "g", boundary = placed, resolved = root))
         val out = Err(FileError.Escapes(placed / "out" / "h", boundary = placed, resolved = outsideReal))
-        assertEquals(
-            Ok(Triple(Ok(WriteWay.Renamed), up, out)),
-            built.map { (val f = first, val g = second, val h = third) -> Triple(f.way(), g, h) },
-        )
+        val writes = built.assertSuccess()
+        assertEquals(Ok(WriteWay.Renamed), writes.inside.way())
+        assertEquals(up, writes.up)
+        assertEquals(out, writes.out)
         assertEquals(root, stage.parentOrNull())
         assertEquals("x", (rootPath / "s" / "f").readRaw())
         assertFalse(followedExists(rootPath / "g"))
@@ -1485,3 +1489,10 @@ class WriterTest {
         assertEquals("new", copy.readRaw())
     }
 }
+
+/** A stage's writes inside it, through a link above it and through a link out of the root. */
+private class StageWrites(
+    val inside: Result<Written, FileError>,
+    val up: Result<Written, FileError>,
+    val out: Result<Written, FileError>,
+)

@@ -290,10 +290,11 @@ public class Logger {
         val undrained = runBlockingOrNull { undrained(sinks, writer, timeout, retryFailureEndsWait = false) }
             ?: waiting(sinks, writer)
         val closed = sinks.map { sink ->
-            sink.name to when (sink) {
+            val errors = when (sink) {
                 writer -> sink.closeErrors(SinkError.TimedOut(sink.queued))
                 else -> sink.closeAfter(drained = sink !in undrained, deadline, once = sink in waited.retiring)
             }
+            Named(sink.name, errors)
         }
         return closeResult(closed + waited.removedErrors)
     }
@@ -320,10 +321,11 @@ public class Logger {
         val closed = withContext(dispatcher) {
             val undrained = undrained(sinks, writer, timeout, retryFailureEndsWait = false)
             sinks.map { sink ->
-                sink.name to when (sink) {
+                val errors = when (sink) {
                     writer -> sink.closeErrors(SinkError.TimedOut(sink.queued))
                     else -> sink.awaitCloseAfter(drained = sink !in undrained, deadline, once = sink in waited.retiring)
                 }
+                Named(sink.name, errors)
             }
         }
         return closeResult(closed + waited.removedErrors)
@@ -499,7 +501,7 @@ public class Logger {
     private fun waitedOn(closing: Boolean = false): Waited = lock.withLock {
         pruneRetiring()
         if (closing) removedLostSinceReport.clear()
-        Waited(mutableSinks.value, retiring.toList(), removedErrors.toList())
+        Waited(mutableSinks.value, retiring.toList(), removedErrors.map { (val key, val value) -> Named(key, value) })
     }
 
     /** Lets go of each removed sink done draining, keeping what it reports under its name. */
@@ -537,11 +539,12 @@ public class Logger {
     ): Result<Flushed, FlushError> {
         // Under the lock that moves a finished sink's loss into removedLostSinceReport, so each loss is taken once.
         val lost = lock.withLock {
-            val taken = sinks.map { it.name to it.takeLostSinceReport() } + removedLostSinceReport.toList()
+            val taken = sinks.map { Named(it.name, it.takeLostSinceReport()) } +
+                removedLostSinceReport.map { (val key, val value) -> Named(key, value) }
             removedLostSinceReport.clear()
             sumByName(taken).filterValues { it > 0 }
         }
-        val stillQueued = pendingByName(sinks.mapNotNull { sink -> undrained[sink]?.let { sink.name to it } })
+        val stillQueued = pendingByName(sinks.mapNotNull { sink -> undrained[sink]?.let { Named(sink.name, it) } })
         return when {
             lost.isNotEmpty() -> Err(FlushError.Lost(lost, stillQueued))
             stillQueued.isEmpty() -> Ok(Flushed.FullyWritten)
@@ -552,7 +555,7 @@ public class Logger {
     private class Waited(
         configured: List<InstalledSink>,
         val retiring: List<InstalledSink>,
-        val removedErrors: List<Pair<String, List<SinkError>>>,
+        val removedErrors: List<Named<List<SinkError>>>,
     ) {
         /** What a flush or close waits for. */
         val draining: List<InstalledSink> = configured + retiring

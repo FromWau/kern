@@ -4,24 +4,27 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 
+/** A [value] reported under a sink's [name], which several sinks may share. */
+internal data class Named<out T>(val name: String, val value: T)
+
 /** Each name's counts summed into one, in the order each name first comes. */
-internal fun sumByName(counts: List<Pair<String, Long>>): Map<String, Long> =
-    counts.groupBy({ it.first }, { it.second }).mapValues { (val all = value) -> all.sum() }
+internal fun sumByName(counts: List<Named<Long>>): Map<String, Long> =
+    counts.groupBy({ it.name }, { it.value }).mapValues { (val all = value) -> all.sum() }
 
 /**
  * Each name's [Pending]s summed into one, in the order each name first comes: [Pending.TimedOut] when all timed out,
  * otherwise [Pending.GaveUp] with the error of the first that gave up.
  */
-internal fun pendingByName(pending: List<Pair<String, Pending>>): Map<String, Pending> =
-    pending.groupBy({ it.first }, { it.second }).mapValues { (val all = value) ->
+internal fun pendingByName(pending: List<Named<Pending>>): Map<String, Pending> =
+    pending.groupBy({ it.name }, { it.value }).mapValues { (val all = value) ->
         val count = all.sumOf { it.count }
         all.firstNotNullOfOrNull { it as? Pending.GaveUp }?.copy(count = count) ?: Pending.TimedOut(count)
     }
 
 /** `Ok` when no name in [errors] has any, or [CloseError] with each name's errors folded into one list. */
-internal fun closeResult(errors: List<Pair<String, List<SinkError>>>): EmptyResult<CloseError> {
+internal fun closeResult(errors: List<Named<List<SinkError>>>): EmptyResult<CloseError> {
     val failed = errors
-        .groupBy({ it.first }, { it.second })
+        .groupBy({ it.name }, { it.value })
         .mapValues { (val lists = value) -> foldCloseErrors(lists.flatten()) }
         .filterValues { it.isNotEmpty() }
     return if (failed.isEmpty()) Ok(Unit) else Err(CloseError(failed))

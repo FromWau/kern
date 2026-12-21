@@ -173,11 +173,9 @@ class CanonicalPathTest {
         locked.whileUnlistable {
             val byName = path.realPath(dotDotByName = true) { it.byNames() }
             val plain = path.realPath()
-            assertEquals(path to SystemCause.Denied, byName.inaccessibleOrNull())
-            assertEquals(path to SystemCause.Denied, plain.inaccessibleOrNull())
+            // Inaccessible equals by path and cause, whatever exception it carries.
+            assertEquals(Err(FileError.Inaccessible(path, SystemCause.Denied, exception = null)), byName)
+            assertEquals(Err(FileError.Inaccessible(path, SystemCause.Denied, exception = null)), plain)
         }
     }
-
-    private fun Result<Path, FileError.LookupError>.inaccessibleOrNull(): Pair<Path, SystemCause>? =
-        ((this as? Result.Error)?.error as? FileError.Inaccessible)?.let { it.path to it.cause }
 }

@@ -287,7 +287,7 @@ public class InstalledSink internal constructor(
                 closeAfter(drained, deadline, once = currentLife !is Life.Running.Active)
             }
         }
-        return closeResult(listOf(name to errors))
+        return closeResult(listOf(Named(name, errors)))
     }
 
     override fun toString(): String = "InstalledSink(name=$name, state=${state.value}, queued=$queued)"

@@ -1183,28 +1183,31 @@ class WalkLookupsTest {
 /** A lookup [RecordingLookups] records. */
 internal enum class Lookup { IsLink, Info, OwnInfo, LinkTarget, RealOrNull, RealPath, List, Hold }
 
+/** A [lookup] of [path], or with no [lookup] the first one of it, whatever kind. */
+internal data class LookupAt(val lookup: Lookup?, val path: Path)
+
 /**
  * The file system's own lookups, each recorded with its path, with a change made once before or after the first
  * lookup of a path, or of one kind at a path, and the link target read failing with [failLinkTarget] when set.
  */
 internal class RecordingLookups : WalkLookups {
-    val made = mutableListOf<Pair<Lookup, Path>>()
+    private val made = mutableListOf<LookupAt>()
     var failLinkTarget: Exception? = null
-    private val before = mutableMapOf<Pair<Lookup?, Path>, () -> Unit>()
-    private val after = mutableMapOf<Pair<Lookup?, Path>, () -> Unit>()
+    private val before = mutableMapOf<LookupAt, () -> Unit>()
+    private val after = mutableMapOf<LookupAt, () -> Unit>()
 
     fun beforeFirst(
         path: Path,
         change: () -> Unit,
     ) {
-        before[null to path] = change
+        before[LookupAt(null, path)] = change
     }
 
     fun afterFirst(
         path: Path,
         change: () -> Unit,
     ) {
-        after[null to path] = change
+        after[LookupAt(null, path)] = change
     }
 
     fun before(
@@ -1212,7 +1215,7 @@ internal class RecordingLookups : WalkLookups {
         path: Path,
         change: () -> Unit,
     ) {
-        before[lookup to path] = change
+        before[LookupAt(lookup, path)] = change
     }
 
     fun after(
@@ -1220,23 +1223,23 @@ internal class RecordingLookups : WalkLookups {
         path: Path,
         change: () -> Unit,
     ) {
-        after[lookup to path] = change
+        after[LookupAt(lookup, path)] = change
     }
 
     /** The lookups before or after which a change was set up but never made. */
-    fun changesNotMade(): List<Pair<Lookup?, Path>> = (before.keys + after.keys).toList()
+    fun changesNotMade(): List<LookupAt> = (before.keys + after.keys).toList()
 
     /** The lookups made of [path], in order. */
-    fun of(path: Path): List<Lookup> = made.filter { it.second == path }.map { it.first }
+    fun of(path: Path): List<Lookup> = made.filter { it.path == path }.mapNotNull { it.lookup }
 
     private fun <T> record(
         lookup: Lookup,
         path: Path,
         look: () -> T,
     ): T {
-        made += lookup to path
-        (before.remove(null to path) ?: before.remove(lookup to path))?.invoke()
-        return look().also { (after.remove(null to path) ?: after.remove(lookup to path))?.invoke() }
+        made += LookupAt(lookup, path)
+        (before.remove(LookupAt(null, path)) ?: before.remove(LookupAt(lookup, path)))?.invoke()
+        return look().also { (after.remove(LookupAt(null, path)) ?: after.remove(LookupAt(lookup, path)))?.invoke() }
     }
 
     override fun isLink(path: Path): Boolean = record(Lookup.IsLink, path) { SystemLookups.isLink(path) }

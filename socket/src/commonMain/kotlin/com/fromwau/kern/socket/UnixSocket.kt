@@ -293,7 +293,7 @@ public class UnixSocket internal constructor(private val connection: Connection)
 }
 
 /** Two sockets connected to each other and to nothing else, as [UnixSocket.pair] makes them. */
-public data class UnixSocketPair(val one: UnixSocket, val other: UnixSocket)
+public class UnixSocketPair(public val one: UnixSocket, public val other: UnixSocket)
 
 /** Where [end] first starts at or after [from], or -1 where it does not appear whole. */
 private fun Buffer.positionOf(

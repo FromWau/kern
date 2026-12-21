@@ -91,11 +91,11 @@ class RenderingTest {
         val hostile = entry.copy(throwable = HostileException())
 
         (val lines = result, val reports) = renderingReports {
-            hostile.toTextLine(TimeZone.UTC.asLocalClock()) to hostile.toJsonLine()
+            Lines(text = hostile.toTextLine(TimeZone.UTC.asLocalClock()), json = hostile.toJsonLine())
         }
 
-        assertContains(lines.first, "scan complete")
-        assertContains(lines.second, "scan complete")
+        assertContains(lines.text, "scan complete")
+        assertContains(lines.json, "scan complete")
         assertEquals(
             listOf(STACK_TRACE_THREW, STACK_TRACE_THREW),
             reports.map { it.lineSequence().first() },
@@ -179,14 +179,14 @@ class RenderingTest {
         )
 
         (val lines = result, val reports) = renderingReports {
-            hostile.toTextLine(TimeZone.UTC.asLocalClock()) to hostile.toJsonLine()
+            Lines(text = hostile.toTextLine(TimeZone.UTC.asLocalClock()), json = hostile.toJsonLine())
         }
 
         val expected = "scan complete value=<toString() threw IllegalStateException> " +
             "iterator=<toString() threw IllegalStateException> " +
             "modified=<toString() threw ConcurrentModificationException>"
-        assertContains(lines.first, expected)
-        assertContains(lines.second, "\"modified\":\"<toString() threw ConcurrentModificationException>\"")
+        assertContains(lines.text, expected)
+        assertContains(lines.json, "\"modified\":\"<toString() threw ConcurrentModificationException>\"")
         val threw = listOf("value", "iterator", "modified").map { key ->
             "kern.logger: could not render field \"$key\": its toString() threw"
         }
@@ -261,6 +261,8 @@ private fun <T> renderingReports(block: () -> T): Rendered<T> {
 }
 
 private data class Rendered<T>(val result: T, val reports: List<String>)
+
+private data class Lines(val text: String, val json: String)
 
 private data class Missing(val id: Int) : ResultError
 

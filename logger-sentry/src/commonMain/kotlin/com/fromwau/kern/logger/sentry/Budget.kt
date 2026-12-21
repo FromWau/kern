@@ -49,6 +49,11 @@ internal class FittedEntry(
     val sinkValues: Map<String, String>,
 )
 
+/** One key and its value as an entry's object takes it. */
+internal data class Keyed<out V : Any>(val key: String, val value: V)
+
+private fun <V : Any> List<Keyed<V>>.toMap(): Map<String, V> = associate { it.key to it.value }
+
 /** One field as [fitToEntryBudget] weighs it on one destination. */
 private class WeighedField(
     val key: String,
@@ -75,16 +80,16 @@ private class WeighedField(
  * [sinkKeys] are neither cut nor left out.
  */
 internal fun fitToEntryBudget(
-    fields: List<Pair<String, Any>>,
-    sinkTexts: List<Pair<String, String>>,
-    sinkKeys: List<Pair<String, String>>,
+    fields: List<Keyed<Any>>,
+    sinkTexts: List<Keyed<String>>,
+    sinkKeys: List<Keyed<String>>,
     destination: Destination,
 ): FittedEntry {
     val budget = destination.budget - OBJECT_OVERHEAD -
-        sinkKeys.sumOf { (val key = first, val value = second) -> destination.keyCost(key, value) + value.jsonCost() } -
-        sinkTexts.sumOf { (val key = first, val text = second) -> destination.keyCost(key, text) }
-    val weighed = fields.map { (val key = first, val value = second) -> WeighedField(key, value, destination) }
-    val sinkTextCosts = sinkTexts.map { (val text = second) -> text.jsonCost() }
+        sinkKeys.sumOf { (val key, val value) -> destination.keyCost(key, value) + value.jsonCost() } -
+        sinkTexts.sumOf { (val key, val text = value) -> destination.keyCost(key, text) }
+    val weighed = fields.map { (val key, val value) -> WeighedField(key, value, destination) }
+    val sinkTextCosts = sinkTexts.map { it.value.jsonCost() }
     val wholeCost = weighed.sumOf { it.fullCost } + sinkTextCosts.sumOf { it.toLong() }
     if (wholeCost <= budget) return FittedEntry(fields.toMap(), (sinkKeys + sinkTexts).toMap())
 
@@ -104,7 +109,7 @@ internal fun fitToEntryBudget(
 
     val kept = weighed.filterNot { it in leftOut }
     val texts = kept.filter { it.isText }.map { CuttableText(it.value as String, it.valueCost, CUT_FLOOR) } +
-        sinkTexts.mapIndexed { i, (val text = second) -> CuttableText(text, sinkTextCosts[i], SINK_TEXT_FLOOR) }
+        sinkTexts.mapIndexed { i, (val text = value) -> CuttableText(text, sinkTextCosts[i], SINK_TEXT_FLOOR) }
     val textBudget = budget - kept.sumOf { it.uncutCost } - leftOutCost(leftOut.size)
     val fitted = cutLargestFirst(texts, textBudget).iterator()
 
@@ -112,7 +117,7 @@ internal fun fitToEntryBudget(
         kept.forEach { field -> put(field.key, if (field.isText) fitted.next() else field.value) }
         if (leftOut.isNotEmpty()) put(LEFT_OUT, leftOutText(leftOut.size))
     }
-    val fittedSinkTexts = sinkTexts.associate { (val key = first) -> key to fitted.next() }
+    val fittedSinkTexts = sinkTexts.associate { it.key to fitted.next() }
     return FittedEntry(fittedFields, sinkKeys.toMap() + fittedSinkTexts)
 }
 
@@ -159,12 +164,15 @@ private fun cutLargestFirst(
 }
 
 /** This text's longest start that fits [cap] with [TRUNCATED] after it, followed by [TRUNCATED]. */
-private fun String.cutTo(cap: Int): String = substring(0, startFitting(cap - truncatedCost).first) + TRUNCATED
+private fun String.cutTo(cap: Int): String = substring(0, startFitting(cap - truncatedCost).end) + TRUNCATED
 
-private fun String.cutCost(cap: Int): Int = startFitting(cap - truncatedCost).second + truncatedCost
+private fun String.cutCost(cap: Int): Int = startFitting(cap - truncatedCost).cost + truncatedCost
 
-/** The end index and [jsonCost] of this text's longest start within [maxCost], never splitting a surrogate pair. */
-private fun String.startFitting(maxCost: Int): Pair<Int, Int> {
+/** Where a text's longest start within a cost ends, and its [jsonCost]. */
+private data class StartFit(val end: Int, val cost: Int)
+
+/** This text's longest start within [maxCost], never splitting a surrogate pair. */
+private fun String.startFitting(maxCost: Int): StartFit {
     var cost = 0
     var index = 0
     while (index < length) {
@@ -174,13 +182,13 @@ private fun String.startFitting(maxCost: Int): Pair<Int, Int> {
         cost += size
         index += if (isPair) 2 else 1
     }
-    return index to cost
+    return StartFit(end = index, cost = cost)
 }
 
 /** A value's size as Sentry receives it: a text escaped inside a JSON string, a number or boolean as its text. */
 private fun Any.jsonCost(): Int = if (this is String) jsonCost() else toString().length
 
-private fun String.jsonCost(): Int = startFitting(Int.MAX_VALUE).second
+private fun String.jsonCost(): Int = startFitting(Int.MAX_VALUE).cost
 
 // Escaped as sentry-java's JSON writer escapes; a lone surrogate counts 3, the most an encoder writes in its place.
 private fun Char.jsonCost(): Int = when (code) {

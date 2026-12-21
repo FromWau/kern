@@ -43,7 +43,7 @@ class FileLockReleaseTest {
             assertEquals("ran", lockThatWillNotRelease().runThenRelease { "ran" })
         }
 
-        assertEquals(listOf(lockFile to "the OS kept the lock"), reported)
+        assertEquals(listOf(ReleaseFailure(lockFile, "the OS kept the lock")), reported)
         lockFile.tryLock().assertSuccess().close()
     }
 
@@ -54,7 +54,7 @@ class FileLockReleaseTest {
 
         val reported = reportedReleaseFailures { assertEquals("early", returnedFrom(lock)) }
 
-        assertEquals(listOf(lockFile to "the OS kept the lock"), reported)
+        assertEquals(listOf(ReleaseFailure(lockFile, "the OS kept the lock")), reported)
     }
 
     private fun returnedFrom(lock: FileLock): String {
@@ -65,10 +65,10 @@ class FileLockReleaseTest {
      * Runs [work] with [FileLocks.onReleaseFailed] recording each failed release in place of printing it, and answers
      * the lock files and failure messages it was told of.
      */
-    private fun reportedReleaseFailures(work: () -> Unit): List<Pair<Path, String?>> {
-        val reported = mutableListOf<Pair<Path, String?>>()
+    private fun reportedReleaseFailures(work: () -> Unit): List<ReleaseFailure> {
+        val reported = mutableListOf<ReleaseFailure>()
         val before = FileLocks.onReleaseFailed
-        FileLocks.onReleaseFailed = { file, failure -> reported += file to failure.message }
+        FileLocks.onReleaseFailed = { file, failure -> reported += ReleaseFailure(file, failure.message) }
         try {
             work()
         } finally {
@@ -116,3 +116,5 @@ class FileLockReleaseTest {
         assertEquals(emptyList(), fileCalls.list(dir))
     }
 }
+
+private data class ReleaseFailure(val file: Path, val message: String?)

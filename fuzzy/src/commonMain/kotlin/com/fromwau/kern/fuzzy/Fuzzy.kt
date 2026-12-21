@@ -85,12 +85,12 @@ public fun didYouMean(
 ): String? {
     val needle = written.lowercase()
     val expected = preferred.toSet()
-    (val first, val rest = second) = (preferred + candidates)
+    (val preferredNames = first, val otherNames = second) = (preferred + candidates)
         .distinct()
         .filter { it != written }
         .map(::Name)
         .partition { it.text in expected }
-    return closest(needle, first, shortestStart = 3) ?: closest(needle, rest, shortestStart = 4)
+    return closest(needle, preferredNames, shortestStart = 3) ?: closest(needle, otherNames, shortestStart = 4)
 }
 
 private class Name(val text: String) {

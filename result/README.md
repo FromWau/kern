@@ -219,12 +219,12 @@ Sometimes you have a list of results, or a list of items to check. Pick by what 
 | `zipAll`           | two or three results     | `Result<T, AllErrors<E>>`        | every one                      |
 
 ```kotlin
-val ports = listOf("80", "443").mapResult(::parsePort)                         // Result<List<Int>, PortError>
-val entries = lines.withIndex().mapResultAll { (val index, val line = value) ->   // every bad line, numbered
+val ports = listOf("80", "443").mapResult(::parsePort)                              // Result<List<Int>, PortError>
+val entries = lines.withIndex().mapResultAll { (val index, val line = value) ->     // every bad line, numbered
     parseLine(line).mapError { RowError(index + 1, it) }
 }
 (val orders = values, val rejected = errors) = lines.map(::parseLine).partition()   // import the good, report the bad
-val saved = orders.mapResultPartial { save(it) }                               // on failure: Partial(done, error)
+val saved = orders.mapResultPartial { save(it) }                                    // on failure: Partial(done, error)
 val config = zipAll(checkPort(raw.port), checkHost(raw.host)) { port, host -> Config(port, host) }
 ```
 

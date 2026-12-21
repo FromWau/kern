@@ -117,8 +117,8 @@ internal fun spawnHelperIn(
         }
     }
     // Another process of this user may have put something else there; only the helper's own bytes run.
-    if (opened.second == hash) return Ok(SpawnHelperFd(opened.first, file))
-    closeFd(opened.first)
+    if (opened.hash == hash) return Ok(SpawnHelperFd(opened.fd, file))
+    closeFd(opened.fd)
     return Err(unusable(HelperProblem.ForeignContent, file))
 }
 
@@ -156,8 +156,11 @@ internal fun unusable(
 /** The [errno] of a call that failed. */
 private class CallFailed(val errno: Int) : ResultError
 
+/** A descriptor [openHelper] opened, with the SHA-256 hex of the bytes read from it. */
+private class OpenedHelper(val fd: Int, val hash: String)
+
 /** [file] opened close-on-exec above the standard three with the hash of the bytes read from that descriptor. */
-private fun openHelper(file: Path): Result<Pair<Int, String>, CallFailed> = Arena.ofConfined().use { arena ->
+private fun openHelper(file: Path): Result<OpenedHelper, CallFailed> = Arena.ofConfined().use { arena ->
     val state = CapturedErrno.allocate(arena)
     val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit
     val opened = Libc.open.invokeWithArguments(state, cString(arena, file.encodedBytes()), flags, 0) as Int
@@ -176,7 +179,7 @@ private fun openHelper(file: Path): Result<Pair<Int, String>, CallFailed> = Aren
             return Err(CallFailed(errno))
         }
     } while (read != 0L)
-    Ok(fd to digest.digest().toHexString())
+    Ok(OpenedHelper(fd, digest.digest().toHexString()))
 }
 
 /**
