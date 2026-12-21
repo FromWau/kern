@@ -24,14 +24,10 @@ class MissingDriveMingwTest {
         val file = Path("$drive:/config/app.toml")
         val asked = mutableListOf<Map<Path, Set<OsString>>>()
 
-        val answers = file.changes(
-            Watch.System(),
-            StandardTestDispatcher(testScheduler),
-            openWaker = { folders, _ ->
-                asked += folders
-                if (folders.keys.all { it.toString().startsWith("$drive:") }) FolderWatch.Missing else FakeWaker()
-            },
-        ).produceIn(backgroundScope)
+        val answers = file.changes(Watch.System(), StandardTestDispatcher(testScheduler)) { folders, _ ->
+            asked += folders
+            if (folders.keys.all { it.toString().startsWith("$drive:") }) FolderWatch.Missing else FakeWaker()
+        }.produceIn(backgroundScope)
         runCurrent()
         // The first answer is what a lookup on a missing drive gives.
         val _ = answers.tryReceive().getOrNull()
