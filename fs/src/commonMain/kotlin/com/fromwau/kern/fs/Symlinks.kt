@@ -98,9 +98,10 @@ private fun Path.notASymlink(): Result<Nothing, FileError> =
 /**
  * Makes this path a symlink to [target]: a relative [target] is read from this path's folder whenever the link is
  * followed, and a [target] that does not exist is allowed. [target] is stored as given, except on Windows, which
- * stores each `/` as `\`, so `sub/b.txt` reads back as `sub\b.txt`; Windows native also stores an absolute [target]
- * of 260 units or more behind `\\?\`, one rooted on no drive, `\name`, so on the drive of the link, and reads it back
- * so. On Windows a drive-relative [target] such as `C:notes.txt` is refused, since Windows would store it as absolute.
+ * stores each `/` as `\`, so `sub/b.txt` reads back as `sub\b.txt`. Windows native also stores an absolute [target]
+ * of 260 units or more behind `\\?\`, and reads it back so; one that long rooted on no drive, such as `\name`, is
+ * stored so on the drive of the link. On Windows a drive-relative [target] such as `C:notes.txt` is refused, since
+ * Windows would store it as absolute.
  *
  * ```kotlin
  * (dirs.data / "current").createSymlink(Path("release-42")).onError { println("no current release: $it") }
