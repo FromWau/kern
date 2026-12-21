@@ -261,8 +261,7 @@ internal actual fun createLink(
 ): Exception? {
     val attributes = GetFileAttributesW(linkedPath(path, target).windowsName())
     val isFolder = attributes != INVALID_FILE_ATTRIBUTES && (attributes and FILE_ATTRIBUTE_DIRECTORY.toUInt()) != 0u
-    // The target is stored as written, and one spelled with `/` would not split there as a link's target.
-    return makeSymlink(path, target.windowsSpelling(), isFolder)
+    return makeSymlink(path, storedLinkTarget(target), isFolder)
 }
 
 @InternalKernApi

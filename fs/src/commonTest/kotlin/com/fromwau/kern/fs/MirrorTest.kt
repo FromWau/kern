@@ -3,8 +3,10 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -609,12 +611,14 @@ class MirrorTest {
 
         val report = root.mirrorTo(out(), symlinks = Symlinks.AsLinks).assertSuccess()
 
+        // Windows stores each `/` of a link's target as `\`.
+        val separator = if (hostFlavour == Flavour.Windows) "\\" else "/"
         val made = mapOf(
-            "current" to "-> sub/b.txt",
+            "current" to "-> sub${separator}b.txt",
             "nowhere" to "-> missing",
             "sub" to "dir",
             "sub/b.txt" to "b",
-            "sub/up" to "-> ../current",
+            "sub/up" to "-> ..${separator}current",
         )
         assertEquals(made, dst.tree())
         val copied = setOf(mirrored("current"), mirrored("nowhere"), mirrored("sub", "b.txt"), mirrored("sub", "up"))

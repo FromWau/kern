@@ -53,6 +53,18 @@ internal fun Path.windowsSpelling(): String {
     return if (isVerbatim()) written else written.replace('/', '\\')
 }
 
+/**
+ * The text Windows native stores as a link's [target]: its [windowsSpelling], and an absolute target of 260 units or
+ * more, which Windows refuses as it is, with its dots resolved behind `\\?\`, as Node stores every absolute target.
+ */
+internal fun storedLinkTarget(target: Path): String {
+    val spelled = target.windowsSpelling()
+    if (spelled.length < LEGACY_MAX_PATH || !target.isAbsolute || target.isVerbatim()) return spelled
+    // Behind `\\?\` Windows takes `.` and `..` as names.
+    val resolved = target.normalizedOrNull() ?: return spelled
+    return verbatimOf(resolved.windowsSpelling())
+}
+
 /** Whether this path starts with the verbatim prefix `\\?\`, behind which Windows takes the name as written. */
 internal fun Path.isVerbatim(): Boolean = when ((components().firstOrNull() as? Component.Prefix)?.prefix) {
     is WindowsPrefix.Verbatim, is WindowsPrefix.VerbatimDisk, is WindowsPrefix.VerbatimUnc -> true

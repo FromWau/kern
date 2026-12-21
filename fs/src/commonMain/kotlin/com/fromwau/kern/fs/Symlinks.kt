@@ -96,9 +96,11 @@ private fun Path.notASymlink(): Result<Nothing, FileError> =
     metadata().flatMap { Err(FileError.NotASymlink(this, typeOf(it))) }
 
 /**
- * Makes this path a symlink to [target], stored as given: a relative [target] is read from this path's folder
- * whenever the link is followed, and a [target] that does not exist is allowed. On Windows a drive-relative [target]
- * such as `C:notes.txt` is refused, since Windows would store it as absolute.
+ * Makes this path a symlink to [target]: a relative [target] is read from this path's folder whenever the link is
+ * followed, and a [target] that does not exist is allowed. [target] is stored as given, except on Windows, which
+ * stores each `/` as `\`, so `sub/b.txt` reads back as `sub\b.txt`; Windows native also stores an absolute [target]
+ * of 260 units or more behind `\\?\`, and reads it back so. On Windows a drive-relative [target] such as
+ * `C:notes.txt` is refused, since Windows would store it as absolute.
  *
  * ```kotlin
  * (dirs.data / "current").createSymlink(Path("release-42")).onError { println("no current release: $it") }
@@ -593,7 +595,7 @@ private fun String.isVerbatimDriveRoot(): Boolean {
 }
 
 /** Rust's `LEGACY_MAX_PATH`: the longest path, its NUL counted, that may lose its verbatim prefix. */
-private const val LEGACY_MAX_PATH = 260
+internal const val LEGACY_MAX_PATH = 260
 
 internal const val VERBATIM_PREFIX = "\\\\?\\"
 

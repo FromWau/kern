@@ -106,6 +106,32 @@ class WindowsRulesTest {
     }
 
     @Test
+    fun `an absolute link target of 260 units or more is stored behind the verbatim prefix`() {
+        val long = "d".repeat(257)
+        assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("C:/$long", Flavour.Windows)))
+        assertEquals(
+            "\\\\?\\UNC\\server\\share\\$long",
+            storedLinkTarget(Path("\\\\server\\share\\$long", Flavour.Windows)),
+        )
+    }
+
+    @Test
+    fun `a long absolute link target loses its dots before it goes behind the verbatim prefix`() {
+        val long = "d".repeat(257)
+        assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("C:\\x\\..\\.\\$long", Flavour.Windows)))
+    }
+
+    @Test
+    fun `a short or relative or verbatim link target is stored with a backslash for each slash only`() {
+        val short = "d".repeat(256)
+        assertEquals("C:\\$short", storedLinkTarget(Path("C:/$short", Flavour.Windows)))
+        val long = "d".repeat(300)
+        assertEquals("..\\$long", storedLinkTarget(Path("../$long", Flavour.Windows)))
+        assertEquals("\\$long", storedLinkTarget(Path("/$long", Flavour.Windows)))
+        assertEquals("\\\\?\\C:\\a/$long", storedLinkTarget(Path("\\\\?\\C:\\a/$long", Flavour.Windows)))
+    }
+
+    @Test
     fun `attributes read as the C runtime reads them as a mode`() {
         val readOnly = WindowsAttribute.READONLY.bit
         val folder = WindowsAttribute.DIRECTORY.bit
