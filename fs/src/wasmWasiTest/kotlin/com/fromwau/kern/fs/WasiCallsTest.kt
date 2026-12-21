@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -23,16 +24,32 @@ class WasiCallsTest {
         assertEquals(FileType.Directory, statAt(preopen, follow = false).fileType())
     }
 
-    /** wasmtime's preview1 `fd_sync` takes only a file's descriptor, though its WASI 0.2 sync takes a folder's. */
+    /**
+     * wasmtime's preview1 `fd_sync` takes only a file's descriptor, though its WASI 0.2 sync takes a folder's; Node's
+     * on Windows answers EPERM, as FlushFileBuffers refuses a folder's handle.
+     */
     @Test
-    fun `fd_sync of a folder works on Node and answers EBADF on wasmtime`() {
+    fun `fd_sync of a folder works on Node on POSIX hosts and answers EPERM on Windows and EBADF on wasmtime`() {
         val fd = openAt(preopen, OpenFlag.DIRECTORY.bit, Right.FOLDER, fdflags = 0, follow = true)
         val errno = try {
             fdSync(fd)
         } finally {
             closeFd(fd, preopen)
         }
-        assertEquals(if (wasiRuntime == WasiRuntime.Node) 0 else Errno.EBADF.wasi, errno)
+        val expected = when {
+            wasiRuntime == WasiRuntime.Wasmtime -> Errno.EBADF.wasi
+            testHostOs == HostOs.Windows -> Errno.EPERM.wasi
+            else -> 0
+        }
+        assertEquals(expected, errno)
+    }
+
+    @Test
+    fun `a folder sync answering EBADF or EPERM is a folder this host cannot sync, not a failure`() {
+        assertEquals(true, folderSyncDone(SUCCESS))
+        assertEquals(true, folderSyncDone(Errno.EBADF.wasi))
+        assertEquals(true, folderSyncDone(Errno.EPERM.wasi))
+        assertEquals(false, folderSyncDone(Errno.EIO.wasi))
     }
 
     /** Node's WASI layer, uvwasi, has no EILSEQ: APFS refusing such a name reaches the module as ENOSYS. */
