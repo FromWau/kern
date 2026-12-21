@@ -96,10 +96,13 @@ internal fun handsPathsInNfd(
 ): Boolean = os == HostOs.Apple.MacOs && (feature < 20 || formD == "" || formD.toBoolean())
 
 private val jdkHandsPathsInNfd: Boolean by lazy {
-    // Asked of macOS alone: Android has no Runtime.version before API 33.
     hostOs == HostOs.Apple.MacOs &&
-        handsPathsInNfd(hostOs, Runtime.version().feature(), System.getProperty("jdk.nio.path.useNormalizationFormD"))
+        handsPathsInNfd(hostOs, javaFeatureVersion(), System.getProperty("jdk.nio.path.useNormalizationFormD"))
 }
+
+/** The running Java's feature release, `17` from `17` and `1` from `1.8`: Android's SDK has no `Runtime.version`. */
+private fun javaFeatureVersion(): Int =
+    System.getProperty("java.specification.version").orEmpty().substringBefore('.').toIntOrNull() ?: 0
 
 /** These UTF-8 bytes composed to NFC, or the bytes as they are when they are not UTF-8. */
 internal fun ByteArray.composedToNfc(): ByteArray {
