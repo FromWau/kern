@@ -113,10 +113,15 @@ jobs:
         if: ${{ failure() && !env.ACT }}
         shell: pwsh
         run: |
-          foreach ($root in Get-Item -Path */build/wasi-root -Force -ErrorAction SilentlyContinue) {
+          foreach ($root in Get-Item -Path */build/wasi-root, */build/wasi-node-root -Force -ErrorAction SilentlyContinue) {
             cmd /c rmdir /s /q "$root"
             if (Test-Path -LiteralPath $root) { Write-Output "::warning::$root is still there" }
           }
+      # Run 50695905678 found no mocha in build/js/node_modules though the install passed: keep what it left.
+      - name: List what the JS install left
+        if: ${{ failure() && !env.ACT }}
+        shell: pwsh
+        run: Get-ChildItem build/js/node_modules -Name -ErrorAction SilentlyContinue | Out-File build/js-node-modules.txt
       - uses: actions/upload-artifact@v7
         if: ${{ failure() && !env.ACT }}
         with:
@@ -124,6 +129,9 @@ jobs:
           path: |
             **/build/reports/tests/
             **/build/test-results/
+            build/js/package.json
+            build/js/yarn.lock
+            build/js-node-modules.txt
           retention-days: 14
 
   wasmtime:
