@@ -391,7 +391,8 @@ private fun entriesUnder(
     val pending = ArrayDeque<Judged>()
     // Each link to a folder, in the order met, taken once no real folder is left, so a folder is walked under its own
     // path before any link reaches it.
-    val linkedFolders = ArrayDeque<WalkEntry.Folder>()
+    // Each with the folder it was listed in, which it is resolved from again when judged.
+    val linkedFolders = ArrayDeque<Pair<WalkEntry.Folder, RealFolder>>()
     val symlinks = rules.symlinks
     val rootReal = lookups.realOrNull(root)
     val realRoot = rootReal ?: root
@@ -446,7 +447,7 @@ private fun entriesUnder(
                                 )
                                 when (step) {
                                     is WalkStep.Folder -> subdirectories += step.judged(throughLink, above)
-                                    is WalkStep.LinkedFolder -> linkedFolders += step.entry
+                                    is WalkStep.LinkedFolder -> linkedFolders += step.entry to listedIn
                                     is WalkStep.Yielded -> yielded += step.yielded(child, childRelative)
                                 }
                             }
@@ -485,8 +486,16 @@ private fun entriesUnder(
                 yield(Ok(WalkEntry.Skipped(next.entry.path, next.entry.relative, WalkSkip.Changed)))
                 continue
             }
-            val link = linkedFolders.removeFirstOrNull() ?: break
-            when (val step = link.path.walkStep(link.relative, entered, linksStayIn, rules, deferLinks = false)) {
+            val (link, listedIn) = linkedFolders.removeFirstOrNull() ?: break
+            val step = link.path.walkStep(
+                link.relative,
+                entered,
+                linksStayIn,
+                rules,
+                deferLinks = false,
+                inFolder = listedIn,
+            )
+            when (step) {
                 // Checked by where it resolves, since a link, it or one above it, was followed to reach it.
                 is WalkStep.Folder if step.viaLink -> pending.addFirst(step.judged(throughLink = true, above = null))
                 is WalkStep.LinkedFolder -> error("a link to a folder is judged when the walk comes back to it")
