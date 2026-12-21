@@ -37,13 +37,14 @@ class ShutdownJvmTest {
     }
 
     @Test
-    fun `SIGHUP exits 129 and on Windows a hangup arrives as a terminate`() {
+    fun `SIGHUP exits 129`() {
+        if (hostOs == HostOs.Windows) return println(NO_SIGHUP)
         val child = Child.start("handle")
-        child.signal(hangup.signal)
+        child.signal("HUP")
 
         val exit = child.finish()
-        assertEquals(hangup.code, exit.code, exit.toString())
-        assertTrue("handled ${hangup.request}" in exit.lines.single { it.startsWith("handled") }, exit.toString())
+        assertEquals(129, exit.code, exit.toString())
+        assertTrue("handled Hangup" in exit.lines.single { it.startsWith("handled") }, exit.toString())
     }
 
     @Test
@@ -99,7 +100,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `a hangup ignored at start stays ignored while a terminate is handled`() {
-        if (hostOs == HostOs.Windows) return println("skipped: the JVM on Windows has no SIGHUP to ignore")
+        if (hostOs == HostOs.Windows) return println(NO_SIGHUP)
         val child = Child.start("handle", ignoredAtStart = "HUP")
         child.signal("HUP")
         child.signal("TERM")
@@ -172,12 +173,13 @@ class ShutdownJvmTest {
 
     @Test
     fun `a stop records a hangup`() {
+        if (hostOs == HostOs.Windows) return println(NO_SIGHUP)
         val child = Child.start("stop")
-        child.signal(hangup.signal)
+        child.signal("HUP")
 
         val exit = child.finish()
-        assertEquals(hangup.code, exit.code, exit.toString())
-        assertEquals(listOf("job finished after ${hangup.request}"), exit.lines.drop(1), exit.toString())
+        assertEquals(129, exit.code, exit.toString())
+        assertEquals(listOf("job finished after Hangup"), exit.lines.drop(1), exit.toString())
     }
 
     @Test
@@ -193,13 +195,6 @@ class ShutdownJvmTest {
 
     /** A request as it reaches the JVM: by [signal], handled as [request], ending the process with [code]. */
     private data class Delivered(val signal: String, val request: ShutdownRequest, val code: Int)
-
-    // The JVM on Windows has no SIGHUP: it raises SIGTERM for a console close, a logoff and a shutdown.
-    private val hangup = if (hostOs == HostOs.Windows) {
-        Delivered("TERM", ShutdownRequest.Terminate, 143)
-    } else {
-        Delivered("HUP", ShutdownRequest.Hangup, 129)
-    }
 
     // Under -Xrs a Windows JVM reserves INT and TERM; it has no SIGHUP to reserve.
     private val reservedUnderXrs = if (hostOs == HostOs.Windows) {
@@ -568,3 +563,6 @@ internal class Child(private val process: Process, private val stderrFile: File)
         }
     }
 }
+
+// The JVM on Windows raises SIGTERM for a console close, a logoff and a shutdown, so no hangup can reach it.
+private const val NO_SIGHUP = "skipped: the JVM on Windows has no SIGHUP"
