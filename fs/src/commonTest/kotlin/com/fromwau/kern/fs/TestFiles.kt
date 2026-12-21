@@ -296,6 +296,10 @@ internal fun foldersUnderPathMax(
     name: String,
 ): Int = (hostPathMaxBytes - from.toString().encodeToByteArray().size - 64) / (name.encodeToByteArray().size + 1)
 
+/** Why a test that needs a removed root's file key kept from a new folder checks nothing under WASI. */
+internal const val NO_ROOT_HELD_UNDER_WASI =
+    "skipped: under WASI a writer holds no root open, so a new folder may take a removed root's file key"
+
 /** Why a test of a writer's held root checks nothing where [rootsHeldOpen] is false. */
 internal const val NO_ROOT_HELD = "skipped: a writer holds no root open on Windows or WASI"
 

@@ -50,15 +50,21 @@ class WalkPastPathMaxTest {
         val seen = walked.map { step ->
             when (step) {
                 is Result.Success -> when (val entry = step.value) {
-                    is WalkEntry.Skipped -> "${entry.relative} skipped ${entry.why}"
-                    else -> "${entry.relative} ${entry::class.simpleName}"
+                    is WalkEntry.Skipped -> entry.relative to "skipped ${entry.why}"
+                    else -> entry.relative to entry::class.simpleName
                 }
-                is Result.Error -> "${step.error.relative} failed ${step.error.error}"
+                is Result.Error -> step.error.relative to "failed ${step.error.error}"
             }
         }
+        val expected = listOf(
+            Path("deep") to "Folder",
+            Path("deep", "f") to "File",
+            Path("deep", "inner") to "Folder",
+            Path("deep", "inner", "g") to "File",
+        )
         assertEquals(
-            listOf("deep Folder", "deep/f File", "deep/inner Folder", "deep/inner/g File"),
-            seen.sorted(),
+            expected.sortedBy { it.toString() },
+            seen.sortedBy { it.toString() },
             "walked under $deep",
         )
     }
