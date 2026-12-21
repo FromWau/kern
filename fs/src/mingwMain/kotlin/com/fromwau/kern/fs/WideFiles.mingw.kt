@@ -7,7 +7,6 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
@@ -33,18 +32,18 @@ internal fun Path.windowsName(): String {
     val written = windowsSpelling()
     // GetFullPathNameW would trim a trailing dot or space even behind the prefix, which is there to keep them.
     if (isVerbatim()) return written
-    return memScoped { prefixed(written) }
+    return fullPathOrNull(written)?.let(::verbatimOf) ?: written
 }
 
 /** This path as fs's own wide calls take it, for a kern module that makes such a call itself. */
 @InternalKernApi
 public fun Path.systemName(): String = windowsName()
 
-private fun MemScope.prefixed(written: String): String {
+/** What `GetFullPathNameW` makes of [text], or null when it fails or the result does not fit. */
+internal fun fullPathOrNull(text: String): String? = memScoped {
     val buffer = allocArray<WCHARVar>(LONGEST_PATH)
-    val length = GetFullPathNameW(written, LONGEST_PATH.convert(), buffer, null)
-    if (length == 0u || length >= LONGEST_PATH.convert<UInt>()) return written
-    return verbatimOf(buffer.toKStringFromUtf16())
+    val length = GetFullPathNameW(text, LONGEST_PATH.convert(), buffer, null)
+    if (length == 0u || length >= LONGEST_PATH.convert<UInt>()) null else buffer.toKStringFromUtf16()
 }
 
 /** fs's calls by path, made through the wide Windows APIs. */

@@ -55,7 +55,7 @@ import com.fromwau.kern.fs.win32.kern_fs_RenamePosix as RenamePosix
 // Unverified on Windows. The link's own reparse data is read rather than where it leads, and a relative target stays
 // relative. A write follows a dangling link through this; one whose target exists it writes through in place.
 internal actual fun readLinkTarget(path: Path): OsString =
-    OsString(plainSpelling(linkTextOf(reparseDataOf(path), path)))
+    OsString(userSpelling(linkTextOf(reparseDataOf(path), path), ::fullPathOrNull))
 
 /** The target the link's reparse [data], read at [path], holds, as [linkTargetOf] reads it. */
 private fun linkTextOf(
@@ -307,7 +307,7 @@ internal actual fun realPath(path: Path): Path {
             }
             onOwnDrive ?: throw windowsFailure(error, path)
         }
-        return Path(plainSpelling(final))
+        return Path(userSpelling(final, ::fullPathOrNull))
     } finally {
         CloseHandle(handle)
     }

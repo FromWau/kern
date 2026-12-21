@@ -25,7 +25,7 @@ class ReparsePointsMingwTest {
         assertEquals(Ok(FileType.Symlink), junction.fileType(followLinks = false))
         assertEquals(Ok(FileType.Directory), junction.fileType())
         assertEquals(Ok(true), junction.isSymlink())
-        assertEquals(Ok(Path(plainSpelling(target.windowsName()))), junction.readSymlink())
+        assertEquals(Ok(Path(userSpelling(target.windowsName(), ::fullPathOrNull))), junction.readSymlink())
     }
 
     @Test

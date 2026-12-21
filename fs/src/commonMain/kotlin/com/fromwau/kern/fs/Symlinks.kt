@@ -482,19 +482,32 @@ internal fun resolvedFrom(
 }
 
 /**
- * A path Windows read back, such as a final path or a link target, in its plain spelling with `/` between names, so
- * one file has one Path and a target written `sub/b.txt` reads back so: `\\?\C:\x` reads `C:/x` and
- * `\\?\UNC\server\share\x` reads `//server/share/x`. A verbatim path on neither a drive nor a share, such as
- * `\\?\Volume{…}\x`, has no plain spelling and is kept as read, since `/` is no separator after its prefix.
+ * A path Windows read back, such as a final path or a link target, as Rust's `std` hands it on: a verbatim
+ * `\\?\C:\x` reads `C:\x` and `\\?\UNC\server\share\x` reads `\\server\share\x`, where the path is shorter than 260
+ * units with its NUL and [fullPathOf], `GetFullPathNameW`, reads the plain spelling back unchanged; any other path,
+ * a relative link target among them, is kept as read, `\` and `/` alike.
  */
-internal fun plainSpelling(windows: String): String {
-    val verbatim = windows.removePrefix(VERBATIM_PREFIX)
-    return when {
-        windows.startsWith(VERBATIM_UNC_PREFIX) -> "//" + windows.removePrefix(VERBATIM_UNC_PREFIX).replace('\\', '/')
-        verbatim == windows || verbatim.getOrNull(1) == ':' -> verbatim.replace('\\', '/')
-        else -> windows
+internal fun userSpelling(
+    windows: String,
+    fullPathOf: (String) -> String?,
+): String {
+    if (windows.length + 1 > LEGACY_MAX_PATH) return windows
+    val plain = when {
+        windows.startsWith(VERBATIM_UNC_PREFIX) -> "\\\\" + windows.removePrefix(VERBATIM_UNC_PREFIX)
+        windows.startsWith(VERBATIM_PREFIX) && windows.isVerbatimDriveRoot() -> windows.removePrefix(VERBATIM_PREFIX)
+        else -> return windows
     }
+    return if (fullPathOf(plain) == plain) plain else windows
 }
+
+/** Whether this verbatim path names a drive's root or below, `\\?\C:\…`. */
+private fun String.isVerbatimDriveRoot(): Boolean {
+    val drive = removePrefix(VERBATIM_PREFIX)
+    return drive.length >= 3 && drive[1] == ':' && drive[2] == '\\'
+}
+
+/** Rust's `LEGACY_MAX_PATH`: the longest path, its NUL counted, that may lose its verbatim prefix. */
+private const val LEGACY_MAX_PATH = 260
 
 internal const val VERBATIM_PREFIX = "\\\\?\\"
 

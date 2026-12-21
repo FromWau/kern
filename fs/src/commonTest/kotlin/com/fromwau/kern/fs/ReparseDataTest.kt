@@ -15,24 +15,24 @@ class ReparseDataTest {
     }
 
     @Test
-    fun `an absolute symlink reads back its target without the NT prefix`() {
+    fun `an absolute symlink reads back its target with the NT prefix turned verbatim as Rust does`() {
         val data = reparseData(SYMLINK_TAG, substitute = "\\??\\C:\\data\\a.txt", print = "C:\\data\\a.txt", flags = 0)
 
-        assertEquals("C:\\data\\a.txt", linkTargetOf(data, data.size))
+        assertEquals("\\\\?\\C:\\data\\a.txt", linkTargetOf(data, data.size))
     }
 
     @Test
     fun `a symlink reads its substitute name when the print name shows something else`() {
         val data = reparseData(SYMLINK_TAG, substitute = "\\??\\C:\\data", print = "my data", flags = 0)
 
-        assertEquals("C:\\data", linkTargetOf(data, data.size))
+        assertEquals("\\\\?\\C:\\data", linkTargetOf(data, data.size))
     }
 
     @Test
-    fun `an absolute symlink to a share reads its substitute name as a UNC path`() {
+    fun `an absolute symlink to a share reads its substitute name as a verbatim UNC path`() {
         val data = reparseData(SYMLINK_TAG, substitute = "\\??\\UNC\\server\\share\\a", print = "", flags = 0)
 
-        assertEquals("\\\\server\\share\\a", linkTargetOf(data, data.size))
+        assertEquals("\\\\?\\UNC\\server\\share\\a", linkTargetOf(data, data.size))
     }
 
     @Test
@@ -51,17 +51,17 @@ class ReparseDataTest {
     }
 
     @Test
-    fun `a symlink without a print name reads its substitute name without the NT prefix`() {
+    fun `a symlink without a print name reads its substitute name with the verbatim prefix`() {
         val data = reparseData(SYMLINK_TAG, substitute = "\\??\\C:\\data", print = "", flags = 0)
 
-        assertEquals("C:\\data", linkTargetOf(data, data.size))
+        assertEquals("\\\\?\\C:\\data", linkTargetOf(data, data.size))
     }
 
     @Test
     fun `a junction reads back its target from the shorter mount point layout`() {
         val data = reparseData(MOUNT_POINT_TAG, substitute = "\\??\\C:\\data", print = "C:\\data", flags = null)
 
-        assertEquals("C:\\data", linkTargetOf(data, data.size))
+        assertEquals("\\\\?\\C:\\data", linkTargetOf(data, data.size))
     }
 
     @Test

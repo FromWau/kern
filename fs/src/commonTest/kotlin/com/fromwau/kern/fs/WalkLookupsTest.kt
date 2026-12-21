@@ -782,7 +782,7 @@ class WalkLookupsTest {
 
     /**
      * The file system's lookups with each real path spelled so it is not its folder's spelling joined with its name, as
-     * on Windows, where a real path has backslashes and a join puts `/`.
+     * a system may spell it, so a walk that compares real paths by text and not by components fails.
      */
     private val respelling = object : WalkLookups by SystemLookups {
         override fun realOrNull(path: Path) = SystemLookups.realOrNull(path)?.respelled()
