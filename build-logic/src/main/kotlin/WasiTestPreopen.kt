@@ -53,13 +53,14 @@ private class MakeFolderAction(private val folder: File) : Action<Task> {
 
 /**
  * Writes `ok.txt` and `caf\xE9.txt` into [folder], since a guest on wasmtime cannot make a name not in UTF-8; only
- * `ok.txt` on macOS, whose APFS refuses the other.
+ * `ok.txt` on macOS, whose APFS refuses the other, and on Windows, whose UTF-16 names would hold U+FFFD for the byte.
  */
 private class MakeUnlistableFolderAction(private val folder: File) : Action<Task> {
     override fun execute(task: Task) {
         folder.mkdirs()
         folder.resolve("ok.txt").writeText("ok")
-        if (System.getProperty("os.name").startsWith("Mac")) return
+        val os = System.getProperty("os.name")
+        if (os.startsWith("Mac") || os.startsWith("Windows")) return
         // A file URI carries the byte E9 as is; a java.io name would be encoded from UTF-16 instead.
         val folderUri = folder.toPath().toUri().toASCIIString().trimEnd('/')
         Files.write(java.nio.file.Path.of(URI("$folderUri/caf%E9.txt")), ByteArray(0))
