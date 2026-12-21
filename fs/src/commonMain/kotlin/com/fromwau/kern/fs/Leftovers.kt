@@ -275,12 +275,14 @@ private class ListedTree(
  * This folder with its entries, and every folder [depth] levels below it with theirs, not following a link to a
  * folder and putting one below that cannot be listed into [ListedTree.unlisted]; or what listing this folder answers.
  */
+private data class PendingFolder(val folder: Path, val level: Int)
+
 private fun Path.listedTree(depth: Int): Result<ListedTree, FileError> {
     val listed = mutableListOf<ListedFolder>()
     val unlisted = mutableListOf<ScanFailure>()
-    val pending = ArrayDeque(listOf(this to 0))
+    val pending = ArrayDeque(listOf(PendingFolder(this, 0)))
     while (pending.isNotEmpty()) {
-        val (folder, level) = pending.removeFirst()
+        (val folder, val level) = pending.removeFirst()
         val entries = when (val read = folder.list()) {
             is Result.Success -> read.value
             is Result.Error -> {
@@ -292,7 +294,7 @@ private fun Path.listedTree(depth: Int): Result<ListedTree, FileError> {
         }
         val entered = level < depth
         listed += ListedFolder(folder, entries, entered)
-        if (entered) pending += entries.filter { it.isFolderToScan() }.map { it to level + 1 }
+        if (entered) pending += entries.filter { it.isFolderToScan() }.map { PendingFolder(it, level + 1) }
     }
     return Ok(ListedTree(listed, unlisted))
 }
@@ -362,7 +364,7 @@ public data class LeftoverScan(
      * when the file has no other. The oldest is listed first.
      *
      * ```kotlin
-     * for ((file, oldest) in scan.oldestBackups()) println("$file: restore ${oldest.copy} first")
+     * for ((val file = key, val oldest = value) in scan.oldestBackups()) println("$file: restore ${oldest.copy} first")
      * ```
      *
      * @param throughLinks also takes in the backups in [LeftoverScan.throughLinks], as [byFile] takes them in, so a
@@ -370,10 +372,10 @@ public data class LeftoverScan(
      */
     public fun oldestBackups(throughLinks: Boolean = false): Map<Path, Leftover.Backup> =
         byFile(throughLinks)
-            .mapNotNull { (file, leftovers) ->
+            .mapNotNull { (val file = key, val leftovers = value) ->
                 leftovers.filterIsInstance<Leftover.Backup>().firstOrNull()?.let { file to it }
             }
-            .sortedWith(compareBy(OLDEST_FIRST) { (_, backup) -> backup })
+            .sortedWith(compareBy(OLDEST_FIRST) { (val backup = second) -> backup })
             .toMap()
 
     /**
@@ -385,19 +387,19 @@ public data class LeftoverScan(
      * link leads to are two entries.
      *
      * ```kotlin
-     * for ((file, leftovers) in scan.byFile()) println("$file: ${leftovers.size} left over")
+     * for ((val file = key, val leftovers = value) in scan.byFile()) println("$file: ${leftovers.size} left over")
      * ```
      *
      * @param throughLinks also takes in [LeftoverScan.throughLinks], which lie wherever the links lead, for an app
      *   whose files may be symlinks, so a file reached both directly and through a link is one entry.
      */
     public fun byFile(throughLinks: Boolean = false): Map<Path, List<Leftover>> {
-        val groups = LinkedHashMap<Path, Pair<Path, MutableList<Leftover>>>()
+        val groups = LinkedHashMap<Path, FileLeftovers>()
         for (leftover in (if (throughLinks) found + this.throughLinks else found).sortedWith(OLDEST_FIRST)) {
             val file = leftover.file ?: continue
-            groups.getOrPut(leftover.sameFileKey(file)) { file to mutableListOf() }.second += leftover
+            groups.getOrPut(leftover.sameFileKey(file)) { FileLeftovers(file, mutableListOf()) }.leftovers += leftover
         }
-        return groups.values.associate { (file, leftovers) -> file to leftovers }
+        return groups.values.associate { (val file, val leftovers) -> file to leftovers }
     }
 
     public companion object {
@@ -660,3 +662,5 @@ public object LeftoverNames {
 
 /** Where the id can start at the earliest: after the leading dot, a one-character file name and a dot. */
 private const val MIN_ID_START = 3
+
+private data class FileLeftovers(val file: Path, val leftovers: MutableList<Leftover>)

@@ -72,7 +72,7 @@ class FileWritesTest {
     fun `a modifiedAt is kept as asked or the write fails`() {
         val times = listOf(Instant.parse("1601-01-01T00:00:00Z"), Instant.parse("1600-12-31T23:59:59Z"))
 
-        for ((index, time) in times.withIndex()) {
+        for ((val index, val time = value) in times.withIndex()) {
             val file = dir / "old-$index.txt"
             val kept = file.writeText("dated", modifiedAt = time).map { file.info().assertSuccess().modifiedAt }
 

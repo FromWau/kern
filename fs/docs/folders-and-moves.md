@@ -66,7 +66,7 @@ fun AppDirs.install(
     cache.writer().bind().use { packages ->
         packages.createDirectoryAtomically("$name/$version") { stage ->
             // A name such as ../evil is InvalidRelativePath, written nowhere, and the stage then goes.
-            for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
+            for ((val file = key, val bytes = value) in files) stage.writeBytes(file, bytes).bind()
         }.bind()
     }
 }
@@ -88,7 +88,7 @@ fun AppDirs.installLeavingOut(
 ): EmptyResult<FileError> = result {
     cache.writer().bind().use { packages ->
         packages.createDirectoryAtomically("$name/$version") { stage ->
-            for ((file, bytes) in files) {
+            for ((val file = key, val bytes = value) in files) {
                 stage.writeBytes(file, bytes).onError { failure ->
                     if (failure is FileError.NameRefused) {
                         println("left out $file: $failure")
@@ -113,7 +113,7 @@ fun AppDirs.installLeavingOut(
 fun AppDirs.installHooks(hooks: Map<String, String>): EmptyResult<FileError> = result {
     data.writer().bind().use { tools ->
         tools.createDirectoryAtomically("tool") { stage ->
-            for ((name, script) in hooks) {
+            for ((val name = key, val script = value) in hooks) {
                 stage.writeText("hooks/$name", script, executable = true)
                     .onError { println("hooks/$name not written: $it") }
                     .bind()
@@ -141,7 +141,7 @@ suspend fun AppDirs.installLocked(
         (cache / "packages").writer().bind().use { packages ->
             locks.awaitLock("$name/$version.lock", wait = 30.seconds) {
                 packages.createDirectoryAtomically("$name/$version") { stage ->
-                    for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
+                    for ((val file = key, val bytes = value) in files) stage.writeBytes(file, bytes).bind()
                 }.orElse { failure ->
                     val installed = failure is FileError.AlreadyExists && failure.type == FileType.Directory
                     if (installed) Ok(Unit) else Err(failure)

@@ -191,7 +191,7 @@ class AppendingJvmTest {
         RandomAccessFile(file.toString(), "rw").use { it.setLength(256L shl 30) }
         val opened = file.openAppend().assertSuccess()
 
-        val (last, took) = measureTimedValue { opened.lastByte() }
+        (val last = value, val took = duration) = measureTimedValue { opened.lastByte() }
         opened.close()
 
         assertEquals(Ok(0.toByte()), last)

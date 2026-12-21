@@ -834,7 +834,10 @@ class WriterTest {
         val placed = root / "s"
         val up = Err(FileError.Escapes(placed / "up" / "g", boundary = placed, resolved = root))
         val out = Err(FileError.Escapes(placed / "out" / "h", boundary = placed, resolved = outsideReal))
-        assertEquals(Ok(Triple(Ok(WriteWay.Renamed), up, out)), built.map { (f, g, h) -> Triple(f.way(), g, h) })
+        assertEquals(
+            Ok(Triple(Ok(WriteWay.Renamed), up, out)),
+            built.map { (val f = first, val g = second, val h = third) -> Triple(f.way(), g, h) },
+        )
         assertEquals(root, stage.parentOrNull())
         assertEquals("x", (rootPath / "s" / "f").readRaw())
         assertFalse(followedExists(rootPath / "g"))
@@ -1106,8 +1109,8 @@ class WriterTest {
             "aboveBoundary" to false,
         )
 
-        val checked = targets.mapValues { (_, target) -> linkedNamesBelow(root, root / "sub", target) != null }
-        val followed = targets.mapValues { (label, target) ->
+        val checked = targets.mapValues { (val target = value) -> linkedNamesBelow(root, root / "sub", target) != null }
+        val followed = targets.mapValues { (val label = key, val target = value) ->
             (rootPath / "sub" / label).createSymlink(target).assertSuccess()
             writer.readText("sub/$label").let { it !is Result.Error || it.error !is FileError.Escapes }
         }

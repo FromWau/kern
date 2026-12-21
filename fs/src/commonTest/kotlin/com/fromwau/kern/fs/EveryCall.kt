@@ -79,7 +79,7 @@ internal fun everyPlainCall(path: Path): Map<String, () -> Any?> = mapOf(
 )
 
 /** What each of [calls] answered, or what it threw, by name. */
-internal fun answersOf(calls: Map<String, () -> Any?>): Map<String, Any?> = calls.mapValues { (_, call) ->
+internal fun answersOf(calls: Map<String, () -> Any?>): Map<String, Any?> = calls.mapValues { (val call = value) ->
     try {
         call()
     } catch (e: Throwable) {

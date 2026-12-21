@@ -54,7 +54,7 @@ private fun topLevelNames(printed: String): Set<String> {
     val names = mutableSetOf<String>()
     var depth = 0
     var start = -1
-    for ((index, char) in printed.withIndex()) {
+    for ((val index, val char = value) in printed.withIndex()) {
         when (char) {
             '(', '[' -> depth++
             ')', ']' -> depth--

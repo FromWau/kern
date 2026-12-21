@@ -128,7 +128,7 @@ This scans config, data, state and runtime recursively. It skips `cache`.
 ```kotlin
 dirs.config.writer().getOrElse { return report(it) }.use { config ->
     val scan = config.leftovers().getOrElse { return report(it) }
-    for ((file, leftovers) in scan.byFile()) {
+    for ((val file = key, val leftovers = value) in scan.byFile()) {
         val backups = leftovers.filterIsInstance<Leftover.Backup>()
         val oldest = backups.firstOrNull() ?: continue
         if (!confirm("$file may be cut short; restore it?")) continue
@@ -151,7 +151,7 @@ place.
 (dirs.data / "notes").writer().getOrElse { return report(it) }.use { notes ->
     val scan = notes.leftovers().getOrElse { return report(it) }
     val byFile = scan.byFile(throughLinks = true)
-    for ((file, oldest) in scan.oldestBackups(throughLinks = true)) {
+    for ((val file = key, val oldest = value) in scan.oldestBackups(throughLinks = true)) {
         if (!confirm("restore $file?")) continue
         notes.restore(oldest, throughLinks = true).onError {
             report(it)

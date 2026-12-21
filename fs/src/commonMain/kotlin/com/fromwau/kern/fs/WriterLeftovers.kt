@@ -11,6 +11,7 @@ import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
 import com.fromwau.kern.result.onError
+import kotlinx.io.RawSource
 import kotlinx.io.buffered
 
 /**
@@ -102,14 +103,13 @@ public fun Writer.restore(
             return@named Err(FileError.NotRegularFile(backup.file, fileType))
         }
         val fileGone = fileType == null
-        val opened = try {
+        (val source, val permissions) = try {
             // The backup carries the file's mode from when it was made, which a file made afresh would not get.
             val permissions = if (fileGone) copy.level.permissionBits(copy.name) else null
-            copy.level.openSource(copy.name) to permissions
+            OpenedBackup(copy.level.openSource(copy.name), permissions)
         } catch (e: Exception) {
             return@named Err(e.lookUpError(backup.copy))
         }
-        val (source, permissions) = opened
         val failed = source.buffered().use { read ->
             read.putBackInto { file.level.openSink(file.name, append = false, permissions) }
         }
@@ -169,3 +169,5 @@ internal fun Writer.clearAndRemoveRoot(): EmptyResult<FileError> {
     clearRoot().onError { return if (root.isVacant()) Ok(Unit) else Err(it) }
     return root.delete().orIfNotFound { }
 }
+
+private data class OpenedBackup(val source: RawSource, val permissions: Int?)

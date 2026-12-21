@@ -185,7 +185,9 @@ report.failures.forEach { warn(it.error) }
 report.removalsDeclined
     .mapNotNull { it.why as? RemovalReason.AtPassedOver }
     .groupBy { it.place }
-    .forEach { (place, kept) -> println("kept the old copy at $place: ${kept.size} entries") }
+    .forEach { (val place = key, val kept = value) ->
+        println("kept the old copy at $place: ${kept.size} entries")
+    }
 ```
 
 - Each link in `projects` is made in the backup with its target as written. That is what `AsLinks`, the default,
@@ -242,7 +244,7 @@ val report = stickFolder.writer(create = false).getOrElse { return warn(it) }.us
 }
 val leftAlone = report.held.map { it.relative } + report.failures.map { it.relative } +
     report.removalsDeclined.map { it.path }
-for ((relative, stamps) in lastRun) {
+for ((val relative = key, val stamps = value) in lastRun) {
     if (generateSequence(relative) { it.parentOrNull() }.any { it in leftAlone }) copies[relative] = stamps
 }
 ```

@@ -126,7 +126,9 @@ class DocsTasksJvmTest {
         report.removalsDeclined
             .mapNotNull { it.why as? RemovalReason.AtPassedOver }
             .groupBy { it.place }
-            .forEach { (place, kept) -> println("kept the old copy at $place: ${kept.size} entries") }
+            .forEach { (val place = key, val kept = value) ->
+                println("kept the old copy at $place: ${kept.size} entries")
+            }
         read = report
     }
 
@@ -927,7 +929,7 @@ class DocsTasksJvmTest {
     private fun recover(data: Writer) {
         val scan = data.leftovers(depth = Int.MAX_VALUE).getOrElse { return warn(it) }
         val oldest = scan.oldestBackups(throughLinks = true)
-        for ((file, leftovers) in scan.byFile(throughLinks = true)) {
+        for ((val file = key, val leftovers = value) in scan.byFile(throughLinks = true)) {
             val backup = oldest[file]
             if (backup != null) {
                 data.restore(backup, throughLinks = true).onError {
@@ -991,7 +993,7 @@ class DocsTasksJvmTest {
         (dirs.data / "notes").writer().getOrElse { return report(it) }.use { notes ->
             val scan = notes.leftovers().getOrElse { return report(it) }
             val byFile = scan.byFile(throughLinks = true)
-            for ((file, oldest) in scan.oldestBackups(throughLinks = true)) {
+            for ((val file = key, val oldest = value) in scan.oldestBackups(throughLinks = true)) {
                 if (!confirm("restore $file?")) continue
                 notes.restore(oldest, throughLinks = true).onError {
                     report(it)
@@ -1177,7 +1179,7 @@ class DocsTasksJvmTest {
         }
         val leftAlone = report.held.map { it.relative } + report.failures.map { it.relative } +
             report.removalsDeclined.map { it.path }
-        for ((relative, stamps) in lastRun) {
+        for ((val relative = key, val stamps = value) in lastRun) {
             if (generateSequence(relative) { it.parentOrNull() }.any { it in leftAlone }) copies[relative] = stamps
         }
         read = report

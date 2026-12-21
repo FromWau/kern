@@ -350,7 +350,7 @@ that is `755`, or narrower as the umask says. Under a private one it is `700`.
 ```kotlin
 val scan = data.leftovers(depth = Int.MAX_VALUE).getOrElse { return warn(it) }
 val oldest = scan.oldestBackups(throughLinks = true)
-for ((file, leftovers) in scan.byFile(throughLinks = true)) {
+for ((val file = key, val leftovers = value) in scan.byFile(throughLinks = true)) {
     val backup = oldest[file]
     if (backup != null) {
         data.restore(backup, throughLinks = true).onError {

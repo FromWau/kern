@@ -171,7 +171,7 @@ On Windows it answers `NotWtf8` for bytes that are not WTF-8, as a record read f
 ### Check a relative path from a manifest
 
 ```kotlin
-for ((entry, bytes) in manifest) {
+for ((val entry = key, val bytes = value) in manifest) {
     entry.relativePathProblem()?.let { problem ->
         return println("$entry is not a path in the package: $problem")
     }

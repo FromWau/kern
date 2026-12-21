@@ -161,7 +161,7 @@ internal fun verbatimDrivePathOf(
     ntPath: String,
     drives: Map<Char, String>,
 ): String? {
-    for ((letter, device) in drives.entries.sortedBy { it.key }) {
+    for ((val letter = key, val device = value) in drives.entries.sortedBy { it.key }) {
         val rest = ntPath.removePrefix(device)
         // Only at a name's end: \Device\HarddiskVolume3 does not hold \Device\HarddiskVolume30.
         if (rest != ntPath && (rest.isEmpty() || rest.startsWith('\\'))) return "$VERBATIM_PREFIX$letter:$rest"
