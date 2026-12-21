@@ -1,8 +1,11 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -111,5 +114,36 @@ class CanonicalPathTest {
         links.make(dir / "second", Path("third"))
 
         assertEquals(Ok(real / "third" / "a.txt"), (dir / "first" / "a.txt").canonicalPath())
+    }
+
+    /** Lookups as Win32 makes them, each `..` taken away by name with the name before it before anything is read. */
+    private fun Path.canonicalPathAsWin32(): Result<Path, FileError.LookupError> =
+        canonicalPath(dotDotByName = true) { it.byNames() }
+
+    @Test
+    fun `a dot dot after a dangling link is taken from its target where the system takes dot dot by name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        createDirectoriesRaw(dir / "sub")
+        links.make(dir / "sub" / "dl", Path("../gone/inner"))
+
+        assertEquals(Ok(real / "gone" / "x"), (dir / "sub" / "dl" / ".." / "x").canonicalPathAsWin32())
+    }
+
+    @Test
+    fun `a dot dot after a regular file is NotFound where the system takes dot dot by name as on Linux`() {
+        val path = (dir / "a.txt").writeRaw("a") / ".." / "x"
+
+        assertEquals(Err(FileError.NotFound(path)), path.canonicalPathAsWin32())
+        if (hostFlavour != Flavour.Windows) assertEquals(Err(FileError.NotFound(path)), path.canonicalPath())
+    }
+
+    @Test
+    fun `a link after a dot dot is followed where the system takes dot dot by name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        createDirectoriesRaw(dir / "a")
+        createDirectoriesRaw(dir / "t")
+        links.make(dir / "l", Path("t"))
+
+        assertEquals(Ok(real / "t" / "x"), (dir / "a" / ".." / "l" / "x").canonicalPathAsWin32())
     }
 }

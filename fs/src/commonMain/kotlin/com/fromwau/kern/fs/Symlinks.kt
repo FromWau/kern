@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Component
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -378,41 +379,84 @@ public fun Path.realPath(): Result<Path, FileError.LookupError> = metadata().fla
  * @return the absolute path; [FileError.NotFound] for an empty path, or for a missing rest below a regular file, as a
  *   lookup of such a path answers; [FileError.Inaccessible] for a part that may not be looked up, or a symlink loop.
  */
-public fun Path.canonicalPath(): Result<Path, FileError.LookupError> {
+public fun Path.canonicalPath(): Result<Path, FileError.LookupError> =
+    canonicalPath(dotDotByName = hostFlavour == Flavour.Windows)
+
+/**
+ * [canonicalPath], where [dotDotByName] says the system takes `a/..` away by name before it looks `a` up, as Win32
+ * does, so each `..` is taken here once the name before it is resolved; [systemReads] gives the path a lookup reads.
+ */
+internal fun Path.canonicalPath(
+    dotDotByName: Boolean,
+    systemReads: (Path) -> Path = { it },
+): Result<Path, FileError.LookupError> {
     refusedPath()?.let { return it }
     val absolute = try {
         fromWorkingDirectory()
     } catch (e: Exception) {
         return Err(inaccessible(Path("."), e))
     }
-    val missing = ArrayDeque<OsString>()
-    var level = absolute
-    var followed = 0
-    while (true) {
-        when (val looked = level.metadata()) {
-            is Result.Success -> {
-                if (missing.isNotEmpty() && looked.value.type != FileType.Directory) {
-                    return Err(FileError.NotFound(this))
+    return Canonical(asked = this, dotDotByName, systemReads).of(absolute)
+}
+
+/** [Path.canonicalPath] of [asked], whose failures name it, with the links followed counted across every `..`. */
+private class Canonical(
+    private val asked: Path,
+    private val dotDotByName: Boolean,
+    private val systemReads: (Path) -> Path,
+) {
+    private var followed = 0
+
+    /** The canonical path of [absolute]. */
+    fun of(absolute: Path): Result<Path, FileError.LookupError> {
+        val missing = ArrayDeque<OsString>()
+        var level = absolute
+        while (true) {
+            if (dotDotByName && Component.ParentDir in level.components()) {
+                level = firstDotDotTaken(level).getOrElse { return Err(it) }
+                continue
+            }
+            when (val looked = systemReads(level).metadata()) {
+                is Result.Success -> {
+                    if (missing.isNotEmpty() && looked.value.type != FileType.Directory) {
+                        return Err(FileError.NotFound(asked))
+                    }
+                    return systemReads(level).realPath().map { real ->
+                        missing.fold(real) { path, name -> path / name }.byNames()
+                    }
                 }
-                return level.realPath().map { real -> missing.fold(real) { path, name -> path / name }.byNames() }
+                is Result.Error -> if (looked.error !is FileError.NotFound) return looked
             }
-            is Result.Error -> if (looked.error !is FileError.NotFound) return looked
-        }
-        if (isSymlink(level)) {
-            if (++followed > LINKS_FOLLOWED) return Err(FileError.Inaccessible(this, SystemCause.Loop, null))
-            val target = try {
-                readLink(level)
-            } catch (e: Exception) {
-                return level.inaccessibleUnlessGone(e)
+            if (isSymlink(systemReads(level))) {
+                if (++followed > LINKS_FOLLOWED) return Err(FileError.Inaccessible(asked, SystemCause.Loop, null))
+                val target = try {
+                    readLink(systemReads(level))
+                } catch (e: Exception) {
+                    return level.inaccessibleUnlessGone(e)
+                }
+                val from = if (target.isAbsolute) target else level.folderOrDot() / target
+                level = missing.fold(from) { path, name -> path / name }
+                missing.clear()
+                continue
             }
-            val from = if (target.isAbsolute) target else level.folderOrDot() / target
-            level = missing.fold(from) { path, name -> path / name }
-            missing.clear()
-            continue
+            level.components().lastOrNull()?.stepOrNull()?.let(missing::addFirst)
+            // A root that is missing leaves nothing that exists to start from.
+            level = level.folderOrNull() ?: return Err(FileError.NotFound(asked))
         }
-        level.components().lastOrNull()?.stepOrNull()?.let(missing::addFirst)
-        // A root that is missing leaves nothing that exists to start from.
-        level = level.folderOrNull() ?: return Err(FileError.NotFound(this))
+    }
+
+    /**
+     * [level] with its first `..` taken, as Linux takes it: from the canonical path of the names before it, so a link
+     * there is followed first, and [FileError.NotFound] when that is a file.
+     */
+    private fun firstDotDotTaken(level: Path): Result<Path, FileError.LookupError> {
+        val dotDot = level.components().indexOf(Component.ParentDir)
+        val before = level.ancestors().first { it.components().size == dotDot }
+        val head = of(before).getOrElse { return Err(it) }
+        val type = systemReads(head).metadata().getOrNull()?.type
+        if (type != null && type != FileType.Directory) return Err(FileError.NotFound(asked))
+        val after = checkNotNull(level.relativeToOrNull(before)).steps().drop(1)
+        return Ok(after.fold(head.folderOrNull() ?: head) { path, name -> path / name })
     }
 }
 
