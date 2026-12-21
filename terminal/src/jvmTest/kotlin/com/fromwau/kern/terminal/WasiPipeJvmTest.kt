@@ -66,7 +66,7 @@ class WasiPipeJvmTest {
         watchdog.start()
         try {
             awaitFull(process, report)
-            // The write after `full` meets the full pipe: one that fails ends the child within this grace.
+            // The stalled write meets the full pipe: one that fails ends the child within this grace.
             val _ = process.waitFor(GRACE_MILLISECONDS, TimeUnit.MILLISECONDS)
             val bytesRead = read(if (stream == Stream.Out) process.inputStream else process.errorStream)
             if (!process.waitFor(60, TimeUnit.SECONDS)) fail("${command.first()} did not end within 60 s")
@@ -77,7 +77,7 @@ class WasiPipeJvmTest {
         }
     }
 
-    /** Waits until the started child reported no write for a second: each host's pipe holds a size of its own. */
+    /** Waits until the started child stalls before writing everything: each host's pipe holds a size of its own. */
     private fun awaitFull(process: Process, report: File) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(50)
         var reported = report.readLines()
@@ -92,6 +92,7 @@ class WasiPipeJvmTest {
                 changedAt = System.nanoTime()
             }
         }
+        if ("written" in reported) fail("the child wrote all $WRITTEN bytes unread, so the pipe never filled")
     }
 }
 
