@@ -14,6 +14,7 @@ import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
+import com.fromwau.kern.result.mapError
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.text.InternalKernApi
 
@@ -352,16 +353,34 @@ internal expect fun moveLink(
 
 /**
  * The absolute path of what this path reaches, with every symlink on the way resolved, so two spellings of one
- * file or folder give one answer.
+ * file or folder give one answer. A `..` after a link is the folder above the link's target on every target, as Linux
+ * takes it, also on Windows and WASI, whose own calls take `link/..` away by name.
  *
  * @return the resolved path; [FileError.NotFound] when nothing is there, or [FileError.Inaccessible] when it may
  *   not be looked up.
  */
-public fun Path.realPath(): Result<Path, FileError.LookupError> = metadata().flatMap {
-    try {
-        Ok(realPath(this))
-    } catch (e: Exception) {
-        inaccessibleUnlessGone(e)
+public fun Path.realPath(): Result<Path, FileError.LookupError> = realPath(dotDotByName = systemTakesDotDotByName)
+
+/**
+ * [realPath], with [dotDotByName] and [systemReads] as [canonicalPath] takes them: where the system takes `..` by name,
+ * each `..` is taken as Linux takes it first, so `link/..` is the folder above the link's target.
+ */
+internal fun Path.realPath(
+    dotDotByName: Boolean,
+    systemReads: (Path) -> Path = { it },
+): Result<Path, FileError.LookupError> {
+    if (dotDotByName && Component.ParentDir in components()) {
+        val linuxOrder = canonicalPath(dotDotByName, systemReads).getOrElse { return Err(it) }
+        return linuxOrder.realPath(dotDotByName, systemReads).mapError { error ->
+            if (error is FileError.NotFound) FileError.NotFound(this) else error
+        }
+    }
+    return systemReads(this).metadata().flatMap {
+        try {
+            Ok(realPath(systemReads(this)))
+        } catch (e: Exception) {
+            inaccessibleUnlessGone(e)
+        }
     }
 }
 

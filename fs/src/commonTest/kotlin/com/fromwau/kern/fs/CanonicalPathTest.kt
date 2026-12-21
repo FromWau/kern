@@ -138,6 +138,20 @@ class CanonicalPathTest {
     }
 
     @Test
+    fun `a dot dot after a link to a folder is taken from its target by realPath where the system takes it by name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        createDirectoriesRaw(dir / "t" / "inner")
+        (dir / "t" / "x").writeRaw("x")
+        createDirectoriesRaw(dir / "sub")
+        links.make(dir / "sub" / "dl", Path("../t/inner"))
+        val path = dir / "sub" / "dl" / ".." / "x"
+
+        assertEquals(Ok(real / "t" / "x"), path.realPath(dotDotByName = true) { it.byNames() })
+        assertEquals(path.canonicalPathAsWin32(), path.realPath(dotDotByName = true) { it.byNames() })
+        assertEquals(Ok(real / "t" / "x"), path.realPath())
+    }
+
+    @Test
     fun `a link after a dot dot is followed where the system takes dot dot by name`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "a")
