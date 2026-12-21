@@ -13,6 +13,8 @@ Part of [`fs`](../README.md).
   `NotFound` there too, as POSIX does with `ENOTDIR`. This is unverified on Windows.
 - `expandTilde(home)` expands `~` and `~/...`. It leaves `~bob/...` alone, so the result can still be relative.
 - `realPath()` looks the path up, so a missing one is `NotFound`.
+- A `..` after a link is the folder above the link's target, as Linux takes it, in `realPath()` and `canonicalPath()`
+  alike. Windows and WASI take `link/..` away by name in their own calls, and kern does not.
 - `canonicalPath()` resolves the longest part that exists, as `realPath()` does. It adds the missing rest by name,
   drops `.`, and lets each `..` take back the name before it.
 - `canonicalPath()` follows a symlink whose target is missing to that target, as `realpath -m` does. So

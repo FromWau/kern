@@ -353,8 +353,8 @@ internal expect fun moveLink(
 
 /**
  * The absolute path of what this path reaches, with every symlink on the way resolved, so two spellings of one
- * file or folder give one answer. A `..` after a link is the folder above the link's target on every target, as Linux
- * takes it, also on Windows and WASI, whose own calls take `link/..` away by name.
+ * file or folder give one answer. A `..` after a link is the folder above the link's target, as Linux takes it, also
+ * on Windows and WASI, whose own calls take `link/..` away by name.
  *
  * @return the resolved path; [FileError.NotFound] when nothing is there, or [FileError.Inaccessible] when it may
  *   not be looked up.
