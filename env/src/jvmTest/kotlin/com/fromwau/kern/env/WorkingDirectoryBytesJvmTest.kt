@@ -13,6 +13,7 @@ import java.io.File
 import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Paths
+import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -31,11 +32,7 @@ object LastNameProgram {
 object DeletedFolderProgram {
     @JvmStatic
     fun main(args: Array<String>) {
-        try {
-            Files.delete(Paths.get(args[0]))
-        } catch (_: FileSystemException) {
-            // Windows keeps a process's working directory from being deleted.
-        }
+        deleteUnlessHeld(args[0])
         println(workingDirectory())
     }
 }
@@ -44,12 +41,16 @@ object DeletedFolderProgram {
 object DeletedFolderWithoutProcProgram {
     @JvmStatic
     fun main(args: Array<String>) {
-        try {
-            Files.delete(Paths.get(args[0]))
-        } catch (_: FileSystemException) {
-            // Windows keeps a process's working directory from being deleted.
-        }
+        deleteUnlessHeld(args[0])
         println(workingDirectoryWithoutProc())
+    }
+}
+
+private fun deleteUnlessHeld(folder: String) {
+    try {
+        Files.delete(Paths.get(folder))
+    } catch (_: FileSystemException) {
+        // Windows keeps a process's working directory from being deleted.
     }
 }
 
@@ -75,30 +76,20 @@ class WorkingDirectoryBytesJvmTest {
 
     @Test
     fun `a working directory deleted after the start is Deleted`() {
-        val dir = Files.createTempDirectory("kern-env-cwd")
-        try {
-            val inside = dir.resolve("gone").also(Files::createDirectory).toString()
-            val run = runToEnd(
-                javaCommand(DeletedFolderProgram::class, inside, jvmArgs = nativeAccess),
-                directory = File(inside),
-            )
-            assertEquals(0, run.code, run.output)
-            val answer = if (hostOs == HostOs.Windows) Ok(Path(inside)) else Err(WorkingDirectoryError.Deleted)
-            assertEquals(listOf(answer.toString()), run.printed())
-        } finally {
-            deleteTree(dir)
-        }
+        assertDeletedIn(DeletedFolderProgram::class)
     }
 
     @Test
     fun `a working directory deleted after the start is Deleted where there is no proc`() {
+        assertDeletedIn(DeletedFolderWithoutProcProgram::class)
+    }
+
+    /** Runs [program] in a folder it deletes; it answers Deleted, or the folder on Windows, which keeps it. */
+    private fun assertDeletedIn(program: KClass<*>) {
         val dir = Files.createTempDirectory("kern-env-cwd")
         try {
             val inside = dir.resolve("gone").also(Files::createDirectory).toString()
-            val run = runToEnd(
-                javaCommand(DeletedFolderWithoutProcProgram::class, inside, jvmArgs = nativeAccess),
-                directory = File(inside),
-            )
+            val run = runToEnd(javaCommand(program, inside, jvmArgs = nativeAccess), directory = File(inside))
             assertEquals(0, run.code, run.output)
             val answer = if (hostOs == HostOs.Windows) Ok(Path(inside)) else Err(WorkingDirectoryError.Deleted)
             assertEquals(listOf(answer.toString()), run.printed())
