@@ -76,7 +76,7 @@ public class Logger {
     @Volatile
     internal var retireTimeout: Duration = 5.seconds
 
-    /** Makes the dispatcher of each sink's worker, so a test can give it one that fails. */
+    /** Makes the dispatcher of each sink's worker and stall watch, so a test can give it one that fails. */
     internal var workerDispatcher: () -> CoroutineDispatcher = ::sinkDispatcher
 
     @Volatile

@@ -8,9 +8,11 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
@@ -228,6 +230,26 @@ class FailedLogCallTest {
     fun `a flush replaces a worker whose wake was lost unseen`() = runTest {
         isLosing.value = true
         assertRepairs { assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed()) }
+    }
+
+    @Test
+    fun `a log call replaces a worker whose successor a flush could not start`() = runTest {
+        logger.workerDispatcher = { Breaking(sinkDispatcher()) }
+        val isRefusing = atomic(true)
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(backoff = 10.minutes),
+            failWith = { _, _ -> if (isRefusing.value) refused else null },
+        )
+        val installed = logger.addOrFail(sink)
+        log.i { "retried" }
+        eventually { installed.isAsleep && installed.health.value.failures == 1L }
+        isRefusing.value = false
+        isBreakDue.value = true
+        val _ = assertFails { installed.beginWait() }
+
+        log.i { "after" }
+
+        eventually { sink.messages == listOf("retried", "after") }
     }
 
     /** Loses the wake of an idle worker with nothing queued, which a flush then does not wait for. */

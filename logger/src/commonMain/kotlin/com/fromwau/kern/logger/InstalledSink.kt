@@ -351,7 +351,13 @@ public class InstalledSink internal constructor(
                 wake = next
             }
         } ?: return wakeUp()
-        launchWorker(next)
+        try {
+            launchWorker(next)
+        } catch (e: Throwable) {
+            // The old worker's place is taken already, so the next log call has to try again.
+            owner.isMendDue = true
+            throw e
+        }
         // Ends the old worker, if it can still wake.
         val _ = old.trySend(Unit)
     }
@@ -471,7 +477,7 @@ public class InstalledSink internal constructor(
             moveTo(Life.Running.Draining(removal, deadline, call = running.call))
             stallWatch?.cancel()
             // On a view of its own: one that abandons its sink may wait for a configure, and holds up no other.
-            stallWatch = scope.launch(sinkDispatcher()) { watchCalls(timeout, removal) }
+            stallWatch = scope.launch(owner.workerDispatcher()) { watchCalls(timeout, removal) }
         }
         mendWorker()
     }
