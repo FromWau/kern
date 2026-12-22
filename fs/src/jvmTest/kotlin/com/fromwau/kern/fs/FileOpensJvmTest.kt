@@ -114,6 +114,21 @@ class FileOpensJvmTest {
     }
 
     @Test
+    fun `a link put where nothing was is followed by the system and not by kern`() {
+        for (use in OpenedFor.entries - OpenedFor.Creating) {
+            val file = dir / "file-$use"
+            // The system makes no file at a name that ends in a slash, which kern's own lookup drops.
+            val steps = OpenSteps(onMissing = { file.createSymlink(Path("target/")).assertSuccess() })
+
+            assertFailsWith<IOException>("$use") {
+                openReached(file, followLinks = true, permissions = null, NEW_FILE_MODE, use, steps).fillAndClose()
+            }
+
+            assertEquals(null, ownFileTypeAt(dir / "target"), "$use")
+        }
+    }
+
+    @Test
     fun `a new file replaced by a link to another one leaves that one as it was`() {
         val victim = dir / "victim"
         victim.writeRaw("kept")

@@ -4,7 +4,6 @@ import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.text.InternalKernApi
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -195,34 +194,29 @@ private fun holdOrMake(
     onMissing: () -> Unit,
 ): MadeOrFound? {
     val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
+    val finding = OpenFlag.PATH.bit or noFollow
+    // Open for reading alone, so closing it tells no watcher that the file was written.
+    val making = OpenFlag.CREAT.bit or OpenFlag.NONBLOCK.bit or noFollow
     if (!use.mustBeNew) {
-        when (val held = holdFile(path, OpenFlag.PATH.bit or noFollow)) {
+        when (val held = holdFile(path, finding)) {
             is FileHold.Held -> return MadeOrFound(held.descriptor, madeAt = null)
             is FileHold.Refused -> if (!held.errno.meansFolderMoved()) throw held.failure(path, followLinks)
             FileHold.NotText -> return null
         }
     }
     onMissing()
-    // Open for reading alone, so closing it tells no watcher that the file was written.
-    val making = OpenFlag.CREAT.bit or OpenFlag.NONBLOCK.bit
-    val places = sequence {
-        yield(path)
-        // A link that leads to nothing, whose target the open makes.
-        if (followLinks) path.canonicalPath().getOrNull()?.let { yield(it) }
-    }
-    for (place in places) {
-        when (val made = holdFile(place, making or OpenFlag.EXCL.bit, mode)) {
-            is FileHold.Held -> return MadeOrFound(made.descriptor, madeAt = place)
-            is FileHold.Refused -> {
-                if (made.made && use.removedOnFailure) deleteQuietly(place)
-                val taken = made.errno == Errno.EEXIST.valueHere() && !use.mustBeNew
-                if (!taken) throw made.failure(path, followLinks)
-            }
-            FileHold.NotText -> return null
+    when (val made = holdFile(path, making or OpenFlag.EXCL.bit, mode)) {
+        is FileHold.Held -> return MadeOrFound(made.descriptor, madeAt = path)
+        is FileHold.Refused -> {
+            if (made.made && use.removedOnFailure) deleteQuietly(path)
+            val taken = made.errno == Errno.EEXIST.valueHere() && !use.mustBeNew
+            if (!taken) throw made.failure(path, followLinks)
         }
+        FileHold.NotText -> return null
     }
-    // Made by another program since it was looked at.
-    return when (val held = holdFile(path, making or noFollow, mode)) {
+    // Made by another program since it was looked at, or a link that leads to nothing. The system makes its target, since it follows no link another user planted in a
+    // folder everyone may write (`fs.protected_symlinks`).
+    return when (val held = holdFile(path, making, mode)) {
         is FileHold.Held -> MadeOrFound(held.descriptor, madeAt = null)
         is FileHold.Refused -> throw held.failure(path, followLinks)
         FileHold.NotText -> null
