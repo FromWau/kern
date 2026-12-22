@@ -3,6 +3,7 @@ package com.fromwau.kern.dirs
 import com.fromwau.kern.dirs.IgnoredBecause.NotAbsolute
 import com.fromwau.kern.dirs.IgnoredBecause.NotPrivateFolder
 import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -51,6 +52,16 @@ class BaseDirsTest {
         )
 
         assertEquals(Ok(expected), base.forApp("myapp", runId))
+    }
+
+    @Test
+    fun `forApp keeps an app name that Windows reads as a drive below each root`() {
+        val root = Path("D:\\x", Flavour.Windows)
+
+        val dirs = BaseDirs(root, root, root, root, root, root).forApp("c:y").assertSuccess()
+
+        assertEquals("D:\\x\\c:y", dirs.config.toString())
+        assertEquals("D:\\x\\c:y\\cache", dirs.cache.toString())
     }
 
     @Test
