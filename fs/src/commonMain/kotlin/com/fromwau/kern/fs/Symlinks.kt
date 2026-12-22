@@ -112,10 +112,10 @@ private fun Path.notASymlink(): Result<Nothing, FileError> =
  *   [NameProblem.NotUtf8] for a [target] that is not UTF-8 on Node on Windows without `node:ffi`, whose `symlinkSync`
  *   would store it changed;
  *   [FileError.WriteFailed] with the platform's cause when the link could not be made otherwise, such as for a missing
- *   folder to make it in, which is not created and is the cause [SystemCause.NotFound]. Windows native, which is
- *   unverified, needs Developer Mode or the right to make links. Node's WASI, which is untested, makes a link only to a
- *   relative [target] that does not start with `..`: it refuses an absolute one, and one starting with `..` wherever
- *   the link is, as [FileError.WriteFailed] with the cause [SystemCause.Denied].
+ *   folder to make it in, which is not created and is the cause [SystemCause.NotFound]. On Windows a link needs
+ *   Developer Mode or the right to make links. Node's WASI, which is untested, makes a link only to a relative [target]
+ *   that does not start with `..`: it refuses an absolute one, and one starting with `..` wherever the link is, as
+ *   [FileError.WriteFailed] with the cause [SystemCause.Denied].
  */
 @OptIn(InternalKernApi::class)
 public fun Path.createSymlink(target: Path): EmptyResult<FileError> {

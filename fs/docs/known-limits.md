@@ -203,6 +203,8 @@ checked here. wasmtime takes only UTF-8 names, as
   where it is and an `AppendFile` with `Reopen.WhenMoved` keeps appending to it, a file being read cannot be deleted
   or replaced, and a write by rename onto a file kern holds open fails. kern answers such a move or delete as
   `WriteFailed` with the cause `Denied`.
+- **On a Windows host, a link swapped in can be missed.** When wasmtime refuses a file link that now leads to a
+  folder, kern reads the links itself and retries, so a link swapped in between those two steps is not seen.
 - **wasmtime syncs no folder.** Its preview1 `fd_sync` takes only a file's descriptor, so a write by rename is not
   followed by a sync of its folder there, as on Windows.
 - **Node's WASI opens a link's target where it was asked not to.** So a read that must not follow a link looks at the

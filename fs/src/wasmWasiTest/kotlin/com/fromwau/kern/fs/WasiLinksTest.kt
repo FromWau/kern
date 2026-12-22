@@ -56,6 +56,7 @@ class WasiLinksTest {
 
     @Test
     fun `a link target as long as the host holds reads back whole`() {
+        // An Apple host holds at most 1023 bytes, still past the first read's 256.
         val target = "a/".repeat(longestLinkTarget / 2) + "a"
         val link = (dir / "link").symlinkHolding(target)
 

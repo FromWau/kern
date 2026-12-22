@@ -6,7 +6,7 @@ import com.fromwau.kern.path.fromSystemBytes
 
 /**
  * What decides whether a write may replace a file with a renamed copy without losing anything; [ownedByCurrentUser]
- * is null where the platform does not say who owns the file, as Node on Windows.
+ * is null where the platform does not say who owns the file, as Node on Windows without `node:ffi`.
  */
 internal data class FileIdentity(
     val linkCount: Long,
