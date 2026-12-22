@@ -464,8 +464,8 @@ internal expect fun printToStandardError(text: String)
 
 /**
  * One name for the file this path reaches, or would make, however it was spelled, so `dir/.app.lock`,
- * `dir/./.app.lock` and a symlink to either cannot pass the gate side by side. The OS lock would not stop them: fcntl hands this
- * process the lock it already holds.
+ * `dir/./.app.lock` and a symlink to either cannot pass the gate side by side. The OS lock would not stop them: fcntl
+ * hands this process the lock it already holds.
  */
 private fun Path.gateName(): Path = try {
     if (followedExists(this)) {

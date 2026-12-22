@@ -275,7 +275,9 @@ class PlantedLinksTest {
         val target = (victims / "target").writeRaw("old ")
         val link = links.make(dir / "app.log", Path("mine/target"))
 
-        link.appendAs(noLinkAtFirst(owners)).assertSuccess().use { it.append("new".encodeToByteArray()).assertSuccess() }
+        link.appendAs(noLinkAtFirst(owners)).assertSuccess().use {
+            it.append("new".encodeToByteArray()).assertSuccess()
+        }
         assertEquals("old new", target.readRaw())
         if (lockUnsupportedHere(dir) == null) link.lockAs(noLinkAtFirst(owners)).assertSuccess().close()
     }
@@ -297,18 +299,16 @@ class PlantedLinksTest {
         assertEquals("kept", victim.readRaw())
     }
 
-    /** The system's owners, but [switched] runs once, right after the look numbered [atLook] at a link. */
+    /** [owners], but [switched] runs once, right after the look numbered [atLook] at a link. */
     private fun switchedAfterRead(
         atLook: Int,
+        owners: LinkOwners,
         switched: () -> Unit,
-    ): LinkOwners? {
-        val owners = systemLinkOwners ?: return null
-        return object : LinkOwners by owners {
-            private var looks = 0
+    ): LinkOwners = object : LinkOwners by owners {
+        private var looks = 0
 
-            override fun linkAt(path: Path): OwnedLink? = owners.linkAt(path).also {
-                if (++looks == atLook) switched()
-            }
+        override fun linkAt(path: Path): OwnedLink? = owners.linkAt(path).also {
+            if (++looks == atLook) switched()
         }
     }
 
@@ -319,16 +319,17 @@ class PlantedLinksTest {
         removeOld: (folder: Path) -> Unit = {},
         open: (link: Path, owners: LinkOwners) -> Unit,
     ) {
+        val real = systemLinkOwners ?: return println("kern leaves following a link to this platform")
         val old = (dir / "old").also { createDirectoriesRaw(it) }
         val new = (dir / "new").also { createDirectoriesRaw(it) }
         if (hasOldFile) (old / "log").writeRaw("old")
         (new / "log").writeRaw("new ")
         val link = links.make(dir / "app.log", Path("old/log"))
-        val owners = switchedAfterRead(atLook) {
+        val owners = switchedAfterRead(atLook, real) {
             deleteLink(link)?.let { throw it }
             links.make(link, Path("new/log"))
             removeOld(old)
-        } ?: return println("kern leaves following a link to this platform")
+        }
         open(link, owners)
         assertEquals("new ", (new / "log").readRaw().take(4))
         old.deleteTree()
