@@ -47,9 +47,11 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - A link is a failure where its target may be an excluded one and nothing can tell. So it is in a folder you may search
   but not list, and on a file system that gives each spelling its own inode, as sshfs does over a folder that ignores
   case. A link that spells an ordinary name there in another way can fail too.
-- In a folder you may search but not list, a link to an ordinary name beyond ASCII fails too in three cases: neither
-  that name nor an excluded one there has an ASCII letter; the file system tells no file by its inode, or by another one
-  for each spelling; or the folder ignores case and the file has the size and the times of an excluded one there.
+- In a folder you may search but not list, a link to an ordinary name beyond ASCII fails too where neither that name nor
+  an excluded one there has an ASCII letter, or where the folder ignores case. On macOS and iOS native it is read in a
+  folder that ignores case, unless it has the size and the times of an excluded file there, or no inode of its own.
+- On macOS a network file system may give a spelling an inode of its own. An excluded file there that is written during
+  the walk, in a folder you may not list, can then be read through a link that spells it in another way.
 - `exclude` itself has to spell a name as its folder lists it where neither the case of ASCII letters nor the inode tells
   the two are one, as on such a file system, or in a folder you may not list. Otherwise it leaves nothing out, and no
   error says so. For a folder in `exclude` on such a file system, ASCII case counts too.

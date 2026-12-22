@@ -38,14 +38,28 @@ class WalkUnlistedNamesTest {
         excluded: String,
         system: MadeUp,
     ) {
-        for (lookups in listOfNotNull(MadeUpByPath(system), MadeUpHeld(system).takeIf { foldersHeldOpen })) {
-            val steps = dir.walkTopDownWith(lookups, exclude = setOf(folder / excluded)).assertSuccess()
-            val files = steps.mapNotNull { (it as? Result.Success)?.value as? WalkEntry.File }
-            val read = files.map { it.relative.toString().removePrefix("to ") }.toSet()
-            // Where `Secret` is not excluded only a held walk follows a link this system made up to it.
-            val seen = if (excluded == "Secret") read else read - "secret"
-            assertEquals(expected, seen, "without $excluded, ${lookups::class.simpleName}")
-        }
+        assertEquals(expected, readBy(MadeUpByPath(system), excluded), "without $excluded by path")
+        assertHeldRead(expected, excluded, system)
+    }
+
+    private fun assertHeldRead(
+        expected: Set<String>,
+        excluded: String,
+        system: MadeUp,
+    ) {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        assertEquals(expected, readBy(MadeUpHeld(system), excluded), "without $excluded held")
+    }
+
+    private fun readBy(
+        lookups: WalkLookups,
+        excluded: String,
+    ): Set<String> {
+        val steps = dir.walkTopDownWith(lookups, exclude = setOf(folder / excluded)).assertSuccess()
+        val files = steps.mapNotNull { (it as? Result.Success)?.value as? WalkEntry.File }
+        val read = files.map { it.relative.toString().removePrefix("to ") }.toSet()
+        // Where `Secret` is not excluded only a held walk follows a link this system made up to it.
+        return if (excluded == "Secret") read else read - "secret"
     }
 
     @Test
@@ -53,10 +67,14 @@ class WalkUnlistedNamesTest {
         assertRead(NAMES - "Secret", "Secret", MadeUp(inOtherCase = { null }))
 
     @Test
-    fun `where a name in another case has the same key a name with a key of its own is read`() {
-        assertRead(NAMES - "Secret", "Secret", MadeUp(inOtherCase = { it }))
-        assertRead(NAMES - "Café", "Café", MadeUp(inOtherCase = { it }))
+    fun `where a name in another case has the same key a name with a key of its own is read if real paths are listed`() {
+        assertRead(NAMES - "Secret", "Secret", MadeUp(inOtherCase = { it }, tellsListedNames = true))
+        assertRead(NAMES - "Café", "Café", MadeUp(inOtherCase = { it }, tellsListedNames = true))
     }
+
+    @Test
+    fun `where a name in another case has the same key a name beyond ASCII is not read if real paths are as asked`() =
+        assertRead(setOf("open"), "Secret", MadeUp(inOtherCase = { it }))
 
     @Test
     fun `where a name in another case has another key a name beyond ASCII is not read`() =
@@ -68,11 +86,15 @@ class WalkUnlistedNamesTest {
 
     @Test
     fun `where the excluded name has no ASCII letter only a name with one is read`() =
-        assertRead(setOf("open", "Café", "Secret"), "日本", MadeUp(inOtherCase = { it }))
+        assertRead(setOf("open", "Café", "Secret"), "日本", MadeUp(inOtherCase = { it }, tellsListedNames = true))
 
     @Test
     fun `a name with a key of its own that looks like the excluded file is not read`() =
-        assertRead(NAMES - "Secret" - "Café", "Secret", MadeUp(inOtherCase = { it }, twin = "Café"))
+        assertHeldRead(
+            NAMES - "Secret" - "Café",
+            "Secret",
+            MadeUp(inOtherCase = { it }, tellsListedNames = true, twin = "Café"),
+        )
 
     /**
      * What a file system made up over [folder] says of a name in it: what is there has the key [keyOf] makes of its
@@ -82,6 +104,7 @@ class WalkUnlistedNamesTest {
     private inner class MadeUp(
         private val inOtherCase: (FileKey) -> FileKey?,
         private val keyOf: (FileKey) -> FileKey = { it },
+        val tellsListedNames: Boolean = false,
         private val twin: String? = null,
     ) {
         private val real = folder.realPath().assertSuccess()
@@ -99,7 +122,7 @@ class WalkUnlistedNamesTest {
     }
 
     private inner class MadeUpByPath(private val system: MadeUp) : ByPath() {
-        override val tellsListedNames: Boolean get() = false
+        override val tellsListedNames: Boolean get() = system.tellsListedNames
 
         override fun list(path: Path): Result<List<Path>, FileError> =
             if (system.isFolder(path)) Err(denied(path)) else SystemLookups.list(path)
@@ -116,6 +139,8 @@ class WalkUnlistedNamesTest {
     }
 
     private inner class MadeUpHeld(private val system: MadeUp) : WalkLookups by SystemLookups {
+        override val tellsListedNames: Boolean get() = system.tellsListedNames
+
         override fun openFolder(
             path: Path,
             followLast: Boolean,

@@ -203,7 +203,11 @@ internal class HeldReach(
         excluded: ExcludedNames,
     ): Result<OsString, FileError.LookupError> = try {
         val listed = places.open(folder, toList = false).use { held ->
-            excluded.listedName(name, held) { listings.of(folder, held.status().info) { namesListed(folder) } }
+            // A client that folds case by itself can number a file anew by a spelling only its server knows. One that
+            // tells a place as listed asks the server.
+            excluded.listedName(name, held, oneKeyTells = lookups.tellsListedNames) {
+                listings.of(folder, held.status().info) { namesListed(folder) }
+            }
         }
         Ok(listed)
     } catch (e: Exception) {

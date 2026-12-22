@@ -70,7 +70,9 @@ internal class ListedSpelling(
             return same.takeIf { info.type == FileType.Directory || info.links == 1 }
         }
         val isAnother = listingOf(folder)?.holdsFileOf(name, keyOf)
-            ?: excluded.areShownNotToBe(name, lookups.keyOrNull(folder)) { lookups.ownStatusOrNull(folder.entry(it)) }
+            ?: excluded.areShownNotToBe(name, lookups.keyOrNull(folder), oneKeyTells = false) {
+                lookups.ownStatusOrNull(folder.entry(it))
+            }
         return name.takeIf { isAnother }
     }
 
@@ -222,17 +224,20 @@ internal class ExcludedNames(private val names: Set<OsString>) {
 
     /**
      * Whether what is there as [name], whose key is none of theirs, is sure to be none of these in a folder that cannot
-     * be listed and has the key [folder]. [statusOf] looks a name up in it, null for one that is not there.
+     * be listed and has the key [folder]. [statusOf] looks a name up in it, null for one that is not there. With
+     * [oneKeyTells], one key for both cases of a name shows that every spelling of a file has it.
      */
     fun areShownNotToBe(
         name: OsString,
         folder: FileKey?,
+        oneKeyTells: Boolean,
         statusOf: (OsString) -> EntryStatus?,
     ): Boolean {
         val spellings = name.spellingsShown(statusOf) ?: shownByThese(folder, statusOf)
         if (spellings != SpellingsAre.OneFile) return spellings == SpellingsAre.OtherFiles
-        // A system can fold ASCII case itself and still number a spelling anew that only its server takes for the same,
-        // as SMB can. That is one file with one size and one set of times.
+        if (!oneKeyTells) return false
+        // A client can fold ASCII case itself and still number a spelling anew that only its server takes for the same,
+        // as SMB may. That is one file with one size and one set of times, but while it is written.
         val there = statusOf(name) ?: return false
         return names.none { statusOf(it)?.info?.looksLike(there.info) == true }
     }
@@ -252,11 +257,13 @@ internal class ExcludedNames(private val names: Set<OsString>) {
 
     /**
      * The name [folder] lists [name] by, or that of the one of these it is. [listing] gives the names listed there and
-     * throws where it cannot be listed. It fails too where [name] may be one of these and nothing tells.
+     * throws where it cannot be listed. It fails too where [name] may be one of these and nothing tells, which
+     * [oneKeyTells] is for as in [areShownNotToBe].
      */
     fun listedName(
         name: OsString,
         folder: OpenFolder,
+        oneKeyTells: Boolean,
         listing: () -> FolderNames,
     ): OsString {
         val key = folder.keyOrNull(name)
@@ -265,7 +272,7 @@ internal class ExcludedNames(private val names: Set<OsString>) {
             listing()
         } catch (e: Exception) {
             val isAnother = key != null && same == null && inCase(name).isEmpty() &&
-                areShownNotToBe(name, folder.status().key) { folder.statusOrNull(it) }
+                areShownNotToBe(name, folder.status().key, oneKeyTells) { folder.statusOrNull(it) }
             return if (isAnother) name else throw e
         }
         if (name in listed) {
