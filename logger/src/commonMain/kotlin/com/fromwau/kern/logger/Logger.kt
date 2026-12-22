@@ -78,6 +78,9 @@ public class Logger {
     // Abandoned sinks whose call may still be running, so a new handle for the same object waits for it.
     private val stalled = mutableListOf<InstalledSink>()
 
+    // Whether a worker is waiting for lock to prune both lists, which covers every sink done before it gets there.
+    private val pruneAsked = AtomicBoolean(false)
+
     // By name, what removed sinks done draining report: their last close's failure and all they lost, which every
     // close reports, and what they lost since the last flush or close, which the next flush reports.
     private val removedErrors = mutableMapOf<String, List<SinkError>>()
@@ -168,7 +171,7 @@ public class Logger {
         val installed = planned.map { plan ->
             when (plan) {
                 is Kept -> plan.installed
-                // A handle closed meanwhile stays listed, so its pending retirementEnded keeps what it lost.
+                // A handle closed meanwhile stays listed, so its pending pruneDone keeps what it lost.
                 is Reclaim -> plan.take(this, scope).also { if (it === plan.installed) retiring.remove(it) }
                 is Settings -> plan.install(this, stalled.lastOrNull { it.sink === plan.sink }?.callsReturned)
                     .also { it.start(scope) }
@@ -401,14 +404,20 @@ public class Logger {
         }
     }
 
-    /** Lets go of a removed sink that was closed or abandoned. */
-    internal fun retirementEnded() {
-        lock.withLock { pruneRetiring() }
-    }
-
-    /** Lets go of an abandoned sink whose stuck call has returned and whose close has run. */
-    internal fun callsReturned() {
-        lock.withLock { pruneStalled() }
+    /**
+     * Lets go of every removed sink that was closed or abandoned, and of every abandoned one whose stuck call has
+     * returned and whose close has run. One caller waits for [lock] on behalf of all: were
+     * each sink's worker to wait, a config changing faster than they get the lock would block one more thread per
+     * removed sink.
+     */
+    internal fun pruneDone() {
+        if (!pruneAsked.compareAndSet(expectedValue = false, newValue = true)) return
+        lock.withLock {
+            // Before looking, so a sink done too late to be seen here asks again.
+            pruneAsked.store(false)
+            pruneRetiring()
+            pruneStalled()
+        }
     }
 
     internal fun reportFailure(message: String) {
