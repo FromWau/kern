@@ -263,12 +263,28 @@ class PlantedLinksTest {
         val mine = (dir / "mine.log").writeRaw("old")
         val theirs = (dir / "theirs.log").writeRaw("old")
 
+        // As a link gone again by the time the write asks whose it was.
+        val vanishing = MadeUpOwners(
+            owner = { ME },
+            onRead = { deleteLink(it)?.let { failure -> throw failure } },
+        )
+        val vanished = (dir / "vanished.log").writeRaw("old")
+
         val throughMine = mine.write(WriteMode.InPlace, backUp = swapping) { it.writeString("new") }
+        val throughVanished = vanished.write(WriteMode.InPlace, backUp = swapping, owners = vanishing) {
+            it.writeString("new")
+        }
         val throughTheirs = theirs.write(WriteMode.InPlace, backUp = swapping, owners = MadeUpOwners()) {
             it.writeString("new")
         }
 
-        throughMine.assertError<FileError.WriteFailed>()
+        for (outcome in mapOf(mine to throughMine, vanished to throughVanished)) {
+            val path = outcome.key
+            val failed = outcome.value.assertError<FileError.WriteFailed>()
+            assertEquals(path, failed.path)
+            assertEquals(SystemCause.Other, failed.cause)
+            assertEquals("$path: replaced while it was being written", failed.exception?.message)
+        }
         assertEquals(theirs, throughTheirs.assertError<FileError.Inaccessible>().path)
         assertEquals("kept", victim.readRaw())
     }

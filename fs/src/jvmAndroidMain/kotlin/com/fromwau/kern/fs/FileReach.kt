@@ -288,14 +288,10 @@ private fun FileHold.Refused.failure(
         Errno.EACCES.valueHere() -> AccessDeniedException(file)
         Errno.ENOENT.valueHere() -> NoSuchFileException(file)
         Errno.EEXIST.valueHere() -> FileAlreadyExistsException(file)
-        Errno.ELOOP.valueHere() if !followLinks -> IOException("$words (NOFOLLOW_LINKS specified)")
+        Errno.ELOOP.valueHere() if !followLinks -> IOException("$words $NO_LINKS_FOLLOWED")
         else -> FileSystemException(file, null, words)
     }
 }
-
-/** Another file took the name [path] between two looks at it, as a rotated log's does: an open may be tried again. */
-internal class ReplacedMeanwhile(path: Path) :
-    FileSystemException(path.toNio().toString(), null, "replaced while it was being opened")
 
 /** How often an open is tried in all while its file is replaced each time. */
 internal const val OPEN_ATTEMPTS = 4

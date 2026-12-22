@@ -321,9 +321,20 @@ internal fun Path.beginWrite(
         Replacement.InPlace -> plan.beginInPlace(existed)
         is Replacement.Refused -> return Err(FileError.AtomicRefused(this, way.why))
     }
-    // An open that met a link put there since only says that there was one, not that it was another user's.
-    if (begun is Result.Error) writeTarget(owners).onError { return Err(it) }
-    return begun
+    return if (begun is Result.Error && !followLinks) Err(whyNotBegun(begun.error, owners)) else begun
+}
+
+/**
+ * Why a write of this path that followed no link could not begin, where all that is known is that it [failed]: an open
+ * that met a link put there since only says that there was one, not that it was another user's.
+ */
+private fun Path.whyNotBegun(
+    failed: FileError.WriteFileError,
+    owners: LinkOwners?,
+): FileError.WriteFileError {
+    writeTarget(owners).onError { return it }
+    if (failed !is FileError.WriteFailed || !failed.isReplacedMeanwhile()) return failed
+    return FileError.WriteFailed(this, SystemCause.Other, ReplacedMeanwhile(this, being = "written"), failed.at)
 }
 
 /**
