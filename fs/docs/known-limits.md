@@ -43,6 +43,15 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   in another case can be told from it once that name was forgotten in between, and the folder is then walked twice.
 - A file in `exclude` is left out by any spelling of its name where its folder ignores case. In a folder you may
   search but not list, one spelled in another case in `exclude` itself is not.
+- In such a folder a link is a failure when its target may be an excluded file by another spelling, also where names
+  differing in case are different files: with `Secret` excluded, a link to `secret` is one.
+- Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,
+  a link that spells that name in another way is left out all the same.
+- Where a walk cannot hold a folder open and nothing is excluded, a link to a file that spells the way to the root in
+  another case is `LeadsOutside` under `Inside`.
+- On macOS a link inside the root can be `LeadsOutside` when the root is on the data volume, its real path is within 20
+  bytes of the limit of 1024, and a folder above may be searched but not listed: the system then names the folder by
+  its `/Users/...` path in one place and by its `/System/Volumes/Data/...` path in the other.
 
 **Removing a tree another user can change.** On Android, Windows and Node.js `Path.deleteRecursively()` reaches each
 folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to
