@@ -15,7 +15,6 @@ import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.measureTimedValue
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -48,12 +47,13 @@ class ForeignCodeThreadedTest {
         app.cancel()
     }
 
-    /** Runs [call] on a thread of its own, which a failing test leaves behind blocked, and checks that it was fast. */
+    /**
+     * Runs [call] on a thread of its own, which a failing test leaves behind blocked, and checks that it ended by
+     * itself, well before anything the app holds up in these tests lets go.
+     */
     private suspend fun <T : Any> inTime(call: suspend () -> T): T = withContext(Dispatchers.Default) {
-        val running = app.async { measureTimedValue { call() } }
-        val timed = withTimeoutOrNull(10.seconds) { running.await() } ?: fail("the call did not return")
-        assertTrue(timed.duration < 2.seconds, "the call took ${timed.duration}")
-        timed.value
+        val running = app.async { call() }
+        withTimeoutOrNull(10.seconds) { running.await() } ?: fail("the call did not return")
     }
 
     /** Runs [then] in place on the first value [flow] takes from now on. */
@@ -91,7 +91,7 @@ class ForeignCodeThreadedTest {
     fun `a close ends while a health collector waits for the thread that closes`() = runTest {
         val installed = addHanging(entries = 5)
         val closed = Gate()
-        onNext(installed.health) { closed.await(8.seconds) }
+        onNext(installed.health) { closed.await(20.seconds) }
 
         val result = inTime { logger.close(timeout).also { closed.open() } }
 
@@ -254,8 +254,8 @@ class ForeignCodeThreadedTest {
     @Test
     fun `what a cancelled awaitClosed dropped is reported by the next flush`() = runTest {
         val installed = addHanging(entries = 5)
-        val closing = app.launch { val _ = logger.awaitClosed(300.milliseconds) }
-        withContext(Dispatchers.Default) { delay(100.milliseconds) }
+        val closing = app.launch { val _ = logger.awaitClosed(2.seconds) }
+        eventually { installed.isWaitedFor }
         closing.cancelAndJoin()
         eventually { installed.health.value.dropped == 4L }
         release.open()

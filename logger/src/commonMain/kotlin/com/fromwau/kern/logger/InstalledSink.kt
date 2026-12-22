@@ -650,6 +650,10 @@ public class InstalledSink internal constructor(
         return endOf(wait, outcome = null)
     }
 
+    /** How many log calls wait for room in the queue right now, for a test. */
+    internal val waitingCalls: Int
+        get() = queue.waitingCalls
+
     /** Whether a flush or close waits for this sink right now, for a test. */
     internal val isWaitedFor: Boolean
         get() = waiters.load() > 0
