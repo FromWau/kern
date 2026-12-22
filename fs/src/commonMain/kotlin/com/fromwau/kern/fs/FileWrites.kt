@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.entry
@@ -965,7 +967,13 @@ internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.type
  * an [AppendFile] or a file being read, until it is closed: that is [FileError.WriteFailed] with the cause
  * [SystemCause.Denied].
  */
-public fun Path.moveTo(target: Path): EmptyResult<FileError> {
+public fun Path.moveTo(target: Path): EmptyResult<FileError> = moveWith(target, fileCalls::move)
+
+/** [moveTo], with what is no link moved by [move], which throws why it could not. */
+internal fun Path.moveWith(
+    target: Path,
+    move: (from: Path, to: Path) -> Unit,
+): EmptyResult<FileError> {
     refusedForRemoval()?.let { return it }
     target.refusedForRemoval()?.let { return it }
     val sourceIsLink = isLinkAsNamed()
@@ -988,8 +996,7 @@ public fun Path.moveTo(target: Path): EmptyResult<FileError> {
     if (created is Result.Error) return created
     if (sourceIsLink) return moveLink(this, target)?.let { Err(writeFailed(target, it)) } ?: Ok(Unit)
     return try {
-        // Without the separators, whose rule is settled above and which Win32 may refuse as an invalid name.
-        fileCalls.move(withoutTrailingSeparator(), target.withoutTrailingSeparator())
+        move(asRenamed(), target.asRenamed())
         Ok(Unit)
     } catch (e: Exception) {
         metadata().fold(
@@ -998,6 +1005,13 @@ public fun Path.moveTo(target: Path): EmptyResult<FileError> {
         )
     }
 }
+
+/**
+ * This path as a rename is given it. POSIX refuses a file or a link put at a name ending in a separator since it was
+ * looked at, so the separator stays there; Win32 may refuse it as an invalid name, and WASI does not tell its host.
+ */
+private fun Path.asRenamed(): Path =
+    if (hostOs == HostOs.Windows || hostOs == HostOs.Other) withoutTrailingSeparator() else this
 
 /**
  * Why nothing but a folder is put at this path, which ends in a separator: why it cannot be looked up, or the level
