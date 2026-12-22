@@ -98,6 +98,15 @@ internal enum class OpenedFor(
     ),
 }
 
+/** What a test puts into the steps of [openReached]. */
+internal class OpenSteps(
+    /** Runs once nothing was found at the path, before the file is made. */
+    val onMissing: () -> Unit = {},
+    /** Runs once the file is held and looked at, before anything more is opened. */
+    val onHeld: () -> Unit = {},
+    val isMine: (FileInfo) -> Boolean = { it.ownedByMe == true },
+)
+
 /**
  * An open [channel], the [reach] of the file it has open and that file's [key], null where nothing was there when it
  * was looked at. Where nothing is held, [key] is what [FileReach.path] named just before the open.
@@ -111,8 +120,8 @@ internal data class Reached(
 /**
  * Opens the file at [path], made when missing, and gives it [permissions] when there are any, since the umask can
  * narrow a new file's mode and one already there has its own. The file is held first and the channel opened through the
- * hold, so both are of one file whatever [path] names by then; [onHeld] runs between the two. A new file asks for
- * [permissions], or else [newMode]. Throws why it could not be opened or its mode not be set, nothing left open.
+ * hold, so both are of one file whatever [path] names by then. A new file asks for [permissions], or else
+ * [newMode]. Throws why it could not be opened or its mode not be set, nothing left open.
  */
 internal fun openReached(
     path: Path,
@@ -120,10 +129,10 @@ internal fun openReached(
     permissions: Int?,
     newMode: Int,
     use: OpenedFor,
-    onHeld: () -> Unit = {},
+    steps: OpenSteps = OpenSteps(),
 ): Reached {
     val mode = permissions ?: newMode
-    val hold = if (procFoldersHere) holdOrMake(path, followLinks, mode, use) else null
+    val hold = if (procFoldersHere) holdOrMake(path, followLinks, mode, use, steps.onMissing) else null
     if (hold == null) return openByPath(path, followLinks, permissions, newMode, use)
     val reach = FileReach(path, hold.descriptor)
     var key: FileKey? = null
@@ -134,10 +143,10 @@ internal fun openReached(
         val type = status.info.type
         if (type == FileType.Symlink) throw linkRefusal(path)
         if (use.regularOnly && type != FileType.Regular) throw NotRegularFileFailure(type)
-        if (hold.madeAt == null && status.info.ownedByMe != true) {
-            askAsCreating(path, followLinks, mode, hold.descriptor)
+        steps.onHeld()
+        if (hold.madeAt == null && !steps.isMine(status.info)) {
+            askAsCreating(path, followLinks, mode, use, status.key)
         }
-        onHeld()
         channel = if (hold.madeAt == null) reach.open(use.options) else reach.openNew(use.options)
         if (permissions != null) reach.setPermissions(permissions)
         return Reached(channel, reach, key)
@@ -183,6 +192,7 @@ private fun holdOrMake(
     followLinks: Boolean,
     mode: Int,
     use: OpenedFor,
+    onMissing: () -> Unit,
 ): MadeOrFound? {
     val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
     if (!use.mustBeNew) {
@@ -192,6 +202,7 @@ private fun holdOrMake(
             FileHold.NotText -> return null
         }
     }
+    onMissing()
     // Open for reading alone, so closing it tells no watcher that the file was written.
     val making = OpenFlag.CREAT.bit or OpenFlag.NONBLOCK.bit
     val places = sequence {
@@ -232,34 +243,30 @@ private fun linkRefusal(path: Path): Exception {
 }
 
 /**
- * Asks the system whether a file of another user, [held], may be written by an open that would also make it, throwing
- * why not. In a folder everyone may write, such as `/tmp`, Linux refuses that for a file planted there
- * (`fs.protected_regular`), and says so only of an open by the file's name.
+ * Asks the system whether another user's file, the one [key] tells, may be written by an open that would also make it,
+ * throwing why not. In a folder everyone may write, such as `/tmp`, Linux refuses that for a file planted there
+ * (`fs.protected_regular`), and says so only of an open by the file's name. The answer is for the file that open
+ * reached, so it is thrown away when that is another one.
  */
 private fun askAsCreating(
     path: Path,
     followLinks: Boolean,
     mode: Int,
-    held: HeldDescriptor,
+    use: OpenedFor,
+    key: FileKey,
 ) {
-    val folder = try {
-        Path(readLinkTarget(held.link)).parentOrNull()?.let { fileInfoAt(it) }
-    } catch (_: Exception) {
-        null
-    }
-    val shared = folder?.permissions?.bits?.and(STICKY_BIT) != 0
-    if (!shared) return
+    // For reading too where the channel is, since a FIFO without a reader refuses an open for writing alone.
+    val access = if (StandardOpenOption.READ in use.options) OpenFlag.RDWR else OpenFlag.WRONLY
     val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
-    val flags = OpenFlag.WRONLY.bit or OpenFlag.CREAT.bit or OpenFlag.NONBLOCK.bit or noFollow
+    val flags = access.bit or OpenFlag.CREAT.bit or OpenFlag.NONBLOCK.bit or noFollow
     when (val asked = holdFile(path, flags, mode)) {
-        is FileHold.Held -> asked.descriptor.close()
+        is FileHold.Held -> asked.descriptor.use {
+            if (keyAt(it.link) != PathKey.Found(key)) throw replacedMeanwhile(path)
+        }
         is FileHold.Refused -> throw asked.failure(path, followLinks)
-        FileHold.NotText -> Unit
+        FileHold.NotText -> throw replacedMeanwhile(path)
     }
 }
-
-/** `01000`: in a folder with it, only an entry's owner may rename or remove it. */
-private const val STICKY_BIT = 0b001_000_000_000
 
 /** This refusal as java.nio throws it for an open of [path]. */
 private fun FileHold.Refused.failure(

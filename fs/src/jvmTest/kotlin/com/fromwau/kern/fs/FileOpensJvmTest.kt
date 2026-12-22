@@ -43,7 +43,7 @@ class FileOpensJvmTest {
         permissions: Int? = null,
         newMode: Int = NEW_FILE_MODE,
         onHeld: () -> Unit = {},
-    ): Reached = openReached(file, followLinks = false, permissions, newMode, use, onHeld)
+    ): Reached = openReached(file, followLinks = false, permissions, newMode, use, OpenSteps(onHeld = onHeld))
 
     private fun Reached.fillAndClose() {
         channel.use { it.write(ByteBuffer.wrap("new".encodeToByteArray())) }
@@ -67,6 +67,49 @@ class FileOpensJvmTest {
             assertEquals(if (StandardOpenOption.APPEND in use.options) "oldnew" else "new", away.readRaw(), "$use")
             assertEquals(0b110_000_000, ownFileInfoAt(away).permissions?.bits, "$use")
             assertEquals(away.fileKey(), opened.key, "$use")
+        }
+    }
+
+    @Test
+    fun `another user's file moved away once it is held is not written`() {
+        val file = dir / "file"
+        val away = dir / "away"
+        val swaps = listOf<Pair<String, () -> Unit>>(
+            "nothing" to {},
+            "another file" to { file.writeRaw("other") },
+            "a link to it" to { file.createSymlink(away).assertSuccess() },
+        )
+        for (use in OpenedFor.entries - OpenedFor.Creating) {
+            for ((val left = first, val putThere = second) in swaps) {
+                if (ownFileTypeAt(file) != null) fileCalls.delete(file, mustExist = true)
+                file.writeRaw("old")
+                val steps = OpenSteps(
+                    onHeld = {
+                        fileCalls.move(file, away)
+                        putThere()
+                    },
+                    isMine = { false },
+                )
+
+                assertFailsWith<IOException>("$use, $left") {
+                    openReached(file, followLinks = false, permissions = null, NEW_FILE_MODE, use, steps).fillAndClose()
+                }
+
+                assertEquals("old", away.readRaw(), "$use, $left")
+            }
+        }
+    }
+
+    @Test
+    fun `another user's file still at its name is opened`() {
+        for (use in OpenedFor.entries - OpenedFor.Creating) {
+            val file = dir / "file-$use"
+            file.writeRaw("old")
+
+            val steps = OpenSteps(isMine = { false })
+            openReached(file, followLinks = false, permissions = null, NEW_FILE_MODE, use, steps).fillAndClose()
+
+            assertEquals(if (StandardOpenOption.APPEND in use.options) "oldnew" else "new", file.readRaw(), "$use")
         }
     }
 
