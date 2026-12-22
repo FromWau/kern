@@ -24,12 +24,21 @@ public sealed interface SinkError : ResultError {
     /**
      * A close ran out of time with [pending] entries not yet written, a write still running then included. It drops
      * them, each counted once in [SinkHealth.dropped], all but a write still running, which may yet land. The sink is
-     * closed once that write returns. Every later close counts the dropped entries in [Lost].
+     * closed once that write returns. Every later close counts the dropped entries in [Lost]. With none pending,
+     * everything queued was written but the sink's own close did not return in time, or could not start because an
+     * earlier call into the same sink still hangs. It then prints as a sentence saying so.
      *
      * Called from inside the sink's own write, a close cannot wait for that sink. It reports what is queued, drops
      * nothing and leaves the sink open.
      */
-    public data class TimedOut(val pending: Int) : SinkError
+    public data class TimedOut(val pending: Int) : SinkError {
+        override fun toString(): String =
+            if (pending > 0) {
+                "TimedOut(pending=$pending)"
+            } else {
+                "TimedOut(pending=0: everything queued was written, but the sink's close did not return in time)"
+            }
+    }
 
     /**
      * A close found that [count] entries were lost under the sink's name since it was first added, a sink removed and
@@ -52,14 +61,17 @@ public sealed interface ConfigError : ResultError {
     /** Two sinks in the new list are called [name]. */
     public data class NameTaken(val name: String) : ConfigError
 
-    /** The sink [name] asked for something impossible, such as a capacity below one or a negative backoff. */
+    /**
+     * The sink [name] asked for something impossible, such as a capacity below one, a negative backoff or an endless
+     * wait.
+     */
     public data class Invalid(
         val name: String,
         val reason: String,
     ) : ConfigError
 }
 
-/** Why [Logger.flush] or [Logger.awaitFlushed] returned an error: entries were lost, or the call could not wait. */
+/** Why [Logger.flush] or [Logger.awaitFlushed] returned an error: entries were lost. */
 public sealed interface FlushError : ResultError {
     /**
      * Entries were lost since the last flush or close.
@@ -75,12 +87,6 @@ public sealed interface FlushError : ResultError {
         val lost: Map<String, Long>,
         val stillQueued: Map<String, Pending>,
     ) : FlushError
-
-    /**
-     * The blocking [Logger.flush] cannot wait on JS and Wasm, which have one thread. The hold, if any, has ended;
-     * call [Logger.awaitFlushed] to wait.
-     */
-    public data object CannotWait : FlushError
 }
 
 /**

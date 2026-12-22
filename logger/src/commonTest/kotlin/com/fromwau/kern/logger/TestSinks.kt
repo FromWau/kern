@@ -21,7 +21,7 @@ internal class Recorder(
     override val name: String = "recorder",
     override val onFailure: SinkFailure = SinkFailure.Drop(),
     override val capacity: Int = 10_000,
-    override val drop: DropPolicy = DropPolicy.OLDEST,
+    override val drop: DropPolicy = DropPolicy.LeastSevere,
     private val failWith: (attempt: Int, entry: LogEntry) -> SinkError? = { _, _ -> null },
     private val onWrite: (LogEntry) -> Unit = {},
 ) : LogSink {

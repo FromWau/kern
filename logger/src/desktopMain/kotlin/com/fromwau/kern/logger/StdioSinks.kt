@@ -15,7 +15,7 @@ public class StdoutSink(
     override val name: String = "stdout",
     override val onFailure: SinkFailure = SinkFailure.Drop(),
     override val capacity: Int = 10_000,
-    override val drop: DropPolicy = DropPolicy.OLDEST,
+    override val drop: DropPolicy = DropPolicy.LeastSevere,
 ) : LogSink {
     private val writer = ConsoleWriter(Stream.Out, format, color)
 
@@ -36,7 +36,7 @@ public class StderrSink(
     override val name: String = "stderr",
     override val onFailure: SinkFailure = SinkFailure.Drop(),
     override val capacity: Int = 10_000,
-    override val drop: DropPolicy = DropPolicy.OLDEST,
+    override val drop: DropPolicy = DropPolicy.LeastSevere,
 ) : LogSink {
     private val writer = ConsoleWriter(Stream.Err, format, color)
 

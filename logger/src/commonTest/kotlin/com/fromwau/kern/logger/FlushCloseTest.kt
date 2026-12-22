@@ -4,7 +4,6 @@ import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
-import com.fromwau.kern.test.support.CountingDispatcher
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
@@ -425,23 +424,36 @@ class FlushCloseTest {
     }
 
     @Test
-    fun `awaitClosed closes each sink on the dispatcher it is given`() = runTest {
-        val dispatcher = CountingDispatcher()
-        var closedThere: Boolean? = null
-        val sink = object : LogSink {
-            override val name = "closing"
+    fun `a negative timeout closes an idle sink as a timeout of zero does`() = runTest {
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink)
 
-            override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+        assertEquals(Ok(Unit), logger.close((-10).seconds))
+        assertEquals(1, sink.closes)
+        assertEquals(Ok(Unit), logger.awaitClosed((-10).seconds))
+        assertEquals(2, sink.closes)
+        assertEquals(Ok(Unit), installed.close((-10).seconds))
+        assertEquals(3, sink.closes)
+    }
 
-            override fun close(): EmptyResult<SinkError> {
-                closedThere = dispatcher.isRunning
-                return Ok(Unit)
-            }
-        }
+    @Test
+    fun `an endless timeout is allowed`() = runTest {
+        val sink = Recorder()
         val _ = logger.addOrFail(sink)
+        logger.tag("app").i { "line" }
 
-        assertEquals(Ok(Unit), logger.awaitClosed(dispatcher = dispatcher))
+        assertEquals(Ok(Flushed.FullyWritten), logger.flush(Duration.INFINITE))
+        assertEquals(Ok(Unit), logger.close(Duration.INFINITE))
+        assertEquals(Ok(Unit), logger.awaitClosed(Duration.INFINITE))
+        assertEquals(listOf("line"), sink.messages)
+    }
 
-        assertEquals(true, closedThere)
+    @Test
+    fun `a TimedOut with nothing pending says what did not end`() {
+        assertEquals("TimedOut(pending=2)", SinkError.TimedOut(2).toString())
+        assertEquals(
+            "TimedOut(pending=0: everything queued was written, but the sink's close did not return in time)",
+            SinkError.TimedOut(0).toString(),
+        )
     }
 }

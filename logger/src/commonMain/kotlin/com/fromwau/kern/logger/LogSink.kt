@@ -35,9 +35,9 @@ public interface LogSink {
     public val capacity: Int
         get() = 10_000
 
-    /** Which waiting entry gives way when the queue is full. */
+    /** Which entry gives way when the queue is full. */
     public val drop: DropPolicy
-        get() = DropPolicy.OLDEST
+        get() = DropPolicy.LeastSevere
 
     /**
      * Writes one entry. Called one entry at a time and in the order they were logged, mostly on this sink's own
@@ -56,8 +56,14 @@ public interface LogSink {
     /**
      * Releases what the sink holds open, after its queue has drained or the close timed out. A logger never calls it
      * while it is calling [write]. The next entry after a close is written as usual, so reopen whatever [write]
-     * needs. An error returned, or a throw, is a failure of the sink like a failed write. A throw from this call is
-     * caught and logged with its stack trace; the logger never throws.
+     * needs.
+     *
+     * On the JVM, Android and native it runs on the sink's own worker, never on the thread that called
+     * [Logger.close], so it must not need that thread. [Logger.close] returns by its timeout even when this hangs, and
+     * then reports [SinkError.TimedOut]. On JS and Wasm it runs on the only thread, where nothing can cut it off.
+     *
+     * An error returned, or a throw, is a failure of the sink like a failed write. A throw from this call is caught
+     * and logged with its stack trace; the logger never throws.
      */
     public fun close(): EmptyResult<SinkError> = Ok(Unit)
 }
@@ -68,7 +74,7 @@ public interface LogSink {
  * @param name names the sink in [Logger.sinks], in errors and in health; unique within a logger's config.
  * @param onFailure what happens to an entry [write] fails on: dropped by default.
  * @param capacity how many entries may wait for the sink, 10,000 by default.
- * @param drop which waiting entry gives way when the queue is full: the oldest by default.
+ * @param drop which entry gives way when the queue is full: the oldest of the least severe by default.
  * @param write writes one entry, given the sink's current settings. It runs on the sink's own worker for each entry
  *   the sink's level takes, one at a time and in the order they were logged, so it may block. It is also handed
  *   the logger's warnings about entries this sink dropped, whatever its level. Return an error, or throw, and
@@ -79,7 +85,7 @@ public fun LogSink(
     name: String,
     onFailure: SinkFailure = SinkFailure.Drop(),
     capacity: Int = 10_000,
-    drop: DropPolicy = DropPolicy.OLDEST,
+    drop: DropPolicy = DropPolicy.LeastSevere,
     write: (entry: LogEntry, config: SinkConfig) -> EmptyResult<SinkError>,
 ): LogSink = LambdaSink(name, onFailure, capacity, drop, write)
 
@@ -130,11 +136,41 @@ public sealed interface SinkFailure {
     public data class Retry(val backoff: Duration = 1.seconds) : SinkFailure
 }
 
-/** Which entry gives way when a sink's queue is full. */
-public enum class DropPolicy {
-    /** The oldest waiting entry, which keeps the most recent context. */
-    OLDEST,
+/**
+ * Which entry gives way when a sink's queue is full. The entries that stay keep their order.
+ *
+ * ```kotlin
+ * val audit = LogSink("audit", capacity = 1_000, drop = DropPolicy.Wait(max = 200.milliseconds)) { entry, _ ->
+ *     store.append(entry.message)
+ *     Ok(Unit)
+ * }
+ * ```
+ */
+public sealed interface DropPolicy {
+    /**
+     * The oldest of the least severe entries waiting, so an `ERROR` outlives a flood of `DEBUG`. An arriving entry
+     * less severe than every waiting one is itself dropped.
+     */
+    public data object LeastSevere : DropPolicy
+
+    /** The oldest waiting entry whatever its level, which keeps the most recent context. */
+    public data object Oldest : DropPolicy
 
     /** The entry arriving, which keeps the lead-up to the failure. */
-    NEWEST,
+    public data object Newest : DropPolicy
+
+    /**
+     * The log call waits for room, blocking its thread for at most [max], then drops as [LeastSevere] does. For a
+     * destination where a slower app is better than a missing line.
+     *
+     * A call that could wait for itself drops at once instead: one from inside a sink's write or close, the replay that
+     * ends a hold, and any call on JS and Wasm, where a thread cannot wait. So does a call on an interrupted JVM
+     * thread, whose interrupt it keeps, and one interrupted while it waits. Once a call has waited [max] in which the
+     * sink took nothing, no further call starts to wait for that sink until it takes an entry again. A sink that hangs
+     * so costs one wait for each thread already waiting, and not one per line. A call waits for all its full sinks at
+     * once, at most the longest [max] among them, and every other sink has the entry before.
+     *
+     * @param max finite and not negative, or [Logger.configure] refuses the sink.
+     */
+    public data class Wait(val max: Duration) : DropPolicy
 }

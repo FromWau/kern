@@ -10,14 +10,12 @@ import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.getOrElse
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -28,18 +26,30 @@ import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.plusAssign
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+
+/** How long a sink must have dropped nothing before its next drop is reported on standard error again. */
+private val DROP_REPORT_QUIET: Duration = 1.minutes
 
 /** How many entries [Logger.holdUntilConfigured] holds; past that the oldest give way. */
 private const val MAX_HELD = 1024
 
+/** Past this many losses of removed sinks not yet reported, those of one name are summed. */
+private const val MAX_KEPT_LOSSES = 256
+
+/** How many different errors removed sinks of one name failed to close with are kept for the next close. */
+private const val MAX_KEPT_ERRORS = 16
+
 /**
  * Sends each entry to the [LogSink]s in its [config]. A log call checks the levels, builds the message and queues the
  * entry for each sink that takes it, then returns. It never suspends, never throws and never waits for a sink to
- * write; it may wait briefly for a lock while it queues the entry or during a hold. Each sink writes on its own
- * worker, so a slow disk or a failing network holds up nothing but that sink.
+ * write, unless that sink's [LogSink.drop] is [DropPolicy.Wait]; it may wait briefly for a lock while it queues the
+ * entry or during a hold. Each sink writes on its own worker, so a slow disk or a failing network holds up nothing but
+ * that sink.
  *
  * Logging catches what your code throws, so a logger never ends an app and keeps logging up to a crash: a message
  * block, a sink's write or close, a field value's `toString()`, a throwable's message. Each throw is logged with its
@@ -65,11 +75,21 @@ public class Logger {
     @Volatile
     internal var retireTimeout: Duration = 5.seconds
 
-    // Only waits run here; every call into a sink runs on that sink's own dispatcher.
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile
+    internal var dropReportQuiet: Duration = DROP_REPORT_QUIET
+
+    /** Runs in a log call after it joined the list in force, before it offers, so a test can change the list then. */
+    internal var beforeOffer: (() -> Unit)? = null
+
+    // Not Dispatchers.Default, whose threads an app can hold: a worker or stall watch waiting for one would keep each
+    // removed sink in memory.
+    private val scope = CoroutineScope(SupervisorJob() + sinkDispatcher())
     private val lock = reentrantLock()
-    private val mutableConfig = MutableStateFlow(LoggerConfig(emptyList()))
-    private val mutableSinks = MutableStateFlow<List<InstalledSink>>(emptyList())
+    // Held by configure alone, around the code of the app's it runs, so nothing but another configure waits for that.
+    // No code of the app's runs under any other lock, here or in a sink, or that code could block all logging.
+    private val configuring = reentrantLock()
+    private val publishedConfig = Published(LoggerConfig(emptyList()), scope)
+    private val publishedSinks = Published(emptyList<InstalledSink>(), scope)
     private val delivery = AtomicReference(Delivery(emptyList(), emptyList()))
 
     // Removed sinks whose worker may still be draining, so a config adding one back can take its handle back.
@@ -82,43 +102,49 @@ public class Logger {
     private val pruneAsked = AtomicBoolean(false)
 
     // By name, what removed sinks done draining report: their last close's failure and all they lost, which every
-    // close reports, and what they lost since the last flush or close, which the next flush reports.
+    // close reports. In keptLosses, what they lost since the last flush or close, which the next flush reports.
     private val removedErrors = mutableMapOf<String, List<SinkError>>()
-    private val removedLostSinceReport = mutableMapOf<String, Long>()
-    private val mutableDraining = MutableStateFlow<List<InstalledSink>>(emptyList())
-    private val mutableAbandoned = MutableStateFlow<List<InstalledSink>>(emptyList())
+    private val keptLosses = mutableListOf<KeptLoss>()
+    private val publishedAbandoned = Published(emptyList<InstalledSink>(), scope)
+    private val publishedDraining = Published(emptyList<InstalledSink>(), scope, behind = publishedAbandoned)
 
-    // The names whose failure was reported and that have not written since; failingNames mirrors its size.
-    private val failureLock = reentrantLock()
-    private val reportedNames = mutableSetOf<String>()
-    private val failingNames = AtomicInt(0)
+    // The names whose failure was reported and that have not written since, and those whose drop was reported, with
+    // when they last dropped. openReports mirrors how many both hold, so a write with none open takes no lock.
+    private val reportLock = reentrantLock()
+    private val failingNames = mutableSetOf<String>()
+    private val droppingNames = mutableMapOf<String, TimeMark>()
+    internal val openReports = AtomicInt(0)
 
     private val holding = AtomicBoolean(false)
     private val held = ArrayDeque<Held>()
     private var droppedFromThisHold = 0L
-    private val mutableHeldDropped = MutableStateFlow(0L)
+    private val publishedHeldDropped = Published(0L, scope)
 
     /** The sinks the logger sends its entries to, each with the settings in force. Change it with [configure]. */
-    public val config: StateFlow<LoggerConfig> = mutableConfig.asStateFlow()
+    public val config: StateFlow<LoggerConfig> = publishedConfig
 
     /** A handle for each sink in [config], in the same order, which is the order each entry reaches them. */
-    public val sinks: StateFlow<List<InstalledSink>> = mutableSinks.asStateFlow()
+    public val sinks: StateFlow<List<InstalledSink>> = publishedSinks
 
     /**
      * The sinks [configure] removed that are still writing what they had queued, their [InstalledSink.state]
      * [SinkState.Draining], oldest removal first. A sink leaves once it is closed or abandoned, or added back.
+     *
+     * A collector that blocks its thread holds up the other collectors of this flow and those of [abandoned].
      */
-    public val draining: StateFlow<List<InstalledSink>> = mutableDraining.asStateFlow()
+    public val draining: StateFlow<List<InstalledSink>> = publishedDraining
 
     /**
      * The removed sinks [SinkState.Done.Abandoned] in a call that has not returned yet, oldest abandonment first. A
      * sink joins as it leaves [draining], and leaves once that call has returned and its close has run; its state
      * stays Abandoned.
+     *
+     * A collector that blocks its thread holds up the other collectors of this flow and those of [draining].
      */
-    public val abandoned: StateFlow<List<InstalledSink>> = mutableAbandoned.asStateFlow()
+    public val abandoned: StateFlow<List<InstalledSink>> = publishedAbandoned
 
     /** How many entries [holdUntilConfigured] dropped because more than 1024 were held at once. */
-    public val heldDropped: StateFlow<Long> = mutableHeldDropped.asStateFlow()
+    public val heldDropped: StateFlow<Long> = publishedHeldDropped
 
     init {
         val _ = configure { LoggerConfig() }
@@ -140,54 +166,97 @@ public class Logger {
      * entries, writes what it had queued and is then closed on its own worker; this call does not wait for that.
      * Added back before that close, it takes its [InstalledSink] back, queue and all. A removed sink that keeps
      * failing under [SinkFailure.Retry] gives up after five seconds and counts what it still had as dropped. One whose
-     * single write runs for five seconds without returning is [SinkState.Done.Abandoned]: what it still had, that
-     * write included, counts as lost, and the logger waits for it no more. [draining] lists the removed sinks not yet
-     * done.
+     * single write or close runs for five seconds without returning is [SinkState.Done.Abandoned]: what it still had,
+     * a write still running included, counts as lost, and the logger waits for it no more. [draining] lists the
+     * removed sinks not yet done.
      *
      * Unlike logging, configuring catches nothing: a throw from [transform], or from a new sink's [LogSink.name],
      * [LogSink.onFailure], [LogSink.capacity] or [LogSink.drop], read here on your thread, reaches you with nothing
-     * changed.
+     * changed. The list is copied first, so changing it later changes nothing here.
      *
-     * @param transform makes the new config from the current one. It runs once, under the logger's lock, so two calls
-     *   from different threads never undo each other's change. A throw from this block is not caught.
+     * @param transform makes the new config from the current one. It runs once, and one call at a time, so two calls
+     *   from different threads never undo each other's change. Only another configure waits for it: until it returns,
+     *   logging goes on to the old sinks, and a [flush] or [close] covers those alone. A configure called from inside
+     *   it applies at once, and then what the outer one returns replaces it. A throw from this block is not caught.
      * @return [ConfigError.NameTaken] when two sinks in the new list share a name, the same sink listed twice
-     *   included, or [ConfigError.Invalid] when a new sink's capacity is below one or its backoff is negative. Nothing
-     *   changes then. A name may be reused by a new sink when the change removes the old one.
+     *   included, or [ConfigError.Invalid] when a new sink's capacity is below one, its backoff is negative, or its
+     *   [DropPolicy.Wait] is negative or infinite. Nothing changes then. A name may be reused by a new sink
+     *   when the change removes the old one. A sink added back while it still drains keeps the name it had, and shares
+     *   neither that one nor the one it says now.
      */
-    public fun configure(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> = lock.withLock {
-        val next = transform(mutableConfig.value)
-        val current = mutableSinks.value
+    public fun configure(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> = configuring.withLock {
+        change(transform(publishedConfig.value))
+    }
+
+    /** Makes [next] the config, reading the properties of its new sinks before any lock that others wait for. */
+    private fun change(next: LoggerConfig): Result<Unit, ConfigError> {
+        // The app may still change its list, also while this reads it.
+        val sinks = next.sinks.toList()
+        val read = mutableListOf<Settings>()
+        while (true) {
+            val current = publishedSinks.value
+            val planned = sinks.map { (val sink) ->
+                current.firstOrNull { it.sink === sink }?.let { Kept(it) }
+                    ?: read.firstOrNull { it.sink === sink }
+                    ?: settingsOf(sink).getOrElse { return Err(it) }.also { read += it }
+            }
+            // Not so only when a property read just now configured this logger itself, which each sink's do once.
+            if (publishedSinks.value === current) return apply(LoggerConfig(sinks), current, planned)
+        }
+    }
+
+    private fun apply(
+        next: LoggerConfig,
+        current: List<InstalledSink>,
+        planned: List<Plan>,
+    ): Result<Unit, ConfigError.NameTaken> = lock.withLock {
         pruneRetiring()
         pruneStalled()
-        val planned = next.sinks.map { (val sink, val config) ->
-            current.firstOrNull { it.sink === sink }?.let { Kept(it) } ?: run {
-                val settings = settingsOf(sink, config).getOrElse { return Err(it) }
-                retiring.firstOrNull { it.sink === sink }?.let { Reclaim(it, settings) } ?: settings
-            }
-        }
         val names = mutableSetOf<String>()
-        planned.forEach { if (!names.add(it.name)) return Err(ConfigError.NameTaken(it.name)) }
-
-        val installed = planned.map { plan ->
+        planned.forEach { plan -> namesOf(plan).forEach { if (!names.add(it)) return Err(ConfigError.NameTaken(it)) } }
+        val installed = planned.mapIndexed { index, plan ->
             when (plan) {
                 is Kept -> plan.installed
-                // A handle closed meanwhile stays listed, so its pending pruneDone keeps what it lost.
-                is Reclaim -> plan.take(this, scope).also { if (it === plan.installed) retiring.remove(it) }
-                is Settings -> plan.install(this, stalled.lastOrNull { it.sink === plan.sink }?.callsReturned)
-                    .also { it.start(scope) }
+                is Settings -> reclaimed(plan.sink)
+                    ?: plan.install(next.sinks[index].config, this, scope, predecessorOf(plan.sink)).also { it.start() }
             }
         }
         installed.forEachIndexed { index, sink -> sink.applyConfig(next.sinks[index].config) }
         val removed = current.filter { old -> installed.none { it === old } }
         val previous = delivery.load()
         delivery.store(Delivery(installed, next.sinks.map { it.config }))
-        mutableSinks.value = installed
-        mutableConfig.value = next
+        publishedSinks.value = installed
+        publishedConfig.value = next
         retiring += removed
-        previous.retire(removed.map { it.retire(retireTimeout) })
+        removed.forEach { it.retire(retireTimeout) }
+        previous.retire()
         publishDraining()
+        forgetReports()
         Ok(Unit)
     }
+
+    /**
+     * The names no other sink of the list may have. A removed sink still draining goes on under its handle's name, or
+     * under the one it says now if it is done before the handle is taken back.
+     */
+    private fun namesOf(plan: Plan): Set<String> = when (plan) {
+        is Kept -> setOf(plan.installed.name)
+        is Settings -> setOfNotNull(retiring.firstOrNull { it.sink === plan.sink }?.name, plan.name)
+    }
+
+    /**
+     * The handle of a removed [sink] whose worker may still drain it, so no two workers ever call the sink at once;
+     * null once that worker is done with it.
+     */
+    private fun reclaimed(sink: LogSink): InstalledSink? {
+        val installed = retiring.firstOrNull { it.sink === sink } ?: return null
+        // A handle closed meanwhile stays listed, so its pending pruneDone keeps what it lost.
+        return installed.takeIf { it.reclaim() }?.also { retiring.remove(it) }
+    }
+
+    /** What a new handle for [sink] waits for: the last call into it from the handle before. */
+    private fun predecessorOf(sink: LogSink): Job? =
+        (retiring.firstOrNull { it.sink === sink } ?: stalled.lastOrNull { it.sink === sink })?.callsReturned
 
     /**
      * Holds every entry from now on, instead of sending it, until [flush], [awaitFlushed], [close] or [awaitClosed],
@@ -223,7 +292,10 @@ public class Logger {
      * the flush reports as lost, and flush goes on waiting for the rest.
      *
      * Called from inside a sink's write it cannot wait for that sink, which is reported as pending at once. On an
-     * interrupted thread it waits for nothing and reports what each sink still has queued, keeping the interrupt.
+     * interrupted thread it waits as usual, and the thread keeps its interrupt.
+     *
+     * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
+     * [timeout] has passed. A write that fails under Retry is tried once more at once.
      *
      * ```kotlin
      * when (val flushed = Log.flush()) {
@@ -237,17 +309,14 @@ public class Logger {
      *   [Flushed.StillQueued] with a [Pending] for each sink name that still holds entries: [Pending.GaveUp] with
      *   the failure of a Retry write, or [Pending.TimedOut] when the time ran out. An error only for a loss:
      *   [FlushError.Lost] with how many entries each name lost since the last flush or close, which this reports
-     *   once, and the sinks still holding entries. A sink removed by [configure] adds into the entry of its name. On
-     *   JS and Wasm, where a thread cannot block, [FlushError.CannotWait] at once; use [awaitFlushed] there.
+     *   once, and the sinks still holding entries. A sink removed by [configure] adds into the entry of its name.
      */
     public fun flush(timeout: Duration = 5.seconds): Result<Flushed, FlushError> {
         endHold()
-        val waited = waitedOn()
-        val sinks = waited.draining
-        val writer = currentWriter
-        val undrained = runBlockingOrNull { undrained(sinks, writer, timeout, retryFailureEndsWait = true) }
-            ?: if (threadsCanWait) waiting(sinks, writer) else return Err(FlushError.CannotWait)
-        return flushResult(waited.draining, undrained)
+        val deadline = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
+        val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
+        val undrained = if (hasThreads) drain.block(scope, deadline) else drain.writeHere(deadline)
+        return flushResult(drain.sinks, undrained)
     }
 
     /**
@@ -259,79 +328,81 @@ public class Logger {
      */
     public suspend fun awaitFlushed(timeout: Duration = 5.seconds): Result<Flushed, FlushError> {
         endHold()
-        val waited = waitedOn()
-        val writer = currentWriter
-        // Off the caller's dispatcher, so the timeout runs in real time even under a test's virtual clock.
-        val undrained = withContext(Dispatchers.Default) {
-            undrained(waited.draining, writer, timeout, retryFailureEndsWait = true)
+        val deadline = TimeSource.Monotonic.markNow() + timeout
+        val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
+        // Off the caller's dispatcher, so the timeout runs in real time even under a test's virtual clock, and off
+        // Dispatchers.Default, whose threads an app can hold past any timeout.
+        val undrained = withContext(sinkDispatcher()) {
+            drain.await(deadline)
         }
-        return flushResult(waited.draining, undrained)
+        return flushResult(drain.sinks, undrained)
     }
 
     /**
      * Ends a hold, if any, waits up to [timeout] for every sink's queue, a sink removed by [configure] and still
      * draining included, then closes each sink. A write that fails under [SinkFailure.Retry] is tried again after
      * the sink's backoff until it is written or the time runs out; then the entries still queued are dropped,
-     * counted in [SinkHealth.dropped], before the sink is closed. On an interrupted thread it waits for nothing, so
-     * the same happens at once, and the interrupt stays set. Every sink stays configured and takes the next entry,
-     * so call this where your app exits, not to stop logging. On JS and Wasm it cannot wait, so whatever is still
-     * queued is dropped: call [awaitClosed] there.
+     * counted in [SinkHealth.dropped], before the sink is closed. On an interrupted thread it waits as usual, and the
+     * thread keeps its interrupt. Every sink stays configured and takes the next entry, so call this where your app
+     * exits, not to stop logging.
+     *
+     * It returns by its timeout, or at most a second after it, whatever a sink does in its write or close: each sink
+     * is closed on its own worker, all of them side by side, and one that has not finished by then is reported as
+     * [SinkError.TimedOut]. A sink that hangs keeps no program alive.
+     *
+     * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
+     * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries
+     * of that sink still queued are dropped. The sinks' own code runs on your thread there, so a sink's close that
+     * never returns cannot be cut off.
      *
      * @return `Ok` only when every sink wrote everything queued before the call, never lost an entry since it was
      *   added, and closed cleanly, so this result alone can set an exit status. Otherwise [CloseError] with each
      *   other sink's errors by name. First [SinkError.TimedOut] when the time ran out, or else the error the sink's
      *   own close returned. Then [SinkError.Lost] with every entry lost under that name since it was first added,
      *   including losses a flush already reported and entries an earlier close dropped. A sink removed by
-     *   [configure] adds into the entry of its name. A flush after this reports only what is lost from then on.
+     *   [configure] adds into the entry of its name, where the first 16 different errors of such sinks are kept. A
+     *   flush after this reports only what is lost from then on.
      */
     public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
         endHold()
-        val deadline = TimeSource.Monotonic.markNow() + timeout
-        val waited = waitedOn(closing = true)
-        val sinks = waited.draining
-        val writer = currentWriter
-        val undrained = runBlockingOrNull { undrained(sinks, writer, timeout, retryFailureEndsWait = false) }
-            ?: waiting(sinks, writer)
-        val closed = sinks.map { sink ->
-            val errors = when (sink) {
-                writer -> sink.closeErrors(SinkError.TimedOut(sink.queued))
-                else -> sink.closeAfter(drained = sink !in undrained, deadline, once = sink in waited.retiring)
-            }
-            Named(sink.name, errors)
-        }
-        return closeResult(closed + waited.removedErrors)
+        val waited = waitedOn()
+        return closeResultOf(closingOf(waited, InstalledSink.sinksCallingHere(), timeout).block(), waited)
     }
 
     /**
      * [close] without blocking a thread, on every platform: ends a hold, if any, suspends until every sink's queue
-     * has drained, for up to [timeout] of real time, then closes each sink.
+     * has drained, for up to [timeout] of real time, and closes each sink.
      *
-     * @param dispatcher where the wait for the queues runs and each sink is closed; defaults to one task at a time
-     *   on `Dispatchers.IO`, or on `Dispatchers.Default` on JS and Wasm.
+     * In a cancelled coroutine it throws at once, with the close asked for but not waited for. To close in a `finally`,
+     * keep it from that:
+     *
+     * ```kotlin
+     * withContext(NonCancellable) { Log.awaitClosed() }
+     * ```
+     *
      * @return `Ok` only when every sink wrote everything, never lost an entry since it was added and closed
      *   cleanly; otherwise [CloseError], as [close] returns it.
      */
-    public suspend fun awaitClosed(
-        timeout: Duration = 5.seconds,
-        dispatcher: CoroutineDispatcher = sinkDispatcher(),
-    ): EmptyResult<CloseError> {
+    public suspend fun awaitClosed(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
         endHold()
-        val deadline = TimeSource.Monotonic.markNow() + timeout
-        val waited = waitedOn(closing = true)
-        val sinks = waited.draining
-        val writer = currentWriter
-        // Closing calls into each sink, which may block.
-        val closed = withContext(dispatcher) {
-            val undrained = undrained(sinks, writer, timeout, retryFailureEndsWait = false)
-            sinks.map { sink ->
-                val errors = when (sink) {
-                    writer -> sink.closeErrors(SinkError.TimedOut(sink.queued))
-                    else -> sink.awaitCloseAfter(drained = sink !in undrained, deadline, once = sink in waited.retiring)
-                }
-                Named(sink.name, errors)
-            }
+        val waited = waitedOn()
+        return closeResultOf(closingOf(waited, InstalledSink.sinksCallingHere(), timeout).await(), waited)
+    }
+
+    private fun closingOf(waited: Waited, callingHere: List<InstalledSink>, timeout: Duration) =
+        Closing(waited.draining, callingHere, timeout, once = { it in waited.retiring })
+
+    /**
+     * What a close that ended with [ends] returns, with what it found of the sinks removed before it in [waited]. What
+     * it reports as lost the next flush does not, so only the thread returning the result calls this.
+     */
+    internal fun closeResultOf(ends: List<CloseEnd>, waited: Waited? = null): EmptyResult<CloseError> {
+        // Under the lock that moves a finished sink's loss into keptLosses, so it is found in one place.
+        val errors = lock.withLock {
+            keptLosses -= (waited?.keptLosses.orEmpty() + ends.flatMap { it.sink.keptLosses }).toSet()
+            ends.map { end -> Named(end.sink.name, end.sink.closeErrors(end)) }
         }
-        return closeResult(closed + waited.removedErrors)
+        return closeResult(errors + waited?.removedErrors.orEmpty())
     }
 
     /** Names the source of the entries you are about to log: `Log.tag("Scanner").i { "done" }`. */
@@ -340,7 +411,8 @@ public class Logger {
     /**
      * Logs one entry. Prefer [tag], which reads better at a call site.
      *
-     * @param fields structured values; see [TaggedLogger] for how each type is written.
+     * @param fields structured values; see [TaggedLogger] for how each type is written. The entry keeps a copy of the
+     *   map, so you may change it once this returns; the values are kept as they are.
      * @param at the time the entry happened, for one forwarded from elsewhere; null for now.
      * @param message built only when at least one configured sink takes [level], or at once during a hold. A throw
      *   from this block is caught and logged with its stack trace, to standard error and to the sinks; the logger
@@ -355,35 +427,66 @@ public class Logger {
         at: Instant? = null,
         message: () -> String,
     ) {
-        if (level == LogLevel.OFF) return
+        logEntry(tag, level, throwable, error, fields, copyFields = true, at, message)
+    }
 
-        fun entry(): LogEntry {
-            val time = at ?: Clock.System.now()
-            val text = try {
-                message()
-            } catch (e: Throwable) {
-                reportThrow("the message of an entry tagged \"$tag\" threw", e, from = currentWriter)
-                "<message threw ${e::class.simpleName}>"
-            }
-            return LogEntry(time, tag, level, text, fields, throwable, error)
+    /** [log] with [fields] that nothing changes any more, so the entry takes the map as it is. */
+    internal fun logWithOwnFields(
+        tag: String,
+        level: LogLevel,
+        throwable: Throwable? = null,
+        error: ResultError? = null,
+        fields: Map<String, Any?> = emptyMap(),
+        message: () -> String,
+    ) {
+        logEntry(tag, level, throwable, error, fields, copyFields = false, at = null, message)
+    }
+
+    private fun logEntry(
+        tag: String,
+        level: LogLevel,
+        throwable: Throwable?,
+        error: ResultError?,
+        fields: Map<String, Any?>,
+        copyFields: Boolean,
+        at: Instant?,
+        message: () -> String,
+    ) {
+        if (level == LogLevel.OFF) return
+        if (!holding.load() && level.severity < delivery.load().lowest) return
+
+        // Sent once the entry is built, so none of your code runs between their places in a queue.
+        var reports = emptyList<LogEntry>()
+        val time = at ?: Clock.System.now()
+        val text = try {
+            message()
+        } catch (e: Throwable) {
+            reports += throwReport("the message of an entry tagged \"$tag\" threw", e)
+            "<message threw ${e::class.simpleName}>"
+        }
+        val kept = try {
+            // Copied since another thread may change the map, which can also make the copy throw.
+            if (copyFields) fields.toMap() else fields
+        } catch (e: Throwable) {
+            reports += throwReport("the fields of an entry tagged \"$tag\" threw", e)
+            mapOf("fields" to "<fields threw ${e::class.simpleName}>")
         }
 
-        // Built before taking the lock a hold needs, so a slow or locking message holds up no other log call.
-        val built = if (holding.load()) entry().also { if (hold(it, currentWriter)) return } else null
-        if (level.severity < delivery.load().lowest) return
-        dispatch(built ?: entry(), currentWriter)
+        val writer = currentWriter
+        var waits: WaitsForRoom? = null
+        reports.forEach { waits = holdOrOffer(it, writer, waits) }
+        waits = holdOrOffer(LogEntry(time, tag, level, text, kept, throwable, error), writer, waits)
+        waits?.await()
     }
 
     /**
-     * Reports [message] for the failing [sink] unless a failure of its name was reported since it last wrote; with
-     * [thrown], what it threw, as [reportThrow] does.
+     * Reports what [message] says for the failing [sink] unless a failure of its name was reported since it last
+     * wrote; with [thrown], what it threw, as [reportThrow] does.
      */
-    internal fun reportFirstFailure(sink: InstalledSink, message: String, thrown: Throwable?) {
-        val first = failureLock.withLock {
-            reportedNames.add(sink.name).also { failingNames.store(reportedNames.size) }
-        }
+    internal fun reportFirstFailure(sink: InstalledSink, thrown: Throwable?, message: () -> String) {
+        val first = reportLock.withLock { failingNames.add(sink.name).also { countOpenReports() } }
         if (!first) return
-        if (thrown == null) reportFailure(message) else reportThrow(message, thrown, from = sink)
+        if (thrown == null) reportFailure(message()) else reportThrow(message(), thrown, from = sink)
     }
 
     /**
@@ -391,16 +494,52 @@ public class Logger {
      * every sink but [from], the one that threw; during a hold the entry is held like any other.
      */
     internal fun reportThrow(message: String, thrown: Throwable, from: InstalledSink?) {
-        reportFailure("$message\n${thrown.stackTraceOrPlaceholder()}")
-        val report = internalEntry(LogLevel.ERROR, message, throwable = thrown)
-        if (!holding.load() || !hold(report, from)) dispatch(report, from)
+        holdOrOffer(throwReport(message, thrown), from, waits = null)?.await()
     }
 
-    /** Lets the next failure of the sink [name] be reported again. */
+    /** Reports [message] with [thrown]'s stack trace to standard error, and returns the entry that says so. */
+    private fun throwReport(message: String, thrown: Throwable): LogEntry {
+        reportFailure("$message\n${thrown.stackTraceOrPlaceholder()}")
+        return internalEntry(LogLevel.ERROR, message, throwable = thrown)
+    }
+
+    /**
+     * Reports [message] for a sink called [name] that dropped entries, unless a drop of that name was reported before
+     * and it has not recovered since: written an entry after dropping none for [dropReportQuiet]. A sink that drops in
+     * bursts so gets one line, not one per burst.
+     */
+    internal fun reportFirstDrop(name: String, message: String) {
+        if (beginsToDrop(name)) reportFailure(message)
+    }
+
+    /** [reportFirstDrop] without waiting for standard error; returns the job that writes the line, if it writes one. */
+    internal fun reportFirstDropLater(name: String, message: String): Job? =
+        if (beginsToDrop(name)) scope.launch { reportFailure(message) } else null
+
+    private fun beginsToDrop(name: String): Boolean = reportLock.withLock {
+        val first = droppingNames.put(name, TimeSource.Monotonic.markNow()) == null
+        countOpenReports()
+        first
+    }
+
+    /** Says a sink called [name] dropped more entries just now. */
+    internal fun stillDropping(name: String) {
+        reportLock.withLock { if (name in droppingNames) droppingNames[name] = TimeSource.Monotonic.markNow() }
+    }
+
+    /** Guarded by [reportLock]. */
+    private fun countOpenReports() = openReports.store(failingNames.size + droppingNames.size)
+
+    /** Lets the next failure of the sink [name] be reported again, and its next drop once it has dropped none long. */
     internal fun wroteSuccessfully(name: String) {
-        if (failingNames.load() == 0) return
-        failureLock.withLock {
-            if (reportedNames.remove(name)) failingNames.store(reportedNames.size)
+        if (openReports.load() == 0) return
+        reportLock.withLock {
+            val _ = failingNames.remove(name)
+            val lastDrop = droppingNames[name]
+            if (lastDrop != null && lastDrop.elapsedNow() >= dropReportQuiet) {
+                val _ = droppingNames.remove(name)
+            }
+            countOpenReports()
         }
     }
 
@@ -428,8 +567,21 @@ public class Logger {
         }
     }
 
-    /** Queues [entry] for every sink that takes it except [writer], the sink whose write logged it. */
-    private fun dispatch(entry: LogEntry, writer: InstalledSink?) {
+    /** Holds [entry] during a hold, or else [offer]s it. */
+    private fun holdOrOffer(entry: LogEntry, writer: InstalledSink?, waits: WaitsForRoom?): WaitsForRoom? =
+        if (holding.load() && hold(entry, writer)) waits else offer(entry, writer, waits)
+
+    /**
+     * Offers [entry] to every sink that takes it except [writer], the sink whose write logged it. Returns the full
+     * queues it now waits for, with those in [waits]; null for none. The caller waits once it has offered everything,
+     * so no sink is held up by another's full queue.
+     */
+    private fun offer(
+        entry: LogEntry,
+        writer: InstalledSink?,
+        waits: WaitsForRoom?,
+        mayWait: Boolean = true,
+    ): WaitsForRoom? {
         while (true) {
             val current = delivery.load()
             current.enter()
@@ -438,12 +590,13 @@ public class Logger {
                 current.exit()
                 continue
             }
+            // An entry left waiting needs no count: its queue is full, so its sink is not done before it is in or lost.
             try {
-                current.send(entry, writer)
+                beforeOffer?.invoke()
+                return current.offer(entry, writer, waits, mayWait)
             } finally {
                 current.exit()
             }
-            return
         }
     }
 
@@ -454,7 +607,7 @@ public class Logger {
         if (held.size > MAX_HELD) {
             held.removeFirst()
             droppedFromThisHold++
-            mutableHeldDropped.value++
+            publishedHeldDropped.update { it + 1 }
         }
         true
     }
@@ -464,7 +617,7 @@ public class Logger {
             if (!holding.load()) return
             val dropped = droppedFromThisHold
             if (dropped > 0) {
-                dispatch(
+                replay(
                     internalEntry(
                         LogLevel.WARN,
                         "dropped the $dropped oldest held entries: more than $MAX_HELD were held",
@@ -472,45 +625,27 @@ public class Logger {
                     writer = null,
                 )
             }
-            held.forEach { dispatch(it.entry, it.writer) }
+            held.forEach { replay(it.entry, it.writer) }
             held.clear()
             droppedFromThisHold = 0
             holding.store(false)
         }
     }
 
-    /**
-     * Waits for every sink of [sinks] but [writer], all within [timeout]; returns why each sink whose queue did not
-     * drain did not, [writer] among them when it is one of [sinks].
-     */
-    private suspend fun undrained(
-        sinks: List<InstalledSink>,
-        writer: InstalledSink?,
-        timeout: Duration,
-        retryFailureEndsWait: Boolean,
-    ): Map<InstalledSink, Pending> {
-        val deadline = TimeSource.Monotonic.markNow() + timeout
-        val waits = sinks.filter { it !== writer }.map { it.beginWait() }
-        return buildMap {
-            if (writer != null && writer in sinks) put(writer, Pending.TimedOut(writer.queued))
-            waits.forEach { wait ->
-                wait.sink.awaitDrained(wait, -deadline.elapsedNow(), retryFailureEndsWait)?.let { put(wait.sink, it) }
-            }
-        }
+    /** [offer]s a held entry under [lock], where no call waits for room. */
+    private fun replay(entry: LogEntry, writer: InstalledSink?) {
+        val _ = offer(entry, writer, waits = null, mayWait = false)
     }
 
-    /** What a call that could not wait leaves undrained: [writer], and every sink with entries still queued. */
-    private fun waiting(sinks: List<InstalledSink>, writer: InstalledSink?): Map<InstalledSink, Pending> =
-        sinks.filter { it === writer || it.queued > 0 }.associateWith { Pending.TimedOut(it.queued) }
-
-    /**
-     * The configured sinks, the removed ones still draining, and what the removed ones done draining lost; [closing]
-     * also resets what the next flush reports of the latter.
-     */
-    private fun waitedOn(closing: Boolean = false): Waited = lock.withLock {
+    /** The configured sinks, the removed ones still draining, and what the removed ones done draining lost. */
+    private fun waitedOn(): Waited = lock.withLock {
         pruneRetiring()
-        if (closing) removedLostSinceReport.clear()
-        Waited(mutableSinks.value, retiring.toList(), removedErrors.map { (val key, val value) -> Named(key, value) })
+        Waited(
+            configured = publishedSinks.value,
+            retiring = retiring.toList(),
+            removedErrors = removedErrors.map { (val key, val value) -> Named(key, value) },
+            keptLosses = keptLosses.toList(),
+        )
     }
 
     /** Lets go of each removed sink done draining, keeping what it reports under its name. */
@@ -523,34 +658,80 @@ public class Logger {
         }
         if (pruned) {
             // Listed as abandoned before it leaves draining, so a reader of both never misses it.
-            mutableAbandoned.value = stalled.toList()
+            publishedAbandoned.value = stalled.toList()
             publishDraining()
+            forgetReports()
         }
     }
 
     private fun pruneStalled() {
-        if (stalled.removeAll { it.callsReturned.isCompleted }) mutableAbandoned.value = stalled.toList()
+        if (stalled.removeAll { it.callsReturned.isCompleted }) {
+            publishedAbandoned.value = stalled.toList()
+            forgetReports()
+        }
     }
 
+    /** Forgets what was reported under each name that no sink of this logger has any more. */
+    private fun forgetReports() {
+        if (openReports.load() == 0) return
+        val names = (publishedSinks.value + retiring + stalled).mapTo(mutableSetOf()) { it.name }
+        reportLock.withLock {
+            val _ = failingNames.retainAll(names)
+            val _ = droppingNames.keys.retainAll(names)
+            countOpenReports()
+        }
+    }
+
+    // Shown behind abandoned, so a reader of both never misses a sink that moves over.
     private fun publishDraining() {
-        mutableDraining.value = retiring.filter { it.state.value == SinkState.Draining }
+        publishedDraining.value = retiring.filter { it.state.value == SinkState.Draining }
+    }
+
+    /** Keeps what [sink] lost after it was done, for an entry that reached it late. */
+    internal fun keepLateLoss(sink: InstalledSink) {
+        // One still listed is pruned later, which keeps this loss with the rest.
+        lock.withLock { if (sink !in retiring) keepLoss(sink) }
     }
 
     private fun keepErrors(sink: InstalledSink) {
-        val errors = listOfNotNull(sink.retiredWith, SinkError.Lost(sink.lostInAll))
-        removedErrors[sink.name] = foldCloseErrors(removedErrors[sink.name].orEmpty() + errors)
-        removedLostSinceReport.add(sink.name, sink.takeLostSinceReport())
+        sink.retiredWith?.let { keepError(sink, it) }
+        keepLoss(sink)
+    }
+
+    private fun keepError(sink: InstalledSink, error: SinkError) {
+        removedErrors[sink.name] = foldCloseErrors(
+            removedErrors[sink.name].orEmpty() + error,
+            maxOthers = MAX_KEPT_ERRORS,
+        )
+    }
+
+    /** Keeps what the done [sink] lost and is not kept yet. */
+    private fun keepLoss(sink: InstalledSink) {
+        val lostInAll = sink.lostInAll
+        keepError(sink, SinkError.Lost(lostInAll - sink.keptLostInAll))
+        sink.keptLostInAll = lostInAll
+        val lost = sink.takeLostSinceReport()
+        if (lost == 0L) return
+        // So an app that never flushes keeps few. A close waiting right now then leaves its share to the flush too.
+        if (keptLosses.size >= MAX_KEPT_LOSSES) {
+            val summed = sumByName(keptLosses.map { Named(it.name, it.count) })
+            keptLosses.clear()
+            summed.mapTo(keptLosses) { (val key, val value) -> KeptLoss(key, value) }
+        }
+        val kept = KeptLoss(sink.name, lost)
+        keptLosses += kept
+        sink.keptLosses += kept
     }
 
     private fun flushResult(
         sinks: List<InstalledSink>,
         undrained: Map<InstalledSink, Pending>,
     ): Result<Flushed, FlushError> {
-        // Under the lock that moves a finished sink's loss into removedLostSinceReport, so each loss is taken once.
+        // Under the lock that moves a finished sink's loss into keptLosses, so each loss is taken once.
         val lost = lock.withLock {
             val taken = sinks.map { Named(it.name, it.takeLostSinceReport()) } +
-                removedLostSinceReport.map { (val key, val value) -> Named(key, value) }
-            removedLostSinceReport.clear()
+                keptLosses.map { Named(it.name, it.count) }
+            keptLosses.clear()
             sumByName(taken).filterValues { it > 0 }
         }
         val stillQueued = pendingByName(sinks.mapNotNull { sink -> undrained[sink]?.let { Named(sink.name, it) } })
@@ -561,74 +742,106 @@ public class Logger {
         }
     }
 
-    private class Waited(
+    internal class Waited(
         configured: List<InstalledSink>,
         val retiring: List<InstalledSink>,
         val removedErrors: List<Named<List<SinkError>>>,
+        val keptLosses: List<KeptLoss>,
     ) {
         /** What a flush or close waits for. */
         val draining: List<InstalledSink> = configured + retiring
     }
 
+    /** One flush of [sinks], covering what is queued as it is made on the thread that calls it. */
+    private class Drain(
+        val sinks: List<InstalledSink>,
+        /** The sinks this call came from the inside of, which it must neither wait for nor call. */
+        private val callingHere: List<InstalledSink>,
+    ) {
+        private val waits = sinks.filter { it !in callingHere }.map { it.beginWait() }
+
+        /** Waits for every sink's worker until [deadline]; returns why each sink whose queue did not drain did not. */
+        suspend fun await(deadline: TimeMark): Map<InstalledSink, Pending> =
+            undrained { it.sink.awaitDrained(it, deadline, retryFailureEndsWait = true) }
+
+        /** [await] blocking this thread, with the waiting done on threads of [scope]. */
+        fun block(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink, Pending> {
+            val drains = waits.filterNot { it.isOver }.associateWith { wait ->
+                scope.async(sinkDispatcher()) {
+                    val pending = wait.sink.awaitDrained(wait, deadline, retryFailureEndsWait = true)
+                    if (pending == null) Drained.Yes else Drained.No(pending)
+                }
+            }
+            if (drains.isNotEmpty()) parkUntilEnded(drains.values.toList(), outerLimit(deadline))
+            return undrained { wait ->
+                drains[wait]?.let { drain ->
+                    when (val drained = drain.resultOrNull()) {
+                        Drained.Yes -> null
+                        is Drained.No -> drained.pending
+                        null -> Pending.TimedOut(wait.sink.queued)
+                    }
+                }
+            }
+        }
+
+        /** [await] where a thread cannot wait: writes each queue on this one. */
+        fun writeHere(deadline: TimeMark): Map<InstalledSink, Pending> =
+            undrained { it.sink.writeHere(it, deadline) }
+
+        private inline fun undrained(drain: (InstalledSink.Wait) -> Pending?): Map<InstalledSink, Pending> = buildMap {
+            sinks.filter { it in callingHere }.forEach { put(it, Pending.TimedOut(it.queued)) }
+            waits.forEach { wait -> drain(wait)?.let { put(wait.sink, it) } }
+        }
+    }
+
+    /** Whether a sink's queue drained during a flush. */
+    private sealed interface Drained {
+        data object Yes : Drained
+
+        data class No(val pending: Pending) : Drained
+    }
+
     private class Held(val entry: LogEntry, val writer: InstalledSink?)
 
     /** What a config change does with one sink of the new list. */
-    private sealed interface Plan {
-        val name: String
-    }
+    private sealed interface Plan
 
     /** A sink in both lists, which keeps its handle. */
-    private class Kept(val installed: InstalledSink) : Plan {
-        override val name: String
-            get() = installed.name
-    }
-
-    /**
-     * A removed sink added back while its worker may still drain it, which takes its handle back, so no two workers
-     * ever call the sink at once; a new handle from [settings] once that worker is done.
-     */
-    private class Reclaim(val installed: InstalledSink, val settings: Settings) : Plan {
-        override val name: String
-            get() = installed.name
-
-        fun take(owner: Logger, scope: CoroutineScope): InstalledSink =
-            if (installed.reclaim()) {
-                installed
-            } else {
-                settings.install(owner, installed.callsReturned).also { it.start(scope) }
-            }
-    }
+    private class Kept(val installed: InstalledSink) : Plan
 
     /** A new sink's properties, read once and checked. */
     private class Settings(
         val sink: LogSink,
-        override val name: String,
-        val config: SinkConfig,
+        val name: String,
         val onFailure: SinkFailure,
         val capacity: Int,
         val drop: DropPolicy,
     ) : Plan {
-        fun install(owner: Logger, predecessor: Job?) =
-            InstalledSink(sink, owner, name, config, onFailure, capacity, drop, predecessor)
+        fun install(config: SinkConfig, owner: Logger, scope: CoroutineScope, predecessor: Job?) =
+            InstalledSink(sink, owner, name, config, onFailure, capacity, drop, predecessor, scope)
     }
 
-    private fun settingsOf(sink: LogSink, config: SinkConfig): Result<Settings, ConfigError> {
+    private fun settingsOf(sink: LogSink): Result<Settings, ConfigError> {
         val name = sink.name
-        val settings = Settings(sink, name, config, sink.onFailure, sink.capacity, sink.drop)
+        val settings = Settings(sink, name, sink.onFailure, sink.capacity, sink.drop)
         if (settings.capacity < 1) {
             return Err(ConfigError.Invalid(name, "capacity must be at least 1, was ${settings.capacity}"))
         }
         if (settings.onFailure.backoff.isNegative()) {
             return Err(ConfigError.Invalid(name, "backoff must not be negative, was ${settings.onFailure.backoff}"))
         }
+        val wait = settings.drop as? DropPolicy.Wait
+        if (wait != null && (wait.max.isNegative() || wait.max.isInfinite())) {
+            return Err(ConfigError.Invalid(name, "the wait for room must be finite and not negative, was ${wait.max}"))
+        }
         return Ok(settings)
     }
 }
 
 /**
- * One configured list of sinks with the settings each has, and how many log calls are still sending to
- * it. Once a config change retires it, the last of those calls ends the intake of the sinks the change removed, so
- * no entry reaches a closed queue.
+ * One configured list of sinks with the settings each has, and how many log calls are still sending to it. Once a
+ * config change retires it, the last of those calls ends it for each of its sinks. A removed sink is closed only when
+ * every list that held it has ended, so no entry reaches a closed queue.
  */
 private class Delivery(
     val sinks: List<InstalledSink>,
@@ -640,13 +853,21 @@ private class Delivery(
     val lowest: Int = levels.minOrNull() ?: LogLevel.OFF.severity
 
     private val senders = AtomicInt(0)
-    private val removed = AtomicReference<List<InstalledSink.Retirement>?>(null)
-    private val ended = AtomicBoolean(false)
+    private val isRetired = AtomicBoolean(false)
+    private val hasEnded = AtomicBoolean(false)
 
-    /** Queues [entry] for every sink whose level takes it except [writer], the sink whose write logged it. */
-    fun send(entry: LogEntry, writer: InstalledSink?) {
+    init {
+        sinks.forEach { it.listOpened() }
+    }
+
+    /** Offers [entry] to every sink whose level takes it except [writer]; returns [waits] with those it waits for. */
+    fun offer(entry: LogEntry, writer: InstalledSink?, waits: WaitsForRoom?, mayWait: Boolean): WaitsForRoom? {
         val severity = entry.level.severity
-        sinks.forEachIndexed { index, sink -> if (sink !== writer && severity >= levels[index]) sink.offer(entry) }
+        var all = waits
+        sinks.forEachIndexed { index, sink ->
+            if (sink !== writer && severity >= levels[index]) all = sink.offer(entry, all, mayWait)
+        }
+        return all
     }
 
     fun enter() {
@@ -654,30 +875,27 @@ private class Delivery(
     }
 
     fun exit() {
-        if (senders.decrementAndFetch() == 0) endIntakeIfRetired()
+        if (senders.decrementAndFetch() == 0) endIfRetired()
     }
 
-    fun retire(removed: List<InstalledSink.Retirement>) {
-        this.removed.store(removed)
-        endIntakeIfRetired()
+    /** Ends this list once no log call sends through it any more. A newer list is in force already. */
+    fun retire() {
+        isRetired.store(true)
+        endIfRetired()
     }
 
-    private fun endIntakeIfRetired() {
-        val removed = removed.load() ?: return
-        // Re-read after removed: a sender may have entered since the exit that hit zero, and its exit ends the intake.
+    private fun endIfRetired() {
+        if (!isRetired.load()) return
+        // Re-read after isRetired: a sender may have entered since the exit that hit zero, and its exit ends the list.
         if (senders.load() != 0) return
-        if (ended.compareAndSet(expectedValue = false, newValue = true)) removed.forEach { it.endIntake() }
+        if (hasEnded.compareAndSet(expectedValue = false, newValue = true)) sinks.forEach { it.listEnded() }
     }
-}
-
-private fun MutableMap<String, Long>.add(name: String, count: Long) {
-    if (count > 0) this[name] = (this[name] ?: 0L) + count
 }
 
 /** The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure]. */
 public val Log: Logger = Logger()
 
-private val SinkFailure.backoff: Duration
+internal val SinkFailure.backoff: Duration
     get() = when (this) {
         is SinkFailure.Drop -> backoff
         is SinkFailure.Retry -> backoff

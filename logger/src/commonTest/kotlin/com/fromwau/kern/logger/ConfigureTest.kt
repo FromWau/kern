@@ -378,4 +378,73 @@ class ConfigureTest {
 
         assertEquals("InstalledSink(name=shown, state=Active, queued=0)", installed.toString())
     }
+
+    @Test
+    fun `a name whose sinks fail to close again and again keeps the first errors alone`() = runTest {
+        val errors = List(40) { SinkError.Dropped(Thrown(IllegalStateException("close $it"))) }
+        errors.forEach { error ->
+            val sink = object : LogSink by Recorder("file") {
+                override fun close(): EmptyResult<SinkError> = Err(error)
+            }
+            val installed = logger.addOrFail(sink)
+            logger.removeOrFail(sink)
+            eventually { installed.isDone && logger.draining.value.isEmpty() }
+        }
+
+        assertEquals(Err(CloseError(mapOf("file" to errors.take(16)))), logger.awaitClosed())
+    }
+
+    @Test
+    fun `a list changed while configure runs or later is taken as it was`() {
+        val sinks = mutableListOf<ConfiguredSink>()
+        val first = object : LogSink by Recorder("first") {
+            override val capacity: Int
+                get() {
+                    sinks.removeAll { it.sink !== this }
+                    return 10
+                }
+        }
+        sinks += ConfiguredSink(first, allLevels)
+        sinks += ConfiguredSink(Recorder("second"), allLevels)
+        val given = sinks.toList()
+
+        assertEquals(Ok(Unit), logger.configure { LoggerConfig(sinks) })
+        sinks.clear()
+
+        assertEquals(listOf("first", "second"), logger.sinks.value.map { it.name })
+        assertEquals(given, logger.config.value.sinks)
+    }
+
+    @Test
+    fun `a sink whose property configures the logger each time it is read is read once and added`() {
+        var reads = 0
+        val other = Recorder("other")
+        val sink = object : LogSink by Recorder("new") {
+            override val capacity: Int
+                get() {
+                    check(++reads < 20) { "read again and again" }
+                    logger.configureOrFail(other) { SinkConfig(LogLevel.WARN) }
+                    return 10
+                }
+        }
+        val _ = logger.addOrFail(other)
+
+        val _ = logger.addOrFail(sink)
+
+        assertEquals(1, reads)
+        assertEquals(listOf("other", "new"), logger.sinks.value.map { it.name })
+    }
+
+    @Test
+    fun `what the outer of two nested configures returns wins`() {
+        val outer = Recorder("outer")
+
+        val configured = logger.configure { config ->
+            val _ = logger.addOrFail(Recorder("inner"))
+            config.copy(sinks = config.sinks + ConfiguredSink(outer, allLevels))
+        }
+
+        assertEquals(Ok(Unit), configured)
+        assertEquals(listOf("outer"), logger.sinks.value.map { it.name })
+    }
 }

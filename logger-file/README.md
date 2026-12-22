@@ -98,7 +98,7 @@ Only the file is required. The rest has defaults:
 | sink's name | `file:<path>`           |
 | `onFailure` | `SinkFailure.Retry()`   |
 | `capacity`  | 10,000                  |
-| `drop`      | `DropPolicy.OLDEST`     |
+| `drop`      | `DropPolicy.LeastSevere`     |
 
 `format` is `LogFormat.TEXT` for a person. It is `LogFormat.JSON` for a log shipper, with one object per line. The
 logger's README describes [both](../logger/README.md#line-formats). A log file is never coloured.

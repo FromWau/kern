@@ -23,6 +23,7 @@ import org.openjdk.jmh.annotations.Setup
 import org.openjdk.jmh.annotations.State
 import org.openjdk.jmh.annotations.TearDown
 import org.openjdk.jmh.annotations.Threads
+import java.util.concurrent.CountDownLatch
 import kotlin.time.Duration.Companion.minutes
 
 private const val BATCH = 10_000
@@ -90,9 +91,60 @@ class LogCallBenchmark {
     @Threads(4)
     fun logCallFourThreads() = log.i("count" to 412, "ms" to 1200L, "cached" to true) { "scan complete" }
 
+    @Benchmark
+    @Threads(16)
+    fun logCallSixteenThreads() = log.i("count" to 412, "ms" to 1200L, "cached" to true) { "scan complete" }
+
     /** An entry below every sink's level: returns before the message is built. */
     @Benchmark
     fun filteredCall() = log.d { "below the sink's level" }
+
+    @Benchmark
+    @Threads(16)
+    fun filteredCallSixteenThreads() = log.d { "below the sink's level" }
+}
+
+/** What a log call costs while the sink hangs in one write, so its queue is full and every call drops an entry. */
+@State(Scope.Benchmark)
+class FullQueueBenchmark {
+    private val release = CountDownLatch(1)
+    private lateinit var logger: Logger
+    private lateinit var log: TaggedLogger
+
+    @Setup
+    fun setUp() {
+        val hung = LogSink("hung") { _, _ ->
+            release.await()
+            Ok(Unit)
+        }
+        logger = Logger()
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(hung))) }.getOrElse { error("$it") }
+        log = logger.tag("bench")
+        // One more than the default capacity, for the entry the worker holds.
+        repeat(10_001) { log.i { "fill" } }
+    }
+
+    @TearDown
+    fun tearDown() {
+        release.countDown()
+        logger.shutDown()
+    }
+
+    @Benchmark
+    fun logCall() = log.i("count" to 412, "ms" to 1200L, "cached" to true) { "scan complete" }
+
+    @Benchmark
+    @Threads(16)
+    fun logCallSixteenThreads() = log.i("count" to 412, "ms" to 1200L, "cached" to true) { "scan complete" }
+
+    /** Levels mixed, so a policy that looks at severity finds several of them waiting. */
+    @Benchmark
+    @Threads(16)
+    fun mixedLevelsSixteenThreads() {
+        log.i { "scan complete" }
+        log.w { "disk is slow" }
+        log.e { "scan failed" }
+    }
 }
 
 /** How fast each sink's worker writes: per entry, a batch logged and then flushed, with room to drop nothing. */

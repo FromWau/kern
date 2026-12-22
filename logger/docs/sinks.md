@@ -13,12 +13,17 @@ their old levels. Every entry after it goes to the new list's sinks, by their ne
 It returns a `Result<Unit, ConfigError>`. On an error nothing changes:
 
 - `ConfigError.NameTaken`: two sinks in the new list share a name, or one sink is listed twice.
-- `ConfigError.Invalid`: a new sink's capacity is below one or its backoff is negative.
+- `ConfigError.Invalid`: a new sink's capacity is below one, its backoff is negative, or its `DropPolicy.Wait` is
+  negative or infinite.
 
-The lambda runs under the logger's lock, so keep it to a `copy`. Two calls from different threads never undo each
-other's change. If the lambda throws, nothing changes and the exception reaches you. So does a throw from a new sink's
-`name`, `onFailure`, `capacity` or `drop`, which `configure` reads on your thread: a broken sink fails where it is set
-up, not later in the logging.
+Your lambda runs once, on your thread, and one `configure` at a time. So two calls from different threads never undo
+each other's change, and only another `configure` waits for a lambda that takes long. Until it returns, logging goes on
+to the old sinks, and a `flush` or `close` covers only those. The change then applies as if made after that `close`: its
+new sinks are open and take entries.
+
+If the lambda throws, nothing changes and the exception reaches you. So does a throw from a new sink's `name`,
+`onFailure`, `capacity` or `drop`, which `configure` reads on your thread: a broken sink fails where it is set up, not
+later in the logging.
 
 A sink in both lists, as the same object, keeps its queue and health. It takes the `config` of its `ConfiguredSink` in
 the new list.
@@ -27,8 +32,8 @@ A removed sink takes no further entries. It writes what it had queued and is the
 `configure` returns at once.
 
 - A removed sink that keeps failing under `Retry` gives up after five seconds. It counts what it had left as dropped.
-- A removed sink whose single write runs for five seconds without returning is abandoned.
-  [A write that hangs](your-own-sink.md#a-write-that-hangs) explains this.
+- A removed sink is abandoned when one call into it, a `write` or its `close()`, runs for five seconds without
+  returning. [A write that hangs](your-own-sink.md#a-write-that-hangs) explains this.
 - A sink added back takes the `config` it is given then. That holds while it still drains, and after it was closed or
   abandoned.
 
@@ -61,9 +66,9 @@ Its `state` is a `StateFlow<SinkState>`:
   the sink gets a new handle.
 - `Closed` once it is closed for good. Its `close()` then returns `ClosedAlready`. Adding the sink back gives it a new
   handle.
-- `Abandoned` when, once it was removed, one write had run for five seconds without returning. That write may have
-  started before or after the removal. The entries in that write and those still queued count as lost. No flush or
-  close waits for the sink again. Its `close()` and adding it back behave as after `Closed`.
+- `Abandoned` when, once it was removed, one call into it, a `write` or its `close()`, had run for five seconds without
+  returning. That call may have started before or after the removal. The entries in that call and those still queued
+  count as lost. No flush or close waits for the sink again. Its `close()` and adding it back behave as after `Closed`.
 
 `Closed` and `Abandoned` are both `SinkState.Done`, so `old.state.first { it is SinkState.Done }` waits until a removed
 sink is done either way.
@@ -77,7 +82,7 @@ Log.configure { config -> config.copy(sinks = config.sinks.filter { it.sink !== 
 withTimeoutOrNull(10.seconds) { old.state.first { it == SinkState.Done.Closed } }
 ```
 
-This waits for `Closed` alone, because an `Abandoned` sink may still be inside the write it hung in.
+This waits for `Closed` alone, because an `Abandoned` sink may still be inside the call it hung in.
 
 Three flows list the sinks:
 
@@ -87,15 +92,18 @@ Three flows list the sinks:
 - `Log.abandoned` lists the `Abandoned` sinks, oldest abandonment first. A sink leaves it once its stuck call has
   returned and its `close()` has run.
 
-Only a removed sink whose one write has run for five seconds reaches `Log.abandoned`. It joins `Log.abandoned` before it
-leaves `Log.draining`, so a panel never loses it. For a moment it may show in both. To show every sink in a panel:
+Only a removed sink with one call that has run for five seconds reaches `Log.abandoned`. It joins `Log.abandoned` before
+it leaves `Log.draining`, so a panel never loses it. For a moment it may show in both. That order has a price: a
+collector of one of the two that blocks its thread also holds up the collectors of the other.
+
+To show every sink in a panel:
 
 ```kotlin
 scope.launch {
     combine(Log.sinks, Log.draining, Log.abandoned) { sinks, draining, abandoned ->
         sinks.map { "${it.name}: active" } +
             draining.map { "${it.name}: ${it.queued} left to write" } +
-            abandoned.map { "${it.name}: stuck in a write, its entries lost" }
+            abandoned.map { "${it.name}: stuck in a call, its entries lost" }
     }.collect { lines -> panel.show(lines) }
 }
 ```
@@ -109,7 +117,7 @@ Each built-in sink is a class, so you can read back what it was built with. Ever
 
 | sink          | parameters, with their defaults                                                                       |
 |---------------|-------------------------------------------------------------------------------------------------------|
-| `PlatformSink`| `name = "platform"`, `onFailure = SinkFailure.Drop()`, `capacity = 10_000`, `drop = DropPolicy.OLDEST` |
+| `PlatformSink`| `name = "platform"`, `onFailure = SinkFailure.Drop()`, `capacity = 10_000`, `drop = DropPolicy.LeastSevere` |
 | `StdoutSink`  | `format = LogFormat.TEXT`, `color = ColorMode.AUTO`, `name = "stdout"`, then `onFailure`, `capacity`, `drop` as above |
 | `StderrSink`  | the same as `StdoutSink`, with `name = "stderr"`                                                      |
 | `FileSink`    | `path`, `format = LogFormat.TEXT`, `name = "file:<path>"`, `onFailure = SinkFailure.Retry()`, then `capacity`, `drop` as above |

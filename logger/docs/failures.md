@@ -16,8 +16,46 @@ Part of [`logger`](../README.md).
 Each sink queues up to `capacity` entries, 10,000 by default. When the queue is full, `drop` decides which entry gives
 way:
 
-- `DropPolicy.OLDEST`, the default, keeps the most recent context.
-- `DropPolicy.NEWEST` keeps the lead-up to the failure.
+- `DropPolicy.LeastSevere`, the default, gives up the oldest of the least severe entries waiting, so an `ERROR`
+  outlives a flood of `DEBUG`. An arriving entry less severe than every waiting one is itself dropped.
+- `DropPolicy.Oldest` gives up the oldest entry whatever its level. It keeps the most recent context.
+- `DropPolicy.Newest` gives up the arriving entry. It keeps the lead-up to the failure.
+- `DropPolicy.Wait(max)` makes the log call wait for room, for at most `max`. Then it drops as `LeastSevere` does.
+
+The entries that stay are written in the order they were logged.
+
+### Waiting for room
+
+Choose `Wait` where a slower app is better than a missing line, such as an audit log or a batch job:
+
+```kotlin
+val audit = LogSink("audit", drop = DropPolicy.Wait(max = 200.milliseconds)) { entry, _ ->
+    store.append(entry.message)
+    Ok(Unit)
+}
+```
+
+The log call then blocks its thread, so do not use `Wait` for a sink your main thread logs to. `configure` refuses a
+`max` that is negative or infinite.
+
+A call first queues the entry for every sink that has room, and then waits for the full ones all at once. So it blocks
+for the longest `max` among them at most, and no other sink gets the entry late.
+
+A sink that hangs does not cost a wait per line. Once a call has waited `max` in which the sink took nothing, later
+calls drop at once, until the sink takes an entry again. Each thread already waiting by then still waits out its own
+`max`, so with many threads logging, each can wait once.
+
+Some calls never wait, since the sink could be waiting for them. They drop as `LeastSevere` does at once:
+
+- a log call from inside a sink's `write` or `close`,
+- the replay that ends a hold,
+- any call on JS and Wasm, where a thread cannot wait,
+- a call on an interrupted JVM thread, or one interrupted while it waits. The thread keeps its interrupt.
+
+The logger cannot see every way back to itself. When a sink's `write` needs a lock your code holds while it logs, the
+call waits its whole `max`.
+
+### The warning in the log
 
 Once the sink takes a write again after dropping entries, a warning in their place says how many and when:
 
@@ -65,6 +103,11 @@ An entry counts as `dropped` when one of these loses it:
 starts a fresh count. A flush and a close sum every sink of a name, removed ones included, as
 [Flushing and closing](shutdown.md) explains.
 
+A collector may block or call the logger, `flush` and `close` included. The logger resumes it on a thread of its own, so
+no sink, log call, flush or close waits for it. Reading `health.value` gives the newest count at once, so after a flush
+returned it includes what that flush found. A collector gets the same a moment later. One that blocks its thread holds
+up only the other collectors of the same flow. `Log.draining` and `Log.abandoned` count as one flow here.
+
 `health` changes only when something is dropped, fails or recovers, so collecting it costs nothing while all is well.
 
 `queued`, on the `InstalledSink`, is an `Int`. It says how many entries are waiting at the moment you read it, those
@@ -100,9 +143,22 @@ kern.logger: sink "file:/var/log/app.log" failed: Dropped(error=WriteFailed(path
 When the sink threw, the line says `sink "name" threw` and the stack trace follows it. The same goes to every other
 sink as an `ERROR` entry tagged `kern.logger`, with the throw as its exception.
 
-Later failures under that name only count in `health`, until a sink of that name writes successfully. Its next failure
-is reported again. A reload that builds a failing sink anew under the same name does not repeat the line. If standard
-error itself throws, that one line is lost and the logger goes on.
+Later failures under that name only count in `health`, until a sink of that name writes successfully, or none of that
+name is left. Its next failure is reported again. A reload that builds a failing sink anew under the same name in one
+`configure` does not repeat the line. If standard error itself throws, that one line is lost and the logger goes on.
+
+The first entry a sink drops is reported in one line too, since an entry lost to a full queue is no failed write:
+
+```
+kern.logger: sink "file:/var/log/app.log" drops entries: its queue of 10000 is full
+```
+
+The line also comes for entries a sink lost by itself, for those of an [abandoned](your-own-sink.md#a-write-that-hangs)
+sink, and for those a close gave up on. A failed write that costs its entry has its failure line and gets no second one.
+
+Later drops under that name add no line. The next one is reported again once a sink of that name has written an entry
+after a minute without any drop, or once no sink of that name is left. So a sink that drops in bursts gets one line, not
+one per burst. The count is in `health`, and in the warning above.
 
 ## Details
 

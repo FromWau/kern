@@ -191,6 +191,54 @@ class LoggerTest {
     }
 
     @Test
+    fun `an entry keeps the fields it was logged with when the caller changes the map afterwards`() = runTest {
+        val logger = testLogger()
+        val sink = Recorder()
+        val _ = logger.addOrFail(sink)
+        val fields = mutableMapOf<String, Any?>("step" to 1)
+
+        logger.holdUntilConfigured()
+        logger.log("app", LogLevel.INFO, fields = fields) { "held" }
+        fields["step"] = 2
+        logger.log("app", LogLevel.INFO, fields = fields) { "second" }
+        fields.clear()
+        val _ = logger.awaitFlushed()
+
+        assertEquals(listOf<Map<String, Any?>>(mapOf("step" to 1), mapOf("step" to 2)), sink.entries.map { it.fields })
+    }
+
+    @Test
+    fun `a fields map that throws while it is copied is reported and the entry is still logged`() = runTest {
+        val reports = mutableListOf<String>()
+        val logger = testLogger(reports)
+        val sink = Recorder()
+        val _ = logger.addOrFail(sink)
+        val broken = object : AbstractMap<String, Any?>() {
+            override val entries: Set<Map.Entry<String, Any?>>
+                get() = throw IllegalStateException("changed meanwhile")
+        }
+
+        logger.log("app", LogLevel.INFO, fields = broken) { "kept" }
+        val _ = logger.awaitFlushed()
+
+        val entry = sink.entries.single { it.message == "kept" }
+        assertEquals(mapOf<String, Any?>("fields" to "<fields threw IllegalStateException>"), entry.fields)
+        assertTrue("the fields of an entry tagged \"app\" threw" in reports.single(), reports.toString())
+    }
+
+    @Test
+    fun `a call no sink takes does not read its fields`() {
+        val logger = testLogger()
+        val _ = logger.addOrFail(Recorder(), SinkConfig(level = LogLevel.ERROR))
+        val unread = object : AbstractMap<String, Any?>() {
+            override val entries: Set<Map.Entry<String, Any?>>
+                get() = throw AssertionError("the fields were read")
+        }
+
+        logger.log("app", LogLevel.INFO, fields = unread) { "filtered" }
+    }
+
+    @Test
     fun `an entry logged with a time keeps it`() = runTest {
         val sink = TestSink()
         val _ = logger.addOrFail(sink)
