@@ -95,8 +95,9 @@ level, since each entry is held. After `close()` it answers as before, since the
 
 The logger is the exception to kern's rule of letting what your code throws reach you: a logger should never crash an
 app, and should keep logging up to the crash. It catches loudly. A message block, a sink's `write` or `close`, a
-field's `toString()` or a throwable's `message` that throws is written with its stack trace to standard error and to
-every other sink, as an `ERROR` entry tagged `kern.logger`. `configure` is setup, not logging, and catches nothing.
+`LogFormat` of yours, a field's `toString()` or a throwable's `message` that throws is written with its stack trace to
+standard error and to every other sink, as an `ERROR` entry tagged `kern.logger`. `configure` is setup, not logging, and
+catches nothing.
 
 A log call never suspends and never throws, from any thread. It never waits for a sink to write, unless you give that
 sink [`DropPolicy.Wait`](docs/failures.md#waiting-for-room). It may wait briefly for a lock while it queues the entry,
@@ -445,6 +446,28 @@ three suspend. A test that runs on threads instead of in `runTest` wraps them in
 
 A tag longer than 35 characters is cut.
 
+Only the first line of an entry starts at the margin. The further lines of its message and its stack trace are indented
+by four spaces:
+
+```kotlin
+log.w("name" to "a.txt\nb.txt", "dir" to "C:\\logs") { "skipped a file\nits name has a line break" }
+```
+
+```
+2026-08-11T14:34:56.789+02:00 WARN    Scanner - skipped a file
+    its name has a line break name=a.txt\nb.txt dir=C:\\logs
+```
+
+So text from outside, such as a file name or a request header, cannot pose as an entry of its own, nor recolour or clear
+the terminal that shows the log:
+
+- In the message and the stack trace, line breaks and tabs stay. Every other control character is escaped, such as
+  `\033` for an escape.
+- In a tag, a field and an error, line breaks and tabs are escaped too.
+- A backslash is written as two, so `\n` in the log always stands for a line break.
+
+The rule is `kern:terminal`'s [`escapeControls()`](../terminal/docs/quoting.md).
+
 `LogFormat.JSON` is one object per line, whatever is in the message, so a shipper reads the file a line at a time. Its
 keys are `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace` and `error`. The last three are left out when
 the entry has none.
@@ -453,6 +476,26 @@ Both timestamps are ISO 8601.
 
 - Text uses local time to the millisecond, with its offset from UTC, for reading alongside `journalctl`.
 - JSON uses UTC with nine fraction digits, so its stamps sort as text.
+
+### A format of your own
+
+`LogFormat { entry -> line }` builds any other line. `StdoutSink`, `StderrSink` and `FileSink` take it as their
+`format`:
+
+```kotlin
+val short = LogFormat { entry -> "${entry.level} ${entry.message.escapeControls()}" }
+Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)))) }
+```
+
+- Return the line without its line break. The sink adds that and changes nothing else.
+- Line breaks inside the line are up to you. Put text you do not control through
+  [`escapeControls()`](../terminal/docs/quoting.md) from `kern:terminal`, or a line break in it starts a line that looks
+  like another entry.
+- It is never coloured, and `SinkConfig.timestamp` does not change it.
+- When it throws, the sink writes that entry as `TEXT` instead. The throw is written with its stack trace to standard
+  error and to the other sinks, once per kind of throw for each sink.
+
+`render(entry)` gives the line of any format, so yours can build on a built-in one: `LogFormat.JSON.render(entry)`.
 
 ## Pages
 

@@ -35,5 +35,6 @@ class ConsoleColorsTest {
         assertTrue(colors(LogFormat.TEXT, ColorMode.ALWAYS, terminalTakesColor = false))
         assertFalse(colors(LogFormat.TEXT, ColorMode.NEVER, terminalTakesColor = true))
         assertFalse(colors(LogFormat.JSON, ColorMode.ALWAYS, terminalTakesColor = true))
+        assertFalse(colors({ it.message }, ColorMode.ALWAYS, terminalTakesColor = true))
     }
 }

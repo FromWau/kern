@@ -9,7 +9,7 @@ the stream is a terminal, unless `NO_COLOR`, `FORCE_COLOR` and the rest say othe
 [`kern:terminal`'s colour rules](../../terminal/README.md#colour), so a CLI and its logger agree.
 
 `ALWAYS` colours a pipe too, which CI logs usually want. `NEVER` never colours. Each stream is asked on its own, so
-`app 2>err.log` stays plain while standard output is a terminal. A JSON line and the log file are never coloured.
+`app 2>err.log` stays plain while standard output is a terminal. Only `TEXT` is coloured, and never in a log file.
 
 **The JVM** can only ask whether stdin and stdout are both terminals, so there standard output is coloured only when
 stdin is a terminal too, and standard error only under `FORCE_COLOR`.
@@ -27,7 +27,8 @@ console sink then fails with `SinkError.Dropped`, carrying a `WriteError`, and t
 Each console sink holds its own handle on its stream. Once a write to it fails, that sink drops every entry until it is
 closed. It writes the next entry after the close to the stream again.
 
-**Time zone.** Each sink looks up the local zone once, on its first entry, whatever its format.
+**Time zone.** Each sink looks up the local zone once, on its first entry, whatever its format. A
+`LogFormat.TEXT.render(entry)` you call yourself looks it up once for the whole process.
 
 - On Linux the C library supplies it, so `TZ` means what it means to `date`, daylight saving rules included.
 - The JVM reads `TZ` its own way.
@@ -36,3 +37,7 @@ closed. It writes the next entry after the close to the stream again.
 **Android.** Logcat stamps its own time and level, so `PlatformSink` gives it the message, fields and error, and ignores
 `Timestamp`. `WTF` is logged at `ASSERT`, without calling `Log.wtf`, which can end the process. Add a
 [`FileSink`](../../logger-file/README.md) to get JSON on Android.
+
+**Logs that keep entries apart.** Logcat, and the unified log in an Apple app, store each entry on its own with its tag
+and level. So `PlatformSink` hands them the text as it was logged, with nothing indented or escaped. Everywhere else,
+the browser's console included, it writes a [text line](../README.md#line-formats).

@@ -6,10 +6,12 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.onError
+import com.fromwau.kern.terminal.escapeControls
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 
 // The README's snippets, kept here so they compile against the real API and do what the README says.
 class ReadmeSnippetsJvmTest {
@@ -162,6 +164,35 @@ class ReadmeSnippetsJvmTest {
 
         assertEquals(listOf(LogLevel.ERROR, LogLevel.DEBUG, LogLevel.INFO), sink.entries.map { it.level })
         assertEquals(mapOf<String, Any?>("id" to 7L), sink.entries.first().fields)
+    }
+
+    @Test
+    fun `a text entry indents its further lines and escapes its fields`() {
+        val lines = mutableListOf<String>()
+        val render = lineRenderer(LogFormat.TEXT)
+        val sink = LogSink("text") { entry, _ ->
+            lines += render(entry, Timestamp.Off)
+            Ok(Unit)
+        }
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+
+        log.w("name" to "a.txt\nb.txt", "dir" to "C:\\logs") { "skipped a file\nits name has a line break" }
+        Log.close().assertSuccess()
+
+        assertEquals(
+            "WARN    Scanner - skipped a file\n    its name has a line break name=a.txt\\nb.txt dir=C:\\\\logs",
+            lines.single(),
+        )
+    }
+
+    @Test
+    fun `a short format writes the level and the escaped message`() {
+        val short = LogFormat { entry -> "${entry.level} ${entry.message.escapeControls()}" }
+        Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)))) }.assertSuccess()
+        Log.close().assertSuccess()
+
+        val entry = LogEntry(Instant.fromEpochSeconds(0), "Scanner", LogLevel.INFO, "one\ntwo")
+        assertEquals("INFO one\\ntwo", short.render(entry))
     }
 
     @Test

@@ -58,6 +58,16 @@ class StdioRenderingTest {
     }
 
     @Test
+    fun `a console line can neither colour itself nor start a line that looks like an entry`() {
+        val terminal = RecordingTerminal(ansi = true)
+        val hostile = entry.copy(message = "${Char(27)}[2Jone\ntwo", fields = mapOf("name" to "x\ny"))
+
+        val _ = ConsoleWriter(Stream.Out, LogFormat.TEXT, ColorMode.NEVER) { terminal }.write(hostile, SinkConfig())
+
+        assertTrue(terminal.out.endsWith("INFO    Scanner - \\033[2Jone\n    two name=x\\ny\n"), terminal.out)
+    }
+
+    @Test
     fun `a standard error sink reports its own failure even after standard output failed`() {
         val failures = mapOf(
             Stream.Out to WriteError.BrokenPipe(Stream.Out),

@@ -68,8 +68,8 @@ public fun <T> withRenderingReportsTo(report: (String) -> Unit, block: () -> T):
 }
 
 /**
- * Renders an entry as one line in [format], without its line break, the way the built-in sinks do. The local zone
- * of a [LogFormat.TEXT] line is looked up once, on the first entry.
+ * Renders an entry as one line in [format], without its line break, the way the built-in sinks do: as text when
+ * [format] throws, which is reported. The local zone of a [LogFormat.TEXT] line is looked up once, on the first entry.
  */
 @InternalKernApi
 public fun lineRenderer(format: LogFormat): (entry: LogEntry, timestamp: Timestamp) -> String {

@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.terminal.escapeControls
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.wellFormed
 import kotlin.time.Instant
@@ -20,6 +21,9 @@ import kotlinx.serialization.json.JsonPrimitive
 private const val LEVEL_COLUMN = 7
 private const val TAG_COLUMN = 35
 
+/** Starts every line of a text entry after its first, so a line that starts at the margin starts an entry. */
+private const val INDENT = "    "
+
 // Defaults are dropped from the output, so an entry without fields or a throwable stays a short line.
 private val json = Json
 
@@ -38,35 +42,67 @@ private data class JsonLine(
     @SerialName("error") val error: String? = null,
 )
 
+internal object TextFormat : LogFormat {
+    private val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
+
+    override fun render(entry: LogEntry): String = entry.toTextLine(localClock)
+
+    override fun toString(): String = "TEXT"
+}
+
+internal object JsonFormat : LogFormat {
+    override fun render(entry: LogEntry): String = entry.toJsonLine()
+
+    override fun toString(): String = "JSON"
+}
+
+/** This entry in [format], or as text when a format that is not kern's throws, which is reported. */
 internal fun LogEntry.render(
     format: LogFormat,
     localClock: LocalClock,
     timestamp: Timestamp,
-): String = when (format) {
-    LogFormat.TEXT -> toTextLine(localClock, timestamp)
-    LogFormat.JSON -> toJsonLine()
+): String {
+    if (format == LogFormat.TEXT) return toTextLine(localClock, timestamp)
+    return try {
+        format.render(this)
+    } catch (e: Throwable) {
+        reportRenderingThrew("the entry: its LogFormat threw", e)
+        toTextLine(localClock, timestamp)
+    }
 }
 
-internal fun LogEntry.toTextLine(localClock: LocalClock, timestamp: Timestamp = Timestamp.On): String =
-    textLine(localClock, timestamp).wellFormed()
+internal fun LogEntry.toTextLine(localClock: LocalClock, timestamp: Timestamp = Timestamp.On): String = buildString {
+    if (timestamp == Timestamp.On) {
+        val instant = this@toTextLine.timestamp
+        append(instant.format(TEXT_TIMESTAMP, localClock.offsetAt(instant)))
+        append(' ')
+    }
+    append(level.name.padEnd(LEVEL_COLUMN))
+    append(' ')
+    append(tag.take(TAG_COLUMN).escaped())
+    append(" - ")
+    append(escapedBody().replace("\n", "\n$INDENT"))
+}
 
 // A JSON escape keeps a lone surrogate exactly, and a JSON reader gets the original string back.
 internal fun LogEntry.toJsonLine(): String =
     jsonLine().wellFormed { "\\u${it.code.toString(16).padStart(4, '0')}" }
 
-private fun LogEntry.textLine(localClock: LocalClock, stamp: Timestamp): String = buildString {
-    if (stamp == Timestamp.On) {
-        append(timestamp.format(TEXT_TIMESTAMP, localClock.offsetAt(timestamp)))
-        append(' ')
+/** [body] with every control code escaped; the line breaks left are the message's own and those of the stack trace. */
+private fun LogEntry.escapedBody(): String = buildString {
+    append(message.escaped(keepLayout = true))
+    append(details { it.escaped() })
+    throwable?.let {
+        append('\n')
+        // The JVM on Windows ends each line of a stack trace with both.
+        append(it.safeStackTrace().replace("\r\n", "\n").trimEnd('\n').escaped(keepLayout = true))
     }
-    append(level.name.padEnd(LEVEL_COLUMN))
-    append(' ')
-    append(tag.take(TAG_COLUMN))
-    append(" - ")
-    append(body())
 }
 
-/** The message, its fields and error, then the stack trace on the lines below: a text line without its prefix. */
+// Lone surrogates go first: escapeControls() would spell each as the three octal bytes of a replacement character.
+private fun String.escaped(keepLayout: Boolean = false): String = wellFormed().escapeControls(keepLayout)
+
+/** The message, fields and error, then the stack trace on the lines below, for a log that keeps its entries apart. */
 internal fun LogEntry.body(): String = buildString {
     append(summary())
     throwable?.let {
@@ -76,7 +112,13 @@ internal fun LogEntry.body(): String = buildString {
 }
 
 /** The message followed by its fields and its error, for a log that takes the stack trace separately. */
-internal fun LogEntry.summary(): String = message + fields.asText() + error.asErrorText()
+internal fun LogEntry.summary(): String = message + details { it }
+
+/** The fields and then the error as ` key=value` pairs, ready to follow the message, each part put through [escape]. */
+private fun LogEntry.details(escape: (String) -> String): String = buildString {
+    fields.forEach { (val key, val value) -> append(" ${escape(key)}=${escape(fieldText(value, fieldSubject(key)))}") }
+    error?.let { append(" error=${escape(fieldText(it, ERROR_SUBJECT))}") }
+}
 
 private fun LogEntry.jsonLine(): String = json.encodeToString(
     JsonLine(
@@ -97,14 +139,6 @@ private fun Any?.toJsonField(key: String): JsonElement = when (
     is String -> JsonPrimitive(typed)
     is Boolean -> JsonPrimitive(typed)
     else -> JsonPrimitive(typed as Number)
-}
-
-/** The error as ` error=<text>`, ready to follow the fields, or nothing without one. */
-private fun ResultError?.asErrorText(): String = if (this == null) "" else " error=${fieldText(this, ERROR_SUBJECT)}"
-
-/** The fields as ` key=value` pairs, ready to follow the message. */
-private fun Map<String, Any?>.asText(): String = entries.joinToString(separator = "") { (val key, val value) ->
-    " $key=${fieldText(value, fieldSubject(key))}"
 }
 
 /** How a report of a throw while rendering names the field [key]. */
