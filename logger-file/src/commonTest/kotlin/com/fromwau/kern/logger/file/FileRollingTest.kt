@@ -6,11 +6,13 @@ import com.fromwau.kern.fs.WriteMode
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.delete
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.exists
 import com.fromwau.kern.fs.isSymlink
 import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.tryLock
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.fs.writer
@@ -41,8 +43,9 @@ import kotlin.time.TimeSource
 
 /** A [FileSink] that starts a new file by itself once the log is as large as its [Rolling] allows. */
 class FileRollingTest {
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private val file = Path(dir, "app.log")
+    private val lock = Path(dir, ".app.log.lock")
     private val time = TestTimeSource()
     private val reports = mutableListOf<String>()
 
@@ -51,7 +54,7 @@ class FileRollingTest {
     private val failed = FileError.WriteFailed(file, SystemCause.Denied, null)
 
     @AfterTest
-    fun cleanUp() = dir.deleteTree()
+    fun cleanUp() = dir.deleteRecursively().assertSuccess()
 
     private fun numbered(number: Int): LogEntry = entry.copy(message = number.toString().padStart(3, '0'))
 
@@ -487,7 +490,7 @@ class FileRollingTest {
     fun `while another holds the lock of the log the roll waits without a report`() {
         val sink = sink(lines = 1)
         sink.log(1).assertSuccess()
-        (dir / ".app.log.lock").tryLock().assertSuccess().use {
+        lock.tryLock().assertSuccess().use {
             sink.log(2).assertSuccess()
         }
         sink.log(3).assertSuccess()
@@ -505,7 +508,7 @@ class FileRollingTest {
     fun `a lock held for longer than a roll takes is reported once`() {
         val sink = sink(lines = 1)
         sink.log(1).assertSuccess()
-        (dir / ".app.log.lock").tryLock().assertSuccess().use {
+        lock.tryLock().assertSuccess().use {
             for (number in 2..30) {
                 sink.log(number).assertSuccess()
                 time += FILE_CHECK_INTERVAL
@@ -541,7 +544,6 @@ class FileRollingTest {
     @Test
     fun `a lock found held for one file is not waited for as long with the next`() {
         val sink = sink(lines = 1)
-        val lock = dir / ".app.log.lock"
         sink.log(1).assertSuccess()
         lock.tryLock().assertSuccess().use { sink.log(2).assertSuccess() }
         file.moveTo(dir / "taken").assertSuccess()

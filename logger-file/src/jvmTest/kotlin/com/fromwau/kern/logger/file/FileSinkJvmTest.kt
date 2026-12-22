@@ -3,7 +3,9 @@ package com.fromwau.kern.logger.file
 import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileType
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.SinkConfig
@@ -13,6 +15,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -32,12 +35,12 @@ import kotlin.time.TestTimeSource
 import kotlin.time.measureTimedValue
 
 class FileSinkJvmTest {
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private val file = Path(dir, "app.log")
 
     @AfterTest
     fun cleanup() {
-        dir.deleteTree()
+        dir.deleteRecursively().assertSuccess()
     }
 
     @Test

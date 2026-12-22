@@ -3,7 +3,9 @@ package com.fromwau.kern.logger.file
 import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.AppendState
 import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.Flushed
 import com.fromwau.kern.logger.SinkConfig
@@ -14,6 +16,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
 import com.fromwau.kern.test.support.becomesTrue
 import com.fromwau.kern.test.support.eventually
@@ -34,13 +37,13 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.SystemFileSystem
 
 class FileSinkFailuresTest {
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private val file = Path(dir, "app.log")
     private val batch = listOf("first", "second", "third").map { entry.copy(message = it) }
     private val noSpace = FileError.WriteFailed(file, SystemCause.NoSpace, null)
 
     @AfterTest
-    fun cleanup() = dir.deleteTree()
+    fun cleanup() = dir.deleteRecursively().assertSuccess()
 
     /** A sink whose first append puts only the first [written] bytes in and answers [FileError.PartlyWritten]. */
     private fun cutShortOnce(written: Int): FileSink = CutShortOnce(written).sink

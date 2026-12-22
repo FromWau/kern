@@ -5,10 +5,12 @@ import com.fromwau.kern.fs.FileInfo
 import com.fromwau.kern.fs.Writer
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.delete
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.isSymlink
 import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.permissions
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.host.SystemCause
@@ -61,7 +63,7 @@ class WriterRollingPermissionsTest : FileRollingPermissionsContract() {
 
 /** What holds for the modes of a rolled log however the sink reaches it. */
 abstract class FileRollingPermissionsContract {
-    protected val dir = newTempDir()
+    protected val dir = scratchDir()
     protected val file = Path(dir, "app.log")
     private val lock = Path(dir, ".app.log.lock")
     protected val time = TestTimeSource()
@@ -70,7 +72,7 @@ abstract class FileRollingPermissionsContract {
     protected val hasModes = dir.permissions().assertSuccess() != null
 
     @AfterTest
-    fun cleanUp() = dir.deleteTree()
+    fun cleanUp() = dir.deleteRecursively().assertSuccess()
 
     private fun rolled(number: Int): Path = Path(dir, "app.log.$number")
 

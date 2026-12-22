@@ -1,6 +1,8 @@
 package com.fromwau.kern.logger.file
 
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.fileSize
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.LogFormat
@@ -20,11 +22,11 @@ import kotlin.test.assertTrue
 
 // The README's snippets, kept here so they compile against the real API and do what the README says.
 class ReadmeSnippetsJvmTest {
-    private val dir = newTempDir()
+    private val dir = scratchDir()
 
     @AfterTest
     fun cleanUp() {
-        dir.deleteTree()
+        dir.deleteRecursively().assertSuccess()
     }
 
     private val printed = mutableListOf<String>()

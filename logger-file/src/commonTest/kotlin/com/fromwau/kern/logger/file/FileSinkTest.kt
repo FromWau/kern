@@ -5,9 +5,11 @@ import com.fromwau.kern.fs.AppendState
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.createSymlink
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.fs.realPath
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.CloseError
@@ -53,14 +55,14 @@ import kotlinx.io.writeString
 
 class FileSinkTest {
     private val logger = testLogger()
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private var sequence = 0
 
     @AfterTest
     fun cleanup() {
         // A close, not a removal: a removed sink would write its pending warning after the files are gone.
         val _ = logger.close()
-        dir.deleteTree()
+        dir.deleteRecursively().assertSuccess()
     }
 
     private fun tempPath(name: String): Path = Path(dir, "$name-${sequence++}")
