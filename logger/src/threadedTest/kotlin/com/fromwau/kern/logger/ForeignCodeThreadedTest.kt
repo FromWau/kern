@@ -100,8 +100,12 @@ class ForeignCodeThreadedTest {
 
     @Test
     fun `no collector of any flow holds up the logger`() = runTest {
-        val sink = Recorder("removed")
+        // Drains until its collector ran: a sink that came and went before that would never show in draining.
+        val seenDraining = Gate()
+        logger.retireTimeout = 20.seconds
+        val sink = Recorder("removed", onWrite = { seenDraining.await(20.seconds) })
         val installed = logger.addOrFail(sink)
+        log.i { "drains" }
         val collected = atomic(0)
         val flows = listOf(
             logger.config,
@@ -114,6 +118,7 @@ class ForeignCodeThreadedTest {
         flows.forEach { flow ->
             onNext(flow) {
                 val _ = collected.incrementAndGet()
+                if (flow === logger.draining) seenDraining.open()
                 release.await(20.seconds)
             }
         }
