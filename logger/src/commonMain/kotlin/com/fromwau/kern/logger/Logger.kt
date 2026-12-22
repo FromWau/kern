@@ -1002,15 +1002,6 @@ public class Logger {
             InstalledSink(configured, owner, name, onFailure, capacity, drop, predecessor, scope)
     }
 
-    private fun invalidityOf(sink: SuspendingSink): String? = when {
-        sink.batch < 1 -> "a batch must be at least 1 entry, was ${sink.batch}"
-        sink.gather.isNegative() || sink.gather.isInfinite() ->
-            "the time to gather a batch must be finite and not negative, was ${sink.gather}"
-        !sink.timeout.isPositive() || sink.timeout.isInfinite() ->
-            "the timeout of a call must be finite and positive, was ${sink.timeout}"
-        else -> null
-    }
-
     private fun settingsOf(sink: LogSink): Result<Settings, ConfigError> {
         val name = sink.name
         val settings = Settings(sink, name, sink.onFailure, sink.capacity, sink.drop)
@@ -1025,7 +1016,6 @@ public class Logger {
             return Err(ConfigError.Invalid(name, "the wait for room must be finite and not negative, was ${wait.max}"))
         }
         (sink as? CheckedSink)?.settingsProblem?.let { return Err(ConfigError.Invalid(name, it)) }
-        if (sink is SuspendingSink) invalidityOf(sink)?.let { return Err(ConfigError.Invalid(name, it)) }
         return Ok(settings)
     }
 }

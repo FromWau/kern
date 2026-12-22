@@ -9,7 +9,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /** A [LogSink] whose worker calls the suspending [send] in place of [write], as [SuspendingSink] the function says. */
 @InternalKernApi
-public interface SuspendingSink : LogSink {
+public interface SuspendingSink : CheckedSink {
     /** The most entries one [send] is given. */
     public val batch: Int
 
@@ -18,6 +18,16 @@ public interface SuspendingSink : LogSink {
 
     /** How long one [send] may take before it is cancelled. */
     public val timeout: Duration
+
+    override val settingsProblem: String?
+        get() = when {
+            batch < 1 -> "a batch must be at least 1 entry, was $batch"
+            gather.isNegative() || gather.isInfinite() ->
+                "the time to gather a batch must be finite and not negative, was $gather"
+            !timeout.isPositive() || timeout.isInfinite() ->
+                "the timeout of a call must be finite and positive, was $timeout"
+            else -> null
+        }
 
     /** Sends [entries] in order. An error fails them all: the sink's [onFailure] retries or drops them together. */
     public suspend fun send(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError>
