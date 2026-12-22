@@ -240,25 +240,63 @@ public class TaggedLogger internal constructor(
         fields: Map<String, Any?> = emptyMap(),
         message: () -> String,
     ): Unit = logger.logWithOwnFields(tag, level, throwable, error, fields, bound, message)
+
+    /** [level], or [LogLevel.ERROR] with a report when it throws. */
+    internal inline fun levelOrError(level: () -> LogLevel): LogLevel = try {
+        level()
+    } catch (e: Throwable) {
+        logger.reportThrow("the level of an entry tagged \"$tag\" threw", e, from = currentWriter)
+        LogLevel.ERROR
+    }
 }
 
 /**
  * Logs this result's error, when it is one, and returns this result unchanged:
  *
  * ```kotlin
- * val user = repository.find(id).logError(log) { "lookup of $id failed" }
+ * val user = repository.find(id).logError(log, "id" to id) { "lookup failed" }
+ * val cached = cache.find(id).logError(log, level = LogLevel.DEBUG) { "not cached" }
  * ```
  *
+ * @param level the level the error is logged at; [LogLevel.OFF] logs nothing.
  * @param message built only for an error, and only when a configured sink takes [level]. A throw from this block is
  *   caught and logged with its stack trace; the logger never throws.
  */
 @IgnorableReturnValue
 public fun <S, E : ResultError> Result<S, E>.logError(
     log: TaggedLogger,
+    vararg fields: Pair<String, Any?>,
     level: LogLevel = LogLevel.ERROR,
     message: () -> String,
 ): Result<S, E> {
-    if (this is Result.Error) log.log(level, error = error, message = message)
+    if (this is Result.Error) log.log(level, error = error, fields = fields.asFields(), message = message)
+    return this
+}
+
+/**
+ * Logs this result's error, when it is one, at the level [level] picks for it, and returns this result unchanged:
+ *
+ * ```kotlin
+ * val user = repository.find(id).logError(
+ *     log,
+ *     "id" to id,
+ *     level = { error -> if (error is DbError.NotFound) LogLevel.INFO else LogLevel.ERROR },
+ * ) { "lookup failed" }
+ * ```
+ *
+ * @param level run once for an error, on the calling thread, and never for a success; [LogLevel.OFF] logs nothing. A
+ *   throw from this block is caught and logged with its stack trace, and the error is logged at [LogLevel.ERROR].
+ * @param message built only for an error, and only when a configured sink takes the level picked. A throw from this
+ *   block is caught and logged with its stack trace; the logger never throws.
+ */
+@IgnorableReturnValue
+public fun <S, E : ResultError> Result<S, E>.logError(
+    log: TaggedLogger,
+    vararg fields: Pair<String, Any?>,
+    level: (E) -> LogLevel,
+    message: () -> String,
+): Result<S, E> {
+    if (this is Result.Error) logError(log, *fields, level = log.levelOrError { level(error) }, message = message)
     return this
 }
 

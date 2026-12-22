@@ -1,6 +1,9 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.onError
 import kotlin.concurrent.thread
@@ -131,6 +134,34 @@ class ReadmeSnippetsJvmTest {
 
         assertEquals(1, collected)
         assertEquals(mapOf<String, Any?>("terms" to 412, "bytes" to 1_200L), sink.entries.single().fields)
+    }
+
+    private sealed interface DbError : ResultError {
+        data class NotFound(val id: Long) : DbError
+    }
+
+    private class Users {
+        fun find(id: Long): Result<String, DbError> = Err(DbError.NotFound(id))
+    }
+
+    @Test
+    fun `logError logs a lookup at ERROR or at the level given for it`() {
+        val sink = Recorder()
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink, allLevels))) }.assertSuccess()
+        val repository = Users()
+        val cache = Users()
+        val id = 7L
+
+        repository.find(id).logError(log, "id" to id) { "lookup failed" }
+        cache.find(id).logError(log, level = LogLevel.DEBUG) { "not cached" }
+        repository.find(id).logError(
+            log,
+            level = { error -> if (error is DbError.NotFound) LogLevel.INFO else LogLevel.ERROR },
+        ) { "lookup failed" }
+        Log.close().assertSuccess()
+
+        assertEquals(listOf(LogLevel.ERROR, LogLevel.DEBUG, LogLevel.INFO), sink.entries.map { it.level })
+        assertEquals(mapOf<String, Any?>("id" to 7L), sink.entries.first().fields)
     }
 
     @Test

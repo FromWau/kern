@@ -155,10 +155,22 @@ log.w(DbError.NotFound(id)) { "no such user" }    // a ResultError, written as e
 `logError` logs a `Result`'s error, when it is one. It hands the result back unchanged:
 
 ```kotlin
-val user = repository.find(id).logError(log) { "lookup of $id failed" }
+val user = repository.find(id).logError(log, "id" to id) { "lookup failed" }
 ```
 
-It logs at `ERROR` unless you pass `level`. On a success it logs nothing and never builds the message.
+It logs at `ERROR` unless you pass a `level`, one for every error or a block that picks one by the error:
+
+```kotlin
+val cached = cache.find(id).logError(log, level = LogLevel.DEBUG) { "not cached" }
+
+val user = repository.find(id).logError(
+    log,
+    level = { error -> if (error is DbError.NotFound) LogLevel.INFO else LogLevel.ERROR },
+) { "lookup failed" }
+```
+
+`LogLevel.OFF` logs nothing. On a success it logs nothing either, and runs neither block. If the `level` block throws,
+the throw is reported as a message block's is, and the error is logged at `ERROR`.
 
 ### Forwarding entries from elsewhere
 

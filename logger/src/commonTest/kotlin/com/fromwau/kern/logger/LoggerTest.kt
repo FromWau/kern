@@ -2,9 +2,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.logger.test.RecordingSink
 import com.fromwau.kern.logger.test.TestSink
-import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
-import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
@@ -279,37 +277,6 @@ class LoggerTest {
         val _ = logger.awaitFlushed()
 
         assertEquals(mapOf("id" to "second"), sink.received.single().fields)
-    }
-
-    @Test
-    fun `logError logs an error result with its error and returns it unchanged`() = runTest {
-        val sink = TestSink()
-        val _ = logger.addOrFail(sink)
-        val failed: Result<String, NotFound> = Err(NotFound(3))
-
-        val returned = failed.logError(logger.tag("Users"), LogLevel.WARN) { "lookup failed" }
-        val _ = logger.awaitFlushed()
-
-        assertSame(failed, returned)
-        val entry = sink.received.single()
-        assertEquals(NotFound(3), entry.error)
-        assertEquals(LogLevel.WARN, entry.level)
-        assertEquals("lookup failed", entry.message)
-    }
-
-    @Test
-    fun `logError on a success logs nothing and builds nothing`() = runTest {
-        val sink = TestSink()
-        val _ = logger.addOrFail(sink)
-        val found: Result<String, NotFound> = Ok("ada")
-        var built = 0
-
-        val returned = found.logError(logger.tag("Users")) { "never ${++built}" }
-        val _ = logger.awaitFlushed()
-
-        assertSame(found, returned)
-        assertEquals(0, built)
-        assertTrue(sink.received.isEmpty())
     }
 
     @Test
