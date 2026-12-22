@@ -31,6 +31,10 @@ to 1024 bytes, so they refuse a short path that Linux follows.
 - A link to something with no name left, as `/proc/self/fd` holds for a deleted file, is a failure in a walk under
   `Inside` or with an `exclude`, since the walk cannot tell where it is. One to a deleted folder is `Skipped(Gone)`.
 
+**A write through a link in `/proc/self/fd` or `/dev/fd`.** It lands in the open file itself, in place where that file
+has lost its name. A path straight into such a folder then fails as `WriteFailed`, since there is no room for the backup
+beside it. A link elsewhere that leads there works.
+
 **A walk or a mirror of a tree another program changes.** A walk cannot hold a folder open on Windows, on WASI, on
 Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 

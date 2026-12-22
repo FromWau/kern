@@ -115,11 +115,12 @@ internal fun Path.writeTarget(
 ): Result<WriteTarget, FileError.LookupError> {
     if (owners == null) return Ok(WriteTarget(targetBySystem(), followLinks = true))
     val end = checkedChainEnd(owners).getOrElse { return Err(it) } ?: return Ok(WriteTarget(this, followLinks = false))
+    // A link of /proc to an open file reads as a name that file may no longer have, or that names another file.
+    val bySystemAlone = end.isLedToByProc() && followedExists(this) && fileKeyOrNull(this) != fileKeyOrNull(end.path)
+    if (bySystemAlone) return Ok(WriteTarget(this, followLinks = true))
     val target = try {
         when {
             followedExists(end.path) -> end.path.realEntryOr(realPath(end.path), owners)
-            // Only the system can follow a link of /proc to an open file whose name is gone.
-            end.isLedToByProc() && followedExists(this) -> return Ok(WriteTarget(this, followLinks = true))
             else -> end.path
         }
     } catch (_: Exception) {

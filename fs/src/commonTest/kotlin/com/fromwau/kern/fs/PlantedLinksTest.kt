@@ -470,6 +470,22 @@ class PlantedLinksTest {
     }
 
     @Test
+    fun `a write to an open file whose name is gone leaves the file named as its link reads`() =
+        withDeletedOpenFile { gone ->
+            val other = Path(readLinkTarget(gone)).writeRaw("other")
+            val link = links.make(dir / "app.log", gone)
+
+            for (mode in listOf(WriteMode.Auto, WriteMode.InPlace)) {
+                link.write(mode) { it.writeString("$mode") }.assertSuccess()
+                assertEquals("$mode", gone.readRaw())
+                // Nothing can be made in /proc, so there is no room for the backup beside the link itself.
+                assertEquals(gone, gone.write(mode) { it.writeString("new") }.assertError<FileError.WriteFailed>().path)
+                assertEquals("$mode", gone.readRaw())
+            }
+            assertEquals("other", other.readRaw())
+        }
+
+    @Test
     fun `a link that by now leads elsewhere is not followed after its chain ended outside of proc`() =
         withDeletedOpenFile { gone ->
             // As when another user's link at `missing` was there only while the system was asked to follow it.
