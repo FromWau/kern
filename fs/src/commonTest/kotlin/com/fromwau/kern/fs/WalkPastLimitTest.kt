@@ -54,8 +54,8 @@ internal class ByPathLookups(
         toList: Boolean,
     ): OpenFolder? = null
 
-    override fun isLink(path: Path): Boolean =
-        if (isTooLong(path.folderOrDot())) pastLimit?.isLink(path) == true else SystemLookups.isLink(path)
+    override fun isLink(path: Path): Result<Boolean, FileError.LookupError> =
+        look(path, at = path.folderOrDot()) { SystemLookups.isLink(path) }
 
     override fun realOrNull(path: Path): Path? = realPath(path).getOrNull()
 
@@ -231,6 +231,28 @@ class WalkPastLimitTest {
         for (symlinks in listOf(Symlinks.AsLinks, Symlinks.NoLinks)) {
             val seen = deep.steps(ByPathLookups(past), symlinks, exclude = setOf(deep / "l"))
             assertEquals(mapOf(Path("f") to WalkEntry.File::class, Path("l") to WalkSkip.Excluded), seen, "$symlinks")
+        }
+    }
+
+    @Test
+    fun `a link to leave out that cannot be looked up for a moment fails the walk`() {
+        val past = pastLimitHere ?: return println(NO_FOLDER_HELD)
+        val deep = rootWithDeepLink() / "deep"
+
+        for (symlinks in listOf(Symlinks.AsLinks, Symlinks.NoLinks)) {
+            var refused = false
+            val before = { call: HeldCall, path: Path ->
+                if (!refused && call == HeldCall.StatusOf && path.nameOrEmpty() == OsString("l")) {
+                    refused = true
+                    throw OsCallFailure(SystemCause.TooManyOpenFiles, path, "too many open files")
+                }
+            }
+            val lookups = ByPathLookups(PastLimitLookups(HookedFolders(before, system = past)::openFolder))
+
+            val failed = deep.walkTopDownWith(lookups, symlinks, exclude = setOf(deep / "l"))
+
+            assertTrue(refused)
+            assertEquals(SystemCause.TooManyOpenFiles, failed.assertError<FileError.Inaccessible>().cause, "$symlinks")
         }
     }
 

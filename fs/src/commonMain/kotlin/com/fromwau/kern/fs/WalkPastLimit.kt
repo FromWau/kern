@@ -129,7 +129,11 @@ internal class PathThenHeldReach(
             return if (tooLong) heldFor(entry)?.follow(entry, placeFiles) ?: followed else followed
         }
 
-        override fun becameLink(entry: Path): Boolean = (heldHere ?: byPath).becameLink(entry)
+        override fun becameLink(entry: Path): Result<Boolean, FileError.LookupError> {
+            heldHere?.let { return it.becameLink(entry) }
+            val became = byPath.becameLink(entry)
+            return if (became.isTooLong()) heldFor(entry)?.becameLink(entry) ?: became else became
+        }
 
         /** This folder held open from now on, to look at [entry], or null where it cannot be. */
         private fun heldFor(entry: Path): WalkFolder? {

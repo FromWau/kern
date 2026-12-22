@@ -122,7 +122,11 @@ internal fun Path.walkTopDownWith(
     val rules = WalkRules(symlinks, excluded, enter, through)
     return when (found.type) {
         FileType.Regular -> {
-            val seen = SeenFile(this, this, this, viaLink = through.isLink(this)) { true }
+            val isLink = when (val asked = through.isLink(this)) {
+                is Result.Success -> asked.value
+                is Result.Error -> return asked
+            }
+            val seen = SeenFile(this, this, this, viaLink = isLink) { true }
             val file = fileEntry(Path("").entry(nameOrEmpty()), found, seen.viaLink)
             Ok(sequenceOf(Ok(file.also { it.openSeen = { seen.openAsRoot(through) } })))
         }
@@ -165,8 +169,9 @@ private fun WalkLookups.excludedPlaces(
     linksByPlace: Boolean,
 ): Result<PlacesFound, FileError.LookupError> {
     // Refused first, so a native lookup never reads a path holding a NUL as the shorter one before it.
-    val byPlace = linksByPlace && path.refusedPath() == null && isLink(path)
-    return if (byPlace) ownPlaces(path, spelling) else placesOf(path, spelling)
+    val byPlace = if (linksByPlace && path.refusedPath() == null) isLink(path) else Ok(false)
+    if (byPlace is Result.Error) return byPlace
+    return if (byPlace == Ok(true)) ownPlaces(path, spelling) else placesOf(path, spelling)
 }
 
 /** Where the symlink [link] itself is: each real path of the folder it is in, joined with its name. */
@@ -190,8 +195,11 @@ internal interface WalkLookups {
     /** The folder the system tells the place of an open folder below, though what is there has a plainer path too. */
     val secondRoot: Path? get() = null
 
-    /** Whether [path] is itself a symlink, as [isSymlink] answers. */
-    fun isLink(path: Path): Boolean
+    /**
+     * Whether [path] is itself a symlink, false where nothing is there or it ends in a separator. A lookup that failed
+     * is never read as no link, which would leave in a link named to be left out.
+     */
+    fun isLink(path: Path): Result<Boolean, FileError.LookupError>
 
     /** What [path] leads to, as [Path.info] reads it. */
     fun info(path: Path): Result<FileInfo, FileError.LookupError>
@@ -240,6 +248,13 @@ internal interface WalkLookups {
     val pastLimit: WalkLookups? get() = null
 }
 
+/** [WalkLookups.isLink] of this path, [ownType] looking up what is at it, null for nothing. */
+private fun Path.isLink(ownType: () -> FileType?): Result<Boolean, FileError.LookupError> = try {
+    Ok(!hasTrailingSeparator && ownType() == FileType.Symlink)
+} catch (e: Exception) {
+    if (e.ioCause() == SystemCause.NotFound) Ok(false) else Err(lookupFailure(e))
+}
+
 /** [WalkLookups.pastLimit] for [path], or null where [path] itself passes the limit, which no lookup takes. */
 internal fun WalkLookups.pastLimitFor(path: Path): WalkLookups? =
     if (path.encodedBytes().size < PATH_MAX_BYTES) pastLimit else null
@@ -249,16 +264,8 @@ internal object SystemLookups : WalkLookups {
     // Linux's realpath and kern's own under WASI repeat the name asked for where its folder ignores case.
     override val tellsListedNames: Boolean = hostOs == HostOs.Windows || hostOs is HostOs.Apple
 
-    override fun isLink(path: Path): Boolean {
-        if (hostOs !is HostOs.Apple) return path.isLinkAsNamed()
-        if (path.hasTrailingSeparator) return false
-        return try {
-            ownFileTypeAt(path) == FileType.Symlink
-        } catch (e: Exception) {
-            // Taken for no link, one named to be left out would be left in.
-            e.ioCause() == SystemCause.NameTooLong && pastLimitFor(path)?.isLink(path) == true
-        }
-    }
+    override fun isLink(path: Path): Result<Boolean, FileError.LookupError> =
+        path.isLink { ownFileTypeAt(path) }
 
     override fun info(path: Path): Result<FileInfo, FileError.LookupError> = path.info()
 
@@ -289,7 +296,7 @@ internal object SystemLookups : WalkLookups {
     ): OpenFolder? = com.fromwau.kern.fs.openFolder(path, followLast, toList)
 
     // A link's key is that of what it leads to on some systems.
-    override fun ownKeyOrNull(path: Path): FileKey? = if (isLink(path)) null else fileKeyOrNull(path)
+    override fun ownKeyOrNull(path: Path): FileKey? = if (isLink(path) == Ok(false)) fileKeyOrNull(path) else null
 
     override fun realPath(path: Path): Result<Path, FileError.LookupError> = path.realPath()
 
@@ -325,11 +332,7 @@ internal class PastLimitLookups(private val opener: FolderOpener) : WalkLookups 
     override fun ownInfo(path: Path): Result<FileInfo, FileError.LookupError> =
         if (path.hasTrailingSeparator) info(path) else lookedUp(path) { ownInfoIn(path) }
 
-    override fun isLink(path: Path): Boolean = try {
-        !path.hasTrailingSeparator && ownInfoIn(path).type == FileType.Symlink
-    } catch (_: Exception) {
-        false
-    }
+    override fun isLink(path: Path): Result<Boolean, FileError.LookupError> = path.isLink { ownInfoIn(path).type }
 
     override fun openFile(
         path: Path,
@@ -705,7 +708,7 @@ private class Walk(
             FileType.Regular -> when {
                 // By name first, so a file no excluded path could be is asked nothing more.
                 entry.nameOrEmpty() !in rules.excludedNames -> file
-                becameLink(entry) -> WalkStep.Skip(WalkSkip.Changed)
+                becameLink(entry).getOrElse { return WalkStep.Failed(it) } -> WalkStep.Skip(WalkSkip.Changed)
                 rules.isExcludedItself(at) -> WalkStep.Skip(WalkSkip.Excluded)
                 else -> file
             }

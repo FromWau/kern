@@ -119,7 +119,7 @@ class WalkSwappedFolderTest {
         val root = (dir / "file").writeRaw("file")
         val answers = ArrayDeque<Boolean>()
         val lookups = object : ByPath() {
-            override fun isLink(path: Path) = answers.removeFirstOrNull() ?: SystemLookups.isLink(path)
+            override fun isLink(path: Path) = answers.removeFirstOrNull()?.let(::Ok) ?: SystemLookups.isLink(path)
         }
         val file = root.walkTopDownWith(lookups).assertSuccess().single().assertSuccess() as WalkEntry.File
         assertEquals(Ok("file"), file.readText())
