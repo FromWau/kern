@@ -257,6 +257,8 @@ You do not need this part on a first read. Come back when a folder, move or link
 - A folder replaces only an empty folder, where the OS allows it.
 - A folder moved onto anything else is `NotADirectory` naming `target` with what is there: `Regular` for a file,
   `Symlink` for any symlink.
+- A symlink to a folder named with a trailing separator, `link/`, is `WriteFailed` with `SystemCause.NotFound`, both
+  as the source of a move to where a folder could go and as the `target` of a folder. No folder is made then.
 - A failure making `target`'s folders is what `createDirectories()` returns.
 - A missing source is `NotFound` before any folder is made.
 - A source or `target` whose last name is `.` or `..` is `InvalidName` with `DotName`, as POSIX `rename` refuses it.
@@ -265,6 +267,9 @@ You do not need this part on a first read. Come back when a folder, move or link
 **Removing and listing:**
 
 - `delete()` of a path nothing is at is `NotFound`.
+- `delete()` and `deleteRecursively()` of a symlink to a folder named with a trailing separator, `link/`, are
+  `WriteFailed` with `SystemCause.NotFound`. The link and the folder it leads to stay as they are, unlike with
+  `rm -rf link/`, which empties the folder.
 - `deleteRecursively()` counts what is already gone as removed, so a missing path is `Ok`, while an empty path is
   still `NotFound`.
 - `deleteRecursively()` stops at the first entry it cannot remove and returns that failure. That can leave part of
