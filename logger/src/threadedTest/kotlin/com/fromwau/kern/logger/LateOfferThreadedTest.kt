@@ -169,8 +169,8 @@ class LateOfferThreadedTest {
         val slowest = atomic(Duration.ZERO)
         val end = TimeSource.Monotonic.markNow() + 3.seconds
         logger.beforeOffer = {
-            // Widens the moment a change may overtake the call in, and keeps the entries few enough to record.
-            val pause = TimeSource.Monotonic.markNow() + Random.nextInt(40).microseconds
+            // Widens the moment a change may overtake the call in, and keeps the entries fewer than a sink writes.
+            val pause = TimeSource.Monotonic.markNow() + Random.nextInt(400).microseconds
             while (pause.hasNotPassedNow()) continue
         }
         fun repeating(call: () -> Unit): Job = app.launch {
