@@ -158,7 +158,7 @@ internal fun Path.linkedFolder(
     owners: LinkOwners? = systemLinkOwners,
 ): Result<Path?, FileError.LookupError> {
     if (!isSymlink(this)) return Ok(null)
-    val end = checkedChainEnd(owners).getOrElse { return Err(it) } ?: return Ok(null)
+    val end = checkedChainEnd(owners).getOrElse { return Err(it) }?.path ?: return Ok(null)
     if (end.fileType() == Ok(FileType.Directory)) return Ok(end.realPath().getOrNull())
     return Ok(end.folderOrNull()?.canonicalPath()?.getOrNull())
 }

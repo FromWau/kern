@@ -92,7 +92,7 @@ internal fun Path.newWriter(
     owners: LinkOwners? = systemLinkOwners,
 ): Result<Writer, FileError> {
     refusedPath()?.let { return it }
-    val checkedEnd = checkedChainEnd(owners).getOrElse { return Err(it) }
+    val checkedEnd = checkedChainEnd(owners).getOrElse { return Err(it) }?.path
     // The target a dangling link leads to, once made, is reached by its path: Windows may refuse to follow the link.
     var reached = this
     if (create) {

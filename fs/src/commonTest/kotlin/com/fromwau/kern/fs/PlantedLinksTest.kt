@@ -9,6 +9,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -174,6 +175,49 @@ class PlantedLinksTest {
 
         assertEquals(dir / "app.log", refused.path)
     }
+
+    /** Runs [block] with the link of `/proc` to a file still open here whose name is gone; not where there is none. */
+    private fun withDeletedOpenFile(block: (link: Path) -> Unit) {
+        val gone = (dir / "gone.log").realFolderPath()
+        gone.openAppend().assertSuccess().use { open ->
+            open.append("old".encodeToByteArray()).assertSuccess()
+            val descriptors = Path("/proc/self/fd").list().getOrNull()
+                ?: return println("no /proc to reach an open file by")
+            val descriptor = descriptors.first { it.readSymlink().getOrNull() == gone }
+            fileCalls.delete(gone, mustExist = true)
+            block(descriptor)
+        }
+    }
+
+    private fun Path.realFolderPath(): Path = folderOrDot().realPath().assertSuccess() / nameOrEmpty().toString()
+
+    @Test
+    fun `a write through a link of this user reaches an open file whose name is gone`() = withDeletedOpenFile { gone ->
+        val link = links.make(dir / "app.log", gone)
+
+        link.writeAs(MadeUpOwners(owner = { ME }), WriteMode.InPlace).assertSuccess()
+
+        assertEquals("new", gone.readRaw())
+        assertEquals(listOf(link, victims), dir.list().assertSuccess().sortedBy { "$it" })
+    }
+
+    @Test
+    fun `a link that by now leads elsewhere is not followed after its chain ended outside of proc`() =
+        withDeletedOpenFile { gone ->
+            // As when another user's link at `missing` was there only while the system was asked to follow it.
+            val link = links.make(dir / "app.log", gone)
+            val before = object : LinkOwners by MadeUpOwners() {
+                override fun linkAt(path: Path): OwnedLink? {
+                    val folder = EntryOwner(FileType.Directory, FileKey(0, 0), ROOT, TMP_MODE)
+                    return if (path == link) OwnedLink(OsString("missing"), ME, folder) else null
+                }
+            }
+
+            val target = link.writeTarget(before).assertSuccess()
+
+            assertEquals(dir / "missing", target.path)
+            assertFalse(target.followLinks)
+        }
 
     @Test
     fun `a link put at a name while it was resolved does not lend the name its target`() {

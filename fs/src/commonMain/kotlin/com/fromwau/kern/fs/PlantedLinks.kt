@@ -116,19 +116,30 @@ internal fun Path.writeTarget(
     val end = checkedChainEnd(owners).getOrElse { return Err(it) } ?: return Ok(WriteTarget(this, followLinks = false))
     val target = try {
         when {
-            followedExists(end) -> end.realEntryOr(realPath(end), owners)
+            followedExists(end.path) -> end.path.realEntryOr(realPath(end.path), owners)
             // Only the system can follow a link of /proc to an open file whose name is gone.
-            end !== this && leadsNowhereNamed() -> return Ok(WriteTarget(this, followLinks = true))
-            else -> end
+            end.isLedToByProc() && followedExists(this) -> return Ok(WriteTarget(this, followLinks = true))
+            else -> end.path
         }
     } catch (_: Exception) {
-        end
+        end.path
     }
     return Ok(WriteTarget(target, followLinks = false))
 }
 
-/** Whether something is at this path that no path names, as a deleted file still open is through `/proc/self/fd`. */
-private fun Path.leadsNowhereNamed(): Boolean = followedExists(this) && realPathOrNull(this) == null
+/** Where a chain of links leads: [path], held by [lastLink], or the start itself where [lastLink] is null. */
+internal class ChainEnd(
+    val path: Path,
+    private val lastLink: Path?,
+) {
+    /**
+     * Whether the last link lies in `/proc`, where only the kernel makes links: one to an open file leads to that file
+     * itself, whatever the path it reads as names by now.
+     */
+    fun isLedToByProc(): Boolean = lastLink != null && realPathOrNull(lastLink.folderOrDot())?.startsWith(PROC) == true
+}
+
+private val PROC = Path("/proc")
 
 /** [writeTarget] as the system resolves it, whoever the links belong to. */
 @OptIn(InternalKernApi::class)
@@ -160,18 +171,20 @@ internal fun Path.realEntryOr(
  * path, without a trailing separator, when it is no link; null when they go round; and [FileError.Inaccessible] naming
  * this path for one that [OwnedLink.mayBeFollowedBy] refuses. Without [owners] every link is followed.
  */
-internal fun Path.checkedChainEnd(owners: LinkOwners?): Result<Path?, FileError.LookupError> {
-    if (owners == null) return Ok(linkChainEnd())
+internal fun Path.checkedChainEnd(owners: LinkOwners?): Result<ChainEnd?, FileError.LookupError> {
+    if (owners == null) return Ok(linkChainEnd()?.let { ChainEnd(it, lastLink = null) })
     // Linux judges `link/` as it judges `link`.
     var end = withoutTrailingSeparator()
+    var lastLink: Path? = null
     repeat(LINKS_FOLLOWED + 1) {
-        if (unsupportedHere(end) != null || !isSymlink(end)) return Ok(end)
+        if (unsupportedHere(end) != null || !isSymlink(end)) return Ok(ChainEnd(end, lastLink))
         val link = try {
             owners.linkAt(end)
         } catch (e: Exception) {
             return Err(inaccessible(this, e))
-        } ?: return Ok(end)
+        } ?: return Ok(ChainEnd(end, lastLink))
         if (!link.mayBeFollowedBy(owners.me)) return Err(refusedLink())
+        lastLink = end
         end = linkedPath(end, Path(link.target))
     }
     return Ok(null)
