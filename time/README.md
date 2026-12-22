@@ -371,9 +371,9 @@ dependencies {
 After upgrading kotlinx-datetime, declare the `kotlinx-datetime-zoneinfo` built for that version too. Gradle compares
 the IANA release first, so an older table for a newer kotlinx-datetime loses to the one `time` brings.
 
-## More
+## Pages
 
-| Page | What it holds |
+| page | what it covers |
 |---|---|
 | [What the current zone is read from](docs/current-zone.md) | the settings each platform reads, containers without tzdata, an outdated JDK, an unusual `TZ` |
 | [Coming from java.time](docs/coming-from-java-time.md) | its calls and their counterparts, and why `toJavaZoneId()` can answer another time |
