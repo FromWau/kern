@@ -181,45 +181,9 @@ class BoundFieldsThreadedTest {
     }
 
     @Test
-    fun `calls that waited for the same run of a fields block then run it at the same time`() = runTest {
-        val sink = TestSink()
-        val _ = logger.addOrFail(sink)
-        logger.fieldsWait = 1.hours
-        val entered = Gate()
-        val release = Gate()
-        val runs = atomic(0)
-        val bothInside = Gate()
-        val log = logger.tag("app").fields {
-            when (runs.incrementAndGet()) {
-                1 -> {
-                    entered.open()
-                    release.await()
-                }
-
-                2 -> bothInside.await()
-                3 -> bothInside.open()
-            }
-            mapOf("together" to bothInside.isOpen)
-        }
-
-        val held = background.async { log.i { "held" } }
-        entered.await()
-        val waiting = List(2) { callThatWaits(log, "waiting") }
-        release.open()
-        held.await()
-
-        assertTrue(waiting.awaitAll().all { it }, "a waiting call does not return")
-        val _ = logger.awaitFlushed()
-        assertEquals(
-            listOf<Any?>(true, true),
-            sink.received.filter { it.message == "waiting" }.map { it.fields["together"] },
-        )
-    }
-
-    @Test
     fun `calls that waited on every thread of a pool return when the fields block needs that pool`() = runTest {
         val _ = logger.addOrFail(TestSink())
-        val threads = 4
+        val threads = 2
         val pool = Dispatchers.IO.limitedParallelism(threads)
         val entered = Gate()
         val release = Gate()
@@ -248,21 +212,17 @@ class BoundFieldsThreadedTest {
     }
 
     @Test
-    fun `no more than three threads run a fields block at the same time`() = runTest {
+    fun `one thread at a time runs a fields block`() = runTest {
         val _ = logger.addOrFail(TestSink())
         logger.fieldsWait = 1.hours
         val block = HeldBlock()
         val inside = atomic(0)
         val most = atomic(0)
-        val runs = atomic(0)
-        val threeInside = Gate()
         val log = logger.tag("app").fields {
             val now = inside.incrementAndGet()
             most.update { maxOf(it, now) }
             val _ = block.read()
-            if (now == 3) threeInside.open()
-            if (runs.incrementAndGet() > 1) threeInside.await()
-            // Gives a thread too many the time to come in as well.
+            // Gives another thread the time to come in as well.
             runBlocking { delay(20.milliseconds) }
             val _ = inside.decrementAndGet()
             emptyMap()
@@ -274,7 +234,7 @@ class BoundFieldsThreadedTest {
 
         assertTrue(waiting.awaitAll().all { it }, "a waiting call does not return")
         held.await()
-        assertEquals(3, most.value)
+        assertEquals(1, most.value)
     }
 
     @Test
@@ -308,7 +268,7 @@ class BoundFieldsThreadedTest {
     /** Whether a call waits for [run], which is under way for good. */
     private fun waitsFor(run: FieldsRun): Boolean {
         var waits = false
-        assertFalse(FieldsWait(1.milliseconds, onWait = { waits = true }).untilOver(listOf(run), onTimeUp = {}))
+        assertFalse(FieldsWait(1.milliseconds, onWait = { waits = true }).untilOver(run, onTimeUp = {}))
         return waits
     }
 
@@ -340,21 +300,17 @@ class BoundFieldsThreadedTest {
     @Test
     fun `a call that waits for one run of its fields block after the other gives up when its time is up`() {
         val runs = List(50) { FieldsRun(FieldsBlock { emptyMap() }, outer = null) }
+        val wait = FieldsWait(500.milliseconds, onWait = null)
         // Each run ends long before the limit, and all of them long after it.
-        val wait = FieldsWait(
-            500.milliseconds,
-            onWait = {
-                val _ = background.launch {
-                    runs.forEach {
-                        delay(100.milliseconds)
-                        it.isOver = true
-                        it.wakeWaiting()
-                    }
-                }
-            },
-        )
+        val _ = background.launch {
+            runs.forEach {
+                delay(100.milliseconds)
+                it.isOver = true
+                it.wakeWaiting()
+            }
+        }
 
-        assertFalse(wait.untilOver(runs, onTimeUp = {}))
+        assertFalse(runs.all { wait.untilOver(it, onTimeUp = {}) })
     }
 
     @Test
@@ -388,7 +344,7 @@ class BoundFieldsThreadedTest {
     fun `a run of a fields block that never ends keeps no thread that gave up on it`() {
         val run = FieldsRun(FieldsBlock { emptyMap() }, outer = null)
 
-        repeat(3) { assertFalse(FieldsWait(1.milliseconds, onWait = null).untilOver(listOf(run), onTimeUp = {})) }
+        repeat(3) { assertFalse(FieldsWait(1.milliseconds, onWait = null).untilOver(run, onTimeUp = {})) }
 
         assertEquals(emptyList(), run.waiting.load())
     }

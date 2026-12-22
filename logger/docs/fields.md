@@ -24,7 +24,7 @@ The logger you called it on stays as it was. Hand the new one to the code that w
 - The block runs once for each entry, on the thread that logs, whatever the number of sinks. So a value that changes is
   read anew each time.
 - It runs only when some sink takes the entry's level, or during a hold.
-- Up to three threads run it at the same time. Others wait for their turn.
+- One thread at a time runs it. Others that log through the same logger wait for their turn.
 - The entry copies the map, so the block may return the same map every time and change it later.
 - Calls add up: `log.fields { a }.fields { b }` adds both. On a key in both, the later `fields` wins. The fields of the
   log call itself win over all.
@@ -37,8 +37,8 @@ still logged with its other fields, and has `fields=<fields threw IllegalStateEx
 ## What a block may do
 
 Read values that are at hand, such as a property, a `ThreadLocal` or the `MDC`. A block must not wait for the pool it is
-logged from. Do not wait in it for any other thread or coroutine either, nor for a lock that a thread may hold while it logs, such as that of a `@Synchronized` property.
-The log call waits for the block.
+logged from. Do not wait in it for any other thread or coroutine either, nor for a lock that a thread may hold while it
+logs, such as that of a `@Synchronized` property. The log call waits for the block.
 
 An entry can be logged while the block runs already:
 
@@ -46,11 +46,9 @@ An entry can be logged while the block runs already:
   happens when the block calls `runBlocking`, which runs other coroutines on that thread meanwhile: their entries lack
   the fields too, although they have nothing to do with the block. An entry logged through a logger with another block
   has the fields of that one, up to four blocks inside each other.
-- **On another thread.** The call first waits for the runs of the block that are under way, since one of them may be
-  waiting for this very thread. Once they are over it runs the block too, unless three
-  other threads were faster, which it then waits for as well. After 100 ms in all, for every `fields { }` of
-  the logger together, kern gives up on waiting and logs the entry without the fields of that block. The first time this
-  happens for a block, a line on standard error says so and names the likely causes.
+- **On another thread.** The block runs on one thread at a time, so the call waits for its turn. After 100 ms in all,
+  for every `fields { }` of the logger together, kern gives up on waiting and logs the entry without the fields of that
+  block. The first time this happens for a block, a line on standard error says so and names the likely causes.
 
 No entry is lost for this. One without the fields of a block has
 `fields=<fields skipped, their block was running already>` in their place, and keeps its message, the fields of its call
@@ -58,13 +56,13 @@ and those of the blocks that did run. When one block uses up the 100 ms, the cal
 skips each that another thread is running at that moment, and runs the others.
 
 The 100 ms are the time of one log call. An entry that a block logs itself has 100 ms of its own, so the call around it
-can take several times that. A pause of the whole program longer than 100 ms, such as a long garbage collection, can cost
-an entry these fields too.
+can take several times that. A pause of the whole program longer than 100 ms, such as a long garbage collection, can
+cost an entry these fields too.
 
 Kern cannot help with a block that waits for other threads in every case. These can still hang your app:
 
-- The block waits for work on the pool it is logged from, and that pool has three threads or fewer. All of them can then
-  be inside the block.
+- The block waits for work on the pool it is logged from, and that pool has one thread. With several blocks that do so,
+  a pool with no more threads than there are blocks can hang too.
 - The block makes a new logger each time, with a new block that does the same on yet another thread.
 
 A run that hangs costs each call on another thread the 100 ms at first. From a second after a call first gave up on it,

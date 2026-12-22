@@ -1,19 +1,14 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.ZERO
 import kotlinx.coroutines.test.runTest
 
 class BoundFieldsTest {
@@ -266,15 +261,6 @@ class BoundFieldsTest {
         val _ = logger.awaitFlushed()
 
         assertEquals(2, sink.received.single { it.message == "second" }.fields["run"])
-    }
-
-    @Test
-    fun `a fields block keeps none of its runs that are over but the last`() {
-        val block = FieldsBlock { mapOf("host" to "a") }
-
-        repeat(100) { assertTrue(block.addTo(mutableMapOf(), FieldsWait(ZERO, onWait = null), onSkip = {})) }
-
-        assertEquals(1, block.runs.load().size)
     }
 
     private data object Refused : ResultError

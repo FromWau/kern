@@ -9,8 +9,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal class Gate {
     private val opened = CompletableDeferred<Unit>()
 
-    val isOpen: Boolean get() = opened.isCompleted
-
     fun open() {
         val _ = opened.complete(Unit)
     }
