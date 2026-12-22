@@ -328,10 +328,12 @@ internal fun Path.beginWrite(
  * Why a write of this path that followed no link could not begin, where all that is known is that it [failed]: an open
  * that met a link put there since only says that there was one, not that it was another user's.
  */
-private fun Path.whyNotBegun(
+internal fun Path.whyNotBegun(
     failed: FileError.WriteFileError,
     owners: LinkOwners?,
 ): FileError.WriteFileError {
+    // It alone tells where the backup is.
+    if (failed is FileError.RestoreFailed) return failed
     writeTarget(owners).onError { return it }
     if (failed !is FileError.WriteFailed || !failed.isReplacedMeanwhile()) return failed
     return FileError.WriteFailed(this, SystemCause.Other, ReplacedMeanwhile(this, being = "written"), failed.at)

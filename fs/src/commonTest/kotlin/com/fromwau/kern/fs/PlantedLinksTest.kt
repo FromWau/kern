@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlinx.io.writeString
 
 /**
@@ -287,6 +288,17 @@ class PlantedLinksTest {
         }
         assertEquals(theirs, throughTheirs.assertError<FileError.Inaccessible>().path)
         assertEquals("kept", victim.readRaw())
+    }
+
+    @Test
+    fun `a file not put back stays the answer where a planted link is by then`() {
+        val link = links.make(dir / "app.log", Path("mine/victim"))
+        val notPutBack = FileError.RestoreFailed(link, SystemCause.NoSpace, null, backup = dir / ".app.log.bak")
+        val notOpened = FileError.WriteFailed(link, SystemCause.NoSpace, null)
+
+        assertEquals(notPutBack, link.whyNotBegun(notPutBack, MadeUpOwners()))
+        assertIs<FileError.Inaccessible>(link.whyNotBegun(notOpened, MadeUpOwners()))
+        assertEquals(notOpened, link.whyNotBegun(notOpened, MadeUpOwners(owner = { ME })))
     }
 
     @Test
