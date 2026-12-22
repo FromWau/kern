@@ -109,6 +109,7 @@ val jvmTestWithoutTempFolder = tasks.register<Test>("jvmTestWithoutTempFolder") 
     val jvmTest = tasks.named<Test>("jvmTest")
     testClassesDirs = files(jvmTest.map { it.testClassesDirs })
     classpath = files(jvmTest.map { it.classpath })
+    javaLauncher = jvmTest.flatMap { it.javaLauncher }
     useJUnitPlatform()
     filter.includeTestsMatching(uidProcTestClass)
     systemProperty("java.io.tmpdir", layout.buildDirectory.dir("missing-tmpdir").get().asFile.path)
