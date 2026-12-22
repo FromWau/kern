@@ -63,4 +63,16 @@ class WindowsLinkFailureTest {
         assertNull((up / "missing").windowsLinkFailure())
         assertNull((inner / climb).windowsLinkFailure())
     }
+
+    @Test
+    fun `ERROR_INVALID_REPARSE_DATA is what the own link reading finds and Other where it finds nothing`() {
+        val self = links.make(dir / "self", Path("self"))
+
+        assertEquals(SystemCause.Loop, windowsCause(ERROR_INVALID_REPARSE_DATA, self))
+        assertEquals(SystemCause.Other, windowsCause(ERROR_INVALID_REPARSE_DATA, inner))
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        assertEquals(SystemCause.LinkAboveRoot, windowsCause(ERROR_INVALID_REPARSE_DATA, aboveRoot()))
+    }
 }
+
+private const val ERROR_INVALID_REPARSE_DATA = 4392u

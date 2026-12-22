@@ -43,19 +43,21 @@ internal fun windowsFailure(
 /**
  * The cause of the error [code] a Win32 call on [about] left. `ERROR_INVALID_NAME` on a name with a trailing separator
  * is [SystemCause.NotFound]: Windows answers it there for a name that is not a folder (MS-FSA 2.1.5.1), where POSIX
- * answers `ENOTDIR`. Any other code, and that one on any other name, is what [SystemCause.ofWindowsError] says.
+ * answers `ENOTDIR`. `ERROR_INVALID_REPARSE_DATA` is what [windowsLinkFailure] finds on [about], a link above the root
+ * or links that go round, and [SystemCause.Other] where it finds neither, as for a damaged reparse point. Any other
+ * code, and `ERROR_INVALID_NAME` on any other name, is what [SystemCause.ofWindowsError] says.
  */
 internal fun windowsCause(
     code: UInt,
     about: Path,
-): SystemCause =
-    if (code == ERROR_INVALID_NAME && about.hasTrailingSeparator) {
-        SystemCause.NotFound
-    } else {
-        SystemCause.ofWindowsError(code)
-    }
+): SystemCause = when {
+    code == ERROR_INVALID_NAME && about.hasTrailingSeparator -> SystemCause.NotFound
+    code == ERROR_INVALID_REPARSE_DATA -> about.windowsLinkFailure() ?: SystemCause.Other
+    else -> SystemCause.ofWindowsError(code)
+}
 
 private const val ERROR_INVALID_NAME = 123u
+private const val ERROR_INVALID_REPARSE_DATA = 4392u
 
 /**
  * The full path [full], as `GetFullPathNameW` gives it, behind the `\\?\` prefix that lifts the 260-character limit:
