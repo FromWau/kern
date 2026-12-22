@@ -10,7 +10,10 @@ import org.slf4j.MDC
 
 class MdcTest {
     @AfterTest
-    fun cleanup() = MDC.clear()
+    fun cleanup() {
+        MDC.clear()
+        removeSinks()
+    }
 
     private fun <T> onNewThread(block: () -> T): T {
         var result: Result<T>? = null
@@ -77,7 +80,6 @@ class MdcTest {
             listOf("odd" to mapOf<String, Any?>("null" to "v"), "behind" to emptyMap()),
             sink.written().map { it.message to it.fields },
         )
-        removeSinks()
     }
 
     @Test
@@ -108,7 +110,6 @@ class MdcTest {
             mapOf("there" to mapOf("request" to "r1"), "cleared" to emptyMap(), "here" to mapOf("request" to "r1")),
             sink.written().associate { it.message to it.fields },
         )
-        removeSinks()
     }
 
     @Test

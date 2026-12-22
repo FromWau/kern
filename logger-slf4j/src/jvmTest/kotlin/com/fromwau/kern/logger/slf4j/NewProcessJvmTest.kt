@@ -5,6 +5,7 @@ import com.fromwau.kern.logger.Log
 import com.fromwau.kern.logger.LoggerConfig
 import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
@@ -82,13 +83,10 @@ class NewProcessJvmTest {
     private fun linesOf(program: KClass<*>): List<List<String>> {
         val children = List(PROCESSES) {
             val output = File.createTempFile("kern-slf4j", ".txt")
-            val child = ProcessBuilder(
-                File(System.getProperty("java.home"), "bin/java").path,
-                "-Xmx256m",
-                "-cp",
-                System.getProperty("java.class.path"),
-                program.java.name,
-            ).redirectError(ProcessBuilder.Redirect.DISCARD).redirectOutput(output).start()
+            val child = ProcessBuilder(javaCommand(program, jvmArgs = listOf("-Xmx256m")))
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .redirectOutput(output)
+                .start()
             child to output
         }
         try {

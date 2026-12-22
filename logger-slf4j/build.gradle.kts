@@ -46,5 +46,9 @@ kotlin {
             // The logger's hook for kern's own tests is marked with text's InternalKernApi.
             implementation(project(":text"))
         }
+
+        jvmTest.dependencies {
+            implementation(project(":test-support"))
+        }
     }
 }
