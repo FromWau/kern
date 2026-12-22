@@ -41,6 +41,9 @@ private const val MAX_HELD = 1024
 /** Past this many losses of removed sinks not yet reported, those of one name are summed. */
 private const val MAX_KEPT_LOSSES = 256
 
+/** How many different errors removed sinks of one name failed to close with are kept for the next close. */
+private const val MAX_KEPT_ERRORS = 16
+
 /**
  * Sends each entry to the [LogSink]s in its [config]. A log call checks the levels, builds the message and queues the
  * entry for each sink that takes it, then returns. It never suspends, never throws and never waits for a sink to
@@ -75,7 +78,7 @@ public class Logger {
     @Volatile
     internal var dropReportQuiet: Duration = DROP_REPORT_QUIET
 
-    /** Runs in a log call after it joined the list in force and before it offers, so a test can change the list then. */
+    /** Runs in a log call after it joined the list in force, before it offers, so a test can change the list then. */
     internal var beforeOffer: (() -> Unit)? = null
 
     // Not Dispatchers.Default, whose threads an app can hold: a worker or stall watch waiting for one would keep each
@@ -337,7 +340,8 @@ public class Logger {
      *   other sink's errors by name. First [SinkError.TimedOut] when the time ran out, or else the error the sink's
      *   own close returned. Then [SinkError.Lost] with every entry lost under that name since it was first added,
      *   including losses a flush already reported and entries an earlier close dropped. A sink removed by
-     *   [configure] adds into the entry of its name. A flush after this reports only what is lost from then on.
+     *   [configure] adds into the entry of its name, where the first 16 different errors of such sinks are kept. A
+     *   flush after this reports only what is lost from then on.
      */
     public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
         endHold()
@@ -456,13 +460,13 @@ public class Logger {
     }
 
     /**
-     * Reports [message] for the failing [sink] unless a failure of its name was reported since it last wrote; with
-     * [thrown], what it threw, as [reportThrow] does.
+     * Reports what [message] says for the failing [sink] unless a failure of its name was reported since it last
+     * wrote; with [thrown], what it threw, as [reportThrow] does.
      */
-    internal fun reportFirstFailure(sink: InstalledSink, message: String, thrown: Throwable?) {
+    internal fun reportFirstFailure(sink: InstalledSink, thrown: Throwable?, message: () -> String) {
         val first = reportLock.withLock { failingNames.add(sink.name).also { countOpenReports() } }
         if (!first) return
-        if (thrown == null) reportFailure(message) else reportThrow(message, thrown, from = sink)
+        if (thrown == null) reportFailure(message()) else reportThrow(message(), thrown, from = sink)
     }
 
     /**
@@ -675,7 +679,10 @@ public class Logger {
     }
 
     private fun keepError(sink: InstalledSink, error: SinkError) {
-        removedErrors[sink.name] = foldCloseErrors(removedErrors[sink.name].orEmpty() + error)
+        removedErrors[sink.name] = foldCloseErrors(
+            removedErrors[sink.name].orEmpty() + error,
+            maxOthers = MAX_KEPT_ERRORS,
+        )
     }
 
     /** Keeps what the done [sink] lost and is not kept yet. */

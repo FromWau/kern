@@ -1,14 +1,18 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.eventually
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
@@ -31,7 +35,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** What a collector or a configure lambda of the app's does never holds up the logger. */
 class ForeignCodeThreadedTest {
     // Not removed from after a test, as that would wait for a lock a failing test left taken.
-    private val logger = testLogger()
+    private val reports = mutableListOf<String>()
+    private val logger = testLogger(reports)
     private val log = logger.tag("app")
     private val app = CoroutineScope(Dispatchers.Default)
     private val release = Gate()
@@ -288,5 +293,93 @@ class ForeignCodeThreadedTest {
 
         withContext(Dispatchers.Default) { delay(1.seconds) }
         assertEquals(1, sink.closes)
+    }
+
+    /** An app's own error, whose members hang or throw as told. */
+    private class AppError(
+        private val onCompare: () -> Unit = {},
+        private val onPrint: () -> Unit = {},
+    ) : ResultError {
+        override fun equals(other: Any?): Boolean {
+            onCompare()
+            return this === other
+        }
+
+        override fun hashCode(): Int {
+            onCompare()
+            return 1
+        }
+
+        override fun toString(): String {
+            onPrint()
+            return "AppError"
+        }
+    }
+
+    private class FailsToClose(
+        override val name: String,
+        private val error: SinkError,
+    ) : LogSink {
+        override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+
+        override fun close(): EmptyResult<SinkError> = Err(error)
+    }
+
+    @Test
+    fun `no equals or hashCode of an app's error holds up a close`() = runTest {
+        val error = SinkError.Dropped(AppError(onCompare = { release.await(20.seconds) }))
+        val removed = FailsToClose("fails", error)
+        val installed = logger.addOrFail(removed)
+        logger.removeOrFail(removed)
+        eventually { installed.isDone }
+        val _ = logger.addOrFail(FailsToClose("fails", error))
+        val _ = logger.addOrFail(FailsToClose("fails too", error))
+
+        val errors = inTime { logger.close(timeout) }.errorOrNull()?.errors.orEmpty()
+        assertEquals(setOf("fails", "fails too"), errors.keys)
+        assertSame(error, errors.getValue("fails").single())
+
+        inTime { log.i { "goes on" } }
+        assertEquals(Ok(Flushed.FullyWritten), inTime { logger.flush() })
+    }
+
+    @Test
+    fun `an app's error that cannot be printed leaves its sink writing and is printed once`() = runTest {
+        val prints = atomic(0)
+        val error = AppError(
+            onPrint = {
+                val _ = prints.incrementAndGet()
+                error("cannot be printed")
+            },
+        )
+        val sink = Recorder(
+            onFailure = SinkFailure.Drop(backoff = Duration.ZERO),
+            failWith = { attempt, _ -> if (attempt <= 3) SinkError.Dropped(error) else null },
+        )
+        val _ = logger.addOrFail(sink)
+
+        repeat(3) { log.i { "fails" } }
+        log.i { "goes in" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals("goes in", sink.messages.last())
+        assertEquals(1, prints.value)
+        assertEquals(listOf("kern.logger: sink \"recorder\" failed: <error threw IllegalStateException>"), reports)
+    }
+
+    @Test
+    fun `a removed sink whose error hangs as it is printed is abandoned`() = runTest {
+        val error = SinkError.Dropped(AppError(onPrint = { release.await(20.seconds) }))
+        val sink = Recorder("hangs", failWith = { _, _ -> error })
+        val installed = logger.addOrFail(sink)
+        log.i { "fails" }
+        eventually { installed.health.value.failures == 1L }
+        logger.removeOrFail(sink)
+
+        eventually { installed.state.value == SinkState.Done.Abandoned }
+        assertEquals(
+            Err(CloseError(mapOf("hangs" to listOf(SinkError.Lost(1))))),
+            inTime { logger.close(timeout) },
+        )
     }
 }

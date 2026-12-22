@@ -89,4 +89,12 @@ class ResultsByNameTest {
     fun `close is Ok when no sink of any name has an error`() {
         assertEquals(Ok(Unit), closeResult(listOf(Named("file", emptyList()), Named("file", emptyList()))))
     }
+
+    @Test
+    fun `an error reported in a new wrapper each time is listed once`() {
+        val thrown = IllegalStateException("disk full")
+        val errors = List(3) { SinkError.Dropped(Thrown(thrown)) }
+
+        assertEquals(listOf<SinkError>(errors.first()), foldCloseErrors(errors))
+    }
 }

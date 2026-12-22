@@ -378,4 +378,19 @@ class ConfigureTest {
 
         assertEquals("InstalledSink(name=shown, state=Active, queued=0)", installed.toString())
     }
+
+    @Test
+    fun `a name whose sinks fail to close again and again keeps the first errors alone`() = runTest {
+        val errors = List(40) { SinkError.Dropped(Thrown(IllegalStateException("close $it"))) }
+        errors.forEach { error ->
+            val sink = object : LogSink by Recorder("file") {
+                override fun close(): EmptyResult<SinkError> = Err(error)
+            }
+            val installed = logger.addOrFail(sink)
+            logger.removeOrFail(sink)
+            eventually { installed.isDone && logger.draining.value.isEmpty() }
+        }
+
+        assertEquals(Err(CloseError(mapOf("file" to errors.take(16)))), logger.awaitClosed())
+    }
 }

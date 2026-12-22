@@ -88,7 +88,7 @@ private sealed interface Life {
     /** Removed for good; the sink takes no further entries. */
     sealed interface Done : Life {
         /** Closed by the worker, which failed with [failure], if anything. */
-        data class Closed(val failure: SinkError?) : Done
+        class Closed(val failure: SinkError?) : Done
 
         /** Let go of while one call ran too long. */
         data object Abandoned : Done
@@ -110,7 +110,7 @@ private fun shown(life: Life): SinkState = when (life) {
 
 /** How a close that a sink's worker was asked for ended. */
 private sealed interface CloseOutcome {
-    data class Closed(val result: EmptyResult<SinkError>) : CloseOutcome
+    class Closed(val result: EmptyResult<SinkError>) : CloseOutcome
 
     /** The sink was let go of, and is closed once the call it hangs in returns. */
     data object Abandoned : CloseOutcome
@@ -762,6 +762,7 @@ public class InstalledSink internal constructor(
         val call = SinkCall(batch)
         if (!beginCall(call)) return true
         val error = attempt(batch)
+        if (error != null && !isAbandoned) callingSink { failed(error) }
         if (!endCall(call)) {
             giveUpInSink(batch)
             return true
@@ -775,7 +776,6 @@ public class InstalledSink internal constructor(
             return true
         }
 
-        failed(error)
         when (onFailure) {
             is SinkFailure.Retry ->
                 if (drainingDeadline()?.hasPassedNow() == true) {
@@ -1001,7 +1001,7 @@ public class InstalledSink internal constructor(
 
     /** Reports the throw with its stack trace; [failed] then finds the name reported and adds no second line. */
     private fun threw(thrown: Throwable): SinkError {
-        owner.reportFirstFailure(this, "sink \"$name\" threw", thrown)
+        owner.reportFirstFailure(this, thrown) { "sink \"$name\" threw" }
         return SinkError.Dropped(Thrown(thrown))
     }
 
@@ -1023,6 +1023,7 @@ public class InstalledSink internal constructor(
         return lock.withLock { gap.also { gap = null } }
     }
 
+    /** Counts and reports a failed call. Runs inside that call, as printing [error] is code of the app's. */
     private fun failed(error: SinkError) {
         publishedHealth.update {
             it.copy(
@@ -1032,7 +1033,13 @@ public class InstalledSink internal constructor(
             )
         }
         signalProgress()
-        owner.reportFirstFailure(this, "sink \"$name\" failed: $error", thrown = null)
+        owner.reportFirstFailure(this, thrown = null) { "sink \"$name\" failed: ${printed(error)}" }
+    }
+
+    private fun printed(error: SinkError): String = try {
+        "$error"
+    } catch (e: Throwable) {
+        "<error threw ${e::class.simpleName}>"
     }
 
     /**
@@ -1131,7 +1138,7 @@ public class InstalledSink internal constructor(
             val failure = closeFailure ?: recloseFailure ?: gapFailure ?: lateGapFailure
             if (failure == null) Ok(Unit) else Err(failure)
         }
-        closed.errorOrNull()?.let(::failed)
+        closed.errorOrNull()?.let { callingSink(callers) { failed(it) } }
         closedSinceWrite = true
         lastClose = closed
         return closed
