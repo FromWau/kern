@@ -17,6 +17,16 @@ a cause.
 [Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS and the JVM, and
 fails there on Android, Windows and Node.js.
 
+**A short path through links to a deep folder.** macOS and iOS hold a link's target together with the names after it
+to 1024 bytes, so they refuse a short path that Linux follows.
+
+- On macOS and iOS native, a walk, `info()`, `list()`, `readSymlink()` and a read of a file follow the links one by one
+  instead, so they work as on Linux. A folder on the way may then have to be readable, not only searchable. Writes,
+  moves and removals of such a path still fail with the cause `NameTooLong`.
+- On Node.js on macOS every such call fails with `NameTooLong`, a walk's included.
+- A link whose target has no real path the system can name, as one past `PATH_MAX`, is a failure in a walk under
+  `Inside` or with an `exclude`, on every system: the walk cannot tell where it leads.
+
 **Removing a tree another user can change.** On Android, Windows and Node.js `deleteRecursively()` reaches each
 folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to
 is removed. Linux, macOS, iOS and the JVM hold each folder open instead, so the link's target is left alone.
