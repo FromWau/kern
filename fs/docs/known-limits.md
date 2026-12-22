@@ -17,6 +17,9 @@ a cause.
 [Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS, the JVM and
 Android, and fails there on Windows and Node.js, and on Android without `/proc`.
 
+An append or a lock through a link, like a write, joins the folder of the link and the target as written. Where that is
+past the limit it fails with the cause `NameTooLong`, also where the system would have followed the link.
+
 **A short path through links to a deep folder.** macOS and iOS hold a link's target together with the names after it
 to 1024 bytes, so they refuse a short path that Linux follows.
 
@@ -30,6 +33,10 @@ to 1024 bytes, so they refuse a short path that Linux follows.
   `/proc` mounted. Where it cannot, such a folder is a failure in the walk and is not entered.
 - A link to something with no name left, as `/proc/self/fd` holds for a deleted file, is a failure in a walk under
   `Inside` or with an `exclude`, since the walk cannot tell where it is. One to a deleted folder is `Skipped(Gone)`.
+
+**A write through a link in `/proc/self/fd` or `/dev/fd`.** It lands in the open file itself, in place where that file
+has lost its name. A path straight into such a folder then fails as `WriteFailed`, since there is no room for the backup
+beside it. A link elsewhere that leads there works.
 
 **A walk or a mirror of a tree another program changes.** A walk cannot hold a folder open on Windows, on WASI, on
 Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
@@ -74,6 +81,20 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 `Path.deleteRecursively()` reaches each folder by its path. A folder in the tree swapped for a symlink while it runs is
 followed, and what the link leads to is removed. Linux, macOS, iOS, the JVM and Android hold each folder open instead,
 so the link's target is left alone.
+
+**A link switched while an append or a lock opens it.** The open is done again where the link leads now. It can leave an
+empty file where the link led before, when the file there was deleted in that moment. kern leaves that file, since
+another program may have it open by then.
+
+**Links other users leave in `/tmp`.** A write, `openAppend` and a lock refuse one, as
+[Writing](writing.md#links-and-other-files) says.
+
+- Only the last name is judged, as Linux judges it. A folder on the way that is another user's link is followed.
+- Every read leaves the question to the system. Linux refuses such a link while `fs.protected_symlinks` is on. Where
+  nothing like it is on, the link is followed.
+- WASI does not say who owns a file, so kern follows every link there that the runtime follows.
+- In a user namespace every id it has no name for reads as one id, `65534`. Kern cannot tell such users apart, so
+  there only the system judges a link, and one swapped as it is judged can be followed.
 
 **Durability.** An in-place write forces nothing to disk, so it survives a crashed process but not a power cut. A rename
 write forces the temp file and then the folder: `fsync` on Linux and Node.js, `FileChannel.force` on the JVM.
@@ -245,7 +266,8 @@ layer, not checked here. wasmtime takes only UTF-8 names, as
   on a path or a `Writer`, `withRunTemp`, `staleTempRuns` and `clearStaleTempRuns`. `currentProcessIdOrNull()` is null.
 - **No permission bits and no owners.** `info().permissions` and `permissions()` are null, `ownerOnly`, `executable`
   and the bits a write is given are ignored, as on Windows, and a trusted read refuses nothing for its mode or owner.
-  `mayExecute()` answers false for every file, since WASI runs no program.
+  `mayExecute()` answers false for every file, since WASI runs no program. A write or an
+  `openAppend` cannot refuse another user's link in a folder such as `/tmp` either.
 - **No FIFOs, extended attributes or ACLs.** Preview1 has no call for any of them, so a write by rename drops a
   file's extended attributes and ACL, as on Android and macOS.
 - **Node's WASI keeps modification times to the second**, since it drops the fraction it is given, so `mirrorTo`

@@ -2,8 +2,10 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.text.InternalKernApi
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -133,6 +135,10 @@ internal fun openReached(
     use: OpenedFor,
     steps: OpenSteps = OpenSteps(),
 ): Reached {
+    // Java types no ENAMETOOLONG, and every system refuses a path this long.
+    if (path.encodedBytes().size >= PATH_MAX_BYTES) {
+        throw OsCallFailure(SystemCause.NameTooLong, path, "File name too long", Errno.ENAMETOOLONG.valueHere())
+    }
     val mode = permissions ?: newMode
     val hold = if (procFoldersHere) holdOrMake(path, followLinks, mode, use, steps.onMissing) else null
     if (hold == null) return openByPath(path, followLinks, permissions, newMode, use)
@@ -142,10 +148,10 @@ internal fun openReached(
     try {
         val status = reach.named { nioStatus(it.toNio(), followLinks = true) }
         key = status.key
+        steps.onHeld()
         val type = status.info.type
         if (type == FileType.Symlink) throw linkRefusal(path)
         if (use.regularOnly && type != FileType.Regular) throw NotRegularFileFailure(type)
-        steps.onHeld()
         if (hold.madeAt == null && !steps.isMine(status.info)) {
             askAsCreating(path, followLinks, mode, use, status.key)
         }
@@ -233,6 +239,7 @@ private fun holdOrMake(
 private fun linkRefusal(path: Path): Exception {
     val flags = OpenFlag.WRONLY.bit or OpenFlag.NOFOLLOW.bit or OpenFlag.NONBLOCK.bit
     return when (val asked = holdFile(path, flags)) {
+        is FileHold.Refused if asked.errno == Errno.ENOENT.valueHere() -> ReplacedMeanwhile(path)
         is FileHold.Refused -> asked.failure(path, followLinks = false)
         is FileHold.Held -> {
             asked.descriptor.close()
@@ -288,17 +295,10 @@ private fun FileHold.Refused.failure(
         Errno.EACCES.valueHere() -> AccessDeniedException(file)
         Errno.ENOENT.valueHere() -> NoSuchFileException(file)
         Errno.EEXIST.valueHere() -> FileAlreadyExistsException(file)
-        Errno.ELOOP.valueHere() if !followLinks -> IOException("$words (NOFOLLOW_LINKS specified)")
+        Errno.ELOOP.valueHere() if !followLinks -> IOException("$words $NO_LINKS_FOLLOWED")
         else -> FileSystemException(file, null, words)
     }
 }
-
-/** Another file took the name [path] between two looks at it, as a rotated log's does: an open may be tried again. */
-internal class ReplacedMeanwhile(path: Path) :
-    FileSystemException(path.toNio().toString(), null, "replaced while it was being opened")
-
-/** How often an open is tried in all while its file is replaced each time. */
-internal const val OPEN_ATTEMPTS = 4
 
 /** Removes the file made at [path] while it is still the one [key] tells. */
 private fun removeQuietly(

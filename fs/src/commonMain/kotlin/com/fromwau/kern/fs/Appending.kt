@@ -7,9 +7,11 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
+import com.fromwau.kern.result.onError
 import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -27,9 +29,9 @@ import kotlin.time.TimeSource
  *
  * Each [AppendFile.append] lands at the file's end in one write, so lines appended by two processes to one local
  * file never tear each other, unless the system cuts a write short, as on a nearly full disk. A symlink is followed
- * and the file it points at is opened. For a log in a folder of your app, [Writer.openAppend] never follows a link at
- * the name. Under WASI on a Windows host, no program, this one included, can move or delete the file until you close
- * the [AppendFile], as [Reopen] says.
+ * and the file it points at is opened, unless it is one that [writeText] refuses to follow. For a log in a folder of
+ * your app, [Writer.openAppend] never follows a link at the name. Under WASI on a Windows host, no program, this one
+ * included, can move or delete the file until you close the [AppendFile], as [Reopen] says.
  *
  * @param reopen whether the [AppendFile] keeps the file it opened, [Reopen.Never], or opens the path again once
  *   another tool has moved or deleted that file, [Reopen.WhenMoved].
@@ -40,25 +42,27 @@ import kotlin.time.TimeSource
  *   on the way is `700`, as [createDirectories] makes them with `ownerOnly`. It applies on Linux, Apple, Android and
  *   the JVM on a file system with POSIX permissions, and Windows ignores it.
  * @return the open file; [FileError.NotRegularFile] when a directory, FIFO, device or socket is at the path,
- *   [FileError.Inaccessible] when the path may not be looked up, the error creating the parent folders gave, or
- *   [FileError.WriteFailed] with the platform's cause when the file would not open or could not be narrowed. A path
- *   ending in `.` or `..` names a folder and is refused as [writeText] refuses it, before any folder is made, and so
- *   is one ending in a separator where no folder is, as [FileError.WriteFailed] with [SystemCause.IsADirectory].
+ *   [FileError.Inaccessible] when the path may not be looked up or a link there is refused, the error creating the
+ *   parent folders gave, or [FileError.WriteFailed] with the platform's cause when the file would not open or could not
+ *   be narrowed. A path ending in `.` or `..` names a folder and is refused as [writeText] refuses it, before any
+ *   folder is made, and so is one ending in a separator where no folder is, as [FileError.WriteFailed] with
+ *   [SystemCause.IsADirectory].
  */
 public fun Path.openAppend(
     reopen: Reopen = Reopen.Never,
     ownerOnly: Boolean = false,
 ): Result<AppendFile, FileError> = openAppend(reopen, TimeSource.Monotonic, ownerOnly)
 
-/** [openAppend], timing [Reopen.WhenMoved.checkEvery] by [time]. */
+/** [openAppend], timing [Reopen.WhenMoved.checkEvery] by [time]; [owners] says whose link one at this path is. */
 internal fun Path.openAppend(
     reopen: Reopen,
     time: TimeSource,
     ownerOnly: Boolean = false,
+    owners: LinkOwners? = systemLinkOwners,
 ): Result<AppendFile, FileError> = when (reopen) {
-    Reopen.Never -> openOnce(ownerOnly)
-    is Reopen.WhenMoved -> openOnce(ownerOnly).map { opened ->
-        ReopeningAppendFile(opened, reopen, time) { openOnce(ownerOnly) }
+    Reopen.Never -> openOnce(ownerOnly, owners)
+    is Reopen.WhenMoved -> openOnce(ownerOnly, owners).map { opened ->
+        ReopeningAppendFile(opened, reopen, time) { openOnce(ownerOnly, owners) }
     }
 }
 
@@ -111,19 +115,48 @@ internal inline fun Path.refusedAsFile(isADirectory: (SystemCause) -> FileError)
 }
 
 /** [openAppend] without reopening: the file now at this path, held open, made `600` first with [ownerOnly]. */
-private fun Path.openOnce(ownerOnly: Boolean): Result<AppendFile, FileError> {
+private fun Path.openOnce(
+    ownerOnly: Boolean,
+    owners: LinkOwners?,
+): Result<AppendFile, FileError> {
     refusedPath()?.let { return it }
     if (endsInDotName()) return Err(folderWriteError(namedEntry()))
     refusedAsFile { FileError.WriteFailed(this, it, null) }?.let { return Err(it) }
     val created = folderOrNull()?.let { makeFolders(it, pathFolderMode(ownerOnly)) }
     if (created is Result.Error) return created
-    when (val found = metadata()) {
-        is Result.Success -> if (found.value.type != FileType.Regular) {
-            return Err(FileError.NotRegularFile(this, typeOf(found.value)))
+    repeat(OPEN_ATTEMPTS) {
+        val target = openTarget(owners).getOrElse { return Err(it) }
+        when (val found = metadata()) {
+            is Result.Success -> if (found.value.type != FileType.Regular) {
+                return Err(FileError.NotRegularFile(this, typeOf(found.value)))
+            }
+            is Result.Error -> if (found.error !is FileError.NotFound) return found
         }
-        is Result.Error -> if (found.error !is FileError.NotFound) return found
+        if (isMissingAndSwitchedFrom(target, owners).getOrElse { return Err(it) }) return@repeat
+        val opened = openAppendFile(this, target, ownerOnlyFileMode(ownerOnly))
+        if (opened is Result.Success) {
+            val isSwitched = isSwitchedFrom(target, owners).getOrElse {
+                opened.value.close()
+                return Err(it)
+            }
+            if (!isSwitched) return opened
+            // Perhaps made by this open. It stays, as another program may have it open by now.
+            opened.value.close()
+            return@repeat
+        }
+        val failed = opened.errorOrNull() as? FileError.WriteFailed ?: return opened
+        if (target.followLinks) return opened
+        if (failed.cause == SystemCause.NotFound && isSwitchedFrom(target, owners).getOrElse { return Err(it) }) {
+            return@repeat
+        }
+        // A link put at the target since: whose it is, and where it leads, is looked at again.
+        if (!failed.exception.isReplacedMeanwhile()) {
+            // In a folder such as /tmp, Linux answers an open that may create the file only that it is denied.
+            openTarget(owners).onError { return Err(it) }
+            return opened
+        }
     }
-    return openAppendFile(this, ownerOnlyFileMode(ownerOnly))
+    return Err(FileError.WriteFailed(this, SystemCause.Other, ReplacedMeanwhile(this)))
 }
 
 /**
@@ -231,12 +264,13 @@ internal fun appendStateOf(
 }
 
 /**
- * Opens [path], which is a regular file or nothing, for appending. With [permissions], a file the open creates is
- * never wider than them, and the file gets them before it is handed over, where the platform has POSIX permissions;
- * without, a file the open creates asks for [newMode], which the umask narrows.
+ * Opens [path], which is a regular file or nothing, for appending, where [target] says it lands. With [permissions], a
+ * file the open creates is never wider than them, and the file gets them before it is handed over, where the platform
+ * has POSIX permissions; without, a file the open creates asks for [newMode], which the umask narrows.
  */
 internal expect fun openAppendFile(
     path: Path,
+    target: WriteTarget = WriteTarget(path, followLinks = true),
     permissions: Int?,
     newMode: Int = NEW_FILE_MODE,
 ): Result<AppendFile, FileError>

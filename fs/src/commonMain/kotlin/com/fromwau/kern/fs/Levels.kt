@@ -233,13 +233,14 @@ internal class PathLevel(override val path: Path) :
         name: OsString,
         permissions: Int?,
         newMode: Int,
-    ): Result<AppendFile, FileError> = openAppendFile(pathOf(name), permissions, newMode)
+    ): Result<AppendFile, FileError> =
+        openAppendFile(pathOf(name), WriteTarget(pathOf(name), followLinks = false), permissions, newMode)
 
     override fun tryLock(
         name: OsString,
         permissions: Int?,
         newMode: Int,
-    ): OsLock = tryOsLock(pathOf(name), permissions, newMode)
+    ): OsLock = tryOsLock(pathOf(name), WriteTarget(pathOf(name), followLinks = false), permissions, newMode)
 
     override fun close() = Unit
 }

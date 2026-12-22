@@ -15,6 +15,7 @@ import kotlin.wasm.unsafe.withScopedMemoryAllocator
 // Preview1 has no call to lock a file, and the gate refuses every lock before this is reached.
 internal actual fun tryOsLock(
     lockFile: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
 ): OsLock = OsLock.Failed(NativeUnavailableFailure(NativeUnavailable.Wasi))

@@ -49,7 +49,7 @@ internal fun statusFollowed(
 )
 
 /** `lstat` of [path], a link at its last name not followed, into [into]: 0, or -1 with errno set. */
-private fun ownStatus(
+internal fun ownStatus(
     path: Path,
     into: stat,
 ): Int = reaching(
@@ -80,6 +80,11 @@ internal fun stat.toFileInfo(): FileInfo {
         ownedByMe = st_uid.toLong() == effectiveUserId,
         links = st_nlink.convert(),
     )
+}
+
+internal fun stat.toEntryOwner(): EntryOwner {
+    val mode = st_mode.toInt()
+    return EntryOwner(fileTypeOfMode(mode), key(), user = st_uid.toLong(), mode = mode and PERMISSION_BITS)
 }
 
 /** This status's `mtime`, when the content was last written. */

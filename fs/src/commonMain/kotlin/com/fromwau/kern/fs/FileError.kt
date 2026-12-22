@@ -973,7 +973,7 @@ internal inline fun writeEvery(
  * A failed call kern made to the OS itself on [path], typed from the error code that call set, in [words]; [errno] is
  * that code where it was the C library's errno, and [cause] the platform's own exception where kern typed that one.
  */
-internal class OsCallFailure(
+internal open class OsCallFailure(
     val ioCause: SystemCause,
     val path: Path,
     val words: String,
