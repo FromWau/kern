@@ -122,8 +122,8 @@ Otherwise flush succeeds with one of two `Flushed` values:
 
 A `Pending` is one of two:
 
-- `GaveUp(count, error)` for a `Retry` sink whose write failed while flush waited. That ends the wait for that sink at
-  once.
+- `GaveUp(count, error)` for a `Retry` sink whose write began after the call and failed. That ends the wait for that
+  sink at once. A write that was already running when you called is tried again first.
 - `TimedOut(count)` for a sink still writing when the time ran out.
 
 When a removed sink still draining shares the name, the counts add up. The entry is then a `GaveUp` if any of them gave
