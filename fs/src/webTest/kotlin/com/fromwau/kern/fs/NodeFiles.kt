@@ -6,27 +6,32 @@ import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 
-// Windows marks a link to a folder when it is made; a trailing separator is how the target says it names one. With no
-// type Node picks by what the target is now, which makes a file link to a folder not there yet.
+// On Windows Node's symlinkSync drops the trailing separator of an absolute target, so the link is made through kern's
+// binding of CreateSymbolicLinkW, which stores the target it is handed. Windows marks a link to a folder when it is
+// made; a trailing separator is how the target says it names one.
 @IgnorableReturnValue
 internal actual fun Path.symlinkHolding(target: String): Path = also {
+    if (hostOs != HostOs.Windows) return@also nodeSymlink(target, toString())
     val folder = target.endsWith('/') || target.endsWith('\\')
-    nodeSymlink(target, toString(), if (folder) "dir" else null)
+    val code = nodeWindows.makeSymlink(windowsNameOf(this, nodeWindows), target.replace('/', '\\'), folder)
+    check(code == 0) { "no link $this to $target: windows error $code" }
 }
 
-// Node reads the type on Windows alone.
 private fun nodeSymlink(
     target: String,
     path: String,
-    type: String?,
-): Unit = js("process.getBuiltinModule('fs').symlinkSync(target, path, type)")
+): Unit = js("process.getBuiltinModule('fs').symlinkSync(target, path)")
 
 /** A new empty folder in the temp folder, made by Node itself rather than by the fs calls under test. */
 internal fun nodeMakeTempFolder(): String =
     js("process.getBuiltinModule('fs').mkdtempSync(process.getBuiltinModule('os').tmpdir() + '/kern-fs-node-')")
 
-internal fun nodeRemoveTree(path: String): Unit =
-    js("process.getBuiltinModule('fs').rmSync(path, { recursive: true, force: true })")
+// Windows closes a killed process's files a moment after the kill, and until then may refuse to remove them, so the
+// removal is tried again for up to 7 s.
+internal fun nodeRemoveTree(path: String): Unit = js(
+    "process.getBuiltinModule('fs')" +
+        ".rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })",
+)
 
 /**
  * "taken" or "busy", as a second Node process that holds no lock on [path] answers the OS lock kern contends with
