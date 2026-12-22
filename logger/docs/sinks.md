@@ -93,7 +93,10 @@ Three flows list the sinks:
   returned and its `close()` has run.
 
 Only a removed sink with one call that has run for five seconds reaches `Log.abandoned`. It joins `Log.abandoned` before
-it leaves `Log.draining`, so a panel never loses it. For a moment it may show in both. To show every sink in a panel:
+it leaves `Log.draining`, so a panel never loses it. For a moment it may show in both. That order has a price: a
+collector of one of the two that blocks its thread also holds up the collectors of the other.
+
+To show every sink in a panel:
 
 ```kotlin
 scope.launch {

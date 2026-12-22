@@ -113,6 +113,10 @@ test and names the sink and the timeout:
 TestSink "test" got no entry within 1s
 ```
 
+The logger's flows, such as `logger.sinks` and a sink's `health` and `state`, get their values from real threads. In
+`runTest`, wait for one with `first { }`, as in `installed.state.first { it is SinkState.Done }`. `advanceUntilIdle()`
+does not wait for them.
+
 `entries` never ends by itself, so take what you expect from it:
 
 ```kotlin

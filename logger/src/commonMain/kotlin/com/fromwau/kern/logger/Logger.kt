@@ -129,6 +129,8 @@ public class Logger {
     /**
      * The sinks [configure] removed that are still writing what they had queued, their [InstalledSink.state]
      * [SinkState.Draining], oldest removal first. A sink leaves once it is closed or abandoned, or added back.
+     *
+     * A collector that blocks its thread holds up the other collectors of this flow and those of [abandoned].
      */
     public val draining: StateFlow<List<InstalledSink>> = publishedDraining
 
@@ -136,6 +138,8 @@ public class Logger {
      * The removed sinks [SinkState.Done.Abandoned] in a call that has not returned yet, oldest abandonment first. A
      * sink joins as it leaves [draining], and leaves once that call has returned and its close has run; its state
      * stays Abandoned.
+     *
+     * A collector that blocks its thread holds up the other collectors of this flow and those of [draining].
      */
     public val abandoned: StateFlow<List<InstalledSink>> = publishedAbandoned
 

@@ -106,7 +106,7 @@ starts a fresh count. A flush and a close sum every sink of a name, removed ones
 A collector may block or call the logger, `flush` and `close` included. The logger resumes it on a thread of its own, so
 no sink, log call, flush or close waits for it. Reading `health.value` gives the newest count at once, so after a flush
 returned it includes what that flush found. A collector gets the same a moment later. One that blocks its thread holds
-up only the other collectors of the same flow.
+up only the other collectors of the same flow. `Log.draining` and `Log.abandoned` count as one flow here.
 
 `health` changes only when something is dropped, fails or recovers, so collecting it costs nothing while all is well.
 
