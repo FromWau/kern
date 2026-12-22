@@ -609,6 +609,7 @@ internal class WritePlan(
             var written: FileInfo? = null
             var changed = false
             var inPlace: Result<Written, FileError.WriteFileError>? = null
+            var tempLeft = false
             val failure = try {
                 copy.use {
                     failingAt(at) { sink.close() }
@@ -627,7 +628,7 @@ internal class WritePlan(
                             written = failingAt(FailedAt.LinkTarget(target)) { copy.info() }
                         } else {
                             // The temp goes first, so nothing is left beside the file whatever the write in place does.
-                            folder.deleteQuietly(temp.nameOrEmpty())
+                            tempLeft = !folder.deletedQuietly(temp.nameOrEmpty())
                             inPlace = writtenInPlaceFrom(copy)
                         }
                     }
@@ -636,6 +637,8 @@ internal class WritePlan(
             } catch (e: Exception) {
                 e
             }
+            // A host that refuses to delete a file still open, as wasmtime on Windows does, lets it go once closed.
+            if (tempLeft) folder.deleteQuietly(temp.nameOrEmpty())
             inPlace?.let { return it }
             if (failure != null || changed) {
                 folder.deleteQuietly(temp.nameOrEmpty())

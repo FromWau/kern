@@ -73,11 +73,16 @@ internal interface WriteFolder {
 
 /** Removes [name] when it is there, and passes over a failure, for a copy whose removal changes no outcome. */
 internal fun WriteFolder.deleteQuietly(name: OsString) {
-    try {
-        delete(name)
-    } catch (_: Exception) {
-        // A leftover copy changes nothing about the outcome already decided.
-    }
+    val _ = deletedQuietly(name)
+}
+
+/** [deleteQuietly], answering whether [name] was deleted. */
+internal fun WriteFolder.deletedQuietly(name: OsString): Boolean = try {
+    delete(name)
+    true
+} catch (_: Exception) {
+    // A leftover copy changes nothing about the outcome already decided.
+    false
 }
 
 /** [copyFile] within this folder, from [from] to a new [to]. */
