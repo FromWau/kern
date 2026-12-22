@@ -12,8 +12,9 @@ internal actual class QueueLock {
     var held: Int = 0
 
     actual inline fun <T> withLock(block: () -> T): T {
-        if (!HELD.compareAndSet(this, 0, 1)) waitForIt()
+        val isInterrupted = !HELD.compareAndSet(this, 0, 1) && waitForIt()
         try {
+            if (isInterrupted) Thread.currentThread().interrupt()
             return block()
         } finally {
             held = 0
@@ -22,15 +23,15 @@ internal actual class QueueLock {
 
     // Whoever holds it wakes nobody, as that takes a call, so each waiting thread looks again by itself. It parks
     // early: with many threads after one lock, looking more often slows all of them down.
-    fun waitForIt() {
+    // Says whether it put off an interrupt, as an interrupted thread does not park.
+    fun waitForIt(): Boolean {
         Thread.yield()
         var interrupted = false
         while (!HELD.compareAndSet(this, 0, 1)) {
             LockSupport.parkNanos(this, PARK_NANOS)
-            // An interrupted thread does not park, so the interrupt is put off.
             if (Thread.interrupted()) interrupted = true
         }
-        if (interrupted) Thread.currentThread().interrupt()
+        return interrupted
     }
 
     companion object {
