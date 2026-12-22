@@ -92,3 +92,5 @@ private fun stat.entryStatus(): EntryStatus = EntryStatus(toFileInfo(), key())
 
 /** Where the system says the folder open as [descriptor] is, or null where it does not. */
 internal expect fun placeOfDescriptor(descriptor: Int): Path?
+
+internal actual fun foldersPastLimitOrNull(): FolderOpener? = null

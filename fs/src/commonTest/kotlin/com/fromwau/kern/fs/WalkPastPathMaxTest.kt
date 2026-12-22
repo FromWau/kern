@@ -14,14 +14,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** What a walk that follows links makes of a folder whose real path is longer than PATH_MAX, reached by a link. */
-class WalkPastPathMaxTest {
+open class WalkPastPathMaxTest {
+    /** What the walks look things up by, or null to skip them. */
+    internal open val lookups: WalkLookups? = SystemLookups
+
+    /** The limit in bytes on a path those take. */
+    internal open val pathMax: Int get() = hostPathMaxBytes
     private val dir = newTempDir()
     private val root = dir / "root"
     private val upper = dir / "upper"
     private val lower = dir / "lower"
     private val links = TestLinks()
     private val name = "d".repeat(200)
-    private val levels = foldersUnderPathMax(upper, name)
+    private val levels = foldersUnderPathMax(upper, name, pathMax)
 
     /** Where [lower] is moved to, below [upper]'s own folders, so its real path passes PATH_MAX. */
     private val lowerMoved = chain(upper) / "lower"
@@ -54,7 +59,7 @@ class WalkPastPathMaxTest {
         val hop = links.make(dir / "hop", chain(upper))
         createDirectoriesRaw(link.folderOrDot())
         links.make(link, hop / "lower" / Path(name, *Array(levels - 1) { name }))
-        assertTrue((chain(lowerMoved).toString()).encodeToByteArray().size > hostPathMaxBytes)
+        assertTrue((chain(lowerMoved).toString()).encodeToByteArray().size > pathMax)
         return link
     }
 
@@ -65,7 +70,7 @@ class WalkPastPathMaxTest {
         from: Path = root,
         change: (Path) -> Unit = {},
     ): List<Pair<Path, String?>> = from
-        .walkTopDown(symlinks, exclude)
+        .walkTopDownWith(checkNotNull(lookups), symlinks, exclude)
         .assertSuccess()
         .take(MOST_STEPS)
         .onEach { step -> (step as? Result.Success)?.let { change(it.value.relative) } }
@@ -87,6 +92,7 @@ class WalkPastPathMaxTest {
     @Test
     fun `under Anywhere a folder deeper than PATH_MAX reached by a short link is listed with its entries`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         val deep = linkPastPathMax()
 
         val expected = listOf(
@@ -101,6 +107,8 @@ class WalkPastPathMaxTest {
     @Test
     fun `the real path of a short link to a folder past PATH_MAX is told on Windows and else refused as too long`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
+        if (pathMax != hostPathMaxBytes) return println("skipped: this limit is not the system's")
         val upperThere = dir.realPath().assertSuccess() / "upper"
 
         val real = linkPastPathMax().realPath()
@@ -113,6 +121,7 @@ class WalkPastPathMaxTest {
     @Test
     fun `under Inside a link to a folder past PATH_MAX outside the root is passed over`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         val _ = linkPastPathMax()
 
         assertEquals(listOf(Path("deep") to "skipped LeadsOutside"), walked(Symlinks.Inside))
@@ -121,6 +130,7 @@ class WalkPastPathMaxTest {
     @Test
     fun `under Inside a link to a folder past PATH_MAX inside the root is already walked or followed`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         val _ = linkPastPathMax(link = root / "deep") { deepest -> links.make(deepest / "back", Path("inner")) }
 
         val seen = walked(Symlinks.Inside, from = root / "deep")
@@ -131,6 +141,7 @@ class WalkPastPathMaxTest {
     @Test
     fun `a folder past PATH_MAX below an excluded one is excluded and one below another is walked`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         val _ = linkPastPathMax()
         createDirectoriesRaw(dir / "other")
 
@@ -141,6 +152,7 @@ class WalkPastPathMaxTest {
     @Test
     fun `below a root past PATH_MAX a folder and a file are excluded by their real place`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         val deep = linkPastPathMax()
         val expected = listOf(Path("f") to "skipped Excluded", Path("inner") to "skipped Excluded")
 
@@ -152,6 +164,7 @@ class WalkPastPathMaxTest {
     @Test
     fun `below a root past PATH_MAX a folder whose folder above is swapped for a link is Changed`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         val deep = linkPastPathMax { deepest ->
             createDirectoriesRaw(deepest / "r" / "a" / "b")
             (deepest / "r" / "a" / "b" / "ok").writeRaw("ok")
@@ -188,6 +201,7 @@ class WalkPastPathMaxTest {
     @Test
     fun `a link in a folder past PATH_MAX is read from where the folder really is`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         val _ = linkPastPathMax { deepest ->
             (deepest / ".." / "s").writeRaw("real")
             links.make(deepest / "x", Path("..", "s"))
@@ -204,6 +218,7 @@ class WalkPastPathMaxTest {
     @Test
     fun `links in a folder past PATH_MAX back to it are entered once`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         val deep = root / "deep"
         val _ = linkPastPathMax(deep) { deepest ->
             links.make(deepest / "back1", deep)
@@ -220,6 +235,7 @@ class WalkPastPathMaxTest {
     @Test
     fun `a folder whose real path passes PATH_MAX below a root that has one is walked`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         createDirectoriesRaw(chain(upper))
         createDirectoriesRaw(chain(lower))
         (chain(lower) / "f").writeRaw("f")
@@ -237,6 +253,7 @@ class WalkPastPathMaxTest {
     @Test
     fun `a mirror under Anywhere copies a folder past PATH_MAX that a short link leads to`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         val _ = linkPastPathMax()
         val target = dir / "target"
 
@@ -253,6 +270,7 @@ class WalkPastPathMaxTest {
     fun `below a root past PATH_MAX a folder swapped for a link once listed has its entries looked up as listed`() {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (lookups == null) return println(NO_PAST_LIMIT)
         val deep = linkPastPathMax { deepest ->
             createDirectoriesRaw(deepest / "out")
             (deepest / "out" / "g").writeRaw("secret")
@@ -275,6 +293,8 @@ class WalkPastPathMaxTest {
     }
 
     private companion object {
+        const val NO_PAST_LIMIT = "skipped: no folder can be held open here for a walk by paths"
+
         /** More than any walk here takes, so one that goes round ends. */
         const val MOST_STEPS = 200
     }

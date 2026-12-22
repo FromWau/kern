@@ -117,13 +117,19 @@ internal fun listRoot(
     } catch (e: Exception) {
         return Err(root.rootFailure(e))
     }
-    if (held == null) return lookups.list(root).map { RootListing(it, held = false) }
-    return held.use {
-        try {
-            Ok(RootListing(it.entriesAs(root), held = true))
-        } catch (e: Exception) {
-            Err(listFailed(root, e))
-        }
+    if (held != null) return held.entriesOf(root).map { RootListing(it, held = true) }
+    val direct = lookups.list(root)
+    val past = if (direct.isTooLong()) lookups.pastLimitFor(root) else null
+    if (past != null) return listRoot(root, past).map { RootListing(it.entries, held = false) }
+    return direct.map { RootListing(it, held = false) }
+}
+
+/** The entries of this folder, the root of a walk given as [root], which is then closed. */
+private fun OpenFolder.entriesOf(root: Path): Result<List<Path>, FileError> = use {
+    try {
+        Ok(it.entriesAs(root))
+    } catch (e: Exception) {
+        Err(listFailed(root, e))
     }
 }
 
@@ -256,7 +262,7 @@ private fun SeenFile.openFailure(failure: Exception): FileError = when {
 
 /** Opens this file, the root of a walk, by its path, a link at its name followed only where the walk followed one. */
 internal fun SeenFile.openAsRoot(lookups: WalkLookups): Result<FileSource, FileError> =
-    openUnless { becameLink(lookups) }
+    openUnless(lookups) { becameLink(lookups) }
 
 /** That this file, seen as no link, is one by now, or null while it is as it was seen. */
 private fun SeenFile.becameLink(lookups: WalkLookups): FileError? =
@@ -266,10 +272,13 @@ private fun SeenFile.becameLink(lookups: WalkLookups): FileError? =
  * Opens this file by its path unless [moved] says why not. It is asked before the open and after it, so what is read is
  * what was there in between: on Windows the native and the Node.js open follow a link even where told not to.
  */
-private fun SeenFile.openUnless(moved: () -> FileError?): Result<FileSource, FileError> {
+private fun SeenFile.openUnless(
+    lookups: WalkLookups,
+    moved: () -> FileError?,
+): Result<FileSource, FileError> {
     moved()?.let { return Err(it) }
     val opened = try {
-        openFileSource(path, followLinks = viaLink)
+        lookups.openFile(path, followLinks = viaLink)
     } catch (e: Exception) {
         return Err(openFailure(e))
     }
@@ -279,7 +288,7 @@ private fun SeenFile.openUnless(moved: () -> FileError?): Result<FileSource, Fil
 }
 
 /** The open file [file], with the [folder] it was opened in, held for as long. */
-private class SourceInFolder(
+internal class SourceInFolder(
     private val file: FileSource,
     private val folder: OpenFolder,
 ) : FileSource by file {
@@ -340,7 +349,7 @@ private class HeldWalkFolder(
     override fun close() = folder.close()
 }
 
-private fun Path.lookupFailure(failure: Exception): FileError.LookupError =
+internal fun Path.lookupFailure(failure: Exception): FileError.LookupError =
     if (failure.ioCause() == SystemCause.NotFound) FileError.NotFound(this) else inaccessible(this, failure)
 
 /**
@@ -389,7 +398,8 @@ internal class PathReach(
     // Already spelled so where the link was followed, or else that failed.
     override fun asListed(place: Path): Result<Path, FileError.LookupError> = Ok(place)
 
-    override fun openFile(file: SeenFile): Result<FileSource, FileError> = file.openUnless { file.movedError() }
+    override fun openFile(file: SeenFile): Result<FileSource, FileError> =
+        file.openUnless(lookups) { file.movedError() }
 
     /** Why this file is not read any more, or null while it is where the walk may read it. */
     private fun SeenFile.movedError(): FileError? {
@@ -589,4 +599,6 @@ internal fun WalkLookups.spellingsOf(places: Set<Path>): Set<Path> {
     return spellings
 }
 
-private fun FileError.isTooLong(): Boolean = this is FileError.Inaccessible && cause == SystemCause.NameTooLong
+internal fun Result<*, FileError>.isTooLong(): Boolean = this is Result.Error && error.isTooLong()
+
+internal fun FileError.isTooLong(): Boolean = this is FileError.Inaccessible && cause == SystemCause.NameTooLong

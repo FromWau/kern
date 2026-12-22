@@ -9,7 +9,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** A walk where a place's real path is too long and the platform has no way to work it out, as Node.js on macOS. */
+/** A walk where a place's real path is too long and the platform has no way to work it out, as Node.js on macOS without `node:ffi`. */
 class WalkUnnamedPlacesTest {
     private val dir = newTempDir()
     private val root = dir / "root"
@@ -30,6 +30,8 @@ class WalkUnnamedPlacesTest {
 
     /** The file system's lookups, but for a real path [tooLong] to tell at [place] and through it. */
     private class Unnamed(private val place: Path) : WalkLookups by SystemLookups {
+        override val pastLimit: WalkLookups? = null
+
         override fun openFolder(
             path: Path,
             followLast: Boolean,

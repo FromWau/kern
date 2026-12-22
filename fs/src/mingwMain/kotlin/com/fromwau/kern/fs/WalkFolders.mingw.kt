@@ -7,3 +7,5 @@ internal actual fun openFolder(
     followLast: Boolean,
     toList: Boolean,
 ): OpenFolder? = null
+
+internal actual fun foldersPastLimitOrNull(): FolderOpener? = null
