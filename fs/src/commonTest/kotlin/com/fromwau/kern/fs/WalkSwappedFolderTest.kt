@@ -8,6 +8,7 @@ import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** What a walk tells of a folder outside its root when a folder in it is swapped for a link there and back. */
 class WalkSwappedFolderTest {
@@ -23,6 +24,7 @@ class WalkSwappedFolderTest {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val tree = SwappedTree(dir)
         val a = tree.root / "a"
+        var swaps = 0
         val lookups = object : ByPath() {
             private fun <T> asLink(
                 path: Path,
@@ -30,6 +32,7 @@ class WalkSwappedFolderTest {
             ): T {
                 if (path != a) return look()
                 tree.swapForLink()
+                swaps++
                 return look().also { tree.swapBack() }
             }
 
@@ -39,7 +42,9 @@ class WalkSwappedFolderTest {
         }
 
         for (symlinks in Symlinks.entries) {
+            swaps = 0
             assertEquals(emptyList(), tree.outsideSeen(symlinks, lookups), "$symlinks")
+            assertTrue(swaps > 0, "$symlinks: the folder was never swapped")
         }
     }
 
@@ -63,6 +68,7 @@ class WalkSwappedFolderTest {
             }
 
             assertEquals(emptyList(), tree.outsideSeen(symlinks, lookups), "$symlinks")
+            assertTrue(resolved >= 2, "$symlinks: the folder was never absent")
             tree.swapBack()
         }
     }

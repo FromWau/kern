@@ -5,6 +5,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * A tree at [root] whose folder `a` another process swaps for a link to the folder `out` beside [root] and back, each
@@ -89,6 +90,7 @@ internal class SwappedTree(private val dir: Path) {
     ) {
         var calls = 0
         assertEquals(emptyList(), outsideSeen(symlinks, hooked { calls++ }), "$symlinks")
+        assertTrue(calls > parts, "only $calls calls")
         for (from in part..<calls step parts) {
             for (length in lengths) {
                 var call = 0
