@@ -59,16 +59,18 @@ public fun currentTimeZone(): CurrentZone = systemTimeZone(Clock.System.now())
 
 internal expect fun systemTimeZone(now: Instant): CurrentZone
 
-/** The current zone for a system that calls it [name] while its clock runs at [offsetNow]. */
+/** The current zone for a system that calls it [name] while its clock runs at [offsetNow], [now]. */
 internal fun currentZoneNamed(
     name: String?,
     offsetNow: UtcOffset,
+    now: Instant,
 ): CurrentZone {
     if (name.isNullOrEmpty()) return offsetOnly(offsetNow)
     val zone = timeZoneOf(name).getOrNull() ?: return offsetOnly(offsetNow, unknownName = name)
     // An offset for a name has no summer time to know of, and GMT is also what a JDK answers when it finds no zone.
     if (zone is FixedOffsetTimeZone && zone != TimeZone.UTC) return offsetOnly(offsetNow)
-    return CurrentZone.Known(zone)
+    // Node may name another zone than its clock runs in: TZ=PST is America/Los_Angeles to Intl and UTC to Date.
+    return if (zone.offsetAt(now) == offsetNow) CurrentZone.Known(zone) else offsetOnly(offsetNow)
 }
 
 internal fun offsetOnly(

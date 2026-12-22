@@ -40,6 +40,9 @@ fun main() {
 }
 ```
 
+Import `kotlin.time.Instant` and `kotlin.time.Clock` by name, as here: kotlinx-datetime has old types of the same names,
+so the star imports `kotlin.time.*` and `kotlinx.datetime.*` clash.
+
 ## Add to your build
 
 ```kotlin
@@ -97,6 +100,8 @@ Offsets, up to 18 hours either side:
 | `+02:00`, `+0200`, `+02`, `+2` | `+02:00` |
 | `UTC+2`, `GMT+2`, `UT+2`, with any offset form above | the prefix and the offset, such as `UTC+02:00` |
 | `+02:30`, `+0230` | `+02:30` |
+| `+02:30:15` | `+02:30:15`: an offset may carry seconds |
+| `Z`, `z` | `Z`, which is UTC |
 | `+2:30`, `+230` | `Unknown`: with minutes, the hour needs two digits |
 | `+19`, `+18:01` | `Unknown`: past 18 hours |
 
@@ -114,36 +119,37 @@ println(names.size) // 597
 println(names.first()) // Africa/Abidjan
 ```
 
-The set comes in no order, so sort it for a menu. It holds aliases next to the names they stand for, such as both
-`Asia/Calcutta` and `Asia/Kolkata`. The count changes with the table's version. Offsets such as `+02:00` are not in
+The set comes in no order, so sort it for a menu. In IANA's release 2026f, 253 of the 597 names are aliases of another,
+such as `Asia/Calcutta` of `Asia/Kolkata`. A picker that lists them all shows many zones twice, and the table does not
+say which names belong together. The count changes with the table's version. Offsets such as `+02:00` are not in
 it, though `timeZoneOf` reads them.
 
-### Suggest the name someone meant
+### Search the zones
 
-With kern's [`fuzzy`](../fuzzy/README.md) module added to your build, this finds a zone by a name with a typo or wrong
-casing, and by its city alone:
+Let people find their zone by a part of its name:
 
 ```kotlin
-import com.fromwau.kern.fuzzy.didYouMean
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.zoneinfo.Bundled
 
-fun suggest(typed: String): String? {
-    val names = TimeZoneContext.Bundled.availableZoneIds().sorted()
-    val byCity = names.associateBy { if ('/' in typed) it else it.substringAfterLast('/').replace('_', ' ') }
-    val city = if (typed in byCity) typed else didYouMean(typed, byCity.keys)
-    return byCity[city ?: return null]
+fun search(typed: String): List<String> {
+    val wanted = typed.trim().replace(' ', '_')
+    return TimeZoneContext.Bundled.availableZoneIds()
+        .filter { !it.startsWith("Etc/") && it.contains(wanted, ignoreCase = true) }
+        .sorted()
 }
 
-println(suggest("europe/vienna")) // Europe/Vienna
-println(suggest("Europe/Viena")) // Europe/Vienna
-println(suggest("London")) // Europe/London
-println(suggest("new york")) // America/New_York
-println(suggest("Mars/Base")) // null
+println(search("vien")) // [Asia/Vientiane, Europe/Vienna]
+println(search("new york")) // [America/New_York]
+println(search("munich")) // []
 ```
 
-It knows only the cities IANA names zones after. For another one it answers null or a city spelled alike: `munich`
-gives `Europe/Zurich`. So show the answer as a question, and do not use it unasked.
+A zone is named after one city for a whole region. A name the search does not find is often a real city without a zone
+of its own: Munich's time is `Europe/Berlin`. That is why kern does not guess a zone from the spelling. An app that lets
+people type any city needs a list of cities with their zones.
+
+The search leaves out `Etc/`, as those names have the sign reversed: `Etc/GMT+5` is -05:00. If people may type an offset
+such as `+02:00`, give the text to `timeZoneOf` first.
 
 ## The current zone
 
@@ -174,16 +180,23 @@ fun settingLine(current: CurrentZone): String = when (current) {
   season may come out an hour off. `unknownName` is the name the system gave which the table lacks, such as `PST`. It
   is null when the system gave no name, or one its own clock contradicts.
 
+A system at UTC is `Known(UTC)` or an `OffsetOnly` at offset zero, depending on the platform and the setting: a JVM
+without a setting, `TZ=GMT` on the JVM and Node.js, and `TZ=""` on Node.js give `OffsetOnly`. So do not take
+`OffsetOnly` for an error.
+
 What each platform reads:
 
 - **Linux, native:** the variable `TZ` as the C library reads it, then the link `/etc/localtime`, then `/etc/timezone`
   if `/etc/localtime` is a copied file. Without any of them it is `UTC`. A rule such as `TZ=EST5EDT,M3.2.0,M11.1.0`
-  names no zone, so it gives `OffsetOnly`.
+  names no zone, so it gives `OffsetOnly`. So does a name whose file holds another zone, judged by the clock over the
+  year ahead: a container with the host's `/etc/localtime` mounted keeps the name of its image, such as `Etc/UTC`,
+  while its clock runs at the host's zone.
 - **Apple, native:** `TZ` in the same way, then the device's setting.
 - **Windows, native:** the system's setting. Windows has one zone for several countries, so a PC in Vienna answers
   `Europe/Berlin`. When the user switched off the automatic change to summer time, it is `OffsetOnly`.
-- **JVM and Android:** `java.util.TimeZone.getDefault()`, so it agrees with `java.time`. A desktop JVM reads the
-  system's setting once, at its start.
+- **JVM and Android:** `java.util.TimeZone.getDefault()`, the zone `java.time` uses too, though with the rules
+  of kern's table. If those give another offset now, the JVM's clock is right. A desktop JVM reads the system's setting
+  once, at its start.
 - **Node.js and browsers:** the zone `Intl` names, if `Date` runs at that zone's offset now. If not, `Date` is right.
 - **WASI:** always `UTC`, as WASI has no such setting.
 
@@ -193,16 +206,23 @@ Two cases can surprise you:
   set. `currentTimeZone()` answers the zone that was set, `Known(Asia/Tokyo)`, as the rules come from its own table.
 - **A `TZ` the JVM or Node.js reads in its own way.** For `TZ=GMT+3` the C library, native programs and Node.js run
   three hours behind UTC, and the JVM three hours ahead. `TZ=EST5EDT,M3.2.0,M11.1.0` has no summer time on the JVM,
-  and Node.js ignores it for the system's zone. A JVM that finds no zone runs at `GMT`, so `GMT` there is `OffsetOnly`.
-  `currentTimeZone()` follows the clock its own program runs by.
+  and Node.js ignores it for the system's zone. A JVM that finds no zone runs at `GMT` or at a fixed offset such as
+  `GMT+01:00`, so both are `OffsetOnly` there. `currentTimeZone()` follows the clock its own program runs by.
 
-A zone you hold does not follow a change of the setting. Call `currentTimeZone()` again to see it. A call takes well
-under a millisecond on a desktop PC, most of it spent reading the table, so calling it on each redraw is fine, but not
-for each row of a list.
+A zone you hold does not follow a change of the setting. Call `currentTimeZone()` again to see it. A long-running Linux
+program may keep the old clock where its C library caches the file, as with `TZ=:/etc/localtime`, and then gets
+`OffsetOnly`. A call takes well under a millisecond on a desktop PC, so calling it on each redraw is fine, but not for
+each row of a list.
 
 ## Save a zone
 
 Save `zone.id` and look it up again with `timeZoneOf`. Do not save `toString()`, which adds where the zone came from.
+
+Of the current zone, save only a `Known`. The id of an `OffsetOnly` would freeze today's offset for good:
+
+```kotlin
+val toSave = (currentTimeZone() as? CurrentZone.Known)?.zone?.id
+```
 
 ```kotlin
 println(timeZoneOf("US/Pacific").getOrNull()?.id) // US/Pacific

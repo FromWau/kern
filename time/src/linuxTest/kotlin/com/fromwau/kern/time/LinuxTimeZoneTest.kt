@@ -5,10 +5,12 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.UtcOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
 class LinuxTimeZoneTest {
     private val winter = Instant.parse("2026-01-15T12:00:00Z")
+    private val april = Instant.parse("2026-04-15T12:00:00Z")
     private val clock = UtcOffset(hours = -5)
 
     /** A system whose C library runs at [offset] whatever the settings, as one without tzdata may. */
@@ -22,7 +24,7 @@ class LinuxTimeZoneTest {
 
         override fun exists(path: String): Boolean = path in files
 
-        override fun firstLine(path: String): String? = files[path]
+        override fun text(path: String): String? = files[path]
 
         override fun offsetAt(instant: Instant): UtcOffset = offset(instant)
     }
@@ -139,5 +141,79 @@ class LinuxTimeZoneTest {
         assertEquals(offsetOnly(clock), Settings(files = mapOf(LOCALTIME to "TZif2")).linuxTimeZone(winter))
         val named = Settings(files = mapOf(LOCALTIME to "TZif2", TIMEZONE to "Foo/Bar\n"))
         assertEquals(offsetOnly(clock, unknownName = "Foo/Bar"), named.linuxTimeZone(winter))
+    }
+
+    /** A system whose clock runs in [clockZone] while a link names [linked], whose file exists. */
+    private fun linkedTo(
+        linked: String,
+        clockZone: String,
+    ): Settings {
+        val file = "/usr/share/zoneinfo/$linked"
+        return Settings(
+            links = mapOf(LOCALTIME to file),
+            files = mapOf(LOCALTIME to "TZif2", file to "TZif2"),
+            offset = zone(clockZone)::offsetAt,
+        )
+    }
+
+    @Test
+    fun `a link whose file holds another zone gives the offset of the clock`() {
+        // As a container runs with the host's localtime mounted over the file its own link leads to.
+        assertEquals(offsetOnly(UtcOffset(hours = 1)), linkedTo("Etc/UTC", "Europe/Vienna").linuxTimeZone(winter))
+        assertEquals(offsetOnly(UtcOffset(hours = 9)), linkedTo("Etc/UTC", "Asia/Tokyo").linuxTimeZone(winter))
+        assertEquals(known("Europe/Vienna"), linkedTo("Europe/Vienna", "Europe/Vienna").linuxTimeZone(winter))
+    }
+
+    @Test
+    fun `a zone in TZ whose file holds another gives the offset of the clock`() {
+        val file = "/usr/share/zoneinfo/Etc/UTC"
+        val tokyo = zone("Asia/Tokyo")
+
+        listOf("Etc/UTC", ":Etc/UTC", file).forEach { tz ->
+            val settings = Settings(tz = tz, files = mapOf(file to "TZif2"), offset = tokyo::offsetAt)
+            assertEquals(offsetOnly(UtcOffset(hours = 9)), settings.linuxTimeZone(winter), "TZ=$tz")
+        }
+    }
+
+    @Test
+    fun `two zones that part for only days or in another season are told apart in any month`() {
+        listOf(
+            "Europe/London" to "Africa/Lagos",
+            "America/New_York" to "America/Puerto_Rico",
+            "Europe/Athens" to "Asia/Jerusalem",
+            "Africa/Lagos" to "Africa/Casablanca",
+        ).forEach { (val named = first, val running = second) ->
+            val copied = Settings(
+                files = mapOf(LOCALTIME to "TZif2", TIMEZONE to "$named\n"),
+                offset = zone(running)::offsetAt,
+            )
+            val months = List(12) { april + (it * 30).days }
+            months.forEach { now ->
+                val expected = offsetOnly(zone(running).offsetAt(now))
+                assertEquals(expected, copied.linuxTimeZone(now), "copied, $named named, $running at $now")
+                assertEquals(expected, linkedTo(named, running).linuxTimeZone(now), "$named linked, $running at $now")
+            }
+        }
+    }
+
+    @Test
+    fun `the rule UTC0 is UTC`() {
+        listOf("UTC0", "UTC+0", "UTC-0", ":UTC0").forEach { assertTz(CurrentZone.Known(TimeZone.UTC), it) }
+    }
+
+    @Test
+    fun `repeated slashes in a path do not hide the zone`() {
+        assertLocaltimeLink(known("Asia/Tokyo"), LOCALTIME to "/usr/share/zoneinfo//Asia/Tokyo")
+        assertLocaltimeLink(known("Asia/Tokyo"), LOCALTIME to "/usr/share//zoneinfo/Asia//Tokyo")
+    }
+
+    @Test
+    fun `blank and comment lines of etc timezone are skipped`() {
+        val files = mapOf(LOCALTIME to "TZif2", TIMEZONE to "\n# set by the installer\n  Asia/Tokyo\n")
+
+        assertEquals(
+            known("Asia/Tokyo"),
+            Settings(files = files, offset = zone("Asia/Tokyo")::offsetAt).linuxTimeZone(winter),
+        )
     }
 }

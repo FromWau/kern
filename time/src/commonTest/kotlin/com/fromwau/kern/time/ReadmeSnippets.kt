@@ -1,6 +1,5 @@
 package com.fromwau.kern.time
 
-import com.fromwau.kern.fuzzy.didYouMean
 import com.fromwau.kern.result.getOrNull
 import kotlinx.datetime.DateTimeArithmeticException
 import kotlinx.datetime.FixedOffsetTimeZone
@@ -56,6 +55,8 @@ class ReadmeSnippets {
             listOf("+02:00", "+0200", "+02", "+2").forEach { assertEquals("$prefix+02:00", idOf("$prefix$it")) }
         }
         listOf("+02:30", "+0230").forEach { assertEquals("+02:30", idOf(it), it) }
+        assertEquals("+02:30:15", idOf("+02:30:15"))
+        listOf("Z", "z").forEach { assertEquals("Z", idOf(it), it) }
         listOf("+2:30", "+230", "+19", "+18:01", "utc").forEach { assertNull(idOf(it), it) }
         assertEquals("+18:00", idOf("+18"))
     }
@@ -88,23 +89,18 @@ class ReadmeSnippets {
         assertTrue("+02:00" !in names)
     }
 
-    private fun suggest(typed: String): String? {
-        val names = TimeZoneContext.Bundled.availableZoneIds().sorted()
-        val byCity = names.associateBy { if ('/' in typed) it else it.substringAfterLast('/').replace('_', ' ') }
-        val city = if (typed in byCity) typed else didYouMean(typed, byCity.keys)
-        return byCity[city ?: return null]
+    private fun search(typed: String): List<String> {
+        val wanted = typed.trim().replace(' ', '_')
+        return TimeZoneContext.Bundled.availableZoneIds()
+            .filter { !it.startsWith("Etc/") && it.contains(wanted, ignoreCase = true) }
+            .sorted()
     }
 
     @Test
-    fun `an unknown name gets the zone it was meant for`() {
-        assertEquals("Europe/Vienna", suggest("europe/vienna"))
-        assertEquals("Europe/Vienna", suggest("Europe/Viena"))
-        assertEquals("Europe/Vienna", suggest("vienna"))
-        assertEquals("Europe/London", suggest("London"))
-        assertEquals("America/New_York", suggest("new york"))
-        assertEquals("UTC", suggest("utc"))
-        assertNull(suggest("Mars/Base"))
-        assertEquals("Europe/Zurich", suggest("munich"))
+    fun `a search finds the zones that hold what was typed`() {
+        assertPrints("[Asia/Vientiane, Europe/Vienna]", search("vien"))
+        assertPrints("[America/New_York]", search("new york"))
+        assertPrints("[]", search("munich"))
     }
 
     @Test
@@ -135,6 +131,8 @@ class ReadmeSnippets {
         val offsetOnly = CurrentZone.OffsetOnly(FixedOffsetTimeZone(UtcOffset(hours = -8)), unknownName = "PST")
         assertEquals("Your time zone is not known. Times are shown at -08:00.", settingLine(offsetOnly))
         assertNotNull(Clock.System.now().toLocalDateTime(currentTimeZone().zone))
+        val toSave = (currentTimeZone() as? CurrentZone.Known)?.zone?.id
+        assertEquals(toSave, toSave?.let(::idOf))
     }
 
     @Test

@@ -9,6 +9,8 @@ import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
+import platform.posix.F_OK
+import platform.posix.access
 import platform.posix.getenv
 import platform.posix.localtime
 import platform.posix.setenv
@@ -46,13 +48,13 @@ class CLibraryAgreementTest {
 
     @Test
     fun `the current zone has the offset of localtime under any TZ`() {
-        val settings = listOf(
-            null,
+        val named = listOf(null, "Asia/Tokyo", ":America/New_York", "/usr/share/zoneinfo/Asia/Kolkata")
+        // Without tzdata the C library runs a named zone at UTC, where currentTimeZone answers the zone.
+        val hasTzdata = access("/usr/share/zoneinfo/Asia/Tokyo", F_OK) == 0
+        val settings = (if (hasTzdata) named else emptyList()) + listOf(
             "",
             "UTC",
-            "Asia/Tokyo",
-            ":America/New_York",
-            "/usr/share/zoneinfo/Asia/Kolkata",
+            "UTC0",
             "EST5EDT,M3.2.0,M11.1.0",
             "<-03>3",
             "GMT+3",

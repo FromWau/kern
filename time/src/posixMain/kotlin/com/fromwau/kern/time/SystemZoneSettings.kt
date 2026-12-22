@@ -15,8 +15,8 @@ import kotlinx.datetime.UtcOffset
 import platform.posix.F_OK
 import platform.posix.access
 import platform.posix.fclose
-import platform.posix.fgets
 import platform.posix.fopen
+import platform.posix.fread
 import platform.posix.getenv
 import platform.posix.localtime_r
 import platform.posix.readlink
@@ -38,10 +38,13 @@ internal object SystemZoneSettings : PosixZoneSettings {
 
     override fun exists(path: String): Boolean = access(path, F_OK) == 0
 
-    override fun firstLine(path: String): String? = memScoped {
+    override fun text(path: String): String? = memScoped {
         val file = fopen(path, "r") ?: return null
         try {
-            fgets(allocArray<ByteVar>(MAX_LINE_BYTES), MAX_LINE_BYTES, file)?.toKString()
+            // The last byte stays 0, which fread does not write.
+            val text = allocArray<ByteVar>(MAX_TEXT_BYTES + 1)
+            fread(text, 1.convert(), MAX_TEXT_BYTES.convert(), file)
+            text.toKString()
         } finally {
             fclose(file)
         }
@@ -59,4 +62,4 @@ internal object SystemZoneSettings : PosixZoneSettings {
 }
 
 private const val MAX_PATH_BYTES = 4096
-private const val MAX_LINE_BYTES = 256
+private const val MAX_TEXT_BYTES = 4096

@@ -43,4 +43,11 @@ class CurrentTimeZoneJvmTest {
 
         assertEquals(offsetOnly(UtcOffset(hours = 18), unknownName = "Mine"), currentUnder(farAhead))
     }
+
+    @Test
+    fun `a default zone that runs at another offset than its name says gives its offset`() {
+        val anHourAhead = SimpleTimeZone(60 * 60 * 1000, "UTC")
+
+        assertEquals(offsetOnly(UtcOffset(hours = 1)), currentUnder(anHourAhead))
+    }
 }

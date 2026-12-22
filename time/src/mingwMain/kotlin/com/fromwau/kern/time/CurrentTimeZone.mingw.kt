@@ -33,7 +33,7 @@ internal fun WindowsSetting.timeZone(
     now: Instant,
 ): CurrentZone {
     if (ianaName == null) return offsetOnly(offsetNow, unknownName = keyName.ifEmpty { null })
-    val current = currentZoneNamed(ianaName, offsetNow)
+    val current = currentZoneNamed(ianaName, offsetNow, now)
     val changesClocks = current.zone.transitionsAfter(now).any()
     return if (summerTimeOff && changesClocks) offsetOnly(offsetNow) else current
 }

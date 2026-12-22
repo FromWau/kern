@@ -1,42 +1,48 @@
 package com.fromwau.kern.time
 
 import com.fromwau.kern.result.getOrNull
-import kotlinx.datetime.FixedOffsetTimeZone
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.UtcOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Instant
 
 class CurrentTimeZoneTest {
+    private val winter = Instant.parse("2026-01-15T12:00:00Z")
     private val plusOne = UtcOffset(hours = 1)
-    private val zoneOfPlusOne = FixedOffsetTimeZone(plusOne)
 
     @Test
     fun `a zone the system names comes from the bundled database`() {
         val vienna = checkNotNull(timeZoneOf("Europe/Vienna").getOrNull())
 
-        assertEquals(CurrentZone.Known(vienna), currentZoneNamed("Europe/Vienna", plusOne))
-        assertEquals(CurrentZone.Known(TimeZone.UTC), currentZoneNamed("UTC", UtcOffset.ZERO))
+        assertEquals(CurrentZone.Known(vienna), currentZoneNamed("Europe/Vienna", plusOne, winter))
+        assertEquals(CurrentZone.Known(TimeZone.UTC), currentZoneNamed("UTC", UtcOffset.ZERO, winter))
     }
 
     @Test
     fun `a name the database lacks is kept beside the offset of the clock`() {
         listOf("PST", "SystemV/EST5", "Foo/Bar").forEach { name ->
-            assertEquals(CurrentZone.OffsetOnly(zoneOfPlusOne, unknownName = name), currentZoneNamed(name, plusOne))
+            assertEquals(offsetOnly(plusOne, unknownName = name), currentZoneNamed(name, plusOne, winter))
         }
     }
 
     @Test
     fun `a system that names no zone has the offset of its clock`() {
         listOf(null, "").forEach { name ->
-            assertEquals(CurrentZone.OffsetOnly(zoneOfPlusOne, unknownName = null), currentZoneNamed(name, plusOne))
+            assertEquals(offsetOnly(plusOne), currentZoneNamed(name, plusOne, winter))
         }
+    }
+
+    @Test
+    fun `a zone whose offset the clock does not have gives the offset of the clock`() {
+        assertEquals(offsetOnly(plusOne), currentZoneNamed("Asia/Tokyo", plusOne, winter))
+        assertEquals(offsetOnly(plusOne), currentZoneNamed("UTC", plusOne, winter))
     }
 
     @Test
     fun `an offset for a name gives the offset of the clock and no known zone`() {
         listOf("GMT+01:00", "+01:00", "+03:00", "GMT").forEach { name ->
-            assertEquals(CurrentZone.OffsetOnly(zoneOfPlusOne, unknownName = null), currentZoneNamed(name, plusOne))
+            assertEquals(offsetOnly(plusOne), currentZoneNamed(name, plusOne, winter))
         }
     }
 

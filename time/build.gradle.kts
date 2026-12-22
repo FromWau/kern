@@ -20,9 +20,6 @@ kotlin {
             api(libs.kotlinx.datetime)
             api(kotlinxDatetimeZoneinfo())
         }
-        commonTest.dependencies {
-            implementation(project(":fuzzy"))
-        }
 
         // The JVM and Android both ask java.util.TimeZone.
         val jvmAndroidMain = create("jvmAndroidMain") {
