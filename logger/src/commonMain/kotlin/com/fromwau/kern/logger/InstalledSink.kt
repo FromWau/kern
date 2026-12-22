@@ -309,8 +309,7 @@ public class InstalledSink internal constructor(
                 closeIfRequested()
                 // A gap entry still failing is otherwise written with the next batch, which this handle has no more of.
                 giveUpFailedGapEntry()
-                val returned = withoutWaitingForRoom { callsReturned.complete() }
-                if (returned && isAbandoned) owner.pruneDone()
+                if (callsReturned.complete() && isAbandoned) owner.pruneDone()
             }
         }
     }
