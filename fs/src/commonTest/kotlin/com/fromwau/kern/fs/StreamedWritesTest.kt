@@ -162,9 +162,14 @@ class StreamedWritesTest {
         val written = file.writeStreamed(WriteMode.Replace) { out ->
             out.writeText("new").assertSuccess()
             val temp = fileCalls.list(dir).single { it.nameOrEmpty().endsWithText(".tmp") }
-            fileCalls.delete(temp, mustExist = true)
+            if (heldFilesStayPut) temp.delete().assertHeldFileRefused() else fileCalls.delete(temp, mustExist = true)
         }
 
+        if (heldFilesStayPut) {
+            written.assertSuccess()
+            assertEquals("new", file.readRaw())
+            return assertEquals(setOf("a.txt"), names())
+        }
         assertIs<FailedAt.Temp>(written.assertError<FileError.WriteFailed>().at)
         assertEquals("old", file.readRaw())
         assertEquals(setOf("a.txt"), names())

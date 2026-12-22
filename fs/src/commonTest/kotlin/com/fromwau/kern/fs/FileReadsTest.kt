@@ -396,11 +396,18 @@ class FileReadsTest {
                 given += info
                 true
             },
-            onOpened = { fileCalls.delete(file, mustExist = true) },
+            onOpened = {
+                if (heldFilesStayPut) {
+                    file.delete().assertHeldFileRefused()
+                } else {
+                    fileCalls.delete(file, mustExist = true)
+                }
+            },
         )
 
         assertEquals("abc", read.assertSuccess().decodeToString())
         assertEquals(listOf(3L), given.map { it.size })
+        assertEquals(heldFilesStayPut, followedExists(file))
     }
 
     @Test
@@ -415,11 +422,14 @@ class FileReadsTest {
                 given += info
                 true
             },
-            onOpened = { fileCalls.move(swapped, file) },
+            onOpened = {
+                if (heldFilesStayPut) swapped.moveTo(file).assertHeldFileRefused() else fileCalls.move(swapped, file)
+            },
         )
 
         assertEquals("abc", read.assertSuccess().decodeToString())
         assertEquals(listOf(3L), given.map { it.size })
+        assertEquals(heldFilesStayPut, followedExists(swapped))
     }
 
     @Test
@@ -430,10 +440,17 @@ class FileReadsTest {
         val read = link.readWhole(
             maxBytes = null,
             accept = { true },
-            onOpened = { fileCalls.delete(target, mustExist = true) },
+            onOpened = {
+                if (heldFilesStayPut) {
+                    target.delete().assertHeldFileRefused()
+                } else {
+                    fileCalls.delete(target, mustExist = true)
+                }
+            },
         )
 
         assertEquals("abc", read.assertSuccess().decodeToString())
+        assertEquals(heldFilesStayPut, followedExists(target))
     }
 
     @Test

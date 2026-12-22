@@ -362,11 +362,17 @@ class FileWritesTest {
         val file = (dir / "a.txt").writeRaw("old")
 
         openFileSource(file).use { held ->
-            assertEquals(WriteWay.Renamed, file.writeText("new", WriteMode.Replace).assertSuccess().way)
+            val written = file.writeText("new", WriteMode.Replace)
+            if (heldFilesStayPut) {
+                assertEquals(SystemCause.Denied, written.assertError<FileError.WriteFailed>().cause)
+            } else {
+                assertEquals(WriteWay.Renamed, written.assertSuccess().way)
+            }
             assertEquals("old", held.buffered().readString())
         }
 
-        assertEquals("new", file.readRaw())
+        assertEquals(if (heldFilesStayPut) "old" else "new", file.readRaw())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -510,6 +516,12 @@ class FileWritesTest {
 
         val deleted = file.delete()
         val goneWhileOpen = !file.exists()
+        if (heldFilesStayPut) {
+            open.close()
+            deleted.assertHeldFileRefused()
+            assertFalse(goneWhileOpen)
+            return assertEquals("old", file.readRaw())
+        }
         file.writeRaw("new")
         open.close()
 

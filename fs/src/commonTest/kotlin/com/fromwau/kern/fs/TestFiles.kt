@@ -9,8 +9,10 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.flatMap
@@ -279,6 +281,14 @@ internal val rootsHeldOpen: Boolean get() = hostOs != HostOs.Windows && !underWa
  */
 internal val testHostOs: HostOs by lazy {
     if (underWasi) HostOs.of(SystemVariables["KERN_WASI_HOST"].getOrNull()) else hostOs
+}
+
+/** Whether a file kern holds open cannot be moved or deleted: wasmtime on Windows opens without FILE_SHARE_DELETE. */
+internal val heldFilesStayPut: Boolean get() = underWasi && testHostOs == HostOs.Windows
+
+/** Asserts a move or delete of a file kern holds open was refused as Denied, as it is where [heldFilesStayPut]. */
+internal fun EmptyResult<FileError>.assertHeldFileRefused() {
+    assertEquals(SystemCause.Denied, assertError<FileError.WriteFailed>().cause)
 }
 
 /** The longest path in bytes this host's system calls take: Apple's PATH_MAX is 1024, Linux's 4096. */

@@ -1250,10 +1250,18 @@ class WriterTest {
     fun `openAppend with Reopen WhenMoved goes on in the new file at the name`() {
         writer.openAppend("app.log", Reopen.WhenMoved()).assertSuccess().use { log ->
             log.appendLine("first").assertSuccess()
-            writer.move("app.log", "app.log.1").assertSuccess()
+            if (heldFilesStayPut) {
+                writer.move("app.log", "app.log.1").assertHeldFileRefused()
+            } else {
+                writer.move("app.log", "app.log.1").assertSuccess()
+            }
             log.appendLine("second").assertSuccess()
         }
 
+        if (heldFilesStayPut) {
+            assertFalse(followedExists(rootPath / "app.log.1"))
+            return assertEquals("first\nsecond\n", (rootPath / "app.log").readRaw())
+        }
         assertEquals("first\n", (rootPath / "app.log.1").readRaw())
         assertEquals("second\n", (rootPath / "app.log").readRaw())
     }
