@@ -69,6 +69,10 @@ class PlantedLinksTest {
             val refused = link.writeAs(MadeUpOwners(), mode).assertError<FileError.Inaccessible>()
             assertEquals(link, refused.path)
             assertEquals(SystemCause.Denied, refused.cause)
+            assertEquals(
+                "$link: Permission denied: a link another user left in a shared folder is refused",
+                refused.exception?.message,
+            )
         }
 
         assertEquals("kept", victim.readRaw())

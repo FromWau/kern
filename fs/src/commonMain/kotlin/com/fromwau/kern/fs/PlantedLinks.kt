@@ -192,4 +192,6 @@ internal fun Path.checkedChainEnd(owners: LinkOwners?): Result<ChainEnd?, FileEr
 
 /** What a lookup of this path answers on Linux for a link `fs.protected_symlinks` refuses to follow. */
 private fun Path.refusedLink(): FileError.LookupError =
-    inaccessible(this, OsCallFailure(SystemCause.Denied, this, "Permission denied", Errno.EACCES.valueHere()))
+    inaccessible(this, OsCallFailure(SystemCause.Denied, this, REFUSED_LINK, Errno.EACCES.valueHere()))
+
+private const val REFUSED_LINK = "Permission denied: a link another user left in a shared folder is refused"
