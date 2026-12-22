@@ -57,6 +57,8 @@ Two sinks live in modules of their own. The log file sink, `FileSink`, is in [`l
 That page covers rotation, deletion, failures and the Windows notes. `SentrySink`, which sends entries to Sentry, is
 in [`logger-sentry`](../logger-sentry/README.md).
 
+A library that logs through SLF4J reaches your sinks once you add [`logger-slf4j`](../logger-slf4j/README.md).
+
 ## Logging
 
 Get a logger for a tag once, then call one function per level.
