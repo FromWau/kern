@@ -1,5 +1,7 @@
 package com.fromwau.kern.path
 
+import com.fromwau.kern.text.InternalKernApi
+
 /** Rust's `PathBuf::push`: [child] read by this path's rules, then appended or replacing this path. */
 internal fun Path.pushed(child: Path): Path {
     val own = if (child.flavour == flavour) child else Path(child.units, flavour)
@@ -16,6 +18,36 @@ internal fun Path.pushed(child: Path): Path {
     }
 }
 
+/**
+ * The entry [name] in this folder: `div` for a name taken from a path, a listing or a link, which stays a name where
+ * `div` would read it as a drive that replaces this path, so `x` with `c:` is `x\c:`, and `""` with `c:` is `.\c:`.
+ */
+@InternalKernApi
+public fun Path.entry(name: OsString): Path {
+    val child = Path(name, flavour)
+    val separator = flavour.separator.code.toByte()
+    return when {
+        !child.startsOutside() -> pushed(child)
+        units.isEmpty() -> child.keptBelow()
+        needsSeparator(parsed(), parsed().verbatim) -> Path(units + separator + child.units, flavour)
+        else -> Path(units + child.units, flavour)
+    }
+}
+
+/** This path, which starts with a name, behind `.\` when that name alone would be read as a drive or a root. */
+internal fun Path.keptBelow(): Path =
+    if (startsOutside()) Path(".".toUnits() + flavour.separator.code.toByte() + units, flavour) else this
+
+/** Whether this path starts at a prefix or a root, and so replaces what it is joined to, or part of it. */
+private fun Path.startsOutside(): Boolean = !startsInWorkingDirectory
+
+/** This path up to the end of its name, any separator and `.` after it cut off; as it is when it has no name. */
+@InternalKernApi
+public fun Path.endingAtName(): Path {
+    val parsed = parsed()
+    return if (parsed.lastName() == null) this else Path(units.copyOfRange(0, parsed.restEnd()), flavour)
+}
+
 /** Rust's `set_extension`: the name cut after its stem, then `.` and [extension] unless that is empty. */
 internal fun Path.extensionReplaced(extension: OsString): Path {
     val parsed = parsed()
@@ -27,8 +59,11 @@ internal fun Path.extensionReplaced(extension: OsString): Path {
 }
 
 /** Whether a relative child needs a separator first: not after nothing, a separator, or a bare drive `C:`. */
-private fun Path.needsSeparator(parsed: ParsedPath): Boolean = units.isNotEmpty() &&
-    !isSeparator(units.last(), flavour, verbatim = false) &&
+private fun Path.needsSeparator(
+    parsed: ParsedPath,
+    verbatim: Boolean = false,
+): Boolean = units.isNotEmpty() &&
+    !isSeparator(units.last(), flavour, verbatim) &&
     !(parsed.prefix is WindowsPrefix.Disk && parsed.prefixLength == units.size)
 
 /** This verbatim path's components, then [child]'s: `.` dropped, `..` taking a last name, a root back to the prefix. */

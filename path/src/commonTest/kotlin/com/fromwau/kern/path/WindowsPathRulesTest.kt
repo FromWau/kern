@@ -175,6 +175,28 @@ class WindowsPathRulesTest {
         assertEquals("\\c:\\x", windows("/c:/x").normalizedOrNull()?.toString())
 
     @Test
+    fun `an entry whose name reads as a drive stays in its folder where a join lets it replace the folder`() {
+        val folders = listOf("x", "D:\\x\\", "\\\\?\\C:\\x", "C:", "\\", "")
+
+        val entries = folders.map { windows(it).entry(OsString("c:y")) }
+        assertEquals(
+            listOf("x\\c:y", "D:\\x\\c:y", "\\\\?\\C:\\x\\c:y", "C:c:y", "\\c:y", ".\\c:y"),
+            entries.map { it.toString() },
+        )
+        assertEquals(List(folders.size) { OsString("c:y") }, entries.map { it.nameOrNull() })
+        assertEquals("x\\y", windows("x").entry(OsString("y")).toString())
+        assertEquals("c:y", (windows("x") / "c:y").toString())
+    }
+
+    @Test
+    fun `a rest or a normalised path that starts with a name read as a drive keeps it a name`() {
+        assertEquals(".\\c:y", windows("x\\c:y").relativeToOrNull(windows("x")).toString())
+        assertEquals(".\\c:\\z", windows("C:c:\\z").relativeToOrNull(windows("C:")).toString())
+        assertEquals(".\\c:y", windows("x\\..\\c:y").normalizedOrNull().toString())
+        assertEquals("\\x", windows("C:\\x").relativeToOrNull(windows("C:")).toString())
+    }
+
+    @Test
     fun `a verbatim name ending in a slash keeps its separator when normalised`() {
         val normalized = windows("\\\\?\\C:\\a/\\b").normalizedOrNull()
 

@@ -103,7 +103,8 @@ build. Which one a path uses is not part of the API; a path always follows the h
 ### Where it differs from Rust
 
 - `normalizedOrNull()` of `/c:/x` on Windows is `\c:\x`, a folder `c:` at the root of the current drive, as the input
-  names. Rust reads the `c:` it rebuilt as a drive and gives `c:x`, which names another file.
+  names. Rust reads the `c:` it rebuilt as a drive and gives `c:x`, which names another file. For the same reason
+  `x\..\c:y` normalises to `.\c:y`, and `relativeToOrNull` gives `.\c:y` for `x\c:y` below `x`.
 - A name after a verbatim `\\?\` prefix is never split again: there only `\` separates, so `\\?\C:\a/..\b` normalises
   to itself, where Rust splits `a/..` at the `/` and gives `\\?\C:\b`.
 - `withExtension` follows what Rust documents for `with_extension`, the rules of `set_extension`: `a/..y` with `md`
