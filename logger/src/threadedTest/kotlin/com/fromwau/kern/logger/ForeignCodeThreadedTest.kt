@@ -15,6 +15,8 @@ import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+import kotlinx.atomicfu.AtomicBoolean
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -300,44 +302,55 @@ class ForeignCodeThreadedTest {
         assertEquals(1, sink.closes)
     }
 
-    /** Closes a sink failing on two entries, whose close gets no further than where [holdAt] holds it. */
-    private suspend fun closeHeld(holdAt: InstalledSink.(hold: () -> Unit) -> Unit): Pair<InstalledSink, Recorder> {
-        val failing = atomic(true)
+    /** Adds a sink with two entries that it fails to write while [isFailing]. */
+    private suspend fun addFailing(isFailing: AtomicBoolean): Pair<InstalledSink, Recorder> {
         val sink = Recorder(
             "held",
             onFailure = SinkFailure.Retry(backoff = 10.milliseconds),
-            failWith = { _, _ -> if (failing.value) refused else null },
+            failWith = { _, _ -> if (isFailing.value) refused else null },
         )
         val installed = logger.addOrFail(sink)
         repeat(2) { log.i { "entry $it" } }
         eventually { installed.health.value.failures > 0 }
-        val isHeld = atomic(false)
-        installed.holdAt {
-            isHeld.value = true
-            release.await(20.seconds)
-        }
-
-        val closed = inTime { logger.close(timeout) }
-
-        assertTrue(isHeld.value, "the close was not held")
-        assertEquals(installed.closeFailed(SinkError.TimedOut(2)), closed)
-        failing.value = false
         return installed to sink
     }
 
     @Test
     fun `a close cut off after it dropped what was queued reports it as pending once`() = runTest {
-        (val installed = first) = closeHeld { hold -> beforeCloseCall = hold }
+        val isFailing = atomic(true)
+        (val installed = first) = addFailing(isFailing)
+        val held = Gate()
+        installed.beforeCloseCall = {
+            held.open()
+            release.await(20.seconds)
+        }
+        val wait = installed.beginWait()
+        val closing = installed.startClosing(wait, TimeSource.Monotonic.markNow(), once = false, callers = emptyList())
+        eventually { held.isOpen }
+        eventually { installed.health.value.dropped == 2L }
 
-        assertEquals(2, installed.health.value.dropped)
+        val cutOff = logger.closeResultOf(listOf(installed.cutOff(wait)))
+
+        assertEquals(installed.closeFailed(SinkError.TimedOut(2)), cutOff)
+        isFailing.value = false
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
         release.open()
+        val _ = closing.await()
         assertEquals(installed.closeFailed(SinkError.Lost(2)), logger.awaitClosed())
     }
 
     @Test
     fun `a close cut off before it gave up drops nothing after it returned`() = runTest {
-        (val installed = first, val sink = second) = closeHeld { hold -> beforeGivingUp = hold }
+        val isFailing = atomic(true)
+        (val installed = first, val sink = second) = addFailing(isFailing)
+        val held = Gate()
+        installed.beforeGivingUp = {
+            held.open()
+            release.await(20.seconds)
+        }
+        assertEquals(installed.closeFailed(SinkError.TimedOut(2)), inTime { logger.close(timeout) })
+        assertTrue(held.isOpen, "the close was not held")
+        isFailing.value = false
 
         log.i { "after the close" }
         release.open()
