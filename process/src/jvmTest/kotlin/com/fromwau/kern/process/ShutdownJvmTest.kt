@@ -116,6 +116,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `an interrupt ignored at start stays ignored while a terminate is handled`() {
+        if (hostOs == HostOs.Windows) return println(NO_IGNORED_CTRL_C)
         val child = Child.start("handle", ignoredAtStart = "INT")
         child.signal("INT")
         child.signal("TERM")
@@ -127,6 +128,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `a terminate ignored at start stays ignored while an interrupt is handled`() {
+        if (hostOs == HostOs.Windows) return println(NO_IGNORED_TERMINATE)
         val child = Child.start("handle", ignoredAtStart = "TERM")
         child.signal("TERM")
         child.signal("INT")
@@ -184,6 +186,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `a stop leaves an interrupt ignored at start ignored`() {
+        if (hostOs == HostOs.Windows) return println(NO_IGNORED_CTRL_C)
         val child = Child.start("stop", ignoredAtStart = "INT")
         child.signal("INT")
         child.signal("TERM")
@@ -566,3 +569,9 @@ internal class Child(private val process: Process, private val stderrFile: File)
 
 // The JVM on Windows raises SIGTERM for a console close, a logoff and a shutdown, so no hangup can reach it.
 private const val NO_SIGHUP = "skipped: the JVM on Windows has no SIGHUP"
+
+// Its TERM is a console close, a logoff or a shutdown, none of which a Windows process can switch off.
+private const val NO_IGNORED_TERMINATE = "skipped: a terminate cannot be ignored on Windows"
+
+// Windows keeps a Ctrl-C switched off in the console, which raise bypasses; ShutdownMingwTest sends a real one.
+private const val NO_IGNORED_CTRL_C = "skipped: a Ctrl-C switched off at start lives in the Windows console"
