@@ -40,13 +40,13 @@ internal actual fun moveLink(
     path: Path,
     target: Path,
 ): Exception? = try {
-    // java.nio drops the trailing separator, which names a folder: rename(2) puts nothing else there (ENOTDIR).
+    // java.nio drops a trailing separator, which names a folder: rename(2) moves nothing else from or to it (ENOTDIR).
     if (target.hasTrailingSeparator && !Files.isDirectory(path.toNio(), LinkOption.NOFOLLOW_LINKS)) {
         throw OsCallFailure(SystemCause.NotFound, target, "Not a directory")
     }
     val _ = nioCall(path, followLast = false) {
         nioCall(target, followLast = false) {
-            Files.move(path.toNio(), target.toNio(), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.ATOMIC_MOVE)
+            Files.move(path.toNioAsNamed(), target.toNio(), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.ATOMIC_MOVE)
         }
     }
     null
