@@ -161,6 +161,18 @@ class PathsTest {
     }
 
     @Test
+    fun `a recursive delete of a link to itself with a trailing separator is refused as a delete refuses it`() {
+        val loop = dir / "loop"
+        loop.createSymlink(Path("loop")).assertSuccess()
+
+        val refused = Err(FileError.Inaccessible(slashed(loop), SystemCause.Loop, null))
+        assertEquals(refused, slashed(loop).deleteRecursively())
+        assertEquals(refused, slashed(loop).delete())
+        assertEquals(Ok(true), loop.isSymlink())
+        loop.delete().assertSuccess()
+    }
+
+    @Test
     fun `a recursive delete of a folder with a trailing separator removes the tree`() {
         if (hostFlavour == Flavour.Windows) return
         val folder = dir / "x"

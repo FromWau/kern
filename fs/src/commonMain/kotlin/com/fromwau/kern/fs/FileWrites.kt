@@ -985,15 +985,16 @@ public fun Path.deleteRecursively(): EmptyResult<FileError> = deleteRecursivelyW
 /** [deleteRecursively], each folder held by [hold]. */
 internal fun Path.deleteRecursivelyWith(hold: (Path) -> HeldFolder): EmptyResult<FileError> {
     refusedForRemoval()?.let { return it }
-    if (namesFolderThroughLink()) return Err(FileError.WriteFailed(this, SystemCause.NotFound, null))
     // Removing first keeps a symlink a link: the tree below is only entered for a directory that resists.
     val removed = delete()
     if (removed !is Result.Error) return removed
+    val named = withoutTrailingSeparator()
     val held = try {
-        hold(this)
+        // Opened with its trailing separator, a link swapped in for the folder would be followed.
+        hold(named)
     } catch (_: LevelMoved) {
         // No folder, or a link now: nothing below is this path's to remove, and the removal's own failure stands.
-        return if (ownTypeOrNull() == null) Ok(Unit) else removed
+        return if (removed.error is FileError.NotFound || named.isVacant()) Ok(Unit) else removed
     } catch (e: Exception) {
         return okIfGone(e)
     }
@@ -1016,13 +1017,6 @@ private fun Path.withoutTrailingSeparator(): Path =
 /** `Ok` when [failure] at this path means it is gone, otherwise why it could not be reached. */
 private fun Path.okIfGone(failure: Exception): EmptyResult<FileError> =
     inaccessibleUnlessGone(failure).orIfNotFound<Unit, FileError> { }
-
-/** What is at this path itself, or null when nothing is or it cannot be looked up. */
-private fun Path.ownTypeOrNull(): FileType? = try {
-    ownFileTypeAt(this)
-} catch (_: Exception) {
-    null
-}
 
 /** Removes every entry in this folder, which is at [at], by name in it, each folder below held the same way. */
 private fun HeldFolder.removeEntries(at: Path): EmptyResult<FileError> {
