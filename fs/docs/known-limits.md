@@ -42,9 +42,11 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - On Linux, a folder that ignores case is named by the spelling the system last looked it up in. A link that spells it
   in another case can be told from it once that name was forgotten in between, and the folder is then walked twice.
 
-**Removing a tree another user can change.** On Android, Windows and Node.js `deleteRecursively()` reaches each
+**Removing a tree another user can change.** On Android, Windows and Node.js `Path.deleteRecursively()` reaches each
 folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to
-is removed. Linux, macOS, iOS and the JVM hold each folder open instead, so the link's target is left alone.
+is removed. Linux, macOS, iOS and the JVM hold each folder open instead, so the link's target is left alone. On the
+JVM that is not so for `Writer.delete`, `Writer.deleteRecursively` and what a mirror removes: those reach the folder by
+its path, as the `Writer` limit below says.
 
 **Durability.** An in-place write forces nothing to disk, so it survives a crashed process but not a power cut. A rename
 write forces the temp file and then the folder: `fsync` on Linux and Node.js, `FileChannel.force` on the JVM.
@@ -80,7 +82,7 @@ copy of your own such as `.app.toml.before-my-edit.bak` is never counted.
   `ownerOnly`, before any content goes in.
 
 **A `Writer` on the JVM, Android, Windows, Node.js and WASI** can follow a folder swapped for a link just as a call
-reaches it.
+reaches it. What the link leads to can then be written to or removed from, by a mirror into that `Writer` too.
 
 - A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows, native or
   under Node.js, and WASI hold no folder open, since a held folder on Windows could not be removed or renamed and

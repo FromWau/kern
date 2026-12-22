@@ -177,9 +177,9 @@ internal fun writerAt(
  *   A file a write replaces by rename keeps that file's own mode.
  *
  * On the JVM, Android, Windows, Node.js and WASI a folder swapped for a link just as a call reaches it can be
- * followed. Windows, native or under Node.js, and WASI hold no folder open, since a held folder on Windows could not
- * be removed or renamed and WASI cannot tell a Windows host, so a root replaced by another folder can go unnoticed
- * there.
+ * followed, and the folder the link leads to written to or removed from. Windows, native or under Node.js, and WASI
+ * hold no folder open, since a held folder on Windows could not be removed or renamed and WASI cannot tell a Windows
+ * host, so a root replaced by another folder can go unnoticed there.
  */
 public class Writer internal constructor(
     override val root: Path,
