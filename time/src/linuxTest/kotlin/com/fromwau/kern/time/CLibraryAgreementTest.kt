@@ -1,0 +1,71 @@
+@file:OptIn(ExperimentalForeignApi::class)
+
+package com.fromwau.kern.time
+
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.pointed
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.toKString
+import kotlinx.cinterop.value
+import platform.posix.getenv
+import platform.posix.localtime
+import platform.posix.setenv
+import platform.posix.time_tVar
+import platform.posix.tzset
+import platform.posix.unsetenv
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+class CLibraryAgreementTest {
+    private fun withTz(
+        tz: String?,
+        block: () -> Unit,
+    ) {
+        val previous = getenv("TZ")?.toKString()
+        setTz(tz)
+        try {
+            block()
+        } finally {
+            setTz(previous)
+        }
+    }
+
+    private fun setTz(tz: String?) {
+        if (tz == null) unsetenv("TZ") else setenv("TZ", tz, 1)
+        tzset()
+    }
+
+    private fun localtimeOffsetSeconds(at: Instant): Long = memScoped {
+        val seconds = alloc<time_tVar>().apply { value = at.epochSeconds }
+        checkNotNull(localtime(seconds.ptr)).pointed.tm_gmtoff
+    }
+
+    @Test
+    fun `the current zone has the offset of localtime under any TZ`() {
+        val settings = listOf(
+            null,
+            "",
+            "UTC",
+            "Asia/Tokyo",
+            ":America/New_York",
+            "/usr/share/zoneinfo/Asia/Kolkata",
+            "EST5EDT,M3.2.0,M11.1.0",
+            "<-03>3",
+            "GMT+3",
+            "CET-1CEST",
+            "Foo/Bar",
+            "europe/vienna",
+        )
+        settings.forEach { tz ->
+            withTz(tz) {
+                val now = Clock.System.now()
+                val offset = currentTimeZone().zone.offsetAt(now)
+                assertEquals(localtimeOffsetSeconds(now), offset.totalSeconds.toLong(), "TZ=$tz")
+            }
+        }
+    }
+}

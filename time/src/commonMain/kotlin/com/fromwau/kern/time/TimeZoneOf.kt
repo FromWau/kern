@@ -33,14 +33,8 @@ public fun timeZoneOf(name: String): Result<TimeZone, TimeZoneError.Unknown> {
     return Ok(zone)
 }
 
-/** Why [timeZoneOf] or [currentTimeZone] found no zone. */
+/** Why [timeZoneOf] found no zone. */
 public sealed interface TimeZoneError : ResultError {
     /** The time zone database has no zone [name] in that casing, or [name] is an offset past 18 hours. */
     public data class Unknown(val name: String) : TimeZoneError
-
-    /**
-     * The system does not name the zone it is set to, as on a Linux host whose `/etc/localtime` is a file of no known
-     * zone. Only [currentTimeZone] answers this.
-     */
-    public data object CurrentUnnamed : TimeZoneError
 }

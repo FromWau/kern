@@ -1,40 +1,49 @@
 package com.fromwau.kern.time
 
-import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.getOrNull
-import kotlinx.datetime.IllegalTimeZoneException
+import kotlinx.datetime.FixedOffsetTimeZone
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.UtcOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class CurrentTimeZoneTest {
+    private val plusOne = UtcOffset(hours = 1)
+    private val zoneOfPlusOne = FixedOffsetTimeZone(plusOne)
+
     @Test
-    fun `the zone the system names comes from the bundled database`() {
-        assertEquals(timeZoneOf("Europe/Vienna"), currentTimeZone { "Europe/Vienna" })
+    fun `a zone the system names comes from the bundled database`() {
+        val vienna = checkNotNull(timeZoneOf("Europe/Vienna").getOrNull())
+
+        assertEquals(CurrentZone.Known(vienna), currentZoneNamed("Europe/Vienna", plusOne))
+        assertEquals(CurrentZone.Known(TimeZone.UTC), currentZoneNamed("UTC", UtcOffset.ZERO))
     }
 
     @Test
-    fun `an offset the system names is a zone of that offset`() {
-        assertEquals("GMT+05:00", currentTimeZone { "GMT+05:00" }.getOrNull()?.id)
-    }
-
-    @Test
-    fun `a name of the system the database lacks is unknown by that name`() {
-        listOf("PST", "SystemV/EST5", "Etc/Unknown", "").forEach { name ->
-            assertEquals(Err(TimeZoneError.Unknown(name)), currentTimeZone { name })
+    fun `a name the database lacks is kept beside the offset of the clock`() {
+        listOf("PST", "SystemV/EST5", "Foo/Bar").forEach { name ->
+            assertEquals(CurrentZone.OffsetOnly(zoneOfPlusOne, unknownName = name), currentZoneNamed(name, plusOne))
         }
     }
 
     @Test
-    fun `a system that names no zone has an unnamed current zone`() {
-        assertEquals(Err(TimeZoneError.CurrentUnnamed), currentTimeZone { null })
+    fun `a system that names no zone has the offset of its clock`() {
+        listOf(null, "").forEach { name ->
+            assertEquals(CurrentZone.OffsetOnly(zoneOfPlusOne, unknownName = null), currentZoneNamed(name, plusOne))
+        }
     }
 
     @Test
-    fun `a throw of kotlinx-datetime for a zone it cannot name is an unnamed current zone`() {
-        val noKnownFile = currentTimeZone { throw IllegalTimeZoneException("no zone for /etc/localtime") }
-        val noIanaName = currentTimeZone { throw IllegalStateException("no IANA name") }
+    fun `an offset for a name gives the offset of the clock and no known zone`() {
+        listOf("GMT+01:00", "+01:00", "+03:00", "GMT").forEach { name ->
+            assertEquals(CurrentZone.OffsetOnly(zoneOfPlusOne, unknownName = null), currentZoneNamed(name, plusOne))
+        }
+    }
 
-        assertEquals(Err(TimeZoneError.CurrentUnnamed), noKnownFile)
-        assertEquals(Err(TimeZoneError.CurrentUnnamed), noIanaName)
+    @Test
+    fun `a clock more than 18 hours from UTC is held to 18`() {
+        assertEquals(UtcOffset(hours = 18), clockOffset(seconds = 24 * 60 * 60))
+        assertEquals(UtcOffset(hours = -18), clockOffset(seconds = -24 * 60 * 60))
+        assertEquals(UtcOffset(hours = 5, minutes = 30), clockOffset(seconds = 19_800))
     }
 }

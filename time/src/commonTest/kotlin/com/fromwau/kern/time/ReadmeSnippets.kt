@@ -1,17 +1,16 @@
 package com.fromwau.kern.time
 
 import com.fromwau.kern.fuzzy.didYouMean
-import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.Ok
-import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import kotlinx.datetime.DateTimeArithmeticException
+import kotlinx.datetime.FixedOffsetTimeZone
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalDateTimeOffsetInfo
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.TransitionHandler
+import kotlinx.datetime.UtcOffset
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.atTime
 import kotlinx.datetime.toInstant
@@ -24,6 +23,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 // The README's samples and claims, run so its answers keep matching.
@@ -88,33 +88,61 @@ class ReadmeSnippets {
         assertTrue("+02:00" !in names)
     }
 
-    private fun describe(typed: String): String = when (val found = timeZoneOf(typed)) {
-        is Ok -> "using ${found.value.id}"
-        is Err -> {
-            val hint = didYouMean(typed, TimeZoneContext.Bundled.availableZoneIds().sorted())
-            if (hint == null) "no time zone '$typed'" else "no time zone '$typed', did you mean '$hint'?"
-        }
+    private fun suggest(typed: String): String? {
+        val names = TimeZoneContext.Bundled.availableZoneIds().sorted()
+        val byCity = names.associateBy { if ('/' in typed) it else it.substringAfterLast('/').replace('_', ' ') }
+        val city = if (typed in byCity) typed else didYouMean(typed, byCity.keys)
+        return byCity[city ?: return null]
     }
 
     @Test
     fun `an unknown name gets the zone it was meant for`() {
-        assertEquals("using Europe/Vienna", describe("Europe/Vienna"))
-        assertEquals("no time zone 'europe/vienna', did you mean 'Europe/Vienna'?", describe("europe/vienna"))
-        assertEquals("no time zone 'Europe/Viena', did you mean 'Europe/Vienna'?", describe("Europe/Viena"))
-        assertEquals("no time zone 'Mars/Base'", describe("Mars/Base"))
+        assertEquals("Europe/Vienna", suggest("europe/vienna"))
+        assertEquals("Europe/Vienna", suggest("Europe/Viena"))
+        assertEquals("Europe/Vienna", suggest("vienna"))
+        assertEquals("Europe/London", suggest("London"))
+        assertEquals("America/New_York", suggest("new york"))
+        assertEquals("UTC", suggest("utc"))
+        assertNull(suggest("Mars/Base"))
+        assertEquals("Europe/Zurich", suggest("munich"))
     }
 
     @Test
-    fun `the current zone falls back to UTC`() {
-        val zone = currentTimeZone().getOrElse { TimeZone.UTC }
-        assertEquals(Ok(zone), timeZoneOf(zone.id))
-        assertEquals(TimeZone.UTC, currentTimeZone { "PST" }.getOrElse { TimeZone.UTC })
+    fun `a day the clocks skip whole resolves to the next so a daily loop meets it twice`() {
+        val apia = checkNotNull(timeZoneOf("Pacific/Apia").getOrNull())
+        val days = listOf(LocalDate(2011, 12, 29), LocalDate(2011, 12, 30), LocalDate(2011, 12, 31))
+        val noons = days.map { it.atTime(12, 0).toInstant(apia, TransitionHandler.USE_OFFSET_BEFORE) }
+        assertPrints("2011-12-31T12:00", noons[1].toLocalDateTime(apia))
+        assertEquals(noons[2], noons[1])
+        assertEquals(2, noons.distinct().size)
+    }
+
+    @Test
+    fun `REJECT_TRANSITIONS throws for a skipped and a repeated local time`() {
+        listOf("2026-03-29T02:30", "2026-10-25T02:30").map(LocalDateTime::parse).forEach { local ->
+            assertFailsWith<IllegalArgumentException> { local.toInstant(vienna, TransitionHandler.REJECT_TRANSITIONS) }
+        }
+    }
+
+    private fun settingLine(current: CurrentZone): String = when (current) {
+        is CurrentZone.Known -> "Your time zone: ${current.zone.id}"
+        is CurrentZone.OffsetOnly -> "Your time zone is not known. Times are shown at ${current.zone.offset}."
+    }
+
+    @Test
+    fun `the current zone is known or an offset and converts either way`() {
+        assertEquals("Your time zone: Europe/Vienna", settingLine(CurrentZone.Known(vienna)))
+        val offsetOnly = CurrentZone.OffsetOnly(FixedOffsetTimeZone(UtcOffset(hours = -8)), unknownName = "PST")
+        assertEquals("Your time zone is not known. Times are shown at -08:00.", settingLine(offsetOnly))
+        assertNotNull(Clock.System.now().toLocalDateTime(currentTimeZone().zone))
     }
 
     @Test
     fun `an id is saved as written but for an offset in its full form`() {
         assertEquals("US/Pacific", idOf("US/Pacific"))
         assertEquals("+02:00", idOf("+2"))
+        val changed = TimeZoneContext.Bundled.availableZoneIds().filter { idOf(it) != it }
+        assertEquals(setOf("GMT+0", "GMT-0"), changed.toSet())
         assertEquals("GMT", idOf("GMT+0"))
         assertEquals("Z", idOf("+0"))
         assertEquals("Z", idOf("-00:00"))
@@ -192,5 +220,8 @@ class ReadmeSnippets {
         assertFailsWith<DateTimeArithmeticException> { vienna.offsetAt(beyond) }
         assertFailsWith<DateTimeArithmeticException> { vienna.transitionsAfter(beyond).firstOrNull() }
         assertNotNull(Instant.DISTANT_FUTURE.toLocalDateTime(vienna))
+        val before = Instant.fromEpochSeconds(Long.MIN_VALUE)
+        assertFailsWith<DateTimeArithmeticException> { before.toLocalDateTime(vienna) }
+        assertNotNull(vienna.offsetAt(before))
     }
 }

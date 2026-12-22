@@ -15,7 +15,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // api: the functions return a Result of kotlinx-datetime's TimeZone, and a caller lists the bundled zones.
+            // api: timeZoneOf returns a Result of kotlinx-datetime's TimeZone, and a caller lists the bundled zones.
             api(project(":result"))
             api(libs.kotlinx.datetime)
             api(kotlinxDatetimeZoneinfo())
@@ -24,13 +24,18 @@ kotlin {
             implementation(project(":fuzzy"))
         }
 
-        // Every target but the web, where kotlinx-datetime names the current zone without a trap.
-        val outsideWebMain = create("outsideWebMain") {
+        // The JVM and Android both ask java.util.TimeZone.
+        val jvmAndroidMain = create("jvmAndroidMain") {
             dependsOn(commonMain.get())
         }
-        jvmMain.get().dependsOn(outsideWebMain)
-        androidMain.get().dependsOn(outsideWebMain)
-        nativeMain.get().dependsOn(outsideWebMain)
-        wasmWasiMain.get().dependsOn(outsideWebMain)
+        jvmMain.get().dependsOn(jvmAndroidMain)
+        androidMain.get().dependsOn(jvmAndroidMain)
+
+        // Linux and Apple read TZ and the C library's clock; Windows has its own calls.
+        val posixMain = create("posixMain") {
+            dependsOn(nativeMain.get())
+        }
+        linuxMain.get().dependsOn(posixMain)
+        whenPresent("appleMain") { dependsOn(posixMain) }
     }
 }

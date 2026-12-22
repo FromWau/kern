@@ -1,42 +1,83 @@
 package com.fromwau.kern.time
 
-import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.Result
-import kotlinx.datetime.IllegalTimeZoneException
+import com.fromwau.kern.result.getOrNull
+import kotlinx.datetime.FixedOffsetTimeZone
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.UtcOffset
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+/**
+ * The time zone the device or system is set to: its [zone], and whether that is a real zone or only today's offset.
+ *
+ * ```kotlin
+ * when (val current = currentTimeZone()) {
+ *     is CurrentZone.Known -> println(current.zone.id) // Europe/Vienna
+ *     is CurrentZone.OffsetOnly -> println("only the offset ${current.zone.offset} is known")
+ * }
+ * ```
+ */
+public sealed interface CurrentZone {
+    /**
+     * The zone to convert with. In an [OffsetOnly] it is right for now, but may be an hour off for a date in another
+     * season.
+     */
+    public val zone: TimeZone
+
+    /** The system names its zone and the time zone database has it, so [zone] is right for past and future dates. */
+    public data class Known(override val zone: TimeZone) : CurrentZone
+
+    /**
+     * Only the offset the system's clock runs at right now is known, not the zone it belongs to.
+     *
+     * [zone] holds that one offset and no summer time. It shows the current time as the system does, but a date in
+     * another season may come out an hour off, so do not save it as the user's zone or plan future dates with it.
+     *
+     * @property unknownName the zone name the system gave which the time zone database lacks, such as `PST`, or null
+     *   when it gave none, as with the rule `TZ=EST5`, or gave one its own clock contradicts.
+     */
+    public data class OffsetOnly(
+        override val zone: FixedOffsetTimeZone,
+        val unknownName: String?,
+    ) : CurrentZone
+}
 
 /**
  * The time zone the device or system is set to, with the rules [timeZoneOf] finds for its name.
  *
  * ```kotlin
- * val zone = currentTimeZone().getOrElse { TimeZone.UTC }
- * println(Clock.System.now().toLocalDateTime(zone))
+ * println(Clock.System.now().toLocalDateTime(currentTimeZone().zone))
  * ```
  *
- * The JVM answers with `java.util.TimeZone.getDefault()`. WASI has no such setting, so the zone there is always `UTC`.
- * The zone you hold does not follow a setting the user changes; call again to see it.
+ * It always answers: when the system names no zone the database has, with the offset its clock runs at now, as
+ * [CurrentZone.OffsetOnly]. WASI has no such setting, so the zone there is always `UTC`.
  *
- * @return the zone, [TimeZoneError.Unknown] when the bundled database lacks the zone the system names, or
- *   [TimeZoneError.CurrentUnnamed] when the system names none.
+ * The zone you hold does not follow a setting the user changes; call again to see it. A desktop JVM reads the
+ * setting once, when it starts.
  */
-public fun currentTimeZone(): Result<TimeZone, TimeZoneError> = currentTimeZone(::currentZoneName)
+public fun currentTimeZone(): CurrentZone = systemTimeZone(Clock.System.now())
 
-/** [currentTimeZone] with the name [readName] gives; null or a throw of [currentZoneName] means the system names none. */
-internal fun currentTimeZone(readName: () -> String?): Result<TimeZone, TimeZoneError> {
-    val name = try {
-        readName()
-    } catch (_: IllegalTimeZoneException) {
-        // Linux, where /etc/localtime is a file of no known zone.
-        null
-    } catch (_: IllegalStateException) {
-        // Windows, where the setting cannot be read or has no IANA name.
-        null
-    }
-    return if (name == null) Err(TimeZoneError.CurrentUnnamed) else timeZoneOf(name)
+internal expect fun systemTimeZone(now: Instant): CurrentZone
+
+/** The current zone for a system that calls it [name] while its clock runs at [offsetNow]. */
+internal fun currentZoneNamed(
+    name: String?,
+    offsetNow: UtcOffset,
+): CurrentZone {
+    if (name.isNullOrEmpty()) return offsetOnly(offsetNow)
+    val zone = timeZoneOf(name).getOrNull() ?: return offsetOnly(offsetNow, unknownName = name)
+    // An offset for a name has no summer time to know of, and GMT is also what a JDK answers when it finds no zone.
+    if (zone is FixedOffsetTimeZone && zone != TimeZone.UTC) return offsetOnly(offsetNow)
+    return CurrentZone.Known(zone)
 }
 
-/**
- * The name the system gives its current zone. When it gives none, null, [IllegalTimeZoneException] or
- * [IllegalStateException], as kotlinx-datetime throws them.
- */
-internal expect fun currentZoneName(): String?
+internal fun offsetOnly(
+    offset: UtcOffset,
+    unknownName: String? = null,
+): CurrentZone.OffsetOnly = CurrentZone.OffsetOnly(FixedOffsetTimeZone(offset), unknownName)
+
+private const val MAX_OFFSET_SECONDS = 18 * 60 * 60
+
+/** The offset of a system's clock, held to the 18 hours [UtcOffset] can: a TZ rule may say up to 24. */
+internal fun clockOffset(seconds: Int): UtcOffset =
+    UtcOffset(seconds = seconds.coerceIn(-MAX_OFFSET_SECONDS, MAX_OFFSET_SECONDS))

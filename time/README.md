@@ -1,10 +1,11 @@
 # time
 
-Time zones by name for Kotlin Multiplatform: kotlinx-datetime's own `TimeZone`, found alike on every target, with a
-typed error instead of an exception.
+Time zones by name for Kotlin Multiplatform, as kotlinx-datetime's own `TimeZone`.
 
-- `timeZoneOf(name)` finds a zone by its IANA name (`Europe/Vienna`), `UTC` or an offset (`+02:00`).
-- `currentTimeZone()` is the zone the device or system is set to.
+- `timeZoneOf(name)` finds a zone by its IANA name (`Europe/Vienna`), `UTC` or an offset (`+02:00`). It answers alike
+  on every target, with a typed error for a name it does not know.
+- `currentTimeZone()` is the zone the device or system is set to. That depends on the system, and it says so when the
+  system does not name its zone.
 
 **Targets:** JVM, Android, linuxX64, linuxArm64, mingwX64, macOS, iOS, tvOS, watchOS, and js, wasmJs and wasmWasi in
 Node.js, a browser or a WASI runtime.
@@ -53,8 +54,8 @@ dependencies {
 ```
 
 - KMP consumers put it in `commonMain`.
-- `timeZoneOf`, `currentTimeZone` and `TimeZoneError` are in the package `com.fromwau.kern.time`. Everything you do
-  with a zone is kotlinx-datetime's, which comes along with its zone table; you declare neither.
+- `timeZoneOf`, `TimeZoneError`, `currentTimeZone` and `CurrentZone` are in the package `com.fromwau.kern.time`.
+  Everything you do with a zone is kotlinx-datetime's, which comes along with its zone table; you declare neither.
 - Needs what [every kern module needs](../README.md#requirements).
 
 ## Why not kotlinx-datetime alone
@@ -69,8 +70,10 @@ gain only this:
 
 - **An error that carries the name.** `getOrNull` answers `null`; `timeZoneOf` answers
   `TimeZoneError.Unknown("europe/vienna")`, which travels through your own `Result`s up to the message you show.
-- **The current zone without an exception.** `TimeZoneContext.Bundled.currentTimeZone()` throws when the table lacks
-  the zone the system names, and on wasmJs an unnamed one ends the program. `currentTimeZone()` returns both as errors.
+- **A current zone that does not throw or guess.** `TimeZoneContext.Bundled.currentTimeZone()` throws when the table
+  lacks the zone the system names, and on wasmJs a system that names none ends the program. On native Linux it never
+  reads the variable `TZ`, and it answers `UTC` in a container without tzdata whatever the link says.
+  [`currentTimeZone()`](#the-current-zone) handles each of these.
 - **The table at the right version.** It is built against kotlinx-datetime's internals, so the two versions must
   match. `time` brings a matching pair.
 
@@ -84,6 +87,8 @@ gain only this:
   `America/Los_Angeles`.
 - `EST` is -05:00 all year. For New York's time, which has summer time, use `America/New_York`.
 - `PST`, `IST` and other three-letter names only the JDK and ICU know are `Unknown`.
+- `java.time.ZoneId.of` knows a slightly different set: it refuses `EST`, `MST`, `HST` and `ROC`, and accepts
+  `SystemV/EST5` and its family, which IANA dropped.
 
 Offsets, up to 18 hours either side:
 
@@ -115,57 +120,85 @@ it, though `timeZoneOf` reads them.
 
 ### Suggest the name someone meant
 
-With kern's [`fuzzy`](../fuzzy/README.md) module added to your build:
+With kern's [`fuzzy`](../fuzzy/README.md) module added to your build, this finds a zone by a name with a typo or wrong
+casing, and by its city alone:
 
 ```kotlin
 import com.fromwau.kern.fuzzy.didYouMean
-import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.Ok
-import com.fromwau.kern.time.timeZoneOf
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.zoneinfo.Bundled
 
-fun describe(typed: String): String = when (val found = timeZoneOf(typed)) {
-    is Ok -> "using ${found.value.id}"
-    is Err -> {
-        val hint = didYouMean(typed, TimeZoneContext.Bundled.availableZoneIds().sorted())
-        if (hint == null) "no time zone '$typed'" else "no time zone '$typed', did you mean '$hint'?"
-    }
+fun suggest(typed: String): String? {
+    val names = TimeZoneContext.Bundled.availableZoneIds().sorted()
+    val byCity = names.associateBy { if ('/' in typed) it else it.substringAfterLast('/').replace('_', ' ') }
+    val city = if (typed in byCity) typed else didYouMean(typed, byCity.keys)
+    return byCity[city ?: return null]
 }
 
-println(describe("europe/vienna")) // no time zone 'europe/vienna', did you mean 'Europe/Vienna'?
-println(describe("Europe/Viena")) // no time zone 'Europe/Viena', did you mean 'Europe/Vienna'?
-println(describe("Mars/Base")) // no time zone 'Mars/Base'
+println(suggest("europe/vienna")) // Europe/Vienna
+println(suggest("Europe/Viena")) // Europe/Vienna
+println(suggest("London")) // Europe/London
+println(suggest("new york")) // America/New_York
+println(suggest("Mars/Base")) // null
 ```
+
+It knows only the cities IANA names zones after. For another one it answers null or a city spelled alike: `munich`
+gives `Europe/Zurich`. So show the answer as a question, and do not use it unasked.
 
 ## The current zone
 
-```kotlin
-import com.fromwau.kern.result.getOrElse
-import com.fromwau.kern.time.currentTimeZone
-import kotlinx.datetime.TimeZone
+To show times as the user's clock does, take `.zone`:
 
-val zone = currentTimeZone().getOrElse { TimeZone.UTC }
+```kotlin
+import com.fromwau.kern.time.currentTimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+
+println(Clock.System.now().toLocalDateTime(currentTimeZone().zone))
 ```
 
-The system says which zone it is set to, and the rules come from the table. There are two ways to get no zone:
+`currentTimeZone()` never fails and never throws, as a system always has a local time. What can be missing is the zone
+it belongs to. Look at the type before you save the zone or plan a date in another season with it:
 
-- `TimeZoneError.Unknown(name)`: the table lacks the zone the system names, such as `PST` from a JVM started with
-  `-Duser.timezone=PST`.
-- `TimeZoneError.CurrentUnnamed`: the system names no zone. On Linux `/etc/localtime` can be a file that belongs to no
-  known zone, on Windows the setting can have no IANA name, and Node.js names none for `TZ=EST5`.
+```kotlin
+import com.fromwau.kern.time.CurrentZone
+
+fun settingLine(current: CurrentZone): String = when (current) {
+    is CurrentZone.Known -> "Your time zone: ${current.zone.id}"
+    is CurrentZone.OffsetOnly -> "Your time zone is not known. Times are shown at ${current.zone.offset}."
+}
+```
+
+- `Known`: the system names its zone and the table has it. It is right for past and future dates.
+- `OffsetOnly`: only the offset the system's clock runs at right now. It has no summer time, so a date in another
+  season may come out an hour off. `unknownName` is the name the system gave which the table lacks, such as `PST`. It
+  is null when the system gave no name, or one its own clock contradicts.
 
 What each platform reads:
 
-- **JVM and Android:** `java.util.TimeZone.getDefault()`. A desktop JVM reads the system's setting once, at its start.
-- **Linux, native:** the link `/etc/localtime`, not the variable `TZ`. Without the link, or when its target is
-  missing as in a container image without tzdata, the answer is `UTC`.
+- **Linux, native:** the variable `TZ` as the C library reads it, then the link `/etc/localtime`, then `/etc/timezone`
+  if `/etc/localtime` is a copied file. Without any of them it is `UTC`. A rule such as `TZ=EST5EDT,M3.2.0,M11.1.0`
+  names no zone, so it gives `OffsetOnly`.
+- **Apple, native:** `TZ` in the same way, then the device's setting.
 - **Windows, native:** the system's setting. Windows has one zone for several countries, so a PC in Vienna answers
-  `Europe/Berlin`. The zone keeps its summer time even when the user switched off the automatic adjustment for it.
-- **Node.js and browsers:** the zone `Intl` names.
+  `Europe/Berlin`. When the user switched off the automatic change to summer time, it is `OffsetOnly`.
+- **JVM and Android:** `java.util.TimeZone.getDefault()`, so it agrees with `java.time`. A desktop JVM reads the
+  system's setting once, at its start.
+- **Node.js and browsers:** the zone `Intl` names, if `Date` runs at that zone's offset now. If not, `Date` is right.
 - **WASI:** always `UTC`, as WASI has no such setting.
 
-A zone you hold does not follow a change of the setting. Call `currentTimeZone()` again to see it.
+Two cases can surprise you:
+
+- **Linux without tzdata**, as in many container images. The C library then runs at UTC, `date` too, whatever zone is
+  set. `currentTimeZone()` answers the zone that was set, `Known(Asia/Tokyo)`, as the rules come from its own table.
+- **A `TZ` the JVM or Node.js reads in its own way.** For `TZ=GMT+3` the C library, native programs and Node.js run
+  three hours behind UTC, and the JVM three hours ahead. `TZ=EST5EDT,M3.2.0,M11.1.0` has no summer time on the JVM,
+  and Node.js ignores it for the system's zone. A JVM that finds no zone runs at `GMT`, so `GMT` there is `OffsetOnly`.
+  `currentTimeZone()` follows the clock its own program runs by.
+
+A zone you hold does not follow a change of the setting. Call `currentTimeZone()` again to see it. A call took between
+0.02 and 0.2 ms on a desktop PC, most of it spent reading the table, so calling it on each redraw is fine, but not for
+each row of a list.
 
 ## Save a zone
 
@@ -179,7 +212,8 @@ println(timeZoneOf("+0").getOrNull()?.id) // Z
 println(timeZoneOf("-00:00").getOrNull()?.id) // Z
 ```
 
-An IANA name comes back as you wrote it; only an offset takes its full form. Every `id` can be looked up again.
+An IANA name comes back as you wrote it, except `GMT+0` and `GMT-0`, which become `GMT`. An offset takes its full
+form. Every `id` can be looked up again.
 
 A table can lack a name another one has, for example when a newer version of your app saved it. When the lookup of a
 saved name fails, keep the string and work with a fallback, so that the user's choice is there again after an update.
@@ -229,6 +263,8 @@ val twice = LocalDateTime.parse("2026-10-25T02:30").toInstant(vienna, Transition
 println(twice) // 2026-10-25T00:30:00Z
 ```
 
+To refuse such times instead, pass `REJECT_TRANSITIONS`, which throws an `IllegalArgumentException` for both.
+
 ### The start of a day
 
 A day does not always start at midnight, as clocks can skip it. `atStartOfDayIn` finds the first moment of the date:
@@ -239,6 +275,17 @@ val date = LocalDate(1919, 3, 31)
 println(date.atStartOfDayIn(toronto)) // 1919-03-31T04:30:00Z
 println(date.atTime(0, 0).toInstant(toronto, TransitionHandler.USE_OFFSET_BEFORE)) // 1919-03-31T05:00:00Z
 ```
+
+A whole day can be missing too. Samoa crossed the date line and had no 2011-12-30, so its noon answers noon of the
+31st:
+
+```kotlin
+val apia = timeZoneOf("Pacific/Apia").getOrNull() ?: return
+val noon = LocalDate(2011, 12, 30).atTime(12, 0).toInstant(apia, TransitionHandler.USE_OFFSET_BEFORE)
+println(noon.toLocalDateTime(apia)) // 2011-12-31T12:00
+```
+
+A loop that makes one instant for each day gets the same instant twice there, so drop duplicates.
 
 ### The next clock change
 
@@ -255,9 +302,9 @@ goes on for millions of years, so take what you need.
 
 - **Instants about a billion years away throw.** `LocalDateTime` holds the years up to 999,999,999 either side of 0,
   and `Instant` a little more. For an instant in between, `toLocalDateTime` throws kotlinx-datetime's
-  `DateTimeArithmeticException`. In a zone with yearly clock changes, `offsetAt` and `transitionsAfter` throw it too.
-  `Instant.fromEpochSeconds(Long.MAX_VALUE)` is such an instant; `Instant.DISTANT_FUTURE` is not. Check instants that
-  come from untrusted numbers.
+  `DateTimeArithmeticException`. At the far future end, `offsetAt` and `transitionsAfter` throw it too in a zone
+  with yearly clock changes. `Instant.fromEpochSeconds(Long.MAX_VALUE)` is such an instant;
+  `Instant.DISTANT_FUTURE` is not. Check instants that come from untrusted numbers.
 - **Each lookup reads the zone from the table again.** Look a zone up once and keep it, rather than once per row.
 - **The table takes about 1 MB** in your program.
 - **On WASI, adding `time` changes kotlinx-datetime's `TimeZoneContext.System`** for the whole program: it answers
