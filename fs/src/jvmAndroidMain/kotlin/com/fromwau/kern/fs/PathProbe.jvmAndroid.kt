@@ -21,9 +21,9 @@ internal fun Path.toNio(): java.nio.file.Path = resolvedFromWorkingDirectory(toN
 
 /**
  * [toNio] for a call on what is at this path, or on a file it makes when [makesFile]. java.nio drops a trailing
- * separator, which names a folder, so for a path ending in one this throws what the system answers instead: NotFound,
- * as for `ENOTDIR`, where no folder of its own is there, a link to one included, and, where [makesFile], what an open
- * that creates answers for such a name whatever is there.
+ * separator, which names a folder, so a path ending in one throws what the system would answer. A file it makes is
+ * refused whatever is there. Anything else is NotFound, as for `ENOTDIR`, unless a folder itself is there: a link to
+ * one is not.
  */
 internal fun Path.toNioAsNamed(makesFile: Boolean = false): java.nio.file.Path {
     val nio = toNio()

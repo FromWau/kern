@@ -257,11 +257,10 @@ internal fun openWindows(ffi: JsAny): FfiOpening = js(
                     const descriptor = descriptorOf(name, OWNER_SECURITY, owner, null);
                     if (descriptor === null) return -1;
                     const sid = pointerIn(owner);
-                    const mine = sid !== zero &&
-                        (a.EqualSid(sid, token.userSid) !== 0 || a.EqualSid(sid, token.ownerSid) !== 0);
+                    const answer = sid === zero ? -1
+                        : a.EqualSid(sid, token.userSid) !== 0 || a.EqualSid(sid, token.ownerSid) !== 0 ? 1 : 0;
                     k.LocalFree(descriptor);
-                    if (sid === zero) return -1;
-                    return mine ? 1 : 0;
+                    return answer;
                 },
                 copyDacl: (from, to) => {
                     const dacl = Buffer.alloc(8);

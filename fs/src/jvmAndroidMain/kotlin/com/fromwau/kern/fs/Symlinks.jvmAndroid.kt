@@ -15,10 +15,8 @@ import java.nio.file.StandardCopyOption
 // A name java.nio cannot parse, as Windows refuses one holding `<` or `?`, can be no link, nor one with a trailing
 // separator, through which a lookup follows a link.
 internal actual fun isSymlink(path: Path): Boolean = try {
-    Files.isSymbolicLink(path.toNioAsNamed())
+    !path.hasTrailingSeparator && Files.isSymbolicLink(path.toNio())
 } catch (_: InvalidPathException) {
-    false
-} catch (_: OsCallFailure) {
     false
 }
 
