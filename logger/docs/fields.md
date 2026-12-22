@@ -24,7 +24,7 @@ The logger you called it on stays as it was. Hand the new one to the code that w
 - The block runs once for each entry, on the thread that logs, whatever the number of sinks. So a value that changes is
   read anew each time.
 - It runs only when some sink takes the entry's level, or during a hold.
-- Several threads may run it at the same time.
+- Up to three threads run it at the same time. Others wait for their turn.
 - The entry copies the map, so the block may return the same map every time and change it later.
 - Calls add up: `log.fields { a }.fields { b }` adds both. On a key in both, the later `fields` wins. The fields of the
   log call itself win over all.
@@ -36,8 +36,8 @@ still logged with its other fields, and has `fields=<fields threw IllegalStateEx
 
 ## What a block may do
 
-Read values that are at hand, such as a property, a `ThreadLocal` or the `MDC`. Do not wait in the block for another
-thread or coroutine, nor for a lock that a thread may hold while it logs, such as that of a `@Synchronized` property.
+Read values that are at hand, such as a property, a `ThreadLocal` or the `MDC`. A block must not wait for the pool it is
+logged from. Do not wait in it for any other thread or coroutine either, nor for a lock that a thread may hold while it logs, such as that of a `@Synchronized` property.
 The log call waits for the block.
 
 An entry can be logged while the block runs already:
@@ -47,7 +47,8 @@ An entry can be logged while the block runs already:
   the fields too, although they have nothing to do with the block. An entry logged through a logger with another block
   has the fields of that one, up to four blocks inside each other.
 - **On another thread.** The call first waits for the runs of the block that are under way, since one of them may be
-  waiting for this very thread. Once they are over it runs the block too. After 100 ms in all, for every `fields { }` of
+  waiting for this very thread. Once they are over it runs the block too, unless three
+  other threads were faster, which it then waits for as well. After 100 ms in all, for every `fields { }` of
   the logger together, kern gives up on waiting and logs the entry without the fields of that block. The first time this
   happens for a block, a line on standard error says so and names the likely causes.
 
@@ -57,7 +58,8 @@ and those of every other `fields { }`.
 
 Kern cannot help with a block that waits for other threads in every case. These can still hang your app:
 
-- All threads of a pool are inside the block at the same time, and each waits for work on that pool.
+- The block waits for work on the pool it is logged from, and that pool has three threads or fewer. All of them can then
+  be inside the block.
 - The block waits for a thread that itself waits for a `fields` block.
 - The block makes a new logger each time, with a new block that does the same on yet another thread.
 

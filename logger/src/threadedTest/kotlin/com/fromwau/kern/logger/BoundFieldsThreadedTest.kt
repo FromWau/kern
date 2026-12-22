@@ -15,6 +15,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.update
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -210,6 +211,67 @@ class BoundFieldsThreadedTest {
             listOf<Any?>(true, true),
             sink.received.filter { it.message == "waiting" }.map { it.fields["together"] },
         )
+    }
+
+    @Test
+    fun `calls that waited on every thread of a pool return when the fields block needs that pool`() = runTest {
+        val _ = logger.addOrFail(TestSink())
+        val threads = 4
+        val pool = Dispatchers.IO.limitedParallelism(threads)
+        val entered = Gate()
+        val release = Gate()
+        val isFirst = atomic(true)
+        val log = logger.tag("app").fields {
+            if (isFirst.compareAndSet(expect = true, update = false)) {
+                entered.open()
+                release.await()
+                mapOf("user" to "ada")
+            } else {
+                runBlocking { withContext(pool) { mapOf("user" to "ada") } }
+            }
+        }
+        val allWait = Gate()
+        val waits = atomic(0)
+        logger.beforeFieldsWait = { if (waits.incrementAndGet() == threads) allWait.open() }
+
+        val held = background.async { log.i { "held" } }
+        entered.await()
+        val calls = List(threads) { background.async(pool) { log.i { "waiting" } } }
+        allWait.await()
+        release.open()
+
+        val returned = withContext(Dispatchers.Default) { withTimeoutOrNull(5.seconds) { (calls + held).awaitAll() } }
+        assertTrue(returned != null, "${calls.count { it.isCompleted }} of $threads calls returned")
+    }
+
+    @Test
+    fun `no more than three threads run a fields block at the same time`() = runTest {
+        val _ = logger.addOrFail(TestSink())
+        logger.fieldsWait = 1.hours
+        val block = HeldBlock()
+        val inside = atomic(0)
+        val most = atomic(0)
+        val runs = atomic(0)
+        val threeInside = Gate()
+        val log = logger.tag("app").fields {
+            val now = inside.incrementAndGet()
+            most.update { maxOf(it, now) }
+            val _ = block.read()
+            if (now == 3) threeInside.open()
+            if (runs.incrementAndGet() > 1) threeInside.await()
+            // Gives a thread too many the time to come in as well.
+            runBlocking { delay(20.milliseconds) }
+            val _ = inside.decrementAndGet()
+            emptyMap()
+        }
+
+        val held = block.hold { log.i { "held" } }
+        val waiting = List(12) { callThatWaits(log, "waiting") }
+        block.release.open()
+
+        assertTrue(waiting.awaitAll().all { it }, "a waiting call does not return")
+        held.await()
+        assertEquals(3, most.value)
     }
 
     @Test
