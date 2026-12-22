@@ -148,10 +148,10 @@ internal fun openReached(
     try {
         val status = reach.named { nioStatus(it.toNio(), followLinks = true) }
         key = status.key
+        steps.onHeld()
         val type = status.info.type
         if (type == FileType.Symlink) throw linkRefusal(path)
         if (use.regularOnly && type != FileType.Regular) throw NotRegularFileFailure(type)
-        steps.onHeld()
         if (hold.madeAt == null && !steps.isMine(status.info)) {
             askAsCreating(path, followLinks, mode, use, status.key)
         }

@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
@@ -365,6 +366,44 @@ class PlantedLinksTest {
         withLinkSwitched(atLook = 2, hasOldFile = false, removeOld) { link, owners ->
             link.lockAs(owners).assertSuccess().use { assertEquals(Ok(Unit), it.check()) }
         }
+    }
+
+    @Test
+    fun `an append denied through a link another user replaced meanwhile is refused for the link`() {
+        if (systemLinkOwners == null || !chmodHere || effectiveUserId == ROOT) return println("nothing is denied here")
+        val link = links.make(dir / "app.log", Path("mine/log"))
+        var looks = 0
+        // Mine before the open and in the look right before it makes the file.
+        val owners = MadeUpOwners(owner = { if (++looks <= 2) ME else OTHER })
+        victims.chmod(0b101_000_000).assertSuccess()
+
+        val refused = try {
+            link.appendAs(owners).assertError<FileError.Inaccessible>()
+        } finally {
+            victims.chmod(0b111_000_000).assertSuccess()
+        }
+
+        assertEquals(SystemCause.Denied, refused.cause)
+        assertEquals(link, refused.path)
+    }
+
+    @Test
+    fun `an append through a link switched at every look ends in an error`() {
+        val owners = systemLinkOwners ?: return println("kern leaves following a link to this platform")
+        val link = links.make(dir / "app.log", Path("mine/0"))
+        var looks = 0
+        val restless = object : LinkOwners by owners {
+            override fun linkAt(path: Path): OwnedLink? = owners.linkAt(path)?.let {
+                OwnedLink(OsString("mine/${looks++ % 2}"), it.owner, it.folder)
+            }
+        }
+        for (name in listOf("0", "1")) (victims / name).writeRaw("kept")
+
+        val failed = link.appendAs(restless).assertError<FileError.WriteFailed>()
+
+        assertEquals(link, failed.path)
+        assertEquals("$link: replaced while it was being opened", failed.exception?.message)
+        for (name in listOf("0", "1")) assertEquals("kept", (victims / name).readRaw())
     }
 
     @Test

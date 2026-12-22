@@ -10,6 +10,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -98,6 +99,17 @@ class FileOpensJvmTest {
 
                 assertEquals("old", away.readRaw(), "$use, $left")
             }
+        }
+    }
+
+    @Test
+    fun `a link removed once it is held is one replaced meanwhile`() {
+        assumeTrue(procFoldersHere, "nothing is held here")
+        val link = dir / "link"
+        link.createSymlink(Path("file")).assertSuccess()
+
+        assertFailsWith<ReplacedMeanwhile> {
+            reached(link, OpenedFor.Appending) { fileCalls.delete(link, mustExist = true) }.fillAndClose()
         }
     }
 
