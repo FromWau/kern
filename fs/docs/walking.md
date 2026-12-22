@@ -553,7 +553,8 @@ and types, never what a file holds.
 
 #### Links in `dst`
 
-Everything done in `dst` goes through the `Writer`, so it stays below its root.
+Everything done in `dst` goes through the `Writer`, so it stays below its root. While another program changes `dst`,
+that holds on native Linux, macOS and iOS only, as [Known limits](known-limits.md) says of a `Writer`.
 
 Someone may leave a symlink in `dst` where the source has a folder or a file. That link stands in the entry's way. It
 is in the plan, and it is removed as a link just before the entry is placed. It is never written through.
