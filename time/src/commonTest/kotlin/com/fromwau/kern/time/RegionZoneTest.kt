@@ -16,12 +16,7 @@ class RegionZoneTest {
 
     private fun offsetSeconds(at: String): Int = offsetSeconds(Instant.parse(at))
 
-    private fun offsetOf(
-        zone: Zone,
-        at: Instant,
-    ): UtcOffset = zone.offsetAt(at)
-
-    private fun offsetSeconds(at: Instant): Int = offsetOf(vienna, at).totalSeconds
+    private fun offsetSeconds(at: Instant): Int = vienna.offsetAt(at).totalSeconds
 
     @Test
     fun `Vienna answers its offset in winter summer 2050 and 1850`() {
@@ -38,11 +33,11 @@ class RegionZoneTest {
         viennaTransitions.zip(ends).forEach { (val transition = first, val next = second) ->
             val at = transition.epochSecond
             val justBefore = Instant.fromEpochSeconds(at - 1)
-            assertEquals(transition.before, offsetOf(vienna, justBefore).totalSeconds, "before $at")
-            assertEquals(transition.after, offsetOf(vienna, Instant.fromEpochSeconds(at)).totalSeconds, "at $at")
+            assertEquals(transition.before, vienna.offsetAt(justBefore).totalSeconds, "before $at")
+            assertEquals(transition.after, vienna.offsetAt(Instant.fromEpochSeconds(at)).totalSeconds, "at $at")
             val middle = at + (next - at) / 2
             val inside = Instant.fromEpochSeconds(middle)
-            assertEquals(transition.after, offsetOf(vienna, inside).totalSeconds, "at $middle")
+            assertEquals(transition.after, vienna.offsetAt(inside).totalSeconds, "at $middle")
         }
     }
 
@@ -128,7 +123,7 @@ class RegionZoneTest {
     @Test
     fun `an alias of IANA is found with the rules of its zone`() {
         val calcutta = checkNotNull(timeZoneOf("Asia/Calcutta").getOrNull())
-        assertEquals(19800, offsetOf(calcutta, Instant.parse("2026-07-01T12:00:00Z")).totalSeconds)
+        assertEquals(19800, calcutta.offsetAt(Instant.parse("2026-07-01T12:00:00Z")).totalSeconds)
     }
 
     @Test
@@ -154,7 +149,7 @@ class RegionZoneTest {
     fun `a link keeps the name it was asked for and the rules of its zone`() {
         val pacific = checkNotNull(timeZoneOf("US/Pacific").getOrNull())
         assertEquals("US/Pacific", pacific.id)
-        assertEquals(-25200, offsetOf(pacific, Instant.parse("2026-07-01T12:00:00Z")).totalSeconds)
+        assertEquals(-25200, pacific.offsetAt(Instant.parse("2026-07-01T12:00:00Z")).totalSeconds)
     }
 
     @Test
@@ -169,7 +164,7 @@ class RegionZoneTest {
         val instant = LocalDateTime.parse("2026-10-25T02:30").toInstant(vienna)
         assertEquals(Instant.parse("2026-10-25T00:30:00Z"), instant)
         assertEquals(LocalDateTime.parse("2026-10-25T02:30"), instant.toLocalDateTime(vienna).getOrNull())
-        assertEquals(UtcOffset(hours = 2), offsetOf(vienna, instant))
+        assertEquals(UtcOffset(hours = 2), vienna.offsetAt(instant))
     }
 
     @Test

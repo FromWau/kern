@@ -3,9 +3,9 @@
 A time zone by name that answers alike on every Kotlin Multiplatform target, for IANA's zone names.
 
 kotlinx-datetime's `TimeZone.of("Europe/Vienna")` asks each platform's own database: the JDK's, the device's, the
-system's TZif files or none at all, so the same call answers differently from one host to the next, and throws on JS,
-wasmJs and WASI unless the program bundles a database. `timeZoneOf` finds the zone in one IANA table on every target
-and answers in kotlinx-datetime's types.
+system's TZif files or none at all. The same call may answer differently from one host to the next, and it throws on
+JS, wasmJs and WASI unless the program bundles a database. `timeZoneOf` finds the zone in one IANA table on every
+target and answers in kotlinx-datetime's types.
 
 **Targets:** JVM, Android, linuxX64, linuxArm64, mingwX64, macOS, iOS, tvOS, watchOS, and js, wasmJs and wasmWasi in
 Node.js, a browser or a WASI runtime.
@@ -70,9 +70,8 @@ kotlinx-datetime's `TimeZone.of` reads them.
 
 Every target answers from the IANA time zone database that
 [`kotlinx-datetime-zoneinfo`](https://github.com/Kotlin/kotlinx-datetime#timezone-databases) bundles, through its
-`TimeZoneContext.Bundled`. The table is the same on every target and does not depend on the system: a JVM, an Android
-device, a Linux distribution, Windows and a browser all hold the same zones with the same rules, and a host with no
-database, such as a WASI runtime, holds them too.
+`TimeZoneContext.Bundled`. The table does not depend on the system: a JVM, an Android device, Linux, Windows, a
+browser and a WASI runtime all answer with the same zones and the same rules.
 
 `time` brings in the release its version was built with. Its versions read `<IANA release>-spi.<kotlinx-datetime>`,
 such as `2026f-spi.0.9.0`. To get newer tzdata without a new `time`, declare a newer one yourself, built for the

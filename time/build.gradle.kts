@@ -7,10 +7,6 @@ description = "A time zone by name that answers alike on every Kotlin Multiplatf
     "database kotlinx-datetime-zoneinfo bundles."
 
 kotlin {
-    // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf under
-    // it. Re-applying it before the custom sets below keeps both.
-    applyDefaultHierarchyTemplate()
-
     kernAllTargets()
 
     sourceSets {
