@@ -1007,6 +1007,7 @@ public class Logger {
         if (wait != null && (wait.max.isNegative() || wait.max.isInfinite())) {
             return Err(ConfigError.Invalid(name, "the wait for room must be finite and not negative, was ${wait.max}"))
         }
+        (sink as? CheckedSink)?.settingsProblem?.let { return Err(ConfigError.Invalid(name, it)) }
         return Ok(settings)
     }
 }

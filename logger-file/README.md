@@ -3,7 +3,8 @@
 ## Quick start
 
 `FileSink` is the log file sink for [`kern:logger`](../logger/README.md). A log file stays when the app crashes, and
-logrotate can manage it. Every failure comes back as a typed `FileError` from [`kern:fs`](../fs/docs/types.md).
+logrotate can manage it, or the sink [rolls it by size](#rolling-by-size) itself. Every failure comes back as a typed
+`FileError` from [`kern:fs`](../fs/docs/types.md).
 
 **Targets:** JVM, Android, linuxX64.
 
@@ -27,7 +28,7 @@ fun main() {
 }
 ```
 
-The rest of this page covers the two ways to make a `FileSink`, how lines are written, failures and rotation.
+The rest of this page covers the two ways to make a `FileSink`, how lines are written, failures, rolling and rotation.
 
 ## Add to your build
 
@@ -55,8 +56,8 @@ is rotated or deleted.
 
 There are two ways to make a `FileSink`. Pick by who owns the folder.
 
-**Your app's own log.** `FileSink(writer, name, format, sinkName, onFailure, capacity, drop)` appends to the file
-`name` below the writer's root. Use it for your app's log in `dirs.state`.
+**Your app's own log.** `FileSink(writer, name, format, sinkName, onFailure, capacity, drop, rolling)` appends to the
+file `name` below the writer's root. Use it for your app's log in `dirs.state`.
 
 - The folders on the way keep to that root.
 - A symlink planted at `name` is replaced by a new file. It is never written through.
@@ -84,7 +85,8 @@ state.close()
 - `getOrElse` and `onError` come from [`kern:result`](../result/README.md#consuming-one), along with `onSuccess`
   and `isError()`.
 
-**A file the user picked.** `FileSink(path, format, name, onFailure, capacity, drop)` appends to the file at `path`.
+**A file the user picked.** `FileSink(path, format, name, onFailure, capacity, drop, rolling)` appends to the file at
+`path`.
 
 - You hand over a finished kern `Path`, and kern opens exactly that.
 - It never expands a `~` and never picks a folder of its own.
@@ -99,6 +101,7 @@ Only the file is required. The rest has defaults:
 | `onFailure` | `SinkFailure.Retry()`   |
 | `capacity`  | 10,000                  |
 | `drop`      | `DropPolicy.LeastSevere`     |
+| `rolling`   | `null`, one file that is never rolled |
 
 `format` is `LogFormat.TEXT` for a person. It is `LogFormat.JSON` for a log shipper, with one object per line. The
 logger's README describes [both](../logger/README.md#line-formats). A log file is never coloured.
@@ -157,6 +160,49 @@ when (val error = installed.health.value.lastError) {
     else -> Unit
 }
 ```
+
+## Rolling by size
+
+Without logrotate, a log grows until the disk is full. `rolling` keeps it small:
+
+```kotlin
+val file = FileSink(state, "app.log", rolling = Rolling(maxBytes = 10_000_000, keep = 5))
+```
+
+- Before an entry that would take `app.log` past `maxBytes`, `app.log` becomes `app.log.1`, `app.log.1` becomes
+  `app.log.2`, and so on up to `app.log.5`. The old `app.log.5` is replaced. Then a new `app.log` starts.
+- So the log and its old files take about `maxBytes` times `keep + 1`, here 60 MB.
+- An entry larger than `maxBytes` is not cut. It gets a file of its own.
+- A file that is already too large when the sink starts is moved before the first entry.
+- It is off by default. There is no compression, and no rolling by day.
+- `Log.configure` refuses a `maxBytes` or a `keep` below 1 as `ConfigError.Invalid`.
+- After you lower `keep`, the files with a higher number stay. Delete them yourself.
+
+**Use `rolling` or logrotate, not both.** They use the same names, and logrotate does not know the sink's lock, so one
+could replace a file the other just moved.
+
+**A roll that fails loses no line**, such as in a folder you may not write to. The sink writes on to the file it has
+open and tries again every second.
+
+- The first failed roll is told on standard error, with its `FileError`. The next one is told only after a roll worked.
+- No entry failed, so `health` does not change.
+- When the file was moved but no new one can be opened, the sink writes on to the moved file, `app.log.1`.
+
+**A crash in the middle of a roll loses no file.** A file is only ever moved to a free number, but for the oldest one.
+The next roll goes on where the last one stopped.
+
+**Several processes may roll one log.** Only one does it at a time.
+
+- They agree by a lock on `.app.log.lock`, a small file beside the log that stays there. Where it cannot be locked, or
+  another holds it for more than a second, the roll fails as above.
+- Give each of them the same `rolling`.
+- Each looks at the file every ~100 ms, so a file can pass `maxBytes` by what the others write in that time.
+
+What is at a number already:
+
+- A link is moved or replaced as a link. What it leads to is never written.
+- A folder, FIFO or device is left alone, and the roll fails with `NotRegularFile`.
+- For a `FileSink(path)` on a link, the numbered files lie beside the file the link leads to, and the link stays.
 
 ## Rotation and deletion
 

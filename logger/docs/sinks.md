@@ -14,7 +14,8 @@ It returns a `Result<Unit, ConfigError>`. On an error nothing changes:
 
 - `ConfigError.NameTaken`: two sinks in the new list share a name, or one sink is listed twice.
 - `ConfigError.Invalid`: a new sink's capacity is below one, its backoff is negative, its `DropPolicy.Wait` is
-  negative or infinite, or any sink's `tags` hold a tag with an empty part, such as `net.`.
+  negative or infinite, a `FileSink`'s `rolling` has a value below one, or any sink's `tags` hold a tag with an empty
+  part, such as `net.`.
 
 Your lambda runs once, on your thread, and one `configure` at a time. So two calls from different threads never undo
 each other's change, and only another `configure` waits for a lambda that takes long. Until it returns, logging goes on
@@ -120,7 +121,7 @@ Each built-in sink is a class, so you can read back what it was built with. Ever
 | `PlatformSink`| `name = "platform"`, `onFailure = SinkFailure.Drop()`, `capacity = 10_000`, `drop = DropPolicy.LeastSevere` |
 | `StdoutSink`  | `format = LogFormat.TEXT`, `color = ColorMode.AUTO`, `name = "stdout"`, then `onFailure`, `capacity`, `drop` as above |
 | `StderrSink`  | the same as `StdoutSink`, with `name = "stderr"`                                                      |
-| `FileSink`    | `path`, `format = LogFormat.TEXT`, `name = "file:<path>"`, `onFailure = SinkFailure.Retry()`, then `capacity`, `drop` as above |
+| `FileSink`    | `path`, `format = LogFormat.TEXT`, `name = "file:<path>"`, `onFailure = SinkFailure.Retry()`, then `capacity`, `drop` as above, `rolling = null` |
 
 Pass `name` to add two of one kind. A name is free again in the same change that removes its sink.
 

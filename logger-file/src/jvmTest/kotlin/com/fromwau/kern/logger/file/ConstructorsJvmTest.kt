@@ -21,6 +21,7 @@ class ConstructorsJvmTest {
             SinkFailure::class.java,
             Int::class.java,
             DropPolicy::class.java,
+            Rolling::class.java,
         )
         val byWriter = listOf(
             Writer::class.java,
@@ -30,6 +31,7 @@ class ConstructorsJvmTest {
             SinkFailure::class.java,
             Int::class.java,
             DropPolicy::class.java,
+            Rolling::class.java,
         )
         assertEquals(setOf(byPath, byWriter), constructors.map { it.parameterTypes.toList() }.toSet())
     }

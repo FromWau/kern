@@ -6,6 +6,7 @@ import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.Writer
 import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.logger.BatchSink
+import com.fromwau.kern.logger.CheckedSink
 import com.fromwau.kern.logger.DropPolicy
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogFormat
@@ -13,6 +14,7 @@ import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.logger.lineRenderer
+import com.fromwau.kern.logger.reportBySink
 import com.fromwau.kern.logger.reportDroppedBySink
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
@@ -20,10 +22,15 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.result.onError
+import com.fromwau.kern.result.onSuccess
+import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -32,6 +39,9 @@ import kotlinx.atomicfu.locks.withLock
 
 /** How long a [FileSink] trusts that its path still names the file it has open. */
 internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
+
+/** How long a [FileSink] writes on after a roll that failed before it tries again. */
+internal val ROLL_RETRY_INTERVAL: Duration = 1.seconds
 
 /**
  * Appends each entry to the file at [path], already resolved by you: kern opens exactly that path, never expands a
@@ -57,8 +67,14 @@ internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
  * every ~100 ms, and starts a new file at [path]. Lines written to a moved file before then stay in it. Lines written
  * to a deleted file in the ~100 ms before the deletion was noticed, up to [capacity] of them, are written again at
  * the start of the new file; any beyond that are counted as dropped. Lines written before that window went with the
- * deleted file: they are neither written again nor counted as dropped. The JVM on Windows opens the file so that no
- * other process can move or delete it until the sink is closed.
+ * deleted file: they are neither written again nor counted as dropped.
+ *
+ * With [rolling], the sink moves a full file away itself, as [Rolling] describes. Use that or logrotate, not both. A
+ * roll that fails, such as in a folder you may not write to, loses nothing: the sink writes on to the file it has
+ * open, says so once on standard error and tries again every second. A numbered file may be read, moved or deleted at
+ * any time.
+ *
+ * The JVM on Windows opens the file so that no other process can move or delete it until the sink is closed.
  *
  * A failure is [SinkError.Dropped] carrying kern:fs's [FileError]: [FileError.WriteFailed] with its cause for a
  * refused write, such as on a full disk, [FileError.PartlyWritten] for a write cut short, and
@@ -76,6 +92,8 @@ internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
  *   typed, pass [SinkFailure.Drop], so a path that cannot be opened does not hold up a close for its whole timeout.
  * @param capacity how many entries may wait for the file, and how many lines of a deleted file are written again.
  * @param drop which waiting entry gives way when more than [capacity] wait.
+ * @param rolling the size at which the sink starts a new file, and how many old ones it keeps; null, the default, for
+ *   one file that is never rolled.
  */
 public class FileSink(
     public val path: Path,
@@ -84,7 +102,8 @@ public class FileSink(
     override val onFailure: SinkFailure = SinkFailure.Retry(),
     override val capacity: Int = 10_000,
     override val drop: DropPolicy = DropPolicy.LeastSevere,
-) : BatchSink {
+    public val rolling: Rolling? = null,
+) : BatchSink, CheckedSink {
     /**
      * Appends each entry to the file [name] below [writer]'s root, through [writer], as the way for an app's own log in
      * one of its folders: the folders on the way keep to the writer's root, and a symlink planted at [name] is
@@ -114,14 +133,22 @@ public class FileSink(
         onFailure: SinkFailure = SinkFailure.Retry(),
         capacity: Int = 10_000,
         drop: DropPolicy = DropPolicy.LeastSevere,
-    ) : this(writer.root / name, format, sinkName, onFailure, capacity, drop) {
+        rolling: Rolling? = null,
+    ) : this(writer.root / name, format, sinkName, onFailure, capacity, drop, rolling) {
         // The sink notices a moved or deleted file itself, so each reopen is one more plain open through the writer.
         openFile = { writer.openAppend(name, replaceLink = true) }
+        rollCalls = WriterRollCalls(writer, name)
     }
 
     // Test seams, set before the sink is configured. Kept out of the constructor, which a user's mistyped call lists.
     internal var timeSource: TimeSource = TimeSource.Monotonic
     internal var openFile: (Path) -> Result<AppendFile, FileError> = { it.openAppend() }
+    internal var rollCalls: RollCalls = PathRollCalls(path)
+
+    @InternalKernApi
+    override val settingsProblem: String? get() = rolling?.problem
+
+    private val limit: Rolling? = rolling?.takeIf { it.problem == null }
 
     // One FileSink may be in two loggers, each with its own worker.
     private val lock = reentrantLock()
@@ -130,6 +157,19 @@ public class FileSink(
 
     // Set whenever a file is opened, and read only while one is.
     private lateinit var nextCheck: TimeMark
+
+    // How large the open file is, kept only for rolling: looked up with each check of the path, and counted in between.
+    private var size = 0L
+
+    // Set by a roll that did not happen, which waits until then.
+    private var nextRoll: TimeMark? = null
+    private var rollFailing = false
+
+    // Since when another holds the lock a roll takes, which takes it far less than a second to roll.
+    private var busySince: TimeMark? = null
+
+    // Set once the open file was moved to its number but no new one could be opened, so it is still the one written.
+    private var rolledAway = false
 
     // Set by a failed append, which may have left part of a line behind for the next one to end.
     private var lastAppendFailed = false
@@ -187,7 +227,7 @@ public class FileSink(
     }
 
     private fun line(entry: LogEntry, config: SinkConfig) =
-        Line("${render(entry, config.timestamp)}\n", entry.timestamp, entry)
+        Line("${render(entry, config.timestamp)}\n".encodeUtf8(), entry.timestamp, entry)
 
     private fun appendLines(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError> {
         val failure = lock.withLock {
@@ -274,19 +314,140 @@ public class FileSink(
      * since finding the path names another file than the one a line was cut in puts that line back among them.
      */
     private fun append(lines: () -> List<Line>): FileError? = when (val opened = open()) {
-        is Result.Success -> appendTo(opened.value, lines())
+        is Result.Success -> appendRolling(opened.value, lines())
         is Result.Error -> {
             lastAppendFailed = true
             opened.error
         }
     }
 
+    /**
+     * Appends [lines] to [open] in one write, unless the file is full before the last: then the rest goes to the next
+     * file. When one of several writes fails, the retry of the batch leaves out the lines of those before it.
+     */
+    private fun appendRolling(
+        open: AppendFile,
+        lines: List<Line>,
+    ): FileError? {
+        var handle = open
+        var rest = lines
+        while (true) {
+            val next = rest.firstOrNull()
+            val rolled = if (next != null && isFullFor(next)) roll(handle, next) else Ok(handle)
+            val failure = when (rolled) {
+                is Result.Success -> {
+                    handle = rolled.value
+                    val fitting = rest.subList(0, countThatFits(rest))
+                    appendTo(handle, fitting).also { if (it == null) rest = rest.subList(fitting.size, rest.size) }
+                }
+                is Result.Error -> rolled.error
+            }
+            if (failure != null) {
+                lines.subList(0, lines.size - rest.size).forEach { landed += Landed(it.entry) }
+                return failure
+            }
+            if (rest.isEmpty()) return null
+        }
+    }
+
+    /** Whether [next] would take the open file past the limit. An empty file takes any entry, however large. */
+    private fun isFullFor(next: Line): Boolean {
+        val most = limit?.maxBytes ?: return false
+        // The rest of a cut line may go only into the file it began in, so that file is not left before it is in.
+        return cut == null && size > 0 && size + next.bytes.size > most && mayRoll()
+    }
+
+    private fun mayRoll(): Boolean = nextRoll?.hasNotPassedNow() != true
+
+    /** How many of [lines] go into the open file before the next roll: at least one, and all while none may happen. */
+    private fun countThatFits(lines: List<Line>): Int {
+        val most = limit?.maxBytes ?: return lines.size
+        if (lines.isEmpty() || !mayRoll()) return lines.size
+        var total = size + (cut?.left?.size ?: 0)
+        if (rewriteKept) kept.drop(rewritten).forEach { total += it.bytes.size }
+        val firstOver = lines.indexOfFirst { line ->
+            total += line.bytes.size
+            total > most
+        }
+        return if (firstOver < 0) lines.size else maxOf(firstOver, 1)
+    }
+
+    /**
+     * Moves the file [handle] has open to its number and returns a new one at [path], or [handle] itself to write on
+     * where that did not work. An error is one the old file reported only as it was closed.
+     */
+    private fun roll(
+        handle: AppendFile,
+        next: Line,
+    ): Result<AppendFile, FileError> {
+        val keep = limit?.keep ?: return Ok(handle)
+        val files = rollCalls.files().getOrElse { return putOff(handle, it) }
+        val lock = files.tryLock().getOrElse { error ->
+            val since = busySince ?: timeSource.markNow().also { busySince = it }
+            if (error !is FileError.LockBusy || since.elapsedNow() >= ROLL_RETRY_INTERVAL) return putOff(handle, error)
+            // Another process rolls the log right now, which the next look at the path shows.
+            nextRoll = timeSource.markNow() + FILE_CHECK_INTERVAL
+            return Ok(handle)
+        }
+        busySince = null
+        lock.use {
+            val state = handle.state().getOrElse { return putOff(handle, it) }
+            if (state != AppendState.Same) {
+                nextCheck = timeSource.markNow()
+                return open()
+            }
+            // Another process or `copytruncate` may have changed the size since it was looked up.
+            measure()
+            if (!isFullFor(next)) return Ok(handle)
+            files.shift(keep).onError { return putOff(handle, it) }
+        }
+        rolledAway = true
+        settleKept(AppendState.Moved)
+        return openNext(handle)
+    }
+
+    /** Opens a new file at [path] in place of [handle], which was moved to its number and is written on until then. */
+    private fun openNext(handle: AppendFile): Result<AppendFile, FileError> {
+        val next = openFile(path).getOrElse { return putOff(handle, it) }
+        val failure = closeHandle()
+        hold(next)
+        nextRoll = null
+        rollFailing = false
+        return if (failure == null) Ok(next) else Err(failure)
+    }
+
+    /** Leaves the roll that failed with [error] for later and writes on to [handle]. */
+    private fun putOff(
+        handle: AppendFile,
+        error: FileError,
+    ): Result<AppendFile, FileError> {
+        nextRoll = timeSource.markNow() + ROLL_RETRY_INTERVAL
+        if (!rollFailing) reportBySink("could not roll its file, so it writes on to it and tries again later: $error")
+        rollFailing = true
+        return Ok(handle)
+    }
+
+    private fun hold(opened: AppendFile) {
+        file = opened
+        nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
+        busySince = null
+        size = 0
+        measure()
+    }
+
+    /** Looks up how large the open file is; one that cannot be looked up counts on from what is known. */
+    private fun measure() {
+        if (limit != null) rollCalls.size().onSuccess { size = it }
+    }
+
     /** Appends [newLines] to [handle] in one write, after what [pieces] says must come first. */
     private fun appendTo(handle: AppendFile, newLines: List<Line>): FileError? {
         val pieces = handle.pieces(newLines)
-        val failure = handle.append(pieces.bytes()).errorOrNull()
+        val bytes = pieces.bytes()
+        val failure = handle.append(bytes).errorOrNull()
         if (failure != null) {
             lastAppendFailed = true
+            size += (failure as? FileError.PartlyWritten)?.written ?: 0L
             val state = handle.state().getOrNull()
             settleWritten(pieces, (failure as? FileError.PartlyWritten)?.written ?: 0L, state)
             // A lookup that fails keeps a cut line's file, as open does, so its kept lines wait for the next lookup.
@@ -298,6 +459,7 @@ public class FileSink(
             }
             return failure
         }
+        size += bytes.size
         lastAppendFailed = false
         rewriteKept = false
         rewritten = 0
@@ -377,12 +539,21 @@ public class FileSink(
 
     private fun open(): Result<AppendFile, FileError> {
         file?.let { open ->
+            if (rolledAway) {
+                if (cut != null || !mayRoll()) return Ok(open)
+                val isDeleted = open.state().getOrNull() == AppendState.Deleted
+                settleKept(if (isDeleted) AppendState.Deleted else AppendState.Moved)
+                return openNext(open)
+            }
             // The rest of a cut line may go only into the file it began in, so that is checked every time.
             if (cut == null && nextCheck.hasNotPassedNow()) return Ok(open)
             val looked = open.state()
             val state = looked.getOrNull()
             if (looked.keepsFile()) {
-                if (state == AppendState.Same) settleKept(state)
+                if (state == AppendState.Same) {
+                    settleKept(state)
+                    measure()
+                }
                 nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
                 return Ok(open)
             }
@@ -392,10 +563,7 @@ public class FileSink(
         }
 
         val opened = openFile(path)
-        if (opened is Result.Success) {
-            file = opened.value
-            nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
-        }
+        if (opened is Result.Success) hold(opened.value)
         return opened
     }
 
@@ -462,8 +630,8 @@ public class FileSink(
             rest != null -> add(Piece(rest.left, rest.line, Kind.Rest))
             lastAppendFailed && !endsWithNewline() -> add(Piece("\n".encodeUtf8(), null, Kind.Rest))
         }
-        if (rewriteKept) kept.drop(rewritten).forEach { add(Piece(it.text.encodeUtf8(), it, Kind.Rewrite)) }
-        lines.forEach { add(Piece(it.text.encodeUtf8(), it, Kind.New)) }
+        if (rewriteKept) kept.drop(rewritten).forEach { add(Piece(it.bytes, it, Kind.Rewrite)) }
+        lines.forEach { add(Piece(it.bytes, it, Kind.New)) }
     }
 
     private fun List<Piece>.bytes(): ByteArray {
@@ -487,12 +655,13 @@ public class FileSink(
     private fun closeHandle(): FileError? {
         val failure = file?.finish()?.errorOrNull()
         file = null
+        rolledAway = false
         // Only the file it began in may take the rest of a cut line.
         dropRest()
         return failure
     }
 
-    private class Line(val text: String, val at: Instant, val entry: LogEntry)
+    private class Line(val bytes: ByteArray, val at: Instant, val entry: LogEntry)
 
     /** [entry] told apart by identity, since two entries logged alike are equal yet each is its own line. */
     private class Landed(val entry: LogEntry) {

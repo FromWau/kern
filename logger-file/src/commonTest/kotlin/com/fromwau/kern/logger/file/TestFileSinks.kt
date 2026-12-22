@@ -94,8 +94,9 @@ internal fun testFileSink(
     capacity: Int = 10_000,
     onFailure: SinkFailure = SinkFailure.Retry(),
     timeSource: TimeSource = TimeSource.Monotonic,
+    rolling: Rolling? = null,
     openFile: (Path) -> Result<AppendFile, FileError> = { it.openAppend() },
-): FileSink = FileSink(path, onFailure = onFailure, capacity = capacity).also {
+): FileSink = FileSink(path, onFailure = onFailure, capacity = capacity, rolling = rolling).also {
     it.timeSource = timeSource
     it.openFile = openFile
 }
