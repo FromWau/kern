@@ -28,7 +28,7 @@ import kotlinx.datetime.zoneinfo.Bundled
  *
  * @return the zone, or [TimeZoneError.Unknown] for a name the database lacks or an offset past 18 hours.
  */
-public fun timeZoneOf(name: String): Result<TimeZone, TimeZoneError> {
+public fun timeZoneOf(name: String): Result<TimeZone, TimeZoneError.Unknown> {
     val zone = TimeZoneContext.Bundled.getOrNull(name) ?: return Err(TimeZoneError.Unknown(name))
     return Ok(zone)
 }
