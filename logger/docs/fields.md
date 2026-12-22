@@ -85,4 +85,6 @@ private val log = Log.tag("Checkout").fields { MDC.getCopyOfContextMap().orEmpty
 ```
 
 The block runs on the thread that logs, so it sees that thread's `MDC`. In a coroutine, which may change threads, add
-`MDCContext()` from `kotlinx-coroutines-slf4j` to its context.
+`MDCContext()` from `kotlinx-coroutines-slf4j` to its context. It puts back the values it was made with each time the
+coroutine resumes, so an `MDC.put` inside the coroutine is lost at its next suspension. To keep it,
+run the code after the `MDC.put` in `withContext(MDCContext())`.
