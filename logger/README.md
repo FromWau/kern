@@ -136,6 +136,7 @@ such as a copy of a list rather than the list itself.
   and kind of throw for each sink. Each sink reports at most 64 of these, a throwable's stack trace that throws
   included. Past that it reports none, so one broken value logged in many shapes cannot flood the other sinks.
 - A key passed twice keeps its last value.
+- A null key, which a Java map can hold, is written as `null`.
 
 To add the same fields to every entry, such as a request id, make a logger with `fields { }`:
 

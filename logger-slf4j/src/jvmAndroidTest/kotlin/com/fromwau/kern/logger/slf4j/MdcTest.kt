@@ -64,6 +64,23 @@ class MdcTest {
     }
 
     @Test
+    fun `a null key in a context map is the field null and costs no other entry`() {
+        val sink = onlySink()
+        val log = LoggerFactory.getLogger("app.Service")
+
+        MDC.setContextMap(HashMap<String?, String?>().apply { put(null, "v") })
+        log.info("odd")
+        MDC.clear()
+        log.info("behind")
+
+        assertEquals(
+            listOf("odd" to mapOf<String, Any?>("null" to "v"), "behind" to emptyMap()),
+            sink.written().map { it.message to it.fields },
+        )
+        removeSinks()
+    }
+
+    @Test
     fun `a new thread starts empty`() {
         MDC.put("a", "1")
         MDC.pushByKey("s", "1")
