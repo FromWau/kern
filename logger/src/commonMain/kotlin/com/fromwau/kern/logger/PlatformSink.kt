@@ -13,7 +13,7 @@ public class PlatformSink(
     override val name: String = "platform",
     override val onFailure: SinkFailure = SinkFailure.Drop(),
     override val capacity: Int = 10_000,
-    override val drop: DropPolicy = DropPolicy.OLDEST,
+    override val drop: DropPolicy = DropPolicy.LeastSevere,
 ) : LogSink {
     private val writer = platformWriter()
 

@@ -9,3 +9,5 @@ internal actual fun <T> runBlockingOrNull(block: suspend () -> T): T? = try {
     Thread.currentThread().interrupt()
     null
 }
+
+internal actual fun threadMayWait(): Boolean = !Thread.currentThread().isInterrupted

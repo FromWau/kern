@@ -72,7 +72,7 @@ public class SentrySink(
     public val user: String? = null,
     override val onFailure: SinkFailure = SinkFailure.Drop(backoff = Duration.ZERO),
     override val capacity: Int = 10_000,
-    override val drop: DropPolicy = DropPolicy.OLDEST,
+    override val drop: DropPolicy = DropPolicy.LeastSevere,
 ) : LogSink {
     @OptIn(InternalKernApi::class)
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {

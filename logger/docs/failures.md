@@ -16,8 +16,43 @@ Part of [`logger`](../README.md).
 Each sink queues up to `capacity` entries, 10,000 by default. When the queue is full, `drop` decides which entry gives
 way:
 
-- `DropPolicy.OLDEST`, the default, keeps the most recent context.
-- `DropPolicy.NEWEST` keeps the lead-up to the failure.
+- `DropPolicy.LeastSevere`, the default, gives up the oldest of the least severe entries waiting, so an `ERROR`
+  outlives a flood of `DEBUG`. An arriving entry less severe than every waiting one is itself dropped.
+- `DropPolicy.Oldest` gives up the oldest entry whatever its level. It keeps the most recent context.
+- `DropPolicy.Newest` gives up the arriving entry. It keeps the lead-up to the failure.
+- `DropPolicy.Wait(max)` makes the log call wait for room, for at most `max`. Then it drops as `LeastSevere` does.
+
+The entries that stay are written in the order they were logged.
+
+### Waiting for room
+
+Choose `Wait` where a slower app is better than a missing line, such as an audit log or a batch job:
+
+```kotlin
+val audit = LogSink("audit", drop = DropPolicy.Wait(max = 200.milliseconds)) { entry, _ ->
+    store.append(entry.message)
+    Ok(Unit)
+}
+```
+
+The log call then blocks its thread, so do not use `Wait` for a sink your main thread logs to. `configure` refuses a
+`max` that is negative or infinite.
+
+A sink that hangs costs your app one wait, not one per line. Once a call has waited `max` in which the sink took
+nothing, later calls drop at once, until the sink takes an entry again.
+
+Some calls never wait, since the sink could be waiting for them. They drop as `LeastSevere` does at once:
+
+- a log call from inside a sink's `write` or `close`,
+- a log call from inside the `configure` lambda, or from a collector the logger resumes in place,
+- the replay that ends a hold,
+- any call on JS and Wasm, where a thread cannot wait,
+- a call on an interrupted JVM thread, or one interrupted while it waits. The thread keeps its interrupt.
+
+The logger cannot see every way back to itself. When a sink's `write` needs a lock your code holds while it logs, the
+call waits its whole `max`.
+
+### The warning in the log
 
 Once the sink takes a write again after dropping entries, a warning in their place says how many and when:
 

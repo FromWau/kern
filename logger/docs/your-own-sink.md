@@ -61,7 +61,7 @@ The interface's members:
 | `name`                 | none, required      | as for the lambda form                                               |
 | `onFailure`            | `SinkFailure.Drop()`| as above                                                             |
 | `capacity`             | `10_000`            | as above                                                             |
-| `drop`                 | `DropPolicy.OLDEST` | as above                                                             |
+| `drop`                 | `DropPolicy.LeastSevere` | as above                                                        |
 | `write(entry, config)` | none, required      | writes one entry; returns `Ok(Unit)` or `Err(SinkError)`             |
 | `close()`              | returns `Ok(Unit)`  | releases what the sink holds open; returns `Ok(Unit)` or an `Err`    |
 

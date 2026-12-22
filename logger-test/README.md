@@ -93,7 +93,7 @@ class CheckoutTest {
 
 `assertSuccess()` comes from [`kern:result-test`](../result/README.md#testing).
 
-A `TestSink` takes every sink's defaults: a `capacity` of 10,000, `DropPolicy.OLDEST` and `SinkFailure.Drop()`.
+A `TestSink` takes every sink's defaults: a `capacity` of 10,000, `DropPolicy.LeastSevere` and `SinkFailure.Drop()`.
 
 Its level is the one its `ConfiguredSink` gives it. `ConfiguredSink(sink)` alone takes `INFO` and above, so pass
 `SinkConfig(LogLevel.VERBOSE)` to see every entry.
@@ -126,7 +126,8 @@ of them in one logger.
 
 ### Details: a flood
 
-Under a flood a `TestSink` drops like any sink. Once 10,000 entries wait for it, each new one pushes out the oldest.
+Under a flood a `TestSink` drops like any sink. Once 10,000 entries wait for it, each new one pushes out the oldest
+of the least severe.
 Its name is its only parameter, so its capacity cannot be raised.
 
 The drop shows when the logger closes. `close()` returns a `CloseError` with `Lost(count)` under the sink's name.

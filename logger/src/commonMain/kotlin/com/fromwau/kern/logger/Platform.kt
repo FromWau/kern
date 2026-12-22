@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlin.time.Duration
 
 /** Writes one line about the logger's own failure where an operator looks first: standard error. */
 internal expect fun reportToStandardError(message: String)
@@ -30,3 +31,20 @@ internal expect val threadsCanWait: Boolean
 
 /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
 internal expect var currentWriter: InstalledSink?
+
+/** Whether this thread is inside a lock of a logger's, which a sink's worker may need to go on. */
+internal expect var holdsLoggerLock: Boolean
+
+/** Whether the calling thread can wait: never on JS and Wasm, nor while it is interrupted on the JVM. */
+internal expect fun threadMayWait(): Boolean
+
+/** The calling thread, for another to wake. */
+internal expect fun currentParkableThread(): ParkableThread
+
+internal interface ParkableThread {
+    /** Blocks this thread, which must be the calling one, for at most [limit]. May return early for no reason. */
+    fun park(limit: Duration)
+
+    /** Ends the [park] running, or else the next one at once. */
+    fun unpark()
+}

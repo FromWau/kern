@@ -85,8 +85,9 @@ app, and should keep logging up to the crash. It catches loudly. A message block
 field's `toString()` or a throwable's `message` that throws is written with its stack trace to standard error and to
 every other sink, as an `ERROR` entry tagged `kern.logger`. `configure` is setup, not logging, and catches nothing.
 
-A log call never suspends and never throws, from any thread. It never waits for a sink to write. It may wait briefly for
-a lock while it queues the entry, and while a hold is on.
+A log call never suspends and never throws, from any thread. It never waits for a sink to write, unless you give that
+sink [`DropPolicy.Wait`](docs/failures.md#waiting-for-room). It may wait briefly for a lock while it queues the entry,
+and while a hold is on.
 
 ### Fields
 
@@ -223,7 +224,7 @@ Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(crashes, SinkConfig(le
 | `name`      | none, required       | the sink's name in `Log.sinks`, errors and health; unique within a config       |
 | `onFailure` | `SinkFailure.Drop()` | what a failed write leads to, see [Failures](#failures)                         |
 | `capacity`  | `10_000`             | how many entries may wait for the sink                                          |
-| `drop`      | `DropPolicy.OLDEST`  | which waiting entry gives way when the queue is full                            |
+| `drop`      | `DropPolicy.LeastSevere` | which entry gives way [when the queue is full](docs/failures.md#a-full-queue) |
 | the lambda  | none, required       | writes one entry, given its settings; returns `Ok(Unit)` or `Err(SinkError)`    |
 
 Your sink is handed a `LogEntry` as data: `timestamp`, `tag`, `level`, `message`, `fields`, `throwable` and `error`. It

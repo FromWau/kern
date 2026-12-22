@@ -63,7 +63,7 @@ class RecordingSinkTest {
             "remote",
             onFailure = SinkFailure.Retry(backoff = 2.seconds),
             capacity = 5,
-            drop = DropPolicy.NEWEST,
+            drop = DropPolicy.Newest,
         ) { _, _ -> Ok(Unit) }
 
         val recording = RecordingSink(delegate)
@@ -71,7 +71,7 @@ class RecordingSinkTest {
         assertEquals("remote", recording.name)
         assertEquals(SinkFailure.Retry(backoff = 2.seconds), recording.onFailure)
         assertEquals(5, recording.capacity)
-        assertEquals(DropPolicy.NEWEST, recording.drop)
+        assertEquals(DropPolicy.Newest, recording.drop)
         assertSame(delegate, recording.delegate)
     }
 

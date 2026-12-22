@@ -12,7 +12,6 @@ import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +21,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlin.concurrent.atomics.AtomicInt
@@ -35,7 +33,6 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -51,11 +48,8 @@ internal const val MAX_BATCH = 256
 /** How many different throws one sink reports from rendering and givenUp; past that they only flood the others. */
 private const val MAX_THROW_REPORTS = 64
 
-/** No overflow timestamp recorded. */
-private const val NO_TIME = Long.MIN_VALUE
-
 /** One call writing [batch] into a sink, told apart from the next even when a retry writes the same batch. */
-private class Write(val batch: List<LogEntry>) {
+private class Write(val batch: Batch) {
     val started: TimeMark = TimeSource.Monotonic.markNow()
 }
 
@@ -132,18 +126,9 @@ public class InstalledSink internal constructor(
     private val mutableConfig = MutableStateFlow(config)
     private val mutableHealth = MutableStateFlow(SinkHealth())
 
-    // DROP_LATEST would discard the newest without calling onUndeliveredElement, so a full queue refuses the send
-    // instead, and offer counts that as the drop.
-    private val queue = Channel<LogEntry>(
-        capacity = capacity,
-        onBufferOverflow = if (drop == DropPolicy.OLDEST) BufferOverflow.DROP_OLDEST else BufferOverflow.SUSPEND,
-        onUndeliveredElement = ::undelivered,
-    )
-
-    // Every entry accepted is settled once, written or dropped, so flush waits on these instead of a queue size.
-    // progress is bumped only while someone waits, so settling an entry takes no lock otherwise.
-    private val accepted = AtomicLong(0)
-    private val settled = AtomicLong(0)
+    // Every entry it accepts is settled once, written or dropped, so flush waits on that instead of a queue size.
+    // progress is bumped only while someone waits, so settling an entry costs little otherwise.
+    private val queue = EntryQueue(capacity, drop, onDropped = { countLost(1) })
     private val waiters = AtomicInt(0)
     private val progress = MutableStateFlow(0L)
 
@@ -156,11 +141,6 @@ public class InstalledSink internal constructor(
     // that put part of it in already leaves that part out. Entries dropped since go into a later gap entry.
     private var failedGapEntry: GapEntry? = null
     private val throwReports = mutableSetOf<String>()
-
-    // What a full queue dropped, counted without a lock by the log calls and folded into gap and health later.
-    private val overflowed = AtomicLong(0)
-    private val overflowFrom = AtomicLong(NO_TIME)
-    private val overflowTo = AtomicLong(NO_TIME)
 
     private val batches = sink as? BatchSink
 
@@ -185,7 +165,7 @@ public class InstalledSink internal constructor(
     private var abandoning = 0
     private var abandons = 0L
     private var droppedByClose = 0L
-    private var retryWaiting: List<LogEntry>? = null
+    private var retryWaiting: Batch? = null
     private var retryClaimed = false
 
     // Guards life, every read of it included, and the stall watch. Never held while taking callLock. A state
@@ -246,7 +226,7 @@ public class InstalledSink internal constructor(
      * plus one, or plus 256 for a `FileSink`, which writes up to that many at once.
      */
     public val queued: Int
-        get() = (accepted.load() - settled.load()).toInt()
+        get() = queue.size
 
     /** How many dropped entries the gap entries not yet written will report. */
     internal val pendingGap: Long
@@ -307,18 +287,15 @@ public class InstalledSink internal constructor(
                         }
                         break
                     }
-                    val entry = queue.tryReceive().getOrNull()
-                    if (entry != null) {
-                        deliver(batchFrom(entry))
+                    val batch = queue.take(limit = if (batches == null) 1 else MAX_BATCH)
+                    if (batch != null) {
+                        deliver(batch)
                         closeIfRequested()
                     } else if (isDrainedAndRetired()) {
                         // Added back while that close ran: the next entry reopens what the sink needs.
                         if (closeForGood()) break
                     } else {
-                        select {
-                            queue.onReceive { deliver(batchFrom(it)) }
-                            wake.onReceive {}
-                        }
+                        wake.receive()
                         closeIfRequested()
                     }
                 }
@@ -400,14 +377,27 @@ public class InstalledSink internal constructor(
     /** Guarded by [lifeLock]: [state] changes in the same step as [life], so the two never disagree. */
     private fun moveTo(next: Life) {
         life = next
-        mutableState.value = shown(next)
+        val state = shown(next)
+        if (mutableState.value != state) withoutWaitingForRoom { mutableState.value = state }
     }
 
-    /** Queues [entry] for the worker, or drops one by its [DropPolicy] when the queue is full. Never blocks. */
+    /** Changes [health], whose collectors may be resumed in place, under the locks this thread holds. */
+    private fun updateHealth(change: (SinkHealth) -> SinkHealth) {
+        withoutWaitingForRoom { mutableHealth.update(change) }
+    }
+
+    /**
+     * Queues [entry] for the worker, or drops one by its [DropPolicy] when the queue is full. Blocks for room only
+     * under [DropPolicy.Wait].
+     */
     internal fun offer(entry: LogEntry) {
-        accepted += 1
-        if (queue.trySend(entry).isSuccess) return
-        overflow(entry)
+        when (queue.offer(entry)) {
+            Offered.Queued -> Unit
+            Offered.ForIdleWorker -> {
+                val _ = wake.trySend(Unit)
+            }
+            Offered.Dropped -> signalProgress()
+        }
     }
 
     /** How many entries the sink lost since the last flush or close, but for those a close reported as pending. */
@@ -435,7 +425,7 @@ public class InstalledSink internal constructor(
     internal fun droppedBySink(lost: Gap) {
         countLost(lost.count)
         lock.withLock { gap = lost.plus(gap) }
-        mutableHealth.update { it.copy(dropped = it.dropped + lost.count) }
+        updateHealth { it.copy(dropped = it.dropped + lost.count) }
     }
 
     /** Reports what [what] threw while this sink rendered an entry, unless this sink reported the same before. */
@@ -452,7 +442,7 @@ public class InstalledSink internal constructor(
     /** What a flush or close waits for, taken as it starts; it also cuts a Retry backoff short. */
     internal fun beginWait(): Wait {
         foldOverflow()
-        val wait = Wait(this, accepted.load(), mutableHealth.value.failures)
+        val wait = Wait(this, queue.newest, mutableHealth.value.failures)
         wakeUp()
         return wait
     }
@@ -513,7 +503,7 @@ public class InstalledSink internal constructor(
         },
     )
 
-    private fun isSettled(target: Long): Boolean = settled.load() >= target
+    private fun isSettled(target: Long): Boolean = queue.isSettled(target)
 
     private suspend fun awaitSettled(target: Long, deadline: TimeMark) {
         val _ = whileWaiting { withTimeoutOrNull(-deadline.elapsedNow()) { progress.first { isSettled(target) } } }
@@ -568,26 +558,25 @@ public class InstalledSink internal constructor(
     }
 
     /**
-     * Drops every entry still queued, and the one the worker is retrying or whose write fails before [settleOrGiveUp]
-     * returns. Returns how many entries it dropped, plus any write still running then, which is left to land or be
-     * retried.
+     * Drops every entry still queued, and those the worker is retrying or whose write fails before [settleOrGiveUp]
+     * returns. Returns how many entries it dropped, plus those of a write still running then, which is left to land or
+     * be retried.
      */
     private inline fun abandonQueued(settleOrGiveUp: (target: Long) -> Unit): Int {
-        val target = accepted.load()
-        val before = lock.withLock { droppedByClose }
-        // Emptied before the worker is woken or its retry claimed, so it cannot take an entry this close gives up on.
-        while (true) {
-            val entry = queue.tryReceive().getOrNull() ?: break
-            loseAll(listOf(entry), byClose = true)
-        }
-        lock.withLock {
+        val target = queue.newest
+        // Counted in the step that takes them out, so a close finding the queue empty finds them in droppedByClose.
+        val before = lock.withLock {
+            val before = droppedByClose
+            countDropped(queue.drain(), byClose = true)
             abandoning++
             abandons++
             retryWaiting?.takeUnless { retryClaimed }?.let { batch ->
                 retryClaimed = true
                 loseAll(batch, byClose = true)
             }
+            before
         }
+        signalProgress()
         wakeUp()
         afterAbandonWake()
         try {
@@ -595,14 +584,14 @@ public class InstalledSink internal constructor(
         } finally {
             lock.withLock { abandoning-- }
         }
-        return lock.withLock { droppedByClose - before + (target - settled.load()).coerceAtLeast(0) }.toInt()
+        return lock.withLock { droppedByClose - before + queue.unsettled(target) }.toInt()
     }
 
     /**
      * Waits for a retry, unless a close is giving up on the queue or gave up while this write ran: then the entries
      * that just failed are its drop, dropped and settled here.
      */
-    private fun beginRetryWait(batch: List<LogEntry>, abandonsBefore: Long): Boolean = lock.withLock {
+    private fun beginRetryWait(batch: Batch, abandonsBefore: Long): Boolean = lock.withLock {
         if (closeGaveUpSince(abandonsBefore)) {
             loseAll(batch, byClose = true)
             true
@@ -631,16 +620,7 @@ public class InstalledSink internal constructor(
         val _ = wake.trySend(Unit)
     }
 
-    /** [first], and for a [BatchSink] whatever else is queued behind it, up to [MAX_BATCH] entries. */
-    private fun batchFrom(first: LogEntry): List<LogEntry> {
-        if (batches == null) return listOf(first)
-        val batch = ArrayList<LogEntry>()
-        batch += first
-        while (batch.size < MAX_BATCH) batch += queue.tryReceive().getOrNull() ?: break
-        return batch
-    }
-
-    private suspend fun deliver(batch: List<LogEntry>) {
+    private suspend fun deliver(batch: Batch) {
         foldOverflow()
         var abandonsBefore = lock.withLock { abandons }
         while (true) {
@@ -653,9 +633,9 @@ public class InstalledSink internal constructor(
             val error = attempt(batch)
             if (!endWrite(write)) return giveUpInSink(batch)
             if (error == null) {
-                if (mutableHealth.value.failingSince != null) mutableHealth.update { it.copy(failingSince = null) }
+                if (mutableHealth.value.failingSince != null) updateHealth { it.copy(failingSince = null) }
                 owner.wroteSuccessfully(name)
-                return settle(batch.size)
+                return settle(batch)
             }
 
             failed(error)
@@ -689,14 +669,16 @@ public class InstalledSink internal constructor(
     }
 
     /**
-     * Tells a [BatchSink] that [batch], which it failed on, will not be handed to it again. Always after the batch is
+     * Tells a [BatchSink] that a batch it failed on will not be handed to it again. Always after the batch is
      * settled, which a close or the stall watch may do on its own thread without waiting for the worker.
      */
-    private fun giveUpInSink(batch: List<LogEntry>) {
+    private fun giveUpInSink(batch: Batch) = giveUpInSink(batch.entries)
+
+    private fun giveUpInSink(entries: List<LogEntry>) {
         val sink = batches ?: return
         callingSink {
             try {
-                sink.givenUp(batch)
+                sink.givenUp(entries)
             } catch (e: Throwable) {
                 // Once per class: givenUp follows every failed batch, so a sink throwing there would flood the report.
                 reportThrowOnce("givenUp", "sink \"$name\" threw from givenUp", e)
@@ -714,7 +696,7 @@ public class InstalledSink internal constructor(
     }
 
     /** A removed sink still failing past its deadline: [batch] and everything queued behind it are dropped. */
-    private fun giveUp(batch: List<LogEntry>) {
+    private fun giveUp(batch: Batch) {
         gaveUpOn = lifeLock.withLock { (life as? Life.Running.Draining)?.removal ?: -1 }
         loseAll(batch)
     }
@@ -768,8 +750,8 @@ public class InstalledSink internal constructor(
             if (draining?.removal != removal) return true
             if (draining.write !== write) return false
             loseAll(write.batch)
-            // Each entry still queued reaches undelivered, which counts it lost; a later offer is refused and counted.
-            queue.cancel()
+            queue.end()
+            signalProgress()
             moveTo(Life.Done.Abandoned)
             stallWatch = null
             true
@@ -816,17 +798,17 @@ public class InstalledSink internal constructor(
      * Writes the gap entry that failed before, or else the gap left by dropped entries if one is due, then [batch]: a
      * [BatchSink] in one call with the gap first, any other sink one entry at a time. Returns why that failed, or null.
      */
-    private fun attempt(batch: List<LogEntry>): SinkError? = callingSink {
+    private fun attempt(batch: Batch): SinkError? = callingSink {
         val gapEntry = takeFailedGapEntry()
             ?: if (lastGapWritten?.let { it.elapsedNow() >= GAP_INTERVAL } != false) takeGapEntry() else null
         val gapError: SinkError?
         val error: SinkError?
         if (batches != null) {
-            error = writeBatch(batches, if (gapEntry == null) batch else listOf(gapEntry.entry) + batch)
+            error = writeBatch(batches, if (gapEntry == null) batch.entries else listOf(gapEntry.entry) + batch.entries)
             gapError = error
         } else {
             gapError = gapEntry?.let { writeOne(it.entry) }
-            error = gapError ?: writeOne(batch.single())
+            error = gapError ?: writeOne(batch.entries.single())
         }
         if (gapEntry != null) gapWritten(gapEntry, gapError)
         error
@@ -866,40 +848,14 @@ public class InstalledSink internal constructor(
         return SinkError.Dropped(Thrown(thrown))
     }
 
-    // Called by the channel for the oldest entry a full queue drops.
-    private fun undelivered(entry: LogEntry) {
-        overflow(entry)
-    }
-
-    /** Counts [entry], dropped by a full queue, with no lock: the next gap entry and health pick it up. */
-    private fun overflow(entry: LogEntry) {
-        val at = entry.timestamp.toEpochNanos()
-        val _ = overflowFrom.compareAndSet(NO_TIME, at)
-        overflowTo.store(at)
-        overflowed += 1
-        countLost(1)
-        settle(1)
-    }
-
     /** Moves what a full queue dropped into the pending gap and [SinkHealth.dropped]. */
     private fun foldOverflow() {
         // Whole under the lock: a reader finding the count already taken waits until health shows it.
         lock.withLock {
-            val count = overflowed.exchange(0)
-            if (count == 0L) return
+            val dropped = queue.takeDropped() ?: return
             afterOverflowTaken()
-            // A drop racing this fold may lend its time to one fold and its count to the next.
-            val from = overflowFrom.exchange(NO_TIME)
-            val to = overflowTo.exchange(NO_TIME)
-            val first = from.takeIf { it != NO_TIME } ?: to
-            val last = to.takeIf { it != NO_TIME } ?: from
-            val span = if (first == NO_TIME) {
-                Clock.System.now().let { Gap(count, it, it) }
-            } else {
-                Gap(count, minOf(first, last).toInstant(), maxOf(first, last).toInstant())
-            }
-            gap = span.plus(gap)
-            mutableHealth.update { it.copy(dropped = it.dropped + count) }
+            gap = dropped.plus(gap)
+            updateHealth { it.copy(dropped = it.dropped + dropped.count) }
         }
     }
 
@@ -910,7 +866,7 @@ public class InstalledSink internal constructor(
     }
 
     private fun failed(error: SinkError) {
-        mutableHealth.update {
+        updateHealth {
             it.copy(
                 failures = it.failures + 1,
                 failingSince = it.failingSince ?: Clock.System.now(),
@@ -920,20 +876,25 @@ public class InstalledSink internal constructor(
         owner.reportFirstFailure(this, "sink \"$name\" failed: $error", thrown = null)
     }
 
-    /**
-     * Counts [batch] as dropped and settled; [byClose] when a close gave up on it, which reports it as pending, and
-     * every later close as lost.
-     */
-    private fun loseAll(batch: List<LogEntry>, byClose: Boolean = false) {
-        if (!byClose) countLost(batch.size.toLong())
-        mutableHealth.update { it.copy(dropped = it.dropped + batch.size) }
+    /** Counts [batch] as dropped, as [countDropped] does, and settles it. */
+    private fun loseAll(batch: Batch, byClose: Boolean = false) {
         // Settled in the step that counts it, so a close reading both never counts a drop as dropped and as pending.
         lock.withLock {
-            if (byClose) droppedByClose += batch.size
-            batch.forEach { gap = gap.plus(it) }
-            settle(batch.size)
+            countDropped(batch.entries, byClose)
+            settle(batch)
         }
         if (byClose) afterCloseDropCounted()
+    }
+
+    /**
+     * Guarded by [lock]: counts [entries] as dropped; [byClose] when a close gave up on them, which reports them as
+     * pending, and every later close as lost.
+     */
+    private fun countDropped(entries: List<LogEntry>, byClose: Boolean) {
+        if (entries.isEmpty()) return
+        if (byClose) droppedByClose += entries.size else countLost(entries.size.toLong())
+        entries.forEach { gap = gap.plus(it) }
+        updateHealth { it.copy(dropped = it.dropped + entries.size) }
     }
 
     private fun countLost(count: Long) {
@@ -941,9 +902,14 @@ public class InstalledSink internal constructor(
         lostSinceAdded += count
     }
 
-    private fun settle(count: Int) {
-        settled += count.toLong()
-        if (waiters.load() > 0) progress.value = settled.load()
+    private fun settle(batch: Batch) {
+        queue.settle(batch)
+        signalProgress()
+    }
+
+    /** Lets every waiting flush and close look again at what is settled. */
+    private fun signalProgress() {
+        if (waiters.load() > 0) progress.update { it + 1 }
     }
 
     private fun closeIfRequested() {
@@ -1067,11 +1033,3 @@ public class InstalledSink internal constructor(
         }
     }
 }
-
-private const val NANOS_PER_SECOND = 1_000_000_000L
-
-// Fits a Long until the year 2262.
-private fun Instant.toEpochNanos(): Long = epochSeconds * NANOS_PER_SECOND + nanosecondsOfSecond
-
-private fun Long.toInstant(): Instant =
-    Instant.fromEpochSeconds(floorDiv(NANOS_PER_SECOND), mod(NANOS_PER_SECOND))

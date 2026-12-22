@@ -638,7 +638,7 @@ class ThreadedTest {
         val release = Gate()
         val sink = Recorder(
             capacity = 1,
-            drop = DropPolicy.NEWEST,
+            drop = DropPolicy.Newest,
             onWrite = { if (it.message == "first") release.await() },
         )
         val installed = logger.addOrFail(sink)
@@ -1481,7 +1481,7 @@ class ThreadedTest {
         val sink = object : LogSink {
             override val name = "returning"
             override val onFailure = SinkFailure.Drop(backoff = Duration.ZERO)
-            override val drop = DropPolicy.OLDEST
+            override val drop = DropPolicy.LeastSevere
 
             // Read while configure holds the logger's lock: lets the removed handle close right then.
             override val capacity: Int
@@ -1584,19 +1584,6 @@ class ThreadedTest {
                 inside.decrementAndGet()
             }
             return Ok(Unit)
-        }
-    }
-
-    /** Blocks a thread until [open], for at most [limit]. */
-    private class Gate {
-        private val opened = CompletableDeferred<Unit>()
-
-        fun open() {
-            val _ = opened.complete(Unit)
-        }
-
-        fun await(limit: Duration = 5.seconds) {
-            val _ = runBlockingOrNull { withTimeoutOrNull(limit) { opened.await() } }
         }
     }
 

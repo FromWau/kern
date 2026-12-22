@@ -83,7 +83,7 @@ public class FileSink(
     override val name: String = "file:$path",
     override val onFailure: SinkFailure = SinkFailure.Retry(),
     override val capacity: Int = 10_000,
-    override val drop: DropPolicy = DropPolicy.OLDEST,
+    override val drop: DropPolicy = DropPolicy.LeastSevere,
 ) : BatchSink {
     /**
      * Appends each entry to the file [name] below [writer]'s root, through [writer], as the way for an app's own log in
@@ -113,7 +113,7 @@ public class FileSink(
         sinkName: String = "file:${writer.root / name}",
         onFailure: SinkFailure = SinkFailure.Retry(),
         capacity: Int = 10_000,
-        drop: DropPolicy = DropPolicy.OLDEST,
+        drop: DropPolicy = DropPolicy.LeastSevere,
     ) : this(writer.root / name, format, sinkName, onFailure, capacity, drop) {
         // The sink notices a moved or deleted file itself, so each reopen is one more plain open through the writer.
         openFile = { writer.openAppend(name, replaceLink = true) }

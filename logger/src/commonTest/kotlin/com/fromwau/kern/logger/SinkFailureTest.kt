@@ -86,8 +86,8 @@ class SinkFailureTest {
     }
 
     @Test
-    fun `a full queue drops the oldest waiting entries and counts them`() = runTest {
-        (val sink, val installed, val open) = gatedSink(DropPolicy.OLDEST)
+    fun `a full queue under Oldest drops the oldest waiting entries and counts them`() = runTest {
+        (val sink, val installed, val open) = gatedSink(DropPolicy.Oldest)
 
         listOf("b", "c", "d", "e").forEach { logger.tag("app").i { it } }
         assertEquals(2, installed.health.value.dropped)
@@ -99,8 +99,8 @@ class SinkFailureTest {
     }
 
     @Test
-    fun `a full queue under NEWEST drops the arriving entries and counts them`() = runTest {
-        (val sink, val installed, val open) = gatedSink(DropPolicy.NEWEST)
+    fun `a full queue under Newest drops the arriving entries and counts them`() = runTest {
+        (val sink, val installed, val open) = gatedSink(DropPolicy.Newest)
 
         listOf("b", "c", "d", "e").forEach { logger.tag("app").i { it } }
         assertEquals(2, installed.health.value.dropped)

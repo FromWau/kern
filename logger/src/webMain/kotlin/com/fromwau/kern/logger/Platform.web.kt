@@ -11,3 +11,9 @@ internal actual val threadsCanWait: Boolean = false
 
 // One thread, and a sink's write never suspends, so no other write can run while this is set.
 internal actual var currentWriter: InstalledSink? = null
+
+internal actual var holdsLoggerLock: Boolean = false
+
+internal actual fun threadMayWait(): Boolean = false
+
+internal actual fun currentParkableThread(): ParkableThread = error("no thread waits here")

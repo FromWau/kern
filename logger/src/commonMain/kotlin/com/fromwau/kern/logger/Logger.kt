@@ -37,8 +37,9 @@ private const val MAX_HELD = 1024
 /**
  * Sends each entry to the [LogSink]s in its [config]. A log call checks the levels, builds the message and queues the
  * entry for each sink that takes it, then returns. It never suspends, never throws and never waits for a sink to
- * write; it may wait briefly for a lock while it queues the entry or during a hold. Each sink writes on its own
- * worker, so a slow disk or a failing network holds up nothing but that sink.
+ * write, unless that sink's [LogSink.drop] is [DropPolicy.Wait]; it may wait briefly for a lock while it queues the
+ * entry or during a hold. Each sink writes on its own worker, so a slow disk or a failing network holds up nothing but
+ * that sink.
  *
  * Logging catches what your code throws, so a logger never ends an app and keeps logging up to a crash: a message
  * block, a sink's write or close, a field value's `toString()`, a throwable's message. Each throw is logged with its
@@ -151,10 +152,11 @@ public class Logger {
      * @param transform makes the new config from the current one. It runs once, under the logger's lock, so two calls
      *   from different threads never undo each other's change. A throw from this block is not caught.
      * @return [ConfigError.NameTaken] when two sinks in the new list share a name, the same sink listed twice
-     *   included, or [ConfigError.Invalid] when a new sink's capacity is below one or its backoff is negative. Nothing
-     *   changes then. A name may be reused by a new sink when the change removes the old one.
+     *   included, or [ConfigError.Invalid] when a new sink's capacity is below one, its backoff is negative, or its
+     *   [DropPolicy.Wait] is negative or infinite. Nothing changes then. A name may be reused by a new sink
+     *   when the change removes the old one.
      */
-    public fun configure(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> = lock.withLock {
+    public fun configure(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> = locked {
         val next = transform(mutableConfig.value)
         val current = mutableSinks.value
         pruneRetiring()
@@ -212,7 +214,7 @@ public class Logger {
      * startup.
      */
     public fun holdUntilConfigured() {
-        lock.withLock { holding.store(true) }
+        locked { holding.store(true) }
     }
 
     /**
@@ -397,6 +399,9 @@ public class Logger {
         if (!holding.load() || !hold(report, from)) dispatch(report, from)
     }
 
+    /** Holds [lock] while [block] runs. */
+    private inline fun <T> locked(block: () -> T): T = lock.withLock { withoutWaitingForRoom(block) }
+
     /** Lets the next failure of the sink [name] be reported again. */
     internal fun wroteSuccessfully(name: String) {
         if (failingNames.load() == 0) return
@@ -413,7 +418,7 @@ public class Logger {
      */
     internal fun pruneDone() {
         if (!pruneAsked.compareAndSet(expectedValue = false, newValue = true)) return
-        lock.withLock {
+        locked {
             // Before looking, so a sink done too late to be seen here asks again.
             pruneAsked.store(false)
             pruneRetiring()
@@ -449,7 +454,7 @@ public class Logger {
     }
 
     /** Holds [entry] for every sink but [writer], unless the hold ended meanwhile. */
-    private fun hold(entry: LogEntry, writer: InstalledSink?): Boolean = lock.withLock {
+    private fun hold(entry: LogEntry, writer: InstalledSink?): Boolean = locked {
         if (!holding.load()) return false
         held.addLast(Held(entry, writer))
         if (held.size > MAX_HELD) {
@@ -461,7 +466,7 @@ public class Logger {
     }
 
     private fun endHold() {
-        lock.withLock {
+        locked {
             if (!holding.load()) return
             val dropped = droppedFromThisHold
             if (dropped > 0) {
@@ -508,7 +513,7 @@ public class Logger {
      * The configured sinks, the removed ones still draining, and what the removed ones done draining lost; [closing]
      * also resets what the next flush reports of the latter.
      */
-    private fun waitedOn(closing: Boolean = false): Waited = lock.withLock {
+    private fun waitedOn(closing: Boolean = false): Waited = locked {
         pruneRetiring()
         if (closing) removedLostSinceReport.clear()
         Waited(mutableSinks.value, retiring.toList(), removedErrors.map { (val key, val value) -> Named(key, value) })
@@ -548,7 +553,7 @@ public class Logger {
         undrained: Map<InstalledSink, Pending>,
     ): Result<Flushed, FlushError> {
         // Under the lock that moves a finished sink's loss into removedLostSinceReport, so each loss is taken once.
-        val lost = lock.withLock {
+        val lost = locked {
             val taken = sinks.map { Named(it.name, it.takeLostSinceReport()) } +
                 removedLostSinceReport.map { (val key, val value) -> Named(key, value) }
             removedLostSinceReport.clear()
@@ -621,6 +626,10 @@ public class Logger {
         }
         if (settings.onFailure.backoff.isNegative()) {
             return Err(ConfigError.Invalid(name, "backoff must not be negative, was ${settings.onFailure.backoff}"))
+        }
+        val wait = settings.drop as? DropPolicy.Wait
+        if (wait != null && (wait.max.isNegative() || wait.max.isInfinite())) {
+            return Err(ConfigError.Invalid(name, "the wait for room must be finite and not negative, was ${wait.max}"))
         }
         return Ok(settings)
     }

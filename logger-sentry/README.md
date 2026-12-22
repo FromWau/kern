@@ -86,7 +86,7 @@ destination whose level it reaches.
 Nothing is required. The defaults:
 
 - `name` is `sentry`, `tags` is empty and `user` is null.
-- `capacity` is 10,000 and `drop` is `DropPolicy.OLDEST`.
+- `capacity` is 10,000 and `drop` is `DropPolicy.LeastSevere`.
 - `onFailure` is `SinkFailure.Drop(backoff = Duration.ZERO)`, so the first entry after `Sentry.init` goes out.
 
 | destination   | default | an entry becomes                                                       |

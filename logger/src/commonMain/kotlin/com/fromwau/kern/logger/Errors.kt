@@ -52,7 +52,10 @@ public sealed interface ConfigError : ResultError {
     /** Two sinks in the new list are called [name]. */
     public data class NameTaken(val name: String) : ConfigError
 
-    /** The sink [name] asked for something impossible, such as a capacity below one or a negative backoff. */
+    /**
+     * The sink [name] asked for something impossible, such as a capacity below one, a negative backoff or an endless
+     * wait.
+     */
     public data class Invalid(
         val name: String,
         val reason: String,

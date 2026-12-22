@@ -13,7 +13,8 @@ their old levels. Every entry after it goes to the new list's sinks, by their ne
 It returns a `Result<Unit, ConfigError>`. On an error nothing changes:
 
 - `ConfigError.NameTaken`: two sinks in the new list share a name, or one sink is listed twice.
-- `ConfigError.Invalid`: a new sink's capacity is below one or its backoff is negative.
+- `ConfigError.Invalid`: a new sink's capacity is below one, its backoff is negative, or its `DropPolicy.Wait` is
+  negative or infinite.
 
 The lambda runs under the logger's lock, so keep it to a `copy`. Two calls from different threads never undo each
 other's change. If the lambda throws, nothing changes and the exception reaches you. So does a throw from a new sink's
@@ -109,7 +110,7 @@ Each built-in sink is a class, so you can read back what it was built with. Ever
 
 | sink          | parameters, with their defaults                                                                       |
 |---------------|-------------------------------------------------------------------------------------------------------|
-| `PlatformSink`| `name = "platform"`, `onFailure = SinkFailure.Drop()`, `capacity = 10_000`, `drop = DropPolicy.OLDEST` |
+| `PlatformSink`| `name = "platform"`, `onFailure = SinkFailure.Drop()`, `capacity = 10_000`, `drop = DropPolicy.LeastSevere` |
 | `StdoutSink`  | `format = LogFormat.TEXT`, `color = ColorMode.AUTO`, `name = "stdout"`, then `onFailure`, `capacity`, `drop` as above |
 | `StderrSink`  | the same as `StdoutSink`, with `name = "stderr"`                                                      |
 | `FileSink`    | `path`, `format = LogFormat.TEXT`, `name = "file:<path>"`, `onFailure = SinkFailure.Retry()`, then `capacity`, `drop` as above |
