@@ -678,6 +678,8 @@ public class Logger {
      */
     internal fun mend() {
         try {
+            // Far more than a wake takes: the thread that ran out of stack must have left what filled it.
+            requireStackRoom(MEND_DEPTH)
             isMendDue = false
             lock.withLock {
                 val _ = endingLists.removeAll { list ->
