@@ -463,12 +463,17 @@ internal expect fun sleepMillis(millis: Long): Boolean
 internal expect fun printToStandardError(text: String)
 
 /**
- * One name for the file this path reaches, however it was spelled, so `dir/.app.lock`, `dir/./.app.lock` and a
- * symlink to either cannot pass the gate side by side. The OS lock would not stop them: fcntl hands this
+ * One name for the file this path reaches, or would make, however it was spelled, so `dir/.app.lock`,
+ * `dir/./.app.lock` and a symlink to either cannot pass the gate side by side. The OS lock would not stop them: fcntl hands this
  * process the lock it already holds.
  */
 private fun Path.gateName(): Path = try {
-    if (followedExists(this)) realPath(this) else realPath(folderOrDot()).entry(nameOrEmpty())
+    if (followedExists(this)) {
+        realPath(this)
+    } else {
+        val missing = linkChainEnd() ?: this
+        realPath(missing.folderOrDot()).entry(missing.nameOrEmpty())
+    }
 } catch (_: Exception) {
     this
 }

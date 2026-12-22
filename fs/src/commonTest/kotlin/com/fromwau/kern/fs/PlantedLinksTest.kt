@@ -379,6 +379,18 @@ class PlantedLinksTest {
     }
 
     @Test
+    fun `a lock through a link to a missing file and one on that file are the same lock`() {
+        if (lockUnsupportedHere(dir) != null) return println("no file locks here")
+        val file = dir / "run.lock"
+        val link = links.make(dir / "link", Path("mine/../run.lock"))
+
+        link.tryLock().assertSuccess().use {
+            val _ = file.tryLock().assertError<FileError.LockBusy>()
+        }
+        file.tryLock().assertSuccess().close()
+    }
+
+    @Test
     fun `an append through a link of this user reaches an open file whose name is gone`() =
         withDeletedOpenFile { gone ->
             val link = links.make(dir / "app.log", gone)

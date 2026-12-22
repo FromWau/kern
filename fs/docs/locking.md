@@ -181,8 +181,8 @@ You do not need this part on a first read. Come back when a lock waits, fails or
   coroutine is cancelled.
 - When you call `withLock` from a coroutine, the work may call suspending functions. The wait still blocks.
 - `tryLock` answers a second lock of this process's own at once.
-- On native Linux, a second spelling of one lock file can pass the in-process check, such as a dangling
-  symlink or a hard link to it. `fcntl` then lets the same process through, so lock a plain file nothing links to.
+- On native Linux, a hard link to a lock file passes the in-process check. `fcntl` then lets the same process
+  through, so lock a file without other hard links.
 - Without `result { }`, work that returns a `Result` comes back nested. `withLock { ... }.flatten()` makes it one,
   and `flatten(AppError::File)` maps the lock's error.
 - Map after `flatten()`. Before it, `mapError` reaches only the lock's error.
