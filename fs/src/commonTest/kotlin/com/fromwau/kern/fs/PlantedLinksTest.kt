@@ -5,6 +5,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -74,7 +75,7 @@ class PlantedLinksTest {
             assertEquals(link, refused.path)
             assertEquals(SystemCause.Denied, refused.cause)
             assertEquals(
-                "$link: Permission denied: a link another user left in a shared folder is refused",
+                "${link.toEscapedString()}: Permission denied: a link another user left in a shared folder is refused",
                 refused.exception?.message,
             )
         }
@@ -231,6 +232,7 @@ class PlantedLinksTest {
 
     @Test
     fun `an append reopened after a rotation refuses a planted link in the place of the log`() {
+        if (heldFilesStayPut) return println("skipped: a log held open is not moved here, as ReopenTest tests")
         val victim = (victims / "victim").writeRaw("kept")
         val log = (dir / "app.log").writeRaw("")
         log.appendAs(MadeUpOwners(), Reopen.WhenMoved()).assertSuccess().use { open ->
@@ -403,7 +405,7 @@ class PlantedLinksTest {
         val failed = link.appendAs(restless).assertError<FileError.WriteFailed>()
 
         assertEquals(link, failed.path)
-        assertEquals("$link: replaced while it was being opened", failed.exception?.message)
+        assertEquals("${link.toEscapedString()}: replaced while it was being opened", failed.exception?.message)
         for (name in listOf("0", "1")) assertEquals("kept", (victims / name).readRaw())
     }
 
@@ -597,7 +599,7 @@ class PlantedLinksTest {
             val failed = outcome.value.assertError<FileError.WriteFailed>()
             assertEquals(path, failed.path)
             assertEquals(SystemCause.Other, failed.cause)
-            assertEquals("$path: replaced while it was being written", failed.exception?.message)
+            assertEquals("${path.toEscapedString()}: replaced while it was being written", failed.exception?.message)
         }
         assertEquals(theirs, throughTheirs.assertError<FileError.Inaccessible>().path)
         assertEquals("kept", victim.readRaw())
