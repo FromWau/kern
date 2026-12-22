@@ -30,6 +30,12 @@ class WalkUnnamedPlacesTest {
 
     /** The file system's lookups, but for a real path [tooLong] to tell at [place] and through it. */
     private class Unnamed(private val place: Path) : WalkLookups by SystemLookups {
+        override fun openFolder(
+            path: Path,
+            followLast: Boolean,
+            toList: Boolean,
+        ): OpenFolder? = null
+
         override fun realOrNull(path: Path): Path? =
             if (path.startsWith(place)) null else SystemLookups.realOrNull(path)
 

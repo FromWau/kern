@@ -41,6 +41,26 @@ class DeletedTargetLinuxTest {
         }
     }
 
+    @Test
+    fun `a link to an open folder with no name left is Gone and one that is the root is walked`() {
+        val folder = dir / "gone"
+        createDirectoriesRaw(folder)
+        val opened = openAt(WORKING_DIRECTORY, folder.toOsString(), O_RDONLY or O_CLOEXEC, 0)
+        fileCalls.delete(folder, mustExist = true)
+        try {
+            val step = Path("/proc/self/fd")
+                .walkTopDown(Symlinks.Anywhere) { it.path.nameOrEmpty() == OsString("$opened") }
+                .assertSuccess()
+                .single { it.relativeName() == OsString("$opened") }
+            val below = Path("/proc/self/fd", "$opened").walkTopDown().assertSuccess().toList()
+
+            assertEquals(WalkSkip.Gone, assertIs<WalkEntry.Skipped>(step.assertSuccess()).why)
+            assertEquals(emptyList(), below)
+        } finally {
+            close(opened)
+        }
+    }
+
     private fun Result<WalkEntry, WalkFailure>.relativeName(): OsString = when (this) {
         is Result.Success -> value.relative.nameOrEmpty()
         is Result.Error -> error.relative.nameOrEmpty()

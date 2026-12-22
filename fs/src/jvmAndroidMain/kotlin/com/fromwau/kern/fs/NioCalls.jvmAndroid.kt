@@ -179,10 +179,16 @@ internal fun Map<String, Any?>.fileKey(): FileKey = FileKey(device = get("dev") 
 internal fun nioFileInfo(
     path: JavaPath,
     followLinks: Boolean,
-): FileInfo {
+): FileInfo = nioStatus(path, followLinks).info
+
+/** [nioFileInfo], with what tells what is at [path] from any other. */
+internal fun nioStatus(
+    path: JavaPath,
+    followLinks: Boolean,
+): EntryStatus {
     val attributes = Files.readAttributes(path, "unix:*", *linkOptions(followLinks))
     val mode = attributes["mode"] as Int
-    return FileInfo(
+    val info = FileInfo(
         type = fileTypeOfMode(mode),
         size = attributes["size"] as Long,
         modifiedAt = (attributes["lastModifiedTime"] as FileTime).toKotlinInstant(),
@@ -191,6 +197,7 @@ internal fun nioFileInfo(
         ownedByMe = (attributes["uid"] as Int).toUInt().toLong() == effectiveUserId,
         links = attributes["nlink"] as Int,
     )
+    return EntryStatus(info, attributes.fileKey())
 }
 
 private fun FileTime.toKotlinInstant(): Instant = toInstant().let { Instant.fromEpochSeconds(it.epochSecond, it.nano) }

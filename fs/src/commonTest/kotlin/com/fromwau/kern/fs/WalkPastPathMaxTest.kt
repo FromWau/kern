@@ -1,8 +1,8 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
@@ -249,17 +249,20 @@ class WalkPastPathMaxTest {
             createDirectoriesRaw(deepest / "out")
             (deepest / "out" / "g").writeRaw("secret")
         }
-        val lookups = RecordingLookups()
-        lookups.after(Lookup.Hold, deep / "inner") {
-            inReach {
-                fileCalls.move(chain(lower) / "inner", chain(lower) / "inner.old")
-                links.make(chain(lower) / "inner", Path("out"))
+        var swapped = false
+        val lookups = HookedFolders(before = { call, at ->
+            if (call == HeldCall.StatusOf && at.nameOrEmpty() == OsString("g") && !swapped) {
+                swapped = true
+                inReach {
+                    fileCalls.move(chain(lower) / "inner", chain(lower) / "inner.old")
+                    links.make(chain(lower) / "inner", Path("out"))
+                }
             }
-        }
+        })
 
         val walked = deep.walkTopDownWith(lookups, Symlinks.NoLinks).assertSuccess().toList()
 
-        assertEquals(emptyList(), lookups.changesNotMade())
+        assertTrue(swapped)
         val file = walked.firstNotNullOf { step ->
             ((step as? Result.Success)?.value as? WalkEntry.File)?.takeIf { it.path == deep / "inner" / "g" }
         }

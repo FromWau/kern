@@ -38,6 +38,15 @@ internal fun nonUtf8RoundTrip(dir: Path) {
         assertTrue(walked.any { it is WalkEntry.File && it.path == moved })
         assertEquals(emptyList(), walked.filter { it is WalkEntry.Skipped && it.why == WalkSkip.Gone })
 
+        val named = folder / "in" / name / name
+        named.folderOrDot().createDirectories().assertSuccess()
+        named.writeText("deep").assertSuccess()
+        for (symlinks in Symlinks.entries) {
+            val below = (folder / "in").walkTopDown(symlinks).assertSuccess().map { it.assertSuccess().path }.toList()
+            assertEquals(listOf(named.folderOrDot(), named), below, "$symlinks")
+        }
+        assertEquals(Ok(Unit), (folder / "in").deleteRecursively())
+
         val link = folder / "link"
         assertEquals(Ok(Unit), link.createSymlink(Path(movedName)))
         assertEquals(Ok(Path(movedName)), link.readSymlink())

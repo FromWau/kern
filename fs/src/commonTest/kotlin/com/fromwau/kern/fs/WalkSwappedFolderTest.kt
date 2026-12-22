@@ -1,0 +1,93 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Result
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** What a walk tells of a folder outside its root when a folder in it is swapped for a link there and back. */
+class WalkSwappedFolderTest {
+    private val dir = newTempDir()
+
+    @AfterTest
+    fun cleanUp() {
+        dir.deleteTree()
+    }
+
+    /** The file system's lookups, but none that holds a folder. */
+    private open class ByPath : WalkLookups by SystemLookups {
+        override fun openFolder(
+            path: Path,
+            followLast: Boolean,
+            toList: Boolean,
+        ): OpenFolder? = null
+    }
+
+    @Test
+    fun `a folder that is a link only while it is resolved and listed is never listed there`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val tree = SwappedTree(dir)
+        val a = tree.root / "a"
+        val lookups = object : ByPath() {
+            private fun <T> asLink(
+                path: Path,
+                look: () -> T,
+            ): T {
+                if (path != a) return look()
+                tree.swapForLink()
+                return look().also { tree.swapBack() }
+            }
+
+            override fun realOrNull(path: Path) = asLink(path) { SystemLookups.realOrNull(path) }
+
+            override fun list(path: Path) = asLink(path) { SystemLookups.list(path) }
+        }
+
+        for (symlinks in Symlinks.entries) {
+            assertEquals(emptyList(), tree.outsideSeen(symlinks, lookups), "$symlinks")
+        }
+    }
+
+    @Test
+    fun `a folder absent while it is resolved again and a link after has nothing looked up through the link`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val tree = SwappedTree(dir)
+        val a = tree.root / "a"
+        for (symlinks in Symlinks.entries) {
+            var resolved = 0
+            val lookups = object : ByPath() {
+                override fun realOrNull(path: Path): Path? {
+                    if (path != a || ++resolved != 2) return SystemLookups.realOrNull(path)
+                    return tree.whileAbsent { SystemLookups.realOrNull(path) }
+                }
+
+                override fun ownInfo(path: Path): Result<FileInfo, FileError.LookupError> {
+                    if (path.startsWith(a) && path != a) tree.swapForLink()
+                    return SystemLookups.ownInfo(path)
+                }
+            }
+
+            assertEquals(emptyList(), tree.outsideSeen(symlinks, lookups), "$symlinks")
+            tree.swapBack()
+        }
+    }
+
+    @Test
+    fun `a folder swapped for a link at any call of a walk that holds folders is never left`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+
+        SwappedTree(dir).assertNeverLeft(Symlinks.entries, listOf(1, 2, 3, 5, 8, 1000)) { before ->
+            HookedFolders(before = { _, _ -> before() })
+        }
+    }
+
+    @Test
+    fun `a folder swapped for a link is never left where the system tells no place`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+
+        SwappedTree(dir).assertNeverLeft(listOf(Symlinks.Inside), listOf(2)) { before ->
+            HookedFolders(before = { _, _ -> before() }, place = noPlaceBelow(dir))
+        }
+    }
+}

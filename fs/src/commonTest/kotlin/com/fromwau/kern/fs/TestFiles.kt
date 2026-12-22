@@ -263,8 +263,10 @@ private fun heldFoldersBelow(folder: Path): List<String> = heldOpenAtOrBelow(fol
 internal fun heldOpenCount(path: Path): Int? =
     if (rootsHeldOpen) heldOpenAtOrBelow(path)?.count { it == path.toString() } else null
 
-/** Whether kern holds a folder open while it works in it; Node, WASI and Windows hold none and reach each by its path. */
-internal val foldersHeldOpen: Boolean by lazy { holdFolder(runDir).use { it !is PathLevel } }
+/** Whether a walk holds the folder it lists open; WASI, Windows and Node outside Linux reach each by its path. */
+internal val foldersHeldOpen: Boolean by lazy {
+    openFolder(runDir, followLast = true, toList = false).also { it?.close() } != null
+}
 
 /** Why a test of what kern holds open checks nothing where [foldersHeldOpen] is false. */
 internal const val NO_FOLDER_HELD = "skipped: kern holds no folder open here, it reaches each by its path"

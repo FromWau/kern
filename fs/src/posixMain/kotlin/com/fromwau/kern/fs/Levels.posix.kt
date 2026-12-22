@@ -241,15 +241,7 @@ private class DescriptorLevel(
         to: OsString,
     ): NoReplaceRename = renameNoReplaceAt(descriptor, from, to, about = pathOf(from))
 
-    override fun list(): List<OsString> {
-        // fdopendir takes over the descriptor it is handed and closes it, so it gets a copy of this one.
-        val copy = if (readable) dup(descriptor) else reopenReadable(descriptor)
-        if (copy < 0) throw errnoFailure(about = path)
-        val stream = folderStreamOf(copy, about = path)
-        // A dup shares the read offset, so a listing before this one would leave the stream at its end.
-        rewinddir(stream)
-        return stream.useNames(path)
-    }
+    override fun list(): List<OsString> = namesInHeld(descriptor, readable, about = path)
 
     override fun openAppend(
         name: OsString,
@@ -266,6 +258,21 @@ private class DescriptorLevel(
     override fun close() {
         close(descriptor)
     }
+}
+
+/** The names in the folder open as [descriptor], opened again unless [readable]; [about] names it in a failure. */
+internal fun namesInHeld(
+    descriptor: Int,
+    readable: Boolean,
+    about: Path,
+): List<OsString> {
+    // fdopendir takes over the descriptor it is handed and closes it, so it gets a copy of this one.
+    val copy = if (readable) dup(descriptor) else reopenReadable(descriptor)
+    if (copy < 0) throw errnoFailure(about = about)
+    val stream = folderStreamOf(copy, about)
+    // A dup shares the read offset, so a listing before this one would leave the stream at its end.
+    rewinddir(stream)
+    return stream.useNames(about)
 }
 
 /** [renameNoReplace] of [from] to [to] in the folder open as [folder], [about] naming the file in a failure. */

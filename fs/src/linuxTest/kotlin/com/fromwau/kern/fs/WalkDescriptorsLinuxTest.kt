@@ -13,6 +13,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.posix.EMFILE
 import platform.posix.O_CLOEXEC
@@ -58,27 +59,67 @@ class WalkDescriptorsLinuxTest {
     }
 
     @Test
-    fun `a walk with one descriptor left lists every folder`() {
+    fun `a walk with two descriptors left lists every folder`() {
         makeTree()
 
-        val walked = withDescriptorsLeft(1) { dir.walkTopDown().assertSuccess().toList() }
+        val walked = withDescriptorsLeft(2) { dir.walkTopDown().assertSuccess().toList() }
 
         val expected = listOf(Path("a"), Path("a", "b"), Path("a", "b", "c"), Path("a", "b", "c", "f"))
         assertEquals(expected, walked.map { it.assertSuccess().relative })
     }
 
     @Test
+    fun `a walk with three descriptors left follows links`() {
+        makeTree()
+        val root = dir / "root"
+        createDirectoriesRaw(root)
+        createLink(root / "link", Path("..", "a", "b", "c"))?.let { throw it }
+
+        val walked = withDescriptorsLeft(3) { root.walkTopDown(Symlinks.Anywhere).assertSuccess().toList() }
+
+        assertTrue(Path("link", "f") in walked.map { it.assertSuccess().relative })
+    }
+
+    @Test
     fun `a folder met with no descriptor left is yielded and fails for the open files`() {
         makeTree()
-        val steps = dir.walkTopDown().assertSuccess()
+        val steps = dir.walkTopDown().assertSuccess().iterator()
 
-        val walked = withDescriptorsLeft(0) { steps.toList() }
+        assertEquals(Path("a"), steps.next().assertSuccess().relative)
+        val walked = withDescriptorsLeft(0) { steps.asSequence().toList() }
 
-        assertEquals(Path("a"), walked.first().assertSuccess().relative)
+        assertEquals(Path("a", "b"), walked.first().assertSuccess().relative)
         val failure = (walked.last() as Result.Error).error
-        assertEquals(Path("a"), failure.relative)
+        assertEquals(Path("a", "b"), failure.relative)
         assertEquals(SystemCause.TooManyOpenFiles, (failure.error as FileError.Inaccessible).cause)
         assertEquals(2, walked.size)
+    }
+
+    @Test
+    fun `a walk past PATH_MAX short of descriptors fails for the open files and nothing else`() {
+        val name = "d".repeat(200)
+        val upper = dir / "upper"
+        val levels = foldersUnderPathMax(upper, name)
+        fun chain(from: Path): Path = (1..levels).fold(from) { path, _ -> path / name }
+        createDirectoriesRaw(chain(upper))
+        createDirectoriesRaw(chain(dir / "lower") / "k")
+        createDirectoriesRaw(dir / "root")
+        fileCalls.move(dir / "lower", chain(upper) / "lower")
+        createLink(dir / "hop", chain(upper))?.let { throw it }
+        createLink(dir / "root" / "deep", dir / "hop" / "lower" / Path(name, *Array(levels - 1) { name }))
+            ?.let { throw it }
+        try {
+            val causes = (0..8).map { free ->
+                val steps = (dir / "root").walkTopDown(Symlinks.Anywhere).assertSuccess()
+                withDescriptorsLeft(free) { steps.toList() }
+                    .mapNotNull { ((it as? Result.Error)?.error?.error as? FileError.Inaccessible)?.cause }
+            }
+
+            assertEquals(setOf(SystemCause.TooManyOpenFiles), causes.flatten().toSet(), "$causes")
+            assertEquals(emptyList(), causes.last())
+        } finally {
+            fileCalls.move(chain(upper) / "lower", dir / "lower")
+        }
     }
 
     @Test
@@ -93,15 +134,6 @@ class WalkDescriptorsLinuxTest {
         val refused = withDescriptorsLeft(0) { (deep / "f").info() }
 
         assertEquals(SystemCause.TooManyOpenFiles, refused.assertError<FileError.Inaccessible>().cause)
-    }
-
-    @Test
-    fun `a real path worked out from held folders takes two descriptors and is not told with none`() {
-        val deep = (1..8).fold(dir) { path, _ -> path / "d".repeat(200) }
-        createDirectoriesRaw(deep)
-
-        assertEquals(deep.realPath().assertSuccess(), withDescriptorsLeft(2) { realPathPastLimit(deep) })
-        assertEquals(null, withDescriptorsLeft(0) { realPathPastLimit(deep) })
     }
 
     private companion object {

@@ -64,6 +64,13 @@ internal expect fun statusAt(
     into: CPointer<stat>,
 ): Int
 
+/** The status of what [name] in [folder] leads to, every link followed, read into [into]. */
+internal expect fun statusThroughAt(
+    folder: Int,
+    name: OsString,
+    into: CPointer<stat>,
+): Int
+
 /** `mkdirat` of [name] in [folder] with [mode]. */
 internal expect fun makeFolderAt(
     folder: Int,

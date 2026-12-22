@@ -5,6 +5,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -160,16 +161,20 @@ class LongLinksPosixTest {
         val root = dir / "root"
         createDirectoriesRaw(root)
         val link = links.make(root / "link", Path("..", "deep"))
-        val lookups = RecordingLookups()
-        lookups.after(Lookup.List, link) {
-            link.delete().assertSuccess()
-            link.createSymlink(other).assertSuccess()
-        }
+        var retargeted = false
+        val lookups = HookedFolders(before = { call, at ->
+            if (call == HeldCall.StatusOf && at.nameOrEmpty() == OsString("f") && !retargeted) {
+                retargeted = true
+                link.delete().assertSuccess()
+                link.createSymlink(other).assertSuccess()
+            }
+        })
 
         val walked = byFolders { root.walkTopDownWith(lookups, Symlinks.Anywhere).assertSuccess().toList() }
 
-        assertTrue(lookups.changesNotMade().isEmpty())
+        assertTrue(retargeted)
         val files = walked.mapNotNull { (it as? Result.Success)?.value as? WalkEntry.File }
+        assertTrue(files.isNotEmpty())
         assertEquals(emptyList(), files.filter { it.size != 7L }, "walked $deep")
     }
 }

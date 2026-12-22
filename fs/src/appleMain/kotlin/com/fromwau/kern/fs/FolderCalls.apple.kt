@@ -6,22 +6,27 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.cName
 import com.fromwau.kern.path.cPath
+import com.fromwau.kern.path.fromSystemBytes
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
+import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import platform.posix.AT_EACCESS
 import platform.posix.AT_FDCWD
 import platform.posix.AT_REMOVEDIR
 import platform.posix.AT_SYMLINK_NOFOLLOW
+import platform.posix.F_GETPATH
 import platform.posix.O_CLOEXEC
 import platform.posix.O_DIRECTORY
 import platform.posix.O_NOFOLLOW
 import platform.posix.O_RDONLY
+import platform.posix.PATH_MAX
 import platform.posix.faccessat
 import platform.posix.fchownat
+import platform.posix.fcntl
 import platform.posix.fstatat
 import platform.posix.mkdirat
 import platform.posix.readlinkat
@@ -55,6 +60,12 @@ internal actual fun statusAt(
     name: OsString,
     into: CPointer<stat>,
 ): Int = memScoped { fstatat(folder, cName(name), into, AT_SYMLINK_NOFOLLOW) }
+
+internal actual fun statusThroughAt(
+    folder: Int,
+    name: OsString,
+    into: CPointer<stat>,
+): Int = memScoped { fstatat(folder, cName(name), into, 0) }
 
 internal actual fun makeFolderAt(
     folder: Int,
@@ -100,3 +111,9 @@ internal actual val TRAVERSAL_OPEN: Int = O_RDONLY or O_DIRECTORY or O_NOFOLLOW 
 internal actual val TRAVERSAL_READS: Boolean = true
 
 internal actual fun reopenReadable(folder: Int): Int = openAt(folder, CURRENT_DIR, READABLE_OPEN, 0)
+
+internal actual fun placeOfDescriptor(descriptor: Int): Path? = memScoped {
+    val buffer = allocArray<ByteVar>(PATH_MAX)
+    if (fcntl(descriptor, F_GETPATH, buffer) == -1) return@memScoped null
+    Path(OsString.fromSystemBytes(buffer.bytesToNul())).takeIf { it.isAbsolute }
+}
