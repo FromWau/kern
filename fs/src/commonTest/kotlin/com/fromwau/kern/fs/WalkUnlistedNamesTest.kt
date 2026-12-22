@@ -67,7 +67,7 @@ class WalkUnlistedNamesTest {
         assertRead(NAMES - "Secret", "Secret", MadeUp(inOtherCase = { null }))
 
     @Test
-    fun `where a name in another case has the same key a name with a key of its own is read if real paths are listed`() {
+    fun `where a name in another case has the same key one with its own key is read if real paths are listed`() {
         assertRead(NAMES - "Secret", "Secret", MadeUp(inOtherCase = { it }, tellsListedNames = true))
         assertRead(NAMES - "Café", "Café", MadeUp(inOtherCase = { it }, tellsListedNames = true))
     }
@@ -104,7 +104,7 @@ class WalkUnlistedNamesTest {
         )
 
     @Test
-    fun `a name with an accent composed otherwise that looks like the excluded file is not read where case is heeded`() {
+    fun `a name with its accent composed otherwise that looks like the excluded file is not read`() {
         val decomposed = "Cafe\u0301"
         if ((folder / decomposed).exists()) return println("skipped: an accent is one name in both forms here")
         (folder / decomposed).writeRaw("x")
@@ -115,6 +115,8 @@ class WalkUnlistedNamesTest {
 
             assertRead(names - excluded - other, excluded, alike)
             assertRead(names - excluded, excluded, MadeUp(inOtherCase = { null }, names = names))
+            val alikeInAscii = MadeUp(inOtherCase = { null }, names = names, twin = "Secret", twinOf = excluded)
+            assertRead(names - excluded, excluded, alikeInAscii)
         }
     }
 

@@ -234,8 +234,8 @@ internal class ExcludedNames(private val names: Set<OsString>) {
     ): OsString? = (inCase(name) + beyondCase(name)).firstOrNull(isSame)
 
     /**
-     * What these names showed of their folder, and its key then, so another one there by now is asked again. Not each is
-     * told apart so: two file systems mounted there in turn can give their top folders one key.
+     * What these names showed of their folder, and its key then, so another one there by now is asked again. Not
+     * each is told apart so: two file systems mounted there in turn can give their top folders one key.
      */
     private var shown: Pair<FileKey, SpellingsAre>? = null
 
@@ -255,7 +255,7 @@ internal class ExcludedNames(private val names: Set<OsString>) {
         // A client can fold ASCII case itself and still number a spelling anew that only its server takes for the same,
         // as SMB may. One that heeds case can take both forms of an accent for one name and number each, as sshfs over
         // APFS may. Either is one file with one size and one set of times, but while it is written.
-        val alike = names.filter { spellings == SpellingsAre.OneFile || it.hasAccentApart() || name.hasAccentApart() }
+        val alike = beyondCase(name).filter { spellings == SpellingsAre.OneFile || it.mayDifferInAccent(name) }
         if (alike.isEmpty()) return true
         val there = statusOf(name) ?: return false
         return alike.none { statusOf(it)?.info?.looksLike(there.info) == true }
@@ -332,6 +332,10 @@ private fun OsString.spellingsShown(statusOf: (OsString) -> EntryStatus?): Spell
     val otherKey = (statusOf(other) ?: return SpellingsAre.OtherFiles).key
     return SpellingsAre.OneFile.takeIf { key == otherKey && key.tellsFiles() }
 }
+
+/** Whether this may be [other] with an accent composed otherwise. Neither form of an accent is in ASCII. */
+private fun OsString.mayDifferInAccent(other: OsString): Boolean =
+    !isAscii() && !other.isAscii() && (hasAccentApart() || other.hasAccentApart())
 
 /** Whether an accent here is a character of its own, as in one of the two forms of a name with one. */
 private fun OsString.hasAccentApart(): Boolean = toString().any { it.category == CharCategory.NON_SPACING_MARK }
