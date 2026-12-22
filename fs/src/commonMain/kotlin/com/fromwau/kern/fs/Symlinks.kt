@@ -98,17 +98,19 @@ private fun Path.notASymlink(): Result<Nothing, FileError> =
 /**
  * Makes this path a symlink to [target]: a relative [target] is read from this path's folder whenever the link is
  * followed, and a [target] that does not exist is allowed. [target] is stored as given, except on Windows, which
- * stores each `/` as `\`, so `sub/b.txt` reads back as `sub\b.txt`. Windows native also stores an absolute [target]
- * of 260 units or more behind `\\?\`, and reads it back so; one rooted on no drive, such as `\name`, that long once
- * the drive of the link is put before it is stored so on that drive. On Windows a drive-relative [target] such as
- * `C:notes.txt` is refused, since Windows would store it as absolute.
+ * stores each `/` as `\`, so `sub/b.txt` reads back as `sub\b.txt`. Windows native, and Node on Windows with
+ * `node:ffi`, also store an absolute [target] of 260 units or more behind `\\?\`, and read it back so; one rooted on
+ * no drive, such as `\name`, that long once the drive of the link is put before it is stored so on that drive. On
+ * Windows a drive-relative [target] such as `C:notes.txt` is refused, since Windows would store it as absolute.
  *
  * ```kotlin
  * (dirs.data / "current").createSymlink(Path("release-42")).onError { println("no current release: $it") }
  * ```
  *
  * @return [FileError.AlreadyExists] for anything already at this path, which is never replaced;
- *   [FileError.InvalidName] with [NameProblem.DriveRelative] for a drive-relative [target] on Windows;
+ *   [FileError.InvalidName] with [NameProblem.DriveRelative] for a drive-relative [target] on Windows, and with
+ *   [NameProblem.NotUtf8] for a [target] that is not UTF-8 on Node on Windows without `node:ffi`, whose `symlinkSync`
+ *   would store it changed;
  *   [FileError.WriteFailed] with the platform's cause when the link could not be made otherwise, such as for a missing
  *   folder to make it in, which is not created and is the cause [SystemCause.NotFound]. Windows native, which is
  *   unverified, needs Developer Mode or the right to make links. Node's WASI, which is untested, makes a link only to a
@@ -129,9 +131,10 @@ public fun Path.createSymlink(target: Path): EmptyResult<FileError> {
  * and never no link. A new link holding [target] is made beside this one as `.<name>.<id>.link` and moved onto this
  * path, which replaces a link as a link, also when [target] does not exist yet. Where Windows native refuses to
  * rename onto a link to a folder, the old link is removed first, and for that moment nothing is at this path; a
- * rename that then fails puts the old link back, a junction as a junction. Only a link is replaced: anything else at
- * this path is refused before the new link is made. With nothing at this path, the link is made there, and the
- * missing folders on the way are created as [createDirectories] makes them.
+ * rename that then fails puts the old link back, a junction as a junction. Node on Windows with `node:ffi` does the
+ * same, moving the old link aside to a `.<name>.<id>.link` beside this one rather than removing it. Only a link is
+ * replaced: anything else at this path is refused before the new link is made. With nothing at this path, the link
+ * is made there, and the missing folders on the way are created as [createDirectories] makes them.
  *
  * ```kotlin
  * (dirs.data / "current").switchSymlinkTo(Path("release-43")).onError { println("still on the old release: $it") }
@@ -146,8 +149,8 @@ public fun Path.createSymlink(target: Path): EmptyResult<FileError> {
  *   naming [LongName.StagedLink] when this path's name is too long for the new link's, more than
  *   [MAX_STAGED_NAME_BYTES]; what creating the folders or [createSymlink] answers; or [FileError.WriteFailed] naming
  *   this path, with the new link as its [FailedAt.Temp], when the new link could not be moved into place; or
- *   [FileError.RestoreFailed] naming this path when Windows native removed the old link, the move failed, and the old
- *   link could not be put back, so nothing is at this path.
+ *   [FileError.RestoreFailed] naming this path when Windows removed the old link, the move failed, and the old link
+ *   could not be put back, so nothing is at this path.
  */
 public fun Path.switchSymlinkTo(target: Path): EmptyResult<FileError> = switchSymlinkWith(target, ::moveLink)
 
@@ -346,8 +349,8 @@ internal expect fun deleteLink(path: Path): Exception?
 
 /**
  * Moves the symlink [path] itself to [target] in one step, whatever it points at, replacing a file or link at
- * [target]; on Windows native a link to a folder at [target] is removed first. Null once moved, or the failure that
- * kept it.
+ * [target]; on Windows a link to a folder at [target] is removed or moved aside first. Null once moved, or the
+ * failure that kept it.
  */
 internal expect fun moveLink(
     path: Path,
