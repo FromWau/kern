@@ -386,6 +386,8 @@ public class InstalledSink internal constructor(
 
     /** One round of the worker that sleeps on [bed]; true once it is done for good. */
     private suspend fun workOnce(bed: Channel<Unit>): Boolean {
+        // First, as the worker that waited for the retry may have been replaced.
+        giveUpTakenFromRetry()
         closeIfRequested()
         if (isAbandoned) {
             closeAbandoned()
@@ -400,7 +402,6 @@ public class InstalledSink internal constructor(
         } else {
             sleep(bed) { bed.receive() }
         }
-        giveUpTakenFromRetry()
         return false
     }
 
