@@ -461,8 +461,21 @@ public class Logger {
         at: Instant?,
         message: () -> String,
     ) {
-        if (!takes(tag, level)) return
+        // Apart from the building, whose size would keep the JVM from inlining this check into a call no sink takes.
+        if (takes(tag, level)) buildAndSend(tag, level, throwable, error, fields, copyFields, bound, at, message)
+    }
 
+    private fun buildAndSend(
+        tag: String,
+        level: LogLevel,
+        throwable: Throwable?,
+        error: ResultError?,
+        fields: Map<String, Any?>,
+        copyFields: Boolean,
+        bound: BoundFields?,
+        at: Instant?,
+        message: () -> String,
+    ) {
         // Sent once the entry is built, so none of your code runs between their places in a queue.
         var reports = emptyList<LogEntry>()
         val time = at ?: Clock.System.now()
