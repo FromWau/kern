@@ -102,3 +102,5 @@ internal fun systemMessage(errno: Errno): String {
 }
 
 internal actual val underWasi: Boolean = false
+
+internal actual val deletesFileNamedAsFolder: Boolean = true

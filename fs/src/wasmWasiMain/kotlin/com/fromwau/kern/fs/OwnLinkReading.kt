@@ -60,8 +60,9 @@ internal inline fun <T> withLinksFollowed(
 internal data class LinksFollowed(val path: Path, val followLast: Boolean)
 
 /**
- * Where the links on the way to [path] lead, and its last name's when [follow], by kern's own link reading; null when
- * no link is on the way, or while kern already reads links. Throws why the links cannot be followed, naming [named].
+ * Where the links on the way to [path] lead, and its last name's when [follow], by kern's own link reading, ending in a
+ * separator when [path] does; null when no link is on the way, or while kern already reads links. Throws why the links
+ * cannot be followed, naming [named].
  */
 internal fun linksFollowed(
     path: Path,
@@ -71,7 +72,9 @@ internal fun linksFollowed(
     var linked = false
     val entries = { at: Path -> entryAt(at).also { if (it is Entry.Link) linked = true } }
     try {
-        followedBy(path, follow, entries).takeIf { linked }
+        followedBy(path, follow, entries)
+            .takeIf { linked }
+            ?.let { if (path.hasTrailingSeparator) it.copy(path = it.path / "") else it }
     } catch (e: OsCallFailure) {
         if (linked) throw e.naming(named) else null
     }

@@ -84,6 +84,37 @@ class PathsTest {
         assertEquals(Ok(emptyList()), slashed(folder).leftovers())
     }
 
+    @Test
+    fun `a trailing separator on a file through a folder link is NotFound`() {
+        if (hostFlavour == Flavour.Windows) return
+        (dir / "real").createDirectories().assertSuccess()
+        (dir / "real" / "a.txt").writeRaw("text")
+        val link = dir / "link"
+        link.createSymlink(Path("real")).assertSuccess()
+        val through = slashed(link / "a.txt")
+
+        assertEquals(Err(FileError.NotFound(through)), through.readText())
+        assertEquals(Err(FileError.NotFound(through)), through.info())
+        assertEquals(Err(FileError.NotFound(through)), through.fileType())
+    }
+
+    @Test
+    fun `a delete of a file with a trailing separator through a folder link is NotFound and leaves the file`() {
+        if (hostFlavour == Flavour.Windows) return
+        (dir / "real").createDirectories().assertSuccess()
+        val file = (dir / "real" / "a.txt").writeRaw("text")
+        val link = dir / "link"
+        link.createSymlink(Path("real")).assertSuccess()
+        val through = slashed(link / "a.txt")
+
+        if (deletesFileNamedAsFolder) {
+            assertEquals(Ok(Unit), through.delete())
+            return
+        }
+        assertEquals(Err(FileError.NotFound(through)), through.delete())
+        assertEquals("text", file.readRaw())
+    }
+
     /** [path] written with a trailing separator. */
     private fun slashed(path: Path): Path = Path("$path/")
 
@@ -106,6 +137,33 @@ class PathsTest {
 
         val refused = Err(FileError.WriteFailed(slashed(other), SystemCause.NotFound, null))
         assertEquals(refused, file.moveTo(slashed(other)))
+        assertEquals(listOf("text", "other"), listOf(file.readRaw(), other.readRaw()))
+    }
+
+    @Test
+    fun `a file moved to a missing name with a trailing separator through a folder link is refused and stays`() {
+        if (hostFlavour == Flavour.Windows) return
+        (dir / "real").createDirectories().assertSuccess()
+        val file = (dir / "real" / "b.txt").writeRaw("text")
+        val link = dir / "link"
+        link.createSymlink(Path("real")).assertSuccess()
+        val target = slashed(link / "c.txt")
+
+        assertEquals(Err(FileError.WriteFailed(target, SystemCause.NotFound, null)), (link / "b.txt").moveTo(target))
+        assertEquals(listOf(file), fileCalls.list(dir / "real"))
+    }
+
+    @Test
+    fun `a file moved onto a file with a trailing separator through a folder link is refused and leaves both`() {
+        if (hostFlavour == Flavour.Windows) return
+        (dir / "real").createDirectories().assertSuccess()
+        val file = (dir / "real" / "b.txt").writeRaw("text")
+        val other = (dir / "real" / "c.txt").writeRaw("other")
+        val link = dir / "link"
+        link.createSymlink(Path("real")).assertSuccess()
+        val target = slashed(link / "c.txt")
+
+        assertEquals(Err(FileError.WriteFailed(target, SystemCause.NotFound, null)), (link / "b.txt").moveTo(target))
         assertEquals(listOf("text", "other"), listOf(file.readRaw(), other.readRaw()))
     }
 
