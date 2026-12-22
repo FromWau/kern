@@ -58,9 +58,9 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
 
 /**
  * One block of [TaggedLogger.fields], run by one thread at a time. A block may wait for a thread that logs through the
- * same logger. Were it to run there too, it would wait again and take one more thread each time, and no count of runs
- * is low enough for a pool of one thread. Whether a run waits for the calling thread cannot be seen, so a call waits
- * for the run under way, which is over in no time for a block that only reads, and is skipped when it is not.
+ * same logger. Were it to run there too, it would wait again, and in a pool of one thread that second run would never
+ * end. Whether a run waits for the calling thread cannot be seen, so a call waits for the run under way, which a block
+ * that only reads ends at once, and skips the block when the run goes on.
  */
 internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
     // The number of the run under way, or 0.
