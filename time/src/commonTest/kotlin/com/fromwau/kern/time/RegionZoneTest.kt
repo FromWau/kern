@@ -3,7 +3,9 @@ package com.fromwau.kern.time
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.getOrNull
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.UtcOffset
+import kotlinx.datetime.zoneinfo.Bundled
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -17,7 +19,7 @@ class RegionZoneTest {
     private fun offsetOf(
         zone: Zone,
         at: Instant,
-    ): UtcOffset = checkNotNull(zone.offsetAt(at).getOrNull())
+    ): UtcOffset = zone.offsetAt(at)
 
     private fun offsetSeconds(at: Instant): Int = offsetOf(vienna, at).totalSeconds
 
@@ -54,14 +56,39 @@ class RegionZoneTest {
     }
 
     @Test
+    fun `a local time at the limits of LocalDateTime has an instant in Vienna`() {
+        val first = LocalDateTime(-999_999_999, 1, 1, 0, 0)
+        val last = LocalDateTime(999_999_999, 12, 31, 23, 59, 59, 999_999_999)
+        assertEquals(first, first.toInstant(vienna).toLocalDateTime(vienna).getOrNull())
+        assertEquals(last, last.toInstant(vienna).toLocalDateTime(vienna).getOrNull())
+    }
+
+    @Test
+    fun `every zone of the database answers its offset and local times`() {
+        val instants = listOf(Instant.DISTANT_PAST, Instant.parse("1850-01-01T00:00:00Z"), Instant.fromEpochSeconds(0)) +
+            listOf(Instant.parse("2026-07-01T12:00:00Z"), Instant.parse("2100-01-01T00:00:00Z"), Instant.DISTANT_FUTURE)
+        val ids = TimeZoneContext.Bundled.availableZoneIds()
+        assertTrue(ids.size > 500, "${ids.size} zones")
+        ids.forEach { id ->
+            val zone = checkNotNull(timeZoneOf(id).getOrNull()) { id }
+            // GMT+0 and GMT-0 read as offsets, which take their own form.
+            assertEquals(if (id == "GMT+0" || id == "GMT-0") "GMT" else id, zone.id)
+            instants.forEach { instant ->
+                val local = checkNotNull(instant.toLocalDateTime(zone).getOrNull()) { "$id at $instant" }
+                assertEquals(local, local.toInstant(zone).toLocalDateTime(zone).getOrNull(), "$id at $instant")
+            }
+        }
+    }
+
+    @Test
     fun `a name in another casing is unknown`() {
-        listOf("europe/vienna", "Europe/vienna", "EUROPE/VIENNA").forEach { name ->
+        listOf("europe/vienna", "Europe/vienna", "EUROPE/VIENNA", "us/pacific").forEach { name ->
             assertEquals(Err(TimeZoneError.Unknown(name)), timeZoneOf(name))
         }
     }
 
     @Test
-    fun `a link IANA dropped that a host still holds is unknown`() {
+    fun `a link IANA dropped is unknown`() {
         val dropped = listOf(
             "US/Pacific-New",
             "Canada/East-Saskatchewan",
@@ -88,6 +115,13 @@ class RegionZoneTest {
     fun `a legacy three letter name of ICU and the JDK is unknown`() {
         listOf("PST", "IST", "AET", "Factory").forEach { name ->
             assertEquals(Err(TimeZoneError.Unknown(name)), timeZoneOf(name))
+        }
+    }
+
+    @Test
+    fun `the zones IANA names by their abbreviation are found`() {
+        listOf("EST", "HST", "MST", "ROC").forEach { name ->
+            assertEquals(name, timeZoneOf(name).getOrNull()?.id)
         }
     }
 
@@ -125,14 +159,14 @@ class RegionZoneTest {
 
     @Test
     fun `a local time in the spring gap takes the offset before it`() {
-        val instant = checkNotNull(LocalDateTime.parse("2026-03-29T02:30").toInstant(vienna).getOrNull())
+        val instant = LocalDateTime.parse("2026-03-29T02:30").toInstant(vienna)
         assertEquals(Instant.parse("2026-03-29T01:30:00Z"), instant)
         assertEquals(LocalDateTime.parse("2026-03-29T03:30"), instant.toLocalDateTime(vienna).getOrNull())
     }
 
     @Test
     fun `a local time in the autumn overlap takes the earlier instant`() {
-        val instant = checkNotNull(LocalDateTime.parse("2026-10-25T02:30").toInstant(vienna).getOrNull())
+        val instant = LocalDateTime.parse("2026-10-25T02:30").toInstant(vienna)
         assertEquals(Instant.parse("2026-10-25T00:30:00Z"), instant)
         assertEquals(LocalDateTime.parse("2026-10-25T02:30"), instant.toLocalDateTime(vienna).getOrNull())
         assertEquals(UtcOffset(hours = 2), offsetOf(vienna, instant))
@@ -141,7 +175,7 @@ class RegionZoneTest {
     @Test
     fun `a local time with one instant round trips`() {
         val local = LocalDateTime.parse("2026-07-01T14:00")
-        val instant = checkNotNull(local.toInstant(vienna).getOrNull())
+        val instant = local.toInstant(vienna)
         assertEquals(Instant.parse("2026-07-01T12:00:00Z"), instant)
         assertEquals(local, instant.toLocalDateTime(vienna).getOrNull())
     }

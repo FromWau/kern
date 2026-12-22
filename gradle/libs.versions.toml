@@ -23,6 +23,9 @@ kotlinx-coroutines = "1.11.0"
 kotlinx-datetime = "0.9.0"
 kotlinx-io = "0.9.3"
 kotlinx-serialization = "1.13.0"
+# The IANA release of kotlinx-datetime-zoneinfo, whose versions are <this>-spi.<kotlinx-datetime>: a release
+# kotlinx-datetime-zoneinfo never built for this kotlinx-datetime fails the build.
+tzdb = "2026f"
 sentry-kmp = "0.30.0"
 # The WASI tests run on this wasmtime, not Kotlin's 49.0.1: from 52.0.0 a symlink on Windows is made relative to its
 # own folder and may name a missing target, as on every other host.
@@ -40,6 +43,8 @@ kotlinx-benchmark-runtime = { module = "org.jetbrains.kotlinx:kotlinx-benchmark-
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
 kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "kotlinx-datetime" }
+# Versioned by kotlinxDatetimeZoneinfo() in build-logic, from tzdb and kotlinx-datetime.
+kotlinx-datetime-zoneinfo = { module = "org.jetbrains.kotlinx:kotlinx-datetime-zoneinfo" }
 kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version.ref = "kotlinx-io" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "kotlinx-serialization" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }

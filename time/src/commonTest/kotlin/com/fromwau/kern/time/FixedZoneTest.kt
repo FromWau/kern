@@ -16,18 +16,18 @@ class FixedZoneTest {
     fun `UTC and an offset name answer their offset`() {
         val utc = checkNotNull(timeZoneOf("UTC").getOrNull())
         assertEquals("UTC", utc.id)
-        assertEquals(Ok(UtcOffset.ZERO), utc.offsetAt(now))
+        assertEquals(UtcOffset.ZERO, utc.offsetAt(now))
         val plusTwo = checkNotNull(timeZoneOf("+02:00").getOrNull())
         assertEquals("+02:00", plusTwo.id)
-        assertEquals(Ok(UtcOffset(hours = 2)), plusTwo.offsetAt(now))
+        assertEquals(UtcOffset(hours = 2), plusTwo.offsetAt(now))
         assertEquals(Ok(LocalDateTime.parse("2026-07-01T14:00")), now.toLocalDateTime(plusTwo))
-        assertEquals(Ok(now), LocalDateTime.parse("2026-07-01T14:00").toInstant(plusTwo))
+        assertEquals(now, LocalDateTime.parse("2026-07-01T14:00").toInstant(plusTwo))
     }
 
     @Test
     fun `an offset reads in its short forms and after UTC`() {
         listOf("+2", "+0200", "UTC+2").forEach { name ->
-            assertEquals(UtcOffset(hours = 2), timeZoneOf(name).getOrNull()?.offsetAt(now)?.getOrNull(), name)
+            assertEquals(UtcOffset(hours = 2), timeZoneOf(name).getOrNull()?.offsetAt(now), name)
         }
     }
 

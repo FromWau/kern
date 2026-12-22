@@ -40,7 +40,7 @@ Pick a module from the table. The last column says what it brings along.
 | [`env`](env/README.md) | environment variables as the system holds them (`getOs`, `allOs`) or as text with a typed error (`variables[name]`, `all()`), read through a `Variables` a test can replace, `MapVariables` holding ones that came from elsewhere; `splitPaths`; `workingDirectory()`: the process's working directory as a `Path`, or why it has none | `host`, `path`, `result`; at runtime `text` |
 | [`fuzzy`](fuzzy/README.md) | `didYouMean`: the name someone most likely meant by a word that is not one, and `editDistance` | nothing |
 | [`number`](number/README.md) | numbers read the same on every target where the standard library differs: `hexFloatToDoubleOrNull` reads a C hex float such as `1.8p1`, which `toDouble()` refuses on JS and Wasm | nothing |
-| [`time`](time/README.md) | `timeZoneOf(name)`: a time zone by its IANA name, `UTC` or an offset, alike on every target for IANA's zone names from the host's own database, `Intl` on JS and wasmJs; WASI knows only `UTC` and offsets | `host`, `result`, kotlinx-datetime |
+| [`time`](time/README.md) | `timeZoneOf(name)`: a time zone by its IANA name, `UTC` or an offset, alike on every target, WASI included, from the IANA table kotlinx-datetime-zoneinfo bundles | `result`, kotlinx-datetime; at runtime kotlinx-datetime-zoneinfo |
 
 `fs-test`'s `scratchDir()` makes a fresh folder under `TMPDIR` when that is an absolute path. Otherwise it uses the
 platform's temp folder.
@@ -75,8 +75,7 @@ These modules differ:
 - `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM, linuxX64 and linuxArm64 only.
 - `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
   pre-opened; a browser answers `Unsupported`.
-- `time` builds the web targets too, and finds region zones through `Intl` on JS and wasmJs; WASI answers
-  `Unsupported` for them.
+- `time` builds the web targets too, with the same zones there as everywhere else.
 - `process` has no Apple targets, and `permissions` no iOS ones.
 
 A local build leaves the extra targets off; one line in `gradle.properties` turns each group on:
