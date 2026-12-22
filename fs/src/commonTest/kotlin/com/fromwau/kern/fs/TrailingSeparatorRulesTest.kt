@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -135,6 +136,19 @@ class TrailingSeparatorRulesTest {
 
         assertEquals(Err(FileError.NotFound(slashed(file))), slashed(file).metadata(SeparatorDropped::probe))
         assertEquals(Ok(Found(FileType.Directory, -1L)), slashed(folder).metadata(SeparatorDropped::probe))
+    }
+
+    @Test
+    fun `a root that is no folder is what the lookup finds there`() {
+        val pipes = Path("\\\\.\\pipe\\", Flavour.Windows)
+
+        val found = PathProbe.Present(Found(FileType.Other, -1L))
+        assertEquals(found, pipes.probeAsNamed { found })
+        val info = FileInfo(FileType.Other, 0L, WINDOWS_NO_TIME, null, null, null, null)
+        assertEquals(Ok(info), pipes.infoWith { info })
+        val named = Path("\\\\.\\pipe\\name\\", Flavour.Windows)
+        assertEquals(PathProbe.Absent, named.probeAsNamed { found })
+        assertEquals(Err(FileError.NotFound(named)), named.infoWith { info })
     }
 
     @Test

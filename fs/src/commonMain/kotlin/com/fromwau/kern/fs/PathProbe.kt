@@ -49,10 +49,16 @@ internal fun presentProbe(
  * on Windows drops the separator, and Win32 refuses such a name as invalid even where it leads into a loop of links.
  */
 internal fun Path.probeAsNamed(lookUp: (Path) -> PathProbe = ::probePath): PathProbe {
-    if (!hasTrailingSeparator) return lookUp(this)
     val probe = lookUp(withoutTrailingSeparator())
-    return if (probe is PathProbe.Present && probe.found.type != FileType.Directory) PathProbe.Absent else probe
+    return if (probe is PathProbe.Present && !mayName(probe.found.type)) PathProbe.Absent else probe
 }
+
+/**
+ * Whether what was found at this path, a [type], is what it names: a name ending in a separator is a folder's alone. A
+ * root ends in one without naming a folder by it, as `\\.\pipe\` does, so it may be anything.
+ */
+internal fun Path.mayName(type: FileType): Boolean =
+    type == FileType.Directory || !hasTrailingSeparator || nameOrNull() == null
 
 /** This path without the separator it ends in, and a root, which has no name, as it is. */
 internal fun Path.withoutTrailingSeparator(): Path = if (hasTrailingSeparator) endingAtName() else this

@@ -23,12 +23,14 @@ import kotlin.time.Instant
  *   up, on Windows with [SystemCause.LinkAboveRoot] for a link whose target climbs with `..` above the root of its
  *   drive, which Windows refuses to follow where Linux, macOS and WASI stay at the root.
  */
-public fun Path.info(): Result<FileInfo, FileError.LookupError> {
+public fun Path.info(): Result<FileInfo, FileError.LookupError> = infoWith(::fileInfoAt)
+
+/** [info] as [lookUp] reads it, which throws why it could not. */
+internal fun Path.infoWith(lookUp: (Path) -> FileInfo): Result<FileInfo, FileError.LookupError> {
     refusedPath()?.let { return it }
     return try {
-        val info = fileInfoAt(withoutTrailingSeparator())
-        // As probeAsNamed judges it.
-        if (hasTrailingSeparator && info.type != FileType.Directory) Err(FileError.NotFound(this)) else Ok(info)
+        val info = lookUp(withoutTrailingSeparator())
+        if (mayName(info.type)) Ok(info) else Err(FileError.NotFound(this))
     } catch (e: Exception) {
         inaccessibleUnlessGone(e)
     }
