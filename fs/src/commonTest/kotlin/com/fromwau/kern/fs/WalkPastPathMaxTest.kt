@@ -251,6 +251,7 @@ class WalkPastPathMaxTest {
 
     @Test
     fun `below a root past PATH_MAX a folder swapped for a link once listed has its entries looked up as listed`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val deep = linkPastPathMax { deepest ->
             createDirectoriesRaw(deepest / "out")
