@@ -15,6 +15,8 @@ import java.nio.file.Path as JavaPath
 
 private const val OPEN_ATTEMPTS = 4
 
+private const val PROC_DESCRIPTORS = "/proc/self/fd"
+
 internal actual fun openAppendFile(
     path: Path,
     permissions: Int?,
@@ -27,34 +29,41 @@ internal fun openAppendFile(
     path: Path,
     permissions: Int?,
     newMode: Int = NEW_FILE_MODE,
-    procFolder: JavaPath = Paths.get("/proc/self/fd"),
+    procFolder: JavaPath = Paths.get(PROC_DESCRIPTORS),
     onOpened: () -> Unit,
 ): Result<AppendFile, FileError> = try {
-    openAppendChannel(path, permissions, newMode, procFolder, onOpened)
+    Ok(openAppendChannel(path, path, followLinks = true, permissions, newMode, procFolder, onOpened))
 } catch (e: Exception) {
     Err(writeFailed(path, e))
 }
 
-private fun openAppendChannel(
+/**
+ * The file [path] opened for appending where it is reached now, [at], a link there followed only with [followLinks];
+ * throws why it could not be. [at] is not used once this returns.
+ */
+internal fun openAppendChannel(
+    at: Path,
     path: Path,
+    followLinks: Boolean,
     permissions: Int?,
     newMode: Int,
-    procFolder: JavaPath,
-    onOpened: () -> Unit,
-): Result<AppendFile, FileError> {
-    val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)
+    procFolder: JavaPath = Paths.get(PROC_DESCRIPTORS),
+    onOpened: () -> Unit = {},
+): AppendFile {
+    val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND) +
+        linkOptions(followLinks)
     // Created first with its mode, so the open the keys are read around makes nothing.
     Files.newByteChannel(
-        path.toNio(),
+        at.toNio(),
         options,
         *creationAttributes(permissions ?: newMode),
     ).close()
     repeat(OPEN_ATTEMPTS) {
-        val before = keyAt(path)
-        val out = FileChannel.open(path.toNio(), options)
+        val before = keyAt(at, followLinks)
+        val out = FileChannel.open(at.toNio(), options)
         val after = try {
             onOpened()
-            keyAt(path)
+            keyAt(at, followLinks)
         } catch (e: Exception) {
             out.close()
             throw e
@@ -64,12 +73,12 @@ private fun openAppendChannel(
         // checked.
         if (kept) {
             val opened = after.key
-            return Ok(ChannelAppendFile(path, out.withPermissionsAt(path, permissions), opened, procFolder))
+            return ChannelAppendFile(path, out.withPermissionsAt(at, permissions), opened, procFolder)
         }
         // Created, moved or deleted around the open: the channel may hold a file the path no longer names.
         out.close()
     }
-    return Err(writeFailed(path, IOException("replaced while it was being opened")))
+    throw IOException("replaced while it was being opened")
 }
 
 private class ChannelAppendFile(
@@ -239,5 +248,11 @@ internal sealed interface PathKey {
     data object Missing : PathKey
 }
 
-/** The key of the file at [path], a link at it followed; throws why it could not be read, unless nothing is there. */
-internal fun keyAt(path: Path): PathKey = nioKeyAt(path.toNio())
+/**
+ * The key of the file at [path], a link at it followed only with [followLinks]; throws why it could not be read, unless
+ * nothing is there.
+ */
+internal fun keyAt(
+    path: Path,
+    followLinks: Boolean = true,
+): PathKey = nioKeyAt(path.toNio(), followLinks)

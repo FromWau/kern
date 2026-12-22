@@ -6,6 +6,7 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.flatMap
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -163,6 +164,30 @@ abstract class HeldLevelContract {
         (sub / "f").writeRaw("held")
 
         whenSwapped { level -> level.openSource(f).use { assertEquals(4L, it.info().size) } }
+    }
+
+    @Test
+    fun `an append goes to the file in the folder that was opened`() = whenSwapped { level ->
+        level.openAppend(f, null, NEW_FILE_MODE).flatMap { file -> file.use { it.append("!".encodeToByteArray()) } }
+            .assertSuccess()
+        level.openAppend(made, 0b110_000_000, NEW_FILE_MODE).assertSuccess().close()
+
+        assertEquals("f!", (moved / "f").readRaw())
+        assertEquals("", (moved / "made").readRaw())
+    }
+
+    @Test
+    fun `a lock is taken on the file in the folder that was opened`() = whenSwapped { level ->
+        val lock = assertIs<OsLock.Held>(level.tryLock(made, permissions = 0b110_000_000, NEW_FILE_MODE))
+        assertEquals((moved / "made").fileKey(), lock.key)
+        assertEquals(lock.key, checkNotNull(lock.keyNow)())
+        lock.release()
+    }
+
+    @Test
+    fun `a link put at a name is neither appended to nor locked through`() = held().use { level ->
+        val _ = level.openAppend(OsString("link"), null, NEW_FILE_MODE).assertError<FileError.WriteFailed>()
+        val _ = assertIs<OsLock.NotOpened>(level.tryLock(OsString("link"), null, NEW_FILE_MODE))
     }
 
     @Test

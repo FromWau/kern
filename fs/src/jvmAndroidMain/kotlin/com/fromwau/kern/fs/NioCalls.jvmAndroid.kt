@@ -166,8 +166,11 @@ internal fun nioCopyGroup(
     false
 }
 
-internal fun nioKeyAt(path: JavaPath): PathKey = try {
-    PathKey.Found(Files.readAttributes(path, "unix:dev,ino").fileKey())
+internal fun nioKeyAt(
+    path: JavaPath,
+    followLinks: Boolean = true,
+): PathKey = try {
+    PathKey.Found(Files.readAttributes(path, "unix:dev,ino", *linkOptions(followLinks)).fileKey())
 } catch (_: NoSuchFileException) {
     PathKey.Missing
 }

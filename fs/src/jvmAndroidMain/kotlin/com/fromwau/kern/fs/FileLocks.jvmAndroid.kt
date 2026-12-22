@@ -17,15 +17,25 @@ internal actual fun tryOsLock(
     lockFile: Path,
     permissions: Int?,
     newMode: Int,
+): OsLock = tryOsLock(lockFile, permissions, newMode, followLinks = true)
+
+/** [tryOsLock], a link at [lockFile] followed only with [followLinks]. */
+internal fun tryOsLock(
+    lockFile: Path,
+    permissions: Int?,
+    newMode: Int,
+    followLinks: Boolean,
 ): OsLock {
     // Java cannot ask a channel for its file key, so the path's is read before the open: should the file be deleted
     // between the open and the lock, the path names another key or none once the lock is held. A missing file is made
     // first, so that there is a key to read.
     val before: PathKey
     val opened = try {
-        if (keyAt(lockFile) == PathKey.Missing) openChannel(lockFile, permissions, newMode).close()
-        before = keyAt(lockFile)
-        openChannel(lockFile, permissions, newMode)
+        if (keyAt(lockFile, followLinks) == PathKey.Missing) {
+            openChannel(lockFile, permissions, newMode, followLinks).close()
+        }
+        before = keyAt(lockFile, followLinks)
+        openChannel(lockFile, permissions, newMode, followLinks)
     } catch (e: Exception) {
         return OsLock.NotOpened(e)
     }
@@ -59,16 +69,23 @@ private fun openChannel(
     lockFile: Path,
     permissions: Int?,
     newMode: Int,
+    followLinks: Boolean,
 ): FileChannel = openWithMode(lockFile, permissions, newMode) { creation ->
     FileChannel.open(
         lockFile.toNio(),
-        setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE),
+        setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE) + linkOptions(followLinks),
         *creation,
     )
 }
 
-public actual fun fileKeyOrNull(path: Path): FileKey? = try {
-    (keyAt(path) as? PathKey.Found)?.key
+public actual fun fileKeyOrNull(path: Path): FileKey? = fileKeyOrNull(path, followLinks = true)
+
+/** [fileKeyOrNull], a link at [path] followed only with [followLinks]. */
+internal fun fileKeyOrNull(
+    path: Path,
+    followLinks: Boolean,
+): FileKey? = try {
+    (keyAt(path, followLinks) as? PathKey.Found)?.key
 } catch (_: Exception) {
     null
 }

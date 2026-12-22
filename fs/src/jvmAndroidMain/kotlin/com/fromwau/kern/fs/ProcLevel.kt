@@ -3,6 +3,8 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.entry
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
@@ -148,13 +150,27 @@ internal class ProcLevel(
         name: OsString,
         permissions: Int?,
         newMode: Int,
-    ): Result<AppendFile, FileError> = openAppendFile(pathOf(name), permissions, newMode)
+    ): Result<AppendFile, FileError> = try {
+        Ok(named { openAppendChannel(linkTo(name), pathOf(name), followLinks = false, permissions, newMode) })
+    } catch (e: Exception) {
+        Err(writeFailed(pathOf(name), e))
+    }
 
     override fun tryLock(
         name: OsString,
         permissions: Int?,
         newMode: Int,
-    ): OsLock = tryOsLock(pathOf(name), permissions, newMode)
+    ): OsLock = when (val lock = tryOsLock(linkTo(name), permissions, newMode, followLinks = false)) {
+        is OsLock.Held -> OsLock.Held(
+            lock.key,
+            lock.deleted,
+            keyNow = { fileKeyOrNull(linkTo(name), followLinks = false) },
+            lock.release,
+        )
+        is OsLock.Busy -> lock
+        is OsLock.NotOpened -> OsLock.NotOpened(lock.failure.renamed(from = held.link, to = path))
+        is OsLock.Failed -> OsLock.Failed(lock.failure.renamed(from = held.link, to = path))
+    }
 
     override fun close() = held.close()
 
