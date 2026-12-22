@@ -296,6 +296,88 @@ class PlantedLinksTest {
         assertEquals("kept", victim.readRaw())
     }
 
+    /** The system's owners, but [switched] runs once, right after the look numbered [atLook] at a link. */
+    private fun switchedAfterRead(
+        atLook: Int,
+        switched: () -> Unit,
+    ): LinkOwners? {
+        val owners = systemLinkOwners ?: return null
+        return object : LinkOwners by owners {
+            private var looks = 0
+
+            override fun linkAt(path: Path): OwnedLink? = owners.linkAt(path).also {
+                if (++looks == atLook) switched()
+            }
+        }
+    }
+
+    /** Runs [open] on a link of this user to `old/log`, switched to `new/log` by the look numbered [atLook]. */
+    private fun withLinkSwitched(
+        atLook: Int = 1,
+        hasOldFile: Boolean = true,
+        removeOld: (folder: Path) -> Unit = {},
+        open: (link: Path, owners: LinkOwners) -> Unit,
+    ) {
+        val old = (dir / "old").also { createDirectoriesRaw(it) }
+        val new = (dir / "new").also { createDirectoriesRaw(it) }
+        if (hasOldFile) (old / "log").writeRaw("old")
+        (new / "log").writeRaw("new ")
+        val link = links.make(dir / "app.log", Path("old/log"))
+        val owners = switchedAfterRead(atLook) {
+            deleteLink(link)?.let { throw it }
+            links.make(link, Path("new/log"))
+            removeOld(old)
+        } ?: return println("kern leaves following a link to this platform")
+        open(link, owners)
+        assertEquals("new ", (new / "log").readRaw().take(4))
+        old.deleteTree()
+        new.deleteTree()
+        deleteLink(link)?.let { throw it }
+    }
+
+    @Test
+    fun `an append and a lock through a link switched meanwhile open where it leads now`() {
+        val removals = listOf<(Path) -> Unit>(
+            { it.deleteTree() },
+            { fileCalls.delete(it / "log", mustExist = true) },
+        )
+        for (removeOld in removals) {
+            withLinkSwitched(removeOld = removeOld) { link, owners ->
+                link.appendAs(owners).assertSuccess().use { it.append("line".encodeToByteArray()).assertSuccess() }
+                assertEquals("new line", link.readRaw())
+                assertFalse(followedExists(dir / "old/log"))
+            }
+            if (lockUnsupportedHere(dir) != null) continue
+            withLinkSwitched(removeOld = removeOld) { link, owners ->
+                link.lockAs(owners).assertSuccess().use { assertEquals(Ok(Unit), it.check()) }
+                assertFalse(followedExists(dir / "old/log"))
+            }
+        }
+    }
+
+    @Test
+    fun `an append and a lock whose folder went with the switch of a link open where it leads now`() {
+        val removeOld: (Path) -> Unit = { it.deleteTree() }
+        withLinkSwitched(atLook = 2, hasOldFile = false, removeOld) { link, owners ->
+            link.appendAs(owners).assertSuccess().close()
+        }
+        if (lockUnsupportedHere(dir) != null) return
+        withLinkSwitched(atLook = 2, hasOldFile = false, removeOld) { link, owners ->
+            link.lockAs(owners).assertSuccess().use { assertEquals(Ok(Unit), it.check()) }
+        }
+    }
+
+    @Test
+    fun `an append never lands in a file where a switched link led before`() {
+        // Found there, missing at first, and made by the open itself after the second look at the links.
+        for ((val hasOldFile = first, val atLook = second) in listOf(true to 1, false to 1, false to 2)) {
+            withLinkSwitched(atLook, hasOldFile) { link, owners ->
+                link.appendAs(owners).assertSuccess().use { it.append("line".encodeToByteArray()).assertSuccess() }
+                assertEquals("new line", link.readRaw(), "$hasOldFile, $atLook")
+            }
+        }
+    }
+
     @Test
     fun `an append through a link of this user reaches an open file whose name is gone`() =
         withDeletedOpenFile { gone ->

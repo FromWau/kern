@@ -408,9 +408,13 @@ internal sealed interface OsLock {
 internal fun Path.tryOsLock(owners: LinkOwners? = systemLinkOwners): OsLock {
     repeat(OPEN_ATTEMPTS) {
         val target = openTarget(owners).getOrElse { return OsLock.NotOpened(it.failure()) }
+        if (isMissingAndSwitchedFrom(target, owners).getOrElse { return OsLock.NotOpened(it.failure()) }) return@repeat
+        // One taken on a file a link led to before is let go by [attemptLock], which compares the two.
         val lock = tryOsLock(this, target)
-        val replaced = lock is OsLock.NotOpened && lock.failure.isReplacedMeanwhile()
-        if (target.followLinks || !replaced) return lock
+        if (lock !is OsLock.NotOpened || target.followLinks) return lock
+        val isSwitched = lock.failure.ioCause() == SystemCause.NotFound &&
+            isSwitchedFrom(target, owners).getOrElse { return OsLock.NotOpened(it.failure()) }
+        if (!isSwitched && !lock.failure.isReplacedMeanwhile()) return lock
     }
     return OsLock.Busy(holderPid = null)
 }

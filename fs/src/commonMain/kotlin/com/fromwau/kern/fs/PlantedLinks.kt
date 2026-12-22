@@ -11,6 +11,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
 
 // Linux's fs.protected_symlinks refuses to follow a link another user left in a folder such as /tmp, but only to a call
@@ -96,7 +97,7 @@ internal class LinkOwnersByPath(
 private const val LINK_LOOKS = 4
 
 /** Where a write or an open of a path lands: at [path], a link at its last name followed only when [followLinks]. */
-internal class WriteTarget(
+internal data class WriteTarget(
     val path: Path,
     val followLinks: Boolean,
 )
@@ -138,6 +139,32 @@ internal fun Path.openTarget(owners: LinkOwners?): Result<WriteTarget, FileError
     if (owners == null) return Ok(bySystem)
     val end = checkedChainEnd(owners).getOrElse { return Err(it) }
     return Ok(if (end == null || end.isLedToByProc()) bySystem else WriteTarget(end.path, followLinks = false))
+}
+
+/**
+ * Whether this path leads elsewhere by now than to [target], where [openTarget] said it does: a link on the way was
+ * switched since. A path whose target is itself, or one the system follows in the open, is not looked at again.
+ *
+ * @return what [openTarget] answers for a link it refuses.
+ */
+internal fun Path.isSwitchedFrom(
+    target: WriteTarget,
+    owners: LinkOwners?,
+): Result<Boolean, FileError.LookupError> {
+    if (target.followLinks || target.path == this) return Ok(false)
+    return openTarget(owners).map { it != target }
+}
+
+/**
+ * [isSwitchedFrom], asked before an open that would make a missing file at [target]: a file a link led to before is
+ * not made again. One that is there answers false without another look at the links.
+ */
+internal fun Path.isMissingAndSwitchedFrom(
+    target: WriteTarget,
+    owners: LinkOwners?,
+): Result<Boolean, FileError.LookupError> {
+    if (target.followLinks || target.path == this || followedExists(target.path)) return Ok(false)
+    return isSwitchedFrom(target, owners)
 }
 
 /** Where a chain of links leads: [path], held by [lastLink], or the start itself where [lastLink] is null. */

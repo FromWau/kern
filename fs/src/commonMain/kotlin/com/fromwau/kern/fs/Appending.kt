@@ -132,9 +132,23 @@ private fun Path.openOnce(
             }
             is Result.Error -> if (found.error !is FileError.NotFound) return found
         }
+        if (isMissingAndSwitchedFrom(target, owners).getOrElse { return Err(it) }) return@repeat
         val opened = openAppendFile(this, target, ownerOnlyFileMode(ownerOnly))
+        if (opened is Result.Success) {
+            val isSwitched = isSwitchedFrom(target, owners).getOrElse {
+                opened.value.close()
+                return Err(it)
+            }
+            if (!isSwitched) return opened
+            // Perhaps made by this open. It stays, as another program may have it open by now.
+            opened.value.close()
+            return@repeat
+        }
         val failed = opened.errorOrNull() as? FileError.WriteFailed ?: return opened
         if (target.followLinks) return opened
+        if (failed.cause == SystemCause.NotFound && isSwitchedFrom(target, owners).getOrElse { return Err(it) }) {
+            return@repeat
+        }
         // A link put at the target since: whose it is, and where it leads, is looked at again.
         if (!failed.exception.isReplacedMeanwhile()) {
             // In a folder such as /tmp, Linux answers an open that may create the file only that it is denied.
