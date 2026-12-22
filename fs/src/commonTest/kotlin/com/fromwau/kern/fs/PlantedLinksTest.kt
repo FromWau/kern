@@ -1,0 +1,265 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertError
+import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.map
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlinx.io.writeString
+
+/**
+ * Links another user left in a folder such as `/tmp`, to have a write land in a file of this user. The owners are made
+ * up, so the rule runs on every platform without a second user; the links and the files are real.
+ */
+class PlantedLinksTest {
+    private val dir = newTempDir()
+    private val victims = dir / "mine"
+    private val links = TestLinks()
+
+    init {
+        createDirectoriesRaw(victims)
+    }
+
+    @AfterTest
+    fun cleanUp() {
+        links.removeAll()
+        dir.deleteTree()
+    }
+
+    /** Every link is [owner]'s, in a folder of [folderOwner] with [folderMode]; [onRead] runs once one was read. */
+    private class MadeUpOwners(
+        private val owner: (Path) -> Long = { OTHER },
+        private val folderOwner: Long = ROOT,
+        private val folderMode: Int = TMP_MODE,
+        override val me: Long? = ME,
+        private val onRead: (Path) -> Unit = {},
+    ) : LinkOwners {
+        override fun linkAt(path: Path): OwnedLink? {
+            if (!isSymlink(path)) return null
+            val folder = EntryOwner(FileType.Directory, FileKey(0, 0), folderOwner, folderMode)
+            return OwnedLink(readLinkTarget(path), owner(path), folder).also { onRead(path) }
+        }
+
+        override fun ownKeyAt(path: Path): FileKey =
+            systemLinkOwners?.ownKeyAt(path) ?: checkNotNull(fileKeyOrNull(path)) { "no key for $path" }
+    }
+
+    private fun Path.writeAs(
+        owners: LinkOwners,
+        mode: WriteMode = WriteMode.Auto,
+    ): Result<Written, FileError> = write(mode, owners = owners) { it.writeString("new") }
+
+    @Test
+    fun `a write in every mode refuses a planted link and leaves its target as it is`() {
+        val victim = (victims / "victim").writeRaw("kept")
+        val link = links.make(dir / "app.log", Path("mine/victim"))
+
+        for (mode in listOf(WriteMode.Auto, WriteMode.Atomic, WriteMode.Replace, WriteMode.InPlace)) {
+            val refused = link.writeAs(MadeUpOwners(), mode).assertError<FileError.Inaccessible>()
+            assertEquals(link, refused.path)
+            assertEquals(SystemCause.Denied, refused.cause)
+        }
+
+        assertEquals("kept", victim.readRaw())
+        assertEquals(listOf(victim), victims.list().assertSuccess())
+        assertEquals(Ok(true), link.isSymlink())
+    }
+
+    @Test
+    fun `a write through a planted link to nothing makes neither the file nor the folders on the way`() {
+        val link = links.make(dir / "app.log", Path("mine/sub/victim"))
+
+        assertEquals(link, link.writeAs(MadeUpOwners()).assertError<FileError.Inaccessible>().path)
+
+        assertEquals(emptyList(), victims.list().assertSuccess())
+    }
+
+    @Test
+    fun `a planted link removed once it was read is refused all the same`() {
+        val victim = (victims / "victim").writeRaw("kept")
+        val link = links.make(dir / "app.log", Path("mine/victim"))
+        val vanishing = MadeUpOwners(onRead = { deleteLink(it)?.let { failure -> throw failure } })
+
+        val refused = link.writeAs(vanishing).assertError<FileError.Inaccessible>()
+
+        assertEquals(link, refused.path)
+        assertEquals("kept", victim.readRaw())
+        assertFalse(followedExists(link))
+    }
+
+    @Test
+    fun `a planted link further down the chain is refused naming the path asked`() {
+        val victim = (victims / "victim").writeRaw("kept")
+        links.make(dir / "planted", Path("mine/victim"))
+        val link = links.make(dir / "app.log", Path("planted"))
+        val owners = MadeUpOwners(owner = { if (it.nameOrEmpty() == OsString("planted")) OTHER else ME })
+
+        val refused = link.writeAs(owners).assertError<FileError.Inaccessible>()
+
+        assertEquals(link, refused.path)
+        assertEquals("kept", victim.readRaw())
+    }
+
+    @Test
+    fun `a link of this user or of the owner of the folder is written through`() {
+        val target = (victims / "target").writeRaw("old")
+        val link = links.make(dir / "app.log", Path("mine/target"))
+
+        for (owner in listOf(ME, ROOT)) {
+            target.writeRaw("old")
+            link.writeAs(MadeUpOwners(owner = { owner })).assertSuccess()
+            assertEquals("new", target.readRaw())
+        }
+        assertEquals(Ok(true), link.isSymlink())
+    }
+
+    @Test
+    fun `only a folder both sticky and writable by everyone has its links judged`() {
+        fun followed(
+            owner: Long,
+            folderOwner: Long,
+            mode: Int,
+            me: Long? = ME,
+        ): Boolean = OwnedLink(
+            OsString("target"),
+            owner,
+            EntryOwner(FileType.Directory, FileKey(0, 0), folderOwner, mode),
+        ).mayBeFollowedBy(me)
+
+        assertFalse(followed(OTHER, ROOT, TMP_MODE), "another user's in /tmp")
+        assertFalse(followed(OTHER, ME, TMP_MODE), "another user's in a shared folder of mine")
+        assertFalse(followed(OTHER, OTHER + 1, TMP_MODE, me = ROOT), "another user's, asked by root")
+        assertFalse(followed(ME, ROOT, TMP_MODE, me = null), "anyone's, where this user is not known")
+        assertEquals(true, followed(ME, ROOT, TMP_MODE), "mine in /tmp")
+        assertEquals(true, followed(ROOT, ROOT, TMP_MODE), "root's in /tmp")
+        assertEquals(true, followed(OTHER, OTHER, TMP_MODE), "the folder owner's")
+        assertEquals(true, followed(OTHER, ROOT, 0b111_111_111), "in a folder without the sticky bit")
+        assertEquals(true, followed(OTHER, ROOT, 0b001_111_111_101), "in a sticky folder only the group may write")
+        assertEquals(true, followed(OTHER, ME, 0b111_101_101), "in a home folder")
+        assertEquals(true, followed(UNMAPPED, UNMAPPED, TMP_MODE), "both ids unknown to a user namespace")
+        assertFalse(followed(UNMAPPED, ROOT, TMP_MODE), "an id unknown to a user namespace in /tmp of its root")
+    }
+
+    @Test
+    fun `a writer refuses a planted link as its root and makes nothing behind it`() {
+        val link = links.make(dir / "app", Path("mine/data"))
+        val withSlash = Path("$link/")
+
+        for (create in listOf(true, false)) {
+            for (asked in listOf(link, withSlash)) {
+                val refused = asked.newWriter(RootRule.Private, create, owners = MadeUpOwners())
+                    .assertError<FileError.Inaccessible>()
+                assertEquals(asked, refused.path)
+                assertEquals(SystemCause.Denied, refused.cause)
+            }
+        }
+        assertEquals(emptyList(), victims.list().assertSuccess())
+    }
+
+    @Test
+    fun `a leftover found through a planted link is no copy of this user`() {
+        links.make(dir / "app.log", Path("mine/victim"))
+
+        val refused = (dir / "app.log").linkedFolder(MadeUpOwners()).assertError<FileError.Inaccessible>()
+
+        assertEquals(dir / "app.log", refused.path)
+    }
+
+    @Test
+    fun `a link put at a name while it was resolved does not lend the name its target`() {
+        val owners = systemLinkOwners ?: return println("no key of a link itself to tell here")
+        val victim = (victims / "victim").writeRaw("kept").realPath().assertSuccess()
+        val link = links.make(dir / "app.log", Path("mine/victim"))
+
+        val real = link.realEntryOr(real = victim, owners)
+
+        assertEquals(Ok(real), dir.realPath().map { it / "app.log" })
+    }
+
+    @Test
+    fun `an in-place write does not follow a link put in the place of its file meanwhile`() {
+        if (systemLinkOwners == null) return println("kern leaves following a link to this platform")
+        val victim = (victims / "victim").writeRaw("kept")
+        val swapping = { from: Path, to: Path, ownerOnly: Boolean ->
+            copyFile(from, to, ownerOnly).also {
+                fileCalls.delete(from, mustExist = true)
+                links.make(from, Path("mine/victim"))
+            }
+        }
+        val mine = (dir / "mine.log").writeRaw("old")
+        val theirs = (dir / "theirs.log").writeRaw("old")
+
+        val throughMine = mine.write(WriteMode.InPlace, backUp = swapping) { it.writeString("new") }
+        val throughTheirs = theirs.write(WriteMode.InPlace, backUp = swapping, owners = MadeUpOwners()) {
+            it.writeString("new")
+        }
+
+        throughMine.assertError<FileError.WriteFailed>()
+        assertEquals(theirs, throughTheirs.assertError<FileError.Inaccessible>().path)
+        assertEquals("kept", victim.readRaw())
+    }
+
+    @Test
+    fun `a link of this user in a sticky folder writable by everyone is told as such by the system`() {
+        val owners = systemLinkOwners ?: return println("no owners to tell here")
+        val shared = (dir / "shared").also { createDirectoriesRaw(it) }
+        val _ = shared.chmod(TMP_MODE)
+        val target = (dir / "target").writeRaw("old")
+        val link = links.make(shared / "app.log", Path("../target"))
+
+        val seen = checkNotNull(owners.linkAt(link))
+        assertEquals(OsString("../target"), seen.target)
+        assertEquals(owners.me, seen.owner)
+        assertEquals(TMP_MODE, seen.folder.mode)
+        assertEquals(null, owners.linkAt(target))
+        assertEquals(null, owners.linkAt(dir / "missing"))
+
+        link.writeText("new").assertSuccess()
+        assertEquals("new", target.readRaw())
+    }
+
+    @Test
+    fun `a link replaced between the two looks by path is read again`() {
+        val first = EntryOwner(FileType.Symlink, FileKey(1, 1), ME, 0)
+        val second = EntryOwner(FileType.Symlink, FileKey(1, 2), OTHER, 0)
+        val looks = ArrayDeque(listOf(first, second, second, second))
+        val folder = EntryOwner(FileType.Directory, FileKey(1, 3), ROOT, TMP_MODE)
+        val owners = LinkOwnersByPath({ looks.removeFirst() }, { folder }, { OsString("target") })
+
+        assertEquals(OTHER, checkNotNull(owners.linkAt(dir / "link")).owner)
+        assertEquals(emptyList(), looks.toList())
+    }
+
+    @Test
+    fun `a link replaced at every look by path is a failure`() {
+        var inode = 0L
+        val folder = EntryOwner(FileType.Directory, FileKey(1, 0), ROOT, TMP_MODE)
+        val changing = LinkOwnersByPath(
+            own = { EntryOwner(FileType.Symlink, FileKey(1, ++inode), ME, 0) },
+            followed = { folder },
+            readTarget = { OsString("target") },
+        )
+
+        assertFailsWith<OsCallFailure> { changing.linkAt(dir / "link") }
+    }
+
+    private companion object {
+        const val ROOT = 0L
+        const val ME = 1000L
+        const val OTHER = 1001L
+
+        /** How Linux names an id a user namespace has no name for. */
+        const val UNMAPPED = 65534L
+        const val TMP_MODE = 0b001_111_111_111
+    }
+}

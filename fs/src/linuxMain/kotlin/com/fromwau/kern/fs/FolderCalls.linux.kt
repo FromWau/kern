@@ -163,7 +163,7 @@ internal actual fun changeGroupAt(
 }
 
 // Linux's values, which the headers above leave out with the calls that take them.
-private const val O_PATH = 0x200000
+internal const val O_PATH = 0x200000
 private const val AT_REMOVEDIR = 0x200L
 private const val AT_SYMLINK_NOFOLLOW = 0x100L
 

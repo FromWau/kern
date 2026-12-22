@@ -33,7 +33,7 @@ public fun Path.reader(): Result<Reader, FileError> = readOnly(rootRule = null)
 public fun Path.privateReader(): Result<Reader, FileError> = readOnly(RootRule.Private)
 
 private fun Path.readOnly(rootRule: RootRule?): Result<Reader, FileError> =
-    newWriter(rootRule, create = false).map { ReadOnlyReader(it, ownsWriter = true) }
+    newWriter(rootRule, create = false, owners = null).map { ReadOnlyReader(it, ownsWriter = true) }
 
 /**
  * The reads of one folder, its [root], so a name you hand it can never reach outside: a [Writer] is one, and [reader]

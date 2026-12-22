@@ -206,4 +206,15 @@ internal fun nioStatus(
     return EntryStatus(info, attributes.fileKey())
 }
 
+/** Whose the entry at [path] is, a link there followed only when [followLinks]. */
+internal fun nioOwner(
+    path: JavaPath,
+    followLinks: Boolean,
+): EntryOwner {
+    val attributes = Files.readAttributes(path, UNIX_STATUS, *linkOptions(followLinks))
+    val mode = attributes["mode"] as Int
+    val user = (attributes["uid"] as Int).toUInt().toLong()
+    return EntryOwner(fileTypeOfMode(mode), attributes.fileKey(), user, mode and PERMISSION_BITS)
+}
+
 private fun FileTime.toKotlinInstant(): Instant = toInstant().let { Instant.fromEpochSeconds(it.epochSecond, it.nano) }

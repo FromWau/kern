@@ -1,0 +1,182 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.host.valueHere
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.text.InternalKernApi
+
+// Linux's fs.protected_symlinks refuses to follow a link another user left in a folder such as /tmp, but only to a call
+// that follows one. Kern reads a link itself to put a temp file beside its target, so it keeps the same rule itself.
+
+/** What one lookup says of an entry besides its content: its [type], what tells it from any other, its owner's id. */
+internal class EntryOwner(
+    val type: FileType,
+    val key: FileKey,
+    val user: Long,
+    /** The permission bits, the sticky bit among them. */
+    val mode: Int,
+)
+
+/** A symlink holding [target], as written, whose [owner] is known, and the [folder] it lies in, read in one look. */
+internal class OwnedLink(
+    val target: OsString,
+    val owner: Long,
+    val folder: EntryOwner,
+) {
+    /**
+     * Whether Linux's `fs.protected_symlinks` lets the user [me] follow this link: always outside a folder that is
+     * sticky and writable by everyone, and in one only a link of [me] or of the folder's owner. Root is no exception.
+     */
+    fun mayBeFollowedBy(me: Long?): Boolean =
+        folder.mode and STICKY_AND_SHARED != STICKY_AND_SHARED || owner == me || owner == folder.user
+}
+
+/** The sticky bit and the write bit for others, `1002`, as `/tmp` has them. */
+private const val STICKY_AND_SHARED = 0b001_000_000_010
+
+/** How kern learns who owns a link, which a test replaces to stand for another user. */
+internal interface LinkOwners {
+    /** The user this process acts as, or null when it cannot be told, so no link counts as this user's own. */
+    val me: Long?
+
+    /**
+     * The symlink at [path] itself, or null when no link is there. Its owner and its target are those of one link, also
+     * while another program replaces it. Throws why it could not be read.
+     */
+    fun linkAt(path: Path): OwnedLink?
+
+    /** What tells the entry at [path] itself from any other, throwing why it could not be looked up. */
+    fun ownKeyAt(path: Path): FileKey
+}
+
+/** The system's own [LinkOwners]; null on Windows, which has no sticky folders, and WASI, which names no owner. */
+internal expect val systemLinkOwners: LinkOwners?
+
+/**
+ * [LinkOwners] from two lookups by path, for the platforms that cannot read a link they hold open. [own] looks up an
+ * entry itself and [followed] what a path leads to, each throwing why it could not.
+ */
+internal class LinkOwnersByPath(
+    private val own: (Path) -> EntryOwner,
+    private val followed: (Path) -> EntryOwner,
+    private val readTarget: (Path) -> OsString = ::readLinkTarget,
+) : LinkOwners {
+    override val me: Long? get() = effectiveUserId
+
+    override fun ownKeyAt(path: Path): FileKey = own(path).key
+
+    // Nobody else can make a link of this user's or the folder owner's, nor move one out of a sticky folder, so a
+    // target read between two looks at one such link is that link's.
+    override fun linkAt(path: Path): OwnedLink? {
+        repeat(LINK_LOOKS) {
+            val before = notFoundAsNull { own(path) } ?: return null
+            if (before.type != FileType.Symlink) return null
+            val folder = followed(path.folderOrDot())
+            val target = try {
+                readTarget(path)
+            } catch (_: Exception) {
+                // Gone or replaced since, which the next look tells.
+                return@repeat
+            }
+            val after = notFoundAsNull { own(path) } ?: return null
+            if (after.key == before.key && after.user == before.user) return OwnedLink(target, before.user, folder)
+        }
+        throw OsCallFailure(SystemCause.Other, path, "the link was replaced each time it was read")
+    }
+}
+
+private const val LINK_LOOKS = 4
+
+/** Where a write of a path lands: at [path], a link at whose last name is followed only when [followLinks]. */
+internal class WriteTarget(
+    val path: Path,
+    val followLinks: Boolean,
+)
+
+/**
+ * The file a write acts on: what a symlink points at, so the temp file, the backup and a restore land beside it
+ * and the link survives. A chain of links whose last target is missing leads to that missing path. A loop, like any
+ * path that cannot be resolved, is used as given.
+ *
+ * @return the target; [FileError.Inaccessible] naming this path with [SystemCause.Denied], as Linux answers itself,
+ *   when a link in the chain is one [OwnedLink.mayBeFollowedBy] refuses.
+ */
+internal fun Path.writeTarget(
+    owners: LinkOwners? = systemLinkOwners,
+): Result<WriteTarget, FileError.LookupError> {
+    if (owners == null) return Ok(WriteTarget(targetBySystem(), followLinks = true))
+    val end = checkedChainEnd(owners).getOrElse { return Err(it) } ?: return Ok(WriteTarget(this, followLinks = false))
+    val target = try {
+        when {
+            followedExists(end) -> end.realEntryOr(realPath(end), owners)
+            // Only the system can follow a link of /proc to an open file whose name is gone.
+            end !== this && leadsNowhereNamed() -> return Ok(WriteTarget(this, followLinks = true))
+            else -> end
+        }
+    } catch (_: Exception) {
+        end
+    }
+    return Ok(WriteTarget(target, followLinks = false))
+}
+
+/** Whether something is at this path that no path names, as a deleted file still open is through `/proc/self/fd`. */
+private fun Path.leadsNowhereNamed(): Boolean = followedExists(this) && realPathOrNull(this) == null
+
+/** [writeTarget] as the system resolves it, whoever the links belong to. */
+@OptIn(InternalKernApi::class)
+private fun Path.targetBySystem(): Path = try {
+    if (followedExists(this)) realPath(this) else linkChainEnd() ?: this
+} catch (_: Exception) {
+    this
+}
+
+/**
+ * [real], what this path resolved to, when that is the entry at this path itself, else the entry's own real path, so a
+ * link put there meanwhile never lends the path its target. Throws why that cannot be had.
+ */
+internal fun Path.realEntryOr(
+    real: Path,
+    owners: LinkOwners,
+): Path {
+    val name = nameOrNull() ?: return real
+    val sameEntry = try {
+        owners.ownKeyAt(this) == owners.ownKeyAt(real)
+    } catch (_: Exception) {
+        false
+    }
+    return if (sameEntry) real else realPath(folderOrDot()).entry(name)
+}
+
+/**
+ * Where the links starting at this path lead, as [linkChainEnd] follows them, each looked at by [owners] first: this
+ * path, without a trailing separator, when it is no link; null when they go round; and [FileError.Inaccessible] naming
+ * this path for one that [OwnedLink.mayBeFollowedBy] refuses. Without [owners] every link is followed.
+ */
+internal fun Path.checkedChainEnd(owners: LinkOwners?): Result<Path?, FileError.LookupError> {
+    if (owners == null) return Ok(linkChainEnd())
+    // Linux judges `link/` as it judges `link`.
+    var end = withoutTrailingSeparator()
+    repeat(LINKS_FOLLOWED + 1) {
+        if (unsupportedHere(end) != null || !isSymlink(end)) return Ok(end)
+        val link = try {
+            owners.linkAt(end)
+        } catch (e: Exception) {
+            return Err(inaccessible(this, e))
+        } ?: return Ok(end)
+        if (!link.mayBeFollowedBy(owners.me)) return Err(refusedLink())
+        end = linkedPath(end, Path(link.target))
+    }
+    return Ok(null)
+}
+
+/** What a lookup of this path answers on Linux for a link `fs.protected_symlinks` refuses to follow. */
+private fun Path.refusedLink(): FileError.LookupError =
+    inaccessible(this, OsCallFailure(SystemCause.Denied, this, "Permission denied", Errno.EACCES.valueHere()))

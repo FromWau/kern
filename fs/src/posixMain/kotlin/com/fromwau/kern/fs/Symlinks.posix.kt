@@ -38,7 +38,7 @@ internal fun readLinkIn(
 ): OsString = readLinkWith(about) { buffer, size -> readLinkAt(folder, name, buffer, size) }
 
 /** The link target [read] puts in the buffer it is given, answering its length or -1; [about] names the link. */
-private fun readLinkWith(
+internal fun readLinkWith(
     about: Path,
     read: (buffer: CPointer<ByteVar>, size: Int) -> Int,
 ): OsString = memScoped {

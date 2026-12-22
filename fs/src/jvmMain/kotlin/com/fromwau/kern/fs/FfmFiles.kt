@@ -335,6 +335,12 @@ internal class FfmFiles private constructor() {
         about: Path,
     ): FileKey = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::toFileKey)
 
+    /** Whose the file open as [fd] is, or throws why it could not be told; [about] names it in that. */
+    fun ownerOf(
+        fd: Int,
+        about: Path,
+    ): EntryOwner = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::toEntryOwner)
+
     private fun <T> statxOrThrow(
         folder: Int,
         name: ByteArray,
@@ -507,6 +513,16 @@ private fun MemorySegment.toFileInfo(): FileInfo {
         permissions = Permissions(mode and PERMISSION_BITS),
         ownedByMe = effectiveUserId?.let { it == uid },
         links = get(JAVA_INT, StatxField.NLINK.offset),
+    )
+}
+
+private fun MemorySegment.toEntryOwner(): EntryOwner {
+    val mode = get(JAVA_SHORT, StatxField.MODE.offset).toInt() and 0xffff
+    return EntryOwner(
+        type = fileTypeOfMode(mode),
+        key = toFileKey(),
+        user = get(JAVA_INT, StatxField.UID.offset).toUInt().toLong(),
+        mode = mode and PERMISSION_BITS,
     )
 }
 
