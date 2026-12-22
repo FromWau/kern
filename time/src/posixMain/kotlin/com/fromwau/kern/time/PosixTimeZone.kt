@@ -86,8 +86,8 @@ private fun PosixZoneSettings.knownUnlessClockDiffers(
 ): CurrentZone = if (exists(file) && !clockFollows(zone, now)) offsetOnly(offsetAt(now)) else CurrentZone.Known(zone)
 
 /**
- * Whether the clock has the offsets of [zone] for a year from [now]: every two weeks, as Morocco's change for Ramadan
- * lasts about a month, and around each change of [zone], as Athens and Jerusalem change only days apart.
+ * Whether the clock has the offsets of [zone] for a year from [now]: every two weeks, to catch a change only the clock
+ * makes, and around each change of [zone], as Athens and Jerusalem change only days apart.
  */
 private fun PosixZoneSettings.clockFollows(
     zone: TimeZone,

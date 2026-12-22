@@ -49,8 +49,8 @@ public sealed interface CurrentZone {
  * println(Clock.System.now().toLocalDateTime(currentTimeZone().zone))
  * ```
  *
- * It always answers: when the system names no zone the database has, with the offset its clock runs at now, as
- * [CurrentZone.OffsetOnly]. WASI has no such setting, so the zone there is always `UTC`.
+ * It always answers: when the system names no zone the database has, or one its own clock contradicts, with the offset
+ * that clock runs at now, as [CurrentZone.OffsetOnly]. WASI has no such setting, so the zone there is always `UTC`.
  *
  * The zone you hold does not follow a setting the user changes; call again to see it. A desktop JVM reads the
  * setting once, when it starts.
