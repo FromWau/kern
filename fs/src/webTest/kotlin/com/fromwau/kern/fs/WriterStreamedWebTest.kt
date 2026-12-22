@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.io.IOException
 import kotlinx.io.files.SystemFileSystem
 
 /** What a streamed write leaves where Node.js reaches a writer's folders by path and its root is replaced in fill. */
@@ -31,6 +32,7 @@ class WriterStreamedWebTest {
 
     @Test
     fun `a write by rename leaves its temp in the folder the root went to as a leftover`() {
+        if (testHostOs == HostOs.Windows) return
         val writer = rootPath.writer().assertSuccess()
 
         val written = writer.writeStreamed("notes.txt") { out ->
@@ -46,6 +48,7 @@ class WriterStreamedWebTest {
 
     @Test
     fun `an in-place write of a new file leaves it as written in the folder the root went to`() {
+        if (testHostOs == HostOs.Windows) return
         val writer = rootPath.writer().assertSuccess()
 
         val written = writer.writeStreamed("notes.txt", inPlace = true) { out ->
@@ -60,6 +63,7 @@ class WriterStreamedWebTest {
 
     @Test
     fun `an in-place write of a file leaves it as written beside its backup in the folder the root went to`() {
+        if (testHostOs == HostOs.Windows) return
         val writer = rootPath.writer().assertSuccess()
         (rootPath / "notes.txt").writeRaw("old")
 
@@ -73,6 +77,23 @@ class WriterStreamedWebTest {
         assertEquals("new", (moved / "notes.txt").readText().assertSuccess())
         val backup = assertIs<Leftover.Backup>(moved.leftoversIn().assertSuccess().found.single())
         assertEquals("old", backup.copy.readText().assertSuccess())
+    }
+
+    @Test
+    fun `on Windows a root cannot be moved while a file in it is written`() {
+        if (testHostOs != HostOs.Windows) return
+        val writer = rootPath.writer().assertSuccess()
+
+        for (inPlace in listOf(false, true)) {
+            val written = writer.writeStreamed("notes.txt", inPlace = inPlace) { out ->
+                out.writeText("new $inPlace").assertSuccess()
+                assertFailsWith<IOException> { SystemFileSystem.atomicMove(rootPath.io, moved.io) }
+            }
+
+            written.assertSuccess()
+            assertEquals(mapOf("notes.txt" to "new $inPlace"), rootPath.tree())
+        }
+        writer.close()
     }
 
     @Test
