@@ -80,6 +80,19 @@ costs a level check. If the message block throws anything, an `Error` included, 
 `<message threw IllegalStateException>` in its place, and an exception the call passed stays the entry's, unchanged. The
 throw itself is reported as the next paragraph says.
 
+Ask `takes` before work that is dear to prepare and does not fit in the message block, such as reading the values for
+several fields:
+
+```kotlin
+if (log.takes(LogLevel.DEBUG)) {
+    val stats = index.collectStats()
+    log.d("terms" to stats.terms, "bytes" to stats.bytes) { "index read" }
+}
+```
+
+It is true when some sink takes the level for this tag. During a [hold](#holding-startup-entries) it is true for every
+level, since each entry is held. After `close()` it answers as before, since the sinks still take entries.
+
 The logger is the exception to kern's rule of letting what your code throws reach you: a logger should never crash an
 app, and should keep logging up to the crash. It catches loudly. A message block, a sink's `write` or `close`, a
 field's `toString()` or a throwable's `message` that throws is written with its stack trace to standard error and to

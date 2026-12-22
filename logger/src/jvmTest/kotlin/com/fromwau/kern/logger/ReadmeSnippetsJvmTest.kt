@@ -110,6 +110,29 @@ class ReadmeSnippetsJvmTest {
         assertEquals(listOf("resolved"), sink.messages)
     }
 
+    private class Stats(val terms: Int, val bytes: Long)
+
+    @Test
+    fun `stats are collected only when a sink takes them`() {
+        val sink = Recorder()
+        var collected = 0
+        val index = object {
+            fun collectStats() = Stats(terms = 412, bytes = 1_200L).also { collected++ }
+        }
+        listOf(LogLevel.INFO, LogLevel.DEBUG).forEach { level ->
+            Log.configure { LoggerConfig(listOf(ConfiguredSink(sink, SinkConfig(level)))) }.assertSuccess()
+
+            if (log.takes(LogLevel.DEBUG)) {
+                val stats = index.collectStats()
+                log.d("terms" to stats.terms, "bytes" to stats.bytes) { "index read" }
+            }
+        }
+        Log.close().assertSuccess()
+
+        assertEquals(1, collected)
+        assertEquals(mapOf<String, Any?>("terms" to 412, "bytes" to 1_200L), sink.entries.single().fields)
+    }
+
     @Test
     fun `an audit sink that waits for room loses nothing`() {
         val store = mutableListOf<String>()

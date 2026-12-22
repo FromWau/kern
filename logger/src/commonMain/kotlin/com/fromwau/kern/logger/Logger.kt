@@ -443,6 +443,10 @@ public class Logger {
         logEntry(tag, level, throwable, error, fields, copyFields = false, bound, at = null, message)
     }
 
+    /** Whether an entry of [tag] at [level] is built: when it is held, or some sink takes it. */
+    internal fun takes(tag: String, level: LogLevel): Boolean =
+        level != LogLevel.OFF && (holding.load() || delivery.load().takes(tag, level))
+
     private fun logEntry(
         tag: String,
         level: LogLevel,
@@ -454,8 +458,7 @@ public class Logger {
         at: Instant?,
         message: () -> String,
     ) {
-        if (level == LogLevel.OFF) return
-        if (!holding.load() && !delivery.load().takes(tag, level)) return
+        if (!takes(tag, level)) return
 
         // Sent once the entry is built, so none of your code runs between their places in a queue.
         var reports = emptyList<LogEntry>()

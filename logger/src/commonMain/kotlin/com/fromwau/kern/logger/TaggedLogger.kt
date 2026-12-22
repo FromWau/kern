@@ -215,6 +215,24 @@ public class TaggedLogger internal constructor(
     public fun fields(fields: () -> Map<String, Any?>): TaggedLogger =
         TaggedLogger(tag, logger, bound?.plus(fields) ?: BoundFields(listOf(fields)))
 
+    /**
+     * Whether an entry logged at [level] right now would build its message: when some configured sink takes [level] for
+     * this logger's tag, by its [SinkConfig.level] and [SinkConfig.tags]. For work that is dear to prepare and does not
+     * fit in a message block:
+     *
+     * ```kotlin
+     * if (log.takes(LogLevel.DEBUG)) {
+     *     val stats = index.collectStats()
+     *     log.d("terms" to stats.terms, "bytes" to stats.bytes) { "index read" }
+     * }
+     * ```
+     *
+     * During a hold it is true for every level, since [Logger.holdUntilConfigured] keeps each entry until the config
+     * decides. After [Logger.close] it answers as before, since the sinks stay configured and take the next entry.
+     * [LogLevel.OFF] is never taken. Another thread may change the config right after the answer.
+     */
+    public fun takes(level: LogLevel): Boolean = logger.takes(tag, level)
+
     internal fun log(
         level: LogLevel,
         throwable: Throwable? = null,
