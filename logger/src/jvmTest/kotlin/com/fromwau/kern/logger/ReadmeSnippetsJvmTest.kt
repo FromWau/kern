@@ -11,7 +11,9 @@ import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.delay
 
 // The README's snippets, kept here so they compile against the real API and do what the README says.
 class ReadmeSnippetsJvmTest {
@@ -113,6 +115,56 @@ class ReadmeSnippetsJvmTest {
         Log.close().assertSuccess()
 
         assertEquals(listOf("resolved"), sink.messages)
+    }
+
+    @Test
+    fun `a function for one sink skips payments and removes the email`() {
+        val file = Recorder("file")
+        val plain = Recorder("plain")
+        val redacted = ConfiguredSink(file) { entry ->
+            if (entry.tag == "payment") null else entry.copy(fields = entry.fields - "email")
+        }
+        Log.configure { it.copy(sinks = listOf(ConfiguredSink(plain))) }.assertSuccess()
+        Log.configure { it.copy(sinks = it.sinks + redacted) }
+            .onError { error -> log.w(error) { "no log file" } }
+
+        Log.tag("payment").i { "paid" }
+        log.i("email" to "ada@example.org", "id" to 7) { "signed in" }
+        Log.close().assertSuccess()
+
+        assertEquals(listOf("signed in"), file.messages)
+        assertEquals(mapOf<String, Any?>("id" to 7), file.entries.single().fields)
+        assertEquals(listOf("paid", "signed in"), plain.messages)
+    }
+
+    private object UploadError {
+        data object Refused : ResultError
+    }
+
+    /** Stands in for an HTTP client. */
+    private class Client {
+        val uploads = mutableListOf<List<String>>()
+
+        suspend fun upload(messages: List<String>): Boolean {
+            delay(5.milliseconds)
+            return uploads.add(messages)
+        }
+    }
+
+    @Test
+    fun `a suspending sink uploads what waits in one call when the logger closes`() {
+        val client = Client()
+        val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+            if (client.upload(entries.map { it.message })) Ok(Unit) else Err(SinkError.Dropped(UploadError.Refused))
+        }
+        Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(remote)) }
+            .onError { error -> log.w(error) { "no remote log" } }
+
+        log.i { "one" }
+        log.i { "two" }
+        Log.close().assertSuccess()
+
+        assertEquals(listOf(listOf("one", "two")), client.uploads)
     }
 
     private class Stats(val terms: Int, val bytes: Long)

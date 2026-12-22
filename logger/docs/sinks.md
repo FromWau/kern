@@ -27,7 +27,7 @@ If the lambda throws, nothing changes and the exception reaches you. So does a t
 later in the logging.
 
 A sink in both lists, as the same object, keeps its queue and health. It takes the `config` of its `ConfiguredSink` in
-the new list.
+the new list, and its function for entries.
 
 A removed sink takes no further entries. It writes what it had queued and is then closed in the background, so
 `configure` returns at once.
@@ -49,6 +49,19 @@ the one for a sink you added by comparing `sink`:
 ```kotlin
 val installed: InstalledSink? = Log.sinks.value.firstOrNull { it.sink === file }
 ```
+
+## A function for a sink's entries
+
+The function a `ConfiguredSink` holds, as [the README](../README.md#changing-or-skipping-entries) shows, belongs to the
+config, not to the sink:
+
+- `it.copy(config = ...)` keeps it. Building a new `ConfiguredSink` for the same sink without it removes it.
+- A change applies to the entries already queued as well, but not to one the sink has failed to write and tries again.
+- It is not asked about the warning that the sink dropped entries, which holds only a count and two times.
+- An entry that was dropped before the function saw it, by a full queue or while the sink's backoff runs, counts as
+  dropped, also when the function would have skipped it.
+- A function that hangs is a call into the sink that hangs, see
+  [A write that hangs](your-own-sink.md#a-write-that-hangs).
 
 ## Watching a removed sink drain
 

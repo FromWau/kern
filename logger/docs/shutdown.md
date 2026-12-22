@@ -147,6 +147,8 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 - Once `timeout` has passed no further entry of yours is written. `Duration.ZERO` writes none. Only the warning that
   says how many entries the sink dropped is still written before its `close()`.
 - The sinks' own code runs on the calling thread there, so a `write` or `close()` that never returns cannot be cut off.
+- A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be written that way. Both calls have it send at
+  once and report its entries as not written. `close` does not drop them.
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 
 ## On an interrupted thread

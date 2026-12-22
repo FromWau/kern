@@ -123,6 +123,8 @@ A `SinkError` is one of four cases:
   - a console stream's `WriteError` from [`kern:terminal`](../../terminal/README.md#failed-writes), saying which stream
     and why,
   - a `FileSink`'s `FileError` from [`kern:fs`](../../fs/docs/types.md),
+  - `SendTimedOut(timeout)` for a call of a [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) that took too
+    long,
   - `Thrown(throwable)` for anything the sink's write or close threw, passed through as it is.
 - `TimedOut(pending)` is a close whose time ran out with `pending` entries not yet written.
 - `Lost(count)` is a close finding `count` entries lost under a sink's name since it was first added. That includes a

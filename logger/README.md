@@ -282,6 +282,49 @@ An entry your sink logs while writing goes to every other sink, never back to it
 
 [Writing a sink](docs/your-own-sink.md) covers a write that hangs and a sink that holds a connection open.
 
+### Sending entries over a network
+
+`SuspendingSink` takes a lambda that suspends, for an HTTP client such as Ktor's. It gets several entries in one call:
+
+```kotlin
+val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+    if (client.upload(entries.map { it.message })) Ok(Unit) else Err(SinkError.Dropped(UploadError.Refused))
+}
+Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(remote)) }
+    .onError { error -> log.w(error) { "no remote log" } }
+```
+
+An entry waits up to `gather`, one second by default, for more to go with it. A full `batch` of 256 goes at once, and so
+does everything queued on a flush or a close. A call that takes longer than `timeout`, ten seconds by default, is
+cancelled and counts as failed. On JS and Wasm end your program with `Log.awaitClosed()`, since `Log.close()` cannot
+wait for a call there.
+
+[A sink that suspends](docs/your-own-sink.md#a-sink-that-suspends) has every parameter and what to watch for.
+
+### Changing or skipping entries
+
+Give a `ConfiguredSink` a function to change what one sink gets, or to keep an entry from it. The other sinks still get
+the entry as it was logged:
+
+```kotlin
+val redacted = ConfiguredSink(file) { entry ->
+    if (entry.tag == "payment") null else entry.copy(fields = entry.fields - "email")
+}
+Log.configure { it.copy(sinks = it.sinks + redacted) }
+    .onError { error -> log.w(error) { "no log file" } }
+```
+
+- Return null to skip the entry for this sink. That is no loss: it is not counted as dropped.
+- When the function throws, the entry is not sent, so nothing you meant to remove gets out. It counts as dropped, and
+  the throw is written with its stack trace to standard error and to the other sinks, once for each kind of exception.
+- An exception carries text of its own, and so does a typed error. To keep personal data out, change
+  `entry.throwable` and `entry.error` too.
+- It runs on the sink's worker, once per entry, so it may block and your log call does not wait for it. An entry it logs
+  goes to the other sinks alone.
+- The sink's `level` and `tags` decide first, by the level and tag the entry was logged with.
+
+[Managing sinks](docs/sinks.md#a-function-for-a-sinks-entries) has the details.
+
 ### Changing levels
 
 Change a sink's settings with `configure`, giving its `ConfiguredSink` a new `SinkConfig`. A settings screen that sets
