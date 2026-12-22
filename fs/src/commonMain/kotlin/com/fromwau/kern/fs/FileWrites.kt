@@ -968,13 +968,16 @@ internal fun moveRefusal(
  * removed, so a missing path is `Ok`. Any other failure stops the walk and is returned, which can leave part of the
  * tree behind: a folder with entries that may not be listed is [FileError.Inaccessible], and one holding a name this
  * runtime cannot list, as on wasmtime, is [FileError.UnlistableName]. A path whose last name is `.` or `..` is
- * [FileError.InvalidName] with [NameProblem.DotName], as POSIX `rm` refuses it, and nothing is removed.
+ * [FileError.InvalidName] with [NameProblem.DotName], as POSIX `rm` refuses it, and nothing is removed. A link to a
+ * folder named with a trailing separator, such as `link/`, is refused as [FileError.WriteFailed] with the cause
+ * [SystemCause.NotFound], as [delete] refuses it, and nothing is removed.
  */
 public fun Path.deleteRecursively(): EmptyResult<FileError> = deleteRecursivelyWith(::holdFolder)
 
 /** [deleteRecursively], each folder held by [hold]. */
 internal fun Path.deleteRecursivelyWith(hold: (Path) -> HeldFolder): EmptyResult<FileError> {
     refusedForRemoval()?.let { return it }
+    if (namesFolderThroughLink()) return Err(FileError.WriteFailed(this, SystemCause.NotFound, null))
     // Removing first keeps a symlink a link: the tree below is only entered for a directory that resists.
     val removed = delete()
     if (removed !is Result.Error) return removed
@@ -989,6 +992,13 @@ internal fun Path.deleteRecursivelyWith(hold: (Path) -> HeldFolder): EmptyResult
     held.use { folder -> folder.removeEntries(this) }.onError { return Err(it) }
     val emptied = delete()
     return if (emptied is Result.Error && emptied.error is FileError.NotFound) Ok(Unit) else emptied
+}
+
+/** Whether this path ends in a separator after the name of a link to a folder, so a lookup of it enters that folder. */
+private fun Path.namesFolderThroughLink(): Boolean {
+    if (!hasTrailingSeparator) return false
+    val link = nameOrNull()?.let(::withName) ?: return false
+    return isSymlink(link) && isFolderAt(link)
 }
 
 /** `Ok` when [failure] at this path means it is gone, otherwise why it could not be reached. */

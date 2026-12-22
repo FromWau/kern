@@ -146,6 +146,39 @@ class PathsTest {
     }
 
     @Test
+    fun `a recursive delete of a link to a folder with a trailing separator is refused and removes nothing`() {
+        val real = dir / "real"
+        (real / "sub").createDirectories().assertSuccess()
+        val file = (real / "a.txt").writeRaw("text")
+        val nested = (real / "sub" / "b.txt").writeRaw("nested")
+        val link = dir / "link"
+        link.createSymlink(Path("real")).assertSuccess()
+
+        val refused = Err(FileError.WriteFailed(slashed(link), SystemCause.NotFound, null))
+        assertEquals(refused, slashed(link).deleteRecursively())
+        assertEquals(Ok(true), link.isSymlink())
+        assertEquals(setOf(file, real / "sub"), fileCalls.list(real).toSet())
+        assertEquals(listOf("text", "nested"), listOf(file.readRaw(), nested.readRaw()))
+    }
+
+    @Test
+    fun `a recursive delete of a folder with a trailing separator removes the tree`() {
+        if (hostFlavour == Flavour.Windows) return
+        val folder = dir / "x"
+        (folder / "sub").createDirectories().assertSuccess()
+        (folder / "sub" / "a.txt").writeRaw("text")
+
+        assertEquals(Ok(Unit), slashed(folder).deleteRecursively())
+        assertEquals(emptyList(), fileCalls.list(dir))
+    }
+
+    @Test
+    fun `a recursive delete of a missing name with a trailing separator is done already`() {
+        if (hostFlavour == Flavour.Windows) return
+        assertEquals(Ok(Unit), slashed(dir / "missing").deleteRecursively())
+    }
+
+    @Test
     fun `a link named with a trailing separator is looked through and is no link`() {
         if (hostFlavour == Flavour.Windows) return
         (dir / "real").createDirectories().assertSuccess()
