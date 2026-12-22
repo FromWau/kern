@@ -18,7 +18,6 @@ import platform.posix.AT_EACCESS
 import platform.posix.AT_FDCWD
 import platform.posix.AT_REMOVEDIR
 import platform.posix.AT_SYMLINK_NOFOLLOW
-import platform.posix.F_GETPATH
 import platform.posix.O_CLOEXEC
 import platform.posix.O_DIRECTORY
 import platform.posix.O_NOFOLLOW
@@ -120,9 +119,9 @@ internal actual fun reopenReadable(folder: Int): Int = openAt(folder, CURRENT_DI
 
 internal actual fun placeOfDescriptor(descriptor: Int): Path? = memScoped {
     val buffer = allocArray<ByteVar>(PATH_MAX)
-    // Without firmlinks, so a place is the names above it joined, below /System/Volumes/Data too.
-    val told = fcntl(descriptor, F_GETPATH_NOFIRMLINK, buffer) != -1 || fcntl(descriptor, F_GETPATH, buffer) != -1
-    if (!told) return@memScoped null
+    // Without firmlinks, so a place is the names above it joined, below /System/Volumes/Data too. F_GETPATH never
+    // stands in for a path too long this way: its shorter /Users/... is not below the root's /System/Volumes/Data/...
+    if (fcntl(descriptor, F_GETPATH_NOFIRMLINK, buffer) == -1) return@memScoped null
     Path(OsString.fromSystemBytes(buffer.bytesToNul())).takeIf { it.isAbsolute }
 }
 
