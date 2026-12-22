@@ -3,6 +3,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
@@ -47,8 +48,9 @@ class WalkMountsLinuxTest {
         "walks a root in another mount namespace",
         "mkdir -p \"\$1/app/root/sub\" \"\$1/app/other\" && " +
             "echo host | tee \"\$1/app/root/sub/host\" \"\$1/app/other/host\" >&2 && " +
-            "{ unshare -m sh -c 'mount -t tmpfs t \"\$1/app\" && cd \"\$1/app\" && mkdir -p root/sub other && " +
-            "echo f > root/sub/f && echo o > other/o && ln -s sub/f root/file && ln -s ../other root/up && " +
+            "{ unshare -m sh -c 'mount -t tmpfs t \"\$1/app\" && cd \"\$1/app\" && mkdir -p root/sub other only && " +
+            "echo f > only/f && echo f > root/sub/f && echo o > other/o && ln -s sub/f root/file && " +
+            "ln -s ../other root/up && " +
             "ln -s ../other/o root/upFile && ln -s \"\$1/app/root/sub/host\" root/host && " +
             "echo \$\$ > \"\$1/pid.new\" && mv \"\$1/pid.new\" \"\$1/pid\" && " +
             "exec timeout 30 sleep 30' sh \"\$1\" & } && " +
@@ -75,6 +77,11 @@ class WalkMountsLinuxTest {
             // The host has another folder at the path the link's one has there.
             val failed = anywhere.filterIsInstance<Result.Error<WalkFailure>>().map { it.error.relative }
             assertEquals(listOf(Path("up")), failed)
+
+            val only = Path("/proc/$pid/root$at/app/only")
+            assertEquals(1, only.walkTopDown().assertSuccess().count())
+            val mirrored = (at / "dst").writer().assertSuccess().use { only.mirrorTo(it) }
+            assertEquals(Err(FileError.NotFound(only)), mirrored)
         } finally {
             kill(pid.toInt(), SIGKILL)
         }

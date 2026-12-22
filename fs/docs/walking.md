@@ -325,6 +325,7 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
   it has to be one you may read too.
 - A root in another mount namespace, such as one below `/proc/<pid>/root`, is walked there. A link that leads out of it
   to a folder this process cannot reach by its path is a failure under `Anywhere`.
+- `mirrorTo` from such a root answers `NotFound` where this process has nothing at the root's path there.
 - **Folders reached by path.** On Windows, on Node.js outside Linux and on WASI the walk asks where each folder is
   before and after it lists it. A folder swapped for a link and back between two of those questions can still show
   names and sizes from outside the root.
