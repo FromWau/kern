@@ -9,11 +9,14 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.measureTime
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.update
 import kotlinx.coroutines.CoroutineScope
@@ -275,18 +278,63 @@ class BoundFieldsThreadedTest {
     }
 
     @Test
-    fun `a call waits once for all of its fields blocks`() {
-        val limit = 500.milliseconds
-        val wait = FieldsWait(limit, onWait = null)
-        val block = FieldsBlock { emptyMap() }
-
-        val elapsed = measureTime {
-            repeat(10) { assertFalse(wait.untilOver(listOf(FieldsRun(block, outer = null)))) }
+    fun `a call that gave up on one fields block does not wait for the next and does not blame it`() = runTest {
+        val blocks = List(2) { HeldBlock() }
+        val hanging = FieldsBlock(blocks.first()::read)
+        val healthy = FieldsBlock(blocks.last()::read)
+        val held = listOf(hanging, healthy).zip(blocks) { bound, block ->
+            block.hold { val _ = BoundFields(listOf(bound)).with(emptyMap(), noWait(), onThrow = {}, onSkip = {}) }
         }
+        var waits = 0
+        var skips = 0
+        fun log(vararg bound: FieldsBlock): Map<String, Any?> = BoundFields(bound.toList()).with(
+            own = emptyMap(),
+            wait = FieldsWait(1.milliseconds, onWait = { waits++ }),
+            onThrow = {},
+            onSkip = { skips++ },
+        )
 
-        assertTrue(elapsed >= limit, "waited $elapsed")
-        // A wait of its own for each block would take 5 seconds.
-        assertTrue(elapsed < limit * 6, "waited $elapsed")
+        assertEquals(mapOf<String, Any?>("fields" to FIELDS_SKIPPED), log(hanging, healthy))
+        assertEquals(1 to 1, waits to skips, "waits to reports")
+        val _ = log(healthy)
+        assertEquals(2 to 2, waits to skips, "waits to reports once the healthy block hangs too")
+
+        blocks.forEach { it.release.open() }
+        held.awaitAll()
+    }
+
+    private fun noWait() = FieldsWait(ZERO, onWait = null)
+
+    /** Whether a call waits for [run], which is under way for good. */
+    private fun waitsFor(run: FieldsRun): Boolean {
+        var waits = false
+        assertFalse(FieldsWait(1.milliseconds, onWait = { waits = true }).untilOver(listOf(run), onTimeUp = {}))
+        return waits
+    }
+
+    @Test
+    fun `a call does not wait for a run that a call gave up on more than a second before`() {
+        val run = FieldsRun(FieldsBlock { emptyMap() }, outer = null)
+
+        assertTrue(waitsFor(run), "waits for a run that no call gave up on")
+        assertNotNull(run.givenUpAt)
+        val halfASecondAgo = TimeSource.Monotonic.markNow() - 500.milliseconds
+        run.givenUpAt = halfASecondAgo
+        assertTrue(waitsFor(run), "waits for a run that a call gave up on half a second before")
+        assertEquals<TimeMark?>(halfASecondAgo, run.givenUpAt, "the first call that gave up counts")
+        run.givenUpAt = TimeSource.Monotonic.markNow() - 1.seconds
+        assertFalse(waitsFor(run), "waits for a run that a call gave up on a second before")
+    }
+
+    @Test
+    fun `a call does not wait for a run that a thousand threads wait for`() {
+        val run = FieldsRun(FieldsBlock { emptyMap() }, outer = null)
+        val thread = currentParkableThread()
+
+        run.waiting.store(List(999) { thread })
+        assertTrue(waitsFor(run), "waits beside 999 others")
+        run.waiting.store(List(1_000) { thread })
+        assertFalse(waitsFor(run), "waits beside 1000 others")
     }
 
     @Test
@@ -306,7 +354,7 @@ class BoundFieldsThreadedTest {
             },
         )
 
-        assertFalse(wait.untilOver(runs))
+        assertFalse(wait.untilOver(runs, onTimeUp = {}))
     }
 
     @Test
@@ -331,7 +379,8 @@ class BoundFieldsThreadedTest {
         assertEquals(listOf(mapOf<String, Any?>("user" to "ada")), received["waiting"])
         assertContains(
             reports.single(),
-            "after 100ms. The block is slow, waits for another thread, or needs a lock that a thread holds",
+            "after the 100ms a call waits for all of its fields blocks. The block is slow, waits for another thread, " +
+                "or needs a lock that a thread holds",
         )
     }
 
@@ -339,7 +388,7 @@ class BoundFieldsThreadedTest {
     fun `a run of a fields block that never ends keeps no thread that gave up on it`() {
         val run = FieldsRun(FieldsBlock { emptyMap() }, outer = null)
 
-        repeat(3) { assertFalse(FieldsWait(1.milliseconds, onWait = null).untilOver(listOf(run))) }
+        repeat(3) { assertFalse(FieldsWait(1.milliseconds, onWait = null).untilOver(listOf(run), onTimeUp = {})) }
 
         assertEquals(emptyList(), run.waiting.load())
     }

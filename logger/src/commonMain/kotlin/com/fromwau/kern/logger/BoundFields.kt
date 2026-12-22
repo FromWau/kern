@@ -11,6 +11,7 @@ import kotlin.concurrent.atomics.update
 import kotlin.jvm.JvmField
 import kotlin.reflect.KClass
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -25,6 +26,15 @@ internal const val MAX_NESTED_RUNS = 4
  * otherwise hold all threads of that pool, each waiting for a thread to be free, and none would go on.
  */
 internal const val MAX_RUNS_AT_ONCE = 3
+
+/**
+ * How long after a call first gave up on a run others stop waiting for it. Not at once: a run that waits for a lock
+ * which a logging thread holds goes on when that thread gives up.
+ */
+private val HANGS_AFTER: Duration = 1.seconds
+
+/** How many threads may wait for one run. Each adds itself to a list it copies, so many more cost seconds. */
+private const val MAX_WAITING = 1_000
 
 /** The blocks given to [TaggedLogger.fields], the first call's first. */
 internal class BoundFields(private val blocks: List<FieldsBlock>) {
@@ -78,10 +88,10 @@ internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
         val run = FieldsRun(this, outer)
         try {
             do {
-                if (!wait.untilOver(runs.load())) {
+                val isOver = wait.untilOver(runs.load()) {
                     if (wasSkipped.compareAndSet(expectedValue = false, newValue = true)) onSkip()
-                    return false
                 }
+                if (!isOver) return false
             } while (!begins(run))
             fieldsRun = run
             all.putAll(read())
@@ -125,12 +135,24 @@ internal class FieldsRun(
     @JvmField
     var isOver: Boolean = false
 
+    /** When a call first waited for this run in vain. */
+    @Volatile
+    var givenUpAt: TimeMark? = null
+
     val waiting = AtomicReference<List<ParkableThread>>(emptyList())
 
     fun includes(block: FieldsBlock): Boolean = this.block === block || outer?.includes(block) == true
 
     /** This run, or the innermost around it that is not over: a full stack can leave one that is on its thread. */
     fun orOuterUnderWay(): FieldsRun? = if (isOver) outer?.orOuterUnderWay() else this
+
+    /** Whether this run hangs, or has so many waiting for it already that one more would only cost time. */
+    fun isNoUseToAwait(): Boolean =
+        givenUpAt?.let { it.elapsedNow() >= HANGS_AFTER } == true || waiting.load().size >= MAX_WAITING
+
+    fun giveUp() {
+        if (givenUpAt == null) givenUpAt = TimeSource.Monotonic.markNow()
+    }
 
     /** Blocks the calling thread until this run is over, or until [limit]; returns whether it is over. */
     fun awaitOver(limit: TimeMark): Boolean {
@@ -158,16 +180,23 @@ internal class FieldsWait(
     private var left: Duration,
     private val onWait: (() -> Unit)?,
 ) {
-    /** Waits until those of [runs] that are under way are over; false when the time was up before. */
-    fun untilOver(runs: List<FieldsRun>): Boolean {
+    /**
+     * Waits until those of [runs] that are under way are over; false when one is not, which [onTimeUp] is told if this
+     * waited for it. It does not when earlier blocks took all the time, or when waiting is of no use.
+     */
+    inline fun untilOver(runs: List<FieldsRun>, onTimeUp: () -> Unit): Boolean {
         val underWay = runs.underWay()
         if (underWay.isEmpty()) return true
+        if (!left.isPositive() || underWay.any { it.isNoUseToAwait() }) return false
         onWait?.invoke()
         val start = TimeSource.Monotonic.markNow()
         val limit = start + left
-        val areOver = underWay.all { it.awaitOver(limit) }
+        val late = underWay.firstOrNull { !it.awaitOver(limit) }
         left -= start.elapsedNow()
-        return areOver
+        if (late == null) return true
+        late.giveUp()
+        onTimeUp()
+        return false
     }
 }
 

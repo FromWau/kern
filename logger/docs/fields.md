@@ -54,7 +54,8 @@ An entry can be logged while the block runs already:
 
 No entry is lost for this. One without the fields of a block has
 `fields=<fields skipped, their block was running already>` in their place, and keeps its message, the fields of its call
-and those of every other `fields { }`.
+and those of the blocks that did run. When one block uses up the 100 ms, the call no longer waits for the next ones: it
+skips each that another thread is running at that moment, and runs the others.
 
 Kern cannot help with a block that waits for other threads in every case. These can still hang your app:
 
@@ -63,7 +64,9 @@ Kern cannot help with a block that waits for other threads in every case. These 
 - The block waits for a thread that itself waits for a `fields` block.
 - The block makes a new logger each time, with a new block that does the same on yet another thread.
 
-While a run of the block hangs, each call on another thread that logs through this logger waits the 100 ms.
+A run that hangs costs each call on another thread the 100 ms at first. From a second after a call first gave up on it,
+calls skip the block without waiting, until that run is over. They also do so for a run that 1,000 threads wait for
+already.
 
 ## Fields of a request
 

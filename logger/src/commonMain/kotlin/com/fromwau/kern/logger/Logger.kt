@@ -515,10 +515,10 @@ public class Logger {
             onThrow = { e -> reports += throwReport("the fields of an entry tagged \"$tag\" threw", e) },
             onSkip = {
                 reportFailure(
-                    "an entry tagged \"$tag\" lacks the fields of a fields block that was still running on another " +
-                        "thread after $fieldsWait. The block is slow, waits for another thread, or needs a lock that " +
-                        "a thread holds while it logs. Let it only read values that are at hand. This is told once " +
-                        "for each block",
+                    "an entry tagged \"$tag\" lacks the fields of a fields block that another thread was still " +
+                        "running after the $fieldsWait a call waits for all of its fields blocks. The block is slow, " +
+                        "waits for another thread, or needs a lock that a thread holds while it logs. Let it only " +
+                        "read values that are at hand. This is told once for each block",
                 )
             },
         ) ?: own
