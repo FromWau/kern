@@ -47,6 +47,7 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
             try {
                 if (!block.addTo(all, onStuck)) all += skippedFields
             } catch (e: Throwable) {
+                keepInterrupt(e)
                 if (block.isNewThrow(e)) onThrow(e)
                 all += fieldsThrew(e)
             }

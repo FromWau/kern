@@ -16,6 +16,8 @@ internal actual var currentWriter: InstalledSink? = null
 
 internal actual var fieldsRun: FieldsRun? = null
 
+internal actual fun keepInterrupt(thrown: Throwable): Unit = Unit
+
 internal actual fun threadMayWait(): Boolean = false
 
 internal actual fun currentParkableThread(): ParkableThread = error("no thread waits here")
