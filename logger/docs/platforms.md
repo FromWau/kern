@@ -15,7 +15,9 @@ the stream is a terminal, unless `NO_COLOR`, `FORCE_COLOR` and the rest say othe
 stdin is a terminal too, and standard error only under `FORCE_COLOR`.
 
 Console lines go to the process's own file descriptors, so `System.setOut` does not capture them. Test what you log with
-a sink of your own.
+a [`TestSink`](../../logger-test/README.md).
+
+`logger` itself needs no flag for native access. [`logger-file`](../../logger-file/README.md#platform-notes) does.
 
 **Windows.** On the JVM on Windows the console is switched to neither virtual-terminal processing nor UTF-8.
 

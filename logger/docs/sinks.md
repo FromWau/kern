@@ -14,8 +14,9 @@ It returns a `Result<Unit, ConfigError>`. On an error nothing changes:
 
 - `ConfigError.NameTaken`: two sinks in the new list share a name, or one sink is listed twice.
 - `ConfigError.Invalid`: a new sink's capacity is below one, its backoff is negative, its `DropPolicy.Wait` is
-  negative or infinite, a `FileSink`'s `rolling` has a value below one, or any sink's `tags` hold a tag with an empty
-  part, such as `net.`.
+  negative or infinite, a `FileSink`'s `rolling` has a value below one, a `SuspendingSink`'s
+  [`batch`, `gather` or `timeout`](your-own-sink.md#a-sink-that-suspends) makes no sense, or any sink's `tags` hold a
+  tag with an empty part, such as `net.`.
 
 Your lambda runs once, on your thread, and one `configure` at a time. So two calls from different threads never undo
 each other's change, and only another `configure` waits for a lambda that takes long. Until it returns, logging goes on
@@ -126,7 +127,7 @@ An `InstalledSink` prints as `InstalledSink(name=file:app.log, state=Draining, q
 
 ## Built-in sinks
 
-Each built-in sink is a class, so you can read back what it was built with. Every parameter has a default except
+Each of these is a class, so you can read back what it was built with. Every parameter has a default except
 `FileSink`'s `path`:
 
 | sink          | parameters, with their defaults                                                                       |
@@ -136,7 +137,12 @@ Each built-in sink is a class, so you can read back what it was built with. Ever
 | `StderrSink`  | the same as `StdoutSink`, with `name = "stderr"`                                                      |
 | `FileSink`    | `path`, `format = LogFormat.TEXT`, `name = "file:<path>"`, `onFailure = SinkFailure.Retry()`, then `capacity`, `drop` as above, `rolling = null` |
 
+[`FileSink`](../../logger-file/README.md) and [`SentrySink`](../../logger-sentry/README.md) are in modules of their
+own. `format` is [`TEXT`, `JSON`](../README.md#line-formats) or
+[one of your own](../README.md#a-format-of-your-own).
+
 Pass `name` to add two of one kind. A name is free again in the same change that removes its sink.
 
-`FileSink` writes the lines waiting in its queue together, up to 256 in one append. A lone entry it writes at once. The
-console sinks, and every sink of your own, get one `write` per entry.
+`FileSink` writes the lines waiting in its queue together, up to 256 in one append. A lone entry it writes at once. A
+[`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) gathers entries and gets them in batches. Every other sink
+gets one `write` per entry.

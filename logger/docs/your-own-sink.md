@@ -1,6 +1,6 @@
 # Writing a sink
 
-A sink of your own that talks to a disk or a network, or holds a connection open. The
+A sink of your own that talks to a disk or a network, holds a connection open, or logs itself. The
 [README](../README.md#a-sink-of-your-own) shows the lambda form and its parameters.
 
 Part of [`logger`](../README.md).
@@ -27,7 +27,8 @@ writes its whole queue.
 On the JVM and native, a call that hangs holds its own thread until it returns. That is never a thread that other sinks
 or your app need, so other sinks go on writing, and your own `Dispatchers.IO` work goes on running.
 
-So give a network call its client's own timeout. When it fails, return `Err(SinkError.Dropped(reason))`. Use your own
+A client that suspends goes into a [`SuspendingSink`](#a-sink-that-suspends), which has a timeout. For one that blocks,
+set the client's own timeout. When a call fails, return `Err(SinkError.Dropped(reason))`. Use your own
 `ResultError` as the reason, or `Thrown(e)` for the exception:
 
 ```kotlin
@@ -73,13 +74,7 @@ have taken the entries all the same, so under `Retry` it can get them twice.
   does, but no close past its own timeout.
 - A removed sink is let go of once one call has run for five seconds, also when `timeout` is longer.
 
-**When the client logs.** An entry logged inside the lambda goes to the other sinks alone. The logger cannot tell that
-for a client that logs from threads or a dispatcher of its own. Each call would then log an entry that causes the next
-call. Switch that client's tag off for this sink:
-
-```kotlin
-ConfiguredSink(remote, SinkConfig(tags = mapOf("http" to LogLevel.OFF)))
-```
+**When the client logs** through a dispatcher of its own, see [A sink that logs](#a-sink-that-logs).
 
 **On JS and Wasm** `Log.flush()` and `Log.close()` cannot wait for a call that suspends. They start it, and report the
 sink's entries as not written: `flush` as `StillQueued`, `close` as `TimedOut`. Nothing is dropped, and the entries
@@ -122,3 +117,10 @@ class UploadSink(private val client: UploadClient) : LogSink {
     }
 }
 ```
+
+## A sink that logs
+
+An entry a sink logs from inside its `write`, on the thread of that call, goes to the other sinks and never back to
+itself. The logger cannot tell that for a client that logs from threads or a dispatcher of its own, nor for two sinks
+that log into each other. Each entry then makes a new one, without end. Set the level of that client's tag to `OFF` in
+this sink's `tags`, as [`logger-slf4j`](../../logger-slf4j/README.md#sinks-that-send-over-the-network) shows.

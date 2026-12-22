@@ -7,13 +7,23 @@ import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.terminal.escapeControls
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 // The README's snippets, kept here so they compile against the real API and do what the README says.
 class ReadmeSnippetsJvmTest {
@@ -240,8 +250,11 @@ class ReadmeSnippetsJvmTest {
     @Test
     fun `a short format writes the level and the escaped message`() {
         val short = LogFormat { entry -> "${entry.level} ${entry.message.escapeControls()}" }
-        Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)))) }.assertSuccess()
+        Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)))) }
+            .onError { error -> println("keeping the old format: $error") }
         Log.close().assertSuccess()
+
+        assertEquals(emptyList<String>(), printed)
 
         val entry = LogEntry(Instant.fromEpochSeconds(0), "Scanner", LogLevel.INFO, "one\ntwo")
         assertEquals("INFO one\\ntwo", short.render(entry))
@@ -260,5 +273,125 @@ class ReadmeSnippetsJvmTest {
 
         assertEquals(Ok(Unit), Log.close())
         assertEquals(List(1_000) { "entry $it" }, store)
+    }
+
+    private class Scanner(private val log: TaggedLogger) {
+        fun scan() {
+            log.i("count" to 412) { "scan complete" }
+        }
+    }
+
+    @Test
+    fun `a class logs to the logger its constructor is given`() {
+        val sink = Recorder()
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+
+        Scanner(Log.tag("Scanner")).scan()
+        Log.close().assertSuccess()
+
+        val entry = sink.entries.single()
+        assertEquals("Scanner", entry.tag)
+        assertEquals(412, entry.fields["count"])
+    }
+
+    @Test
+    fun `workers that ended before the close lose nothing`() {
+        val sink = Recorder()
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        val workers = Executors.newFixedThreadPool(4)
+        repeat(100) { workers.execute { log.i { "entry $it" } } }
+
+        workers.shutdown()
+        workers.awaitTermination(10, TimeUnit.SECONDS)
+        Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+
+        assertEquals(emptyList<String>(), printed)
+        assertEquals(100, sink.entries.size)
+    }
+
+    @Test
+    fun `watching health tells of dropped entries and of a sink that fails`() = runBlocking {
+        val banners = Channel<String>(Channel.UNLIMITED)
+        val release = CountDownLatch(1)
+        val slow = LogSink("slow", capacity = 1) { _, _ ->
+            release.await()
+            Ok(Unit)
+        }
+        val broken = LogSink("broken") { _, _ -> Err(SinkError.Dropped(UploadError.Refused)) }
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(slow), ConfiguredSink(broken))) }.assertSuccess()
+        val scope = CoroutineScope(Dispatchers.Default)
+        fun showBanner(text: String) = banners.trySend(text).getOrThrow()
+
+        Log.sinks.value.forEach { sink ->
+            scope.launch {
+                var known = 0L
+                sink.health.collect { health ->
+                    val since = health.failingSince
+                    if (since != null) {
+                        showBanner("${sink.name} has failed since $since: ${health.lastError}")
+                    } else if (health.dropped > known) {
+                        showBanner("${sink.name} lost ${health.dropped - known} entries")
+                    }
+                    known = health.dropped
+                }
+            }
+        }
+        repeat(10) { log.i { "entry $it" } }
+        release.countDown()
+        val _ = Log.flush()
+
+        withTimeout(20.seconds) {
+            val seen = mutableListOf<String>()
+            while (seen.none { it.startsWith("slow lost ") } || seen.none { it.startsWith("broken has failed since ") }) {
+                seen += banners.receive()
+            }
+        }
+        scope.cancel()
+        val _ = Log.close()
+    }
+
+    @Test
+    fun `an audit tag goes to a sink of its own and to no other`() {
+        val app = Recorder("app")
+        val audit = Recorder("audit")
+
+        Log.configure {
+            LoggerConfig(
+                listOf(
+                    ConfiguredSink(app, SinkConfig(tags = mapOf("audit" to LogLevel.OFF))),
+                    ConfiguredSink(audit, SinkConfig(level = LogLevel.OFF, tags = mapOf("audit" to LogLevel.INFO))),
+                ),
+            )
+        }.onError { error -> println("keeping the old sinks: $error") }
+        log.i { "scan" }
+        Log.tag("audit.login").i { "ada" }
+        Log.close().assertSuccess()
+
+        assertEquals(emptyList<String>(), printed)
+        assertEquals(listOf("scan"), app.entries.map { it.message })
+        assertEquals(listOf("ada"), audit.entries.map { it.message })
+    }
+
+    @Test
+    fun `a pattern as code writes the fields after the message`() {
+        val line = LogFormat { entry ->
+            val fields = entry.fields.entries.joinToString("") { (val key, val value) -> " $key=$value" }
+            "${entry.timestamp} [${entry.level}] ${entry.tag}: ${entry.message}$fields".escapeControls()
+        }
+
+        val entry = LogEntry(Instant.fromEpochSeconds(0), "Scanner", LogLevel.INFO, "done", mapOf("count" to 3))
+        assertEquals("1970-01-01T00:00:00Z [INFO] Scanner: done count=3", line.render(entry))
+    }
+
+    @Test
+    fun `a field holds the name of the thread that logs`() {
+        val sink = Recorder()
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        val log = Log.tag("Checkout").fields { mapOf("thread" to Thread.currentThread().name) }
+
+        thread(name = "worker-1") { log.i { "paid" } }.join()
+        Log.close().assertSuccess()
+
+        assertEquals("worker-1", sink.entries.single().fields["thread"])
     }
 }

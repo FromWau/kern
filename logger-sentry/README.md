@@ -114,6 +114,9 @@ Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(sentry, config)) }
 
 The `tags` of `SentrySink` are something else: the [fields an event carries as Sentry tags](#on-a-server).
 
+To keep personal data out of Sentry, give the sink [a function](../logger/README.md#changing-or-skipping-entries) that
+changes or skips its entries.
+
 [What an entry becomes](docs/what-an-entry-becomes.md) says where each part of an entry lands on each destination.
 
 ## Grouping into issues
@@ -190,7 +193,18 @@ Sentry.captureException(e)
 ```
 
 Sentry's own uncaught-exception handler does not flush the logger, so the event it sends may miss the last lines
-still queued.
+still queued. Set a handler of your own after `Sentry.init`. It flushes, then lets Sentry's report the crash:
+
+```kotlin
+val sentrys = Thread.getDefaultUncaughtExceptionHandler()
+Thread.setDefaultUncaughtExceptionHandler { thread, thrown ->
+    Log.flush(2.seconds).onError { error -> System.err.println("log entries lost: $error") }
+    sentrys?.uncaughtException(thread, thrown)
+}
+```
+
+Do not log the exception there while a `SentrySink` is configured. The sink would send it as a handled error, and Sentry
+then discards its own crash event as a duplicate.
 
 Removing or closing the sink leaves the trail as it is, so a reload that replaces the sink with a new instance
 keeps it. `SentrySink.clearBreadcrumbs()` clears it:

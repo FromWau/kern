@@ -48,6 +48,7 @@ dependencies {
   classpath.
 - The class is `com.fromwau.kern.logger.file.FileSink`.
 - Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
+- On the JVM, run your app with `--enable-native-access=ALL-UNNAMED`, as [Platform notes](#platform-notes) explains.
 
 ## The log file
 
@@ -79,7 +80,6 @@ state.close()
 ```
 
 - The sink borrows the writer. Keep it open while the sink lives, and close it after the logger is closed.
-
 - `dirs` is an `AppDirs` from [`kern:dirs`](../dirs/README.md). It reaches your classpath through `kern:fs`.
 - `writer()` is kern:fs's [`Writer`](../fs/docs/writer.md).
 - `getOrElse` and `onError` come from [`kern:result`](../result/README.md#consuming-one), along with `onSuccess`
@@ -147,6 +147,7 @@ shows [the recipe](../logger/README.md#console-sinks).
 | `Inaccessible(cause, exception)` | the path may not be looked up                                            |
 | `InvalidRelativePath`, `Escapes` | a `NameRefused`: a `name` a sink's `Writer` refuses, or a link out of it |
 | `FolderReplaced`                 | the folder of a sink's `Writer` was moved, deleted or replaced           |
+| `Unsupported`                    | the JDK [denies native access](#platform-notes)                          |
 
 `cause` is a `SystemCause` such as `Denied` or `NoSpace`. It is typed only where the platform says so without its
 message being read. Otherwise it is `Other`, with the platform's own exception in `exception`.
@@ -154,7 +155,7 @@ message being read. Otherwise it is `Other`, with the platform's own exception i
 - A native build types a full disk as `NoSpace` and a refused open as `Denied`.
 - On the JVM a refused open is `Denied` too. A full disk is `Other`, since Java reports it with an exception whose
   type does not say why.
-- The [fs Types page](../fs/docs/types.md#iocause) has the details.
+- The [fs Types page](../fs/docs/types.md#systemcause) has the details.
 
 ```kotlin
 when (val error = installed.health.value.lastError) {
@@ -219,8 +220,24 @@ write. It then starts a new file at the path.
 - Before it lets go of a rotated file, and on close, the sink syncs it to disk and closes it. A failure either
   reports, as a network file system or a disk quota can, fails that write or that close with `WriteFailed`.
 - Lines written to a moved file before the move was noticed stay in it.
-- A `copytruncate` rotation works too, since every write appends at the file's current end.
+- A `copytruncate` rotation works too, since every write appends at the file's current end. But a line written after
+  logrotate copied the file and before it empties it is lost, and nothing counts it. Prefer a rotation that moves the
+  file, logrotate's default.
 - A rotation that leaves another hard link to the file is a move. Its lines stay in the linked file.
+
+This logrotate entry needs no `postrotate` script:
+
+```
+/var/log/myapp/app.log {
+    size 10M
+    rotate 5
+    compress
+    delaycompress
+}
+```
+
+Keep `delaycompress` when you use `compress`. The sink may write to the moved file for ~100 ms more. Compressed at once,
+the file can miss those lines, or they end up in it and in the new file too.
 
 Calling `close()` on its `InstalledSink` releases the open file at any time. The next entry opens it again.
 
@@ -245,6 +262,11 @@ Writing them again can fail, as any write can. That is a failure of the sink lik
   with that `FileError` in `SinkError.Dropped`, then `SinkError.Lost` with how many lines it dropped.
 
 ## Platform notes
+
+**The JVM's native access.** `kern:fs` calls the C library through the JDK's foreign function API. Run your app with
+`--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in an executable jar's manifest.
+Without it the JDK prints a warning on the first use. On a JDK told to deny it, every write fails with
+`FileError.Unsupported`.
 
 **Windows.** The JVM on Windows opens the file so that no other process can move or delete it while it is open.
 There a rotation succeeds only between a `close()` on its `InstalledSink` and the next entry, which opens the file

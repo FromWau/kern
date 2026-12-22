@@ -4,7 +4,11 @@ import com.fromwau.kern.fs.fileSize
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.LogFormat
+import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.Logger
+import com.fromwau.kern.logger.LoggerConfig
+import com.fromwau.kern.logger.PlatformSink
+import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -65,5 +69,30 @@ class ReadmeSnippetsJvmTest {
         assertEquals(emptyList<String>(), printed)
         assertEquals(listOf("started"), Path(dir, "app.log").messages())
         assertEquals(Ok(10_000_000L), Path(dir, "app.log.1").fileSize())
+    }
+
+    @Test
+    fun `the setup for those coming from Logback gives each package its level`() {
+        val logs = dir.writer().assertSuccess()
+
+        val file = FileSink(logs, "app.log", rolling = Rolling(maxBytes = 10_000_000, keep = 5))
+        val levels = SinkConfig(
+            level = LogLevel.INFO,
+            tags = mapOf("com.example.db" to LogLevel.DEBUG, "org.apache.http" to LogLevel.WARN),
+        )
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(PlatformSink(), levels), ConfiguredSink(file, levels))) }
+            .onError { error -> println("keeping the console alone: $error") }
+        listOf("com.example.db.Pool", "org.apache.http.wire", "App").forEach { tag ->
+            Log.tag(tag).d { "$tag debug" }
+            Log.tag(tag).i { "$tag info" }
+        }
+        Log.close().assertSuccess()
+        logs.close()
+
+        assertEquals(emptyList<String>(), printed)
+        assertEquals(
+            listOf("com.example.db.Pool debug", "com.example.db.Pool info", "App info"),
+            Path(dir, "app.log").messages(),
+        )
     }
 }

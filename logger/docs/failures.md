@@ -78,13 +78,22 @@ logging breaks.
 ```kotlin
 Log.sinks.value.forEach { sink ->
     scope.launch {
+        var known = 0L
         sink.health.collect { health ->
             val since = health.failingSince
-            if (since != null) showBanner("Logging has failed since $since: ${health.lastError}")
+            if (since != null) {
+                showBanner("${sink.name} has failed since $since: ${health.lastError}")
+            } else if (health.dropped > known) {
+                showBanner("${sink.name} lost ${health.dropped - known} entries")
+            }
+            known = health.dropped
         }
     }
 }
 ```
+
+Look at `dropped` as well as `failingSince`: a sink that is only too slow drops entries from its full queue, and never
+fails.
 
 | field          | what it holds                                                                 |
 |----------------|-------------------------------------------------------------------------------|
@@ -98,6 +107,8 @@ An entry counts as `dropped` when one of these loses it:
 - a full queue,
 - a `Drop` failure or its backoff,
 - a close that gave up,
+- a removed sink that was [abandoned](your-own-sink.md#a-write-that-hangs), or gave up under `Retry`,
+- a [function for the sink's entries](../README.md#changing-or-skipping-entries) that threw,
 - a log call that found the stack or the memory full before it queued the entry,
 - a sink's worker that failed between two calls into the sink, for want of memory for example, which costs it the
   entries it had just taken,
