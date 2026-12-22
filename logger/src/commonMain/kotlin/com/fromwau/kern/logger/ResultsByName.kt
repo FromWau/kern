@@ -7,18 +7,8 @@ import com.fromwau.kern.result.Ok
 /** A [value] reported under a sink's [name], which several sinks may share. */
 internal data class Named<out T>(val name: String, val value: T)
 
-/** [count] entries kept in [losses] under [name] for the next flush to report. */
-internal class KeptLoss(
-    private val losses: MutableMap<String, Long>,
-    val name: String,
-    val count: Long,
-) {
-    /** Takes them out again, once a close has reported them. Without effect when a flush did, which left [losses]. */
-    fun forget() {
-        val left = (losses[name] ?: return) - count
-        if (left > 0) losses[name] = left else losses -= name
-    }
-}
+/** [count] entries that a removed sink called [name] lost, kept for the next flush unless a close reports them. */
+internal class KeptLoss(val name: String, val count: Long)
 
 /** Each name's counts summed into one, in the order each name first comes. */
 internal fun sumByName(counts: List<Named<Long>>): Map<String, Long> =

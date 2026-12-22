@@ -16,11 +16,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * @param failure what went wrong, if anything.
  * @param closeDrops how many entries closes dropped that this one reports as lost; null for all of them.
+ * @param abandon which giving up of the sink's queue this close did, counted from one; zero for none.
  */
 internal class CloseEnd(
     val sink: InstalledSink,
     val failure: SinkError?,
     val closeDrops: Long? = null,
+    val abandon: Long = 0,
 )
 
 /**

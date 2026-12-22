@@ -191,6 +191,9 @@ public class InstalledSink internal constructor(
     private var abandoning = 0
     private var abandons = 0L
     private var droppedByClose = 0L
+
+    // The newest of abandons whose close returned its result, in which a write running then was reported as pending.
+    private var reportedAbandons = 0L
     private var retryWaiting: Batch? = null
     private val takenFromRetry = mutableListOf<Batch>()
 
@@ -440,7 +443,7 @@ public class InstalledSink internal constructor(
         }
     }
 
-    /** How many entries the sink lost since the last flush or close, but for those a close reported as pending. */
+    /** How many entries the sink lost since the last flush or close, but for those that close reported as pending. */
     internal fun takeLostSinceReport(): Long = lostSinceReport.exchange(0)
 
     /** What the logger keeps of the sink's loss for the next flush, once the sink is done. Guarded by its lock. */
@@ -457,6 +460,7 @@ public class InstalledSink internal constructor(
      */
     internal fun closeErrors(end: CloseEnd): List<SinkError> {
         val closeDrops = end.closeDrops ?: lock.withLock { droppedByClose }
+        lock.withLock { reportedAbandons = maxOf(reportedAbandons, end.abandon) }
         // Reset before reading: a loss racing this call then reaches the next flush as well, rather than no flush.
         lostSinceReport.store(0)
         val lost = lostSinceAdded.load() + closeDrops
@@ -567,7 +571,7 @@ public class InstalledSink internal constructor(
             }
             // Mostly the last thing an app does, which must not end before the line is out.
             givenUp?.report?.let { report -> withTimeoutOrNull(-limit.elapsedNow()) { report.join() } }
-            CloseEnd(this@InstalledSink, failureOf(request, givenUp), earlierCloseDrops)
+            CloseEnd(this@InstalledSink, failureOf(request, givenUp), earlierCloseDrops, givenUp?.abandon ?: 0)
         }
 
     /** [startClosing] where a thread cannot wait: writes and closes on this one. */
@@ -584,7 +588,7 @@ public class InstalledSink internal constructor(
         val request = requestClose(once, callers)
         // The sink's handle before this one may still be calling it.
         if (predecessor?.isCompleted != false) closeIfRequested()
-        return CloseEnd(this, failureOf(request, givenUp), earlierCloseDrops)
+        return CloseEnd(this, failureOf(request, givenUp), earlierCloseDrops, givenUp?.abandon ?: 0)
     }
 
     private fun failureOf(request: CloseRequest, givenUp: GivenUp?): SinkError? {
@@ -619,11 +623,12 @@ public class InstalledSink internal constructor(
     private inline fun giveUpQueue(settleOrGiveUp: (target: Long) -> Unit): GivenUp {
         val target = queue.newest
         // Counted in the step that takes them out, so a close finding the queue empty finds them in droppedByClose.
+        var abandon = 0L
         val before = lock.withLock {
             val before = droppedByClose
             countDropped(queue.drain(), byClose = true)
             abandoning++
-            abandons++
+            abandon = ++abandons
             retryWaiting?.let { batch ->
                 retryWaiting = null
                 takenFromRetry += batch
@@ -651,13 +656,14 @@ public class InstalledSink internal constructor(
         } else {
             null
         }
-        return GivenUp(pending = dropped.toInt() + running, isWriteRunning = running > 0, report)
+        return GivenUp(pending = dropped.toInt() + running, isWriteRunning = running > 0, abandon, report)
     }
 
-    /** What a close gave up on: [pending] entries, those of a write still running included. */
+    /** What a close gave up on as the [abandon]th: [pending] entries, those of a write still running included. */
     private class GivenUp(
         val pending: Int,
         val isWriteRunning: Boolean,
+        val abandon: Long,
         val report: Job?,
     )
 
@@ -667,7 +673,7 @@ public class InstalledSink internal constructor(
      */
     private fun beginRetryWait(batch: Batch, abandonsBefore: Long): Boolean = lock.withLock {
         if (closeGaveUpSince(abandonsBefore)) {
-            loseAll(batch, byClose = true)
+            loseAll(batch, byClose = true, abandonsBefore)
             true
         } else {
             retryWaiting = batch
@@ -759,7 +765,7 @@ public class InstalledSink internal constructor(
                 }
             is SinkFailure.Drop -> {
                 droppingUntil = TimeSource.Monotonic.markNow() + onFailure.backoff
-                loseAll(batch, byClose = lock.withLock { closeGaveUpSince(abandonsBefore) })
+                loseAll(batch, byClose = lock.withLock { closeGaveUpSince(abandonsBefore) }, abandonsBefore)
             }
         }
         giveUpInSink(batch)
@@ -1003,11 +1009,14 @@ public class InstalledSink internal constructor(
         owner.reportFirstFailure(this, "sink \"$name\" failed: $error", thrown = null)
     }
 
-    /** Counts [batch] as dropped, as [countDropped] does, and settles it. */
-    private fun loseAll(batch: Batch, byClose: Boolean = false) {
+    /**
+     * Counts [batch] as dropped, as [countDropped] does, and settles it. With [abandonsBefore], the close count from
+     * before its write, a close that gave up during that write may have reported it as pending already.
+     */
+    private fun loseAll(batch: Batch, byClose: Boolean = false, abandonsBefore: Long = Long.MAX_VALUE) {
         // Settled in the step that counts it, so a close reading both never counts a drop as dropped and as pending.
         lock.withLock {
-            countDropped(batch.entries, byClose)
+            countDropped(batch.entries, byClose, isReported = reportedAbandons > abandonsBefore)
             settle(batch)
         }
         if (byClose) afterCloseDropCounted()
@@ -1015,11 +1024,13 @@ public class InstalledSink internal constructor(
 
     /**
      * Guarded by [lock]: counts [entries] as dropped; [byClose] when a close gave up on them, which reports them as
-     * pending, and every later close as lost.
+     * pending, and every later close as lost. The next flush reports them unless that close returned its result, or,
+     * with [isReported], has done so already.
      */
-    private fun countDropped(entries: List<LogEntry>, byClose: Boolean) {
+    private fun countDropped(entries: List<LogEntry>, byClose: Boolean, isReported: Boolean = false) {
         if (entries.isEmpty()) return
-        if (byClose) droppedByClose += entries.size else countLost(entries.size.toLong())
+        if (byClose) droppedByClose += entries.size else lostSinceAdded += entries.size.toLong()
+        if (!isReported) lostSinceReport += entries.size.toLong()
         entries.forEach { gap = gap.plus(it) }
         publishedHealth.update { it.copy(dropped = it.dropped + entries.size) }
     }

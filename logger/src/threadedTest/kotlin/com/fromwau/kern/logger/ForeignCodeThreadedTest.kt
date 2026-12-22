@@ -1,6 +1,8 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.eventually
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -16,6 +18,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -203,5 +207,70 @@ class ForeignCodeThreadedTest {
 
         assertEquals(20, runs.value)
         assertEquals(List(20) { "sink $it" }.toSet(), logger.sinks.value.map { it.name }.toSet())
+    }
+
+    /** Adds a sink named "r" that loses [entries] entries, removes it and waits until the logger let go of it. */
+    private suspend fun loseAndRemove(entries: Int) {
+        val sink = Recorder("r", failWith = { _, _ -> refused })
+        val installed = logger.addOrFail(sink)
+        repeat(entries) { sink.logTo(logger) }
+        eventually { installed.health.value.dropped == entries.toLong() }
+        logger.removeOrFail(sink)
+        eventually { installed.isDone && logger.draining.value.isEmpty() }
+    }
+
+    private fun Recorder.logTo(logger: Logger) = logger.tag(name).i { "lost" }
+
+    @Test
+    fun `two closes at once take a loss from the next flush once`() = runTest {
+        val gated = Recorder("gated")
+        val installed = logger.addOrFail(gated)
+        loseAndRemove(entries = 3)
+        val waiting = atomic(0)
+        installed.beforeCloseCall = {
+            val _ = waiting.incrementAndGet()
+            release.await(20.seconds)
+        }
+        val closes = List(2) { app.async { logger.awaitClosed(20.seconds) } }
+        eventually { waiting.value == 2 }
+        loseAndRemove(entries = 5)
+
+        release.open()
+        closes.forEach { val _ = it.await() }
+
+        assertEquals(Err(FlushError.Lost(mapOf("r" to 5L), emptyMap())), logger.awaitFlushed())
+    }
+
+    @Test
+    fun `what a cancelled awaitClosed dropped is reported by the next flush`() = runTest {
+        val installed = addHanging(entries = 5)
+        val closing = app.launch { val _ = logger.awaitClosed(300.milliseconds) }
+        withContext(Dispatchers.Default) { delay(100.milliseconds) }
+        closing.cancelAndJoin()
+        eventually { installed.health.value.dropped == 4L }
+        release.open()
+
+        assertEquals(Err(FlushError.Lost(mapOf("hangs" to 4L), emptyMap())), logger.awaitFlushed())
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+    }
+
+    @Test
+    fun `a write that fails after a close reported it as pending is not reported by the next flush`() = runTest {
+        val sink = Recorder(
+            "late",
+            onFailure = SinkFailure.Retry(backoff = 10.seconds),
+            onWrite = { release.await(20.seconds) },
+            failWith = { attempt, _ -> if (attempt == 1) refused else null },
+        )
+        val installed = logger.addOrFail(sink)
+        repeat(3) { log.i { "entry $it" } }
+        eventually { sink.attempts == 1 }
+        assertEquals(installed.closeFailed(SinkError.TimedOut(3)), inTime { logger.close(timeout) })
+
+        release.open()
+
+        eventually { installed.health.value.dropped == 3L }
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(listOf<SinkError>(SinkError.Lost(3)), logger.awaitClosed().errorOrNull()?.errors?.get("late"))
     }
 }

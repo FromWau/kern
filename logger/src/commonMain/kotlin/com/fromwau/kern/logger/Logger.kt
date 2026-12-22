@@ -38,6 +38,9 @@ private val DROP_REPORT_QUIET: Duration = 1.minutes
 /** How many entries [Logger.holdUntilConfigured] holds; past that the oldest give way. */
 private const val MAX_HELD = 1024
 
+/** Past this many losses of removed sinks not yet reported, those of one name are summed. */
+private const val MAX_KEPT_LOSSES = 256
+
 /**
  * Sends each entry to the [LogSink]s in its [config]. A log call checks the levels, builds the message and queues the
  * entry for each sink that takes it, then returns. It never suspends, never throws and never waits for a sink to
@@ -93,9 +96,9 @@ public class Logger {
     private val pruneAsked = AtomicBoolean(false)
 
     // By name, what removed sinks done draining report: their last close's failure and all they lost, which every
-    // close reports, and what they lost since the last flush or close, which the next flush reports.
+    // close reports. In keptLosses, what they lost since the last flush or close, which the next flush reports.
     private val removedErrors = mutableMapOf<String, List<SinkError>>()
-    private var removedLostSinceReport = mutableMapOf<String, Long>()
+    private val keptLosses = mutableListOf<KeptLoss>()
     private val publishedAbandoned = Published(emptyList<InstalledSink>(), scope)
     private val publishedDraining = Published(emptyList<InstalledSink>(), scope, behind = publishedAbandoned)
 
@@ -366,14 +369,10 @@ public class Logger {
      * it reports as lost the next flush does not, so only the thread returning the result calls this.
      */
     internal fun closeResultOf(ends: List<CloseEnd>, waited: Waited? = null): EmptyResult<CloseError> {
-        // Under the lock that moves a finished sink's loss into removedLostSinceReport, so it is found in one place.
+        // Under the lock that moves a finished sink's loss into keptLosses, so it is found in one place.
         val errors = lock.withLock {
-            waited?.removedLosses?.forEach { it.forget() }
-            ends.map { end ->
-                end.sink.keptLoss?.forget()
-                end.sink.keptLoss = null
-                Named(end.sink.name, end.sink.closeErrors(end))
-            }
+            keptLosses -= (waited?.keptLosses.orEmpty() + ends.mapNotNull { it.sink.keptLoss }).toSet()
+            ends.map { end -> Named(end.sink.name, end.sink.closeErrors(end)) }
         }
         return closeResult(errors + waited?.removedErrors.orEmpty())
     }
@@ -612,12 +611,11 @@ public class Logger {
     /** The configured sinks, the removed ones still draining, and what the removed ones done draining lost. */
     private fun waitedOn(): Waited = lock.withLock {
         pruneRetiring()
-        val losses = removedLostSinceReport
         Waited(
             configured = publishedSinks.value,
             retiring = retiring.toList(),
             removedErrors = removedErrors.map { (val key, val value) -> Named(key, value) },
-            removedLosses = losses.map { (val key, val value) -> KeptLoss(losses, key, value) },
+            keptLosses = keptLosses.toList(),
         )
     }
 
@@ -663,21 +661,26 @@ public class Logger {
     private fun keepErrors(sink: InstalledSink) {
         val errors = listOfNotNull(sink.retiredWith, SinkError.Lost(sink.lostInAll))
         removedErrors[sink.name] = foldCloseErrors(removedErrors[sink.name].orEmpty() + errors)
-        val loss = KeptLoss(removedLostSinceReport, sink.name, sink.takeLostSinceReport())
-        removedLostSinceReport.add(loss.name, loss.count)
-        sink.keptLoss = loss
+        val lost = sink.takeLostSinceReport()
+        if (lost == 0L) return
+        // So an app that never flushes keeps few. A close waiting right now then leaves its share to the flush too.
+        if (keptLosses.size >= MAX_KEPT_LOSSES) {
+            val summed = sumByName(keptLosses.map { Named(it.name, it.count) })
+            keptLosses.clear()
+            summed.mapTo(keptLosses) { (val key, val value) -> KeptLoss(key, value) }
+        }
+        sink.keptLoss = KeptLoss(sink.name, lost).also { keptLosses += it }
     }
 
     private fun flushResult(
         sinks: List<InstalledSink>,
         undrained: Map<InstalledSink, Pending>,
     ): Result<Flushed, FlushError> {
-        // Under the lock that moves a finished sink's loss into removedLostSinceReport, so each loss is taken once.
+        // Under the lock that moves a finished sink's loss into keptLosses, so each loss is taken once.
         val lost = lock.withLock {
             val taken = sinks.map { Named(it.name, it.takeLostSinceReport()) } +
-                removedLostSinceReport.map { (val key, val value) -> Named(key, value) }
-            // A new map, so a close that covers one of them as well takes nothing from what comes later.
-            removedLostSinceReport = mutableMapOf()
+                keptLosses.map { Named(it.name, it.count) }
+            keptLosses.clear()
             sumByName(taken).filterValues { it > 0 }
         }
         val stillQueued = pendingByName(sinks.mapNotNull { sink -> undrained[sink]?.let { Named(sink.name, it) } })
@@ -692,7 +695,7 @@ public class Logger {
         configured: List<InstalledSink>,
         val retiring: List<InstalledSink>,
         val removedErrors: List<Named<List<SinkError>>>,
-        val removedLosses: List<KeptLoss>,
+        val keptLosses: List<KeptLoss>,
     ) {
         /** What a flush or close waits for. */
         val draining: List<InstalledSink> = configured + retiring
@@ -837,10 +840,6 @@ private class Delivery(
         if (senders.load() != 0) return
         if (ended.compareAndSet(expectedValue = false, newValue = true)) removed.forEach { it.endIntake() }
     }
-}
-
-private fun MutableMap<String, Long>.add(name: String, count: Long) {
-    if (count > 0) this[name] = (this[name] ?: 0L) + count
 }
 
 /** The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure]. */
