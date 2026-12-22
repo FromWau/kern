@@ -168,6 +168,22 @@ class PlantedLinksTest {
     }
 
     @Test
+    fun `a writer takes the folder its links were checked to end at when another is found there by then`() {
+        val owners = systemLinkOwners ?: return println("no key of a link itself to tell here")
+        val root = (dir / "app").also { createDirectoriesRaw(it) }
+
+        val writer = root.newWriter(
+            rootRule = null,
+            create = true,
+            // As a link another user puts at the root while it is resolved, and takes away again.
+            realPathOf = { victims.realPath() },
+            owners = owners,
+        ).assertSuccess()
+
+        assertEquals(root.realPath(), writer.use { Ok(it.root) })
+    }
+
+    @Test
     fun `a leftover found through a planted link is no copy of this user`() {
         links.make(dir / "app.log", Path("mine/victim"))
 
