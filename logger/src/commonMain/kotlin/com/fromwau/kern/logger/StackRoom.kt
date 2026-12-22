@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -19,9 +20,12 @@ internal fun requireStackRoom(depth: Int = LAUNCH_DEPTH) {
 }
 
 /** Launches [block] on a thread of the logger's, from a call whose stack may be nearly full. */
-internal fun CoroutineScope.launchWithRoom(block: suspend CoroutineScope.() -> Unit): Job {
+internal fun CoroutineScope.launchWithRoom(
+    dispatcher: CoroutineDispatcher = sinkDispatcher(),
+    block: suspend CoroutineScope.() -> Unit,
+): Job {
     requireStackRoom()
-    return launch(sinkDispatcher(), block = block)
+    return launch(dispatcher, block = block)
 }
 
 // More parameters than registers, so each level takes about as much of the stack once compiled as before.

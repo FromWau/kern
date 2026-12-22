@@ -8,6 +8,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.getOrElse
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -73,6 +74,9 @@ public class Logger {
 
     @Volatile
     internal var retireTimeout: Duration = 5.seconds
+
+    /** Makes the dispatcher of each sink's worker, so a test can give it one that fails. */
+    internal var workerDispatcher: () -> CoroutineDispatcher = ::sinkDispatcher
 
     @Volatile
     internal var dropReportQuiet: Duration = DROP_REPORT_QUIET
