@@ -52,8 +52,7 @@ import com.fromwau.kern.fs.win32.kern_fs_MoveFileExW as MoveFileExW
 import com.fromwau.kern.fs.win32.kern_fs_RemoveDirectoryW as RemoveDirectoryW
 import com.fromwau.kern.fs.win32.kern_fs_RenamePosix as RenamePosix
 
-// Unverified on Windows. The link's own reparse data is read rather than where it leads, and a relative target stays
-// relative. A write follows a dangling link through this; one whose target exists it writes through in place.
+// The link's own reparse data is read rather than where it leads, and a relative target stays relative.
 internal actual fun readLinkTarget(path: Path): OsString =
     OsString(userSpelling(linkTextOf(reparseDataOf(path), path), ::fullPathOrNull))
 
@@ -150,7 +149,6 @@ private fun deletedAtOnce(path: Path): Boolean {
     }
 }
 
-// Unverified on Windows, as is whether it replaces a link at the target as a link.
 internal actual fun moveLink(
     path: Path,
     target: Path,
@@ -252,7 +250,7 @@ internal fun isFolderLink(path: Path): Boolean {
     }
 }
 
-// Unverified on Windows. A link to a folder has to say so when it is made, so the target is looked up from the link's
+// A link to a folder has to say so when it is made, so the target is looked up from the link's
 // folder; one that does not exist yet is made as a link to a file.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun createLink(

@@ -943,9 +943,9 @@ internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.type
  * failure there is what [createDirectories] returns.
  *
  * Both paths must be on one file system: a move across two is [FileError.WriteFailed], so [copyTo] and [delete]
- * instead. A file already at [target] is replaced on the JVM, Android, Linux and Apple; whether Windows native
- * replaces it has not been verified. A link at [target] is replaced as a link. A file moved onto a folder, empty or
- * not, is [FileError.NotRegularFile] naming [target], as [copyTo] answers, and so is a link, even one to a folder.
+ * instead. A file already at [target] is replaced. A link at [target] is replaced as a link. A file moved onto a
+ * folder, empty or not, is [FileError.NotRegularFile] naming [target], as [copyTo] answers, and so is a link, even one
+ * to a folder.
  * A folder replaces only an empty folder, and only where the OS allows it: one moved onto anything else is
  * [FileError.NotADirectory] naming [target] with what is there, [FileType.Symlink] for a link, whatever it leads to.
  * A [target] with a trailing separator names a folder, so a file or a link moved to it, where no folder is, is

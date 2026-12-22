@@ -727,9 +727,8 @@ public enum class AtomicRefusal {
 /**
  * What is at a path. A FIFO, a device or a socket is told apart where the platform says what it is: Linux, Apple, and
  * the JVM on a file system with unix attributes. Android reads the same attribute, which has not been tested on a
- * device. Windows native, unverified there, calls a device such as `NUL` or `COM1` a [CharacterDevice] and a named
- * pipe a [Fifo], and looking one up opens it, so looking up a named pipe connects to its server. Elsewhere each of
- * them is [Other].
+ * device. Windows native calls a device such as `NUL` a [CharacterDevice] and a named pipe a [Fifo], and looking one
+ * up opens it, so looking up a named pipe connects to its server. Elsewhere each of them is [Other].
  */
 public enum class FileType {
     Regular,

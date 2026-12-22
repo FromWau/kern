@@ -74,14 +74,8 @@ name that is not WTF-8. A `Writer` call given a `name: String` also refuses half
 `BadName(UnpairedSurrogate)`. Neither `nameProblem()` nor `relativePathProblem()` checks more, so a name such as `CON`
 or `a.` goes to Windows as written.
 
-**Links on Windows**, unverified there:
-
-- The JVM asks `Files.isSymbolicLink`, which likely answers false for a junction, so a walk under `NoLinks` or
-  `AsLinks` may enter one.
-- `realPath()` uses `toRealPath()`.
-
-**Run temps on Windows.** `withRunTemp` deletes its lock file while still holding the lock. Windows allows that only
-because the file is opened with share-delete. This is unverified on Windows.
+**The JVM on Windows has no file calls.** Every call with a `Result` answers `Unsupported` with `why`
+`NotLinux`. Use Windows native or Node.js there.
 
 ## Names that are not UTF-8
 
@@ -116,8 +110,9 @@ other. Some systems and runtimes hold or pass only UTF-8:
   `file:` URLs and the JS `fs.realpath` cannot carry such a name, and `fs` calls none of them.
 - **[`fs-test`](../../fs-test/README.md)'s `mkfifo`** of such a name answers `NotUtf8` on Node.js, the JVM and Android,
   since there it runs the `mkfifo` command with its arguments as text.
-- **Not tested:** Android's shared storage, which reaches its files through FUSE, and Node.js and the JVM on a Windows
-  host.
+- **Windows** holds a name as UTF-16. One with half of a surrogate pair opens, lists and deletes like any other, on
+  Windows native and on Node.js.
+- **Not tested:** Android's shared storage, which reaches its files through FUSE.
 
 ## Node.js
 
@@ -164,13 +159,13 @@ call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) h
   as `Denied`; no owner is known, so an `Auto` write updates a file in place; a link is made by Node's `symlinkSync`,
   which stores an absolute target behind `\\?\` and drops a trailing separator, and a target that is not UTF-8,
   which it would store changed, is refused as `InvalidName` with `NotUtf8`.
-- **Tested on Linux only.** macOS and Windows hosts run the same code with their own rules, unchecked here.
+- **Tested on Linux and Windows, with `node:ffi`.** A macOS host runs the same code with its own rules, unchecked here.
 
 ## WASI
 
 `fs` runs on WASI preview1, the WASI that Kotlin/Wasm builds for, through its own calls. It is tested on wasmtime,
-on Linux. Node.js's `node:wasi` is not tested: the limits below that name it are known from its uvwasi layer, not
-checked here. wasmtime takes only UTF-8 names, as
+on Linux and Windows hosts. Node.js's `node:wasi` is not tested: the limits below that name it are known from its uvwasi
+layer, not checked here. wasmtime takes only UTF-8 names, as
 [Names that are not UTF-8](#names-that-are-not-utf-8) says.
 
 - **Only what the host pre-opened is there.** A WASI program sees the folders its host hands it, and nothing above

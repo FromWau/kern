@@ -9,11 +9,10 @@ import kotlin.time.Instant
 
 /**
  * Opens the file at [path], following symlinks, for reading, throwing what the platform said when it will not open.
- * Anything at [path] but a regular file is refused with [NotRegularFileFailure], without waiting on a FIFO. Windows
- * native refuses it by looking it up before the open, so only a FIFO put there in between is waited on. With
+ * Anything at [path] but a regular file is refused with [NotRegularFileFailure], without waiting on a FIFO. With
  * [followLinks] false, a symlink at [path]'s last name is refused rather than followed, except on Windows native. With
  * [streams], a FIFO or a character device is opened too, waiting for a FIFO's writer; on Windows native a named pipe is
- * opened as its client, which does not wait, both by the lookup and by the open.
+ * opened as its client, which does not wait.
  */
 internal expect fun openFileSource(
     path: Path,

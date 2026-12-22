@@ -63,8 +63,8 @@ public fun Path.isSymlink(): Result<Boolean, FileError> {
  *
  * @return the target; [FileError.NotASymlink] naming what is there instead when this path is no symlink,
  *   [FileError.NotFound] when nothing is, or [FileError.Inaccessible] when it may not be looked up or read. On
- *   Windows native, which is unverified, a junction reads as a link too, another kind of link, such as a WSL one, is
- *   [FileError.Inaccessible], and a cloud placeholder or deduplicated file is no link.
+ *   Windows native a junction reads as a link too, another kind of link, such as a WSL one, is
+ *   [FileError.Inaccessible], and a deduplicated file or, untested, a cloud placeholder is no link.
  */
 public fun Path.readSymlink(): Result<Path, FileError> = readSymlinkWith(::readLink)
 

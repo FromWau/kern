@@ -191,7 +191,7 @@ public class FileLock internal constructor(
      * ```
      *
      * Symlinks at [path] are followed, as taking the lock follows them. On Windows native it compares the file's volume
-     * and file id, which is unverified. Once the lock is closed, it answers `Ok`.
+     * and file id. Once the lock is closed, it answers `Ok`.
      *
      * @return `Ok` while [path] names the locked file; [FileError.LockLost] when nothing is there or another file is;
      *   or the error looking [path] up gives when it cannot be looked up for another reason, such as

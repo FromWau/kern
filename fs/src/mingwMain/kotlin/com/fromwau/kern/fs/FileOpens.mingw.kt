@@ -37,7 +37,7 @@ import com.fromwau.kern.fs.win32.kern_fs_ReadFile as ReadFile
 import com.fromwau.kern.fs.win32.kern_fs_SetEndOfFile as SetEndOfFile
 import com.fromwau.kern.fs.win32.kern_fs_SetFilePointerEx as SetFilePointerEx
 
-// A link is followed whatever followLinks says, as by the sink. Unverified on Windows.
+// A link is followed whatever followLinks says, as by the sink.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun openFileSource(
     path: Path,
@@ -110,7 +110,7 @@ private fun refuseNotRegularAt(
 }
 
 // Of the permissions, a Windows file carries only whether it is read-only, which would refuse the content, so they
-// are set once the sink is closed. A link is followed whatever followLinks says. Unverified on Windows.
+// are set once the sink is closed. A link is followed whatever followLinks says.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun openFileSink(
     path: Path,

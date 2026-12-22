@@ -123,9 +123,9 @@ internal val COARSEST_TIME_STEP = 2.seconds
 /**
  * Sets the modification time of [path], following symlinks, to [time], throwing why it could not, also when the file
  * system kept another time. Linux and Apple keep it to the microsecond and set the access time to it too; elsewhere it
- * is kept as finely as the platform keeps it. Node on Linux and macOS on x64 or arm64 with `node:ffi` keeps the
- * nanosecond and leaves the access time; elsewhere on Node the time is exact to about 240 nanoseconds and the access
- * time is set too.
+ * is kept as finely as the platform keeps it. Node on x64 or arm64 with `node:ffi` leaves the access time and keeps
+ * the nanosecond on Linux and macOS and the 100 nanoseconds Windows keeps on Windows; elsewhere on Node the time is
+ * exact to about 240 nanoseconds and the access time is set too.
  */
 @InternalKernApi
 public fun setLastModified(
