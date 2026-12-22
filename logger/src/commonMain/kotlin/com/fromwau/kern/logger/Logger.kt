@@ -772,15 +772,19 @@ public class Logger {
     }
 
     /** Holds [entry] for every sink but [writer], unless the hold ended meanwhile. */
-    private fun hold(entry: LogEntry, writer: InstalledSink?): Boolean = lock.withLock {
-        if (!isHolding) return false
-        held.addLast(Held(entry, writer))
-        if (held.size > MAX_HELD) {
-            held.removeFirst()
-            droppedFromThisHold++
-            publishedHeldDropped.update { it + 1 }
+    private fun hold(entry: LogEntry, writer: InstalledSink?): Boolean {
+        // An ArrayDeque whose removeFirst runs out of stack keeps a null, which the replay would fail on.
+        requireStackRoom()
+        return lock.withLock {
+            if (!isHolding) return false
+            held.addLast(Held(entry, writer))
+            if (held.size > MAX_HELD) {
+                held.removeFirst()
+                droppedFromThisHold++
+                publishedHeldDropped.update { it + 1 }
+            }
+            true
         }
-        true
     }
 
     private fun endHold() {
