@@ -344,7 +344,7 @@ public class InstalledSink internal constructor(
      */
     internal fun mendWorker() {
         val next = Channel<Unit>(Channel.CONFLATED)
-        // Both in one step, or of two calls here at once one would have every later wake go to the other's worker.
+        // Both fields in one step, or two calls at once could leave wake with a worker that asleepOn no longer has.
         val old = lifeLock.withLock {
             asleepOn.load()?.takeIf { asleepOn.compareAndSet(it, next) }?.also {
                 owner.failAt?.invoke(Logger.Step.REPLACING)
@@ -1490,7 +1490,10 @@ public class InstalledSink internal constructor(
         }
     }
 
-    /** What a flush or close waits for on one sink: [target] settled, unless a write that began after [writesBegun] fails. */
+    /**
+     * What a flush or close waits for on one sink: [target] settled, unless a write that began after [writesBegun]
+     * fails.
+     */
     internal class Wait(
         val sink: InstalledSink,
         val target: Long,
