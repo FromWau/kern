@@ -98,7 +98,7 @@ internal fun testFileSink(
     openFile: (Path) -> Result<AppendFile, FileError> = { it.openAppend() },
 ): FileSink = FileSink(path, onFailure = onFailure, capacity = capacity, rolling = rolling).also {
     it.timeSource = timeSource
-    it.openFile = openFile
+    it.openFile = { opened, _ -> openFile(opened) }
 }
 
 /** An exception whose every description throws, as a broken `toString()` override does. */

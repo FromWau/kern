@@ -179,6 +179,8 @@ val file = FileSink(state, "app.log", rolling = Rolling(maxBytes = 10_000_000, k
 - It is off by default. There is no compression, and no rolling by day.
 - `Log.configure` refuses a `maxBytes` or a `keep` below 1 as `ConfigError.Invalid`.
 - After you lower `keep`, the files with a higher number stay. Delete them yourself.
+- Any file at `app.log.1` to `app.log.5` counts as an old log, whoever put it there.
+- Each roll renames up to `keep` files, so it takes longer the more you keep: about 1.7 ms at 100 on the JVM.
 
 **Use `rolling` or logrotate, not both.** They use the same names, and logrotate does not know the sink's lock, so one
 could replace a file the other just moved.
@@ -190,13 +192,27 @@ open and tries again every second.
 - No entry failed, so `health` does not change.
 - When the file was moved but no new one can be opened, the sink writes on to the moved file, `app.log.1`.
 
+**A log that is a mount point of its own never rolls**, such as one file bound into a container, since no mount point
+can be renamed. Bind the folder instead.
+
+**A log only you may read stays so.** When `app.log` gives its group and everyone else no right, such as `600`, each new
+file is `600` too. Any other mode, such as `640`, is not carried over: the new file gets the mode your umask gives. A
+sink on a `Writer` carries none over, so take a `privateWriter()` there, which makes every file `600` and needs a
+folder only you may read.
+
 **A crash in the middle of a roll loses no file.** A file is only ever moved to a free number, but for the oldest one.
 The next roll goes on where the last one stopped.
 
 **Several processes may roll one log.** Only one does it at a time.
 
-- They agree by a lock on `.app.log.lock`, a small file beside the log that stays there. Where it cannot be locked, or
-  another holds it for more than a second, the roll fails as above.
+- They agree by a lock on `.app.log.lock`, a small file beside the log. Where it cannot be locked, or another holds it
+  for more than a second, the roll fails as above.
+- Do not delete that file. Two processes could then roll at once and lose a file.
+- Whoever can open it can hold the lock and so stop every roll. The sink makes it `600`, unless the group or others may
+  write `app.log`. A `Writer` that is not private makes it `644`.
+- In a folder others may write to, they can also stop the rolls with a file of their own at that name.
+- Of several users who share a log, only the owner of the lock file rolls it. The others write on, as long as the new
+  file lets them: that takes a umask such as `002` in each process.
 - Give each of them the same `rolling`.
 - Each looks at the file every ~100 ms, so a file can pass `maxBytes` by what the others write in that time.
 
