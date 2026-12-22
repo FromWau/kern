@@ -411,7 +411,7 @@ private class MirrorRun(
         }
         yieldedAny = true
         val name = if (entry is WalkEntry.File) outputName(entry.relative) else entry.relative.writerName()
-        val output = Path(name)
+        val output = name.asRelativePath()
         keepWithParents(output)
         val first = takenBy.getOrPut(output) { entry.relative }
         if (first != entry.relative) {
@@ -678,12 +678,13 @@ private class MirrorRun(
     }
 
     /** The relative paths in [dst] at the place of the entry at [relative]: its own and its output as a file's. */
-    private fun placeOf(relative: Path): List<Path> = listOf(relative, Path(outputName(relative)))
+    private fun placeOf(relative: Path): List<Path> = listOf(relative, outputName(relative).asRelativePath())
 
     /** Where the file at [relative] goes in [dst]: its own folder, under the last name [outputOf] gives it. */
     private fun outputName(relative: Path): OsString {
         val name = outputOf(relative).namesBetweenSlashes().last()
-        return relative.folderOrNull()?.let { it.writerName() + "/" + name } ?: name
+        val folder = relative.folderOrNull()?.writerName()?.takeUnless { it.isEmpty() } ?: return name
+        return folder + "/" + name
     }
 
     private fun hold(relative: Path) {

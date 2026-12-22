@@ -249,5 +249,11 @@ internal fun Path.byNames(): Path {
     return kept.fold(start) { path, name -> path.entry(name) }
 }
 
-/** This relative path as a [Writer] takes a name: its names joined by `/`. */
-internal fun Path.writerName(): OsString = steps().joinedBySlashes()
+/**
+ * This relative path as a [Writer] takes a name: its names joined by `/`, without the leading `.` a path has before a
+ * first name that reads as a drive, so a refusal tells of that name.
+ */
+internal fun Path.writerName(): OsString = steps().dropWhile { it == CURRENT_DIR }.joinedBySlashes()
+
+/** This name, as [writerName] gives it, as the relative path it came from. */
+internal fun OsString.asRelativePath(flavour: Flavour = hostFlavour): Path = Path("", flavour).entry(this)

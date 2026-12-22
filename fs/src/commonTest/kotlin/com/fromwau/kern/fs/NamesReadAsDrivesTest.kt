@@ -82,6 +82,29 @@ class NamesReadAsDrivesTest {
     }
 
     @Test
+    fun `a writer is given a name that reads as a drive without the dot that keeps it a name`() {
+        val names = listOf(".\\c:y", ".\\c:\\x", "sub\\c:y", "a\\b", ".").associateWith {
+            windows(it).writerName().toString()
+        }
+
+        val expected = mapOf(
+            ".\\c:y" to "c:y",
+            ".\\c:\\x" to "c:/x",
+            "sub\\c:y" to "sub/c:y",
+            "a\\b" to "a/b",
+            "." to "",
+        )
+        assertEquals(expected, names)
+    }
+
+    @Test
+    fun `the name a writer is given leads back to the relative path it came from`() {
+        val relative = listOf(".\\c:y", ".\\c:\\x", "sub\\c:y", "a\\b").map(::windows)
+
+        assertEquals(relative, relative.map { it.writerName().asRelativePath(Flavour.Windows) })
+    }
+
+    @Test
     fun `the pid file of an instance whose name reads as a drive is in the state folder`() {
         val root = windows("D:\\x")
         val dirs = BaseDirs(root, root, root, root, root, root).forApp("app").assertSuccess()
