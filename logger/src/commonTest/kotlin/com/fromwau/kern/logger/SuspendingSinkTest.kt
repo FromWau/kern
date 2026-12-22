@@ -16,10 +16,12 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 
 class SuspendingSinkTest {
     private val reports = mutableListOf<String>()
@@ -119,6 +121,22 @@ class SuspendingSinkTest {
         val _ = logger.awaitFlushed()
 
         assertEquals("goes on", remote.landed.last())
+    }
+
+    @Test
+    fun `a call that succeeds after its timeout is over counts as sent`() = runTest {
+        val remote = SendRecorder(
+            onFailure = SinkFailure.Retry(50.milliseconds),
+            timeout = 50.milliseconds,
+            onSend = { _, _ -> null.also { withContext(NonCancellable) { delay(150.milliseconds) } } },
+        )
+        val installed = logger.addOrFail(remote.sink)
+
+        log.i { "entry" }
+
+        assertEquals(Ok(Unit), logger.awaitClosed())
+        assertEquals(listOf(listOf("entry")), remote.sentMessages)
+        assertEquals(0, installed.health.value.failures)
     }
 
     @Test

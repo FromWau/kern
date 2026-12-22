@@ -1385,10 +1385,15 @@ public class InstalledSink internal constructor(
     private suspend fun send(sink: SuspendingSink, entries: List<LogEntry>): SinkError? = try {
         closedSinceWrite = false
         val worker = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
-        val sent = withContext(CallingSink(worker)) {
-            withTimeoutOrNull(sink.timeout) { sink.send(entries, publishedConfig.value) }
+        // Kept here, as withTimeoutOrNull returns null for a call that ends by itself once the time is over.
+        var sent: EmptyResult<SinkError>? = null
+        withContext(CallingSink(worker)) {
+            withTimeoutOrNull(sink.timeout) { sent = sink.send(entries, publishedConfig.value) }
         }
-        if (sent == null) SinkError.Dropped(SendTimedOut(sink.timeout)) else sent.errorOrNull()
+        when (val result = sent) {
+            null -> SinkError.Dropped(SendTimedOut(sink.timeout))
+            else -> result.errorOrNull()
+        }
     } catch (e: Throwable) {
         // A CancellationException included: nothing cancels the worker, so it is the sink's own.
         callingSink { threw(e) }
