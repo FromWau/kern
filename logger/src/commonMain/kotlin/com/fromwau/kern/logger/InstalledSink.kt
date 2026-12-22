@@ -31,10 +31,12 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.minusAssign
 import kotlin.concurrent.atomics.plusAssign
+import kotlin.jvm.JvmField
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -159,7 +161,10 @@ public class InstalledSink internal constructor(
 
     // Every entry it accepts is settled once, written or dropped, so flush waits on that instead of a queue size.
     // progress is bumped only while someone waits, so settling an entry costs little otherwise.
-    private val queue = EntryQueue(capacity, drop, onDropped = { countLost(1) })
+    private val queue = EntryQueue(capacity, drop, onDropped = {
+        owner.failAt?.invoke(Logger.Step.COUNTING)
+        countLost(1)
+    })
     private val waiters = AtomicInt(0)
     private val progress = MutableStateFlow(0L)
 
@@ -526,22 +531,82 @@ public class InstalledSink internal constructor(
      * room under [DropPolicy.Wait], unless not [mayWait], joins those the log call already has in [waits]. Returns
      * them, null for none.
      */
-    internal fun offer(entry: LogEntry, waits: WaitsForRoom?, mayWait: Boolean): WaitsForRoom? =
-        when (val offered = queue.offer(entry, behindOwn = waits != null && waits.isWaitingFor(this), mayWait)) {
-            is Offered.Outcome -> {
-                owner.failAt?.invoke(Logger.Step.QUEUED)
-                offeredWith(offered)
-                waits
-            }
-            is Offered.Waiting -> (waits ?: WaitsForRoom()).also { it.add(this, offered) }
-        }
-
-    internal fun awaitRoom(caller: Offered.Waiting, start: TimeMark) {
+    internal fun offer(entry: LogEntry, waits: WaitsForRoom?, mayWait: Boolean): WaitsForRoom? {
+        owner.failAt?.invoke(Logger.Step.OFFERING)
+        val offered = queue.offer(entry, behindOwn = waits != null && waits.isWaitingFor(this), mayWait)
+        // The queue has the entry from here on, so a failure costs no more than what mend repairs.
         try {
-            offeredWith(queue.awaitRoom(caller, start))
-        } catch (e: Throwable) {
+            when (offered) {
+                is Offered.Outcome -> {
+                    owner.failAt?.invoke(Logger.Step.QUEUED)
+                    offeredWith(offered)
+                }
+                is Offered.Waiting -> return (waits ?: WaitsForRoom()).also { it.add(this, offered) }
+            }
+        } catch (_: Throwable) {
             owner.isMendDue = true
-            throw e
+        }
+        return waits
+    }
+
+    /** Waits until [caller] has room, or its entry or another is dropped. Counts its entry where that fails. */
+    internal fun awaitRoom(caller: Offered.Waiting, start: TimeMark) {
+        val outcome = try {
+            queue.awaitRoom(caller, start)
+        } catch (e: Throwable) {
+            if (caller.isOutOfLine) countFailed(caller.time, e)
+            return
+        }
+        offeredWith(outcome)
+    }
+
+    // The log calls that failed before the queue had their entry: how many, since when and why, and how many of them
+    // foldFailed has counted. Fields, as a full stack has no room for a call. Two threads that fail at the very same
+    // moment may count as one, never as none.
+    @Volatile
+    @JvmField
+    internal var failedCalls: Long = 0
+
+    @Volatile
+    @JvmField
+    internal var failedSince: Instant? = null
+
+    @Volatile
+    @JvmField
+    internal var failedWith: Throwable? = null
+    private var foldedCalls = 0L
+
+    /** Counts an entry logged at [time] whose log call failed with [thrown] before it was queued. Takes no call. */
+    @Suppress("NOTHING_TO_INLINE")
+    internal inline fun countFailed(time: Instant?, thrown: Throwable) {
+        if (failedSince == null) failedSince = time
+        failedWith = thrown
+        failedCalls++
+    }
+
+    /** Whether [foldOverflow] has something to move, read without a lock since every write asks. */
+    private val hasUnfolded: Boolean
+        get() = queue.hasDropped || failedCalls != foldedCalls
+
+    /** Moves what [countFailed] counted into the pending gap and what the sink lost, and reports the first of it. */
+    private fun foldFailed() {
+        if (failedCalls == foldedCalls) return
+        val thrown = failedWith
+        val count = lock.withLock {
+            val count = failedCalls - foldedCalls
+            if (count == 0L) return
+            val now = Clock.System.now()
+            val failed = Gap(count, failedSince ?: now, now).plus(gap)
+            failedSince = null
+            foldedCalls += count
+            countLost(count)
+            gap = failed
+            publishedHealth.update { it.copy(dropped = it.dropped + count) }
+            count
+        }
+        if (isDone) owner.keepLateLoss(this)
+        val _ = owner.reportFirstDropLater(name) {
+            "sink \"$name\" lost ${entries(count)} whose log call failed: $thrown"
         }
     }
 
@@ -556,7 +621,9 @@ public class InstalledSink internal constructor(
             }
             Offered.Outcome.DroppedFirst -> {
                 signalProgressLater()
-                val _ = owner.reportFirstDropLater(name, "sink \"$name\" drops entries: its queue of $capacity is full")
+                val _ = owner.reportFirstDropLater(name) {
+                    "sink \"$name\" drops entries: its queue of $capacity is full"
+                }
             }
         }
     }
@@ -808,7 +875,7 @@ public class InstalledSink internal constructor(
         }
         // A failing sink has said so on standard error already.
         val report = if (dropped > 0 && publishedHealth.value.failingSince == null) {
-            owner.reportFirstDropLater(name, "sink \"$name\" dropped ${entries(dropped)}: a close ran out of time")
+            owner.reportFirstDropLater(name) { "sink \"$name\" dropped ${entries(dropped)}: a close ran out of time" }
         } else {
             null
         }
@@ -896,7 +963,7 @@ public class InstalledSink internal constructor(
      * are written or lost, false when they now wait for a retry; [abandonsBefore] is the close count from before.
      */
     private fun tryToWrite(batch: Batch, abandonsBefore: Long): Boolean {
-        if (queue.hasDropped) foldOverflow()
+        if (hasUnfolded) foldOverflow()
         if (droppingUntil?.hasNotPassedNow() == true || hasGivenUp()) {
             loseAll(batch)
             return true
@@ -914,7 +981,7 @@ public class InstalledSink internal constructor(
         if (error == null) {
             if (publishedHealth.value.failingSince != null) publishedHealth.update { it.copy(failingSince = null) }
             // What was dropped while this write ran counts before the write does as a recovery.
-            if (queue.hasDropped) foldOverflow()
+            if (hasUnfolded) foldOverflow()
             owner.wroteSuccessfully(name)
             settle(batch)
             return true
@@ -1039,10 +1106,9 @@ public class InstalledSink internal constructor(
         endCloseRequests(CloseOutcome.Abandoned)
         val hungIn = if (call.batch == null) "close" else "write"
         // Before the logger lets go of the sink, and with it of what was reported under its name.
-        val _ = owner.reportFirstDropLater(
-            name,
-            "sink \"$name\" was let go of in a $hungIn that does not return: ${entries(lost.toLong())} lost",
-        )
+        val _ = owner.reportFirstDropLater(name) {
+            "sink \"$name\" was let go of in a $hungIn that does not return: ${entries(lost.toLong())} lost"
+        }
         owner.pruneDone()
         return true
     }
@@ -1153,6 +1219,7 @@ public class InstalledSink internal constructor(
 
     /** Moves what a full queue dropped into the pending gap and [SinkHealth.dropped]. */
     private fun foldOverflow() {
+        foldFailed()
         // Whole under the lock: a reader finding the count already taken waits until health shows it.
         lock.withLock {
             val dropped = queue.takeDropped() ?: return
@@ -1337,7 +1404,7 @@ public class InstalledSink internal constructor(
     /** The gap entry whose write failed before, or else one for the pending gap, at most one a [GAP_INTERVAL]. */
     private fun takeGapEntryIfDue(): GapEntry? {
         val isDue = lastGapWritten?.let { it.elapsedNow() >= GAP_INTERVAL } != false
-        if (isDue && queue.hasDropped) foldOverflow()
+        if (isDue && hasUnfolded) foldOverflow()
         val pending = lock.withLock {
             failedGapEntry?.let { failed ->
                 failedGapEntry = null

@@ -438,6 +438,21 @@ class DropPolicyThreadedTest {
     }
 
     @Test
+    fun `an entry that waited for room in vain is counted when dropping one for it fails`() = runTest {
+        (val sink, val full = installed) = fullSink(drop = DropPolicy.Wait(50.milliseconds))
+        val isDue = atomic(true)
+        logger.failAt = { step ->
+            if (step == Logger.Step.COUNTING && isDue.getAndSet(false)) error("ran out")
+        }
+
+        withContext(Dispatchers.Default) { log.i { "waits" } }
+
+        assertEquals(1, full.health.value.dropped)
+        release.open()
+        eventually { "queued" in sink.messages }
+    }
+
+    @Test
     fun `an idle removed sink is closed while a log call waits for another sink`() = runTest {
         val idle = Recorder("idle")
         val installed = logger.addOrFail(idle)

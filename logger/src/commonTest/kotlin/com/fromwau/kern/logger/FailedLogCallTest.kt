@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
@@ -42,7 +43,7 @@ class FailedLogCallTest {
         realDelay(20.milliseconds)
         failOnceAt(step)
 
-        val _ = assertFailsWith<RanOut> { log.i { "fails" } }
+        log.i { "fails" }
         log.i { "after" }
 
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
@@ -81,7 +82,7 @@ class FailedLogCallTest {
             eventually { installed.queued == 0 }
             realDelay(20.milliseconds)
             failOnceAt(step)
-            val _ = assertFailsWith<RanOut> { log.i { "fails" } }
+            log.i { "fails" }
 
             log.i { "after" }
 
@@ -145,5 +146,45 @@ class FailedLogCallTest {
 
         eventually { sink.messages.lastOrNull() == "after" }
         assertEquals(1, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `an entry whose log call failed before it was queued is lost and counted for every sink that takes it`() =
+        runTest {
+            val steps = listOf(Logger.Step.BUILDING, Logger.Step.OFFERING)
+            steps.forEach { step ->
+                val logger = testLogger(reports)
+                val log = logger.tag("app")
+                val sinks = List(2) { Recorder("$step $it") }
+                val taking = sinks.map { logger.addOrFail(it) }
+                val quiet = logger.addOrFail(Recorder("$step quiet"), SinkConfig(level = LogLevel.ERROR))
+                logger.failAt = { if (it == step) throw RanOut() }
+
+                log.i { "fails" }
+
+                logger.failAt = null
+                log.i { "after" }
+                val lost = taking.associate { it.name to listOf(SinkError.Lost(1)) }
+                assertEquals(Err(FlushError.Lost(taking.associate { it.name to 1L }, emptyMap())), logger.awaitFlushed())
+                assertEquals(Err(CloseError(lost)), logger.awaitClosed())
+                taking.forEach { assertEquals(1, it.health.value.dropped, it.name) }
+                sinks.forEach { assertTrue("after" in it.messages, "${it.messages}") }
+                assertEquals(0, quiet.health.value.dropped)
+                eventually { reports.any { "$step 0" in it && "RanOut" in it } }
+                logger.removeAll()
+            }
+        }
+
+    @Test
+    fun `a sink that an entry could not be offered to keeps it from no other sink`() = runTest {
+        val failing = logger.addOrFail(Recorder("failing"))
+        val other = Recorder("other")
+        val _ = logger.addOrFail(other)
+        failOnceAt(Logger.Step.OFFERING)
+
+        log.i { "entry" }
+
+        eventually { other.messages == listOf("entry") }
+        assertEquals(1, failing.health.value.dropped)
     }
 }

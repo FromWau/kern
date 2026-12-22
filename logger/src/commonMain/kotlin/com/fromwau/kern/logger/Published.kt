@@ -102,9 +102,8 @@ internal class Published<T>(
             isRoundLost = false
             try {
                 val _ = scope.launchWithRoom { show() }
-            } catch (e: Throwable) {
+            } catch (_: Throwable) {
                 isRoundLost = true
-                throw e
             }
         }
 

@@ -48,6 +48,12 @@ internal sealed interface Offered {
         var outcome: Outcome? = null
             private set
 
+        /** When the entry was logged. */
+        val time: Instant = entry.timestamp
+
+        /** Whether the wait ended without room, and the entry is not in line any more. */
+        var isOutOfLine: Boolean = false
+
         fun goOn(outcome: Outcome) {
             this.outcome = outcome
             thread.unpark()
@@ -146,6 +152,7 @@ internal class EntryQueue(
                 caller.outcome?.let { return it }
                 if (!left.isPositive() || !callerMayWait()) {
                     callers.remove(caller)
+                    caller.isOutOfLine = true
                     if (!left.isPositive() && takes == caller.takesBefore) isStuck = true
                     return replaceWith(caller.entry)
                 }
