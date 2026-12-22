@@ -598,6 +598,14 @@ public class Writer internal constructor(
         }
     }
 
+    /**
+     * [openAppend] with `replaceLink` of a file for its owner alone, `600`, also below a shared writer: made so, or one
+     * already there narrowed to it. For a kern module that keeps a file's privacy as it replaces it.
+     */
+    @InternalKernApi
+    public fun openAppendOwnerOnly(name: String): Result<AppendFile, FileError> =
+        refusedText(name) ?: openAppendOnce(OsString(name), replaceLink = true, ownerOnly = true)
+
     /** [file] as this writer's errors name its paths, as [shown] names them. */
     private fun shownAppend(file: AppendFile): AppendFile =
         if (placedBoundary == null) file else ShownAppendFile(file, ::shown)
@@ -605,10 +613,11 @@ public class Writer internal constructor(
     private fun openAppendOnce(
         name: OsString,
         replaceLink: Boolean,
+        ownerOnly: Boolean = isPrivate,
     ): Result<AppendFile, FileError> = named(name) { session ->
         val spot = session.fileToOpen(name, replaceLink).getOrElse { return@named Err(it) }
         spot.level
-            .openAppend(spot.name, ownerOnlyFileMode(isPrivate), SHARED_FILE_MODE)
+            .openAppend(spot.name, ownerOnlyFileMode(ownerOnly), SHARED_FILE_MODE)
             .map(::shownAppend)
     }
 
@@ -864,25 +873,35 @@ public class Writer internal constructor(
     /** [tryLock] for a name [list] gave, which may not be text. */
     public fun tryLock(name: OsString): Result<FileLock, FileError> = tryLock(name, ::lockUnsupportedHere)
 
+    /**
+     * [tryLock] on a lock file for its owner alone, `600`, also below a shared writer: made so, or one already there
+     * narrowed to it, so that no other user can hold the lock. For a kern module's own locks.
+     */
+    @InternalKernApi
+    public fun tryLockOwnerOnly(name: String): Result<FileLock, FileError> =
+        refusedText(name) ?: tryLock(OsString(name), ::lockUnsupportedHere, ownerOnly = true)
+
     /** [tryLock], with [lockUnsupported] telling whether this runtime takes a lock at all. */
     internal fun tryLock(
         name: OsString,
         lockUnsupported: (Path) -> FileError.Unsupported?,
+        ownerOnly: Boolean = isPrivate,
     ): Result<FileLock, FileError> = named(name) { session ->
         lockUnsupported(root / name)?.let { return@named Err(it) }
         val spot = session.fileToOpen(name, replaceLink = true).getOrElse { return@named Err(it) }
-        lockIn(spot, ::lockFailed)
+        lockIn(spot, ::lockFailed, ownerOnly)
     }
 
     /** One try at the lock on the file at [spot], which is a regular file or nothing. */
     internal fun lockIn(
         spot: Spot,
         unopened: (lockFile: Path, failure: Exception) -> FileError,
+        ownerOnly: Boolean = isPrivate,
     ): Result<FileLock, FileError> {
         val lockFile = spot.level.pathOf(spot.name)
         // The real path the lock file has, which is the gate a lock on the same file by its path takes too.
         return lockFile.attemptLock(gate = lockFile, unopened, ::shown) {
-            spot.level.tryLock(spot.name, ownerOnlyFileMode(isPrivate), LOCK_FILE_MODE)
+            spot.level.tryLock(spot.name, ownerOnlyFileMode(ownerOnly), LOCK_FILE_MODE)
         }
     }
 
