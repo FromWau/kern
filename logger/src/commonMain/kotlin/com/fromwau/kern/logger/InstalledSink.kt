@@ -472,7 +472,7 @@ public class InstalledSink internal constructor(
             // On a view of its own: one that abandons its sink may wait for a configure, and holds up no other.
             stallWatch = scope.launch(sinkDispatcher()) { watchCalls(timeout, removal) }
         }
-        wakeUp()
+        mendWorker()
     }
 
     /** Says [list], which log calls send through, holds this sink from now on, until [listEnded]. */
@@ -486,7 +486,7 @@ public class InstalledSink internal constructor(
             val _ = openLists.remove(list)
             openLists.isEmpty()
         }
-        if (isLast) wakeUp()
+        if (isLast) mendWorker()
     }
 
     /**
@@ -1372,7 +1372,7 @@ public class InstalledSink internal constructor(
             pending.callers += callers
             pending
         }
-        wakeUp()
+        mendWorker()
         return request
     }
 

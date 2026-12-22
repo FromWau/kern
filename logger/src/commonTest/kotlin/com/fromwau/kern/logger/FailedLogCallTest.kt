@@ -8,8 +8,10 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineDispatcher
@@ -226,6 +228,41 @@ class FailedLogCallTest {
     fun `a flush replaces a worker whose wake was lost unseen`() = runTest {
         isLosing.value = true
         assertRepairs { assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed()) }
+    }
+
+    /** Loses the wake of an idle worker with nothing queued, which a flush then does not wait for. */
+    private suspend fun loseWakeOf(sink: Recorder): InstalledSink {
+        logger.workerDispatcher = { Breaking(sinkDispatcher()) }
+        val installed = logger.addOrFail(sink)
+        log.i { "before" }
+        eventually { sink.messages == listOf("before") && installed.queued == 0 }
+        realDelay(20.milliseconds)
+        isLosing.value = true
+        isBreakDue.value = true
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertFalse(isBreakDue.value, "no wake was lost")
+        return installed
+    }
+
+    @Test
+    fun `a close replaces a worker whose wake was lost with nothing queued`() = runTest {
+        val sink = Recorder()
+        val _ = loseWakeOf(sink)
+
+        assertEquals(Ok(Unit), logger.awaitClosed(1.seconds))
+
+        assertEquals(1, sink.closes)
+    }
+
+    @Test
+    fun `a removal replaces a worker whose wake was lost with nothing queued`() = runTest {
+        val sink = Recorder()
+        val installed = loseWakeOf(sink)
+
+        logger.removeOrFail(sink)
+
+        eventually { installed.state.value == SinkState.Done.Closed }
+        assertEquals(1, sink.closes)
     }
 
     @Test
