@@ -81,7 +81,6 @@ internal fun WriteFolder.deletedQuietly(name: OsString): Boolean = try {
     delete(name)
     true
 } catch (_: Exception) {
-    // A leftover copy changes nothing about the outcome already decided.
     false
 }
 

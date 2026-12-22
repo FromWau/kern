@@ -657,7 +657,7 @@ public class Writer internal constructor(
      * folders on the way to [toName]. A link moves as a link, and a link at [toName] is replaced as one; a file at
      * [toName] is replaced too. A file or link moved onto a folder is [FileError.NotRegularFile] naming [toName], and a
      * folder moved onto anything but a folder is [FileError.NotADirectory]. Under WASI on a Windows host, a file kern
-     * holds open, such as an [AppendFile], cannot be moved or replaced until it is closed, as [Path.moveTo] says.
+     * holds open, such as an [AppendFile], cannot be moved or replaced until it is closed, as for [Path.moveTo].
      *
      * @return `Ok` once moved; [FileError.NotFound] when nothing is at [name], before any folder is made; or
      *   [FileError.WriteFailed] naming [toName] when the move itself failed; on Windows native,

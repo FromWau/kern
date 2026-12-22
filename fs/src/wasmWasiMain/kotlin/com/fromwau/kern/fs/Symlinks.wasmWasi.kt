@@ -12,10 +12,10 @@ import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 
 /**
- * A target such as `C:notes.txt` is stored as given on a POSIX host, while Windows stores it as absolute, read from that
+ * A target such as `C:notes.txt` is stored as given on a POSIX host, while Windows stores it as absolute, from that
  * drive's current folder, and wasmtime then refuses to read it back. WASI cannot tell its host, so such a link is read
- * back once made and, stored as another target, removed again and refused as [NameProblem.DriveRelative], as Windows
- * native refuses it.
+ * back once made; stored otherwise, it is removed again and refused as [NameProblem.DriveRelative], as Windows native
+ * refuses it.
  */
 internal actual fun createLink(
     path: Path,

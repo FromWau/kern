@@ -26,7 +26,8 @@ import kotlin.time.TimeSource
  * Each [AppendFile.append] lands at the file's end in one write, so lines appended by two processes to one local
  * file never tear each other, unless the system cuts a write short, as on a nearly full disk. A symlink is followed
  * and the file it points at is opened. For a log in a folder of your app, [Writer.openAppend] never follows a link at
- * the name. Under WASI on a Windows host, nothing can move or delete the file until you close it, as [Reopen] says.
+ * the name. Under WASI on a Windows host, no program, this one included, can move or delete the file until you close
+ * the [AppendFile], as [Reopen] says.
  *
  * @param reopen whether the [AppendFile] keeps the file it opened, [Reopen.Never], or opens the path again once
  *   another tool has moved or deleted that file, [Reopen.WhenMoved].
@@ -62,9 +63,8 @@ internal fun Path.openAppend(
  * When an [AppendFile] opens its path again, so a log another tool rotates by renaming or deleting it goes on in the
  * new file at the path.
  *
- * Under WASI on a Windows host, no tool can move or delete a file kern holds open, since wasmtime opens files without
- * `FILE_SHARE_DELETE`: the rotation fails with `Denied`, nothing is reopened, and the [AppendFile] keeps appending to
- * the file it opened.
+ * Under WASI on a Windows host, no program, this one included, can move or delete a file kern holds open: the rotation
+ * fails with `Denied`, nothing is reopened, and the [AppendFile] keeps appending to the file it opened.
  */
 public sealed interface Reopen {
     /** The [AppendFile] keeps appending to the file it opened, wherever that file is moved. The default. */

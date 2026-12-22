@@ -276,8 +276,8 @@ module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loo
   `FileSystemException`.
 - A lookup through a symlink whose target climbs with `..` above the root of its drive is `LinkAboveRoot` on a
   Windows host, which refuses to follow it with `ERROR_INVALID_REPARSE_DATA`. Linux, macOS and WASI stay at the root
-  instead. Node on Windows answers `ENOENT` for it, and for links that go round, so there a not-found lookup reads the
-  links on the way to tell them apart.
+  instead. Node on Windows answers `ENOENT` for it and for links that go round; kern reads the links on the way of such
+  a lookup, so there too they are `LinkAboveRoot` and `Loop`.
 - Removing a symlink on native is this library's own call, typed as above.
 - On the JVM and Linux, a write into a folder this process may not write, or onto a file it may not read or write, is
   `WriteFailed(cause = Denied)`.

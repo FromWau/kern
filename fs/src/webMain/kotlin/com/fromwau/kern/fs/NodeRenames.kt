@@ -5,13 +5,12 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toNodeBuffer
 
 /**
- * Renames [path] over [target], a link not followed, as Node's `renameSync` does; throws why it could not. On a
- * Windows host with `node:ffi` it then does what kern's mingw build does where Windows refuses: libuv renames with
- * `MoveFileExW` alone, which refuses a file another handle holds open and a link to a folder at [target]. A refused
- * rename is made again with POSIX semantics, and where that is refused too and [target] is a link, the link is moved
- * aside to a name [Leftover.StagedLink] stands for, leaving nothing at [target] for that moment, the rename is made
- * again, and the link is moved back where it still fails, or [LinkNotPutBack] where it cannot be. Without
- * `node:ffi` the first refusal stands.
+ * Renames [path] over [target], a link not followed, as Node's `renameSync` does; throws why it could not. libuv
+ * renames with `MoveFileExW` alone, which refuses a file another handle holds open and a link to a folder at [target],
+ * so on a Windows host with `node:ffi` a refused rename is made again as kern's mingw build makes it: with POSIX
+ * semantics, and where that is refused too and [target] is a link, with the link moved aside as a
+ * [Leftover.StagedLink] for that moment and moved back if the rename still fails, or [LinkNotPutBack] where it cannot
+ * be. Without `node:ffi` the first refusal stands.
  */
 internal fun moveReplacing(
     path: Path,

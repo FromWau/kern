@@ -96,5 +96,6 @@ private fun followedBy(
     }
 }
 
+/** This failure led by [path] instead, so a retry on where the links lead still names the path the caller asked for. */
 internal fun OsCallFailure.naming(path: Path): OsCallFailure =
     if (path == this.path) this else OsCallFailure(ioCause, path, words, errno, cause = this)

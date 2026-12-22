@@ -28,7 +28,8 @@ public enum class SystemCause {
 
     /**
      * A symlink on the way holds a target whose `..`s climb above the root of its drive, which Windows refuses to
-     * follow: `ERROR_INVALID_REPARSE_DATA`. Linux and macOS stay at the root instead, so only a Windows host answers it.
+     * follow: `ERROR_INVALID_REPARSE_DATA`. Linux and macOS stay at the root instead, so only a Windows host answers
+     * it.
      */
     LinkAboveRoot,
 
