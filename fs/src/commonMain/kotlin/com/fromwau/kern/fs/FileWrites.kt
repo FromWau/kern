@@ -847,6 +847,7 @@ internal fun Path.deleteWith(calls: RemovalCalls): EmptyResult<FileError> {
         if (calls.isLink(withoutTrailingSeparator())) {
             return Err(FileError.WriteFailed(this, SystemCause.NotFound, null))
         }
+        return deleteEntry(calls)
     }
     // A link is removed as itself, never the folder it may point at, and one whose target is missing is still there.
     return if (calls.isLink(this)) {
@@ -864,9 +865,6 @@ internal interface RemovalCalls {
     /** Whether [path] is itself a link, as [isSymlink] answers. */
     fun isLink(path: Path): Boolean
 
-    /** Whether nothing is at [path] itself, as [Path.isVacant] answers. */
-    fun isVacant(path: Path): Boolean
-
     /** Removes the link at [path], as the common [deleteLink] does. */
     fun deleteLink(path: Path): Exception?
 
@@ -879,8 +877,6 @@ internal object SystemRemovals : RemovalCalls {
     override fun probe(path: Path): PathProbe = probePath(path)
 
     override fun isLink(path: Path): Boolean = isSymlink(path)
-
-    override fun isVacant(path: Path): Boolean = path.isVacant()
 
     override fun deleteLink(path: Path): Exception? = com.fromwau.kern.fs.deleteLink(path)
 
@@ -1087,7 +1083,7 @@ internal fun Path.deleteRecursivelyWith(
         hold(named)
     } catch (_: LevelMoved) {
         // No folder, or a link now: nothing below is this path's to remove, and the removal's own failure stands.
-        return if (calls.isVacant(named)) Ok(Unit) else removed
+        return if (named.isVacant()) Ok(Unit) else removed
     } catch (e: Exception) {
         return okIfGone(e)
     }

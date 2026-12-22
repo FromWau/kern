@@ -28,8 +28,6 @@ class TrailingSeparatorRulesTest {
 
         override fun isLink(path: Path): Boolean = SystemRemovals.isLink(path.withoutTrailingSeparator())
 
-        override fun isVacant(path: Path): Boolean = SystemRemovals.isVacant(path.withoutTrailingSeparator())
-
         override fun deleteLink(path: Path): Exception? = SystemRemovals.deleteLink(path.withoutTrailingSeparator())
 
         override fun delete(path: Path) = SystemRemovals.delete(path.withoutTrailingSeparator())
@@ -46,8 +44,6 @@ class TrailingSeparatorRulesTest {
         }
 
         override fun isLink(path: Path): Boolean = !path.hasTrailingSeparator && SystemRemovals.isLink(path)
-
-        override fun isVacant(path: Path): Boolean = !SystemRemovals.isLink(path)
 
         override fun delete(path: Path): Unit = throw OsCallFailure(SystemCause.NotFound, path, "windows error 3")
     }
@@ -149,6 +145,22 @@ class TrailingSeparatorRulesTest {
         val named = Path("\\\\.\\pipe\\name\\", Flavour.Windows)
         assertEquals(PathProbe.Absent, named.probeAsNamed { found })
         assertEquals(Err(FileError.NotFound(named)), named.infoWith { info })
+    }
+
+    @Test
+    fun `a delete of a folder named with a separator looks for a link once`() {
+        val folder = dir / "x"
+        createDirectoriesRaw(folder)
+        val asked = mutableListOf<Path>()
+        val recording = object : RemovalCalls by SystemRemovals {
+            override fun isLink(path: Path): Boolean {
+                asked += path
+                return SystemRemovals.isLink(path)
+            }
+        }
+
+        assertEquals(Ok(Unit), slashed(folder).deleteWith(recording))
+        assertEquals(listOf(folder), asked)
     }
 
     @Test
