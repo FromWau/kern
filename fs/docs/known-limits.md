@@ -41,6 +41,8 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - What a mirror writes goes through a `Writer`, whose own limits are below.
 - On Linux, a folder that ignores case is named by the spelling the system last looked it up in. A link that spells it
   in another case can be told from it once that name was forgotten in between, and the folder is then walked twice.
+- A file in `exclude` is left out by any spelling of its name where its folder ignores case. In a folder you may
+  search but not list, one spelled in another case in `exclude` itself is not.
 
 **Removing a tree another user can change.** On Android, Windows and Node.js `Path.deleteRecursively()` reaches each
 folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to

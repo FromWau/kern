@@ -26,3 +26,32 @@ internal fun assertCaseTellsNoFoldersApart(dir: Path) {
         links.removeAll()
     }
 }
+
+/** Asserts that a file of a tree made in [dir], where names differing in case are one, is left out by any case. */
+internal fun assertCaseHidesNoExcludedFile(dir: Path) {
+    val root = dir / "files"
+    createDirectoriesRaw(root)
+    (root / "Secret.txt").writeRaw("secret")
+    (root / "open.txt").writeRaw("open")
+    val links = TestLinks()
+    links.make(root / "to", Path("secret.txt"))
+    links.make(root / "toOpen", Path("OPEN.txt"))
+    try {
+        for (lookups in listOf(SystemLookups, UnstableNumbers())) {
+            for (name in listOf("Secret.txt", "SECRET.txt")) {
+                val walked = root.walkTopDownWith(lookups, Symlinks.Inside, exclude = setOf(root / name))
+                    .assertSuccess().map { it.assertSuccess() }.toList()
+
+                val left = listOf("Secret.txt", "to").map { WalkEntry.Skipped(root / it, Path(it), WalkSkip.Excluded) }
+                assertEquals<List<WalkEntry>>(left, walked.filterIsInstance<WalkEntry.Skipped>(), "without $name")
+                val files = walked.filterIsInstance<WalkEntry.File>().map { it.relative }
+                assertEquals(listOf(Path("open.txt"), Path("toOpen")), files, "without $name")
+            }
+        }
+        val asLinks = root.walkTopDown(Symlinks.AsLinks, exclude = setOf(root / "TO")).assertSuccess()
+            .map { it.assertSuccess() }.filterIsInstance<WalkEntry.Skipped>().toList()
+        assertEquals(listOf(WalkEntry.Skipped(root / "to", Path("to"), WalkSkip.Excluded)), asLinks)
+    } finally {
+        links.removeAll()
+    }
+}
