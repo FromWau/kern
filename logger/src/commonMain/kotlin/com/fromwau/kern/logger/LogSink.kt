@@ -163,13 +163,12 @@ public sealed interface DropPolicy {
      * The log call waits for room, blocking its thread for at most [max], then drops as [LeastSevere] does. For a
      * destination where a slower app is better than a missing line.
      *
-     * A call that could wait for itself drops at once instead: one from inside a sink's write or close, from inside
-     * [Logger.configure], from a collector the logger resumes in place, the replay that ends a hold, and any call on
-     * JS and Wasm, where a thread cannot wait. So does a call on an interrupted JVM thread, whose interrupt it keeps,
-     * and one interrupted while it waits. Once a call has waited [max] in which the sink took nothing, no further
-     * call starts to wait for that sink until it takes an entry again. A sink that hangs so costs one wait for each
-     * thread already waiting, and not one per line. A call waits for all its full sinks at once, at most the longest
-     * [max] among them, and every other sink has the entry before.
+     * A call that could wait for itself drops at once instead: one from inside a sink's write or close, the replay that
+     * ends a hold, and any call on JS and Wasm, where a thread cannot wait. So does a call on an interrupted JVM
+     * thread, whose interrupt it keeps, and one interrupted while it waits. Once a call has waited [max] in which the
+     * sink took nothing, no further call starts to wait for that sink until it takes an entry again. A sink that hangs
+     * so costs one wait for each thread already waiting, and not one per line. A call waits for all its full sinks at
+     * once, at most the longest [max] among them, and every other sink has the entry before.
      *
      * @param max finite and not negative, or [Logger.configure] refuses the sink.
      */

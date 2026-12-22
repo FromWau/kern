@@ -12,7 +12,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -223,9 +222,9 @@ class HangingSinkThreadedTest {
     }
 
     @Test
-    fun `a close from a collector resumed on a sink's worker does not wait for that sink`() = runTest {
+    fun `a close from a collector of a failing sink's health ends like any other`() = runTest {
         val other = Recorder("other")
-        val failing = Recorder("failing", failWith = { _, _ -> refused })
+        val failing = Recorder("failing", failWith = { attempt, _ -> if (attempt == 1) refused else null })
         val installed = logger.addOrFail(failing)
         val _ = logger.addOrFail(other)
         val closed = atomic<TimedValue<EmptyResult<CloseError>>?>(null)
@@ -238,25 +237,9 @@ class HangingSinkThreadedTest {
         collecting.join()
 
         (val result = value, val took = duration) = closed.value!!
-        assertTrue(took < 1.seconds, "the close waited $took for its own thread")
-        assertEquals(Err(CloseError(mapOf("failing" to listOf(SinkError.TimedOut(1))))), result)
+        assertTrue(took < 1.seconds, "the close took $took")
+        assertEquals(Err(CloseError(mapOf("failing" to listOf(SinkError.Lost(1))))), result)
         assertEquals(1, other.closes)
-    }
-
-    @Test
-    fun `a close from a collector resumed inside configure still ends`() = runTest {
-        val removed = Recorder("removed")
-        val installed = logger.addOrFail(removed)
-        val took = atomic<Duration?>(null)
-        val collecting = launch(Dispatchers.Unconfined) {
-            val _ = installed.state.first { it != SinkState.Active }
-            took.value = measureTimedValue { val _ = logger.close(timeout) }.duration
-        }
-
-        inTime { logger.removeOrFail(removed) }
-        collecting.join()
-
-        assertTrue(took.value!! < 2.seconds, "the close took ${took.value}")
     }
 
     @Test

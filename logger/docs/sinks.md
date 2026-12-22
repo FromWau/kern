@@ -16,10 +16,14 @@ It returns a `Result<Unit, ConfigError>`. On an error nothing changes:
 - `ConfigError.Invalid`: a new sink's capacity is below one, its backoff is negative, or its `DropPolicy.Wait` is
   negative or infinite.
 
-The lambda runs under the logger's lock, so keep it to a `copy`. Two calls from different threads never undo each
-other's change. If the lambda throws, nothing changes and the exception reaches you. So does a throw from a new sink's
-`name`, `onFailure`, `capacity` or `drop`, which `configure` reads on your thread: a broken sink fails where it is set
-up, not later in the logging.
+Your lambda runs once, on your thread, and one `configure` at a time. So two calls from different threads never undo
+each other's change, and only another `configure` waits for a lambda that takes long. Until it returns, logging goes on
+to the old sinks, and a `flush` or `close` covers only those. The change then applies as if made after that `close`: its
+new sinks are open and take entries.
+
+If the lambda throws, nothing changes and the exception reaches you. So does a throw from a new sink's `name`,
+`onFailure`, `capacity` or `drop`, which `configure` reads on your thread: a broken sink fails where it is set up, not
+later in the logging.
 
 A sink in both lists, as the same object, keeps its queue and health. It takes the `config` of its `ConfiguredSink` in
 the new list.

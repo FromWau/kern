@@ -247,7 +247,7 @@ class WebFlushTest {
     }
 
     @Test
-    fun `a flush from a collector resumed in the middle of a delivery leaves that sink alone`() = runTest {
+    fun `a flush from a collector of a failing sink tries that sink once more`() = runTest {
         var failing = true
         val sink = Recorder(
             onFailure = SinkFailure.Retry(backoff = 5.milliseconds),
@@ -265,7 +265,7 @@ class WebFlushTest {
         failing = false
 
         eventually { installed.queued == 0 }
-        assertEquals(List<Any>(1) { Ok(Flushed.StillQueued(mapOf(sink.name to Pending.TimedOut(3)))) }, flushes)
+        assertEquals(List<Any>(1) { Ok(Flushed.StillQueued(mapOf(sink.name to Pending.GaveUp(3, refused)))) }, flushes)
         assertEquals(List(3) { "entry $it" }, sink.messages)
     }
 

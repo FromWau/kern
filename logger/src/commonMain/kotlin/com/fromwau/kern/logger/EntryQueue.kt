@@ -105,10 +105,6 @@ internal class EntryQueue(
     val newest: Long
         get() = lock.withLock { newestPosition }
 
-    /** Whether a batch is taken and not yet settled. */
-    val isTaken: Boolean
-        get() = taken.load() != null
-
     /** Whether every entry up to the position [target] was written or dropped. */
     fun isSettled(target: Long): Boolean = lock.withLock {
         val oldest = taken.load()?.firstPosition ?: oldestLine()?.first?.position
@@ -121,12 +117,14 @@ internal class EntryQueue(
     /**
      * Queues [entry], or drops one as [drop] says when the queue is full. Never blocks: under [DropPolicy.Wait] it may
      * return [Offered.Waiting], for [awaitRoom]. An entry [behindOwn], with an earlier one of the same log call in
-     * line, always gets in line behind it.
+     * line, always gets in line behind it; any other may get in line only where this thread and the caller's [mayWait]
+     * allow it.
      */
-    fun offer(entry: LogEntry, behindOwn: Boolean = false): Offered = lock.withLock {
+    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true): Offered = lock.withLock {
         if (isEnded) return dropAtEnd(entry)
         if (waiting < capacity) return add(entry)
-        if (drop !is DropPolicy.Wait || !behindOwn && (isStuck || !mayWait())) return replaceWith(entry)
+        val getsInLine = behindOwn || !isStuck && mayWait && callerMayWait()
+        if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(entry)
         Offered.Waiting(entry, currentParkableThread(), drop.max, takes).also { callers.addLast(it) }
     }
 
@@ -136,7 +134,7 @@ internal class EntryQueue(
             val left = caller.max - start.elapsedNow()
             lock.withLock {
                 caller.outcome?.let { return it }
-                if (!left.isPositive() || !mayWait()) {
+                if (!left.isPositive() || !callerMayWait()) {
                     callers.remove(caller)
                     if (!left.isPositive() && takes == caller.takesBefore) isStuck = true
                     return replaceWith(caller.entry)
@@ -334,17 +332,6 @@ internal class WaitsForRoom {
 
 /**
  * Whether the calling log call may wait for a sink: not where threads cannot wait or this one is interrupted, and not
- * where the sink may be waiting for this thread, inside a sink's call or holding one of the logger's locks.
+ * inside a sink's call, whose worker the sink waited for may need.
  */
-private fun mayWait(): Boolean = currentWriter == null && !holdsLoggerLock && threadMayWait()
-
-/** Runs [block], which holds a lock of the logger's, with no log call from inside it waiting for room in a queue. */
-internal inline fun <T> withoutWaitingForRoom(block: () -> T): T {
-    val before = holdsLoggerLock
-    holdsLoggerLock = true
-    try {
-        return block()
-    } finally {
-        holdsLoggerLock = before
-    }
-}
+private fun callerMayWait(): Boolean = currentWriter == null && threadMayWait()

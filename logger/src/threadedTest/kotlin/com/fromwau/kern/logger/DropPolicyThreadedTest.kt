@@ -233,8 +233,8 @@ class DropPolicyThreadedTest {
     }
 
     @Test
-    fun `a log call from inside configure does not wait for room`() = runTest {
-        val _ = fullSink(drop = DropPolicy.Wait(5.seconds))
+    fun `a log call from inside configure waits for room only as long as any other`() = runTest {
+        val _ = fullSink(drop = DropPolicy.Wait(500.milliseconds))
 
         val waited = took {
             val _ = logger.configure { config ->
@@ -243,28 +243,24 @@ class DropPolicyThreadedTest {
             }
         }
 
-        assertTrue(waited < 2.seconds, "configure waited $waited under the logger's lock")
+        assertTrue(waited in 500.milliseconds..2.seconds, "configure waited $waited")
     }
 
     @Test
-    fun `a collector resumed in place does not wait for room`() = runTest {
+    fun `a log call from a collector waits for room and holds up no other call`() = runTest {
         val removed = Recorder("removed")
         val removedInstalled = logger.addOrFail(removed)
-        (val installed) = fullSink(drop = DropPolicy.Wait(5.seconds))
-        val collected = atomic(false)
+        val _ = fullSink(drop = DropPolicy.Wait(1.seconds))
+        val collected = atomic<Duration?>(null)
         val collecting = launch(Dispatchers.Unconfined) {
             val _ = removedInstalled.state.first { it != SinkState.Active }
-            log.i { "from the collector" }
-            collected.value = true
+            collected.value = TimeSource.Monotonic.measureTime { log.i { "from the collector" } }
         }
 
-        val waited = took { logger.removeOrFail(removed) }
-        val collectedInPlace = collected.value
+        val removing = took { logger.removeOrFail(removed) }
+        assertTrue(removing < 800.milliseconds, "configure waited $removing for a collector")
         collecting.join()
-
-        assertTrue(collectedInPlace, "the collector was not resumed in place")
-        assertTrue(waited < 2.seconds, "configure waited $waited")
-        assertEquals(1L, installed.health.value.dropped)
+        assertTrue(collected.value!! >= 1.seconds, "the collector waited only ${collected.value}")
     }
 
     @Test

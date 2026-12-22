@@ -48,7 +48,6 @@ calls drop at once, until the sink takes an entry again. Each thread already wai
 Some calls never wait, since the sink could be waiting for them. They drop as `LeastSevere` does at once:
 
 - a log call from inside a sink's `write` or `close`,
-- a log call from inside the `configure` lambda, or from a collector the logger resumes in place,
 - the replay that ends a hold,
 - any call on JS and Wasm, where a thread cannot wait,
 - a call on an interrupted JVM thread, or one interrupted while it waits. The thread keeps its interrupt.
@@ -103,6 +102,11 @@ An entry counts as `dropped` when one of these loses it:
 `health` belongs to one `InstalledSink` and starts at zero for a new one, so a reload that builds its sinks anew
 starts a fresh count. A flush and a close sum every sink of a name, removed ones included, as
 [Flushing and closing](shutdown.md) explains.
+
+A collector may block or call the logger, `flush` and `close` included. The logger resumes it on a thread of its own, so
+no sink, log call, flush or close waits for it. Reading `health.value` gives the newest count at once, so after a flush
+returned it includes what that flush found. A collector gets the same a moment later. One that blocks its thread holds
+up only the other collectors of the same flow.
 
 `health` changes only when something is dropped, fails or recovers, so collecting it costs nothing while all is well.
 

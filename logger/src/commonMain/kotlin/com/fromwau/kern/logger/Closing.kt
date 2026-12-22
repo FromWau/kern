@@ -78,8 +78,8 @@ internal class Closing(
 }
 
 /**
- * How long a flush or close waits at most. What it started ends by itself within one [CLOSE_GRACE]; the second is for
- * one held up by a lock that this thread holds, as in code resumed in place inside a change of the sink's state.
+ * How long a flush or close waits at most. What it started runs no code but the logger's and ends by itself within
+ * about one [CLOSE_GRACE]; the second is for a process that gives it a thread late, or never.
  */
 internal fun outerLimit(deadline: TimeMark): TimeMark = deadline + CLOSE_GRACE * 2
 
