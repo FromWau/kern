@@ -105,19 +105,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build
-      # A probe, not a test: how long a stat of a missing share takes (BaseDirForTest once ran out of 2 s on one).
-      - name: Time a stat of a missing share and of a missing local folder
-        continue-on-error: true
-        shell: bash
-        run: |
-          node -e '
-            const fs = require("fs");
-            for (const path of ["//host/share/nowhere/run", "//host/share/nowhere/run", "C:/kern-nowhere/run"]) {
-              const start = process.hrtime.bigint();
-              let answer = "found";
-              try { fs.statSync(path) } catch (e) { answer = e.code }
-              console.log(`${path}: ${answer} after ${Number(process.hrtime.bigint() - start) / 1e6} ms`);
-            }'
       - shell: pwsh
         run: .\gradlew.bat jsTest wasmJsTest --continue
       # An install that passes can still leave mocha out of build/js/node_modules: keep what it left.
