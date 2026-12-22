@@ -83,6 +83,15 @@ dependencies {
 }
 ```
 
+The table is built against kotlinx-datetime's internals, so after upgrading kotlinx-datetime, declare the
+`kotlinx-datetime-zoneinfo` built for that version too. Gradle compares the IANA release first, so an older table for
+a newer kotlinx-datetime loses to the one `time` brings.
+
+The table takes about 1 MB. On Wasm/WASI, adding it also makes kotlinx-datetime's own `TimeZoneContext.System` answer
+from it, for the whole program.
+
+Each `timeZoneOf` call reads the zone from the table again, so look a zone up once and keep the `Zone`.
+
 ## A zone's answers
 
 - `offsetAt(instant)`: the offset from UTC at that instant.

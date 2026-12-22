@@ -17,8 +17,9 @@ import kotlinx.datetime.zoneinfo.Bundled
  * ```
  *
  * The zones are those of the IANA database that kotlinx-datetime-zoneinfo bundles, the same table on every target,
- * whatever database the system holds. Declare a newer `org.jetbrains.kotlinx:kotlinx-datetime-zoneinfo` in your own
- * build to get a newer IANA release; Gradle takes the higher version.
+ * whatever database the system holds. Declare a newer `org.jetbrains.kotlinx:kotlinx-datetime-zoneinfo`, built for
+ * the kotlinx-datetime your build resolves, to get a newer IANA release; Gradle takes the higher version. Each call
+ * reads the zone from the table again, so look a zone up once and keep it.
  *
  * A name is matched in its IANA casing, so `europe/vienna` is unknown. A link such as `US/Pacific` keeps its own name
  * as the zone's [Zone.id].

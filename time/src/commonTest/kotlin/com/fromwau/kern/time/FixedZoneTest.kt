@@ -32,6 +32,13 @@ class FixedZoneTest {
     }
 
     @Test
+    fun `an offset after a prefix keeps the prefix in its id`() {
+        val ids = listOf("GMT+1", "UTC+2", "UT", "GMT+0", "-00:00").map { name -> timeZoneOf(name).getOrNull()?.id }
+
+        assertEquals(listOf("GMT+01:00", "UTC+02:00", "UT", "GMT", "Z"), ids)
+    }
+
+    @Test
     fun `an offset past 18 hours is unknown`() {
         assertEquals(Err(TimeZoneError.Unknown("+25:00")), timeZoneOf("+25:00"))
     }
