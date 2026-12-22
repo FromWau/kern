@@ -5,12 +5,14 @@ package com.fromwau.kern.logger
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.concurrent.atomics.minusAssign
-import kotlin.concurrent.atomics.plusAssign
+import kotlin.concurrent.atomics.update
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.FlowCollector
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -18,6 +20,9 @@ import kotlinx.coroutines.launch
  * A value of the logger's that anyone may collect, safe to change under a lock: a collector resumed in place is code
  * of the app's, which may block or call the logger, so it is resumed on a thread of its own in [scope] and never on the
  * one that changes the value.
+ *
+ * [StateFlow] is not meant to be implemented outside kotlinx.coroutines, so an update of it may add members to
+ * implement here.
  *
  * [value] is the newest at once, and so is what a new collector starts with. Later values reach a collector a moment
  * after they are set, in order, with those in between left out if it is slow.
@@ -34,8 +39,10 @@ internal class Published<T>(
     private class Version<out T>(val number: Long, val value: T)
 
     private val newest = AtomicReference(Version(0, initial))
-    private val shown = MutableStateFlow(newest.load())
-    private val collectors = AtomicInt(0)
+
+    // What each collector is shown and has not collected yet, the newest alone. One of its own for each, so that one
+    // whose dispatcher throws as it is resumed does not touch the others.
+    private val collectors = AtomicReference<List<Channel<Version<T>>>>(emptyList())
     private val showing: Showing = behind?.showing ?: Showing(scope)
 
     init {
@@ -56,24 +63,28 @@ internal class Published<T>(
             if (newest.compareAndSet(before, Version(before.number + 1, change(before.value)))) break
         }
         // With nobody collecting this costs no more than the change.
-        if (collectors.load() > 0) showing.ask()
+        if (collectors.load().isNotEmpty()) showing.ask()
     }
 
     override suspend fun collect(collector: FlowCollector<T>): Nothing {
-        // Counted first, so a change is either in what is read here or shown later.
-        collectors += 1
+        val shown = Channel<Version<T>>(Channel.CONFLATED)
+        // Listed first, so a change is either in what is read here or shown later.
+        collectors.update { it + shown }
         try {
             var last = newest.load()
             collector.emit(last.value)
-            shown.collect { version ->
-                if (version.number <= last.number) return@collect
+            for (version in shown) {
+                // Receiving a value already there does not look for a cancellation.
+                currentCoroutineContext().ensureActive()
+                if (version.number <= last.number) continue
                 val isNew = version.value != last.value
                 last = version
                 if (isNew) collector.emit(version.value)
             }
         } finally {
-            collectors -= 1
+            collectors.update { it - shown }
         }
+        awaitCancellation()
     }
 
     /** Shows the newest of [values] to their collectors, one round at a time, which keeps them in order. */
@@ -93,8 +104,16 @@ internal class Published<T>(
         }
     }
 
+    private fun Channel<Version<T>>.show(version: Version<T>) {
+        try {
+            val _ = trySend(version)
+        } catch (_: Throwable) {
+            // The dispatcher of a collector would not resume it, which loses that collector alone.
+        }
+    }
+
     private fun newestToShow(): () -> Unit {
         val version = newest.load()
-        return { shown.value = version }
+        return { collectors.load().forEach { it.show(version) } }
     }
 }

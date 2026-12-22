@@ -1,14 +1,19 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.eventually
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
@@ -94,5 +99,62 @@ class PublishedThreadedTest {
             collecting.forEach { it.cancel() }
             assertTrue(!missed.value, "a value was shown before the one it depends on")
         }
+    }
+
+    @Test
+    fun `a collector whose dispatcher throws stops no other one`() = runTest {
+        val broken = atomic(false)
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                if (broken.value) error("shut down")
+                Dispatchers.Default.dispatch(context, block)
+            }
+        }
+        val first = Published(0, scope)
+        val second = Published(0, scope, behind = first)
+        val collected = List(4) { atomic(-1) }
+        fun collect(published: Published<Int>, at: Int, on: CoroutineDispatcher): Job =
+            scope.launch(on + CoroutineExceptionHandler { _, _ -> }) { published.collect { collected[at].value = it } }
+        val collecting = listOf(
+            collect(first, at = 0, on = Dispatchers.Default),
+            collect(first, at = 1, on = dispatcher),
+            collect(first, at = 2, on = Dispatchers.Default),
+            collect(second, at = 3, on = Dispatchers.Default),
+        )
+        eventually { collected.all { it.value == 0 } }
+        broken.value = true
+
+        repeat(3) { round ->
+            first.value = round + 1
+            second.value = round + 1
+            eventually { listOf(0, 2, 3).all { collected[it].value == round + 1 } }
+        }
+        collecting.forEach { it.cancel() }
+    }
+
+    @Test
+    fun `a cancelled collector is not given the value that is there already`() = runTest {
+        val published = Published(0, scope)
+        val cancelled = Gate()
+        val seen = atomic(emptyList<Int>())
+        val collecting = scope.launch {
+            published.collect {
+                seen.value += it
+                cancelled.await()
+            }
+        }
+        eventually { seen.value == listOf(0) }
+        // Listed after the first, so it is shown a value after that one.
+        val later = atomic(0)
+        val collectingLater = scope.launch(Dispatchers.Unconfined) { published.collect { later.value = it } }
+        published.value = 1
+        eventually { later.value == 1 }
+
+        collecting.cancel()
+        cancelled.open()
+        collecting.join()
+
+        assertEquals(listOf(0), seen.value)
+        collectingLater.cancel()
     }
 }
