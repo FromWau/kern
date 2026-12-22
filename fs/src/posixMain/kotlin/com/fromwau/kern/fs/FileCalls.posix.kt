@@ -17,9 +17,11 @@ import kotlinx.cinterop.pointed
 import kotlinx.cinterop.readBytes
 import kotlinx.io.RawSource
 import platform.posix.DIR
+import platform.posix.close
 import platform.posix.closedir
 import platform.posix.dirent
 import platform.posix.errno
+import platform.posix.fdopendir
 import platform.posix.opendir
 import platform.posix.readdir
 import platform.posix.remove
@@ -36,12 +38,22 @@ internal class PosixFileCalls(
     override fun source(path: Path): RawSource = openFileSource(path)
 
     override fun list(folder: Path): Collection<Path> {
-        val stream = memScoped { opendir(cPath(folder)) } ?: throw errnoFailure(about = folder)
-        try {
-            return readNames(stream, folder, read).map { folder / it }
-        } finally {
-            closedir(stream)
-        }
+        var stream: CPointer<DIR>? = null
+        val opened = reaching(
+            folder,
+            followLast = true,
+            direct = {
+                stream = memScoped { opendir(cPath(folder)) }
+                if (stream == null) -1 else 0
+            },
+            held = { parent, name ->
+                val descriptor = openAt(parent, name, READABLE_OPEN, 0)
+                if (descriptor >= 0) stream = folderStreamOf(descriptor, about = folder)
+                if (descriptor < 0) -1 else 0
+            },
+        )
+        if (opened != 0) throw errnoFailure(about = folder)
+        return checkNotNull(stream).useNames(folder, read).map { folder / it }
     }
 
     override fun delete(
@@ -59,6 +71,26 @@ internal class PosixFileCalls(
     ) {
         if (memScoped { rename(cPath(from), cPath(to)) } != 0) throw errnoFailure(about = from)
     }
+}
+
+/** A stream over the folder open as [descriptor], which it takes over, closing it also when it fails. */
+internal fun folderStreamOf(
+    descriptor: Int,
+    about: Path,
+): CPointer<DIR> = fdopendir(descriptor) ?: run {
+    val failure = errnoFailure(about = about)
+    close(descriptor)
+    throw failure
+}
+
+/** [readNames] of this stream, closed after. */
+internal fun CPointer<DIR>.useNames(
+    about: Path,
+    read: (CPointer<DIR>) -> CPointer<dirent>? = ::readdir,
+): List<OsString> = try {
+    readNames(this, about, read)
+} finally {
+    closedir(this)
 }
 
 /**

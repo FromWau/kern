@@ -1,0 +1,53 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.assertSuccess
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+private const val CASE_TELLS_APART = "skipped: names differing in case are different files here"
+
+/** A walk on a file system that ignores case, as macOS and Windows have by default. */
+class WalkIgnoredCaseTest {
+    private val dir = newTempDir()
+
+    @AfterTest
+    fun cleanUp() {
+        dir.deleteTree()
+    }
+
+    /** Whether names differing in case are one file here. */
+    private fun ignoresCase(): Boolean {
+        (dir / "Probe").writeRaw("probe")
+        return (dir / "probe").exists()
+    }
+
+    @Test
+    fun `a link that spells a folder in another case leads to that folder`() {
+        if (!ignoresCase()) return println(CASE_TELLS_APART)
+
+        assertCaseTellsNoFoldersApart(dir)
+    }
+
+    @Test
+    fun `a file excluded in one case is left out in any other`() {
+        if (!ignoresCase()) return println(CASE_TELLS_APART)
+
+        assertCaseHidesNoExcludedFile(dir)
+    }
+
+    @Test
+    fun `a hard link of an excluded file with a name in another case is a file of its own`() {
+        if (ignoresCase() || !anyLinkTargetHere) return println("skipped: names differing in case are one file here")
+        val secret = (dir / "Secret").writeRaw("secret")
+        if (!(dir / "secret").hardLinkedTo(secret)) return println("skipped: no hard links here")
+        createLink(dir / "to", Path("secret"))?.let { throw it }
+
+        val walked = dir.walkTopDown(Symlinks.Inside, exclude = setOf(secret)).assertSuccess()
+            .mapNotNull { it.assertSuccess() as? WalkEntry.File }.map { it.relative }.toList()
+
+        assertEquals(listOf(Path("Probe"), Path("secret"), Path("to")), walked)
+        deleteLink(dir / "to")?.let { throw it }
+    }
+}

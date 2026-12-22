@@ -97,7 +97,7 @@ private fun Opening.keyThere(): FileKey? = memScoped {
 @OptIn(ExperimentalForeignApi::class)
 public actual fun fileKeyOrNull(path: Path): FileKey? = memScoped {
     val info = alloc<stat>()
-    if (stat(cPath(path), info.ptr) == 0) info.key() else null
+    if (statusFollowed(path, info) == 0) info.key() else null
 }
 
 // nanosleep leaves the time still to sleep when a signal cuts it short, so the pause goes on for just that long.

@@ -17,9 +17,38 @@ a cause.
 [Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS and the JVM, and
 fails there on Android, Windows and Node.js.
 
-**Removing a tree another user can change.** On Android, Windows and Node.js `deleteRecursively()` reaches each
+**A short path through links to a deep folder.** macOS and iOS hold a link's target together with the names after it
+to 1024 bytes, so they refuse a short path that Linux follows.
+
+- On macOS and iOS native, a walk, `info()`, `mayExecute()`, `list()`, `readSymlink()` and a read of a file follow the
+  links one by one instead, so they work as on Linux. Before macOS 13 and iOS 16 a folder on the way then has to be
+  readable, not only searchable. Writes, moves and removals of such a path still fail with the cause `NameTooLong`.
+- On Node.js on macOS every such call fails with `NameTooLong`, a walk's included.
+- `realPath()` of a place whose real path is past `PATH_MAX` fails with `NameTooLong` on every system. A walk works that
+  place out itself where it can hold folders open: native Linux, macOS and iOS, the JVM, and Android and
+  Node.js on Linux with `/proc` mounted. Elsewhere such a folder is a failure in the walk and is not entered.
+- A link to something with no name left, as `/proc/self/fd` holds for a deleted file, is a failure in a walk under
+  `Inside` or with an `exclude`, since the walk cannot tell where it is. One to a deleted folder is `Skipped(Gone)`.
+
+**A walk or a mirror of a tree another program changes.** A walk cannot hold a folder open on Windows, on WASI, on
+Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
+
+- There a walk reaches each folder by its path, and asks where it is before and after it lists it. A folder swapped
+  for a link and back between two of those questions can show names and sizes from outside the root, under `Inside`
+  too.
+- A file is asked the same before and after it is opened, so such a swap can have a mirror copy a file from outside.
+- Everywhere else a walk never leaves the folders it holds, whatever is swapped meanwhile.
+- What a mirror writes goes through a `Writer`, whose own limits are below.
+- On Linux, a folder that ignores case is named by the spelling the system last looked it up in. A link that spells it
+  in another case can be told from it once that name was forgotten in between, and the folder is then walked twice.
+- A file in `exclude` is left out by any spelling of its name where its folder ignores case. In a folder you may
+  search but not list, one spelled in another case in `exclude` itself is not.
+
+**Removing a tree another user can change.** On Android, Windows and Node.js `Path.deleteRecursively()` reaches each
 folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to
-is removed. Linux, macOS, iOS and the JVM hold each folder open instead, so the link's target is left alone.
+is removed. Linux, macOS, iOS and the JVM hold each folder open instead, so the link's target is left alone. On the
+JVM that is not so for `Writer.delete`, `Writer.deleteRecursively` and what a mirror removes: those reach the folder by
+its path, as the `Writer` limit below says.
 
 **Durability.** An in-place write forces nothing to disk, so it survives a crashed process but not a power cut. A rename
 write forces the temp file and then the folder: `fsync` on Linux and Node.js, `FileChannel.force` on the JVM.
@@ -55,7 +84,7 @@ copy of your own such as `.app.toml.before-my-edit.bak` is never counted.
   `ownerOnly`, before any content goes in.
 
 **A `Writer` on the JVM, Android, Windows, Node.js and WASI** can follow a folder swapped for a link just as a call
-reaches it.
+reaches it. What the link leads to can then be written to or removed from, by a mirror into that `Writer` too.
 
 - A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows, native or
   under Node.js, and WASI hold no folder open, since a held folder on Windows could not be removed or renamed and
@@ -120,9 +149,10 @@ other. Some systems and runtimes hold or pass only UTF-8:
 [Names that are not UTF-8](#names-that-are-not-utf-8) says. In a browser there are no files, and every
 call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) has files of its own. On Node.js:
 
-- **No folder is held open.** Node.js has no call that opens a name inside an open folder, and no `O_PATH`, so a
-  `Writer` and a walk reach each folder by its path. The limits above for Windows apply: a folder swapped for a link
-  as a call reaches it is followed, and a replaced root can go unnoticed.
+- **A `Writer` holds no folder open.** Node.js has no call that opens a name inside an open folder, and no `O_PATH`, so a
+  `Writer` reaches each folder by its path. The limits above for Windows apply: a folder swapped for a link as a call
+  reaches it is followed, and a replaced root can go unnoticed. Only a walk on Linux holds its folders, through
+  `/proc/self/fd`.
 - **Locks need `node:ffi` on a 64-bit Linux, macOS or Windows.** `node:ffi` is there from Node 26.1 behind
   `--experimental-ffi`, and on by default from 26.9. Every call that takes a lock or a claim needs it: `withLock`,
   `tryLock`, `singleInstance`, a `Writer`'s `tryLock` and `withLock`, `createDirectoryAtomically` on a path or a

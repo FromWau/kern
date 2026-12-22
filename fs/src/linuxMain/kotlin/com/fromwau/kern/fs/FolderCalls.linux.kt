@@ -6,12 +6,15 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.cName
 import com.fromwau.kern.path.cPath
+import com.fromwau.kern.path.fromSystemBytes
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readBytes
 import platform.linux.SYS_faccessat
 import platform.linux.SYS_fchownat
 import platform.linux.SYS_mkdirat
@@ -30,6 +33,7 @@ import platform.posix.EPERM
 import platform.posix.O_CLOEXEC
 import platform.posix.O_DIRECTORY
 import platform.posix.O_NOFOLLOW
+import platform.posix.PATH_MAX
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.fstat
@@ -65,6 +69,12 @@ internal actual fun accessAt(
     syscall(SYS_faccessat.toLong(), folder.toLong(), cName, mode.toLong()).toInt()
 }
 
+internal actual fun realUserAccessAt(
+    folder: Int,
+    name: OsString,
+    mode: Int,
+): Int = memScoped { syscall(SYS_faccessat.toLong(), folder.toLong(), cName(name), mode.toLong()).toInt() }
+
 // statfs's f_type for every FUSE file system.
 private const val FUSE_SUPER_MAGIC = 0x65735546L
 
@@ -77,13 +87,26 @@ internal actual fun isOnFuse(
     looked == 0 && info.f_type == FUSE_SUPER_MAGIC
 }
 
-// fstat of an O_PATH open, which stays on a link: calling newfstatat directly would tie kern to one struct stat layout.
 internal actual fun statusAt(
     folder: Int,
     name: OsString,
     into: CPointer<stat>,
+): Int = statusByOpen(folder, name, O_NOFOLLOW, into)
+
+internal actual fun statusThroughAt(
+    folder: Int,
+    name: OsString,
+    into: CPointer<stat>,
+): Int = statusByOpen(folder, name, 0, into)
+
+// fstat of an O_PATH open, which stays on a link: calling newfstatat directly would tie kern to one struct stat layout.
+private fun statusByOpen(
+    folder: Int,
+    name: OsString,
+    noFollow: Int,
+    into: CPointer<stat>,
 ): Int {
-    val opened = openAt(folder, name, O_PATH or O_NOFOLLOW or O_CLOEXEC, 0)
+    val opened = openAt(folder, name, O_PATH or noFollow or O_CLOEXEC, 0)
     if (opened < 0) return -1
     val looked = fstat(opened, into)
     close(opened)
@@ -150,6 +173,8 @@ private const val UNCHANGED_ID = 0xFFFFFFFFL
 // O_PATH holds the folder without reading it, so one its owner may enter but not list is held too.
 internal actual val TRAVERSAL_OPEN: Int = O_PATH or O_DIRECTORY or O_NOFOLLOW or O_CLOEXEC
 
+internal actual val SEARCH_OPEN: Int = TRAVERSAL_OPEN
+
 // An O_PATH descriptor refuses getdents and fsync.
 internal actual val TRAVERSAL_READS: Boolean = false
 
@@ -164,3 +189,10 @@ internal actual fun reopenReadable(folder: Int): Int {
 
 /** The errnos with which an open through /proc/self/fd fails because /proc is missing or refused. */
 private val procUnreadable = setOf(ENOENT, ENOTDIR, EACCES, EPERM)
+
+internal actual fun placeOfDescriptor(descriptor: Int): Path? = memScoped {
+    val buffer = allocArray<ByteVar>(PATH_MAX)
+    val length = readLinkAt(WORKING_DIRECTORY, OsString("/proc/self/fd/$descriptor"), buffer, PATH_MAX)
+    if (length !in 1..<PATH_MAX) return@memScoped null
+    Path(OsString.fromSystemBytes(buffer.readBytes(length))).takeIf { it.isAbsolute }
+}

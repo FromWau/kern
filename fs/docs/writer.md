@@ -424,6 +424,8 @@ when each one comes.
 **`copyFrom`:**
 
 - `modifiedAt` gives the copy that time, in place of the one `keepAttributes` keeps.
+- `source` is a path, or a `WalkEntry.File` a walk yielded, which is opened where the walk saw it and never through a
+  link put there since. That one can also answer `FolderReplaced` naming the source's folder.
 - `NotFound`, `NotRegularFile` or `Inaccessible` name `source`, and come before anything is touched. After that it
   answers what a write answers.
 
@@ -494,7 +496,7 @@ when each one comes.
 - Linux opens each folder on the way one at a time without following a link, so a folder swapped for a link while a
   call runs is never entered.
 - The JVM, Android, Windows, Node.js and WASI reach each folder by its path and check it just before use, so a folder
-  swapped for a link in that moment is followed.
+  swapped for a link in that moment is followed, and what the link leads to can be written to or removed from.
 - Linux and Android hold a writer's root open as a path alone, with `O_PATH`, so a root its owner may write and enter
   but not list still works on the JVM and Android.
 - macOS, iOS and Node.js hold a writer's root open for reading, so there a root its owner may not list cannot get a

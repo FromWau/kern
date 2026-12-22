@@ -265,13 +265,17 @@ internal expect fun readLinkTarget(path: Path): OsString
 internal fun readLink(path: Path): Path = Path(readLinkTarget(path))
 
 /**
- * A last `.` for a link [target], as written, that ends in a slash, which only a folder answers, as it answers
- * `name/.`; nothing for any other. Resolving a link a name at a time needs it, since a path drops that slash.
+ * A last `.` for a link [target], as written, that ends in a slash or in `/.`, which only a folder answers; nothing for
+ * any other. Resolving a link a name at a time needs it, since a path drops both.
  */
 internal fun folderOnlyEnd(
     target: OsString,
     flavour: Flavour = hostFlavour,
-): List<OsString> = if (target.endsInSeparator(flavour)) listOf(CURRENT_DIR) else emptyList()
+): List<OsString> {
+    val folderOnly = target.endsInSeparator(flavour) || target.endsWithText("/.") ||
+        flavour == Flavour.Windows && target.endsWithText("\\.")
+    return if (folderOnly) listOf(CURRENT_DIR) else emptyList()
+}
 
 /** Whether this link target, as written, ends in a separator of [flavour]: `/`, and on Windows `\` too. */
 internal fun OsString.endsInSeparator(flavour: Flavour = hostFlavour): Boolean =
@@ -635,6 +639,7 @@ internal fun resolvedFrom(
     fun follow(at: Path): Boolean {
         if (++followed > LINKS_FOLLOWED) return false
         val target = readLinkTarget(at)
+        if (target.isEmpty()) return false
         val targetPath = Path(target)
         root = rootAfterLink(root, targetPath) ?: return false
         if (targetPath.hasRoot) names.clear()

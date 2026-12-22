@@ -3,7 +3,6 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.OsString
-import com.fromwau.kern.path.cPath
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -82,7 +81,7 @@ internal class Opening(
 
 /** Reads into [info] the status of the file this names, a link followed only when the open would follow it. */
 internal fun Opening.statThere(info: stat): Boolean =
-    memScoped { if (followLinks) stat(cPath(path), info.ptr) else statusAt(folder, name, info.ptr) } == 0
+    (if (followLinks) statusFollowed(path, info) else statusAt(folder, name, info.ptr)) == 0
 
 /** The `st_mode` of the file [Opening] names, a link followed only when the open would follow it; null unknown. */
 private fun Opening.modeThere(): Int? = memScoped {
@@ -190,7 +189,18 @@ private class OpeningCalls(
 ) : DescriptorCalls<Int> {
     override fun open(nonBlocking: Boolean): Opened<Int> {
         val allFlags = flags or opening.noFollow or O_CLOEXEC or if (nonBlocking) O_NONBLOCK else 0
-        val descriptor = openAt(opening.folder, opening.name, allFlags, creationMode)
+        // An open that may create the file cannot be followed to it, since nothing is there to look up yet.
+        val byName = opening.folder != WORKING_DIRECTORY || flags and O_CREAT != 0
+        val descriptor = if (byName) {
+            openAt(opening.folder, opening.name, allFlags, creationMode)
+        } else {
+            reaching(
+                opening.path,
+                followLast = opening.followLinks,
+                direct = { openAt(opening.folder, opening.name, allFlags, creationMode) },
+                held = { folder, name -> openAt(folder, name, allFlags, creationMode) },
+            )
+        }
         return if (descriptor < 0) Opened.Failed(errno) else Opened.Fd(descriptor)
     }
 

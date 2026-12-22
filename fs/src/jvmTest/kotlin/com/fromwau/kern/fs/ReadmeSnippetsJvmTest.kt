@@ -140,11 +140,11 @@ class ReadmeSnippetsJvmTest {
                 },
                 copy = { source, out, name ->
                     val written = if (source.path.extensionOrNull() == OsString("md")) {
-                        source.path
+                        source
                             .readText(maxBytes = 1_048_576)
                             .flatMap { out.writeText(name, render(it), modifiedAt = source.modifiedAt) }
                     } else {
-                        out.copyFrom(source.path, name, modifiedAt = source.modifiedAt)
+                        out.copyFrom(source, name, modifiedAt = source.modifiedAt)
                     }
                     written.map { }
                 },

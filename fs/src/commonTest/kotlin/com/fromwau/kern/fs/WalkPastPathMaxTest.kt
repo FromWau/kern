@@ -1,7 +1,10 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -25,47 +28,249 @@ class WalkPastPathMaxTest {
 
     @AfterTest
     fun cleanUp() {
-        links.removeAll()
         if (followedExists(lowerMoved)) fileCalls.move(lowerMoved, lower)
+        links.removeAll()
         dir.deleteTree()
     }
 
-    @Test
-    fun `under Anywhere a folder deeper than PATH_MAX reached by a short link is listed with its entries`() {
-        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+    /**
+     * Makes [link] a short link through [dir]'s `hop` to a folder past PATH_MAX that holds `f`, `inner/g` and what
+     * [fill] makes in it.
+     */
+    private fun linkPastPathMax(
+        link: Path = root / "deep",
+        fill: (deepest: Path) -> Unit = {},
+    ): Path {
         createDirectoriesRaw(chain(upper))
         val deepest = chain(lower)
         createDirectoriesRaw(deepest / "inner")
         (deepest / "f").writeRaw("f")
         (deepest / "inner" / "g").writeRaw("g")
+        fill(deepest)
         // Each path handed to the system stays short: the move names both ends by paths under PATH_MAX.
         fileCalls.move(lower, lowerMoved)
         val hop = links.make(dir / "hop", chain(upper))
-        createDirectoriesRaw(root)
-        val deep = links.make(root / "deep", Path("..", hop.nameOrEmpty().toString(), "lower", *Array(levels) { name }))
+        createDirectoriesRaw(link.folderOrDot())
+        links.make(link, hop / "lower" / Path(name, *Array(levels - 1) { name }))
         assertTrue((chain(lowerMoved).toString()).encodeToByteArray().size > hostPathMaxBytes)
+        return link
+    }
 
-        val walked = root.walkTopDown(Symlinks.Anywhere).assertSuccess().toList()
-
-        val seen = walked.map { step ->
+    /** What a walk of [root] gives, each entry by its relative path. */
+    private fun walked(
+        symlinks: Symlinks,
+        exclude: Set<Path> = emptySet(),
+        from: Path = root,
+        change: (Path) -> Unit = {},
+    ): List<Pair<Path, String?>> = from
+        .walkTopDown(symlinks, exclude)
+        .assertSuccess()
+        .take(MOST_STEPS)
+        .onEach { step -> (step as? Result.Success)?.let { change(it.value.relative) } }
+        .map { step ->
             when (step) {
                 is Result.Success -> when (val entry = step.value) {
                     is WalkEntry.Skipped -> entry.relative to "skipped ${entry.why}"
+                    is WalkEntry.File -> entry.relative to "File ${entry.size}"
                     else -> entry.relative to entry::class.simpleName
                 }
-                is Result.Error -> step.error.relative to "failed ${step.error.error}"
+                is Result.Error -> step.error.relative to "failed ${step.error.error.causeOrNull()}"
             }
         }
+        .sortedBy { it.first.toString() }
+        .toList()
+
+    private fun FileError.causeOrNull(): SystemCause? = (this as? FileError.Inaccessible)?.cause
+
+    @Test
+    fun `under Anywhere a folder deeper than PATH_MAX reached by a short link is listed with its entries`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val deep = linkPastPathMax()
+
         val expected = listOf(
             Path("deep") to "Folder",
-            Path("deep", "f") to "File",
+            Path("deep", "f") to "File 1",
             Path("deep", "inner") to "Folder",
-            Path("deep", "inner", "g") to "File",
+            Path("deep", "inner", "g") to "File 1",
         )
-        assertEquals(
-            expected.sortedBy { it.toString() },
-            seen.sortedBy { it.toString() },
-            "walked under $deep",
-        )
+        assertEquals(expected, walked(Symlinks.Anywhere), "walked under $deep")
+    }
+
+    @Test
+    fun `the real path of a short link to a folder past PATH_MAX is refused as too long`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+
+        assertEquals(SystemCause.NameTooLong, linkPastPathMax().realPath().assertError<FileError.Inaccessible>().cause)
+    }
+
+    @Test
+    fun `under Inside a link to a folder past PATH_MAX outside the root is passed over`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val _ = linkPastPathMax()
+
+        assertEquals(listOf(Path("deep") to "skipped LeadsOutside"), walked(Symlinks.Inside))
+    }
+
+    @Test
+    fun `under Inside a link to a folder past PATH_MAX inside the root is already walked or followed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val _ = linkPastPathMax(link = root / "deep") { deepest -> links.make(deepest / "back", Path("inner")) }
+
+        val seen = walked(Symlinks.Inside, from = root / "deep")
+
+        assertEquals("skipped AlreadyEntered(firstRelative=inner)", seen.toMap()[Path("back")])
+    }
+
+    @Test
+    fun `a folder past PATH_MAX below an excluded one is excluded and one below another is walked`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val _ = linkPastPathMax()
+        createDirectoriesRaw(dir / "other")
+
+        assertEquals(listOf(Path("deep") to "skipped Excluded"), walked(Symlinks.Anywhere, exclude = setOf(upper)))
+        assertEquals("File 1", walked(Symlinks.Anywhere, exclude = setOf(dir / "other")).toMap()[Path("deep", "f")])
+    }
+
+    @Test
+    fun `below a root past PATH_MAX a folder and a file are excluded by their real place`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val deep = linkPastPathMax()
+        val expected = listOf(Path("f") to "skipped Excluded", Path("inner") to "skipped Excluded")
+
+        for (symlinks in listOf(Symlinks.Inside, Symlinks.Anywhere, Symlinks.NoLinks)) {
+            assertEquals(expected, walked(symlinks, setOf(deep / "f", deep / "inner"), from = deep), "$symlinks")
+        }
+    }
+
+    @Test
+    fun `below a root past PATH_MAX a folder whose folder above is swapped for a link is Changed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val deep = linkPastPathMax { deepest ->
+            createDirectoriesRaw(deepest / "r" / "a" / "b")
+            (deepest / "r" / "a" / "b" / "ok").writeRaw("ok")
+            createDirectoriesRaw(deepest / "out" / "b")
+            (deepest / "out" / "b" / "secret").writeRaw("secret")
+        }
+        val a = chain(lower) / "r" / "a"
+
+        for (symlinks in listOf(Symlinks.Inside, Symlinks.NoLinks, Symlinks.AsLinks)) {
+            val seen = walked(symlinks, from = deep / "r") { relative ->
+                if (relative == Path("a")) {
+                    inReach {
+                        fileCalls.move(a, a.folderOrDot() / "a.old")
+                        links.make(a, Path("..", "out"))
+                    }
+                }
+            }
+            inReach {
+                a.delete().assertSuccess()
+                fileCalls.move(a.folderOrDot() / "a.old", a)
+            }
+
+            assertEquals(listOf(Path("a") to "Folder", Path("a", "b") to "skipped Changed"), seen, "$symlinks")
+        }
+    }
+
+    /** Runs [change] with the folder past PATH_MAX back at [lower], since Apple changes nothing by the short link. */
+    private fun inReach(change: () -> Unit) {
+        fileCalls.move(lowerMoved, lower)
+        change()
+        fileCalls.move(lower, lowerMoved)
+    }
+
+    @Test
+    fun `a link in a folder past PATH_MAX is read from where the folder really is`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val _ = linkPastPathMax { deepest ->
+            (deepest / ".." / "s").writeRaw("real")
+            links.make(deepest / "x", Path("..", "s"))
+            links.make(deepest / "u1", Path("."))
+        }
+        (root / "s").writeRaw("an unrelated s here")
+
+        val seen = walked(Symlinks.Anywhere).toMap()
+
+        assertEquals("File 4", seen[Path("deep", "x")])
+        assertEquals("skipped AlreadyEntered(firstRelative=deep)", seen[Path("deep", "u1")])
+    }
+
+    @Test
+    fun `links in a folder past PATH_MAX back to it are entered once`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val deep = root / "deep"
+        val _ = linkPastPathMax(deep) { deepest ->
+            links.make(deepest / "back1", deep)
+            links.make(deepest / "back2", deep)
+        }
+
+        val seen = walked(Symlinks.Anywhere).toMap()
+
+        assertEquals("skipped AlreadyEntered(firstRelative=deep)", seen[Path("deep", "back1")])
+        assertEquals("skipped AlreadyEntered(firstRelative=deep)", seen[Path("deep", "back2")])
+        assertEquals(6, seen.size)
+    }
+
+    @Test
+    fun `a folder whose real path passes PATH_MAX below a root that has one is walked`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        createDirectoriesRaw(chain(upper))
+        createDirectoriesRaw(chain(lower))
+        (chain(lower) / "f").writeRaw("f")
+        fileCalls.move(lower, lowerMoved)
+        // Every path walked is short of the limit by the names before this link.
+        val short = links.make(dir / "s", chain(upper))
+
+        for (symlinks in Symlinks.entries) {
+            val seen = walked(symlinks, from = short)
+            assertEquals("File 1", seen.last().second, "$symlinks: ${seen.map { it.second }}")
+            assertEquals(levels + 2, seen.size, "$symlinks")
+        }
+    }
+
+    @Test
+    fun `a mirror under Anywhere copies a folder past PATH_MAX that a short link leads to`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val _ = linkPastPathMax()
+        val target = dir / "target"
+
+        val report = target.writer().assertSuccess()
+            .use { root.mirrorTo(it, symlinks = Symlinks.Anywhere) }
+            .assertSuccess()
+
+        assertEquals(emptyList(), report.failures)
+        assertEquals("f", (target / "deep" / "f").readRaw())
+        assertEquals("g", (target / "deep" / "inner" / "g").readRaw())
+    }
+
+    @Test
+    fun `below a root past PATH_MAX a folder swapped for a link once listed has its entries looked up as listed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val deep = linkPastPathMax { deepest ->
+            createDirectoriesRaw(deepest / "out")
+            (deepest / "out" / "g").writeRaw("secret")
+        }
+        var swapped = false
+        val lookups = HookedFolders(before = { call, at ->
+            if (call == HeldCall.StatusOf && at.nameOrEmpty() == OsString("g") && !swapped) {
+                swapped = true
+                inReach {
+                    fileCalls.move(chain(lower) / "inner", chain(lower) / "inner.old")
+                    links.make(chain(lower) / "inner", Path("out"))
+                }
+            }
+        })
+
+        val walked = deep.walkTopDownWith(lookups, Symlinks.NoLinks).assertSuccess().toList()
+
+        assertTrue(swapped)
+        val file = walked.firstNotNullOf { step ->
+            ((step as? Result.Success)?.value as? WalkEntry.File)?.takeIf { it.path == deep / "inner" / "g" }
+        }
+        assertEquals(1L, file.size)
+    }
+
+    private companion object {
+        /** More than any walk here takes, so one that goes round ends. */
+        const val MOST_STEPS = 200
     }
 }
