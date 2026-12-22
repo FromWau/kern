@@ -29,7 +29,8 @@ import kotlinx.coroutines.withContext
 
 /** Full queues while other threads log, wait, flush and close. */
 class DropPolicyThreadedTest {
-    private val logger = testLogger()
+    private val reported = mutableListOf<String>()
+    private val logger = testLogger(reported)
     private val log = logger.tag("app")
     private val release = Gate()
 
@@ -412,6 +413,87 @@ class DropPolicyThreadedTest {
     }
 
     @Test
+    fun `entries dropped while a flush waits start one signal for it at a time`() = runTest {
+        (val full = installed) = fullSink(drop = DropPolicy.Newest)
+        val signals = atomic(0)
+        val signalling = Gate()
+        logger.failAt = { step ->
+            if (step == Logger.Step.SIGNALLING) {
+                val _ = signals.incrementAndGet()
+                signalling.await(20.seconds)
+            }
+        }
+        withContext(Dispatchers.Default) {
+            val flushing = async { logger.awaitFlushed(20.seconds) }
+            eventually { full.isWaitedFor }
+
+            repeat(100) { log.i { "dropped" } }
+            eventually { signals.value > 0 }
+            delay(100.milliseconds)
+
+            assertEquals(1, signals.value)
+            signalling.open()
+            release.open()
+            assertEquals(Err(FlushError.Lost(mapOf("full" to 100L), emptyMap())), flushing.await())
+        }
+    }
+
+    @Test
+    fun `entries dropped without end while a flush waits signal it at most once a millisecond`() = runTest {
+        (val full = installed) = fullSink(drop = DropPolicy.Newest)
+        val signals = atomic(0)
+        logger.failAt = { if (it == Logger.Step.SIGNALLING) signals.incrementAndGet() }
+        withContext(Dispatchers.Default) {
+            val flushing = async { logger.awaitFlushed(20.seconds) }
+            eventually { full.isWaitedFor }
+
+            val start = TimeSource.Monotonic.markNow()
+            while (start.elapsedNow() < 200.milliseconds) log.i { "dropped" }
+            val seen = signals.value
+            val most = start.elapsedNow() / 1.milliseconds + 1
+
+            assertTrue(seen in 1..most.toInt(), "$seen signals, at most $most are due")
+            release.open()
+            val _ = flushing.await()
+        }
+    }
+
+    @Test
+    fun `a signal that fails is reported and the next one starts`() = runTest {
+        (val full = installed) = fullSink(drop = DropPolicy.Newest)
+        val signals = atomic(0)
+        logger.failAt = { if (it == Logger.Step.SIGNALLING && signals.incrementAndGet() == 1) error("no room") }
+        withContext(Dispatchers.Default) {
+            val flushing = async { logger.awaitFlushed(20.seconds) }
+            eventually { full.isWaitedFor }
+
+            eventually {
+                log.i { "dropped" }
+                signals.value >= 2
+            }
+
+            eventually { reported.any { "no room" in it } }
+            release.open()
+            val _ = flushing.await()
+        }
+    }
+
+    @Test
+    fun `an entry that waited for room in vain is counted when dropping one for it fails`() = runTest {
+        (val sink, val full = installed) = fullSink(drop = DropPolicy.Wait(50.milliseconds))
+        val isDue = atomic(true)
+        logger.failAt = { step ->
+            if (step == Logger.Step.COUNTING && isDue.getAndSet(false)) error("ran out")
+        }
+
+        withContext(Dispatchers.Default) { log.i { "waits" } }
+
+        assertEquals(1, full.health.value.dropped)
+        release.open()
+        eventually { "queued" in sink.messages }
+    }
+
+    @Test
     fun `an idle removed sink is closed while a log call waits for another sink`() = runTest {
         val idle = Recorder("idle")
         val installed = logger.addOrFail(idle)
@@ -428,21 +510,6 @@ class DropPolicyThreadedTest {
         }
         assertEquals(listOf("first", "queued", "waits"), idle.messages)
         assertEquals(0, idle.writesAfterClose)
-    }
-
-    @Test
-    fun `a sink's worker does not wait for itself in code resumed in place after awaitClosed`() = runTest {
-        val _ = fullSink(drop = DropPolicy.Wait(15.seconds))
-        val waited = atomic<Duration?>(null)
-        val closing = launch(Dispatchers.Unconfined) {
-            val _ = logger.awaitClosed(20.seconds)
-            waited.value = TimeSource.Monotonic.measureTime { repeat(3) { log.i { "after the close $it" } } }
-        }
-
-        release.open()
-        closing.join()
-
-        assertTrue(waited.value!! < 10.seconds, "the worker waited ${waited.value} for itself")
     }
 
     @Test

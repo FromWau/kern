@@ -36,6 +36,9 @@ internal expect var currentWriter: InstalledSink?
 /** Whether the calling thread can wait: never on JS and Wasm, nor while it is interrupted on the JVM. */
 internal expect fun threadMayWait(): Boolean
 
+/** Interrupts the calling thread (JVM) again if [thrown], caught here, took its interrupt, so its own code sees it. */
+internal expect fun keepInterrupt(thrown: Throwable)
+
 /** The calling thread, for another to wake. */
 internal expect fun currentParkableThread(): ParkableThread
 

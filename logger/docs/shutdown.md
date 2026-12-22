@@ -19,6 +19,7 @@ in its own `close()`, and your thread may be interrupted. JS and Wasm are the ex
   no later call reports that `TimedOut` again.
 - A sink that hangs keeps no program alive. The process ends when `main` returns or at `exitProcess`, and a shutdown
   hook that closes the logger ends too.
+- Each call closes every sink again, even an idle one. Calls that overlap may share one close of a sink and its result.
 
 What `close` waits for:
 
@@ -122,8 +123,8 @@ Otherwise flush succeeds with one of two `Flushed` values:
 
 A `Pending` is one of two:
 
-- `GaveUp(count, error)` for a `Retry` sink whose write failed while flush waited. That ends the wait for that sink at
-  once.
+- `GaveUp(count, error)` for a `Retry` sink whose write began after the call and failed. That ends the wait for that
+  sink at once. A write that was already running when you called is tried again first.
 - `TimedOut(count)` for a sink still writing when the time ran out.
 
 When a removed sink still draining shares the name, the counts add up. The entry is then a `GaveUp` if any of them gave
