@@ -1,6 +1,5 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
