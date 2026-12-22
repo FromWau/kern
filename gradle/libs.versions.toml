@@ -27,6 +27,7 @@ kotlinx-serialization = "1.13.0"
 # kotlinx-datetime-zoneinfo never built for this kotlinx-datetime fails the build.
 tzdb = "2026f"
 sentry-kmp = "0.30.0"
+slf4j = "2.0.19"
 # The WASI tests run on this wasmtime, not Kotlin's 49.0.1: from 52.0.0 a symlink on Windows is made relative to its
 # own folder and may name a missing target, as on every other host.
 wasmtime = "52.0.0"
@@ -49,6 +50,7 @@ kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version.re
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "kotlinx-serialization" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 sentry-kotlin-multiplatform = { module = "io.sentry:sentry-kotlin-multiplatform", version.ref = "sentry-kmp" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 
 [plugins]
 kotlinAllOpen = { id = "org.jetbrains.kotlin.plugin.allopen", version.ref = "kotlin" }

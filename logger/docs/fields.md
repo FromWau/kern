@@ -102,6 +102,10 @@ On the JVM, a framework may already keep such values in SLF4J's `MDC`. Read them
 private val log = Log.tag("Checkout").fields { MDC.getCopyOfContextMap().orEmpty() }
 ```
 
+The `MDC` holds values only with an SLF4J provider on the classpath, such as
+[`logger-slf4j`](../../logger-slf4j/README.md). That one adds the `MDC` by itself to what is logged through SLF4J, but
+not to what you log through `Log`.
+
 The block runs on the thread that logs, so it sees that thread's `MDC`. In a coroutine, which may change threads, add
 `MDCContext()` from `kotlinx-coroutines-slf4j` to its context. It puts back the values it was made with each time the
 coroutine resumes, so an `MDC.put` inside the coroutine is lost at its next suspension. To keep it,
