@@ -135,9 +135,9 @@ kern.logger: sink "file:/var/log/app.log" failed: Dropped(error=WriteFailed(path
 When the sink threw, the line says `sink "name" threw` and the stack trace follows it. The same goes to every other
 sink as an `ERROR` entry tagged `kern.logger`, with the throw as its exception.
 
-Later failures under that name only count in `health`, until a sink of that name writes successfully. Its next failure
-is reported again. A reload that builds a failing sink anew under the same name does not repeat the line. If standard
-error itself throws, that one line is lost and the logger goes on.
+Later failures under that name only count in `health`, until a sink of that name writes successfully, or none of that
+name is left. Its next failure is reported again. A reload that builds a failing sink anew under the same name in one
+`configure` does not repeat the line. If standard error itself throws, that one line is lost and the logger goes on.
 
 The first entry a sink drops is reported in one line too, since an entry lost to a full queue is no failed write:
 
@@ -149,7 +149,7 @@ The line also comes for entries a sink lost by itself, for those of an [abandone
 sink, and for those a close gave up on. A failed write that costs its entry has its failure line and gets no second one.
 
 Later drops under that name add no line. The next one is reported again once a sink of that name has written an entry
-after a minute without any drop. So a sink that drops in bursts gets one line, not one per burst. The count is in
+after a minute without any drop, or once no sink of that name is left. So a sink that drops in bursts gets one line, not one per burst. The count is in
 `health`, and in the warning above.
 
 ## Details

@@ -103,7 +103,7 @@ public class Logger {
     private val reportLock = reentrantLock()
     private val failingNames = mutableSetOf<String>()
     private val droppingNames = mutableMapOf<String, TimeMark>()
-    private val openReports = AtomicInt(0)
+    internal val openReports = AtomicInt(0)
 
     private val holding = AtomicBoolean(false)
     private val held = ArrayDeque<Held>()
@@ -199,6 +199,7 @@ public class Logger {
         retiring += removed
         previous.retire(removed.map { it.retire(retireTimeout) })
         publishDraining()
+        forgetReports()
         Ok(Unit)
     }
 
@@ -587,11 +588,26 @@ public class Logger {
             // Listed as abandoned before it leaves draining, so a reader of both never misses it.
             mutableAbandoned.value = stalled.toList()
             publishDraining()
+            forgetReports()
         }
     }
 
     private fun pruneStalled() {
-        if (stalled.removeAll { it.callsReturned.isCompleted }) mutableAbandoned.value = stalled.toList()
+        if (stalled.removeAll { it.callsReturned.isCompleted }) {
+            mutableAbandoned.value = stalled.toList()
+            forgetReports()
+        }
+    }
+
+    /** Forgets what was reported under each name that no sink of this logger has any more. */
+    private fun forgetReports() {
+        if (openReports.load() == 0) return
+        val names = (mutableSinks.value + retiring + stalled).mapTo(mutableSetOf()) { it.name }
+        reportLock.withLock {
+            val _ = failingNames.retainAll(names)
+            val _ = droppingNames.keys.retainAll(names)
+            countOpenReports()
+        }
     }
 
     private fun publishDraining() {

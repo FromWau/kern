@@ -843,11 +843,12 @@ public class InstalledSink internal constructor(
             stallWatch = null
             lost
         }
-        owner.pruneDone()
-        owner.reportFirstDrop(
+        // Before the logger lets go of the sink, and with it of what was reported under its name.
+        owner.reportFirstDropLater(
             name,
             "sink \"$name\" was let go of in a write that does not return: ${entries(lost.toLong())} lost",
         )
+        owner.pruneDone()
         return true
     }
 

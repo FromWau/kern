@@ -1,7 +1,10 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -35,14 +38,14 @@ class DropReportTest {
     }
 
     /** A sink with room for two, which writes only while [open]. */
-    private fun narrowSink(): InstalledSink = logger.addOrFail(
-        Recorder(
-            name = "narrow",
-            onFailure = SinkFailure.Retry(backoff = 2.milliseconds),
-            capacity = 2,
-            failWith = { _, _ -> refused.takeUnless { open.value } },
-        ),
+    private fun narrowRecorder() = Recorder(
+        name = "narrow",
+        onFailure = SinkFailure.Retry(backoff = 2.milliseconds),
+        capacity = 2,
+        failWith = { _, _ -> refused.takeUnless { open.value } },
     )
+
+    private fun narrowSink(): InstalledSink = logger.addOrFail(narrowRecorder())
 
     /** Fills the queue of [installed] until it drops, then lets it write everything left. */
     private suspend fun burst(installed: InstalledSink) {
@@ -116,5 +119,31 @@ class DropReportTest {
         val _ = logger.awaitClosed(Duration.ZERO)
 
         assertEquals(listOf("kern.logger: sink \"failing\" failed: $refused"), reports.value)
+    }
+
+    @Test
+    fun `a sink taken out of the config leaves no open report behind`() = runTest {
+        val narrow = narrowSink()
+        burst(narrow)
+        val failing = logger.addOrFail(Recorder("failing", failWith = { _, _ -> refused }))
+        log.i { "fails" }
+        eventually { failing.health.value.failures > 0 && logger.openReports.load() == 2 }
+
+        logger.removeAll()
+
+        eventually { logger.draining.value.isEmpty() }
+        eventually { logger.openReports.load() == 0 }
+    }
+
+    @Test
+    fun `a reload that builds a dropping sink anew does not repeat the line`() = runTest {
+        burst(narrowSink())
+        eventually { dropLines().size == 1 }
+
+        logger.replaceWith(narrowRecorder())
+        burst(logger.sinks.value.single())
+
+        realDelay(50.milliseconds)
+        assertEquals(listOf(fullLine), dropLines())
     }
 }
