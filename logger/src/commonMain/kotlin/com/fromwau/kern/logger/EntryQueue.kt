@@ -12,11 +12,25 @@ import kotlin.time.TimeSource
 
 /** Entries a worker took from its [EntryQueue] in one go, still counted as queued until [EntryQueue.settle]. */
 internal class Batch(
-    val entries: List<LogEntry>,
+    entries: List<LogEntry>,
     val firstPosition: Long,
 ) {
+    /** What the sink is to write of it, and what is lost with it: fewer once the sink's transform left some out. */
+    @Volatile
+    var entries: List<LogEntry> = entries
+        private set
+
+    /** Whether they are what every write hands the sink from now on, which may know them by identity. */
+    var isTransformed: Boolean = false
+        private set
+
     val size: Int
         get() = entries.size
+
+    fun transformedTo(entries: List<LogEntry>) {
+        this.entries = entries
+        isTransformed = true
+    }
 }
 
 /** What became of a log call's offer. */

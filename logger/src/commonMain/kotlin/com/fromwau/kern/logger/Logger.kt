@@ -279,10 +279,10 @@ public class Logger {
             when (plan) {
                 is Kept -> plan.installed
                 is Settings -> reclaimed(plan.sink)
-                    ?: plan.install(next.sinks[index].config, this, scope, predecessorOf(plan.sink)).also { it.start() }
+                    ?: plan.install(next.sinks[index], this, scope, predecessorOf(plan.sink)).also { it.start() }
             }
         }
-        installed.forEachIndexed { index, sink -> sink.applyConfig(next.sinks[index].config) }
+        installed.forEachIndexed { index, sink -> sink.applyConfig(next.sinks[index]) }
         val removed = current.filter { old -> installed.none { it === old } }
         val previous = delivery
         delivery = Delivery(installed, next.sinks.map { it.config })
@@ -994,8 +994,8 @@ public class Logger {
         val capacity: Int,
         val drop: DropPolicy,
     ) : Plan {
-        fun install(config: SinkConfig, owner: Logger, scope: CoroutineScope, predecessor: Job?) =
-            InstalledSink(sink, owner, name, config, onFailure, capacity, drop, predecessor, scope)
+        fun install(configured: ConfiguredSink, owner: Logger, scope: CoroutineScope, predecessor: Job?) =
+            InstalledSink(configured, owner, name, onFailure, capacity, drop, predecessor, scope)
     }
 
     private fun settingsOf(sink: LogSink): Result<Settings, ConfigError> {

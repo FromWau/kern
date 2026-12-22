@@ -146,19 +146,23 @@ private class GapEntry(val gap: Gap, val entry: LogEntry)
  * what it had queued.
  */
 public class InstalledSink internal constructor(
-    /** The sink as it was configured. */
-    public val sink: LogSink,
+    configured: ConfiguredSink,
     private val owner: Logger,
     /** The sink's name, read once when it was configured. */
     public val name: String,
-    config: SinkConfig,
     private val onFailure: SinkFailure,
     private val capacity: Int,
     drop: DropPolicy,
     private val predecessor: Job?,
     private val scope: CoroutineScope,
 ) {
-    private val publishedConfig = Published(config, scope)
+    /** The sink as it was configured. */
+    public val sink: LogSink = configured.sink
+
+    private val publishedConfig = Published(configured.config, scope)
+
+    @Volatile
+    private var transform = configured.transform
     private val publishedHealth = Published(SinkHealth(), scope)
 
     // Every entry it accepts is settled once, written or dropped, so flush waits on that instead of a queue size.
@@ -517,9 +521,10 @@ public class InstalledSink internal constructor(
         true
     }
 
-    /** Pairs the sink with [config], as the logger's config now says. */
-    internal fun applyConfig(config: SinkConfig) {
-        publishedConfig.value = config
+    /** Pairs the sink with the settings and transform of [configured], as the logger's config now says. */
+    internal fun applyConfig(configured: ConfiguredSink) {
+        transform = configured.transform
+        publishedConfig.value = configured.config
     }
 
     /** Runs on a close that gives up on the queue right after it wakes the worker, so a test can let the worker run. */
@@ -1040,6 +1045,12 @@ public class InstalledSink internal constructor(
 
         val call = SinkCall(batch)
         if (!beginCall(call)) return true
+        if (!batch.isTransformed && !transform(batch, abandonsBefore)) return true
+        if (batch.size == 0) {
+            // Nothing was written, so this is no recovery of a failing sink either.
+            if (endCall(call)) settle(batch)
+            return true
+        }
         owner.failAt?.invoke(Logger.Step.WRITING)
         val error = attempt(batch)
         if (error != null && !isAbandoned) {
@@ -1073,6 +1084,37 @@ public class InstalledSink internal constructor(
         }
         giveUpInSink(batch)
         return true
+    }
+
+    /**
+     * Leaves in [batch] what the sink's transform makes of its entries. One it throws on is lost at once, as sending it
+     * unchanged could give away what it was to remove. False when the sink was let go of meanwhile, the batch with it.
+     */
+    private fun transform(batch: Batch, abandonsBefore: Long): Boolean {
+        val change = transform
+        if (change == null) {
+            batch.transformedTo(batch.entries)
+            return true
+        }
+        val lost = mutableListOf<LogEntry>()
+        // As inside a write, so an entry it logs does not come back to this sink.
+        val changed = callingSink {
+            batch.entries.mapNotNull { entry ->
+                try {
+                    change(entry)
+                } catch (e: Throwable) {
+                    lost += entry
+                    reportThrowOnce("transform", "sink \"$name\" drops entries its transform throws on", e)
+                    null
+                }
+            }
+        }
+        return lock.withLock {
+            if (queue.unsettledBatch !== batch) return false
+            countDropped(lost, byClose = closeGaveUpSince(abandonsBefore), reportedAbandons > abandonsBefore)
+            batch.transformedTo(changed)
+            true
+        }
     }
 
     /** Waits out [backoff], or less once a flush or close has started waiting since [seen] or the retire deadline. */
