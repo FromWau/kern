@@ -1082,6 +1082,49 @@ class WalkLookupsTest {
         assertEquals(linked.size, asked())
     }
 
+    /** The lookups of a system that ignores case: each link leads by the path that [spelled] has for it. */
+    private fun ignoringCase(spelled: Map<Path, Path>) = object : WalkLookups by lookups {
+        private val listed = spelled.entries.associate { (link, path) ->
+            path to SystemLookups.realPath(link).assertSuccess()
+        }
+
+        override fun resolvedFrom(
+            folder: RealFolder,
+            link: Path,
+        ): Resolved? = SystemLookups.resolvedFrom(folder, link)?.let { Resolved(spelled[link] ?: it.path, it.info) }
+
+        override fun realOrNull(path: Path): Path? = lookups.realOrNull(path).let { listed[path] ?: it }
+    }
+
+    @Test
+    fun `under Inside only a place that looks outside is asked for its real path and once`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        createDirectoriesRaw(dir / "sub")
+        (dir / "file").writeRaw("x")
+        val out = (outside / "out").writeRaw("x")
+        val toFile = (dir / "toFile").linkTo(Path("file"))
+        val toFolder = (dir / "toFolder").linkTo(Path("sub"))
+        val toOut = (dir / "toOut").linkTo(out)
+        val plain = (dir / "toPlain").linkTo(Path("file"))
+        val above = checkNotNull(dir.realPath().assertSuccess().parentOrNull())
+        val spelled = mapOf(
+            toFile to above / "ANOTHER CASE" / "file",
+            toFolder to above / "ANOTHER CASE" / "sub",
+            toOut to above / "OUT",
+        )
+
+        val walked = walk(Symlinks.Inside, through = ignoringCase(spelled)).map { it.assertSuccess() }
+
+        val skips = walked.filterIsInstance<WalkEntry.Skipped>().associate { it.path to it.why }
+        assertEquals(mapOf(toOut to WalkSkip.LeadsOutside, toFolder to WalkSkip.AlreadyEntered(Path("sub"))), skips)
+        val linked = walked.filterIsInstance<WalkEntry.File>().filter { it.viaLink }.map { it.path }
+        assertEquals(listOf(toFile, plain), linked)
+        fun asked(path: Path) = lookups.of(path).count { it == Lookup.RealOrNull }
+        assertEquals(1, asked(spelled.getValue(toFile)))
+        assertEquals(1, asked(spelled.getValue(toOut)))
+        assertEquals(0, asked(dir.realPath().assertSuccess() / "file"))
+    }
+
     @Test
     fun `under Anywhere each entry is looked at itself once and a link resolved and asked again once followed`() {
         val expected = mapOf(

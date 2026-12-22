@@ -127,6 +127,7 @@ class WalkMountsLinuxTest {
         val folder = at / "m" / "d"
         if (!folder.exists()) return println("skipped: this kernel has no tmpfs that ignores case")
         assertCaseTellsNoFoldersApart(folder)
+        assertCaseLeadsNoLinkOut(folder)
         assertCaseHidesNoExcludedFile(folder)
         assertAChangeOfCaseHidesNoExcludedFile(folder)
     }

@@ -31,6 +31,13 @@ class WalkIgnoredCaseTest {
     }
 
     @Test
+    fun `a link that spells the way to the root in another case does not lead out`() {
+        if (!ignoresCase()) return println(CASE_TELLS_APART)
+
+        assertCaseLeadsNoLinkOut(dir)
+    }
+
+    @Test
     fun `a file excluded in one case is left out in any other`() {
         if (!ignoresCase()) return println(CASE_TELLS_APART)
 

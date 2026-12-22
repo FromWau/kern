@@ -331,7 +331,8 @@ private fun Path.lookupFailure(failure: Exception): FileError.LookupError =
 /**
  * A walk where no folder can be held: each is reached by its path, and asked before and after its listing whether it is
  * still where it was seen. A swap undone between two of those questions goes unnoticed. With [spellFiles], the place of
- * a file a link leads to is spelled as its folder lists it, at one more lookup for each such link.
+ * a file a link leads to is always spelled as its folder lists it, at one more lookup for each such link, and otherwise
+ * only where it is told and looks to be outside the root.
  */
 internal class PathReach(
     private val root: Path,
@@ -340,13 +341,15 @@ internal class PathReach(
 ) : WalkReach {
     /** Whether the system names real paths here at all, as some Windows volumes do not. */
     private var namesPlaces = true
+    private var rootPlace = root
 
     override fun root(): Result<WalkFolder, FileError> {
         val real = lookups.realOrNull(root)
         // Nothing below a root past the limit could be told to be still below it.
         if (real == null) lookups.tooLongToName(root)?.let { return Err(it) }
         namesPlaces = real != null
-        return Ok(folder(real ?: root) { lookups.list(root) })
+        rootPlace = real ?: root
+        return Ok(folder(rootPlace) { lookups.list(root) })
     }
 
     override fun open(
@@ -411,13 +414,14 @@ internal class PathReach(
     private fun folder(
         place: Path,
         listing: () -> Result<List<Path>, FileError>,
-    ): WalkFolder = PathWalkFolder(lookups, place, namesPlaces, spellFiles, listing)
+    ): WalkFolder = PathWalkFolder(lookups, place, rootPlace, namesPlaces, spellFiles, listing)
 }
 
 /** The folder at [place], its entries looked at by their paths, the rest as [PathReach] has it. */
 private class PathWalkFolder(
     private val lookups: WalkLookups,
     override val place: Path,
+    private val rootPlace: Path,
     private val namesPlaces: Boolean,
     private val spellFiles: Boolean,
     private val listing: () -> Result<List<Path>, FileError>,
@@ -437,8 +441,9 @@ private class PathWalkFolder(
         // Worked out from the folder's real path, since resolving every folder from the root again is most of the cost.
         val resolved = if (namesPlaces) lookups.resolvedFrom(real, entry) else null
         // A link may spell what it leads to in another case, which only the system can put right.
-        val ask = spellFiles || resolved?.info?.type == FileType.Directory
-        val spelled = resolved?.path?.takeIf { ask }?.let(lookups::realOrNull)
+        val spelled = resolved?.takeIf {
+            spellFiles || it.info.type == FileType.Directory || placeFiles && !it.path.startsWith(rootPlace)
+        }?.let { lookups.realOrNull(it.path) }
         val place = spelled ?: resolved?.path ?: lookups.realOrNull(entry)
         val led = resolved?.let { Ok(it.info) } ?: lookups.info(place ?: entry)
         // A link both before and after the lookup of what it leads to, or else what was read may be a file put there.

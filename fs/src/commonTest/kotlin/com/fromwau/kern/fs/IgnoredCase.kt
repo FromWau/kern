@@ -102,3 +102,31 @@ internal fun assertAChangeOfCaseHidesNoExcludedFile(dir: Path) {
         }
     }
 }
+
+/**
+ * Asserts that a link of a tree made in [dir], where names differing in case are one, is not taken to lead out when it
+ * spells the way to the root in another case.
+ */
+internal fun assertCaseLeadsNoLinkOut(dir: Path) {
+    val root = dir / "Tree"
+    createDirectoriesRaw(root / "sub")
+    (root / "file").writeRaw("in")
+    (root / "sub" / "f").writeRaw("in")
+    (dir / "outside").writeRaw("out")
+    // Used by its own case first, since Linux names an open folder by the case it was first looked up in.
+    val _ = (root / "sub").list().assertSuccess()
+    val links = TestLinks()
+    links.make(root / "toFile", Path("../TREE/file"))
+    links.make(root / "toFolder", Path("../TREE/sub"))
+    links.make(root / "toOutside", Path("../OUTSIDE"))
+    try {
+        val walked = root.walkTopDown(Symlinks.Inside).assertSuccess().map { it.assertSuccess() }
+            .associateBy { it.relative }
+        assertIs<WalkEntry.File>(walked[Path("toFile")])
+        val folder = WalkSkip.AlreadyEntered(Path("sub"))
+        assertEquals(folder, assertIs<WalkEntry.Skipped>(walked[Path("toFolder")]).why)
+        assertEquals(WalkSkip.LeadsOutside, assertIs<WalkEntry.Skipped>(walked[Path("toOutside")]).why)
+    } finally {
+        links.removeAll()
+    }
+}
