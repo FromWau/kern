@@ -33,9 +33,10 @@ import platform.posix.stat
 
 internal actual fun openAppendFile(
     path: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
-): Result<AppendFile, FileError> = openAppendFileAt(Opening(path), permissions, newMode)
+): Result<AppendFile, FileError> = openAppendFileAt(Opening(path, target), permissions, newMode)
 
 /** [openAppendFile] of what [opening] names. */
 internal fun openAppendFileAt(

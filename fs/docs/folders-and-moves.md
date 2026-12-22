@@ -276,10 +276,10 @@ You do not need this part on a first read. Come back when a folder, move or link
   still `NotFound`.
 - `deleteRecursively()` stops at the first entry it cannot remove and returns that failure. That can leave part of
   the tree behind.
-- On Linux, macOS, iOS and the JVM, `deleteRecursively()` holds each folder open and removes its entries by name in
-  it, as `rm -rf` does. A folder swapped for a symlink meanwhile never leads it into the link's target, and a tree
-  deeper than `PATH_MAX` is removed too. On Android, Windows and Node.js it reaches each folder by its path, so
-  neither holds there.
+- On Linux, macOS, iOS, the JVM and Android, `deleteRecursively()` holds each folder open and removes its entries by
+  name in it, as `rm -rf` does. A folder swapped for a symlink meanwhile never leads it into the link's target, and a
+  tree deeper than `PATH_MAX` is removed too. On Windows and Node.js, and on Android without `/proc`, it reaches each
+  folder by its path, so neither holds there.
 - A folder with entries that it may not list is `Inaccessible`.
 - A path whose last name is `.` or `..`, such as `dir / "sub" / ".."`, is `InvalidName` with `DotName` for both
   `delete()` and `deleteRecursively()`, as POSIX `rmdir` and `rm` refuse it. Nothing is removed, so a user-typed `..`

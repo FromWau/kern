@@ -605,7 +605,7 @@ internal fun realPathOrNull(path: Path): Path? = try {
 }
 
 /** One spelling of this path, so the same file reached through a link and named directly compare equal. */
-internal fun Path.oneName(): Path = realPathOrNull(this) ?: this
+internal fun Path.oneName(): Path = (realPathOrNull(this) ?: this).inOneForm()
 
 /** A folder's real path, its names split once for every link resolved from it. */
 internal class RealFolder(
@@ -686,8 +686,16 @@ internal fun resolvedFrom(
 internal fun userSpelling(
     windows: String,
     fullPathOf: (String) -> String?,
+): String = if (windows.length + 1 > LEGACY_MAX_PATH) windows else plainSpelling(windows, fullPathOf)
+
+/**
+ * [windows] without its verbatim prefix, as [userSpelling] takes it away but whatever the length, as the JVM and
+ * Node.js spell a real path. It stays only where the plain spelling names another file, as for a name ending in a dot.
+ */
+internal fun plainSpelling(
+    windows: String,
+    fullPathOf: (String) -> String?,
 ): String {
-    if (windows.length + 1 > LEGACY_MAX_PATH) return windows
     val plain = when {
         windows.startsWith(VERBATIM_UNC_PREFIX) -> "\\\\" + windows.removePrefix(VERBATIM_UNC_PREFIX)
         windows.startsWith(VERBATIM_PREFIX) && windows.isVerbatimDriveRoot() -> windows.removePrefix(VERBATIM_PREFIX)

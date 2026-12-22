@@ -166,8 +166,11 @@ internal fun nioCopyGroup(
     false
 }
 
-internal fun nioKeyAt(path: JavaPath): PathKey = try {
-    PathKey.Found(Files.readAttributes(path, "unix:dev,ino").fileKey())
+internal fun nioKeyAt(
+    path: JavaPath,
+    followLinks: Boolean = true,
+): PathKey = try {
+    PathKey.Found(Files.readAttributes(path, "unix:dev,ino", *linkOptions(followLinks)).fileKey())
 } catch (_: NoSuchFileException) {
     PathKey.Missing
 }
@@ -181,12 +184,15 @@ internal fun nioFileInfo(
     followLinks: Boolean,
 ): FileInfo = nioStatus(path, followLinks).info
 
+// Not all of the view: that looks up the names of the owner and the group, which costs far more than the status.
+private const val UNIX_STATUS = "unix:mode,size,lastModifiedTime,ctime,uid,nlink,dev,ino"
+
 /** [nioFileInfo], with what tells what is at [path] from any other. */
 internal fun nioStatus(
     path: JavaPath,
     followLinks: Boolean,
 ): EntryStatus {
-    val attributes = Files.readAttributes(path, "unix:*", *linkOptions(followLinks))
+    val attributes = Files.readAttributes(path, UNIX_STATUS, *linkOptions(followLinks))
     val mode = attributes["mode"] as Int
     val info = FileInfo(
         type = fileTypeOfMode(mode),
@@ -198,6 +204,17 @@ internal fun nioStatus(
         links = attributes["nlink"] as Int,
     )
     return EntryStatus(info, attributes.fileKey())
+}
+
+/** Whose the entry at [path] is, a link there followed only when [followLinks]. */
+internal fun nioOwner(
+    path: JavaPath,
+    followLinks: Boolean,
+): EntryOwner {
+    val attributes = Files.readAttributes(path, UNIX_STATUS, *linkOptions(followLinks))
+    val mode = attributes["mode"] as Int
+    val user = (attributes["uid"] as Int).toUInt().toLong()
+    return EntryOwner(fileTypeOfMode(mode), attributes.fileKey(), user, mode and PERMISSION_BITS)
 }
 
 private fun FileTime.toKotlinInstant(): Instant = toInstant().let { Instant.fromEpochSeconds(it.epochSecond, it.nano) }

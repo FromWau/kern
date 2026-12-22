@@ -1,9 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
-import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
-import java.nio.file.StandardOpenOption
 
 /**
  * One `tryLock` on a `FileChannel`, which is fcntl-based on Linux as the posix actual is, so a JVM holder and a native
@@ -15,24 +13,43 @@ import java.nio.file.StandardOpenOption
  */
 internal actual fun tryOsLock(
     lockFile: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
+): OsLock = tryOsLock(target.path, permissions, newMode, target.followLinks).renamed(from = target.path, to = lockFile)
+
+/** This answer with its failure as the same one met at [to], where it names [from]. */
+internal fun OsLock.renamed(
+    from: Path,
+    to: Path,
+): OsLock = when (this) {
+    is OsLock.Held, is OsLock.Busy -> this
+    is OsLock.NotOpened -> OsLock.NotOpened(failure.renamed(from, to))
+    is OsLock.Failed -> OsLock.Failed(failure.renamed(from, to))
+}
+
+/** [tryOsLock], a link at [lockFile] followed only with [followLinks]. */
+internal fun tryOsLock(
+    lockFile: Path,
+    permissions: Int?,
+    newMode: Int,
+    followLinks: Boolean,
+    steps: OpenSteps = OpenSteps(),
 ): OsLock {
-    // Java cannot ask a channel for its file key, so the path's is read before the open: should the file be deleted
-    // between the open and the lock, the path names another key or none once the lock is held. A missing file is made
-    // first, so that there is a key to read.
-    val before: PathKey
-    val opened = try {
-        if (keyAt(lockFile) == PathKey.Missing) openChannel(lockFile, permissions, newMode).close()
-        before = keyAt(lockFile)
-        openChannel(lockFile, permissions, newMode)
+    (val opened = channel, val reach, val key) = try {
+        openLockFile(lockFile, permissions, newMode, followLinks, steps)
+    } catch (_: ReplacedMeanwhile) {
+        // Other claimants keep deleting it and making it again.
+        return OsLock.Busy(holderPid = null)
     } catch (e: Exception) {
         return OsLock.NotOpened(e)
     }
+    // Before the lock is taken, which closing any other descriptor of the file would drop.
+    reach.close()
     val outcome = try {
         when {
-            // Deleted again between the two opens, so another claimant is at work on it.
-            before == PathKey.Missing -> OsLock.Busy(holderPid = null)
+            // Deleted again while it was opened by its name, so another claimant is at work on it.
+            key == null -> OsLock.Busy(holderPid = null)
             // A null tryLock means another process holds it. java.nio exposes no F_GETLK, so it cannot be named.
             opened.tryLock() != null -> null
             else -> OsLock.Busy(holderPid = null)
@@ -51,24 +68,35 @@ internal actual fun tryOsLock(
         }
         return outcome
     }
-    return OsLock.Held((before as? PathKey.Found)?.key) { opened.close() }
+    return OsLock.Held(key) { opened.close() }
 }
 
-// NIO, not RandomAccessFile, opens with FILE_SHARE_DELETE on Windows, and the lock file is deleted while held.
-private fun openChannel(
+/** [lockFile] opened to be locked, again while it is replaced; throws [ReplacedMeanwhile] when that keeps happening. */
+private fun openLockFile(
     lockFile: Path,
     permissions: Int?,
     newMode: Int,
-): FileChannel = openWithMode(lockFile, permissions, newMode) { creation ->
-    FileChannel.open(
-        lockFile.toNio(),
-        setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE),
-        *creation,
-    )
+    followLinks: Boolean,
+    steps: OpenSteps,
+): Reached {
+    repeat(OPEN_ATTEMPTS) {
+        try {
+            return openReached(lockFile, followLinks, permissions, newMode, OpenedFor.Locking, steps)
+        } catch (_: ReplacedMeanwhile) {
+            // Looked at anew.
+        }
+    }
+    throw ReplacedMeanwhile(lockFile)
 }
 
-public actual fun fileKeyOrNull(path: Path): FileKey? = try {
-    (keyAt(path) as? PathKey.Found)?.key
+public actual fun fileKeyOrNull(path: Path): FileKey? = fileKeyOrNull(path, followLinks = true)
+
+/** [fileKeyOrNull], a link at [path] followed only with [followLinks]. */
+internal fun fileKeyOrNull(
+    path: Path,
+    followLinks: Boolean,
+): FileKey? = try {
+    (keyAt(path, followLinks) as? PathKey.Found)?.key
 } catch (_: Exception) {
     null
 }

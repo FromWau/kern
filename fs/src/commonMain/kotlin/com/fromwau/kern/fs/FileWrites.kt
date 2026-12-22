@@ -60,7 +60,9 @@ import kotlinx.io.buffered
  *
  * A write through a symlink lands at its target and the link stays. A link whose target is missing, or a chain of
  * links ending in one, gets that target created, with the folders it needs; outside [WriteMode.InPlace] it is created
- * by rename too. To write below a folder of your app, where a link must never be written through, use a [Writer].
+ * by rename too. A link another user left in a sticky folder everyone may write, such as `/tmp`, is never followed
+ * unless that user owns the folder: it is [FileError.Inaccessible] with [SystemCause.Denied]. To write below
+ * a folder of your app, where a link must never be written through, use a [Writer].
  *
  * @param ownerOnly leaves the file readable and writable by its owner alone, `600`, before any content goes in,
  *   instead of what the umask gives a new file or the permissions an existing one had. A rename's temp file is made
@@ -236,7 +238,8 @@ internal fun Path.writeFrom(
  * [carryAttributes] its ACL and extended attributes, as [copyAttributes] does, and [backUp], when set, makes an
  * in-place write's backup in place of [WriteFolder.copyFile]. With [kept], the file gets those
  * permissions before any content and that modification time after it, as [copyTo] describes; without, [modifiedAt].
- * [unchangedSince] refuses a file changed since, as [writeText] describes.
+ * [unchangedSince] refuses a file changed since, as [writeText] describes. [owners] says whose
+ * link one at this path is.
  */
 internal fun Path.write(
     mode: WriteMode,
@@ -248,10 +251,20 @@ internal fun Path.write(
     executable: Boolean = false,
     modifiedAt: Instant? = null,
     unchangedSince: FileStamp? = null,
+    owners: LinkOwners? = systemLinkOwners,
     content: (Sink) -> Unit,
-): Result<Written, FileError.WriteFileError> =
-    beginWrite(mode, ownerOnly, keepGroup, carryAttributes, kept, backUp, executable, modifiedAt, unchangedSince)
-        .flatMap { it.put(content) }
+): Result<Written, FileError.WriteFileError> = beginWrite(
+    mode,
+    ownerOnly,
+    keepGroup,
+    carryAttributes,
+    kept,
+    backUp,
+    executable,
+    modifiedAt,
+    unchangedSince,
+    owners,
+).flatMap { it.put(content) }
 
 /** Begins the write [write] describes, for its content to be put in and the write finished; why it could not begin. */
 internal fun Path.beginWrite(
@@ -264,10 +277,11 @@ internal fun Path.beginWrite(
     executable: Boolean = false,
     modifiedAt: Instant? = null,
     unchangedSince: FileStamp? = null,
+    owners: LinkOwners? = systemLinkOwners,
 ): Result<OpenWrite, FileError.WriteFileError> {
     refusedPath()?.let { return it }
     if (endsInDotName()) return Err(folderWriteError(namedEntry()))
-    val target = writeTarget()
+    (val target = path, val followLinks) = writeTarget(owners).getOrElse { return Err(it) }
     val looked = metadata()
     if (hasTrailingSeparator && looked is Result.Error) return looked
     if (looked is Result.Error && looked.error !is FileError.NotFound) {
@@ -286,7 +300,7 @@ internal fun Path.beginWrite(
     // Asked before any folder or file is made, so a name that cannot be written leaves nothing behind.
     sidecarTooLong(target, way, existed)?.let { return it }
     if (target.changedSince(unchangedSince)) return Err(FileError.ChangedSince(this))
-    val folder = PathFolder(target.folderOrNull(), keepGroup, backUp)
+    val folder = PathFolder(target.folderOrNull(), keepGroup, backUp, followLinks)
     folder.pendingBackup(target.nameOrEmpty(), this) { linkToCopies() }?.let { return Err(it) }
     val created = createFoldersFor(target, ownerOnly)
     if (created is Result.Error) return created
@@ -302,11 +316,27 @@ internal fun Path.beginWrite(
         carryAttributes = carryAttributes,
         unchangedSince = unchangedSince,
     )
-    return when (way) {
+    val begun = when (way) {
         Replacement.Rename -> plan.beginByRename(existed)
         Replacement.InPlace -> plan.beginInPlace(existed)
-        is Replacement.Refused -> Err(FileError.AtomicRefused(this, way.why))
+        is Replacement.Refused -> return Err(FileError.AtomicRefused(this, way.why))
     }
+    return if (begun is Result.Error && !followLinks) Err(whyNotBegun(begun.error, owners)) else begun
+}
+
+/**
+ * Why a write of this path that followed no link could not begin, where all that is known is that it [failed]: an open
+ * that met a link put there since only says that there was one, not that it was another user's.
+ */
+internal fun Path.whyNotBegun(
+    failed: FileError.WriteFileError,
+    owners: LinkOwners?,
+): FileError.WriteFileError {
+    // It alone tells where the backup is.
+    if (failed is FileError.RestoreFailed) return failed
+    writeTarget(owners).onError { return it }
+    if (failed !is FileError.WriteFailed || !failed.exception.isReplacedMeanwhile()) return failed
+    return FileError.WriteFailed(this, SystemCause.Other, ReplacedMeanwhile(this, being = "written"), failed.at)
 }
 
 /**
@@ -1338,18 +1368,6 @@ internal sealed interface PutBackFailure {
 
     /** Writing the file failed after it was emptied. */
     data class NotWritten(override val failure: Exception) : PutBackFailure
-}
-
-/**
- * The file a write acts on: what a symlink points at, so the temp file, the backup and a restore land beside it
- * and the link survives. A chain of links whose last target is missing leads to that missing path. A loop, like any
- * path that cannot be resolved, is used as given.
- */
-@OptIn(InternalKernApi::class)
-internal fun Path.writeTarget(): Path = try {
-    if (followedExists(this)) realPath(this) else linkChainEnd() ?: this
-} catch (_: Exception) {
-    this
 }
 
 /**

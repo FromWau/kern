@@ -26,9 +26,9 @@ import kotlin.time.Duration
  *
  * Everything done in [dst] goes through the [Writer], so every folder made, file copied and entry removed stays below
  * its root: a symlink in [dst] is never followed, and one where this folder has a folder or a file is removed first.
- * While another program changes [dst], that holds only on native Linux, macOS and iOS, where a [Writer] holds its
- * folders open: elsewhere, the JVM included, a folder of [dst] swapped for a link just then can be followed, and the
- * folder the link leads to written to or removed from.
+ * While another program changes [dst], that holds only where a [Writer] holds its folders open: on native Linux, macOS
+ * and iOS, and on the JVM and Android with `/proc` mounted. Elsewhere a folder of [dst] swapped for a link just then
+ * can be followed, and the folder the link leads to written to or removed from.
  * A folder goes to its own relative path, and a file into its folder's, under the name [outputOf] gives it. Two
  * entries with one output: the first in walk order takes it, and the other is a [FileError.OutputClash]
  * among the failures, never copied. Nothing below a folder that loses its output is copied, made or reported. A
@@ -140,7 +140,7 @@ public fun Path.mirrorTo(
         is Result.Success -> resolved.value
         is Result.Error -> return resolved
     }
-    if (realRoot.startsWith(dst.root)) return Err(FileError.MirrorOverlap(this, dst.root))
+    if (realRoot.isAtOrBelow(dst.root)) return Err(FileError.MirrorOverlap(this, dst.root))
     dst.checkRoot().onError { return Err(it) }
     val walk = when (val started = walkTopDown(symlinks, exclude + dst.root, enter)) {
         is Result.Success -> started.value
@@ -674,7 +674,7 @@ private class MirrorRun(
      * leading to [dst] holds the entry at its own place.
      */
     private fun WalkEntry.Skipped.holds(): Boolean =
-        why != WalkSkip.Excluded || path.oneName() != dst.root || isSymlink(path)
+        why != WalkSkip.Excluded || path.oneName() != dst.root.inOneForm() || isSymlink(path)
 
     /** Whether [keep] answers true for this entry of [dst], asked only about one no entry of the source keeps. */
     private fun WalkEntry.isKeptByCaller(): Boolean = relative !in kept && keep(relative)

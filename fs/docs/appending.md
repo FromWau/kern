@@ -34,6 +34,8 @@ fun Writer.openAppend(
 - `ownerOnly = true` leaves the file `600` before the first append. A new one is created so, and one already there is
   narrowed. One another user owns is `WriteFailed`, unless the process may change any file's mode, as root may.
   Windows ignores it.
+- A link at the path is followed, except [one another user left](writing.md#links-and-other-files) in a folder such as
+  `/tmp`, which is `Inaccessible` with the cause `Denied`.
 - Through a `Writer`, a folder on the way that leads out is `Escapes`.
 - Through a `Writer`, a link at the name is `NotRegularFile(path, Symlink)` and is never appended through.
   `replaceLink = true` puts a new file in its place.

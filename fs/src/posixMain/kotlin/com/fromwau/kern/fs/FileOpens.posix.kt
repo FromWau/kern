@@ -79,6 +79,12 @@ internal class Opening(
     val noFollow: Int get() = if (followLinks) 0 else O_NOFOLLOW
 }
 
+/** The open of [path] where [target] says it lands. */
+internal fun Opening(
+    path: Path,
+    target: WriteTarget,
+): Opening = Opening(path, name = target.path.toOsString(), followLinks = target.followLinks)
+
 /** Reads into [info] the status of the file this names, a link followed only when the open would follow it. */
 internal fun Opening.statThere(info: stat): Boolean =
     (if (followLinks) statusFollowed(path, info) else statusAt(folder, name, info.ptr)) == 0

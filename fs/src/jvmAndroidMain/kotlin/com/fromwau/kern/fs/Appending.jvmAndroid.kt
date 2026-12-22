@@ -11,70 +11,72 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.atomic.AtomicReference
 import java.nio.file.Path as JavaPath
-
-private const val OPEN_ATTEMPTS = 4
 
 internal actual fun openAppendFile(
     path: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
-): Result<AppendFile, FileError> = openAppendFile(path, permissions, newMode, onOpened = {})
+): Result<AppendFile, FileError> = openAppendFile(path, target, permissions, newMode, onOpened = {})
 
-// Java cannot ask an open channel for its file key, so the path's key is read on both sides of the open; [onOpened]
-// runs between the open and the second read.
+// The path is looked at again after the open, to tell a file rotated meanwhile; [onOpened] runs between the two.
 internal fun openAppendFile(
     path: Path,
+    target: WriteTarget = WriteTarget(path, followLinks = true),
     permissions: Int?,
     newMode: Int = NEW_FILE_MODE,
-    procFolder: JavaPath = Paths.get("/proc/self/fd"),
+    procFolder: JavaPath = Paths.get(PROC_DESCRIPTORS),
+    steps: OpenSteps = OpenSteps(),
     onOpened: () -> Unit,
 ): Result<AppendFile, FileError> = try {
-    openAppendChannel(path, permissions, newMode, procFolder, onOpened)
+    Ok(openAppendChannel(target.path, path, target.followLinks, permissions, newMode, procFolder, steps, onOpened))
 } catch (e: Exception) {
-    Err(writeFailed(path, e))
+    Err(writeFailed(path, e.renamed(from = target.path, to = path)))
 }
 
-private fun openAppendChannel(
+/**
+ * The file [path] opened for appending where it is reached now, [at], a link there followed only with [followLinks];
+ * throws why it could not be. [at] is not used once this returns.
+ */
+internal fun openAppendChannel(
+    at: Path,
     path: Path,
+    followLinks: Boolean,
     permissions: Int?,
     newMode: Int,
-    procFolder: JavaPath,
-    onOpened: () -> Unit,
-): Result<AppendFile, FileError> {
-    val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)
-    // Created first with its mode, so the open the keys are read around makes nothing.
-    Files.newByteChannel(
-        path.toNio(),
-        options,
-        *creationAttributes(permissions ?: newMode),
-    ).close()
+    procFolder: JavaPath = Paths.get(PROC_DESCRIPTORS),
+    steps: OpenSteps = OpenSteps(),
+    onOpened: () -> Unit = {},
+): AppendFile {
     repeat(OPEN_ATTEMPTS) {
-        val before = keyAt(path)
-        val out = FileChannel.open(path.toNio(), options)
-        val after = try {
+        (val out = channel, val reach, val key) = try {
+            openReached(at, followLinks, permissions, newMode, OpenedFor.Appending, steps)
+        } catch (_: ReplacedMeanwhile) {
+            return@repeat
+        }
+        val named = try {
             onOpened()
-            keyAt(path)
+            keyAt(at, followLinks)
         } catch (e: Exception) {
+            reach.close()
             out.close()
             throw e
         }
-        val kept = after is PathKey.Found && after == before
-        // A channel has no call to set its file's mode, so it goes by the path, which named the open file when last
-        // checked.
-        if (kept) {
-            val opened = after.key
-            return Ok(ChannelAppendFile(path, out.withPermissionsAt(path, permissions), opened, procFolder))
-        }
-        // Created, moved or deleted around the open: the channel may hold a file the path no longer names.
+        if (key != null && named == PathKey.Found(key)) return ChannelAppendFile(path, out, reach, key, procFolder)
+        // Moved or deleted around the open: the channel may hold a file the path no longer names.
+        reach.close()
         out.close()
     }
-    return Err(writeFailed(path, IOException("replaced while it was being opened")))
+    throw IOException("replaced while it was being opened")
 }
 
 private class ChannelAppendFile(
     override val path: Path,
     private val out: FileChannel,
+    // Kept for as long as the file is open, since Java hides the number of a channel's own descriptor.
+    private val reach: FileReach,
     private val opened: FileKey?,
     private val procFolder: JavaPath,
 ) : AppendFile {
@@ -117,6 +119,7 @@ private class ChannelAppendFile(
         } catch (e: Exception) {
             e
         }
+        reach.closeQuietly()
         val closeFailure = try {
             out.close()
             null
@@ -127,7 +130,7 @@ private class ChannelAppendFile(
         return Err(writeFailed(path, failure))
     }
 
-    // The descriptor's link under /proc/self/fd, found once, since the number stays this channel's until it closes.
+    // The descriptor's link under /proc/self/fd, found once, since the number stays this file's until it closes.
     private var descriptorLink: JavaPath? = null
 
     override fun state(): Result<AppendState, FileError> {
@@ -158,20 +161,32 @@ private class ChannelAppendFile(
     }
 
     private fun describingDescriptor(key: FileKey): JavaPath? {
-        val link = describingLink?.takeIf { keyOrNull(it) == key } ?: findDescriptor(key, Paths.get("/dev/fd"))
+        val link = describingLink?.takeIf { keyOrNull(it) == key } ?: reachedIn(Paths.get("/dev/fd"), key)
         describingLink = link
         return link
     }
 
     /**
      * The open file's descriptor under `/proc/self/fd`, which reaches the file itself even once deleted, or null
-     * without `/proc`. Java hides a channel's descriptor number, so it is found by its file key, which no other file
-     * can have while this one is open.
+     * without `/proc`.
      */
     private fun descriptor(key: FileKey): JavaPath? {
-        val link = descriptorLink?.takeIf { keyOrNull(it) == key } ?: findDescriptor(key, procFolder)
+        val link = descriptorLink?.takeIf { keyOrNull(it) == key } ?: reachedIn(procFolder, key)
         descriptorLink = link
         return link
+    }
+
+    /**
+     * The link in [folder] of a descriptor that has the open file. Where none is held, as without `/proc`, it is looked
+     * for by [key], which no other file can have while this one is open. That asks what every descriptor of the process
+     * holds, and waits for one on a mount that does not answer.
+     */
+    private fun reachedIn(
+        folder: JavaPath,
+        key: FileKey,
+    ): JavaPath? {
+        val number = reach.heldAs ?: return findDescriptor(key, folder)
+        return folder.resolve("$number").takeIf { keyOrNull(it) == key }
     }
 
     override fun lastByte(): Result<Byte?, FileError> {
@@ -194,6 +209,7 @@ private class ChannelAppendFile(
     override fun close() {
         if (closed) return
         closed = true
+        reach.closeQuietly()
         try {
             out.close()
         } catch (_: Exception) {
@@ -224,8 +240,12 @@ private fun findDescriptor(
     null
 }
 
+/** Called before each look at what a descriptor holds while it is set: one on a mount that does not answer waits. */
+internal val testBeforeDescriptorLook = AtomicReference<((JavaPath) -> Unit)?>(null)
+
 // A descriptor closed meanwhile, or one with nothing to read, such as a socket, has no key.
 private fun keyOrNull(path: JavaPath): FileKey? = try {
+    testBeforeDescriptorLook.get()?.invoke(path)
     (nioKeyAt(path) as? PathKey.Found)?.key
 } catch (_: Exception) {
     null
@@ -239,5 +259,11 @@ internal sealed interface PathKey {
     data object Missing : PathKey
 }
 
-/** The key of the file at [path], a link at it followed; throws why it could not be read, unless nothing is there. */
-internal fun keyAt(path: Path): PathKey = nioKeyAt(path.toNio())
+/**
+ * The key of the file at [path], a link at it followed only with [followLinks]; throws why it could not be read, unless
+ * nothing is there.
+ */
+internal fun keyAt(
+    path: Path,
+    followLinks: Boolean = true,
+): PathKey = nioKeyAt(path.toNio(), followLinks)

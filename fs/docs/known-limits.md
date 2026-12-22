@@ -14,8 +14,11 @@ a cause.
 - Node.js: `NoSpace`, from the error's `code`.
 
 **Long paths.** A walk or a mirror that meets a path past the system's limit reports that entry as a failure.
-[Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS and the JVM, and
-fails there on Android, Windows and Node.js.
+[Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS, the JVM and
+Android, and fails there on Windows and Node.js, and on Android without `/proc`.
+
+An append or a lock through a link, like a write, joins the folder of the link and the target as written. Where that is
+past the limit it fails with the cause `NameTooLong`, also where the system would have followed the link.
 
 **A short path through links to a deep folder.** macOS and iOS hold a link's target together with the names after it
 to 1024 bytes, so they refuse a short path that Linux follows.
@@ -24,11 +27,16 @@ to 1024 bytes, so they refuse a short path that Linux follows.
   links one by one instead, so they work as on Linux. Before macOS 13 and iOS 16 a folder on the way then has to be
   readable, not only searchable. Writes, moves and removals of such a path still fail with the cause `NameTooLong`.
 - On Node.js on macOS every such call fails with `NameTooLong`, a walk's included.
-- `realPath()` of a place whose real path is past `PATH_MAX` fails with `NameTooLong` on every system. A walk works that
-  place out itself where it can hold folders open: native Linux, macOS and iOS, the JVM, and Android and
-  Node.js on Linux with `/proc` mounted. Elsewhere such a folder is a failure in the walk and is not entered.
+- `realPath()` of a place whose real path is past `PATH_MAX` fails with `NameTooLong` on every system but Windows, which
+  tells a path of up to 32,767 units and walks such a folder like any other. Elsewhere a walk works that place out
+  itself where it can hold folders open: native Linux, macOS and iOS, the JVM, and Android and Node.js on Linux with
+  `/proc` mounted. Where it cannot, such a folder is a failure in the walk and is not entered.
 - A link to something with no name left, as `/proc/self/fd` holds for a deleted file, is a failure in a walk under
   `Inside` or with an `exclude`, since the walk cannot tell where it is. One to a deleted folder is `Skipped(Gone)`.
+
+**A write through a link in `/proc/self/fd` or `/dev/fd`.** It lands in the open file itself, in place where that file
+has lost its name. A path straight into such a folder then fails as `WriteFailed`, since there is no room for the backup
+beside it. A link elsewhere that leads there works.
 
 **A walk or a mirror of a tree another program changes.** A walk cannot hold a folder open on Windows, on WASI, on
 Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
@@ -41,14 +49,52 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - What a mirror writes goes through a `Writer`, whose own limits are below.
 - On Linux, a folder that ignores case is named by the spelling the system last looked it up in. A link that spells it
   in another case can be told from it once that name was forgotten in between, and the folder is then walked twice.
-- A file in `exclude` is left out by any spelling of its name where its folder ignores case. In a folder you may
-  search but not list, one spelled in another case in `exclude` itself is not.
+- A file or folder in `exclude` is not read or entered through a link by any spelling of its name, where the folder it is
+  in ignores case. A name that is not listed as spelled is told by that listing, or by the file's device and inode.
+- A link is a failure where its target may be an excluded one and nothing can tell. So it is in a folder you may search
+  but not list, and on a file system that gives each spelling its own inode, as sshfs does over a folder that ignores
+  case. A link that spells an ordinary name there in another way can fail too.
+- In a folder you may search but not list, a link to an ordinary name beyond ASCII fails too where neither that name nor
+  an excluded one there has an ASCII letter, or where the folder ignores case. On macOS and iOS native it is read in a
+  folder that ignores case, unless it has the size and the times of an excluded file there, or no inode of its own.
+- A file system can heed case, take both forms of an accent for one name and give each its own inode, as sshfs may
+  over a case-sensitive macOS volume. In a folder you may not list, a link by the other form of an excluded name is then
+  a failure by its size and times, and so is one to another name beyond ASCII with the same size and times where either
+  name has a combining accent. A link by the other form is read all the same while the file is written, or where the
+  forms differ in no combining accent, as for Hangul syllables and their jamo, or the Ångström sign and `Å`.
+- On macOS a network file system may give a spelling an inode of its own. An excluded file there that is written during
+  the walk, in a folder you may not list, can then be read through a link that spells it in another way.
+- `exclude` itself has to spell a name as its folder lists it where neither the case of ASCII letters nor the inode tells
+  the two are one, as on such a file system, or in a folder you may not list. Otherwise it leaves nothing out, and no
+  error says so. For a folder in `exclude` on such a file system, ASCII case counts too.
+- Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,
+  a link that spells that name in another way is left out all the same.
+- Under WASI, and on Android and Node.js on Linux where `/proc` is not mounted, a link that spells an excluded file with
+  several hard links in another way is a failure where its folder cannot be listed.
+- A listing made to tell names is kept while the times of its folder stay the same. Where a file system keeps coarse
+  times or caches them, a change made during the walk can be missed.
+- On macOS a link inside the root can be `LeadsOutside` when the root is on the data volume, its real path is within 20
+  bytes of the limit of 1024, and a folder above may be searched but not listed: the system then names the folder by
+  its `/Users/...` path in one place and by its `/System/Volumes/Data/...` path in the other.
 
-**Removing a tree another user can change.** On Android, Windows and Node.js `Path.deleteRecursively()` reaches each
-folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to
-is removed. Linux, macOS, iOS and the JVM hold each folder open instead, so the link's target is left alone. On the
-JVM that is not so for `Writer.delete`, `Writer.deleteRecursively` and what a mirror removes: those reach the folder by
-its path, as the `Writer` limit below says.
+**Removing a tree another user can change.** On Windows and Node.js, and on Android without `/proc`,
+`Path.deleteRecursively()` reaches each folder by its path. A folder in the tree swapped for a symlink while it runs is
+followed, and what the link leads to is removed. Linux, macOS, iOS, the JVM and Android hold each folder open instead,
+so the link's target is left alone.
+
+**A link switched while an append or a lock opens it.** The open is done again where the link leads now. It can leave an
+empty file where the link led before, when the file there was deleted in that moment. kern leaves that file, since
+another program may have it open by then.
+
+**Links other users leave in `/tmp`.** A write, `openAppend` and a lock refuse one, as
+[Writing](writing.md#links-and-other-files) says.
+
+- Only the last name is judged, as Linux judges it. A folder on the way that is another user's link is followed.
+- Every read leaves the question to the system. Linux refuses such a link while `fs.protected_symlinks` is on. Where
+  nothing like it is on, the link is followed.
+- WASI does not say who owns a file, so kern follows every link there that the runtime follows.
+- In a user namespace every id it has no name for reads as one id, `65534`. Kern cannot tell such users apart, so
+  there only the system judges a link, and one swapped as it is judged can be followed.
 
 **Durability.** An in-place write forces nothing to disk, so it survives a crashed process but not a power cut. A rename
 write forces the temp file and then the folder: `fsync` on Linux and Node.js, `FileChannel.force` on the JVM.
@@ -83,12 +129,19 @@ copy of your own such as `.app.toml.before-my-edit.bak` is never counted.
 - Both are created afresh, never over a file at their name. They get the file's permissions, or `600` with
   `ownerOnly`, before any content goes in.
 
-**A `Writer` on the JVM, Android, Windows, Node.js and WASI** can follow a folder swapped for a link just as a call
-reaches it. What the link leads to can then be written to or removed from, by a mirror into that `Writer` too.
+**A `Writer` on Windows, Node.js and WASI** can follow a folder swapped for a link just as a call reaches it. What the
+link leads to can then be written to or removed from, by a mirror into that `Writer` too.
 
+- The JVM and Android name what is in a folder they hold open through `/proc/self/fd`. Where `/proc` is not mounted, as
+  in some chroots, they reach each folder by its path and share this limit.
+- Android sets the mode and time of a file by its name where that name is not text, since `android.system.Os` takes
+  names as text. A program that swaps that very file for a link in that moment has them set on what the link leads to.
 - A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows, native or
   under Node.js, and WASI hold no folder open, since a held folder on Windows could not be removed or renamed and
   WASI cannot tell a Windows host, so a root replaced there can go unnoticed.
+- On the JVM and Android an open `AppendFile` takes two descriptors, one of them to know the file by.
+- Where folders are held open, a `Writer` call and `deleteRecursively()` take one descriptor for each folder down to
+  the deepest. A tree nested deeper than the process may open files fails with the cause `TooManyOpenFiles`.
 - [Writer](writer.md#permissions-and-platforms) says more.
 
 **`createDirectoryAtomically` on the JVM, Android and Node.js** can replace an empty folder made at the path between
@@ -213,7 +266,8 @@ layer, not checked here. wasmtime takes only UTF-8 names, as
   on a path or a `Writer`, `withRunTemp`, `staleTempRuns` and `clearStaleTempRuns`. `currentProcessIdOrNull()` is null.
 - **No permission bits and no owners.** `info().permissions` and `permissions()` are null, `ownerOnly`, `executable`
   and the bits a write is given are ignored, as on Windows, and a trusted read refuses nothing for its mode or owner.
-  `mayExecute()` answers false for every file, since WASI runs no program.
+  `mayExecute()` answers false for every file, since WASI runs no program. A write or an
+  `openAppend` cannot refuse another user's link in a folder such as `/tmp` either.
 - **No FIFOs, extended attributes or ACLs.** Preview1 has no call for any of them, so a write by rename drops a
   file's extended attributes and ACL, as on Android and macOS.
 - **Node's WASI keeps modification times to the second**, since it drops the fraction it is given, so `mirrorTo`

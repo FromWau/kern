@@ -138,38 +138,35 @@ private fun OpenFolder.placeByFoldersAbove(): Path {
     }
 }
 
-/** Whether these are one name but for case, which a folder that ignores case takes for one. */
-private fun OsString.isInCase(other: OsString): Boolean = toString().equals(other.toString(), ignoreCase = true)
-
-/** [name] as these names of one folder spell it, or null when none of them does. */
-internal fun List<OsString>.spelling(name: OsString): OsString? =
-    if (name in this) name else firstOrNull { it.isInCase(name) }
-
-/**
- * The name this folder lists the entry [name] by, which differs where it ignores case, or [name] where it lists none
- * for it. The folder has to be open to be listed.
- */
-internal fun OpenFolder.listedName(name: OsString): OsString {
-    val listed = list()
-    listed.spelling(name)?.let { return it }
-    val key = keyOrNull(name) ?: return name
-    return listed.firstOrNull { keyOrNull(it) == key } ?: name
-}
-
-/** Whether [name] may be another spelling here of one of [others], or a hard link of it. */
-internal fun OpenFolder.mayBeOneOf(
-    name: OsString,
-    others: List<OsString>,
-): Boolean {
-    if (others.any { it.isInCase(name) }) return true
-    val key = statusOf(name).key
-    return others.any { keyOrNull(it) == key }
-}
-
-private fun OpenFolder.keyOrNull(name: OsString): FileKey? = try {
-    statusOf(name).key
+internal fun OpenFolder.keyOrNull(name: OsString): FileKey? = try {
+    statusOf(name).key.takeIf { it.tellsFiles() }
 } catch (e: Exception) {
     if (e.ioCause() == SystemCause.NotFound) null else throw e
+}
+
+/**
+ * [place] as a caller knows it: without [WalkLookups.secondRoot], where the folders on the way are the same ones there.
+ * What is at [place] may be gone or a link by now, so the last folder that can be told decides.
+ */
+internal fun WalkLookups.plainPlace(place: Path): Path {
+    val second = secondRoot?.takeIf { place.startsWith(it) } ?: return place
+    val names = place.steps().drop(second.steps().size)
+    val first = place.root()
+    for (count in names.size downTo 1) {
+        val way = names.take(count)
+        val key = keyOrNull(second.withNames(way)) ?: continue
+        return if (keyOrNull(first.withNames(way)) == key) first.withNames(names) else place
+    }
+    return place
+}
+
+/** This [failure] naming its [plainPlace], since an error shows it to the caller. */
+internal fun WalkLookups.plainFailure(failure: Exception): Exception {
+    if (failure is FolderMoved) return FolderMoved(plainPlace(failure.place))
+    if (failure !is OsCallFailure) return failure
+    val plain = plainPlace(failure.path)
+    if (plain == failure.path) return failure
+    return OsCallFailure(failure.ioCause, plain, failure.words, failure.errno, failure.cause)
 }
 
 private fun Path.withNames(names: List<OsString>): Path = names.fold(this) { path, name -> path.entry(name) }
@@ -222,7 +219,7 @@ internal inline fun <T> OpenFolder.closedOnFailure(block: () -> T): T = try {
 }
 
 /** What was at [place] is somewhere else by now. */
-internal class FolderMoved(place: Path) : Exception("$place is no longer the folder it was")
+internal class FolderMoved(val place: Path) : Exception("$place is no longer the folder it was")
 
 /** Whether this failure to open a folder at its place says that something else is there, not that nothing is. */
 internal fun Throwable.meansReplaced(): Boolean = when {

@@ -13,11 +13,12 @@ import com.fromwau.kern.result.Result
 
 internal actual fun openAppendFile(
     path: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
 ): Result<AppendFile, FileError> {
     val fd = try {
-        openForAppending(path, permissions, newMode)
+        openForAppending(path, target, permissions, newMode)
     } catch (e: Exception) {
         return Err(e.writeError(path))
     }
@@ -30,9 +31,13 @@ internal actual fun openAppendFile(
     return Ok(DescriptorAppendFile(path, fd, key))
 }
 
-/** Opens [path] to append to, creating it with [permissions] when given, which a file already there gets too. */
+/**
+ * Opens [path] where [target] says it lands to append to, creating it with [permissions] when given, which a file
+ * already there gets too.
+ */
 private fun openForAppending(
     path: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
 ): Int {
@@ -41,10 +46,10 @@ private fun openForAppending(
     val creationMode = permissions ?: newMode
     val fd = try {
         // Read access lets lastByte read the open file; a file this process may only write is still appended to.
-        openNodeFile(path, flags or constants.O_RDWR, creationMode)
+        openNodeFile(path, flags or constants.O_RDWR, creationMode, target.followLinks, at = target.path)
     } catch (e: OsCallFailure) {
         if (e.ioCause != SystemCause.Denied) throw e
-        openNodeFile(path, flags or constants.O_WRONLY, creationMode)
+        openNodeFile(path, flags or constants.O_WRONLY, creationMode, target.followLinks, at = target.path)
     }
     return fd.withNodePermissions(path, permissions)
 }

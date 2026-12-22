@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
@@ -102,7 +103,7 @@ internal interface FileSink : RawSink {
     /** Sets the file's own permission bits to [bits]; a platform with none does nothing. */
     fun setPermissions(bits: Int)
 
-    /** What the open file is, as [Path.info] describes it, read from the file itself but on the JVM and Android. */
+    /** What the open file is, as [Path.info] describes it, read from the file itself where the platform can. */
     fun info(): FileInfo
 }
 
@@ -119,6 +120,19 @@ internal expect fun createHeldFile(
 
 /** An open kern refused because what is at the path is no regular file but a [type]. */
 internal class NotRegularFileFailure(val type: FileType) : IOException("not a regular file but a $type")
+
+/** Another file or a link took the name [path] between two looks at it, as a rotated log's does. */
+internal class ReplacedMeanwhile(
+    path: Path,
+    being: String = "opened",
+) : OsCallFailure(SystemCause.Other, path, "replaced while it was being $being")
+
+/** How often an open is tried in all while its file is replaced each time. */
+internal const val OPEN_ATTEMPTS = 4
+
+/** Whether an open that follows no link failed this way for what was put at the name since it was looked at. */
+internal fun Throwable?.isReplacedMeanwhile(): Boolean =
+    this is ReplacedMeanwhile || this?.ioCause() == SystemCause.Loop
 
 /**
  * What a write of [path] that failed this way answers: the refused open's own error, or [FileError.WriteFailed] naming

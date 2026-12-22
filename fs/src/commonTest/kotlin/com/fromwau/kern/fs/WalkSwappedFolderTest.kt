@@ -8,6 +8,7 @@ import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** What a walk tells of a folder outside its root when a folder in it is swapped for a link there and back. */
 class WalkSwappedFolderTest {
@@ -18,20 +19,12 @@ class WalkSwappedFolderTest {
         dir.deleteTree()
     }
 
-    /** The file system's lookups, but none that holds a folder. */
-    private open class ByPath : WalkLookups by SystemLookups {
-        override fun openFolder(
-            path: Path,
-            followLast: Boolean,
-            toList: Boolean,
-        ): OpenFolder? = null
-    }
-
     @Test
     fun `a folder that is a link only while it is resolved and listed is never listed there`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val tree = SwappedTree(dir)
         val a = tree.root / "a"
+        var swaps = 0
         val lookups = object : ByPath() {
             private fun <T> asLink(
                 path: Path,
@@ -39,6 +32,7 @@ class WalkSwappedFolderTest {
             ): T {
                 if (path != a) return look()
                 tree.swapForLink()
+                swaps++
                 return look().also { tree.swapBack() }
             }
 
@@ -48,7 +42,9 @@ class WalkSwappedFolderTest {
         }
 
         for (symlinks in Symlinks.entries) {
+            swaps = 0
             assertEquals(emptyList(), tree.outsideSeen(symlinks, lookups), "$symlinks")
+            assertTrue(swaps > 0, "$symlinks: the folder was never swapped")
         }
     }
 
@@ -72,6 +68,7 @@ class WalkSwappedFolderTest {
             }
 
             assertEquals(emptyList(), tree.outsideSeen(symlinks, lookups), "$symlinks")
+            assertTrue(resolved >= 2, "$symlinks: the folder was never absent")
             tree.swapBack()
         }
     }
@@ -118,6 +115,22 @@ class WalkSwappedFolderTest {
     }
 
     @Test
+    fun `a root that is a file is asked if a link before and after it is opened`() {
+        val root = (dir / "file").writeRaw("file")
+        val answers = ArrayDeque<Boolean>()
+        val lookups = object : ByPath() {
+            override fun isLink(path: Path) = answers.removeFirstOrNull() ?: SystemLookups.isLink(path)
+        }
+        val file = root.walkTopDownWith(lookups).assertSuccess().single().assertSuccess() as WalkEntry.File
+        assertEquals(Ok("file"), file.readText())
+
+        for (seen in listOf(listOf(true), listOf(false, true))) {
+            answers += seen
+            assertEquals(Err(FileError.NotRegularFile(root, FileType.Symlink)), file.readText(), "$seen")
+        }
+    }
+
+    @Test
     fun `a file whose folder moved is gone and one whose folder is another by now is read there`() {
         val folder = dir / "root" / "a"
         createDirectoriesRaw(folder)
@@ -157,21 +170,62 @@ class WalkSwappedFolderTest {
     private fun SwappedTree.realRoot(file: WalkEntry.File): Path =
         if (file.viaLink) root.realPath().assertSuccess() else root
 
-    @Test
-    fun `a folder swapped for a link at any call of a walk that holds folders is never left`() {
+    /** Asserts that no walk in [symlinks] mode that holds folders leaves the tree by a link there [lengths] calls. */
+    private fun assertHeldNeverLeft(
+        symlinks: Symlinks,
+        lengths: List<Int>,
+    ) {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        SwappedTree(dir).assertNeverLeft(symlinks, lengths) { before -> HookedFolders(before = { _, _ -> before() }) }
+    }
 
-        SwappedTree(dir).assertNeverLeft(Symlinks.entries, listOf(1, 2, 3, 5, 8, 1000)) { before ->
-            HookedFolders(before = { _, _ -> before() })
+    @Test
+    fun `under NoLinks a folder swapped for a link at any call is never left`() =
+        assertHeldNeverLeft(Symlinks.NoLinks, SHORT_SWAPS + LONG_SWAPS)
+
+    @Test
+    fun `under AsLinks a folder swapped for a link at any call is never left`() =
+        assertHeldNeverLeft(Symlinks.AsLinks, SHORT_SWAPS + LONG_SWAPS)
+
+    @Test
+    fun `under Inside a folder swapped for a link at any call for a few calls is never left`() =
+        assertHeldNeverLeft(Symlinks.Inside, SHORT_SWAPS)
+
+    @Test
+    fun `under Inside a folder swapped for a link at any call for many calls is never left`() =
+        assertHeldNeverLeft(Symlinks.Inside, LONG_SWAPS)
+
+    @Test
+    fun `under Anywhere a folder swapped for a link at any call for a few calls is never left`() =
+        assertHeldNeverLeft(Symlinks.Anywhere, SHORT_SWAPS)
+
+    @Test
+    fun `under Anywhere a folder swapped for a link at any call for many calls is never left`() =
+        assertHeldNeverLeft(Symlinks.Anywhere, LONG_SWAPS)
+
+    /** Asserts the same for [part] of three of the calls of a walk whose places the system does not tell. */
+    private fun assertUnnamedNeverLeft(part: Int) {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        SwappedTree(dir).assertNeverLeft(Symlinks.Inside, listOf(2), part, parts = 3) { before ->
+            HookedFolders(before = { _, _ -> before() }, place = noPlaceBelow(dir))
         }
     }
 
     @Test
-    fun `a folder swapped for a link is never left where the system tells no place`() {
-        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+    fun `a folder swapped for a link at every third call is never left where the system tells no place`() =
+        assertUnnamedNeverLeft(part = 0)
 
-        SwappedTree(dir).assertNeverLeft(listOf(Symlinks.Inside), listOf(2)) { before ->
-            HookedFolders(before = { _, _ -> before() }, place = noPlaceBelow(dir))
-        }
+    @Test
+    fun `a folder swapped for a link at every third call from the second is never left where no place is told`() =
+        assertUnnamedNeverLeft(part = 1)
+
+    @Test
+    fun `a folder swapped for a link at every third call from the third is never left where no place is told`() =
+        assertUnnamedNeverLeft(part = 2)
+
+    private companion object {
+        /** For how many calls a folder is a link. */
+        val SHORT_SWAPS = listOf(1, 2, 3)
+        val LONG_SWAPS = listOf(5, 8, 1000)
     }
 }

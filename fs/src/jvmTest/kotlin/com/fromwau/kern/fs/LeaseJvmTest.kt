@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.libcHandle
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import java.lang.foreign.Arena
@@ -16,9 +17,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeSource
+import kotlin.time.TimedValue
+import kotlin.time.measureTimedValue
 
-/** Reads of a file another open holds a write lease on, which the kernel holds back until the holder lets go. */
+/** Reads and writes of a file under another open's write lease, which the kernel holds back until the holder lets go. */
 class LeaseJvmTest {
     private val dir = newTempDir()
 
@@ -30,6 +32,34 @@ class LeaseJvmTest {
     @Test
     fun `a read of a leased file waits until the holder lets go`() {
         val file = (dir / "shared.txt").also { it.writeText("leased").assertSuccess() }
+
+        (val read = value, val took = duration) = whileLeased(file) { file.readText() }
+
+        assertEquals(Ok("leased"), read)
+        assertTrue(took >= 200.milliseconds, "read after $took")
+    }
+
+    @Test
+    fun `a write of another user's leased file waits until the holder lets go`() {
+        for (use in OpenedFor.entries - OpenedFor.Creating) {
+            val file = (dir / "shared-$use").also { it.writeText("leased").assertSuccess() }
+            val steps = OpenSteps(isMine = { false })
+
+            (val reached = value, val took = duration) = whileLeased(file) {
+                openReached(file, followLinks = false, permissions = null, NEW_FILE_MODE, use, steps)
+            }
+            reached.channel.close()
+            reached.reach.close()
+
+            assertTrue(took >= 200.milliseconds, "$use after $took")
+        }
+    }
+
+    /** Runs [block] while another open has a write lease on [file], let go only some time after [block] began. */
+    private fun <T> whileLeased(
+        file: Path,
+        block: () -> T,
+    ): TimedValue<T> {
         // The kernel tells the holder by SIGIO, which would otherwise end this process.
         val previous = signal.invokeWithArguments(SIGIO, SIG_IGN) as MemorySegment
         try {
@@ -44,14 +74,11 @@ class LeaseJvmTest {
                 val _ = fcntl.invokeWithArguments(holder, F_SETLEASE, F_UNLCK) as Int
                 val _ = close.invokeWithArguments(holder) as Int
             }
-            val started = TimeSource.Monotonic.markNow()
-
-            val read = file.readText()
-            val took = started.elapsedNow()
-            letGo.join()
-
-            assertEquals(Ok("leased"), read)
-            assertTrue(took >= 200.milliseconds, "read after $took")
+            return try {
+                measureTimedValue(block)
+            } finally {
+                letGo.join()
+            }
         } finally {
             val _ = signal.invokeWithArguments(SIGIO, previous)
         }
