@@ -38,7 +38,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun v(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.VERBOSE, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.VERBOSE, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.VERBOSE], with [throwable]'s stack trace under the message.
@@ -47,7 +47,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun v(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.VERBOSE, throwable, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.VERBOSE, throwable, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.VERBOSE], with [error] after the fields.
@@ -56,7 +56,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun v(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.VERBOSE, error = error, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.VERBOSE, error = error, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.DEBUG].
@@ -65,7 +65,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun d(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.DEBUG, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.DEBUG, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.DEBUG], with [throwable]'s stack trace under the message.
@@ -74,7 +74,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun d(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.DEBUG, throwable, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.DEBUG, throwable, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.DEBUG], with [error] after the fields.
@@ -83,7 +83,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun d(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.DEBUG, error = error, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.DEBUG, error = error, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.INFO].
@@ -92,7 +92,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun i(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.INFO, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.INFO, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.INFO], with [throwable]'s stack trace under the message.
@@ -101,7 +101,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun i(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.INFO, throwable, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.INFO, throwable, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.INFO], with [error] after the fields.
@@ -110,7 +110,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun i(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.INFO, error = error, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.INFO, error = error, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.WARN].
@@ -119,7 +119,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun w(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.WARN, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.WARN, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.WARN], with [throwable]'s stack trace under the message.
@@ -128,7 +128,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun w(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.WARN, throwable, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.WARN, throwable, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.WARN], with [error] after the fields.
@@ -137,7 +137,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun w(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.WARN, error = error, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.WARN, error = error, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.ERROR].
@@ -146,7 +146,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun e(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.ERROR, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.ERROR, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.ERROR], with [throwable]'s stack trace under the message.
@@ -155,7 +155,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun e(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.ERROR, throwable, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.ERROR, throwable, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.ERROR], with [error] after the fields.
@@ -164,7 +164,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun e(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.ERROR, error = error, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.ERROR, error = error, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.WTF].
@@ -173,7 +173,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun wtf(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.WTF, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.WTF, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.WTF], with [throwable]'s stack trace under the message.
@@ -182,7 +182,7 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun wtf(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.WTF, throwable, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.WTF, throwable, fields = fields.asFields(), message = message)
 
     /**
      * Logs at [LogLevel.WTF], with [error] after the fields.
@@ -191,10 +191,10 @@ public class TaggedLogger internal constructor(
      *   logged with its stack trace; the logger never throws.
      */
     public fun wtf(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        logger.log(tag, LogLevel.WTF, error = error, fields = fields.asFields(), message = message)
+        logger.logWithOwnFields(tag, LogLevel.WTF, error = error, fields = fields.asFields(), message = message)
 
     internal fun log(level: LogLevel, error: ResultError, message: () -> String) =
-        logger.log(tag, level, error = error, message = message)
+        logger.logWithOwnFields(tag, level, error = error, message = message)
 }
 
 /**

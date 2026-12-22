@@ -144,6 +144,8 @@ It logs at `ERROR` unless you pass `level`. On a success it logs nothing and nev
 Log.log(remote.tag, remote.level, at = remote.time) { remote.message }
 ```
 
+The entry keeps a copy of the `fields` map you pass, so you can reuse the map for the next call.
+
 ## Sinks
 
 A sink is where entries end up. You start with one that needs no setup. You add, remove and tune sinks with one call,

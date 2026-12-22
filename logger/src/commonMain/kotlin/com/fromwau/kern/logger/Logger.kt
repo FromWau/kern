@@ -356,7 +356,8 @@ public class Logger {
     /**
      * Logs one entry. Prefer [tag], which reads better at a call site.
      *
-     * @param fields structured values; see [TaggedLogger] for how each type is written.
+     * @param fields structured values; see [TaggedLogger] for how each type is written. The entry keeps a copy of the
+     *   map, so you may change it once this returns; the values are kept as they are.
      * @param at the time the entry happened, for one forwarded from elsewhere; null for now.
      * @param message built only when at least one configured sink takes [level], or at once during a hold. A throw
      *   from this block is caught and logged with its stack trace, to standard error and to the sinks; the logger
@@ -371,6 +372,31 @@ public class Logger {
         at: Instant? = null,
         message: () -> String,
     ) {
+        logEntry(tag, level, throwable, error, fields, copyFields = true, at, message)
+    }
+
+    /** [log] with [fields] that nothing changes any more, so the entry takes the map as it is. */
+    internal fun logWithOwnFields(
+        tag: String,
+        level: LogLevel,
+        throwable: Throwable? = null,
+        error: ResultError? = null,
+        fields: Map<String, Any?> = emptyMap(),
+        message: () -> String,
+    ) {
+        logEntry(tag, level, throwable, error, fields, copyFields = false, at = null, message)
+    }
+
+    private fun logEntry(
+        tag: String,
+        level: LogLevel,
+        throwable: Throwable?,
+        error: ResultError?,
+        fields: Map<String, Any?>,
+        copyFields: Boolean,
+        at: Instant?,
+        message: () -> String,
+    ) {
         if (level == LogLevel.OFF) return
 
         fun entry(): LogEntry {
@@ -381,13 +407,22 @@ public class Logger {
                 reportThrow("the message of an entry tagged \"$tag\" threw", e, from = currentWriter)
                 "<message threw ${e::class.simpleName}>"
             }
-            return LogEntry(time, tag, level, text, fields, throwable, error)
+            val kept = if (copyFields) copyOf(fields, tag) else fields
+            return LogEntry(time, tag, level, text, kept, throwable, error)
         }
 
         // Built before taking the lock a hold needs, so a slow or locking message holds up no other log call.
         val built = if (holding.load()) entry().also { if (hold(it, currentWriter)) return } else null
         if (level.severity < delivery.load().lowest) return
         dispatch(built ?: entry(), currentWriter)
+    }
+
+    /** A copy of [fields], or a field saying that reading them threw, as a map changed by another thread may. */
+    private fun copyOf(fields: Map<String, Any?>, tag: String): Map<String, Any?> = try {
+        fields.toMap()
+    } catch (e: Throwable) {
+        reportThrow("the fields of an entry tagged \"$tag\" threw", e, from = currentWriter)
+        mapOf("fields" to "<fields threw ${e::class.simpleName}>")
     }
 
     /**
