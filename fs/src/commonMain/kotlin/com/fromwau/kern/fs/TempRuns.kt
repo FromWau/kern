@@ -4,6 +4,7 @@ import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -379,11 +380,11 @@ private fun Path.runsRoot(): Result<Path, FileError> =
 private fun Path.notALink(): EmptyResult<FileError> {
     unsupportedHere(this)?.let { return Err(it) }
     if (!isSymlink(this)) return Ok(Unit)
-    return Err(FileError.NotADirectory(folderOrDot().oneName() / nameOrEmpty(), FileType.Symlink))
+    return Err(FileError.NotADirectory(folderOrDot().oneName().entry(nameOrEmpty()), FileType.Symlink))
 }
 
 /** [run] in this real folder, its own name never resolved, so a link at it is not followed. */
-private fun Path.runPath(run: Path): Path = this / run.nameOrEmpty()
+private fun Path.runPath(run: Path): Path = entry(run.nameOrEmpty())
 
 /** The file a run holds the lock on for as long as it uses this temp folder, beside the folder itself. */
 private fun Path.runLock(): Path = withName(OsString(".") + nameOrEmpty() + ".lock")

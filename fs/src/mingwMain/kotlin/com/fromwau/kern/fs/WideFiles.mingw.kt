@@ -5,6 +5,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
@@ -58,7 +59,7 @@ internal object WideFileCalls : FileCalls {
             buildList {
                 do {
                     val name = OsString(found.cFileName.toKStringFromUtf16())
-                    if (!name.isDotName()) add(folder / name)
+                    if (!name.isDotName()) add(folder.entry(name))
                 } while (FindNextFileW(search, found.ptr) != 0)
                 val error = lastWindowsError()
                 if (error != ERROR_NO_MORE_FILES.convert<UInt>()) throw windowsFailure(error, folder)

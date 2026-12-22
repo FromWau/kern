@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.endingAtName
 
 /**
  * What a lookup found at a path: its [type], [FileType.Other] when the lookup could not name it, and a regular file's
@@ -54,8 +55,7 @@ internal fun Path.probeAsNamed(lookUp: (Path) -> PathProbe = ::probePath): PathP
 }
 
 /** This path without the separator it ends in, and a root, which has no name, as it is. */
-internal fun Path.withoutTrailingSeparator(): Path =
-    if (hasTrailingSeparator) nameOrNull()?.let(::withName) ?: this else this
+internal fun Path.withoutTrailingSeparator(): Path = if (hasTrailingSeparator) endingAtName() else this
 
 /** Whether something is at [path] once links are followed. */
 internal fun followedExists(path: Path): Boolean = path.probeAsNamed() is PathProbe.Present

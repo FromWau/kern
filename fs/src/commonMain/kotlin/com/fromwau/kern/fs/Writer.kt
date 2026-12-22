@@ -4,6 +4,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Component
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -607,7 +608,7 @@ public class Writer internal constructor(
         } catch (e: Exception) {
             return@inSession Err(listFailed(root, e))
         }
-        for (entry in entries) removeTree(level, entry, root / entry).onError { return@inSession Err(it) }
+        for (entry in entries) removeTree(level, entry, root.entry(entry)).onError { return@inSession Err(it) }
         Ok(Unit)
     }
 
@@ -639,7 +640,7 @@ public class Writer internal constructor(
                     return Err(listFailed(path, e))
                 }
                 for (entry in entries) {
-                    val removed = removeTree(it, entry, path / entry)
+                    val removed = removeTree(it, entry, path.entry(entry))
                     if (removed is Result.Error) return removed
                 }
             }
@@ -1208,7 +1209,7 @@ public class Writer internal constructor(
         val realFolder = folder.canonicalPath().getOrNull()
         val lastName = path.components().lastOrNull()?.stepOrNull()
         val real = if (realFolder != null && path.folderOrNull() != null && lastName != null) {
-            realFolder / lastName
+            realFolder.entry(lastName)
         } else {
             path
         }

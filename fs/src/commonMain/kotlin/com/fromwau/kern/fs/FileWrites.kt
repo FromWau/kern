@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -1079,7 +1080,7 @@ private fun HeldFolder.removeEntries(at: Path): EmptyResult<FileError> {
         return at.okIfGone(e)
     }
     for (name in names.sorted()) {
-        removeEntry(name, at / name).onError { return Err(it) }
+        removeEntry(name, at.entry(name)).onError { return Err(it) }
     }
     return Ok(Unit)
 }

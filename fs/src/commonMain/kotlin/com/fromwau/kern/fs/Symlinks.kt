@@ -5,6 +5,7 @@ import com.fromwau.kern.path.Component
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -339,7 +340,7 @@ public fun Path.linksOnTheWay(): List<Path>? {
     var current = start.ancestors().last()
     val links = mutableListOf<Path>()
     while (names.isNotEmpty()) {
-        val next = current / names.removeFirst()
+        val next = current.entry(names.removeFirst())
         // Nothing in current is a link, so a read of next that fails means next is no link, or not there.
         val target = try {
             readLink(next)
@@ -374,7 +375,7 @@ internal fun Path.windowsLinkFailure(): SystemCause? {
     while (pending.isNotEmpty()) {
         val name = pending.removeFirst()
         val target = try {
-            readLink(names.fold(root) { path, step -> path / step } / name)
+            readLink(names.fold(root) { path, step -> path.entry(step) }.entry(name))
         } catch (_: Exception) {
             names += name
             continue
@@ -510,7 +511,7 @@ private class Canonical(
                         return Err(FileError.NotFound(asked))
                     }
                     return systemReads(level).realPath().map { real ->
-                        missing.fold(real) { path, name -> path / name }.byNames()
+                        missing.fold(real) { path, name -> path.entry(name) }.byNames()
                     }
                 }
                 is Result.Error -> if (looked.error !is FileError.NotFound) return looked
@@ -523,7 +524,7 @@ private class Canonical(
                     return level.inaccessibleUnlessGone(e)
                 }
                 val from = if (target.isAbsolute) target else level.folderOrDot() / target
-                level = missing.fold(from) { path, name -> path / name }
+                level = missing.fold(from) { path, name -> path.entry(name) }
                 missing.clear()
                 continue
             }
@@ -544,7 +545,7 @@ private class Canonical(
         val type = systemReads(head).metadata().getOrNull()?.type
         if (type != null && type != FileType.Directory) return Err(FileError.NotFound(asked))
         val after = checkNotNull(level.relativeToOrNull(before)).steps().drop(1)
-        return Ok(after.fold(head.folderOrNull() ?: head) { path, name -> path / name })
+        return Ok(after.fold(head.folderOrNull() ?: head) { path, name -> path.entry(name) })
     }
 }
 
@@ -612,7 +613,7 @@ internal fun resolvedFrom(
     val pending = ArrayDeque<OsString>()
     var followed = 0
     var root = folder.path.ancestors().last()
-    fun pathOf(names: List<OsString>) = names.fold(root) { path, name -> path / name }
+    fun pathOf(names: List<OsString>) = names.fold(root) { path, name -> path.entry(name) }
     fun follow(at: Path): Boolean {
         if (++followed > LINKS_FOLLOWED) return false
         val target = readLinkTarget(at)

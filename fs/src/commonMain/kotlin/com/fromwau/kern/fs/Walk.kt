@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -105,7 +106,10 @@ internal fun Path.walkTopDownWith(
     }
     val rules = WalkRules(symlinks, excluded, enter, lookups)
     return when (found.type) {
-        FileType.Regular -> Ok(sequenceOf(Ok(fileEntry(Path(nameOrEmpty()), found, viaLink = lookups.isLink(this)))))
+        FileType.Regular -> {
+            val relative = Path("").entry(nameOrEmpty())
+            Ok(sequenceOf(Ok(fileEntry(relative, found, viaLink = lookups.isLink(this)))))
+        }
         FileType.Directory -> lookups.list(this).map { entries -> walkFrom(this, entries, rules) }
         else -> Err(FileError.NotRegularFile(this, found.type))
     }
@@ -134,7 +138,7 @@ private fun Set<Path>.realPaths(
 
 /** Where the symlink [link] itself is: the real path of the folder it is in, joined with its name. */
 private fun WalkLookups.ownPlace(link: Path): Result<Path, FileError> =
-    realPath(link.folderOrDot()).map { it / link.nameOrEmpty() }
+    realPath(link.folderOrDot()).map { it.entry(link.nameOrEmpty()) }
 
 /** Whether a walk in this mode follows a link, rather than passing it over or yielding it as one. */
 private fun Symlinks.followsLinks(): Boolean = this == Symlinks.Inside || this == Symlinks.Anywhere
@@ -434,7 +438,7 @@ private fun entriesUnder(
                         held.use {
                             for (child in listed.value) {
                                 val childName = child.nameOrEmpty()
-                                val childRelative = folder?.let { it.relative / childName } ?: Path(childName)
+                                val childRelative = (folder?.relative ?: Path("")).entry(childName)
                                 val step = child.walkStep(
                                     childRelative,
                                     entered,
@@ -637,7 +641,7 @@ private fun Path.walkStep(
     }
     // An entry that is no link, looked at in a folder held at its real path, is at that path joined with its name.
     val real = lazy(LazyThreadSafetyMode.NONE) {
-        linkReal ?: if (heldIn != null && !isLink) heldIn / nameOrEmpty() else lookups.oneName(this)
+        linkReal ?: if (heldIn != null && !isLink) heldIn.entry(nameOrEmpty()) else lookups.oneName(this)
     }
     if (linksStayIn != null && isLink && !real.value.startsWith(linksStayIn)) {
         return WalkStep.Skip(WalkSkip.LeadsOutside)

@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -416,7 +417,7 @@ public data class LeftoverScan(
  * resolved, since a stage is for the link or folder at [file] itself, never what a link there leads to.
  */
 private fun Leftover.sameFileKey(file: Path): Path = when (this) {
-    is Leftover.StagedFolder, is Leftover.StagedLink -> file.folderOrDot().oneName() / file.nameOrEmpty()
+    is Leftover.StagedFolder, is Leftover.StagedLink -> file.folderOrDot().oneName().entry(file.nameOrEmpty())
     else -> file.oneName()
 }
 
@@ -502,7 +503,7 @@ internal fun Path.asLeftover(via: Path?): Leftover? {
     val parts = nameOrEmpty().leftoverParts() ?: return null
     val startedAt = parts.id.writeStartedAt()
     val fileName = parts.fileName ?: return Leftover.UnnamedTemp(this, startedAt, via)
-    val file = withName(fileName)
+    val file = (parentOrNull() ?: Path("")).entry(fileName)
     return when (parts.suffix) {
         BACKUP_SUFFIX -> Leftover.Backup(file, this, startedAt, via)
         PARTIAL_BACKUP_SUFFIX -> Leftover.PartialBackup(file, this, startedAt, via)

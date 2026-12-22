@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -433,7 +434,7 @@ internal expect fun printToStandardError(text: String)
  * process the lock it already holds.
  */
 private fun Path.gateName(): Path = try {
-    if (followedExists(this)) realPath(this) else realPath(folderOrDot()) / nameOrEmpty()
+    if (followedExists(this)) realPath(this) else realPath(folderOrDot()).entry(nameOrEmpty())
 } catch (_: Exception) {
     this
 }

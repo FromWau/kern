@@ -4,6 +4,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.toNodeBuffer
 import kotlinx.io.RawSource
 
@@ -12,7 +13,7 @@ internal actual val fileCalls: FileCalls = object : FileCalls {
     override fun source(path: Path): RawSource = openFileSource(path)
 
     override fun list(folder: Path): Collection<Path> =
-        nodeCall(folder) { nodeFs.folderNames(folder.toNodeBuffer()) }.map { folder / it }
+        nodeCall(folder) { nodeFs.folderNames(folder.toNodeBuffer()) }.map { folder.entry(it) }
 
     override fun delete(
         path: Path,

@@ -4,6 +4,7 @@ import com.fromwau.kern.path.Component
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.endingAtName
 import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.text.InternalKernApi
 
@@ -29,13 +30,15 @@ internal fun Component.stepOrNull(): OsString? = when (this) {
 internal fun Path.steps(): List<OsString> = components().mapNotNull { it.stepOrNull() }
 
 /** The names of this path below [base], as a lookup steps through them, or null when [base] does not lead it. */
-internal fun Path.namesBelowOrNull(base: Path): List<OsString>? = relativeToOrNull(base)?.steps()
+internal fun Path.namesBelowOrNull(base: Path): List<OsString>? =
+    if (startsWith(base)) steps().drop(base.steps().size) else null
 
 /**
  * This path without the `.` written after its last name, which names that name's folder though [Path.components] drops
  * it; null when it does not end in `.` after a name.
  */
-internal fun Path.withoutTrailingDotOrNull(): Path? = nameOrNull()?.takeIf { endsInDotName() }?.let(::withName)
+internal fun Path.withoutTrailingDotOrNull(): Path? =
+    if (nameOrNull() != null && endsInDotName()) endingAtName() else null
 
 /** Whether the last name as written is `.` or `..`, which [Path.components] drops or keeps as no name. */
 internal fun Path.endsInDotName(): Boolean {

@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 
 /**
  * The folder a write's file sits in, where [WritePlan] makes its temp and backups beside it, each named within it.
@@ -105,7 +106,7 @@ internal class PathFolder(
     private val backUpFile: ((from: Path, to: Path, ownerOnly: Boolean) -> HeldFile)? = null,
     private val followLinks: Boolean = true,
 ) : WriteFolder {
-    override fun pathOf(name: OsString): Path = folder?.let { it / name } ?: Path(name)
+    override fun pathOf(name: OsString): Path = (folder ?: Path("")).entry(name)
 
     override fun openSource(
         name: OsString,

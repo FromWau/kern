@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.toKernPath
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
@@ -72,7 +73,7 @@ internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
     var current = start.ancestors().last()
     var followed = 0
     while (names.isNotEmpty()) {
-        val next = current / names.removeFirst()
+        val next = current.entry(names.removeFirst())
         val last = names.isEmpty()
         val found = try {
             Files.readAttributes(next.toNio(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)

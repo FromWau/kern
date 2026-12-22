@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -133,7 +134,7 @@ internal class WriterSession(
         return when (val walked = walk(name, LastName.Entry, makeFolders = false, unmade = unmade)) {
             is Result.Success -> {
                 val names = unmade + walked.value.name
-                Ok(names.fold(walked.value.level.path) { path, each -> path / each })
+                Ok(names.fold(walked.value.level.path) { path, each -> path.entry(each) })
             }
             is Result.Error -> walked
         }

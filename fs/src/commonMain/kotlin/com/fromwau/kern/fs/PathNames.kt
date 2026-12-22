@@ -6,6 +6,7 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.cutToPrint
 import com.fromwau.kern.path.encodedBytes
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.path.isRefusedAsNotWtf8
@@ -229,7 +230,7 @@ internal fun Path.byNames(): Path {
     }
     val start = ancestors().last()
     if (kept.isEmpty() && start.components().isEmpty()) return Path(".")
-    return kept.fold(start) { path, name -> path / name }
+    return kept.fold(start) { path, name -> path.entry(name) }
 }
 
 /** This relative path as a [Writer] takes a name: its names joined by `/`. */
