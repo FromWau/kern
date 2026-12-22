@@ -10,6 +10,7 @@ import com.fromwau.kern.logger.LogSink
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
+import com.fromwau.kern.logger.SuspendingSink
 import com.fromwau.kern.logger.Thrown
 import com.fromwau.kern.logger.Timestamp
 import com.fromwau.kern.result.EmptyResult
@@ -41,6 +42,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeSource
@@ -224,6 +226,29 @@ class RecordingSinkTest {
         }
 
         assertEquals("late", recording.awaitCall(5.seconds).entry.message)
+    }
+
+    @Test
+    fun `a suspending delegate is recorded entry by entry and still sends in batches`() = runTest {
+        val sizes = mutableListOf<Int>()
+        val sink = RecordingSink(
+            SuspendingSink("remote", onFailure = SinkFailure.Drop(Duration.ZERO), gather = 1.minutes) { entries, _ ->
+                delay(10.milliseconds)
+                sizes += entries.size
+                if (entries.first().message == "bad") Err(refused) else Ok(Unit)
+            },
+        )
+        val _ = logger.addOrFail(sink)
+
+        (1..2).forEach { logger.tag("app").i { "$it" } }
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        logger.tag("app").i { "bad" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals(listOf(2, 1), sizes)
+        assertEquals(listOf("1" to Ok(Unit), "2" to Ok(Unit), "bad" to Err(refused)), sink.received.map {
+            it.entry.message to it.result
+        })
     }
 
     /** A batching sink counting its single writes and each batch's size, refusing every call when [refusing]. */

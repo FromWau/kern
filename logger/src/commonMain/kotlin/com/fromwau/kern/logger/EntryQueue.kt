@@ -38,7 +38,7 @@ internal sealed interface Offered {
     sealed interface Outcome : Offered {
         data object Queued : Outcome
 
-        /** Queued, and the worker found the queue empty before, so it must be woken. */
+        /** Queued, and the worker waits for this one or for as many as there are now, so it must be woken. */
         data object ForIdleWorker : Outcome
 
         /** An entry was dropped: this one, or one that made room for it. */
@@ -100,7 +100,10 @@ internal class EntryQueue(
 
     // Set under lock, cleared without it: every write settles its batch, and the log calls hold the lock often enough.
     private val taken = AtomicReference<Batch?>(null)
-    private var isWorkerIdle = false
+
+    // How many must wait for an offer to wake the worker: one once it found none, a batch while it gathers one, and
+    // zero while it runs.
+    private var wakesAt = 0
     private var isEnded = false
 
     // Log calls waiting for room under DropPolicy.Wait. Room is handed to the first of them as it appears, so while
@@ -176,6 +179,17 @@ internal class EntryQueue(
     }
 
     /**
+     * Whether some entries wait, but fewer than [batch] and than a full queue holds. The offer that makes them as many
+     * is then [Offered.ForIdleWorker].
+     */
+    fun isGathering(batch: Int): Boolean = lock.withLock {
+        val enough = minOf(batch, capacity)
+        val isGathering = waiting in 1..<enough
+        wakesAt = if (isGathering) enough else 0
+        isGathering
+    }
+
+    /**
      * The oldest entries, up to [limit]; null when none waits, and then the next offer is [Offered.ForIdleWorker].
      * The batch taken before must be settled.
      */
@@ -183,9 +197,10 @@ internal class EntryQueue(
         val line = oldestLine()
         val oldest = line?.first
         if (oldest == null) {
-            isWorkerIdle = true
+            wakesAt = 1
             return null
         }
+        wakesAt = 0
         // Whatever may fail for want of memory comes before anything leaves the queue.
         val batch: Batch
         if (limit == 1) {
@@ -268,8 +283,8 @@ internal class EntryQueue(
         lines[entry.level.severity].addLast(Node(entry, newestPosition + 1))
         newestPosition++
         waiting++
-        if (!isWorkerIdle) return Offered.Outcome.Queued
-        isWorkerIdle = false
+        if (wakesAt == 0 || waiting < wakesAt) return Offered.Outcome.Queued
+        wakesAt = 0
         return Offered.Outcome.ForIdleWorker
     }
 

@@ -279,6 +279,25 @@ An entry your sink logs while writing goes to every other sink, never back to it
 
 [Writing a sink](docs/your-own-sink.md) covers a write that hangs and a sink that holds a connection open.
 
+### Sending entries over a network
+
+`SuspendingSink` takes a lambda that suspends, for an HTTP client such as Ktor's. It gets several entries in one call:
+
+```kotlin
+val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+    if (client.upload(entries.map { it.message })) Ok(Unit) else Err(SinkError.Dropped(UploadError.Refused))
+}
+Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(remote)) }
+    .onError { error -> log.w(error) { "no remote log" } }
+```
+
+An entry waits up to `gather`, one second by default, for more to go with it. A full `batch` of 256 goes at once, and so
+does everything queued on a flush or a close. A call that takes longer than `timeout`, ten seconds by default, is
+cancelled and counts as failed. On JS and Wasm end your program with `Log.awaitClosed()`, since `Log.close()` cannot
+wait for a call there.
+
+[A sink that suspends](docs/your-own-sink.md#a-sink-that-suspends) has every parameter and what to watch for.
+
 ### Changing or skipping entries
 
 Give a `ConfiguredSink` a function to change what one sink gets, or to keep an entry from it. The other sinks still get

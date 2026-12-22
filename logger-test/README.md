@@ -180,8 +180,8 @@ drives it. Wrap your sink in a `RecordingSink` and add that to the logger instea
   returned.
 - The wrapper takes its name, `onFailure`, `capacity` and `drop` from your sink. Its `close()` closes yours, so the
   logger treats it as it treats your sink.
-- A batching sink such as `FileSink` still gets queued entries several at a time. Each entry of such a write is
-  recorded as a `SinkCall` of its own, with the write's result.
+- A batching sink such as `FileSink` or a `SuspendingSink` still gets queued entries several at a time. Each entry of
+  such a write is recorded as a `SinkCall` of its own, with the write's result.
 
 This test checks that an upload the server refuses once is tried again under `SinkFailure.Retry`. The `UploadSink`
 here takes a fake server and its `onFailure` as parameters, unlike the one in

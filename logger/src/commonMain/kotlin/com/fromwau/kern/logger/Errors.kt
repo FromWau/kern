@@ -64,7 +64,7 @@ public sealed interface ConfigError : ResultError {
 
     /**
      * The sink [name] asked for something impossible, such as a capacity below one, a negative backoff, an endless wait
-     * or a level for a tag with an empty part.
+     * or timeout, or a level for a tag with an empty part.
      */
     public data class Invalid(
         val name: String,

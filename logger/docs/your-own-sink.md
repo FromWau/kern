@@ -47,6 +47,44 @@ drops as its `drop` says.
 
 So when the old sink may be stuck, build a new sink instance on reload. Do not add the same object back.
 
+## A sink that suspends
+
+`SuspendingSink(name, onFailure, capacity, drop, batch, gather, timeout) { entries, config -> }` sends entries through
+code that suspends. [The README](../README.md#sending-entries-over-a-network) has an example. The first four parameters
+are those of `LogSink`. The others are:
+
+| parameter | default      | what it sets                                                                          |
+|-----------|--------------|---------------------------------------------------------------------------------------|
+| `batch`   | `256`        | the most entries one call gets, the warning about dropped entries included            |
+| `gather`  | `1.seconds`  | how long an entry waits for more to go with it; `Duration.ZERO` does not wait         |
+| `timeout` | `10.seconds` | how long one call may take                                                            |
+
+`configure` returns `ConfigError.Invalid` for a `batch` below one, a `gather` that is negative or infinite, and a
+`timeout` that is not positive or is infinite.
+
+**When entries go out.** Once `gather` is over, once a batch is full, or once the queue is. A flush, a close and the
+removal of the sink send everything queued at once. One call runs at a time, so entries keep their order.
+
+**When a call fails.** An `Err` or a throw fails all its entries, and `onFailure` drops or retries them together. A call
+that takes longer than `timeout` is cancelled and fails with `SinkError.Dropped(SendTimedOut(timeout))`. The server may
+have taken the entries all the same, so under `Retry` it can get them twice.
+
+- Code that blocks its thread cannot be cancelled. It holds up this sink, as [a write that hangs](#a-write-that-hangs)
+  does, but no close past its own timeout.
+- A removed sink is let go of once one call has run for five seconds, also when `timeout` is longer.
+
+**When the client logs.** An entry logged inside the lambda goes to the other sinks alone. The logger cannot tell that
+for a client that logs from threads or a dispatcher of its own. Each call would then log an entry that causes the next
+call. Switch that client's tag off for this sink:
+
+```kotlin
+ConfiguredSink(remote, SinkConfig(tags = mapOf("http" to LogLevel.OFF)))
+```
+
+**On JS and Wasm** `Log.flush()` and `Log.close()` cannot wait for a call that suspends. They start it, and report the
+sink's entries as not written: `flush` as `StillQueued`, `close` as `TimedOut`. Nothing is dropped, and the entries
+still go out while the page or program lives. `Log.awaitFlushed()` and `Log.awaitClosed()` wait for them.
+
 ## A sink that holds something open
 
 Implement the `LogSink` interface instead when your sink holds something open, such as a connection.

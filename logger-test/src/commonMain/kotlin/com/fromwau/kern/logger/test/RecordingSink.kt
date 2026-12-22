@@ -9,6 +9,7 @@ import com.fromwau.kern.logger.LogSink
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
+import com.fromwau.kern.logger.SuspendingSink
 import com.fromwau.kern.logger.Thrown
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -32,11 +33,12 @@ import kotlin.time.Duration.Companion.seconds
  * ```
  *
  * The name, [onFailure], [capacity] and [drop] are the delegate's, and [close] closes it, so the logger treats the
- * wrapped sink as it treats the delegate. A batching delegate such as `FileSink` still gets queued entries several at
- * a time, and each entry of such a write is recorded as a call of its own with the write's result. A write that
- * throws is recorded as `Err(SinkError.Dropped(Thrown(e)))` for each of its entries, and the throw goes on to the
- * logger, which catches it. So that an assertion failing inside the delegate still fails your test, [awaitCall] and
- * [calls] throw an [AssertionError] the call was recorded with instead of handing that call out.
+ * wrapped sink as it treats the delegate. A batching delegate such as `FileSink` or a `SuspendingSink` still gets
+ * queued entries several at a time, and each entry of such a write is recorded as a call of its own with the write's
+ * result. A write that throws is recorded as `Err(SinkError.Dropped(Thrown(e)))` for each of its entries, and the
+ * throw goes on to the logger, which catches it. So that an assertion failing inside the delegate still fails your
+ * test, [awaitCall] and [calls] throw an [AssertionError] the call was recorded with instead of handing that call
+ * out.
  */
 public sealed class RecordingSink : LogSink {
     /** The sink that does the work. */
@@ -81,7 +83,7 @@ public sealed class RecordingSink : LogSink {
     override fun close(): EmptyResult<SinkError> = delegate.close()
 
     /** Runs [call] and records each of [entries] with its result, or with the throw, which goes on. */
-    internal fun record(
+    internal inline fun record(
         entries: List<LogEntry>,
         config: SinkConfig,
         call: () -> EmptyResult<SinkError>,
@@ -113,10 +115,13 @@ public sealed class RecordingSink : LogSink {
 
 /**
  * Wraps [delegate] in a [RecordingSink] that the logger treats as it treats [delegate]: one write per entry, or
- * several entries per write for a batching sink such as `FileSink`.
+ * several entries per write for a batching sink such as `FileSink` or a `SuspendingSink`.
  */
-public fun RecordingSink(delegate: LogSink): RecordingSink =
-    if (delegate is BatchSink) BatchRecordingSink(delegate) else EntryRecordingSink(delegate)
+public fun RecordingSink(delegate: LogSink): RecordingSink = when (delegate) {
+    is BatchSink -> BatchRecordingSink(delegate)
+    is SuspendingSink -> SuspendingRecordingSink(delegate)
+    else -> EntryRecordingSink(delegate)
+}
 
 private class EntryRecordingSink(override val delegate: LogSink) : RecordingSink()
 
@@ -125,6 +130,24 @@ private class BatchRecordingSink(override val delegate: BatchSink) : RecordingSi
         record(entries.toList(), config) { delegate.writeBatch(entries, config) }
 
     override fun givenUp(entries: List<LogEntry>) = delegate.givenUp(entries)
+}
+
+private class SuspendingRecordingSink(override val delegate: SuspendingSink) : RecordingSink(), SuspendingSink {
+    override val batch: Int
+        get() = delegate.batch
+
+    override val gather: Duration
+        get() = delegate.gather
+
+    override val timeout: Duration
+        get() = delegate.timeout
+
+    // Both supertypes have one, and the logger calls neither for a sink that suspends.
+    override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> =
+        super<RecordingSink>.write(entry, config)
+
+    override suspend fun send(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError> =
+        record(entries.toList(), config) { delegate.send(entries, config) }
 }
 
 /**

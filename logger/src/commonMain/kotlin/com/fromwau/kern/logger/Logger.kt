@@ -358,7 +358,8 @@ public class Logger {
      * interrupted thread it waits as usual, and the thread keeps its interrupt.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
-     * [timeout] has passed. A write that fails under Retry is tried once more at once.
+     * [timeout] has passed. A write that fails under Retry is tried once more at once. A [SuspendingSink] it can only
+     * have send at once, and reports what that sink holds as still queued.
      *
      * ```kotlin
      * when (val flushed = Log.flush()) {
@@ -417,7 +418,8 @@ public class Logger {
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries
      * of that sink still queued are dropped. The sinks' own code runs on your thread there, so a sink's close that
-     * never returns cannot be cut off.
+     * never returns cannot be cut off. A [SuspendingSink] it can only have send at once: what that sink holds is
+     * reported as [SinkError.TimedOut] but not dropped, and [awaitClosed] waits for it.
      *
      * @return `Ok` only when every sink wrote everything queued before the call, never lost an entry since it was
      *   added, and closed cleanly, so this result alone can set an exit status. Otherwise [CloseError] with each
@@ -998,6 +1000,15 @@ public class Logger {
             InstalledSink(configured, owner, name, onFailure, capacity, drop, predecessor, scope)
     }
 
+    private fun invalidityOf(sink: SuspendingSink): String? = when {
+        sink.batch < 1 -> "a batch must be at least 1 entry, was ${sink.batch}"
+        sink.gather.isNegative() || sink.gather.isInfinite() ->
+            "the time to gather a batch must be finite and not negative, was ${sink.gather}"
+        !sink.timeout.isPositive() || sink.timeout.isInfinite() ->
+            "the timeout of a call must be finite and positive, was ${sink.timeout}"
+        else -> null
+    }
+
     private fun settingsOf(sink: LogSink): Result<Settings, ConfigError> {
         val name = sink.name
         val settings = Settings(sink, name, sink.onFailure, sink.capacity, sink.drop)
@@ -1011,6 +1022,7 @@ public class Logger {
         if (wait != null && (wait.max.isNegative() || wait.max.isInfinite())) {
             return Err(ConfigError.Invalid(name, "the wait for room must be finite and not negative, was ${wait.max}"))
         }
+        if (sink is SuspendingSink) invalidityOf(sink)?.let { return Err(ConfigError.Invalid(name, it)) }
         return Ok(settings)
     }
 }
