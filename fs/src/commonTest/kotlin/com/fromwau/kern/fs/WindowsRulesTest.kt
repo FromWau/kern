@@ -253,6 +253,21 @@ class WindowsRulesTest {
     }
 
     @Test
+    fun `a place in a walk of a verbatim root is named behind the prefix and any other as it is`() {
+        val verbatim = Path("\\\\?\\C:\\x", Flavour.Windows)
+        val plain = Path("C:\\x\\a.", Flavour.Windows)
+        val named = Path("\\\\?\\C:\\x\\a.", Flavour.Windows)
+        assertEquals(named, plain.namedAs(verbatim))
+        assertEquals(named, named.namedAs(verbatim))
+        assertEquals(plain, plain.namedAs(Path("C:\\x", Flavour.Windows)))
+
+        val share = Path("\\\\server\\share\\a.", Flavour.Windows)
+        val root = Path("\\\\?\\UNC\\server\\share", Flavour.Windows)
+        assertEquals(Path("\\\\?\\UNC\\server\\share\\a.", Flavour.Windows), share.namedAs(root))
+        assertEquals(Path("/x/a."), Path("/x/a.").namedAs(Path("/x")))
+    }
+
+    @Test
     fun `a path of a volume without a letter and a path of another system keep their form`() {
         for (volume in listOf("\\\\?\\Volume{01234567}\\x", "\\\\.\\COM3", "C:\\x")) {
             assertEquals(Path(volume, Flavour.Windows), Path(volume, Flavour.Windows).inOneForm())

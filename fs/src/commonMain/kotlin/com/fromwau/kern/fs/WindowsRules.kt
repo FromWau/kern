@@ -132,6 +132,13 @@ internal fun Path.inOneForm(): Path {
     }
 }
 
+/**
+ * This real path as a call takes it in a walk of [root]: behind `\\?\` where [root] is, since Windows drops the dot of
+ * a name such as `a.` from the plain form and so reads another folder.
+ */
+internal fun Path.namedAs(root: Path): Path =
+    if (root.isVerbatim()) Path(verbatimOf(windowsSpelling()), flavour) else this
+
 /** Whether this real path is [folder] or below it, both compared [inOneForm]. */
 internal fun Path.isAtOrBelow(folder: Path): Boolean = inOneForm().startsWith(folder.inOneForm())
 

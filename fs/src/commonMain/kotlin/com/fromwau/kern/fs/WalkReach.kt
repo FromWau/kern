@@ -424,20 +424,22 @@ internal class PathReach(
     private fun folder(
         place: Path,
         listing: () -> Result<List<Path>, FileError>,
-    ): WalkFolder = PathWalkFolder(lookups, place, rootPlace, namesPlaces, excluded.isNotEmpty(), spelling, listing)
+    ): WalkFolder =
+        PathWalkFolder(lookups, place, root, rootPlace, namesPlaces, excluded.isNotEmpty(), spelling, listing)
 }
 
 /** The folder at [place], its entries looked at by their paths, the rest as [PathReach] has it. */
 private class PathWalkFolder(
     private val lookups: WalkLookups,
     override val place: Path,
+    root: Path,
     private val rootPlace: Path,
     private val namesPlaces: Boolean,
     private val spellFiles: Boolean,
     private val spelling: ListedSpelling,
     private val listing: () -> Result<List<Path>, FileError>,
 ) : WalkFolder {
-    private val real = RealFolder(place)
+    private val real = RealFolder(place.namedAs(root))
 
     override fun list(): Result<List<Path>, FileError> = listing()
 
