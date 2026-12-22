@@ -47,7 +47,6 @@ public fun reportBySink(met: String) {
 @InternalKernApi
 public interface CheckedSink : LogSink {
     /** What is impossible about them, the reason of a [ConfigError.Invalid]; null for nothing. */
-    @InternalKernApi
     public val settingsProblem: String?
 }
 
