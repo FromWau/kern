@@ -393,6 +393,12 @@ public class InstalledSink internal constructor(
     /** Runs on the worker right after it counted a close's drop, so a test can let a close count its drop then. */
     internal var afterCloseDropCounted: () -> Unit = {}
 
+    /** Runs as a flush or close begins to wait on a thread of the logger's, so a test can hold it there. */
+    internal var beforeWaiting: () -> Unit = {}
+
+    /** Runs on a close that ran out of time right before it gives up on the queue, so a test can hold it there. */
+    internal var beforeGivingUp: () -> Unit = {}
+
     /** Runs on a close right before it takes the sink to close it, so a test can change the sink's state first. */
     internal var beforeCloseCall: () -> Unit = {}
 
@@ -509,7 +515,7 @@ public class InstalledSink internal constructor(
     /** What a flush or close waits for, taken as it starts; it also cuts a Retry backoff short. */
     internal fun beginWait(): Wait {
         foldOverflow()
-        val wait = Wait(this, queue.newest, publishedHealth.value.failures)
+        val wait = lock.withLock { Wait(this, queue.newest, publishedHealth.value.failures, droppedByClose) }
         wakeUp()
         return wait
     }
@@ -520,6 +526,7 @@ public class InstalledSink internal constructor(
      * failure under [SinkFailure.Drop] holds up nothing behind it, so the wait goes on.
      */
     internal suspend fun awaitDrained(wait: Wait, deadline: TimeMark, retryFailureEndsWait: Boolean): Pending? {
+        beforeWaiting()
         if (isSettled(wait.target)) return null
         val failureEndsWait = retryFailureEndsWait && onFailure is SinkFailure.Retry
         val timeout = -deadline.elapsedNow()
@@ -579,9 +586,8 @@ public class InstalledSink internal constructor(
             val drained = awaitDrained(wait, deadline, retryFailureEndsWait = false) == null
             // Without the limits below, which another sink's write could use up on the one thread there is.
             if (!hasThreads) return@async closeHere(wait, deadline, once, callers)
-            // What this close drops is reported as its TimedOut; what earlier closes dropped, as lost.
-            val earlierCloseDrops = lock.withLock { droppedByClose }
-            val givenUp = if (drained) null else giveUpQueue { target -> awaitSettled(target, deadline) }
+            if (!drained) beforeGivingUp()
+            val givenUp = if (drained) null else giveUpQueue(wait) { target -> awaitSettled(target, deadline) }
             beforeCloseCall()
             val request = requestClose(once, callers)
             val limit = TimeSource.Monotonic.markNow() + maxOf(-deadline.elapsedNow(), CLOSE_GRACE)
@@ -591,7 +597,7 @@ public class InstalledSink internal constructor(
             }
             // Mostly the last thing an app does, which must not end before the line is out.
             givenUp?.report?.let { report -> withTimeoutOrNull(-limit.elapsedNow()) { report.join() } }
-            CloseEnd(this@InstalledSink, failureOf(request, givenUp), earlierCloseDrops, givenUp?.abandon ?: 0)
+            endOf(wait, request.outcome.value)
         }
 
     /** [startClosing] where a thread cannot wait: writes and closes on this one. */
@@ -602,23 +608,51 @@ public class InstalledSink internal constructor(
         callers: List<InstalledSink>,
     ): CloseEnd {
         val drained = isSettled(wait.target) || writeHere(wait, deadline) == null
-        val earlierCloseDrops = lock.withLock { droppedByClose }
-        val givenUp = if (drained) null else giveUpQueue {}
+        if (!drained) {
+            val _ = giveUpQueue(wait) {}
+        }
         beforeCloseCall()
         val request = requestClose(once, callers)
         // The sink's handle before this one may still be calling it.
         if (predecessor?.isCompleted != false) closeIfRequested()
-        return CloseEnd(this, failureOf(request, givenUp), earlierCloseDrops, givenUp?.abandon ?: 0)
+        return endOf(wait, request.outcome.value)
     }
 
-    private fun failureOf(request: CloseRequest, givenUp: GivenUp?): SinkError? {
-        if (givenUp != null && givenUp.pending > 0) return SinkError.TimedOut(givenUp.pending)
-        return when (val outcome = request.outcome.value) {
-            is CloseOutcome.Closed -> outcome.result.errorOrNull()
-            CloseOutcome.Abandoned -> null
-            null -> if (isAbandoned) null else SinkError.TimedOut(0)
+    /**
+     * How a close that waited as [wait] ended, with [outcome] from the worker, or null for none in time. One that ran
+     * out of time reports as pending what is not written yet and what closes dropped since it began; every other drop
+     * of a close is lost.
+     */
+    private fun endOf(wait: Wait, outcome: CloseOutcome?): CloseEnd {
+        // Read before lock, which the stall watch takes while it holds lifeLock.
+        val isOutOfTime = outcome == null && !isAbandoned
+        return lock.withLock {
+            val giveUp = wait.giveUp
+            // Until it gives up, a close reports everything queued, the entries logged since it began included.
+            val unwritten = when {
+                giveUp != null -> queue.unsettled(giveUp.target)
+                wait.isCutOff -> queued
+                else -> 0
+            }
+            val pending = (droppedByClose - wait.closeDrops).toInt() + unwritten
+            if (isOutOfTime || giveUp != null && pending > 0) {
+                CloseEnd(this, SinkError.TimedOut(pending), wait.closeDrops, giveUp?.abandon ?: 0)
+            } else {
+                val failure = (outcome as? CloseOutcome.Closed)?.result?.errorOrNull()
+                CloseEnd(this, failure, closeDrops = droppedByClose)
+            }
         }
     }
+
+    /** [endOf] a close whose caller no longer waits for what it started, which then gives up on nothing any more. */
+    internal fun cutOff(wait: Wait): CloseEnd {
+        lock.withLock { wait.isCutOff = true }
+        return endOf(wait, outcome = null)
+    }
+
+    /** Whether a flush or close waits for this sink right now, for a test. */
+    internal val isWaitedFor: Boolean
+        get() = waiters.load() > 0
 
     private fun isSettled(target: Long): Boolean = queue.isSettled(target)
 
@@ -638,17 +672,19 @@ public class InstalledSink internal constructor(
 
     /**
      * Drops every entry still queued, and those the worker is retrying or whose write fails before [settleOrGiveUp]
-     * returns. A write still running then is left to land or be retried.
+     * returns. A write still running then is left to land or be retried. Null when [wait] was cut off before: its
+     * caller has its result, and what is queued may still be written.
      */
-    private inline fun giveUpQueue(settleOrGiveUp: (target: Long) -> Unit): GivenUp {
-        val target = queue.newest
+    private inline fun giveUpQueue(wait: Wait, settleOrGiveUp: (target: Long) -> Unit): GivenUp? {
         // Counted in the step that takes them out, so a close finding the queue empty finds them in droppedByClose.
-        var abandon = 0L
+        var target = 0L
         val before = lock.withLock {
+            if (wait.isCutOff) return null
+            target = queue.newest
             val before = droppedByClose
             countDropped(queue.drain(), byClose = true)
             abandoning++
-            abandon = ++abandons
+            wait.giveUp = GiveUp(target, ++abandons)
             retryWaiting?.let { batch ->
                 retryWaiting = null
                 takenFromRetry += batch
@@ -676,16 +712,11 @@ public class InstalledSink internal constructor(
         } else {
             null
         }
-        return GivenUp(pending = dropped.toInt() + running, isWriteRunning = running > 0, abandon, report)
+        return GivenUp(isWriteRunning = running > 0, report)
     }
 
-    /** What a close gave up on as the [abandon]th: [pending] entries, those of a write still running included. */
-    private class GivenUp(
-        val pending: Int,
-        val isWriteRunning: Boolean,
-        val abandon: Long,
-        val report: Job?,
-    )
+    /** What giving up on the queue left: the line that says so, if one is due, and whether a write still runs. */
+    private class GivenUp(val isWriteRunning: Boolean, val report: Job?)
 
     /**
      * Waits for a retry, unless a close is giving up on the queue or gave up while this write ran: then the entries
@@ -1191,10 +1222,25 @@ public class InstalledSink internal constructor(
     }
 
     /** What a flush or close waits for on one sink: [target] settled, unless a write fails past [failures]. */
-    internal class Wait(val sink: InstalledSink, val target: Long, val failures: Long) {
+    internal class Wait(
+        val sink: InstalledSink,
+        val target: Long,
+        val failures: Long,
+        /** How many entries closes had dropped as this began. */
+        val closeDrops: Long,
+    ) {
+        /** Set as this close gives up on the queue. Guarded by the sink's lock, as is [isCutOff]. */
+        var giveUp: GiveUp? = null
+
+        /** Whether the caller returned its result while the close still ran. */
+        var isCutOff: Boolean = false
+
         val isOver: Boolean
             get() = sink.isSettled(target)
     }
+
+    /** The [abandon]th time a close gave up on the queue, whose newest entry then was at [target]. */
+    internal class GiveUp(val target: Long, val abandon: Long)
 
     internal companion object {
         /**

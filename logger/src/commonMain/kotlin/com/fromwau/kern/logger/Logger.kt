@@ -778,7 +778,8 @@ public class Logger {
                     when (val drained = drain.resultOrNull()) {
                         Drained.Yes -> null
                         is Drained.No -> drained.pending
-                        null -> Pending.TimedOut(wait.sink.queued)
+                        // Not over by the limit, but maybe written since.
+                        null -> if (wait.isOver) null else Pending.TimedOut(wait.sink.queued)
                     }
                 }
             }
