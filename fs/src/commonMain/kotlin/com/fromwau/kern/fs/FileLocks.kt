@@ -159,8 +159,10 @@ internal fun Path.acquireLock(
  * @return the held lock; [FileError.LockBusy] with a `waited` of zero when another holder, in this process or
  *   another, has it; [FileError.NotRegularFile] when a folder, FIFO, device or socket is at this path;
  *   [FileError.LockFailed] when it could not be attempted, with [SystemCause.IsADirectory] for a path ending in a
- *   separator where no folder is; [FileError.Unsupported] on a Node that takes no lock (no `node:ffi`, FFI
- *   denied, a CPU other than x64 or arm64, or a Windows host); or the error creating the parent folders gave.
+ *   separator where no folder is; [FileError.Inaccessible] for a path ending in a separator that cannot be looked up,
+ *   with [SystemCause.Denied] below a folder you may not search and [SystemCause.Loop] for links that go round;
+ *   [FileError.Unsupported] on a Node that takes no lock (no `node:ffi`, FFI denied, a CPU other than x64 or arm64,
+ *   or a Windows host); or the error creating the parent folders gave.
  */
 public fun Path.tryLock(): Result<FileLock, FileError> =
     lockGate().flatMap { gate -> attemptLock(gate, unopened = ::lockFailed) { tryOsLock(this) } }
