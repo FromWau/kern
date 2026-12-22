@@ -27,13 +27,13 @@ internal class Closing(
     private val waits = sinks.filter { it !in callingHere }.associateWith { it.beginWait() }
     private val started: List<Deferred<List<SinkError>>> by lazy(LazyThreadSafetyMode.NONE) {
         sinks.map { sink ->
-            waits[sink]?.let { sink.startClosing(it, deadline, once(sink)) } ?: CompletableDeferred(leftOpen(sink))
+            waits[sink]?.let { sink.startClosing(it, deadline, once(sink), callingHere) } ?: CompletableDeferred(leftOpen(sink))
         }
     }
 
     /** Blocks until the sinks are closed; where a thread cannot wait, closes them on this one. */
     fun block(): List<Named<List<SinkError>>> = runBlockingOrNull { awaitStarted() }
-        ?: named { sink -> waits[sink]?.let { sink.closeHere(it, deadline, once(sink)) } ?: leftOpen(sink) }
+        ?: named { sink -> waits[sink]?.let { sink.closeHere(it, deadline, once(sink), callingHere) } ?: leftOpen(sink) }
 
     suspend fun await(): List<Named<List<SinkError>>> {
         // Before any suspension, so a caller cancelled at once has still asked for the close.

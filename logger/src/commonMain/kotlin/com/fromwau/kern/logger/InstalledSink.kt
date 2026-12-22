@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
-import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -119,8 +119,14 @@ private sealed interface CloseOutcome {
     data object Abandoned : CloseOutcome
 }
 
-/** A close asked of a sink's worker; with [once], not again if nothing was written since the last. */
-private class CloseRequest(val once: Boolean) {
+/**
+ * A close asked of a sink's worker, shared by all who ask before the worker makes it.
+ *
+ * @param once not again if nothing was written since the last; false once one of them asks for more.
+ * @param callers the sinks from inside whose calls it was asked, which a close from inside this one must not ask again:
+ *   sinks that each close the logger would otherwise close each other forever.
+ */
+private class CloseRequest(var once: Boolean, var callers: Set<InstalledSink>) {
     val outcome = MutableStateFlow<CloseOutcome?>(null)
 }
 
@@ -165,11 +171,11 @@ public class InstalledSink internal constructor(
 
     private val batches = sink as? BatchSink
 
-    // Closes the worker has not made yet, and what it answers once it calls the sink no more. Guarded by lock, but for
-    // hasCloseRequests, which mirrors whether there are any, so a write with none takes no lock.
-    private val closeRequests = mutableListOf<CloseRequest>()
+    // The close the worker has not made yet, and what it answers once it calls the sink no more. Guarded by lock, but
+    // for the worker's look at whether there is one, so a write with none takes no lock.
+    @Volatile
+    private var closeRequest: CloseRequest? = null
     private var finalOutcome: CloseOutcome? = null
-    private val hasCloseRequests = AtomicBoolean(false)
 
     private lateinit var scope: CoroutineScope
 
@@ -205,7 +211,7 @@ public class InstalledSink internal constructor(
     // Touched by the worker alone, or by writeHere where that is on the same thread.
     private var droppingUntil: TimeMark? = null
     private var gaveUpOn = -1L
-    private var calledFrom: InstalledSink? = null
+    private var calledFrom: Set<InstalledSink> = emptySet()
     private var lastGapWritten: TimeMark? = null
     private var closedSinceWrite = false
     private var lastClose: EmptyResult<SinkError> = Ok(Unit)
@@ -559,16 +565,22 @@ public class InstalledSink internal constructor(
     /**
      * Waits until [deadline] for everything [wait] covers, drops what is left, and has the worker close the sink; with
      * [once], not again if nothing was written since its last close. On a thread of the logger's own, so nothing the
-     * sink does holds up another sink's close. Returns what the close reports for the sink.
+     * sink does holds up another sink's close. The close was called from inside calls into [callers]. Returns what the
+     * close reports for the sink.
      */
-    internal fun startClosing(wait: Wait, deadline: TimeMark, once: Boolean): Deferred<List<SinkError>> =
+    internal fun startClosing(
+        wait: Wait,
+        deadline: TimeMark,
+        once: Boolean,
+        callers: List<InstalledSink>,
+    ): Deferred<List<SinkError>> =
         scope.async(sinkDispatcher()) {
             val drained = awaitDrained(wait, deadline, retryFailureEndsWait = false) == null
             // What this close drops is reported as its TimedOut; what earlier closes dropped, as lost.
             val earlierCloseDrops = lock.withLock { droppedByClose }
             val givenUp = if (drained) null else giveUpQueue { target -> awaitSettled(target, deadline) }
             beforeCloseCall()
-            val request = requestClose(once)
+            val request = requestClose(once, callers)
             val limit = TimeSource.Monotonic.markNow() + maxOf(-deadline.elapsedNow(), CLOSE_GRACE)
             // A write still running has had its time already.
             if (givenUp?.isWriteRunning != true) {
@@ -580,12 +592,17 @@ public class InstalledSink internal constructor(
         }
 
     /** [startClosing] where a thread cannot wait: writes and closes on this one. */
-    internal fun closeHere(wait: Wait, deadline: TimeMark, once: Boolean): List<SinkError> {
+    internal fun closeHere(
+        wait: Wait,
+        deadline: TimeMark,
+        once: Boolean,
+        callers: List<InstalledSink>,
+    ): List<SinkError> {
         val drained = isSettled(wait.target) || writeHere(wait, deadline) == null
         val earlierCloseDrops = lock.withLock { droppedByClose }
         val givenUp = if (drained) null else giveUpQueue {}
         beforeCloseCall()
-        val request = requestClose(once)
+        val request = requestClose(once, callers)
         // The sink's handle before this one may still be calling it.
         if (predecessor?.isCompleted != false) asWorker { closeIfRequested() }
         return closeErrors(failureOf(request, givenUp), earlierCloseDrops)
@@ -913,11 +930,11 @@ public class InstalledSink internal constructor(
         return finished
     }
 
-    /** Closes the sink, or finds it abandoned in that close. */
-    private fun callClose(once: Boolean): CloseOutcome {
+    /** Closes the sink, asked for from inside calls into [callers], or finds it abandoned in that close. */
+    private fun callClose(once: Boolean, callers: Set<InstalledSink> = emptySet()): CloseOutcome {
         val call = SinkCall(batch = null)
         if (!beginCall(call)) return CloseOutcome.Abandoned
-        val closed = closeSink(once)
+        val closed = closeSink(once, callers)
         return if (endCall(call)) CloseOutcome.Closed(closed) else CloseOutcome.Abandoned
     }
 
@@ -941,13 +958,14 @@ public class InstalledSink internal constructor(
     }
 
     /**
-     * Runs [block], which calls the sink, with this sink as the thread's current writer. On JS and Wasm a flush or
-     * close from inside one sink's call may run another's, so each keeps the sink it was called from.
+     * Runs [block], which calls the sink, with this sink as the thread's current writer. A flush or close from inside
+     * one sink's call may lead to a call into another, so each keeps the sinks it was called from: [callers], and on
+     * JS and Wasm those further up this thread.
      */
-    private inline fun <T> callingSink(block: () -> T): T {
+    private inline fun <T> callingSink(callers: Set<InstalledSink> = emptySet(), block: () -> T): T {
         val previous = currentWriter
         val calledFromBefore = calledFrom
-        if (previous !== this) calledFrom = previous
+        if (previous !== this) calledFrom = if (previous == null) callers else callers + previous + previous.calledFrom
         currentWriter = this
         try {
             return block()
@@ -1042,39 +1060,34 @@ public class InstalledSink internal constructor(
     }
 
     /** Asks the worker to close the sink after the call it is in; answered at once when it calls the sink no more. */
-    private fun requestClose(once: Boolean): CloseRequest {
-        val request = CloseRequest(once)
-        lock.withLock {
+    private fun requestClose(once: Boolean, callers: List<InstalledSink>): CloseRequest {
+        val request = lock.withLock {
             val final = finalOutcome
-            if (final != null) {
-                request.outcome.value = final
-                return request
-            }
-            closeRequests += request
-            hasCloseRequests.store(true)
+            if (final != null) return CloseRequest(once, emptySet()).also { it.outcome.value = final }
+            // Shared, so closes that come while the sink hangs do not pile up.
+            val pending = closeRequest ?: CloseRequest(once, emptySet()).also { closeRequest = it }
+            pending.once = pending.once && once
+            pending.callers += callers
+            pending
         }
         wakeUp()
         return request
     }
 
-    /** Makes the closes asked for, all of them with one call. */
+    /** Makes the close asked for, if any. */
     private fun closeIfRequested() {
-        if (!hasCloseRequests.load()) return
-        val requests = takeCloseRequests()
-        if (requests.isEmpty()) return
-        val outcome = callClose(once = requests.all { it.once })
-        requests.forEach { it.outcome.value = outcome }
+        if (closeRequest == null) return
+        val request = takeCloseRequest() ?: return
+        request.outcome.value = callClose(request.once, request.callers)
     }
 
-    private fun takeCloseRequests(): List<CloseRequest> = lock.withLock {
-        hasCloseRequests.store(false)
-        closeRequests.toList().also { closeRequests.clear() }
-    }
+    /** Takes the close asked for, which nobody then changes or joins any more. */
+    private fun takeCloseRequest(): CloseRequest? = lock.withLock { closeRequest.also { closeRequest = null } }
 
     /** Answers every close asked for, now and later, with [outcome], once this handle closes the sink no more. */
     private fun endCloseRequests(outcome: CloseOutcome) {
         lock.withLock { if (finalOutcome == null) finalOutcome = outcome }
-        takeCloseRequests().forEach { it.outcome.value = finalOutcome }
+        takeCloseRequest()?.let { it.outcome.value = finalOutcome }
     }
 
     /**
@@ -1082,9 +1095,9 @@ public class InstalledSink internal constructor(
      * Entries the close itself lost get their gap written after it, and the sink is closed again. A failed close,
      * or a gap it could not write, is a failure of the sink like a failed write.
      */
-    private fun closeSink(once: Boolean): EmptyResult<SinkError> {
+    private fun closeSink(once: Boolean, callers: Set<InstalledSink>): EmptyResult<SinkError> {
         if (once && closedSinceWrite) return lastClose
-        val closed = callingSink {
+        val closed = callingSink(callers) {
             val gapFailure = writeGap()
             val closeFailure = closeSinkOnce()
             foldOverflow()
@@ -1151,11 +1164,10 @@ public class InstalledSink internal constructor(
 
     internal companion object {
         /**
-         * The sinks whose write or close the calling thread is in, innermost first: a flush or close must not wait for
-         * one of them, nor call it.
+         * The sink whose write or close the calling thread is in, and those whose own calls led to that one: a flush
+         * or close must not wait for one of them, nor call it.
          */
-        fun sinksCallingHere(): List<InstalledSink> =
-            generateSequence(currentWriter) { sink -> sink.calledFrom }.toList()
+        fun sinksCallingHere(): List<InstalledSink> = currentWriter?.let { listOf(it) + it.calledFrom }.orEmpty()
 
         /** [sinksCallingHere] and the sink whose worker this is: what a call blocking the thread must not wait for. */
         fun sinksWaitingForThisThread(): List<InstalledSink> =

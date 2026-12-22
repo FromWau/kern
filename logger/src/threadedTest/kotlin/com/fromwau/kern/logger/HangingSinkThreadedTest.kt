@@ -6,6 +6,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -272,6 +273,19 @@ class HangingSinkThreadedTest {
 
         assertEquals(1, sink.closes)
         assertEquals(1, installed.queued)
+    }
+
+    @Test
+    fun `sinks whose close closes the logger do not close each other forever`() = runTest {
+        val sinks = List(3) { HangingSink("closes $it", inClose = { val _ = logger.close(20.milliseconds) }) }
+        sinks.forEach { val _ = logger.addOrFail(it) }
+
+        val _ = inTime { logger.close(timeout) }
+
+        realDelay(1.seconds)
+        val closes = sinks.map { it.closes.value }
+        realDelay(1.seconds)
+        assertEquals(closes, sinks.map { it.closes.value }, "the sinks still close each other")
     }
 
     private companion object {
