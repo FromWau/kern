@@ -112,6 +112,23 @@ class FailedLogCallTest {
     }
 
     @Test
+    fun `a log call that failed before it looked up its tag counts for no sink that takes its level for no tag`() =
+        runTest {
+            val byTag = logger.addOrFail(
+                Recorder("by tag"),
+                SinkConfig(LogLevel.ERROR, tags = mapOf("app" to LogLevel.DEBUG)),
+            )
+            val errors = logger.addOrFail(Recorder("errors"), SinkConfig(LogLevel.ERROR))
+            failOnceAt(Logger.Step.CHECKING)
+
+            log.i { "fails" }
+
+            assertEquals<Any?>(Err(FlushError.Lost(mapOf("by tag" to 1L), emptyMap())), logger.awaitFlushed())
+            assertEquals(1, byTag.health.value.dropped)
+            assertEquals(0, errors.health.value.dropped)
+        }
+
+    @Test
     fun `a worker that fails between calls into its sink loses what it held and goes on`() = runTest {
         val sink = Recorder()
         val installed = logger.addOrFail(sink)

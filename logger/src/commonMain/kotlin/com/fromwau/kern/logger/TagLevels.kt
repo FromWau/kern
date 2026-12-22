@@ -20,8 +20,13 @@ internal class SinkLevels(
 /** The levels of [configs] for each tag, by their [SinkConfig.tags]. */
 @OptIn(ExperimentalAtomicApi::class)
 internal class TagLevels(private val configs: List<SinkConfig>) {
-    /** The least severe level any sink takes for any tag. */
-    val lowest: Int = configs.minOf { config -> (config.tags.values + config.level).minOf { it.severity } }
+    /** The least severe level each sink takes for any tag. */
+    val leastSevere = SinkLevels(
+        IntArray(configs.size) { index ->
+            val config = configs[index]
+            (config.tags.values + config.level).minOf { it.severity }
+        },
+    )
 
     // Copied for each tag added, so a log call reads it without a lock.
     private val remembered = AtomicReference(emptyMap<String, SinkLevels>())

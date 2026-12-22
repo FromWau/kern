@@ -95,6 +95,7 @@ public class Logger {
     internal var failAt: ((Step) -> Unit)? = null
 
     internal enum class Step {
+        CHECKING,
         BUILDING,
         OFFERING,
         COUNTING,
@@ -538,6 +539,7 @@ public class Logger {
             if (!isHolding) {
                 val current = delivery
                 if (severity < current.lowest) return
+                failAt?.invoke(Step.CHECKING)
                 checked = current
                 levels = current.levelsOf(tag)
                 if (severity < levels.lowest) return
@@ -1029,13 +1031,13 @@ private class Delivery(
     /** Null when no sink has a level for a tag, which spares each log call the look at its tag. */
     private val byTag = if (configs.any { it.tags.isNotEmpty() }) TagLevels(configs) else null
 
-    /** The least severe level each sink takes for every tag; null when some sink's depends on the tag. */
+    /** The least severe level each sink takes for any tag, for a call that failed before it looked at its tag. */
     @JvmField
-    val allLevels: SinkLevels? = levels.takeIf { byTag == null }
+    val allLevels: SinkLevels = byTag?.leastSevere ?: levels
 
     /** The least severe level any sink takes for any tag, so a call below it returns without a look at its tag. */
     @JvmField
-    val lowest: Int = byTag?.lowest ?: levels.lowest
+    val lowest: Int = allLevels.lowest
 
     private val senders = AtomicInt(0)
     private val isRetired = AtomicBoolean(false)
@@ -1056,15 +1058,15 @@ private class Delivery(
     /** The least severe level each sink takes for [tag]. */
     fun levelsOf(tag: String): SinkLevels = byTag?.of(tag) ?: levels
 
-    /** Runs [block] for every sink whose level in [levels] takes [severity]; for every sink when those are null. */
+    /** Runs [block] for every sink whose level in [levels] takes [severity]. */
     inline fun forEachTaking(
         severity: Int,
-        levels: SinkLevels?,
+        levels: SinkLevels,
         block: (InstalledSink) -> Unit,
     ) {
         var index = 0
         while (index < taking.size) {
-            if (levels == null || severity >= levels.severities[index]) block(taking[index])
+            if (severity >= levels.severities[index]) block(taking[index])
             index++
         }
     }
@@ -1073,7 +1075,7 @@ private class Delivery(
     @Suppress("NOTHING_TO_INLINE")
     inline fun countFailed(
         severity: Int,
-        levels: SinkLevels?,
+        levels: SinkLevels,
         time: Instant?,
         thrown: Throwable,
     ) = forEachTaking(severity, levels) { it.countFailed(time, thrown) }
