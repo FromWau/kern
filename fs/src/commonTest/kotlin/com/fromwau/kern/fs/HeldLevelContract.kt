@@ -268,6 +268,7 @@ abstract class HeldLevelContract {
                 { val _ = level.makeFolder(f, FOLDER_MODE) },
                 { level.createLink(f, Path("x")) },
                 { level.move(OsString("none"), level, made) },
+                { throw assertIs<OsLock.NotOpened>(level.tryLock(OsString("full"), null, NEW_FILE_MODE)).failure },
             )
             for (call in calls) {
                 val failure = assertIs<Exception>(runCatching(call).exceptionOrNull())
