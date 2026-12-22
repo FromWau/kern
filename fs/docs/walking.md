@@ -305,6 +305,9 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
 - Each subfolder is yielded as a `Folder` just before its own entries.
 - A folder that cannot be listed is yielded before its failure. One gone by the time the walk lists it is
   `Skipped(Gone)` instead.
+- `walkTopDown` lists the root at once. The first iteration looks up those names in whatever folder is at the root by
+  then, so with a root `cur -> v1` pointed at `v2` in between, the names of `v1` are `Skipped(Gone)` and those only `v2`
+  has are not walked.
 - Iterating the entries a second time walks afresh. A root that can no longer be listed is then the walk's one
   failure, with the root as its `path` and an empty `relative`.
 - What `enter` throws ends the iteration.

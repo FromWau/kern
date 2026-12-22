@@ -101,6 +101,27 @@ class WalkSwappedFolderTest {
         }
     }
 
+    @Test
+    fun `a root given by a link that leads elsewhere by the iteration is walked by the names listed before`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        for ((val folder = first, val name = second) in listOf("v1" to "one", "v2" to "two")) {
+            createDirectoriesRaw(dir / folder)
+            (dir / folder / name).writeRaw(name)
+        }
+        val root = dir / "cur"
+        createLink(root, Path("v1"))?.let { throw it }
+        val walk = root.walkTopDown().assertSuccess()
+        deleteLink(root)?.let { throw it }
+        createLink(root, Path("v2"))?.let { throw it }
+
+        val first = walk.toList()
+        val second = walk.map { it.assertSuccess().relative }.toList()
+
+        assertEquals(listOf(Ok(WalkEntry.Skipped(root / "one", Path("one"), WalkSkip.Gone))), first)
+        assertEquals(listOf(Path("two")), second)
+        deleteLink(root)?.let { throw it }
+    }
+
     /** The root as an error spells it: a link's file is named by where the link led, which is a real path. */
     private fun SwappedTree.realRoot(file: WalkEntry.File): Path =
         if (file.viaLink) root.realPath().assertSuccess() else root

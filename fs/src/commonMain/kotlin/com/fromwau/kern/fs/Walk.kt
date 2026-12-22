@@ -411,8 +411,8 @@ public sealed interface WalkSkip {
 }
 
 /**
- * The walk under [root], listed now: the first iteration starts from this listing, unless another folder is at [root]
- * by then, and each later one lists [root] again.
+ * The walk under [root], listed now: the first iteration looks up the names of this listing in whatever folder is at
+ * [root] by then, and each later one lists [root] again.
  */
 private fun walkFrom(
     root: Path,
