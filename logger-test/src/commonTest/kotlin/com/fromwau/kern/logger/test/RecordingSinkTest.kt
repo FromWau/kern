@@ -246,9 +246,10 @@ class RecordingSinkTest {
         val _ = logger.awaitFlushed()
 
         assertEquals(listOf(2, 1), sizes)
-        assertEquals(listOf("1" to Ok(Unit), "2" to Ok(Unit), "bad" to Err(refused)), sink.received.map {
-            it.entry.message to it.result
-        })
+        assertEquals(
+            listOf("1" to Ok(Unit), "2" to Ok(Unit), "bad" to Err(refused)),
+            sink.received.map { it.entry.message to it.result },
+        )
     }
 
     /** A batching sink counting its single writes and each batch's size, refusing every call when [refusing]. */
