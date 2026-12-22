@@ -187,11 +187,11 @@ without a setting, `TZ=GMT` on the JVM and Node.js, and `TZ=""` on Node.js give 
 What each platform reads:
 
 - **Linux, native:** the variable `TZ` as the C library reads it, `TZDIR` included, then the link `/etc/localtime`, then
-  `/etc/timezone` if `/etc/localtime` is a copied file. Without any of them it is `UTC`. A rule such as `TZ=EST5EDT,M3.2.0,M11.1.0`
-  names no zone, so it gives `OffsetOnly`. So does a name whose file holds another zone: a container with the host's
-  `/etc/localtime` mounted keeps the name of its image, such as `Etc/UTC`, while its clock runs at the host's zone.
-  Older zone data on the system matters only if it gives a wrong offset right now, or if it differs from kern's table in
-  the coming year and in each of the last five. The zone is then `OffsetOnly` too.
+  `/etc/timezone` if `/etc/localtime` is a copied file. Without any of them it is `UTC`. A rule such as
+  `TZ=EST5EDT,M3.2.0,M11.1.0` names no zone, so it gives `OffsetOnly`. So does a name whose file holds another zone: a
+  container with the host's `/etc/localtime` mounted keeps the name of its image, such as `Etc/UTC`, while its clock
+  runs at the host's zone. Older zone data on the system matters only if it gives a wrong offset right now, or if it
+  differs from kern's table in the coming year and in each of the last five. The zone is then `OffsetOnly` too.
 - **Apple, native:** `TZ` in the same way, then the device's setting.
 - **Windows, native:** the system's setting. Windows has one zone for several countries, so a PC in Vienna answers
   `Europe/Berlin`. When the user switched off the automatic change to summer time, it is `OffsetOnly`.
