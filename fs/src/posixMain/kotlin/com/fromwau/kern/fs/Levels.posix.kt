@@ -69,6 +69,9 @@ internal actual fun pinFolder(path: Path): FolderPin {
  */
 internal expect val TRAVERSAL_OPEN: Int
 
+/** The flags that open a folder only to look names up in it, which needs no read permission where the system allows. */
+internal expect val SEARCH_OPEN: Int
+
 /** Whether a folder opened with [TRAVERSAL_OPEN] can be listed and synced through that descriptor itself. */
 internal expect val TRAVERSAL_READS: Boolean
 

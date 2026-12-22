@@ -25,7 +25,7 @@ private fun openFolderIn(
     followLast: Boolean,
     toList: Boolean,
 ): OpenFolder {
-    val flags = if (toList) READABLE_OPEN or O_NOFOLLOW else TRAVERSAL_OPEN
+    val flags = if (toList) READABLE_OPEN or O_NOFOLLOW else SEARCH_OPEN
     val opened = if (followLast) {
         val following = flags and O_NOFOLLOW.inv()
         reaching(

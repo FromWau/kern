@@ -173,6 +173,8 @@ private const val UNCHANGED_ID = 0xFFFFFFFFL
 // O_PATH holds the folder without reading it, so one its owner may enter but not list is held too.
 internal actual val TRAVERSAL_OPEN: Int = O_PATH or O_DIRECTORY or O_NOFOLLOW or O_CLOEXEC
 
+internal actual val SEARCH_OPEN: Int = TRAVERSAL_OPEN
+
 // An O_PATH descriptor refuses getdents and fsync.
 internal actual val TRAVERSAL_READS: Boolean = false
 

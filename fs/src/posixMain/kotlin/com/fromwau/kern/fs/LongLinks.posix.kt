@@ -83,7 +83,7 @@ internal fun reachByFolders(
                 TargetRead.NoLink -> {
                     way = next
                     if (pending.isNotEmpty() && way.encodedBytes().size > HOP_BYTES) {
-                        val opened = openAt(folder, way.toOsString(), TRAVERSAL_OPEN, 0)
+                        val opened = openAt(folder, way.toOsString(), SEARCH_OPEN, 0)
                         if (opened < 0) return -1
                         moveTo(opened)
                         way = Path("")

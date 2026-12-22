@@ -108,12 +108,23 @@ internal actual fun changeGroupAt(
 // Apple has no O_PATH, so the folder is held readable, as Rust's std holds it there.
 internal actual val TRAVERSAL_OPEN: Int = O_RDONLY or O_DIRECTORY or O_NOFOLLOW or O_CLOEXEC
 
+// Systems before macOS 13 and iOS 16 pass over the bit, and open the folder for reading.
+internal actual val SEARCH_OPEN: Int = O_EXEC or O_DIRECTORY or O_NOFOLLOW or O_CLOEXEC
+
+/** Darwin's `O_EXEC`, which makes `O_SEARCH` with `O_DIRECTORY`; Kotlin/Native's bindings leave it out. */
+private const val O_EXEC = 0x40000000
+
 internal actual val TRAVERSAL_READS: Boolean = true
 
 internal actual fun reopenReadable(folder: Int): Int = openAt(folder, CURRENT_DIR, READABLE_OPEN, 0)
 
 internal actual fun placeOfDescriptor(descriptor: Int): Path? = memScoped {
     val buffer = allocArray<ByteVar>(PATH_MAX)
-    if (fcntl(descriptor, F_GETPATH, buffer) == -1) return@memScoped null
+    // Without firmlinks, so a place is the names above it joined, below /System/Volumes/Data too.
+    val told = fcntl(descriptor, F_GETPATH_NOFIRMLINK, buffer) != -1 || fcntl(descriptor, F_GETPATH, buffer) != -1
+    if (!told) return@memScoped null
     Path(OsString.fromSystemBytes(buffer.bytesToNul())).takeIf { it.isAbsolute }
 }
+
+/** Darwin's `F_GETPATH_NOFIRMLINK`, there since macOS 10.15, which Kotlin/Native's bindings leave out. */
+private const val F_GETPATH_NOFIRMLINK = 102
