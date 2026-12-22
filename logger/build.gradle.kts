@@ -69,6 +69,8 @@ kotlin {
             implementation(project(":result-test"))
             implementation(project(":terminal-test"))
             implementation(libs.kotlinx.coroutines.test)
+            // Named zones with the same rules on every target and host, whatever database the system holds.
+            implementation(kotlinxDatetimeZoneinfo())
         }
     }
 }

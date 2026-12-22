@@ -2,6 +2,8 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.ResultError
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
+import kotlinx.datetime.zoneinfo.Bundled
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -21,6 +23,15 @@ class RenderingTest {
         message = "scan complete",
         fields = mapOf("count" to "412"),
     )
+
+    @Test
+    fun `a text line stamps ISO 8601 local time to the millisecond with its offset`() {
+        val utc = entry.toTextLine(TimeZone.UTC.asLocalClock())
+        val vienna = entry.toTextLine(TimeZoneContext.Bundled.get("Europe/Vienna").asLocalClock())
+
+        assertEquals("2026-08-11T12:34:56.789Z", utc.substringBefore(' '))
+        assertEquals("2026-08-11T14:34:56.789+02:00", vienna.substringBefore(' '))
+    }
 
     @Test
     fun `a text line carries the level tag message and fields`() {
