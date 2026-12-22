@@ -19,19 +19,6 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileAttribute
 
-/**
- * Throws [NotRegularFileFailure] for anything at [path] but a regular file or a link the open refuses itself. Java has
- * no open that refuses a FIFO without waiting for the other end, so the type is looked up first.
- */
-private fun refuseNotRegular(
-    path: Path,
-    followLinks: Boolean,
-) {
-    val type = typeOrNull(path, followLinks) ?: return
-    if (type == FileType.Symlink || type.isReadable(streams = false)) return
-    throw NotRegularFileFailure(type)
-}
-
 /** The option that keeps an open from following a link at the last name, when it may not. */
 internal fun linkOptions(followLinks: Boolean): Array<LinkOption> =
     if (followLinks) emptyArray() else arrayOf(LinkOption.NOFOLLOW_LINKS)
@@ -43,15 +30,8 @@ internal actual fun openFileSink(
     followLinks: Boolean,
     newMode: Int,
 ): FileSink {
-    refuseNotRegular(path, followLinks)
-    val options = setOfNotNull(
-        StandardOpenOption.CREATE,
-        StandardOpenOption.WRITE,
-        StandardOpenOption.APPEND.takeIf { append },
-    ) + linkOptions(followLinks)
-    (val channel, val reach) = openReached(path, followLinks, permissions) {
-        Files.newByteChannel(path.toNio(), options, *creationAttributes(permissions ?: newMode))
-    }
+    val use = if (append) OpenedFor.WritingAtEnd else OpenedFor.Writing
+    (val channel, val reach) = openReached(path, followLinks, permissions, newMode, use)
     try {
         // Emptied only once its mode is set, so a mode that cannot be set leaves the content as it was.
         if (!append) channel.truncate(0)
@@ -97,10 +77,7 @@ internal actual fun createHeldFile(
     permissions: Int?,
     newMode: Int,
 ): HeldFile {
-    val options = setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)
-    (val channel, val reach) = openReached(path, followLinks = false, permissions) {
-        FileChannel.open(path.toNio(), options, *creationAttributes(permissions ?: newMode))
-    }
+    (val channel, val reach) = openReached(path, followLinks = false, permissions, newMode, OpenedFor.Creating)
     return ChannelFile(reach, channel)
 }
 

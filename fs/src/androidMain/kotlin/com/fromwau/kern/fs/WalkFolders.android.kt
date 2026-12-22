@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
@@ -11,7 +12,6 @@ import com.fromwau.kern.path.Path
 import java.io.FileDescriptor
 import java.io.IOException
 import java.nio.channels.FileChannel
-import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 
 internal actual fun openFolder(
@@ -53,24 +53,24 @@ private fun Exception.meansMoved(): Boolean =
 
 internal actual fun holdFile(
     at: Path,
-    followLinks: Boolean,
-): HeldDescriptor? {
-    val text = at.toStringOrNull()
-    // Os.open takes no name that is not text, so such a file is opened through the descriptor its caller has of it.
-    val from = text ?: openDescriptorOf(at, followLinks) ?: return null
-    val held = try {
-        numbered(osCall(at) { Os.open(from, fileHoldFlags(followLinks || text == null), 0) })
-    } catch (e: Exception) {
-        if (e.meansMoved()) return null
-        throw e
+    flags: Int,
+    mode: Int,
+): FileHold {
+    val text = at.toStringOrNull() ?: return FileHold.NotText
+    val opened = try {
+        Os.open(text, flags or OpenFlag.CLOEXEC.bit, mode)
+    } catch (e: ErrnoException) {
+        return FileHold.Refused(e.errno, Os.strerror(e.errno))
     }
-    return HeldDescriptor(held.fd) { closeQuietly(held) }
+    val held = try {
+        numbered(opened)
+    } catch (_: IOException) {
+        // A copy of a descriptor just opened is refused only where none is left.
+        val none = OsConstants.EMFILE
+        return FileHold.Refused(none, Os.strerror(none), made = flags and OpenFlag.EXCL.bit != 0)
+    }
+    return FileHold.Held(HeldDescriptor(held.fd) { closeQuietly(held) })
 }
-
-private fun openDescriptorOf(
-    at: Path,
-    followLinks: Boolean,
-): String? = fileKeyOrNull(at, followLinks)?.let { findDescriptor(it, Paths.get(PROC_DESCRIPTORS))?.toString() }
 
 private fun closeQuietly(held: ParcelFileDescriptor) {
     try {

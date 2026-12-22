@@ -184,12 +184,15 @@ internal fun nioFileInfo(
     followLinks: Boolean,
 ): FileInfo = nioStatus(path, followLinks).info
 
+// Not all of the view: that looks up the names of the owner and the group, which costs far more than the status.
+private const val UNIX_STATUS = "unix:mode,size,lastModifiedTime,ctime,uid,nlink,dev,ino"
+
 /** [nioFileInfo], with what tells what is at [path] from any other. */
 internal fun nioStatus(
     path: JavaPath,
     followLinks: Boolean,
 ): EntryStatus {
-    val attributes = Files.readAttributes(path, "unix:*", *linkOptions(followLinks))
+    val attributes = Files.readAttributes(path, UNIX_STATUS, *linkOptions(followLinks))
     val mode = attributes["mode"] as Int
     val info = FileInfo(
         type = fileTypeOfMode(mode),

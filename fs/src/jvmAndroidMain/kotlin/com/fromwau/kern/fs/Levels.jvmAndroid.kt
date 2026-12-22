@@ -48,12 +48,6 @@ private fun heldNameByName(path: Path): HeldDescriptor =
 internal val FOLDER_OPEN: Int
     get() = OpenFlag.RDONLY.bit or OpenFlag.DIRECTORY.bit or OpenFlag.NOFOLLOW.bit or OpenFlag.CLOEXEC.bit
 
-/** How [holdFile] opens a file: for its place alone, so it takes no permission on the file and reads nothing of it. */
-internal fun fileHoldFlags(followLinks: Boolean): Int {
-    val flags = OpenFlag.PATH.bit or OpenFlag.CLOEXEC.bit
-    return if (followLinks) flags else flags or OpenFlag.NOFOLLOW.bit
-}
-
 /** How [pinFolder] opens a folder: as Rust's `Dir::open_for_traversal` does on Linux, which needs no read permission. */
 internal val PIN_OPEN: Int
     get() = OpenFlag.PATH.bit or OpenFlag.DIRECTORY.bit or OpenFlag.NOFOLLOW.bit or OpenFlag.CLOEXEC.bit

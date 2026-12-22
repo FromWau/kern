@@ -1,8 +1,11 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -13,7 +16,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
+import kotlinx.io.buffered
+import kotlinx.io.writeString
 
 class FileOpensJvmTest {
     private val dir = newTempDir()
@@ -33,59 +37,180 @@ class FileOpensJvmTest {
         assertEquals(FileType.Directory, failure.type)
     }
 
-    @Test
-    fun `a file replaced between its open and its mode is opened again`() {
-        val file = dir / "file"
-        file.writeRaw("first")
-        val opened = mutableListOf<FileChannel>()
+    private fun reached(
+        file: Path,
+        use: OpenedFor,
+        permissions: Int? = null,
+        newMode: Int = NEW_FILE_MODE,
+        onHeld: () -> Unit = {},
+    ): Reached = openReached(file, followLinks = false, permissions, newMode, use, onHeld)
 
-        val reached = openReached(file, followLinks = false, permissions = 0b110_000_000) {
-            FileChannel.open(file.toNio(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).also {
-                opened += it
-                if (opened.size == 1) {
-                    fileCalls.move(file, dir / "first")
-                    file.writeRaw("second one")
-                }
-            }
-        }
-
-        assertEquals(listOf(false, true), opened.map { it.isOpen })
-        assertEquals("second one".length.toLong(), reached.channel.size())
-        assertEquals("second one".length.toLong(), reached.reach.info().size)
-        reached.reach.close()
-        reached.channel.close()
+    private fun Reached.fillAndClose() {
+        channel.use { it.write(ByteBuffer.wrap("new".encodeToByteArray())) }
+        reach.close()
     }
 
     @Test
-    fun `a file whose name keeps leading elsewhere is refused with no mode set`() {
+    fun `a file replaced once it is held is still the one written and given its mode`() {
+        val file = dir / "file"
+        for (use in listOf(OpenedFor.Writing, OpenedFor.WritingAtEnd, OpenedFor.Appending, OpenedFor.Locking)) {
+            file.writeRaw("old")
+            val away = dir / "away-$use"
+
+            val opened = reached(file, use, permissions = 0b110_000_000) {
+                fileCalls.move(file, away)
+                file.writeRaw("other")
+            }
+            opened.fillAndClose()
+
+            assertEquals("other", file.readRaw(), "$use")
+            assertEquals(if (StandardOpenOption.APPEND in use.options) "oldnew" else "new", away.readRaw(), "$use")
+            assertEquals(0b110_000_000, ownFileInfoAt(away).permissions?.bits, "$use")
+            assertEquals(away.fileKey(), opened.key, "$use")
+        }
+    }
+
+    @Test
+    fun `a new file replaced by a link to another one leaves that one as it was`() {
         val victim = dir / "victim"
         victim.writeRaw("kept")
         val before = ownFileInfoAt(victim)
-        // A hard link is the file outside itself, which no open can tell by its type.
         val replacements = listOf<(Path) -> Unit>(
             { it.createSymlink(victim).assertSuccess() },
+            // The other file itself, which no open can tell by its type.
             { Files.createLink(it.toNio(), victim.toNio()) },
         )
-        for (replace in replacements) {
-            val opened = mutableListOf<FileChannel>()
-            val file = dir / "file"
+        // Open here too, so that this process has it open proves nothing.
+        FileChannel.open(victim.toNio(), StandardOpenOption.READ).use {
+            for (replace in replacements) {
+                for (use in OpenedFor.entries) {
+                    val file = dir / "file"
 
-            val failure = assertFailsWith<IOException> {
-                openReached(file, followLinks = false, permissions = 0b111_000_000) {
-                    fileCalls.delete(file, mustExist = false)
-                    val created = setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-                    FileChannel.open(file.toNio(), created).also {
-                        opened += it
+                    reached(file, use, permissions = 0b111_000_000) {
                         fileCalls.delete(file, mustExist = true)
                         replace(file)
-                    }
+                    }.fillAndClose()
+
+                    val after = ownFileInfoAt(victim)
+                    assertEquals("kept", victim.readRaw(), "$use")
+                    assertEquals(before.permissions to before.modifiedAt, after.permissions to after.modifiedAt, "$use")
+                    fileCalls.delete(file, mustExist = true)
                 }
             }
-
-            assertTrue(file.toString() in failure.toString(), "$failure")
-            assertTrue(opened.none { it.isOpen })
-            assertEquals(before.permissions, ownFileInfoAt(victim).permissions)
         }
+    }
+
+    @Test
+    fun `a new file that cannot be opened is removed unless another process may use it by now`() {
+        for (use in OpenedFor.entries) {
+            val file = dir / "new-$use"
+
+            assertFailsWith<IOException> { reached(file, use) { throw IOException("none left") } }
+
+            val shared = use == OpenedFor.Appending || use == OpenedFor.Locking
+            assertEquals(shared, followedExists(file), "$use")
+        }
+    }
+
+    @Test
+    fun `a file that cannot be opened stays when it was there or took the new one's name`() {
+        val file = dir / "file"
+        file.writeRaw("kept")
+        assertFailsWith<IOException> { reached(file, OpenedFor.Writing) { throw IOException("none left") } }
+        assertEquals("kept", file.readRaw())
+
+        val new = dir / "new"
+        assertFailsWith<IOException> {
+            reached(new, OpenedFor.Writing) {
+                fileCalls.delete(new, mustExist = true)
+                new.writeRaw("other")
+                throw IOException("none left")
+            }
+        }
+        assertEquals("other", new.readRaw())
+    }
+
+    @Test
+    fun `a new file its owner may not write is written and keeps the mode asked for`() {
+        for (use in OpenedFor.entries) {
+            for (mode in listOf(0, 0b100_000_000, 0b100_100_100)) {
+                val given = dir / "given-$use-$mode"
+                val asked = dir / "asked-$use-$mode"
+
+                reached(given, use, permissions = mode).fillAndClose()
+                reached(asked, use, newMode = mode).fillAndClose()
+
+                for (file in listOf(given, asked)) {
+                    assertEquals(mode, ownFileInfoAt(file).permissions?.bits, "$file")
+                    assertEquals(3L, ownFileInfoAt(file).size, "$file")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a write through a link that leads to nothing makes its target`() {
+        (dir / "link").createSymlink(Path("target")).assertSuccess()
+
+        openFileSink(dir / "link", append = false).buffered().use { it.writeString("new") }
+
+        assertEquals("new", (dir / "target").readRaw())
+        assertEquals(FileType.Symlink, ownFileTypeAt(dir / "link"))
+    }
+
+    @Test
+    fun `a FIFO is refused without waiting for its reader`() {
+        val fifo = dir / "fifo"
+        fifo.mkfifo().assertSuccess()
+
+        for (use in listOf(OpenedFor.Writing, OpenedFor.Appending)) {
+            assertEquals(FileType.Fifo, assertFailsWith<NotRegularFileFailure> { reached(fifo, use) }.type)
+        }
+    }
+
+    @Test
+    fun `a refused open is what java says of it and names the path`() {
+        val link = dir / "link"
+        link.createSymlink(Path("file")).assertSuccess()
+        val locked = dir / "locked"
+        createDirectoriesRaw(locked)
+        val denied = dir / "denied"
+        denied.writeRaw("x")
+        denied.chmod(0).assertSuccess()
+        val creating = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+        locked.chmod(0b101_000_000).assertSuccess()
+        val long = dir / "x".repeat(300)
+        try {
+            for (path in listOf(link, denied, locked / "new", dir / "none" / "new", denied / "new", long)) {
+                val java = runCatching { FileChannel.open(path.toNio(), creating).close() }.exceptionOrNull()
+
+                val here = runCatching { reached(path, OpenedFor.Writing).fillAndClose() }.exceptionOrNull()
+
+                assertEquals(java.toString(), here.toString())
+            }
+        } finally {
+            locked.chmod(0b111_000_000).assertSuccess()
+        }
+    }
+
+    @Test
+    fun `a write looks at no descriptor but its own`() {
+        val looks = mutableListOf<Any>()
+        dir.chmod(0b111_000_000).assertSuccess()
+        val writer = dir.privateWriter().assertSuccess()
+        testBeforeDescriptorLook.set { link -> looks.add(link) }
+        try {
+            for (name in listOf("new", "new")) {
+                for (inPlace in listOf(true, false)) writer.writeText(name, "x", inPlace = inPlace).assertSuccess()
+                writer.openAppend("log").assertSuccess().close()
+                writer.tryLock("lock").assertSuccess().close()
+            }
+        } finally {
+            testBeforeDescriptorLook.set(null)
+            writer.close()
+        }
+
+        assertEquals(emptyList(), looks)
     }
 
     @Test

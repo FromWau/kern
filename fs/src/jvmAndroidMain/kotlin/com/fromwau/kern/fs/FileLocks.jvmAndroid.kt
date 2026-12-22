@@ -1,9 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
-import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
-import java.nio.file.StandardOpenOption
 
 /**
  * One `tryLock` on a `FileChannel`, which is fcntl-based on Linux as the posix actual is, so a JVM holder and a native
@@ -26,23 +24,17 @@ internal fun tryOsLock(
     newMode: Int,
     followLinks: Boolean,
 ): OsLock {
-    // Java cannot ask a channel for its file key, so the path's is read before the open: should the file be deleted
-    // between the open and the lock, the path names another key or none once the lock is held. A missing file is made
-    // first, so that there is a key to read.
-    val before: PathKey
-    val opened = try {
-        if (keyAt(lockFile, followLinks) == PathKey.Missing) {
-            openChannel(lockFile, permissions, newMode, followLinks).close()
-        }
-        before = keyAt(lockFile, followLinks)
-        openChannel(lockFile, permissions, newMode, followLinks)
+    (val opened = channel, val reach, val key) = try {
+        openReached(lockFile, followLinks, permissions, newMode, OpenedFor.Locking)
     } catch (e: Exception) {
         return OsLock.NotOpened(e)
     }
+    // Before the lock is taken, which closing any other descriptor of the file would drop.
+    reach.close()
     val outcome = try {
         when {
-            // Deleted again between the two opens, so another claimant is at work on it.
-            before == PathKey.Missing -> OsLock.Busy(holderPid = null)
+            // Deleted again while it was opened by its name, so another claimant is at work on it.
+            key == null -> OsLock.Busy(holderPid = null)
             // A null tryLock means another process holds it. java.nio exposes no F_GETLK, so it cannot be named.
             opened.tryLock() != null -> null
             else -> OsLock.Busy(holderPid = null)
@@ -61,23 +53,7 @@ internal fun tryOsLock(
         }
         return outcome
     }
-    return OsLock.Held((before as? PathKey.Found)?.key) { opened.close() }
-}
-
-// NIO, not RandomAccessFile, opens with FILE_SHARE_DELETE on Windows, and the lock file is deleted while held.
-private fun openChannel(
-    lockFile: Path,
-    permissions: Int?,
-    newMode: Int,
-    followLinks: Boolean,
-): FileChannel {
-    val options = setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE) +
-        linkOptions(followLinks)
-    val open = { FileChannel.open(lockFile.toNio(), options, *creationAttributes(permissions ?: newMode)) }
-    if (permissions == null) return open()
-    val opened = openReached(lockFile, followLinks, permissions, open)
-    opened.reach.close()
-    return opened.channel
+    return OsLock.Held(key) { opened.close() }
 }
 
 public actual fun fileKeyOrNull(path: Path): FileKey? = fileKeyOrNull(path, followLinks = true)

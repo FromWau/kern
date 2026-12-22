@@ -11,6 +11,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.atomic.AtomicReference
 import java.nio.file.Path as JavaPath
 
 private const val OPEN_ATTEMPTS = 4
@@ -21,8 +22,7 @@ internal actual fun openAppendFile(
     newMode: Int,
 ): Result<AppendFile, FileError> = openAppendFile(path, permissions, newMode, onOpened = {})
 
-// Java cannot ask an open channel for its file key, so the path's key is read on both sides of the open; [onOpened]
-// runs between the open and the second read.
+// The path is looked at again after the open, to tell a file rotated meanwhile; [onOpened] runs between the two.
 internal fun openAppendFile(
     path: Path,
     permissions: Int?,
@@ -48,29 +48,19 @@ internal fun openAppendChannel(
     procFolder: JavaPath = Paths.get(PROC_DESCRIPTORS),
     onOpened: () -> Unit = {},
 ): AppendFile {
-    val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND) +
-        linkOptions(followLinks)
-    // Created first with its mode, so the open the keys are read around makes nothing.
-    Files.newByteChannel(
-        at.toNio(),
-        options,
-        *creationAttributes(permissions ?: newMode),
-    ).close()
     repeat(OPEN_ATTEMPTS) {
-        val before = keyAt(at, followLinks)
-        val out = FileChannel.open(at.toNio(), options)
-        val after = try {
+        (val out = channel, val reach, val key) =
+            openReached(at, followLinks, permissions, newMode, OpenedFor.Appending)
+        reach.close()
+        val named = try {
             onOpened()
             keyAt(at, followLinks)
         } catch (e: Exception) {
             out.close()
             throw e
         }
-        val kept = after is PathKey.Found && after == before
-        if (kept && (permissions == null || out.givenPermissions(at, followLinks, permissions))) {
-            return ChannelAppendFile(path, out, after.key, procFolder)
-        }
-        // Created, moved or deleted around the open: the channel may hold a file the path no longer names.
+        if (key != null && named == PathKey.Found(key)) return ChannelAppendFile(path, out, key, procFolder)
+        // Moved or deleted around the open: the channel may hold a file the path no longer names.
         out.close()
     }
     throw IOException("replaced while it was being opened")
@@ -219,21 +209,21 @@ private inline fun <T> uninterrupted(block: () -> T): T {
     }
 }
 
-/** The link in [folder] of a descriptor that holds the file [key] tells, other than [besides]; null without one. */
-internal fun findDescriptor(
+private fun findDescriptor(
     key: FileKey,
     folder: JavaPath,
-    besides: Int? = null,
 ): JavaPath? = try {
-    Files.newDirectoryStream(folder).use { links ->
-        links.firstOrNull { it.fileName.toString() != "$besides" && keyOrNull(it) == key }
-    }
+    Files.newDirectoryStream(folder).use { links -> links.firstOrNull { keyOrNull(it) == key } }
 } catch (_: Exception) {
     null
 }
 
+/** Called before each look at what a descriptor holds while it is set: one on a mount that does not answer waits. */
+internal val testBeforeDescriptorLook = AtomicReference<((JavaPath) -> Unit)?>(null)
+
 // A descriptor closed meanwhile, or one with nothing to read, such as a socket, has no key.
-internal fun keyOrNull(path: JavaPath): FileKey? = try {
+private fun keyOrNull(path: JavaPath): FileKey? = try {
+    testBeforeDescriptorLook.get()?.invoke(path)
     (nioKeyAt(path) as? PathKey.Found)?.key
 } catch (_: Exception) {
     null

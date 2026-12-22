@@ -1,31 +1,45 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.ffm.OpenFlag
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.text.InternalKernApi
-import java.io.Closeable
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
-import java.nio.file.Paths
+import java.nio.file.NoSuchFileException
+import java.nio.file.StandardOpenOption
 import kotlin.time.Instant
 
 /** Where Linux lists the descriptors this process has open, each a link to what it holds. */
 internal const val PROC_DESCRIPTORS = "/proc/self/fd"
 
-/** How often a file replaced while it is opened is opened again before giving up. */
-private const val REACH_ATTEMPTS = 4
+/** What [holdFile] answers. */
+internal sealed interface FileHold {
+    data class Held(val descriptor: HeldDescriptor) : FileHold
 
-/**
- * Holds the file at [at] open as itself, a link there followed only with [followLinks], needing no permission on it.
- * Closing it drops no lock and tells no watcher. Null when nothing is there, or throws why it could not be opened.
- */
+    /** Why the system refused, as the [errno] it left and its own [words] for it; [made] when a new file was left. */
+    data class Refused(val errno: Int, val words: String, val made: Boolean = false) : FileHold
+
+    /** The name is not text, which Android's opens do not take. */
+    data object NotText : FileHold
+}
+
+/** Opens what is at [at] with [flags], close-on-exec, a file they create getting [mode] as the umask narrows it. */
 internal expect fun holdFile(
     at: Path,
-    followLinks: Boolean,
-): HeldDescriptor?
+    flags: Int,
+    mode: Int = 0,
+): FileHold
 
 /**
  * The mode, time and info of a file a channel has open, which java.nio gives a channel no call for. They go through
- * [held], so they stay that file's whatever its name leads to by now; without `/proc` there is none, and they go by
- * [path], the file's name.
+ * [held], so they stay that file's whatever its name leads to by now; where nothing is held they go by [path], the
+ * file's name.
  */
 internal class FileReach(
     var path: Path,
@@ -56,81 +70,262 @@ internal class FileReach(
     }
 }
 
-/** An open [channel] and the [reach] of the file it has open. */
-internal data class Reached<T>(val channel: T, val reach: FileReach)
+/** What [openReached] opens a file for, and with which [options]. */
+internal enum class OpenedFor(
+    val options: Set<StandardOpenOption>,
+    /** Whether anything that is there already is refused. */
+    val mustBeNew: Boolean = false,
+    /** Whether anything but a regular file is refused before it is opened, since the open of a FIFO waits. */
+    val regularOnly: Boolean = true,
+    /** Whether a file this made is removed when it cannot be opened: not one another process may be using by then. */
+    val removedOnFailure: Boolean = true,
+    /** Whether the caller needs [Reached.key]. */
+    val keyed: Boolean = false,
+) {
+    Writing(setOf(StandardOpenOption.WRITE)),
+    WritingAtEnd(setOf(StandardOpenOption.WRITE, StandardOpenOption.APPEND)),
+    Creating(setOf(StandardOpenOption.READ, StandardOpenOption.WRITE), mustBeNew = true),
+    Appending(
+        setOf(StandardOpenOption.WRITE, StandardOpenOption.APPEND),
+        removedOnFailure = false,
+        keyed = true,
+    ),
+    Locking(
+        setOf(StandardOpenOption.READ, StandardOpenOption.WRITE),
+        regularOnly = false,
+        removedOnFailure = false,
+        keyed = true,
+    ),
+}
 
 /**
- * What [open] opens at [path] with the reach of that very file, given [permissions] when there are any, since the umask
- * can narrow a new file's mode and one already there has its own. A file replaced meanwhile is opened again. Throws why
- * the file could not be opened or its mode not be set, nothing left open.
+ * An open [channel], the [reach] of the file it has open and that file's [key], null where nothing was there when it
+ * was looked at. Where nothing is held, [key] is what [FileReach.path] named just before the open.
  */
-internal fun <T : Closeable> openReached(
+internal data class Reached(
+    val channel: FileChannel,
+    val reach: FileReach,
+    val key: FileKey?,
+)
+
+/**
+ * Opens the file at [path], made when missing, and gives it [permissions] when there are any, since the umask can
+ * narrow a new file's mode and one already there has its own. The file is held first and the channel opened through the
+ * hold, so both are of one file whatever [path] names by then; [onHeld] runs between the two. A new file asks for
+ * [permissions], or else [newMode]. Throws why it could not be opened or its mode not be set, nothing left open.
+ */
+internal fun openReached(
     path: Path,
     followLinks: Boolean,
     permissions: Int?,
-    open: () -> T,
-): Reached<T> {
-    repeat(REACH_ATTEMPTS) {
-        val channel = open()
-        try {
-            val reach = reachOf(path, followLinks)
-            if (reach != null) {
-                try {
-                    if (permissions != null) reach.setPermissions(permissions)
-                } catch (e: Exception) {
-                    reach.close()
-                    throw e
-                }
-                return Reached(channel, reach)
-            }
-        } catch (e: Exception) {
-            channel.close()
-            throw e
+    newMode: Int,
+    use: OpenedFor,
+    onHeld: () -> Unit = {},
+): Reached {
+    val mode = permissions ?: newMode
+    val hold = if (procFoldersHere) holdOrMake(path, followLinks, mode, use) else null
+    if (hold == null) return openByPath(path, followLinks, permissions, newMode, use)
+    val reach = FileReach(path, hold.descriptor)
+    var key: FileKey? = null
+    var channel: FileChannel? = null
+    try {
+        val status = reach.named { nioStatus(it.toNio(), followLinks = true) }
+        key = status.key
+        val type = status.info.type
+        if (type == FileType.Symlink) throw linkRefusal(path)
+        if (use.regularOnly && type != FileType.Regular) throw NotRegularFileFailure(type)
+        if (hold.madeAt == null && status.info.ownedByMe != true) {
+            askAsCreating(path, followLinks, mode, hold.descriptor)
         }
-        channel.close()
-    }
-    throw FileSystemException(path.toNio().toString(), null, "replaced while it was being opened")
-}
-
-/** The reach of the file at [path] when this process has it open already, or null when it is another by now. */
-private fun reachOf(
-    path: Path,
-    followLinks: Boolean,
-): FileReach? {
-    if (!procFoldersHere) return FileReach(path, held = null)
-    val held = holdFile(path, followLinks) ?: return null
-    val open = try {
-        held.isOpenTwice()
+        onHeld()
+        channel = if (hold.madeAt == null) reach.open(use.options) else reach.openNew(use.options)
+        if (permissions != null) reach.setPermissions(permissions)
+        return Reached(channel, reach, key)
     } catch (e: Exception) {
-        held.close()
+        channel?.close()
+        if (hold.madeAt != null && use.removedOnFailure) removeQuietly(hold.madeAt, key)
+        reach.close()
         throw e
     }
-    if (open) return FileReach(path, held)
-    held.close()
-    return null
 }
 
-/** Whether another descriptor of this process holds the same file, as the channel does that was opened before it. */
-private fun HeldDescriptor.isOpenTwice(): Boolean {
-    val key = fileKeyOrNull(link, followLinks = true) ?: return false
-    // The system hands out the lowest free number, so the channel's is most often the next one down.
-    for (other in number - 1 downTo 0) {
-        if (keyOrNull(Paths.get("$PROC_DESCRIPTORS/$other")) == key) return true
+private fun FileReach.open(options: Set<StandardOpenOption>): FileChannel =
+    named { FileChannel.open(it.toNio(), options) }
+
+/** [open] of a file just made, whose mode may keep its owner from opening it again. */
+private fun FileReach.openNew(options: Set<StandardOpenOption>): FileChannel {
+    try {
+        return open(options)
+    } catch (e: AccessDeniedException) {
+        // Its owner alone gets more than was asked, and only until the channel is open.
+        val bits = permissionBits() ?: throw e
+        setPermissions(bits or OWNER_READ_WRITE)
+        val opened = open(options)
+        try {
+            setPermissions(bits)
+        } catch (e: Exception) {
+            opened.close()
+            throw e
+        }
+        return opened
     }
-    return findDescriptor(key, Paths.get(PROC_DESCRIPTORS), besides = number) != null
+}
+
+/** A file held as [descriptor], [madeAt] being where this made it, or null for one that was there. */
+private class MadeOrFound(
+    val descriptor: HeldDescriptor,
+    val madeAt: Path?,
+)
+
+/** Holds the file at [path], or makes it; null where its name cannot be given to the system. */
+private fun holdOrMake(
+    path: Path,
+    followLinks: Boolean,
+    mode: Int,
+    use: OpenedFor,
+): MadeOrFound? {
+    val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
+    if (!use.mustBeNew) {
+        when (val held = holdFile(path, OpenFlag.PATH.bit or noFollow)) {
+            is FileHold.Held -> return MadeOrFound(held.descriptor, madeAt = null)
+            is FileHold.Refused -> if (!held.errno.meansFolderMoved()) throw held.failure(path, followLinks)
+            FileHold.NotText -> return null
+        }
+    }
+    // Open for reading alone, so closing it tells no watcher that the file was written.
+    val making = OpenFlag.CREAT.bit or OpenFlag.NONBLOCK.bit
+    val places = sequence {
+        yield(path)
+        // A link that leads to nothing, whose target the open makes.
+        if (followLinks) path.canonicalPath().getOrNull()?.let { yield(it) }
+    }
+    for (place in places) {
+        when (val made = holdFile(place, making or OpenFlag.EXCL.bit, mode)) {
+            is FileHold.Held -> return MadeOrFound(made.descriptor, madeAt = place)
+            is FileHold.Refused -> {
+                if (made.made && use.removedOnFailure) deleteQuietly(place)
+                val taken = made.errno == Errno.EEXIST.valueHere() && !use.mustBeNew
+                if (!taken) throw made.failure(path, followLinks)
+            }
+            FileHold.NotText -> return null
+        }
+    }
+    // Made by another program since it was looked at.
+    return when (val held = holdFile(path, making or noFollow, mode)) {
+        is FileHold.Held -> MadeOrFound(held.descriptor, madeAt = null)
+        is FileHold.Refused -> throw held.failure(path, followLinks)
+        FileHold.NotText -> null
+    }
+}
+
+/** Why a link at [path] itself is not opened, as an open of it says. */
+private fun linkRefusal(path: Path): Exception {
+    val flags = OpenFlag.WRONLY.bit or OpenFlag.NOFOLLOW.bit or OpenFlag.NONBLOCK.bit
+    return when (val asked = holdFile(path, flags)) {
+        is FileHold.Refused -> asked.failure(path, followLinks = false)
+        is FileHold.Held -> {
+            asked.descriptor.close()
+            replacedMeanwhile(path)
+        }
+        FileHold.NotText -> replacedMeanwhile(path)
+    }
 }
 
 /**
- * Gives the file at [at] the mode [permissions] when it is the one this channel, just opened there, has open; false
- * when it is another by now. Throws why the mode could not be set, this closed.
+ * Asks the system whether a file of another user, [held], may be written by an open that would also make it, throwing
+ * why not. In a folder everyone may write, such as `/tmp`, Linux refuses that for a file planted there
+ * (`fs.protected_regular`), and says so only of an open by the file's name.
  */
-internal fun Closeable.givenPermissions(
-    at: Path,
+private fun askAsCreating(
+    path: Path,
     followLinks: Boolean,
-    permissions: Int,
-): Boolean = try {
-    reachOf(at, followLinks)?.use { it.setPermissions(permissions) } != null
-} catch (e: Exception) {
-    close()
-    throw e
+    mode: Int,
+    held: HeldDescriptor,
+) {
+    val folder = try {
+        Path(readLinkTarget(held.link)).parentOrNull()?.let { fileInfoAt(it) }
+    } catch (_: Exception) {
+        null
+    }
+    val shared = folder?.permissions?.bits?.and(STICKY_BIT) != 0
+    if (!shared) return
+    val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
+    val flags = OpenFlag.WRONLY.bit or OpenFlag.CREAT.bit or OpenFlag.NONBLOCK.bit or noFollow
+    when (val asked = holdFile(path, flags, mode)) {
+        is FileHold.Held -> asked.descriptor.close()
+        is FileHold.Refused -> throw asked.failure(path, followLinks)
+        FileHold.NotText -> Unit
+    }
+}
+
+/** `01000`: in a folder with it, only an entry's owner may rename or remove it. */
+private const val STICKY_BIT = 0b001_000_000_000
+
+/** This refusal as java.nio throws it for an open of [path]. */
+private fun FileHold.Refused.failure(
+    path: Path,
+    followLinks: Boolean,
+): IOException {
+    val file = path.toNio().toString()
+    return when (errno) {
+        Errno.EACCES.valueHere() -> AccessDeniedException(file)
+        Errno.ENOENT.valueHere() -> NoSuchFileException(file)
+        Errno.EEXIST.valueHere() -> FileAlreadyExistsException(file)
+        Errno.ELOOP.valueHere() if !followLinks -> IOException("$words (NOFOLLOW_LINKS specified)")
+        else -> FileSystemException(file, null, words)
+    }
+}
+
+private fun replacedMeanwhile(path: Path) =
+    FileSystemException(path.toNio().toString(), null, "replaced while it was being opened")
+
+/** Removes the file made at [path] while it is still the one [key] tells. */
+private fun removeQuietly(
+    path: Path,
+    key: FileKey?,
+) {
+    if (key != null && fileKeyOrNull(path, followLinks = false) == key) deleteQuietly(path)
+}
+
+private fun deleteQuietly(path: Path) {
+    try {
+        fileCalls.delete(path, mustExist = false)
+    } catch (_: Exception) {
+        // The failure that led here is the one to tell.
+    }
+}
+
+/** [openReached] where nothing can be held, the file reached by its name for each call. */
+private fun openByPath(
+    path: Path,
+    followLinks: Boolean,
+    permissions: Int?,
+    newMode: Int,
+    use: OpenedFor,
+): Reached {
+    val nio = path.toNio()
+    if (use.regularOnly) {
+        val type = typeOrNull(path, followLinks)
+        // A link that is not followed is left to the open to refuse.
+        if (type != null && type != FileType.Symlink && type != FileType.Regular) throw NotRegularFileFailure(type)
+    }
+    val creating = if (use.mustBeNew) StandardOpenOption.CREATE_NEW else StandardOpenOption.CREATE
+    val options = use.options + creating + linkOptions(followLinks)
+    val open = { FileChannel.open(nio, options, *creationAttributes(permissions ?: newMode)) }
+    // Java cannot ask a channel for its file key, so the path's is read before the open, of a file made first.
+    val key = if (use.keyed) {
+        if (keyAt(path, followLinks) == PathKey.Missing) open().close()
+        (keyAt(path, followLinks) as? PathKey.Found)?.key
+    } else {
+        null
+    }
+    val channel = open()
+    val reach = FileReach(path, held = null)
+    try {
+        if (permissions != null) reach.setPermissions(permissions)
+    } catch (e: Exception) {
+        channel.close()
+        throw e
+    }
+    return Reached(channel, reach, key)
 }
