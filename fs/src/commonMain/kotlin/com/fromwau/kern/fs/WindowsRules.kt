@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Component
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.WindowsPrefix
@@ -32,6 +33,29 @@ internal fun windowsTicksOf(time: Instant): Long? {
     if (zero || seconds !in 0..<Long.MAX_VALUE / TICKS_PER_SECOND) return null
     return seconds * TICKS_PER_SECOND + time.nanosecondsOfSecond / NANOS_PER_TICK
 }
+
+/** The failure a Win32 call on [about] reported through the error [code] it left, led by that path. */
+internal fun windowsFailure(
+    code: UInt,
+    about: Path,
+): OsCallFailure = OsCallFailure(windowsCause(code, about), about, "windows error $code")
+
+/**
+ * The cause of the error [code] a Win32 call on [about] left. `ERROR_INVALID_NAME` on a name with a trailing separator
+ * is [SystemCause.NotFound]: Windows answers it there for a name that is not a folder (MS-FSA 2.1.5.1), where POSIX
+ * answers `ENOTDIR`. Any other code, and that one on any other name, is what [SystemCause.ofWindowsError] says.
+ */
+internal fun windowsCause(
+    code: UInt,
+    about: Path,
+): SystemCause =
+    if (code == ERROR_INVALID_NAME && about.hasTrailingSeparator) {
+        SystemCause.NotFound
+    } else {
+        SystemCause.ofWindowsError(code)
+    }
+
+private const val ERROR_INVALID_NAME = 123u
 
 /**
  * The full path [full], as `GetFullPathNameW` gives it, behind the `\\?\` prefix that lifts the 260-character limit:

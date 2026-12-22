@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -32,6 +33,12 @@ class WindowsRulesTest {
         val path = named(Flavour.Windows, 0xED, 0xA0, 0x80, 0xED, 0xB0, 0x80)
 
         assertEquals(Err(FileError.InvalidName(path, NameProblem.NotWtf8)), path.refusedName())
+    }
+
+    @Test
+    fun `ERROR_INVALID_NAME on a name with a trailing separator is NotFound and on any other name Other`() {
+        assertEquals(SystemCause.NotFound, windowsCause(123u, Path("C:\\a\\file.txt\\", Flavour.Windows)))
+        assertEquals(SystemCause.Other, windowsCause(123u, Path("C:\\a\\file.txt", Flavour.Windows)))
     }
 
     @Test

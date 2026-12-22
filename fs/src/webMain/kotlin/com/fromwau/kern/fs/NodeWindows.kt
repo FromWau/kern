@@ -3,7 +3,6 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.HostOs
-import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 
@@ -69,11 +68,11 @@ internal const val ERROR_LOCK_VIOLATION = 33
 /** `ERROR_DIR_NOT_EMPTY`, which a POSIX rename onto a folder that holds entries answers. */
 internal const val ERROR_DIR_NOT_EMPTY = 145
 
-/** The failure a Win32 call on [about] reported through the error [code] it left, as mingw's `windowsFailure`. */
+/** [windowsFailure] of the error [code] a [WindowsCalls] call answered. */
 internal fun windowsFailure(
     code: Int,
     about: Path,
-): OsCallFailure = OsCallFailure(SystemCause.ofWindowsError(code.toUInt()), about, "windows error $code")
+): OsCallFailure = windowsFailure(code.toUInt(), about)
 
 /**
  * [path] as the wide Windows calls take it, as mingw's `windowsName` spells it: made full by [calls], behind `\\?\`,
