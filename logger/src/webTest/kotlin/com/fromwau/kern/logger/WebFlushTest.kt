@@ -289,6 +289,26 @@ class WebFlushTest {
     }
 
     @Test
+    fun `awaitClosed closes every sink even when their writes take longer than its timeout`() = runTest {
+        val sinks = List(3) {
+            Recorder(
+                "slow $it",
+                onWrite = {
+                    val until = TimeSource.Monotonic.markNow() + 250.milliseconds
+                    while (until.hasNotPassedNow()) continue
+                },
+            )
+        }
+        sinks.forEach { val _ = logger.addOrFail(it) }
+        log.i { "entry" }
+
+        assertEquals(Ok(Unit), logger.awaitClosed(100.milliseconds))
+
+        assertEquals(List(3) { listOf("entry") }, sinks.map { it.messages })
+        assertEquals(List(3) { 1 }, sinks.map { it.closes })
+    }
+
+    @Test
     fun `under Wait a full queue drops at once`() {
         val sink = Recorder(capacity = 2, drop = DropPolicy.Wait(20.seconds))
         val installed = logger.addOrFail(sink)

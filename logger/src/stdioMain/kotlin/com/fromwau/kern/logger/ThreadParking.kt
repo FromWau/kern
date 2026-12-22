@@ -7,6 +7,8 @@ import kotlinx.atomicfu.locks.ExperimentalThreadBlockingApi
 import kotlinx.atomicfu.locks.ParkingHandle
 import kotlinx.atomicfu.locks.ParkingSupport
 
+internal actual val hasThreads: Boolean = true
+
 internal actual fun currentParkableThread(): ParkableThread = HandleThread(ParkingSupport.currentThreadHandle())
 
 private class HandleThread(private val handle: ParkingHandle) : ParkableThread {

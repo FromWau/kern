@@ -2,6 +2,7 @@ package com.fromwau.kern.logger
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlin.time.Duration
+import kotlin.time.TimeMark
 
 /** Writes one line about the logger's own failure where an operator looks first: standard error. */
 internal expect fun reportToStandardError(message: String)
@@ -20,12 +21,14 @@ internal fun reportToStandardErrorOrDrop(message: String) {
  */
 internal expect fun sinkDispatcher(): CoroutineDispatcher
 
+/** Whether a sink runs on another thread than its caller, which can then wait for it: not on JS and Wasm. */
+internal expect val hasThreads: Boolean
+
 /**
- * Runs [block] to completion on this thread, or returns null at once where a thread cannot wait (JS, Wasm). An
- * interrupt (JVM) cancels [block] and runs it again from its start, so it must end by a deadline fixed outside it and
- * not by a timeout of its own. The interrupt is set again once it has finished.
+ * Blocks the calling thread until [isDone], which whoever makes it true follows with an unpark of [thread], or until
+ * [limit]. An interrupt (JVM) does not end this and is set again after it.
  */
-internal expect fun <T> runBlockingOrNull(block: suspend () -> T): T?
+internal expect fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: () -> Boolean)
 
 /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
 internal expect var currentWriter: InstalledSink?

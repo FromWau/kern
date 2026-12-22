@@ -1,21 +1,15 @@
 package com.fromwau.kern.logger
 
-import kotlinx.coroutines.runBlocking
+import kotlin.time.TimeMark
 
-internal actual fun <T> runBlockingOrNull(block: suspend () -> T): T? {
-    // runBlocking ends at once on an interrupted thread, so the interrupt is put off until the block has finished.
-    var interrupted = Thread.interrupted()
-    try {
-        while (true) {
-            try {
-                return runBlocking { block() }
-            } catch (_: InterruptedException) {
-                interrupted = true
-            }
-        }
-    } finally {
-        if (interrupted) Thread.currentThread().interrupt()
+internal actual fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: () -> Boolean) {
+    var interrupted = false
+    while (!isDone() && limit.hasNotPassedNow()) {
+        thread.park(-limit.elapsedNow())
+        // An interrupted thread does not park, so the interrupt is put off until the wait is over.
+        if (Thread.interrupted()) interrupted = true
     }
+    if (interrupted) Thread.currentThread().interrupt()
 }
 
 internal actual fun threadMayWait(): Boolean = !Thread.currentThread().isInterrupted

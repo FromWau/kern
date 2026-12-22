@@ -288,14 +288,14 @@ public class InstalledSink internal constructor(
      *   included.
      */
     public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
-        if (isDone) return closeResult(listOf(Named(name, closeErrors(SinkError.ClosedAlready))))
+        if (isDone) return owner.closeResultOf(listOf(CloseEnd(this, SinkError.ClosedAlready)))
         val closing = Closing(
             listOf(this),
             callingHere = sinksWaitingForThisThread(),
             timeout,
             once = { currentLife !is Life.Running.Active },
         )
-        return closeResult(closing.block())
+        return owner.closeResultOf(closing.block())
     }
 
     override fun toString(): String = "InstalledSink(name=$name, state=${state.value}, queued=$queued)"
@@ -466,22 +466,24 @@ public class InstalledSink internal constructor(
     /** How many entries the sink lost since the last flush or close, but for those a close reported as pending. */
     internal fun takeLostSinceReport(): Long = lostSinceReport.exchange(0)
 
+    /** What the logger keeps of the sink's loss for the next flush, once the sink is done. Guarded by its lock. */
+    internal var keptLoss: KeptLoss? = null
+
     /** How many entries the sink lost since it was added, those a close dropped included. */
     internal val lostInAll: Long
         get() = lostSinceAdded.load() + lock.withLock { droppedByClose }
 
     /**
-     * What a close reports for this sink: [failure], then [SinkError.Lost] with every entry lost since it was added,
-     * those dropped by closes up to [closeDrops] included. A flush after this reports only what is lost from now on.
+     * What a close that ended with [end] reports for this sink: its failure, then [SinkError.Lost] with every entry
+     * lost since it was added. A flush after this reports only what is lost from now on, so this is for the thread
+     * that returns the result: a close nobody waits for any more must leave the loss to the next flush.
      */
-    internal fun closeErrors(
-        failure: SinkError?,
-        closeDrops: Long = lock.withLock { droppedByClose },
-    ): List<SinkError> {
+    internal fun closeErrors(end: CloseEnd): List<SinkError> {
+        val closeDrops = end.closeDrops ?: lock.withLock { droppedByClose }
         // Reset before reading: a loss racing this call then reaches the next flush as well, rather than no flush.
         lostSinceReport.store(0)
         val lost = lostSinceAdded.load() + closeDrops
-        return listOfNotNull(failure, lost.takeIf { it > 0 }?.let(SinkError::Lost))
+        return listOfNotNull(end.failure, lost.takeIf { it > 0 }?.let(SinkError::Lost))
     }
 
     /** Counts entries [sink] lost by itself, such as the lines of a deleted file, in health and the next gap entry. */
@@ -565,17 +567,18 @@ public class InstalledSink internal constructor(
     /**
      * Waits until [deadline] for everything [wait] covers, drops what is left, and has the worker close the sink; with
      * [once], not again if nothing was written since its last close. On a thread of the logger's own, so nothing the
-     * sink does holds up another sink's close. The close was called from inside calls into [callers]. Returns what the
-     * close reports for the sink.
+     * sink does holds up another sink's close. The close was called from inside calls into [callers].
      */
     internal fun startClosing(
         wait: Wait,
         deadline: TimeMark,
         once: Boolean,
         callers: List<InstalledSink>,
-    ): Deferred<List<SinkError>> =
+    ): Deferred<CloseEnd> =
         scope.async(sinkDispatcher()) {
             val drained = awaitDrained(wait, deadline, retryFailureEndsWait = false) == null
+            // Without the limits below, which another sink's write could use up on the one thread there is.
+            if (!hasThreads) return@async closeHere(wait, deadline, once, callers)
             // What this close drops is reported as its TimedOut; what earlier closes dropped, as lost.
             val earlierCloseDrops = lock.withLock { droppedByClose }
             val givenUp = if (drained) null else giveUpQueue { target -> awaitSettled(target, deadline) }
@@ -588,7 +591,7 @@ public class InstalledSink internal constructor(
             }
             // Mostly the last thing an app does, which must not end before the line is out.
             givenUp?.report?.let { report -> withTimeoutOrNull(-limit.elapsedNow()) { report.join() } }
-            closeErrors(failureOf(request, givenUp), earlierCloseDrops)
+            CloseEnd(this@InstalledSink, failureOf(request, givenUp), earlierCloseDrops)
         }
 
     /** [startClosing] where a thread cannot wait: writes and closes on this one. */
@@ -597,7 +600,7 @@ public class InstalledSink internal constructor(
         deadline: TimeMark,
         once: Boolean,
         callers: List<InstalledSink>,
-    ): List<SinkError> {
+    ): CloseEnd {
         val drained = isSettled(wait.target) || writeHere(wait, deadline) == null
         val earlierCloseDrops = lock.withLock { droppedByClose }
         val givenUp = if (drained) null else giveUpQueue {}
@@ -605,7 +608,7 @@ public class InstalledSink internal constructor(
         val request = requestClose(once, callers)
         // The sink's handle before this one may still be calling it.
         if (predecessor?.isCompleted != false) asWorker { closeIfRequested() }
-        return closeErrors(failureOf(request, givenUp), earlierCloseDrops)
+        return CloseEnd(this, failureOf(request, givenUp), earlierCloseDrops)
     }
 
     private fun failureOf(request: CloseRequest, givenUp: GivenUp?): SinkError? {
@@ -1160,7 +1163,10 @@ public class InstalledSink internal constructor(
     }
 
     /** What a flush or close waits for on one sink: [target] settled, unless a write fails past [failures]. */
-    internal class Wait(val sink: InstalledSink, val target: Long, val failures: Long)
+    internal class Wait(val sink: InstalledSink, val target: Long, val failures: Long) {
+        val isOver: Boolean
+            get() = sink.isSettled(target)
+    }
 
     internal companion object {
         /**

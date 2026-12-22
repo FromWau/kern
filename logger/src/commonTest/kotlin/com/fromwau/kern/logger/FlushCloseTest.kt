@@ -422,4 +422,29 @@ class FlushCloseTest {
         assertEquals(mapOf("dropped" to 1L), gap.fields)
         assertEquals(0, sink.writesAfterClose)
     }
+
+    @Test
+    fun `a negative timeout closes an idle sink as a timeout of zero does`() = runTest {
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink)
+
+        assertEquals(Ok(Unit), logger.close((-10).seconds))
+        assertEquals(1, sink.closes)
+        assertEquals(Ok(Unit), logger.awaitClosed((-10).seconds))
+        assertEquals(2, sink.closes)
+        assertEquals(Ok(Unit), installed.close((-10).seconds))
+        assertEquals(3, sink.closes)
+    }
+
+    @Test
+    fun `an endless timeout is allowed`() = runTest {
+        val sink = Recorder()
+        val _ = logger.addOrFail(sink)
+        logger.tag("app").i { "line" }
+
+        assertEquals(Ok(Flushed.FullyWritten), logger.flush(Duration.INFINITE))
+        assertEquals(Ok(Unit), logger.close(Duration.INFINITE))
+        assertEquals(Ok(Unit), logger.awaitClosed(Duration.INFINITE))
+        assertEquals(listOf("line"), sink.messages)
+    }
 }

@@ -5,53 +5,96 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * How a close of [sink] ended.
+ *
+ * @param failure what went wrong, if anything.
+ * @param closeDrops how many entries closes dropped that this one reports as lost; null for all of them.
+ */
+internal class CloseEnd(
+    val sink: InstalledSink,
+    val failure: SinkError?,
+    val closeDrops: Long? = null,
+)
 
 /**
  * One close of [sinks], covering what is queued as it is made on the thread that calls it. Each sink drains and closes
  * by itself on threads of the logger's own, so the caller only waits, and never past [timeout] and a short grace.
  *
  * @param callingHere the sinks the close came from the inside of, which it must neither wait for nor call.
- * @param alsoReported what the close reports besides.
  * @param once whether a sink is not closed again when nothing was written since its last close.
  */
 internal class Closing(
     private val sinks: List<InstalledSink>,
     private val callingHere: List<InstalledSink>,
     timeout: Duration,
-    private val alsoReported: List<Named<List<SinkError>>> = emptyList(),
     private val once: (InstalledSink) -> Boolean,
 ) {
-    private val deadline: TimeMark = TimeSource.Monotonic.markNow() + timeout
+    private val deadline: TimeMark = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
     private val waits = sinks.filter { it !in callingHere }.associateWith { it.beginWait() }
-    private val started: List<Deferred<List<SinkError>>> by lazy(LazyThreadSafetyMode.NONE) {
-        sinks.map { sink ->
-            waits[sink]?.let { sink.startClosing(it, deadline, once(sink), callingHere) } ?: CompletableDeferred(leftOpen(sink))
-        }
-    }
 
     /** Blocks until the sinks are closed; where a thread cannot wait, closes them on this one. */
-    fun block(): List<Named<List<SinkError>>> = runBlockingOrNull { awaitStarted() }
-        ?: named { sink -> waits[sink]?.let { sink.closeHere(it, deadline, once(sink), callingHere) } ?: leftOpen(sink) }
+    fun block(): List<CloseEnd> {
+        if (!hasThreads) {
+            return sinks.map { sink ->
+                waits[sink]?.let { sink.closeHere(it, deadline, once(sink), callingHere) } ?: leftOpen(sink)
+            }
+        }
+        val closes = start()
+        parkUntilEnded(closes, outerLimit(deadline))
+        return ends(closes)
+    }
 
-    suspend fun await(): List<Named<List<SinkError>>> {
+    suspend fun await(): List<CloseEnd> {
         // Before any suspension, so a caller cancelled at once has still asked for the close.
-        val _ = started
+        val closes = start()
         // Off the caller's dispatcher, so the timeout runs in real time even under a test's virtual clock.
-        return withContext(sinkDispatcher()) { awaitStarted() }
+        withContext(sinkDispatcher()) {
+            if (hasThreads) {
+                val _ = withTimeoutOrNull(-outerLimit(deadline).elapsedNow()) { closes.joinAll() }
+            } else {
+                // No sink can hang while this thread waits, only have used up the time of the others.
+                closes.joinAll()
+            }
+        }
+        return ends(closes)
     }
 
-    private suspend fun awaitStarted(): List<Named<List<SinkError>>> {
-        // Each ends by itself within one grace. The second is for one held up by a lock that this thread holds, as in
-        // code resumed in place inside a change of the sink's state.
-        val _ = withTimeoutOrNull(CLOSE_GRACE * 2 - deadline.elapsedNow()) { started.forEach { it.join() } }
-        val closed = started.map { if (it.isCompleted) it.await() else null }
-        return named { sink -> closed[sinks.indexOf(sink)] ?: listOf(SinkError.TimedOut(sink.queued)) }
+    private fun start(): List<Deferred<CloseEnd>> = sinks.map { sink ->
+        waits[sink]?.let { sink.startClosing(it, deadline, once(sink), callingHere) }
+            ?: CompletableDeferred(leftOpen(sink))
     }
 
-    private fun leftOpen(sink: InstalledSink) = sink.closeErrors(SinkError.TimedOut(sink.queued))
+    private fun ends(closes: List<Deferred<CloseEnd>>): List<CloseEnd> =
+        sinks.mapIndexed { i, sink -> closes[i].resultOrNull() ?: leftOpen(sink) }
 
-    private inline fun named(errorsOf: (InstalledSink) -> List<SinkError>): List<Named<List<SinkError>>> =
-        sinks.map { Named(it.name, errorsOf(it)) } + alsoReported
+    private fun leftOpen(sink: InstalledSink) = CloseEnd(sink, SinkError.TimedOut(sink.queued))
 }
+
+/**
+ * How long a flush or close waits at most. What it started ends by itself within one [CLOSE_GRACE]; the second is for
+ * one held up by a lock that this thread holds, as in code resumed in place inside a change of the sink's state.
+ */
+internal fun outerLimit(deadline: TimeMark): TimeMark = deadline + CLOSE_GRACE * 2
+
+/**
+ * Blocks this thread until every one of [jobs] has ended, or until [limit]. It parks rather than call runBlocking,
+ * which inside another runBlocking runs that one's coroutines, and with them code of the app's that may never return.
+ */
+internal fun parkUntilEnded(jobs: List<Job>, limit: TimeMark) {
+    val thread = currentParkableThread()
+    val wakes = jobs.map { job -> job.invokeOnCompletion { thread.unpark() } }
+    parkUntil(thread, limit) { jobs.all { it.isCompleted } }
+    wakes.forEach { it.dispose() }
+}
+
+/** What this ended with, or null while it has not. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun <T> Deferred<T>.resultOrNull(): T? =
+    if (isCompleted && getCompletionExceptionOrNull() == null) getCompleted() else null
