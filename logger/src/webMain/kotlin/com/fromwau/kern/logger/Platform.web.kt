@@ -14,7 +14,7 @@ internal actual fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: (
 // One thread, and a sink's write never suspends, so no other write can run while this is set.
 internal actual var currentWriter: InstalledSink? = null
 
-internal actual var isReadingFields: Boolean = false
+internal actual var fieldsRun: FieldsRun? = null
 
 internal actual fun threadMayWait(): Boolean = false
 

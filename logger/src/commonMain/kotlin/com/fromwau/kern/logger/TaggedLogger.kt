@@ -207,13 +207,16 @@ public class TaggedLogger internal constructor(
      * Calls add up. On a key in several of them, the later call wins, and the fields passed with the entry win over all.
      * This logger itself stays as it was.
      *
-     * @param fields run once for each entry some sink takes, or that a hold keeps, on the thread that logs it. The
-     *   entry copies the map. A throw from this block is caught and logged with its stack trace; the logger never
-     *   throws. The entry is still logged, with `<fields threw ...>` under the key `fields` and every other field. An
-     *   entry this block logs itself carries the fields of its own call alone.
+     * @param fields run once for each entry some sink takes, or that a hold keeps, on the thread that logs it, and on
+     *   one thread at a time. Read values that are already there; do not wait in it for another thread or coroutine,
+     *   nor for a lock a thread may hold while it logs. The entry copies the map. A throw from this block is caught and
+     *   logged with its stack trace; the logger never throws. The entry is still logged, with `<fields threw ...>`
+     *   under the key `fields` and every other field. An entry logged while this block is running already does not run
+     *   it again, and has `<fields skipped, ...>` there: at once on the thread that runs it, and on another one when it
+     *   has not returned after about 100 ms.
      */
     public fun fields(fields: () -> Map<String, Any?>): TaggedLogger =
-        TaggedLogger(tag, logger, bound?.plus(fields) ?: BoundFields(listOf(fields)))
+        TaggedLogger(tag, logger, bound?.plus(fields) ?: BoundFields(listOf(FieldsBlock(fields))))
 
     /**
      * Whether an entry logged at [level] right now would build its message: when some configured sink takes [level] for

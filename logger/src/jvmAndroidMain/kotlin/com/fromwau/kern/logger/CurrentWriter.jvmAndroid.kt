@@ -6,8 +6,8 @@ internal actual var currentWriter: InstalledSink?
     get() = writer.get()
     set(value) = writer.set(value)
 
-private val readingFields = ThreadLocal<Boolean?>()
+private val runOfFields = ThreadLocal<FieldsRun?>()
 
-internal actual var isReadingFields: Boolean
-    get() = readingFields.get() == true
-    set(value) = readingFields.set(value)
+internal actual var fieldsRun: FieldsRun?
+    get() = runOfFields.get()
+    set(value) = runOfFields.set(value)

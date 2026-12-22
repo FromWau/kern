@@ -154,15 +154,11 @@ class BoundFieldsTest {
     }
 
     @Test
-    fun `an entry logged by a fields block carries its own fields alone`() = runTest {
+    fun `an entry a fields block logs through its own logger says that its fields were skipped`() = runTest {
         val _ = logger.addOrFail(sink)
-        var log = logger.tag("Checkout")
-        val other = logger.tag("Session").fields {
-            log.d { "reading the session" }
-            mapOf("session" to "s1")
-        }
-        log = log.fields {
-            other.d("cached" to true) { "reading the request" }
+        lateinit var log: TaggedLogger
+        log = logger.tag("Checkout").fields { mapOf("host" to "a") }.fields {
+            log.d("cached" to true) { "reading the request" }
             mapOf("request" to "r1")
         }
 
@@ -170,15 +166,63 @@ class BoundFieldsTest {
         log.i { "second" }
         val _ = logger.awaitFlushed()
 
+        val inside = mapOf<String, Any?>("host" to "a", "fields" to FIELDS_SKIPPED, "cached" to true)
+        val outside = mapOf<String, Any?>("host" to "a", "request" to "r1")
         assertEquals(
             listOf(
-                "reading the request" to mapOf<String, Any?>("cached" to true),
-                "first" to mapOf<String, Any?>("request" to "r1"),
-                "reading the request" to mapOf<String, Any?>("cached" to true),
-                "second" to mapOf<String, Any?>("request" to "r1"),
+                "reading the request" to inside,
+                "first" to outside,
+                "reading the request" to inside,
+                "second" to outside,
             ),
             sink.received.map { it.message to it.fields },
         )
+        assertEquals(emptyList(), reports)
+    }
+
+    @Test
+    fun `an entry a fields block logs through another logger has the fields of that one`() = runTest {
+        val _ = logger.addOrFail(sink)
+        lateinit var checkout: TaggedLogger
+        val session = logger.tag("Session").fields {
+            checkout.d { "from the session" }
+            mapOf("session" to "s1")
+        }
+        checkout = logger.tag("Checkout").fields {
+            session.d { "from the checkout" }
+            mapOf("request" to "r1")
+        }
+
+        checkout.i { "paid" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals(
+            listOf<Pair<String, Map<String, Any?>>>(
+                "from the session" to mapOf("fields" to FIELDS_SKIPPED),
+                "from the checkout" to mapOf("session" to "s1"),
+                "paid" to mapOf("request" to "r1"),
+            ),
+            sink.received.map { it.message to it.fields },
+        )
+    }
+
+    @Test
+    fun `a fields block that logs through a new logger with itself ends`() = runTest {
+        val _ = logger.addOrFail(sink)
+        var runs = 0
+        fun logWithNew(message: String) {
+            logger.tag("app").fields {
+                if (++runs < 100) logWithNew("nested")
+                mapOf("run" to true)
+            }.i { message }
+        }
+
+        logWithNew("start")
+        val _ = logger.awaitFlushed()
+
+        assertEquals(MAX_NESTED_RUNS, runs)
+        assertEquals("start", sink.messages.last())
+        assertEquals(mapOf<String, Any?>("fields" to FIELDS_SKIPPED), sink.received.first().fields)
     }
 
     @Test

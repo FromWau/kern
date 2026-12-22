@@ -492,9 +492,16 @@ public class Logger {
             reports += throwReport("the fields of an entry tagged \"$tag\" threw", e)
             fieldsThrew(e)
         }
-        val kept = bound?.with(own) { e ->
-            reports += throwReport("the fields of an entry tagged \"$tag\" threw", e)
-        } ?: own
+        val kept = bound?.with(
+            own,
+            onThrow = { e -> reports += throwReport("the fields of an entry tagged \"$tag\" threw", e) },
+            onStuck = {
+                reportFailure(
+                    "a fields block of the logger tagged \"$tag\" kept another thread waiting that logs through it, " +
+                        "whose entry has none of its fields; a fields block must not wait for other threads",
+                )
+            },
+        ) ?: own
 
         val writer = currentWriter
         var waits: WaitsForRoom? = null

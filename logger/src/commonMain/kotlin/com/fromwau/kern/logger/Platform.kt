@@ -33,8 +33,8 @@ internal expect fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: (
 /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
 internal expect var currentWriter: InstalledSink?
 
-/** Whether a block of [TaggedLogger.fields] is running on this thread. */
-internal expect var isReadingFields: Boolean
+/** The innermost run of a [TaggedLogger.fields] block on this thread; null outside of one. */
+internal expect var fieldsRun: FieldsRun?
 
 /** Whether the calling thread can wait: never on JS and Wasm, nor while it is interrupted on the JVM. */
 internal expect fun threadMayWait(): Boolean
