@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.printed
@@ -109,7 +111,7 @@ internal fun Path.walkTopDownWith(
         is Result.Success -> looked.value
         is Result.Error -> return looked
     }
-    val excluded = when (val resolved = exclude.realPaths(lookups, linksByPlace = !symlinks.followsLinks())) {
+    val excluded = when (val resolved = exclude.realPaths(this, lookups, linksByPlace = !symlinks.followsLinks())) {
         is Result.Success -> resolved.value
         is Result.Error -> return resolved
     }
@@ -127,18 +129,21 @@ internal fun Path.walkTopDownWith(
 
 /**
  * The real path of each of these that something is at, or the first error resolving one gave otherwise. With
- * [linksByPlace], a symlink stands for its own place, the real path of its folder joined with its name.
+ * [linksByPlace], a symlink stands for its own place, the real path of its folder joined with its name. [root] is that
+ * of the walk they are left out of.
  */
 private fun Set<Path>.realPaths(
+    root: Path,
     lookups: WalkLookups,
     linksByPlace: Boolean,
 ): Result<Set<Path>, FileError> {
     val places = mutableSetOf<Path>()
     val asGiven = mutableSetOf<Path>()
+    val spelling = ListedSpelling(lookups) { lookups.realOrNull(root) ?: root }
     for (path in this) {
         // Refused first, so a native lookup never reads a path holding a NUL as the shorter one before it.
         val byPlace = linksByPlace && path.refusedPath() == null && lookups.isLink(path)
-        val resolved = if (byPlace) lookups.ownPlaces(path) else lookups.placesOf(path)
+        val resolved = if (byPlace) lookups.ownPlaces(path, spelling) else lookups.placesOf(path, spelling)
         when (resolved) {
             is Result.Success -> {
                 places += resolved.value.places
@@ -151,8 +156,11 @@ private fun Set<Path>.realPaths(
 }
 
 /** Where the symlink [link] itself is: each real path of the folder it is in, joined with its name. */
-private fun WalkLookups.ownPlaces(link: Path): Result<PlacesFound, FileError> =
-    placesOf(link.folderOrDot()).map { above ->
+private fun WalkLookups.ownPlaces(
+    link: Path,
+    spelling: ListedSpelling,
+): Result<PlacesFound, FileError> =
+    placesOf(link.folderOrDot(), spelling).map { above ->
         val own = above.places.mapTo(mutableSetOf()) { it.entry(link.nameOrEmpty()) }
         PlacesFound(own, asGiven = own)
     }
@@ -162,6 +170,9 @@ private fun Symlinks.followsLinks(): Boolean = this == Symlinks.Inside || this =
 
 /** The lookups a walk makes of each entry it lists, which a test can count or make a change between. */
 internal interface WalkLookups {
+    /** Whether a real path has each name as its folder lists it, rather than as it was asked for. */
+    val tellsListedNames: Boolean get() = true
+
     /** Whether [path] is itself a symlink, as [isSymlink] answers. */
     fun isLink(path: Path): Boolean
 
@@ -199,6 +210,9 @@ internal interface WalkLookups {
 
 /** The lookups of the file system itself. */
 internal object SystemLookups : WalkLookups {
+    // Linux's realpath and kern's own under WASI repeat the name asked for where its folder ignores case.
+    override val tellsListedNames: Boolean = hostOs == HostOs.Windows || hostOs is HostOs.Apple
+
     override fun isLink(path: Path): Boolean = path.isLinkAsNamed()
 
     override fun info(path: Path): Result<FileInfo, FileError.LookupError> = path.info()

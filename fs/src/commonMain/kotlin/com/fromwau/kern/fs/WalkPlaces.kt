@@ -139,9 +139,18 @@ private fun OpenFolder.placeByFoldersAbove(): Path {
 }
 
 /** This name without its case, so names that differ only in that are equal. */
-private fun OsString.folded(): String {
+internal fun OsString.folded(): String {
     val text = toString()
     return CharArray(text.length) { text[it].uppercaseChar().lowercaseChar() }.concatToString()
+}
+
+/** This name with the case of each letter the other way, or null where that is no other name or cannot be told. */
+internal fun OsString.inOtherCaseOrNull(): OsString? {
+    val text = toStringOrNull() ?: return null
+    val other = CharArray(text.length) {
+        if (text[it].isUpperCase()) text[it].lowercaseChar() else text[it].uppercaseChar()
+    }
+    return OsString(other.concatToString()).takeIf { it != this }
 }
 
 private fun OsString.isAscii(): Boolean = encodedBytes().all { it >= 0 }

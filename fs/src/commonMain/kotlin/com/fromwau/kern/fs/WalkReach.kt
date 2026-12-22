@@ -240,7 +240,7 @@ internal class HeldReach(
 }
 
 /** The [names] kept of a listing of a folder that was [folder] then. */
-private class NamesListed(
+internal class NamesListed(
     private val folder: FileInfo,
     val names: Set<OsString>,
 ) {
@@ -359,6 +359,7 @@ internal class PathReach(
     /** Whether the system names real paths here at all, as some Windows volumes do not. */
     private var namesPlaces = true
     private var rootPlace = root
+    private val spelling = ListedSpelling(lookups) { rootPlace }
 
     override fun root(): Result<WalkFolder, FileError> {
         val real = lookups.realOrNull(root)
@@ -399,7 +400,7 @@ internal class PathReach(
         becameLink(lookups)?.let { return it }
         if (!namesPlaces) return null
         val now = lookups.realPath(path).getOrElse { return it }
-        val still = if (viaLink) mayRead(now) else now.inOneForm() == place?.inOneForm()
+        val still = if (viaLink) mayRead(spelling.of(now).getOrElse { now }) else now.isStill(checkNotNull(place))
         return if (still) null else FileError.FolderReplaced(folder())
     }
 
@@ -417,14 +418,18 @@ internal class PathReach(
                 is Result.Success -> FolderOpening.Skipped(WalkSkip.Changed)
             }
         }
-        val still = (!namesPlaces || now.inOneForm() == place.inOneForm()) && (viaLink || !lookups.isLink(path))
+        val still = (!namesPlaces || now.isStill(place)) && (viaLink || !lookups.isLink(path))
         return if (still) null else FolderOpening.Skipped(WalkSkip.Changed)
     }
+
+    /** Whether this real path, asked for now, is [place], as this walk spells it. */
+    private fun Path.isStill(place: Path): Boolean = inOneForm() == place.inOneForm() ||
+        spelling.of(this, known = place).getOrElse { this }.inOneForm() == place.inOneForm()
 
     private fun folder(
         place: Path,
         listing: () -> Result<List<Path>, FileError>,
-    ): WalkFolder = PathWalkFolder(lookups, place, rootPlace, namesPlaces, spellFiles, listing)
+    ): WalkFolder = PathWalkFolder(lookups, place, rootPlace, namesPlaces, spellFiles, spelling, listing)
 }
 
 /** The folder at [place], its entries looked at by their paths, the rest as [PathReach] has it. */
@@ -434,6 +439,7 @@ private class PathWalkFolder(
     private val rootPlace: Path,
     private val namesPlaces: Boolean,
     private val spellFiles: Boolean,
+    private val spelling: ListedSpelling,
     private val listing: () -> Result<List<Path>, FileError>,
 ) : WalkFolder {
     private val real = RealFolder(place)
@@ -451,11 +457,10 @@ private class PathWalkFolder(
         // Worked out from the folder's real path, since resolving every folder from the root again is most of the cost.
         val resolved = if (namesPlaces) lookups.resolvedFrom(real, entry) else null
         // A link may spell what it leads to in another case, which only the system can put right.
-        val spelled = resolved?.takeIf {
-            spellFiles || it.info.type == FileType.Directory || placeFiles && !it.path.isAtOrBelow(rootPlace)
-        }?.let { lookups.realOrNull(it.path) }
-        val place = spelled ?: resolved?.path ?: lookups.realOrNull(entry)
-        val led = resolved?.let { Ok(it.info) } ?: lookups.info(place ?: entry)
+        val spelled = resolved?.takeIf { asksSpelling(it.path, it.info, placeFiles) }
+            ?.let { lookups.realOrNull(it.path) }
+        val told = spelled ?: resolved?.path ?: lookups.realOrNull(entry)
+        val led = resolved?.let { Ok(it.info) } ?: lookups.info(told ?: entry)
         // A link both before and after the lookup of what it leads to, or else what was read may be a file put there.
         if (!lookups.isLink(entry)) return Followed.Changed
         val info = when (led) {
@@ -467,7 +472,16 @@ private class PathWalkFolder(
         if (resolved == null && info.type != FileType.Directory && entry.targetEndsInSeparator()) {
             return Followed.Dangling
         }
-        if (place != null) return Followed.Led(info, place)
+        if (told != null) {
+            if (!asksSpelling(told, info, placeFiles)) return Followed.Led(info, told)
+            val listed = spelling.of(told, known = place).getOrElse { error ->
+                // By a spelling that cannot be told it may lead to what is excluded.
+                if (!spellFiles) return Followed.Led(info, told)
+                val cause = (error as? FileError.Inaccessible)?.cause ?: SystemCause.Other
+                return Followed.Failed(FileError.Inaccessible(entry, cause, null))
+            }
+            return Followed.Led(info, listed)
+        }
         return when (val real = lookups.realPath(entry)) {
             is Result.Success -> Followed.Changed
             // Its target was looked up just now, so what is there has no name.
@@ -476,6 +490,12 @@ private class PathWalkFolder(
             is Result.Error -> Followed.Led(info, place = null, real.error)
         }
     }
+
+    private fun asksSpelling(
+        path: Path,
+        info: FileInfo,
+        placeFiles: Boolean,
+    ): Boolean = spellFiles || info.type == FileType.Directory || placeFiles && !path.isAtOrBelow(rootPlace)
 
     override fun becameLink(entry: Path): Boolean = lookups.isLink(entry)
 
@@ -505,7 +525,10 @@ internal class PlacesFound(
  * The real paths of [path]: as the system resolves it, and as this walk tells the places of what it meets, one the
  * system cannot name too where folders can be held. The two differ where a folder is spelled in another case.
  */
-internal fun WalkLookups.placesOf(path: Path): Result<PlacesFound, FileError.LookupError> {
+internal fun WalkLookups.placesOf(
+    path: Path,
+    spelling: ListedSpelling,
+): Result<PlacesFound, FileError.LookupError> {
     val real = realPath(path)
     val held = try {
         placeByFolders(path)
@@ -513,7 +536,7 @@ internal fun WalkLookups.placesOf(path: Path): Result<PlacesFound, FileError.Loo
         if (real is Result.Error && real.error.isTooLong()) return Err(path.lookupFailure(e))
         null
     }
-    if (held == null) return real.map { PlacesFound(setOf(it)) }
+    if (held == null) return real.map { PlacesFound(setOf(it, spelling.of(it).getOrElse { _ -> it })) }
     return Ok(PlacesFound(held.places + setOfNotNull((real as? Result.Success)?.value), held.asGiven))
 }
 

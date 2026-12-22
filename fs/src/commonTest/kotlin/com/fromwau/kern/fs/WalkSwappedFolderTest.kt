@@ -18,15 +18,6 @@ class WalkSwappedFolderTest {
         dir.deleteTree()
     }
 
-    /** The file system's lookups, but none that holds a folder. */
-    private open class ByPath : WalkLookups by SystemLookups {
-        override fun openFolder(
-            path: Path,
-            followLast: Boolean,
-            toList: Boolean,
-        ): OpenFolder? = null
-    }
-
     @Test
     fun `a folder that is a link only while it is resolved and listed is never listed there`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
@@ -173,7 +164,7 @@ class WalkSwappedFolderTest {
     private fun SwappedTree.realRoot(file: WalkEntry.File): Path =
         if (file.viaLink) root.realPath().assertSuccess() else root
 
-    /** Asserts that no walk in [symlinks] mode that holds folders leaves the tree by a link there for [lengths] calls. */
+    /** Asserts that no walk in [symlinks] mode that holds folders leaves the tree by a link there [lengths] calls. */
     private fun assertHeldNeverLeft(
         symlinks: Symlinks,
         lengths: List<Int>,

@@ -47,6 +47,8 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   differing in case are different files: with `Secret` excluded, a link to `secret` is one.
 - Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,
   a link that spells that name in another way is left out all the same.
+- Under WASI a name spelled in another case is told by listing its folder. One spelled differently in another way, as an
+  accent composed otherwise, is taken for another name, so an excluded file reached by it is not left out.
 - On macOS a link inside the root can be `LeadsOutside` when the root is on the data volume, its real path is within 20
   bytes of the limit of 1024, and a folder above may be searched but not listed: the system then names the folder by
   its `/Users/...` path in one place and by its `/System/Volumes/Data/...` path in the other.

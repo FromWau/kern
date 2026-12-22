@@ -66,6 +66,15 @@ internal class HookedFolders(
     }
 }
 
+/** The file system's own lookups, but none that holds a folder, as on a platform that cannot. */
+internal open class ByPath : WalkLookups by SystemLookups {
+    override fun openFolder(
+        path: Path,
+        followLast: Boolean,
+        toList: Boolean,
+    ): OpenFolder? = null
+}
+
 /** The place of a held folder, but none for [top] and all below it, as past the system's limit on a path. */
 internal fun noPlaceBelow(top: Path): (Path?) -> Path? {
     val real = SystemLookups.realPath(top).assertSuccess()
