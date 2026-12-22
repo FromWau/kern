@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
+import kotlin.time.Duration.Companion.ZERO
 import kotlinx.coroutines.test.runTest
 
 class BoundFieldsTest {
@@ -261,6 +262,20 @@ class BoundFieldsTest {
         val _ = logger.awaitFlushed()
 
         assertEquals(2, sink.received.single { it.message == "second" }.fields["run"])
+    }
+
+    @Test
+    fun `a run that is over but was left on its thread does not keep the block from running`() {
+        val block = FieldsBlock { mapOf("host" to "a") }
+        fieldsRun = FieldsRun(block, outer = null).also { it.isOver = true }
+
+        val fields = try {
+            BoundFields(listOf(block)).with(emptyMap(), FieldsWait(ZERO, onWait = null), onThrow = {}, onSkip = {})
+        } finally {
+            fieldsRun = null
+        }
+
+        assertEquals(mapOf<String, Any?>("host" to "a"), fields)
     }
 
     private data object Refused : ResultError
