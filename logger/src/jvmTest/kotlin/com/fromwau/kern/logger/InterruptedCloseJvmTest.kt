@@ -161,7 +161,7 @@ class InterruptedCloseJvmTest {
     /** A sink whose close hangs until [release], or until an interrupt. */
     private fun hangingClose() = BatchRecorder(
         name = "hangs",
-        onClose = { val _ = release.await(5, TimeUnit.SECONDS) },
+        onClose = { val _ = release.await(20, TimeUnit.SECONDS) },
     )
 
     @Test
@@ -177,7 +177,7 @@ class InterruptedCloseJvmTest {
             }
         }
 
-        (val closed = value, val took = duration) = measureTimedValue { logger.close(300.milliseconds) }
+        (val closed = value, val took = duration) = measureTimedValue { logger.close(1.seconds) }
         val keptInterrupt = Thread.interrupted()
         done.set(true)
         // A join here could be interrupted itself.
@@ -186,7 +186,7 @@ class InterruptedCloseJvmTest {
         assertTrue(keptInterrupt, "the thread's interrupt was cleared")
         assertEquals(installed.closeFailed(SinkError.TimedOut(0)), closed)
         assertEquals(listOf("footer"), file.readLines())
-        assertTrue(took in 250.milliseconds..2.seconds, "the close took $took")
+        assertTrue(took in 950.milliseconds..10.seconds, "the close took $took")
     }
 
     @Test

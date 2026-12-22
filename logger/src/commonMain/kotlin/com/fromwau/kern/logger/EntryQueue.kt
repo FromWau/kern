@@ -104,6 +104,10 @@ internal class EntryQueue(
     val size: Int
         get() = lock.withLock { waiting + (taken.load()?.size ?: 0) }
 
+    /** How many log calls wait for room. */
+    val waitingCalls: Int
+        get() = lock.withLock { callers.size }
+
     /** Where the newest entry queued so far stands, for [isSettled]. */
     val newest: Long
         get() = lock.withLock { newestPosition }

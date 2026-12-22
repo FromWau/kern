@@ -74,8 +74,9 @@ internal class Closing(
     }
 
     private fun ends(closes: List<Deferred<CloseEnd>>): List<CloseEnd> =
-        sinks.mapIndexed { i, sink -> closes[i].resultOrNull() ?: leftOpen(sink) }
+        sinks.mapIndexed { i, sink -> closes[i].resultOrNull() ?: waits[sink]?.let(sink::cutOff) ?: leftOpen(sink) }
 
+    /** The end of a close from inside a call into [sink], which goes on after it. */
     private fun leftOpen(sink: InstalledSink) = CloseEnd(sink, SinkError.TimedOut(sink.queued))
 }
 

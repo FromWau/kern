@@ -24,8 +24,9 @@ public sealed interface SinkError : ResultError {
     /**
      * A close ran out of time with [pending] entries not yet written, a write still running then included. It drops
      * them, each counted once in [SinkHealth.dropped], all but a write still running, which may yet land. The sink is
-     * closed once that write returns. Every later close counts the dropped entries in [Lost]. With none pending,
-     * everything queued was written but the sink's own close did not return in time, or could not start because an
+     * closed once that write returns. In a process that gave the logger no thread in time to drop them, they stay
+     * queued and may yet land too. Every later close counts the dropped entries in [Lost]. With none pending,
+     * nothing is left in the queue but the sink's own close did not return in time, or could not start because an
      * earlier call into the same sink still hangs. It then prints as a sentence saying so.
      *
      * Called from inside the sink's own write, a close cannot wait for that sink. It reports what is queued, drops
@@ -36,7 +37,7 @@ public sealed interface SinkError : ResultError {
             if (pending > 0) {
                 "TimedOut(pending=$pending)"
             } else {
-                "TimedOut(pending=0: everything queued was written, but the sink's close did not return in time)"
+                "TimedOut(pending=0: nothing is left in the queue, but the sink's close did not return in time)"
             }
     }
 
