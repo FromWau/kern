@@ -42,13 +42,33 @@ private data class JsonLine(
     @SerialName("error") val error: String? = null,
 )
 
+internal object TextFormat : LogFormat {
+    private val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
+
+    override fun render(entry: LogEntry): String = entry.toTextLine(localClock)
+
+    override fun toString(): String = "TEXT"
+}
+
+internal object JsonFormat : LogFormat {
+    override fun render(entry: LogEntry): String = entry.toJsonLine()
+
+    override fun toString(): String = "JSON"
+}
+
+/** This entry in [format], or as text when a format that is not kern's throws, which is reported. */
 internal fun LogEntry.render(
     format: LogFormat,
     localClock: LocalClock,
     timestamp: Timestamp,
-): String = when (format) {
-    LogFormat.TEXT -> toTextLine(localClock, timestamp)
-    LogFormat.JSON -> toJsonLine()
+): String {
+    if (format == LogFormat.TEXT) return toTextLine(localClock, timestamp)
+    return try {
+        format.render(this)
+    } catch (e: Throwable) {
+        reportRenderingThrew("the entry: its LogFormat threw", e)
+        toTextLine(localClock, timestamp)
+    }
 }
 
 internal fun LogEntry.toTextLine(localClock: LocalClock, timestamp: Timestamp = Timestamp.On): String = buildString {

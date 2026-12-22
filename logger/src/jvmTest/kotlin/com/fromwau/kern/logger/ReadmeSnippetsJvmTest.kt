@@ -6,10 +6,12 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.onError
+import com.fromwau.kern.terminal.escapeControls
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 
 // The README's snippets, kept here so they compile against the real API and do what the README says.
 class ReadmeSnippetsJvmTest {
@@ -181,6 +183,16 @@ class ReadmeSnippetsJvmTest {
             "WARN    Scanner - skipped a file\n    its name has a line break name=a.txt\\nb.txt dir=C:\\\\logs",
             lines.single(),
         )
+    }
+
+    @Test
+    fun `a short format writes the level and the escaped message`() {
+        val short = LogFormat { entry -> "${entry.level} ${entry.message.escapeControls()}" }
+        Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)))) }.assertSuccess()
+        Log.close().assertSuccess()
+
+        val entry = LogEntry(Instant.fromEpochSeconds(0), "Scanner", LogLevel.INFO, "one\ntwo")
+        assertEquals("INFO one\\ntwo", short.render(entry))
     }
 
     @Test

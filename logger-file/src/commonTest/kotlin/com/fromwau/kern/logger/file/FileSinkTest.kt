@@ -650,6 +650,19 @@ class FileSinkTest {
     }
 
     @Test
+    fun `a file in a format of your own keeps an entry the format throws on as a text line`() {
+        val file = tempPath("own.log")
+        val format = LogFormat { entry -> "${entry.fields.getValue("status")} ${entry.message}" }
+        val _ = logger.addOrFail(FileSink(file, format), SinkConfig(timestamp = Timestamp.Off))
+
+        logger.tag("app").i("status" to 200) { "GET /" }
+        logger.tag("app").i { "no status" }
+        val _ = logger.flush()
+
+        assertEquals(listOf("200 GET /", "INFO    app - no status"), file.lines())
+    }
+
+    @Test
     fun `Timestamp Off starts each text line at the level`() {
         val file = tempPath("journald.log")
         val _ = logger.addOrFail(FileSink(file), SinkConfig(timestamp = Timestamp.Off))

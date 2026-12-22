@@ -101,7 +101,8 @@ Only the file is required. The rest has defaults:
 | `drop`      | `DropPolicy.LeastSevere`     |
 
 `format` is `LogFormat.TEXT` for a person. It is `LogFormat.JSON` for a log shipper, with one object per line. The
-logger's README describes [both](../logger/README.md#line-formats). A log file is never coloured.
+logger's README describes [both](../logger/README.md#line-formats), and how to pass
+[a format of your own](../logger/README.md#a-format-of-your-own). A log file is never coloured.
 
 ### How lines are written
 

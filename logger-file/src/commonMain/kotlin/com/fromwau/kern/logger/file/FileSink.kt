@@ -70,7 +70,7 @@ internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
  * file as dropped.
  *
  * @param path the file to append to.
- * @param format [LogFormat.JSON] for a log shipper, [LogFormat.TEXT] for a person.
+ * @param format [LogFormat.JSON] for a log shipper, [LogFormat.TEXT] for a person, or a [LogFormat] of your own.
  * @param name names the sink in errors and health; unique within a logger's config.
  * @param onFailure what happens to an entry the file refused: retried after a second by default. For a path the user
  *   typed, pass [SinkFailure.Drop], so a path that cannot be opened does not hold up a close for its whole timeout.
