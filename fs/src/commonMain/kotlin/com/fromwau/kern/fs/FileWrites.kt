@@ -949,10 +949,10 @@ internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.type
  * A folder replaces only an empty folder, and only where the OS allows it: one moved onto anything else is
  * [FileError.NotADirectory] naming [target] with what is there, [FileType.Symlink] for a link, whatever it leads to.
  * A [target] with a trailing separator names a folder, so a file or a link moved to it, where no folder is, is
- * [FileError.WriteFailed] with the cause [SystemCause.NotFound], as `rename` refuses it with `ENOTDIR`, or why
- * [target] cannot be looked up, or what [createDirectories] answers for a level above it that is no folder. So is a
- * link to a folder moved as `link/` to where a folder could go, and a folder moved onto one named so. No folder is
- * created then.
+ * [FileError.WriteFailed] with the cause [SystemCause.NotFound], as `rename` refuses it with `ENOTDIR`. Where [target]
+ * cannot be looked up, that is the error, and for a level above it that is no folder what [createDirectories] answers.
+ * A link to a folder moved as `link/` to where a folder could go, and a folder moved onto one named so, are
+ * [FileError.WriteFailed] with the cause [SystemCause.NotFound] too. No folder is created in any of these cases.
  * Nothing at this path is [FileError.NotFound], answered before any folder is created; every other failure is
  * [FileError.WriteFailed] naming [target], since the source is evidently there, except on Windows native, where a
  * link to a folder at [target] that a failed move removed and could not make again is [FileError.RestoreFailed] naming
