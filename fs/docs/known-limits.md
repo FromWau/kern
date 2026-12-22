@@ -82,6 +82,10 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 followed, and what the link leads to is removed. Linux, macOS, iOS, the JVM and Android hold each folder open instead,
 so the link's target is left alone.
 
+**A link switched while an append or a lock opens it.** The open is done again where the link leads now. It can leave an
+empty file where the link led before, when the file there was deleted in that moment. kern leaves that file, since
+another program may have it open by then.
+
 **Links other users leave in `/tmp`.** A write, `openAppend` and a lock refuse one, as
 [Writing](writing.md#links-and-other-files) says.
 
