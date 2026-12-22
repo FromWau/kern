@@ -214,7 +214,10 @@ private fun holdOrMake(
         }
         FileHold.NotText -> return null
     }
-    // Made by another program since it was looked at, or a link that leads to nothing. The system makes its target, since it follows no link another user planted in a
+    // Made by another program since it was looked at, with a mode that may not let this one read it.
+    val found = holdFile(path, finding)
+    if (found is FileHold.Held) return MadeOrFound(found.descriptor, madeAt = null)
+    // A link that leads to nothing. The system makes its target, since it follows no link another user planted in a
     // folder everyone may write (`fs.protected_symlinks`).
     return when (val held = holdFile(path, making, mode)) {
         is FileHold.Held -> MadeOrFound(held.descriptor, madeAt = null)

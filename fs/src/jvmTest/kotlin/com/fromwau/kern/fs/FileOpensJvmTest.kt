@@ -129,6 +129,23 @@ class FileOpensJvmTest {
     }
 
     @Test
+    fun `a file another process made meanwhile is written though it may not be read`() {
+        for (use in listOf(OpenedFor.Writing, OpenedFor.WritingAtEnd, OpenedFor.Appending)) {
+            val file = dir / "file-$use"
+            val steps = OpenSteps(
+                onMissing = {
+                    file.writeRaw("")
+                    file.chmod(0b010_000_000).assertSuccess()
+                },
+            )
+
+            openReached(file, followLinks = true, permissions = null, 0b010_000_000, use, steps).fillAndClose()
+
+            assertEquals(3L, ownFileInfoAt(file).size, "$use")
+        }
+    }
+
+    @Test
     fun `a new file replaced by a link to another one leaves that one as it was`() {
         val victim = dir / "victim"
         victim.writeRaw("kept")
