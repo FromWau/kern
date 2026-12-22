@@ -326,7 +326,7 @@ public class InstalledSink internal constructor(
                 closeIfRequested()
                 // A gap entry still failing is otherwise written with the next batch, which this handle has no more of.
                 giveUpFailedGapEntry()
-                if (callsReturned.complete() && isAbandoned) owner.callsReturned()
+                if (callsReturned.complete() && isAbandoned) owner.pruneDone()
             }
         }
     }
@@ -773,7 +773,7 @@ public class InstalledSink internal constructor(
             stallWatch = null
             true
         }
-        if (abandoned) owner.retirementEnded()
+        if (abandoned) owner.pruneDone()
         return true
     }
 
@@ -807,7 +807,7 @@ public class InstalledSink internal constructor(
             finished
         }
         afterRetiringClose()
-        if (finished) owner.retirementEnded()
+        if (finished) owner.pruneDone()
         return finished
     }
 
