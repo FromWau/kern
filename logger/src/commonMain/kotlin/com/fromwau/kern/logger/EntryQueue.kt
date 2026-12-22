@@ -64,11 +64,13 @@ internal sealed interface Offered {
  *
  * @param onDropped runs for each entry a full or ended queue drops, before a flush or close can see it gone. It runs
  *   under the queue's lock, so it must do no more than count.
+ * @param onTaking runs for each entry the worker or a close takes, before any leaves the queue, for a test to throw in.
  */
 internal class EntryQueue(
     private val capacity: Int,
     private val drop: DropPolicy,
     private val onDropped: () -> Unit,
+    private val onTaking: () -> Unit = {},
 ) {
     // Held for a few steps at a time, with nothing else locked under it and nothing of the user's run.
     private val lock = QueueLock()
@@ -84,6 +86,9 @@ internal class EntryQueue(
     // Log calls waiting for room under DropPolicy.Wait. Room is handed to the first of them as it appears, so while
     // one waits the queue is full.
     private val callers = ArrayDeque<Offered.Waiting>()
+
+    // Where findOldest stands in each line, only while it runs.
+    private val cursors = arrayOfNulls<Node>(lines.size)
     private var takes = 0L
 
     // A log call waited its whole time and the worker took nothing, so none waits again until it does.
@@ -154,24 +159,19 @@ internal class EntryQueue(
      * The batch taken before must be settled.
      */
     fun take(limit: Int): Batch? = lock.withLock {
-        val oldest = oldestLine()?.removeFirst()
+        val oldest = oldestLine()?.first
         if (oldest == null) {
             isWorkerIdle = true
             return null
         }
-        waiting--
-        val entries = if (limit == 1 || waiting == 0) {
-            listOf(oldest.entry)
-        } else {
-            buildList {
-                add(oldest.entry)
-                while (size < limit) add(removeOldest() ?: break)
-            }
-        }
+        // Whatever may fail for want of memory comes before anything leaves the queue.
+        val batch = Batch(findOldest(minOf(limit, waiting)), oldest.position)
+        removeUpToCursors(batch.size)
+        taken.store(batch)
         takes++
         isStuck = false
         admitCallers()
-        Batch(entries, oldest.position).also { taken.store(it) }
+        batch
     }
 
     /** Says [batch] was written or lost. */
@@ -185,7 +185,8 @@ internal class EntryQueue(
 
     /** Takes every waiting entry out, for a caller that counts them as lost itself. */
     fun drain(): List<LogEntry> = lock.withLock {
-        val drained = buildList { while (true) add(removeOldest() ?: break) }
+        val drained = findOldest(waiting)
+        removeUpToCursors(drained.size)
         admitCallers()
         drained
     }
@@ -198,12 +199,17 @@ internal class EntryQueue(
         isEnded = true
         var dropped = 0
         while (true) {
-            val _ = dropAtEnd(removeOldest() ?: break)
+            val line = oldestLine() ?: break
+            val _ = dropAtEnd(line.first!!.entry)
+            val _ = line.removeFirst()
+            waiting--
             dropped++
         }
         while (true) {
-            val caller = callers.removeFirstOrNull() ?: break
-            caller.goOn(dropAtEnd(caller.entry))
+            val caller = callers.firstOrNull() ?: break
+            val outcome = dropAtEnd(caller.entry)
+            val _ = callers.removeFirst()
+            caller.goOn(outcome)
             dropped++
         }
         dropped
@@ -226,7 +232,8 @@ internal class EntryQueue(
     // Everything below runs under lock.
 
     private fun add(entry: LogEntry): Offered.Outcome {
-        lines[entry.level.severity].addLast(Node(entry, ++newestPosition))
+        lines[entry.level.severity].addLast(Node(entry, newestPosition + 1))
+        newestPosition++
         waiting++
         if (!isWorkerIdle) return Offered.Outcome.Queued
         isWorkerIdle = false
@@ -255,25 +262,48 @@ internal class EntryQueue(
     }
 
     private fun countDropped(entry: LogEntry): Offered.Outcome {
-        droppedCount++
-        if (entry.timestamp < droppedFrom) droppedFrom = entry.timestamp
-        if (entry.timestamp > droppedTo) droppedTo = entry.timestamp
-        hasDropped = true
+        val from = minOf(entry.timestamp, droppedFrom)
+        val to = maxOf(entry.timestamp, droppedTo)
         onDropped()
+        droppedCount++
+        droppedFrom = from
+        droppedTo = to
+        hasDropped = true
         return if (droppedCount == 1L) Offered.Outcome.DroppedFirst else Offered.Outcome.Dropped
     }
 
     private fun admitCallers() {
         while (waiting < capacity) {
-            val caller = callers.removeFirstOrNull() ?: return
-            caller.goOn(add(caller.entry))
+            val caller = callers.firstOrNull() ?: return
+            val outcome = add(caller.entry)
+            val _ = callers.removeFirst()
+            caller.goOn(outcome)
         }
     }
 
-    private fun removeOldest(): LogEntry? {
-        val line = oldestLine() ?: return null
-        waiting--
-        return line.removeFirst().entry
+    /** The [count] oldest entries, which stay queued until [removeUpToCursors]. */
+    private fun findOldest(count: Int): List<LogEntry> {
+        lines.forEachIndexed { index, line -> cursors[index] = line.first }
+        return List(count) {
+            onTaking()
+            var next = 0
+            for (index in cursors.indices) {
+                val node = cursors[index] ?: continue
+                if (node.position < (cursors[next]?.position ?: Long.MAX_VALUE)) next = index
+            }
+            val node = cursors[next]!!
+            cursors[next] = node.next
+            node.entry
+        }
+    }
+
+    /** Takes the [count] entries out that [findOldest] just found. */
+    private fun removeUpToCursors(count: Int) {
+        lines.forEachIndexed { index, line ->
+            line.removeUpTo(cursors[index])
+            cursors[index] = null
+        }
+        waiting -= count
     }
 
     private fun oldestLine(): Line? {
@@ -306,6 +336,12 @@ internal class EntryQueue(
             val before = last
             if (before == null) first = node else before.next = node
             last = node
+        }
+
+        fun removeUpTo(node: Node?) {
+            while (first !== node) {
+                val _ = removeFirst()
+            }
         }
 
         fun removeFirst(): Node {
