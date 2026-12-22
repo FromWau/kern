@@ -189,6 +189,48 @@ class WindowsPathRulesTest {
     }
 
     @Test
+    fun `an entry of a verbatim folder is one name whatever separators other than its own it holds`() {
+        val folders = listOf(
+            "\\\\?\\C:\\x",
+            "\\\\?\\C:\\x\\",
+            "\\\\?\\C:\\x/",
+            "\\\\?\\C:",
+            "\\\\?\\UNC\\s\\h\\x",
+        )
+        val names = listOf("a/..", "a/b", "../a", "./a", "a/", "...").map(::OsString)
+
+        for (folder in folders) assertEquals(names, names.map { windows(folder).entry(it).nameOrNull() }, folder)
+        assertEquals("\\\\?\\C:\\x\\a/..", windows("\\\\?\\C:\\x").entry(OsString("a/..")).toString())
+    }
+
+    @Test
+    fun `an empty name and the dot names are joined to a verbatim folder`() = assertEquals(
+        listOf("\\\\?\\C:\\x\\", "\\\\?\\C:\\x", "\\\\?\\C:\\"),
+        listOf("", ".", "..").map { windows("\\\\?\\C:\\x").entry(OsString(it)).toString() },
+    )
+
+    @Test
+    fun `a rest that starts at a root is no network path and joins back to the path`() {
+        val rests = mapOf(
+            "C:\\\\s\\h\\f" to "\\s\\h\\f",
+            "C:\\\\\\s\\h\\f" to "\\s\\h\\f",
+            "C://s/h/f" to "/s/h/f",
+            "C:\\\\.\\COM3" to "\\.\\COM3",
+            "C:\\\\?\\x" to "\\?\\x",
+            "C:\\\\" to "\\",
+        )
+
+        for ((val text = key, val rest = value) in rests) {
+            val below = windows(text).relativeToOrNull(windows("C:"))
+
+            assertEquals(rest, below?.toString(), text)
+            assertEquals(windows(text), windows("C:") / checkNotNull(below), text)
+        }
+        assertEquals("\\s\\h", windows("\\\\?\\C:\\\\s\\h").relativeToOrNull(windows("\\\\?\\C:")).toString())
+        assertEquals("\\\\s\\h\\f", windows("\\\\s\\h\\f").relativeToOrNull(windows("")).toString())
+    }
+
+    @Test
     fun `a rest or a normalised path that starts with a name read as a drive keeps it a name`() {
         assertEquals(".\\c:y", windows("x\\c:y").relativeToOrNull(windows("x")).toString())
         assertEquals(".\\c:\\z", windows("C:c:\\z").relativeToOrNull(windows("C:")).toString())

@@ -64,7 +64,8 @@ public class Path internal constructor(
     /**
      * The rest of this path below [base], as Rust's `strip_prefix` gives it: `b/c` of `/a/b/c` below `/a`, `../b` of
      * `/a/../b` below `/a`, null when [base] does not lead this path. A rest that starts with a name Windows would read
-     * as a drive keeps it a name, where Rust does not: `.\c:y` of `x\c:y` below `x`.
+     * as a drive keeps it a name, where Rust does not: `.\c:y` of `x\c:y` below `x`. One that starts at a root keeps
+     * one separator there, since two would start a network path: `\s\h` of `C:\\s\h` below `C:`.
      */
     public fun relativeToOrNull(base: Path): Path? {
         if (flavour != base.flavour) return null
@@ -72,7 +73,11 @@ public class Path internal constructor(
         val matched = parsed.components.matchedCountOrNull(base.parsed().components) ?: return null
         val start = parsed.restStart(matched, unitCount = units.size)
         val rest = Path(units.copyOfRange(start, maxOf(start, parsed.restEnd())), flavour)
-        return if (parsed.components.getOrNull(matched) is Component.Normal) rest.keptBelow() else rest
+        return when (parsed.components.getOrNull(matched)) {
+            is Component.Normal -> rest.keptBelow()
+            Component.Root -> if (matched > 0) rest.withOneLeadingSeparator() else rest
+            else -> rest
+        }
     }
 
     /**

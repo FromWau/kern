@@ -21,15 +21,18 @@ internal fun Path.pushed(child: Path): Path {
 /**
  * The entry [name] in this folder: `div` for a name taken from a path, a listing or a link, which stays a name where
  * `div` would read it as a drive that replaces this path, so `x` with `c:` is `x\c:`, and `""` with `c:` is `.\c:`.
+ * In a `\\?\` folder, where `/` does not separate, `a/..` stays one name too.
  */
 @InternalKernApi
 public fun Path.entry(name: OsString): Path {
     val child = Path(name, flavour)
     val separator = flavour.separator.code.toByte()
+    val verbatim = parsed().verbatim
+    val isName = child.units.isNotEmpty() && !child.isDotName()
     return when {
-        !child.startsOutside() -> pushed(child)
+        !child.startsOutside() && !(verbatim && isName) -> pushed(child)
         units.isEmpty() -> child.keptBelow()
-        needsSeparator(parsed(), parsed().verbatim) -> Path(units + separator + child.units, flavour)
+        needsSeparator(parsed(), verbatim) -> Path(units + separator + child.units, flavour)
         else -> Path(units + child.units, flavour)
     }
 }
@@ -37,6 +40,16 @@ public fun Path.entry(name: OsString): Path {
 /** This path, which starts with a name, behind `.\` when that name alone would be read as a drive or a root. */
 internal fun Path.keptBelow(): Path =
     if (startsOutside()) Path(".".toUnits() + flavour.separator.code.toByte() + units, flavour) else this
+
+/** This path, which starts at a root, with one separator there instead of several, which may start a network path. */
+internal fun Path.withOneLeadingSeparator(): Path {
+    val afterRoot = units.indexOfFirst { !isSeparator(it, flavour, verbatim = false) }
+    val start = if (afterRoot < 0) units.size else afterRoot
+    return Path(units.copyOfRange(start - 1, units.size), flavour)
+}
+
+/** Whether this path is spelled `.` or `..`, which step to a folder and are no name. */
+private fun Path.isDotName(): Boolean = units.contentEquals(".".toUnits()) || units.contentEquals("..".toUnits())
 
 /** Whether this path starts at a prefix or a root, and so replaces what it is joined to, or part of it. */
 private fun Path.startsOutside(): Boolean = !startsInWorkingDirectory
