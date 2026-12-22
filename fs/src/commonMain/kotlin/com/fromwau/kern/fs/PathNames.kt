@@ -54,7 +54,7 @@ internal fun OsString.nameProblem(
 
 /** Whether this one name reads as a drive under [flavour], as `c:y` does on Windows, so a join leaves the folder. */
 private fun OsString.readsAsDrive(flavour: Flavour): Boolean =
-    !(Path("", flavour) / this).startsInWorkingDirectory
+    flavour == Flavour.Windows && !(Path("", flavour) / this).startsInWorkingDirectory
 
 /** Whether this name leaves no room for the link or claim a stage makes beside it, as [MAX_STAGED_NAME_BYTES] says. */
 internal fun OsString.isTooLongToStage(): Boolean = byteSize() > MAX_STAGED_NAME_BYTES

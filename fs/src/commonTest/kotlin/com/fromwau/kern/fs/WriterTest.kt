@@ -1155,6 +1155,14 @@ class WriterTest {
     }
 
     @Test
+    fun `a Windows link target in the spelling of an NT path never lies below a drive or a share`() {
+        for (root in listOf("D:\\", "\\\\h\\s\\").map(::windows)) {
+            assertEquals(null, linkedNamesBelow(root, root, windows("\\??\\D:\\r\\x")), "$root")
+            assertEquals(listOf(OsString("r")), linkedNamesBelow(root, root, windows("\\r")), "$root")
+        }
+    }
+
+    @Test
     fun `a walk reads a rooted Windows link target from the boundary and refuses a drive relative one`() {
         val boundary = windows("D:\\r")
         fun read(target: String): String? = linkSteps(boundary, windows("D:\\r\\s"), windows(target))

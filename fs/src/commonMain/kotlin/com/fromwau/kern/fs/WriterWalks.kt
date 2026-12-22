@@ -229,6 +229,8 @@ internal class LinkSteps(
     val fromBoundary: Boolean,
 )
 
+private val NT_PREFIX = OsString("??")
+
 /**
  * How [target], the target of a link in the folder [from], goes on below [boundary]: from [boundary] when it starts at
  * a root, which on Windows is the one of [from] for `\x`, and from [from] when it is relative. Null when it starts at a
@@ -241,6 +243,8 @@ internal fun linkSteps(
 ): LinkSteps? {
     val names = target.steps()
     if (target.startsInWorkingDirectory) return LinkSteps(names, fromBoundary = false)
+    // Windows calls may take `\??\E:\x` as a path on drive E, and no name there can hold a `?`.
+    if (!target.isAbsolute && names.firstOrNull() == NT_PREFIX) return null
     val top = boundary.steps()
     val below = rootAfterLink(from.root(), target) == boundary.root() && names.take(top.size) == top
     return if (below) LinkSteps(names.drop(top.size), fromBoundary = true) else null

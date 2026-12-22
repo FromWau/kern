@@ -74,4 +74,17 @@ class MoveSwapsTest {
         Path("$folder/").moveTo(Path("${dir / "y"}/")).assertSuccess()
         assertEquals("a", (dir / "y" / "a.txt").readRaw())
     }
+
+    @Test
+    fun `a folder named with a trailing separator replaces an empty folder`() {
+        if (underWasi || testHostOs == HostOs.Windows) return println(NO_SEPARATOR_IN_RENAMES)
+        val folder = dir / "x"
+        createDirectoriesRaw(folder)
+        (folder / "a.txt").writeRaw("a")
+        createDirectoriesRaw(dir / "empty")
+
+        Path("$folder/").moveTo(Path("${dir / "empty"}/")).assertSuccess()
+
+        assertEquals("a", (dir / "empty" / "a.txt").readRaw())
+    }
 }
