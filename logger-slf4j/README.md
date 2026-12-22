@@ -59,7 +59,7 @@ log.atWarn().addMarker(MarkerFactory.getMarker("SLOW")).addKeyValue("ms", 1200).
 |-----------------------------------|---------------------------------------------------------------------------------|
 | the logger's name                 | `tag`, as given: for a class its full name, `com.example.db.Pool`               |
 | the message and its `{}` arguments | `message`, formatted by SLF4J on the thread that logs; `null` for a null message |
-| a throwable after the arguments   | `throwable`                                                                     |
+| a throwable as the last argument  | `throwable`                                                                     |
 | `addKeyValue`                     | a field for each, with its value as passed                                      |
 | a marker                          | the field `marker`: its name, or a list when the call has several               |
 | the `MDC` of the thread           | a field for each value                                                          |

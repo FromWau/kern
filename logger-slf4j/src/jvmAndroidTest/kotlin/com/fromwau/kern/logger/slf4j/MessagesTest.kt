@@ -8,6 +8,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.slf4j.LoggerFactory
+import org.slf4j.MarkerFactory
 
 class MessagesTest {
     private val log = LoggerFactory.getLogger("app.Service")
@@ -48,6 +49,19 @@ class MessagesTest {
             listOf("failed", "failed a", "failed a b", "failed", "failed a"),
             written.map { it.message },
         )
+        written.forEach { assertSame(cause, it.throwable) }
+    }
+
+    @Test
+    fun `a throwable as the only argument belongs to the entry`() {
+        val sink = onlySink()
+
+        log.error("failed", cause as Any)
+        log.error("failed {}", cause as Any)
+        log.error(MarkerFactory.getMarker("AUDIT"), "failed", cause as Any)
+
+        val written = sink.written()
+        assertEquals(listOf("failed", "failed {}", "failed"), written.map { it.message })
         written.forEach { assertSame(cause, it.throwable) }
     }
 
