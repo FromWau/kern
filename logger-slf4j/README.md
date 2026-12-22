@@ -41,6 +41,8 @@ dependencies {
 - `runtimeOnly` is enough. SLF4J finds the module by itself, and the module has no API.
 - It is a provider for SLF4J 2.0 and brings `slf4j-api` 2.0 along at runtime. A library built against SLF4J 1.7 works
   with that too.
+- An app that runs on the module path needs the JVM flag `--add-modules ALL-MODULE-PATH`. Without it the first
+  `LoggerFactory.getLogger` throws `NoClassDefFoundError`.
 - It logs to the global `Log`, not to a `Logger()` of your own.
 - Needs what [every kern module needs](../README.md#requirements).
 
