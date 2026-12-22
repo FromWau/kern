@@ -746,9 +746,12 @@ private fun WalkEntry.Skipped.holdsNothing(): Boolean = when (why) {
     else -> false
 }
 
-/** Whether this link's target leaves [source] by its names at any step, as an absolute target always does. */
-private fun WalkEntry.Link.leadsOutOf(source: Path): Boolean =
-    target.isAbsolute || linkedNamesBelow(source, path.folderOrNull() ?: source, target) == null
+/**
+ * Whether this link's target leaves [source] by its names at any step. One that is not relative always does, since its
+ * copy would lead back into [source] at best.
+ */
+internal fun WalkEntry.Link.leadsOutOf(source: Path): Boolean =
+    !target.startsInWorkingDirectory || linkedNamesBelow(source, path.folderOrNull() ?: source, target) == null
 
 /** Whether this path, or a folder it lies in, is named like a write's leftover. */
 private fun Path.isInLeftover(): Boolean = ancestors().any { it.nameOrEmpty().isLeftoverName() }

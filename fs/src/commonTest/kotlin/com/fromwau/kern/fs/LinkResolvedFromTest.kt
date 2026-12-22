@@ -184,6 +184,25 @@ class LinkResolvedFromTest {
     }
 
     @Test
+    fun `the names of a link target are read from its root or else from the folder of the link`() {
+        val folder = Path("D:\\r\\s", Flavour.Windows)
+        val root = Path("D:\\", Flavour.Windows)
+        fun after(target: String): Path? = folderAfterLink(folder, Path(target, Flavour.Windows))
+
+        assertEquals(listOf(root, root), listOf("\\foo", "D:\\foo").map(::after))
+        assertEquals(Path("E:\\", Flavour.Windows), after("E:\\foo"))
+        assertEquals(folder, after("..\\foo"))
+        assertNull(after("C:foo"))
+    }
+
+    @Test
+    fun `a Windows link target rooted on no drive leads to the drive of its link`() {
+        val link = Path("D:\\r\\s\\l", Flavour.Windows)
+
+        assertEquals(Path("D:\\foo", Flavour.Windows), linkedPath(link, Path("\\foo", Flavour.Windows)))
+    }
+
+    @Test
     fun `a Windows link target ending in a backslash leads only to a folder`() {
         assertEquals(listOf(CURRENT_DIR), folderOnlyEnd(OsString("app.png\\"), Flavour.Windows))
     }

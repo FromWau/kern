@@ -286,10 +286,19 @@ internal fun rootAfterLink(
     root: Path,
     target: Path,
 ): Path? = when {
-    target.isAbsolute -> target.ancestors().last()
+    target.isAbsolute -> target.root()
     target.hasRoot || target.startsInWorkingDirectory -> root
     else -> null
 }
+
+/**
+ * The folder the names of a link's [target] are read from, for a link in [folder]: a root when [target] starts at one,
+ * [folder] otherwise; null where [rootAfterLink] knows none.
+ */
+internal fun folderAfterLink(
+    folder: Path,
+    target: Path,
+): Path? = rootAfterLink(folder.root(), target)?.let { root -> if (target.hasRoot) root else folder }
 
 /** Where [target], as the link at [link] holds it, leads: a relative [target] is read from the link's folder. */
 internal fun linkedPath(
@@ -345,7 +354,7 @@ public fun Path.linksOnTheWay(): List<Path>? {
         return emptyList()
     }
     val names = ArrayDeque(start.steps())
-    var current = start.ancestors().last()
+    var current = start.root()
     val links = mutableListOf<Path>()
     while (names.isNotEmpty()) {
         val next = current.entry(names.removeFirst())
@@ -358,8 +367,9 @@ public fun Path.linksOnTheWay(): List<Path>? {
         }
         links += next
         if (links.size > LINKS_FOLLOWED) return null
+        // Nothing here knows the working directory of a drive, which `C:x` is read from, so the way ends at this link.
+        current = folderAfterLink(current, target) ?: return links
         names.addAll(0, target.steps())
-        if (target.isAbsolute) current = target.ancestors().last()
     }
     return links
 }
@@ -376,7 +386,7 @@ internal fun Path.windowsLinkFailure(): SystemCause? {
     } catch (_: Exception) {
         return null
     }
-    var root = start.ancestors().last()
+    var root = start.root()
     val pending = ArrayDeque(start.steps())
     val names = mutableListOf<OsString>()
     var followed = 0
@@ -620,7 +630,7 @@ internal fun resolvedFrom(
     val names = folder.names.toMutableList()
     val pending = ArrayDeque<OsString>()
     var followed = 0
-    var root = folder.path.ancestors().last()
+    var root = folder.path.root()
     fun pathOf(names: List<OsString>) = names.fold(root) { path, name -> path.entry(name) }
     fun follow(at: Path): Boolean {
         if (++followed > LINKS_FOLLOWED) return false

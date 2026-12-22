@@ -70,7 +70,7 @@ internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
         return null
     }
     val names = ArrayDeque(start.steps() + folderOnlyEnd(toOsString()))
-    var current = start.ancestors().last()
+    var current = start.root()
     var followed = 0
     while (names.isNotEmpty()) {
         val next = current.entry(names.removeFirst())
@@ -89,8 +89,8 @@ internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
                     return null
                 }
                 val targetPath = Path(target)
+                current = folderAfterLink(current, targetPath) ?: return null
                 names.addAll(0, targetPath.steps() + folderOnlyEnd(target))
-                if (targetPath.isAbsolute) current = targetPath.ancestors().last()
             }
             !last && !found.isDirectory -> return SystemCause.NotFound
             else -> current = next

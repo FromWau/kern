@@ -15,6 +15,9 @@ import com.fromwau.kern.text.InternalKernApi
 @InternalKernApi
 public fun Path.folderOrNull(): Path? = parentOrNull()?.takeUnless { it.components().isEmpty() }
 
+/** What this path is read from: the root of an absolute one, such as `/` or `D:\`. */
+internal fun Path.root(): Path = ancestors().last()
+
 /** The folder this path is in, `.` for a bare name. */
 internal fun Path.folderOrDot(): Path = folderOrNull() ?: Path(".")
 

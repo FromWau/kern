@@ -63,6 +63,26 @@ class MirrorTest {
         return Mirrored(path, path)
     }
 
+    // Parsed Windows paths alone: nothing here reaches the system.
+    @Test
+    fun `a Windows link leads out of the source unless its target is relative and stays below it`() {
+        val source = Path("D:\\src", Flavour.Windows)
+        fun leadsOut(target: String): Boolean {
+            val relative = Path("sub\\l", Flavour.Windows)
+            return WalkEntry.Link(source / relative, relative, Path(target, Flavour.Windows)).leadsOutOf(source)
+        }
+
+        val expected = mapOf(
+            "..\\a.txt" to false,
+            "..\\..\\a.txt" to true,
+            "D:\\src\\a.txt" to true,
+            "\\src\\a.txt" to true,
+            "\\foo" to true,
+            "C:foo" to true,
+        )
+        assertEquals(expected, expected.mapValues { (val target = key) -> leadsOut(target) })
+    }
+
     @Test
     fun `an outputOf rename lists the source path and its output in copied and then in unchanged`() {
         root.makeFolders()

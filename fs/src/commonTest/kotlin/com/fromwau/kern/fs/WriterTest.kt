@@ -22,6 +22,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
 
 class WriterTest {
@@ -31,6 +32,8 @@ class WriterTest {
     private val writer = rootPath.writer().assertSuccess()
     private val root = rootPath.realPath().assertSuccess()
     private val outsideReal = outside.realPath().assertSuccess()
+
+    private fun windows(text: String): Path = Path(text, Flavour.Windows)
 
     @AfterTest
     fun cleanUp() {
@@ -1120,6 +1123,52 @@ class WriterTest {
         }
         assertEquals(expected, checked)
         assertEquals(expected, followed)
+    }
+
+    // Parsed Windows paths alone: nothing here reaches the system.
+    @Test
+    fun `a Windows link target rooted on no drive is judged from the root of the drive its link is on`() {
+        val root = windows("D:\\r")
+        val sub = windows("D:\\r\\s")
+        fun below(target: String): List<String>? =
+            linkedNamesBelow(root, sub, windows(target))?.map { it.toString() }
+
+        val expected = mapOf(
+            "\\foo" to null,
+            "/foo" to null,
+            "\\rr\\x" to null,
+            "\\r\\..\\r\\x" to null,
+            "\\" to null,
+            "\\r\\x" to listOf("x"),
+            "\\r" to emptyList(),
+            "D:\\r\\x" to listOf("x"),
+            "E:\\r\\x" to null,
+            "..\\x" to listOf("x"),
+            "..\\..\\x" to null,
+            "D:x" to null,
+            "C:x" to null,
+        )
+        assertEquals(expected, expected.mapValues { (val target = key) -> below(target) })
+        val share = windows("\\\\h\\s\\r")
+        assertEquals(listOf(OsString("x")), linkedNamesBelow(share, share, windows("\\r\\x")))
+        assertEquals(null, linkedNamesBelow(share, share, windows("\\x")))
+    }
+
+    @Test
+    fun `a walk reads a rooted Windows link target from the boundary and refuses a drive relative one`() {
+        val boundary = windows("D:\\r")
+        fun read(target: String): String? = linkSteps(boundary, windows("D:\\r\\s"), windows(target))
+            ?.let { "${it.names.joinToString("/")} from the ${if (it.fromBoundary) "boundary" else "folder"}" }
+
+        val expected = mapOf(
+            "\\r\\x" to "x from the boundary",
+            "D:\\r\\x" to "x from the boundary",
+            "..\\x" to "../x from the folder",
+            "\\foo" to null,
+            "C:foo" to null,
+            "D:foo" to null,
+        )
+        assertEquals(expected, expected.mapValues { (val target = key) -> read(target) })
     }
 
     @Test
