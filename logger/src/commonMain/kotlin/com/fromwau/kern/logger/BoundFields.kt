@@ -6,7 +6,9 @@ import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.fetchAndUpdate
 import kotlin.concurrent.atomics.update
+import kotlin.reflect.KClass
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
@@ -32,8 +34,8 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
 
     /**
      * What each block returns for one entry, and then [own], a later value of a key replacing an earlier one. A block
-     * that throws or is skipped leaves a placeholder. A throw is told to [onThrow], and to [onStuck] the first time a
-     * block is skipped because another thread did not get out of it.
+     * that throws or is skipped leaves a placeholder. [onThrow] is told the first throw of each class from a block, and
+     * [onStuck] the first time a block is skipped because another thread did not get out of it.
      */
     inline fun with(
         own: Map<String, Any?>,
@@ -45,7 +47,7 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
             try {
                 if (!block.addTo(all, onStuck)) all += skippedFields
             } catch (e: Throwable) {
-                onThrow(e)
+                if (block.isNewThrow(e)) onThrow(e)
                 all += fieldsThrew(e)
             }
         }
@@ -69,6 +71,7 @@ internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
     private val stuck = AtomicLong(0)
     private val wasStuck = AtomicBoolean(false)
     private val waiting = AtomicReference<List<ParkableThread>>(emptyList())
+    private val thrown = AtomicReference<Set<KClass<*>>>(emptySet())
 
     /** Adds what the block returns to [all]; false when it is skipped. */
     inline fun addTo(
@@ -89,6 +92,12 @@ internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
             end()
         }
         return true
+    }
+
+    /** Whether no throw of [e]'s class came from this block before, for at most [MAX_THROW_REPORTS] classes. */
+    fun isNewThrow(e: Throwable): Boolean {
+        val before = thrown.fetchAndUpdate { if (it.size < MAX_THROW_REPORTS) it + e::class else it }
+        return before.size < MAX_THROW_REPORTS && e::class !in before
     }
 
     /** Begins a run once no other is under way; false when one is stuck. */

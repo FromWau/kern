@@ -226,6 +226,28 @@ class BoundFieldsTest {
     }
 
     @Test
+    fun `a block that keeps throwing is reported once for each kind of throw and marks every entry`() = runTest {
+        val _ = logger.addOrFail(sink)
+        var runs = 0
+        val log = logger.tag("app").fields {
+            if (runs++ % 2 == 0) error("no request") else throw NoSuchElementException("no user")
+        }
+        val derived = log.fields { emptyMap() }
+
+        repeat(50) {
+            log.i { "entry" }
+            derived.i { "entry" }
+        }
+        val _ = logger.awaitFlushed()
+
+        val entries = sink.received.filter { it.tag == "app" }
+        assertEquals(100, entries.size)
+        assertEquals(100, entries.count { "threw" in it.fields["fields"].toString() })
+        assertEquals(2, sink.received.count { it.tag == INTERNAL_TAG })
+        assertEquals(2, reports.size, "$reports")
+    }
+
+    @Test
     fun `a block that threw runs again for the next entry`() = runTest {
         val _ = logger.addOrFail(sink)
         var runs = 0

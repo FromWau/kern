@@ -51,8 +51,11 @@ internal const val MAX_BATCH = 256
  */
 internal val CLOSE_GRACE: Duration = 250.milliseconds
 
-/** How many different throws one sink reports from rendering and givenUp; past that they only flood the others. */
-private const val MAX_THROW_REPORTS = 64
+/**
+ * How many different throws one sink reports from rendering and givenUp, and one [FieldsBlock] from its runs; past that
+ * they only flood the others.
+ */
+internal const val MAX_THROW_REPORTS = 64
 
 /** One call into a sink, told apart from the next even when a retry writes the same [batch]; null for a close. */
 private class SinkCall(val batch: Batch?) {

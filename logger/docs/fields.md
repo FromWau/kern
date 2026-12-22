@@ -29,9 +29,9 @@ The logger you called it on stays as it was. Hand the new one to the code that w
 - Calls add up: `log.fields { a }.fields { b }` adds both. On a key in both, the later `fields` wins. The fields of the
   log call itself win over all.
 
-A throw from the block is caught. It is written with its stack trace to standard error and to the sinks, as a message
-block's is. The entry is still logged with its other fields, and has `fields=<fields threw IllegalStateException>` in
-place of the missing ones.
+A throw from the block is caught. It is written with its stack trace to standard error and to the sinks, once for each
+class of throw from this block, so a block that always throws does not flood the log. Each entry is still logged with its
+other fields, and has `fields=<fields threw IllegalStateException>` in place of the missing ones.
 
 ## What a block may do
 
