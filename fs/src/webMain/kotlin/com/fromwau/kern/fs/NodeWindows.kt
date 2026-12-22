@@ -294,4 +294,4 @@ internal fun openWindows(ffi: JsAny): FfiOpening = js(
 )
 
 /** The Windows calls on a Windows host with `node:ffi`, and null anywhere else, where Node's own calls are made. */
-internal fun nodeWindowsHere(os: HostOs = hostOs): WindowsCalls? = if (os == HostOs.Windows) nodeWindowsOrNull else null
+internal fun nodeWindowsHere(): WindowsCalls? = if (hostOs == HostOs.Windows) nodeWindowsOrNull else null
