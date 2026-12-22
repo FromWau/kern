@@ -304,9 +304,11 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
   failure, with the root as its `path` and an empty `relative`.
 - What `enter` throws ends the iteration.
 - An entry whose path is past the system's limit, `PATH_MAX`, is a failure `Inaccessible(cause = NameTooLong)`. That limit
-  is 4096 bytes on Linux.
-- A short link to a folder past that limit is followed under `Anywhere`. Under `Inside`, or with an `exclude`, it is
-  the same failure, since the walk cannot tell where it leads. [Known limits](known-limits.md) says what macOS does.
+  is 4096 bytes on Linux and 1024 on macOS and iOS.
+- A folder whose real path is past that limit, reached by a shorter path through a link, is walked like any other. The
+  walk works out where it is from folders it holds open, so `Inside` and `exclude` hold there too.
+- Where it cannot tell, as on Node.js on macOS, such a folder is the same failure and is not entered.
+  [Known limits](known-limits.md) says more.
 - In a mirror, the folders above such an entry are still made in `dst`.
 - On Android 8 and 9 (API 26 to 28), a walk holds each folder through a descriptor that a program started with
   native `fork` and `exec` during the walk inherits. Programs started through `ProcessBuilder` or `Runtime.exec` do
