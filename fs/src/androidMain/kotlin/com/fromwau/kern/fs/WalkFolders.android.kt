@@ -22,17 +22,16 @@ internal actual fun openFolder(
     return HeldProcFolder(holdNumbered(path, followLast, toList), path)
 }
 
-/** The folder at [path] held open as [openFolder] opens one, for its descriptor's number; [about] names a failure. */
+/** The folder at [path] held open as [openFolder] opens one, for its descriptor's number. */
 private fun holdNumbered(
     path: Path,
     followLast: Boolean,
     toList: Boolean,
-    about: Path = path,
 ): ParcelFileDescriptor {
     val text = path.toStringOrNull() ?: return holdByNio(path, followLast)
     val flags = if (toList) FOLDER_OPEN else PIN_OPEN
     val following = if (followLast) flags and OpenFlag.NOFOLLOW.bit.inv() else flags
-    return numbered(osCall(about) { Os.open(text, following, 0) })
+    return numbered(osCall(path) { Os.open(text, following, 0) })
 }
 
 internal actual fun holdDescriptor(
@@ -40,11 +39,11 @@ internal actual fun holdDescriptor(
     about: Path,
 ): HeldDescriptor {
     val held = try {
-        holdNumbered(at, followLast = false, toList = false, about)
+        holdNumbered(at, followLast = false, toList = false)
     } catch (e: Exception) {
         // As ENOENT, ENOTDIR and ELOOP are typed.
         val moved = e is FolderMoved || e.ioCause() == SystemCause.NotFound || e.ioCause() == SystemCause.Loop
-        throw if (moved) LevelMoved(about) else e
+        throw if (moved) LevelMoved(about) else e.renamed(from = at, to = about)
     }
     return HeldDescriptor(held.fd) { closeQuietly(held) }
 }

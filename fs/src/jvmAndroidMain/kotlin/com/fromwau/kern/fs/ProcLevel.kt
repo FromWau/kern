@@ -11,7 +11,10 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
+import java.nio.file.FileSystemLoopException
 import java.nio.file.NoSuchFileException
+import java.nio.file.NotDirectoryException
+import java.nio.file.NotLinkException
 import kotlin.time.Instant
 import kotlinx.io.Buffer
 
@@ -238,7 +241,7 @@ internal class ProcLevel(
 }
 
 /** This failure as the same one met below [to], where it names a path below [from]. */
-private fun Exception.renamed(
+internal fun Exception.renamed(
     from: Path,
     to: Path,
 ): Exception {
@@ -276,6 +279,9 @@ private fun FileSystemException.renamed(
         is NoSuchFileException -> NoSuchFileException(file, other, reason)
         is FileAlreadyExistsException -> FileAlreadyExistsException(file, other, reason)
         is DirectoryNotEmptyException -> DirectoryNotEmptyException(file)
+        is FileSystemLoopException -> FileSystemLoopException(file)
+        is NotDirectoryException -> NotDirectoryException(file)
+        is NotLinkException -> NotLinkException(file, other, reason)
         is AtomicMoveNotSupportedException -> AtomicMoveNotSupportedException(file, other, reason)
         else -> FileSystemException(file, other, reason)
     }
