@@ -93,9 +93,10 @@ fun Path.stamp(): Result<FileStamp, FileError.LookupError>
 - Where you do not want that, check `fileType(followLinks = false)` first. It answers `Symlink` for any link.
 - `Path.writer()` on a dangling link makes the folder it leads to the same way.
 - **A link another user left in a folder such as `/tmp` is refused** as `Inaccessible` with the cause `Denied`, by a
-  write, a copy onto it and `Path.writer()`. Such a folder is sticky and writable by everyone. Only your own links and
-  those of the folder's owner are followed there, at the path itself and at each link it leads through. Linux keeps
-  the same rule as `fs.protected_symlinks`; kern keeps it on macOS, iOS and Android too, and where Linux has it off.
+  write, a copy onto it, `Path.writer()` and `openAppend`, and by a lock as `LockFailed` with that cause. Such a folder
+  is sticky and writable by everyone. Only your own links and those of the folder's owner are followed there, at the
+  path itself and at each link it leads through. Linux keeps the same rule as `fs.protected_symlinks`; kern keeps it on
+  macOS, iOS and Android too, and where Linux has it off.
 - Anything at the path that is not a regular file is `NotRegularFile`, as for a read.
 
 ### A backup a killed write left
