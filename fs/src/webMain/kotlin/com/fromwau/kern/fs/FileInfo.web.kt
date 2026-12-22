@@ -33,14 +33,38 @@ private inline fun <T> nodeLookup(
 }
 
 /**
- * This failure of a lookup, or on a Windows [os] for a not-found the cause [windowsLinkFailure] finds: libuv answers
- * ENOENT there for links that go round, as its stat treats a missing name as final, and for a link above the root,
- * which Windows refuses with `ERROR_INVALID_REPARSE_DATA`. A lookup that succeeds reads no link.
+ * This failure of a lookup, or on a Windows [os] for a not-found the cause [walk] finds: libuv answers ENOENT there
+ * for links that go round, as its stat treats a missing name as final, and for a link above the root, which Windows
+ * refuses with `ERROR_INVALID_REPARSE_DATA`. A lookup that succeeds reads no link, nor does a missing name in a folder
+ * reached through none, which [walk] would read one link per name to find no cause for.
  */
-internal fun OsCallFailure.withLinkFailureOn(os: HostOs): OsCallFailure {
+internal fun OsCallFailure.withLinkFailureOn(
+    os: HostOs,
+    walk: (Path) -> SystemCause? = Path::windowsLinkFailure,
+): OsCallFailure {
     if (os != HostOs.Windows || ioCause != SystemCause.NotFound) return this
-    val cause = path.windowsLinkFailure() ?: return this
+    if (path.missingWithNoLinkOnTheWay()) return this
+    val cause = walk(path) ?: return this
     return OsCallFailure(cause, path, words, errno, this)
+}
+
+/**
+ * Whether this path, read by its names as Windows reads it, is a missing name in a folder that is its own real path,
+ * so no link is on the way: two calls, where the walk reads one link per name.
+ */
+private fun Path.missingWithNoLinkOnTheWay(): Boolean = try {
+    val named = fromWorkingDirectory().byNames()
+    val folder = named.parentOrNull()
+    folder != null && realPath(folder) == folder && named.isMissing()
+} catch (_: Exception) {
+    false
+}
+
+private fun Path.isMissing(): Boolean = try {
+    val _ = nodeCall(this) { nodeFs.lstatSync(toNodeBuffer(), bigintStats) }
+    false
+} catch (e: OsCallFailure) {
+    e.ioCause == SystemCause.NotFound
 }
 
 internal actual fun writeLastModified(

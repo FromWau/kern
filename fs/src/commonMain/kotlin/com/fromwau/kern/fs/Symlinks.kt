@@ -540,7 +540,7 @@ private class Canonical(
 }
 
 /** This path, taken from the working directory when relative, throwing why the working directory cannot be had. */
-private fun Path.fromWorkingDirectory(): Path =
+internal fun Path.fromWorkingDirectory(): Path =
     if (isAbsolute) this else realPath(Path(".")) / this
 
 /** Whether the system's own calls take `..` by name before any link is followed, as Win32 and WASI runtimes do. */
