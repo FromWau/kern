@@ -89,6 +89,50 @@ class WalkExcludedNamesTest {
         assertEquals(3, lists, "one for the excluded file, one for the links and one to walk it")
     }
 
+    /** Whether a name in another case is another name here, as a folder that cannot be listed has to show. */
+    private fun heedsCase(): Boolean = !(dir / "BIG").exists()
+
+    @Test
+    fun `in a folder that may only be searched a link to a name without an ASCII letter is followed`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (!heedsCase()) return println("skipped: names differing in case are one file here")
+        val names = listOf("日本", "é", "ÆØÅ", "123")
+        for (name in names) (big / name).writeRaw(name)
+        for (name in names) links.make(dir / "to $name", Path("big") / name)
+        for (excluded in listOf("Geheim", "Café")) {
+            val secret = (big / excluded).writeRaw("secret")
+            big.withMode(0b001_001_001, stillWorks = { big.list() is Result.Success }) {
+                for (system in listOf(SystemLookups, ByPath())) {
+                    val files = dir.walkTopDownWith(system, exclude = setOf(secret)).assertSuccess()
+                        .mapNotNull { (it as? Result.Success)?.value as? WalkEntry.File }.map { "${it.relative}" }
+
+                    val what = "without $excluded by ${system::class.simpleName}"
+                    assertEquals(names.map { "to $it" }.toSet(), files.toSet(), what)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a mirror below a folder that may only be searched copies what links to names without an ASCII letter`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (!heedsCase()) return println("skipped: names differing in case are one file here")
+        val home = dir / "home"
+        val source = home / "ann" / "src"
+        val target = home / "ann" / "backup"
+        for (folder in listOf(source, target, home / "日本")) createDirectoriesRaw(folder)
+        (home / "日本" / "f").writeRaw("f")
+        links.make(source / "folder", Path("../../日本"))
+        links.make(source / "file", Path("../../日本/f"))
+
+        home.withMode(0b001_001_001, stillWorks = { home.list() is Result.Success }) {
+            val report = target.writer().assertSuccess().use { source.mirrorTo(it, Symlinks.Anywhere).assertSuccess() }
+
+            assertEquals(emptyList(), report.failures)
+            assertEquals(listOf("f", "f"), listOf(target / "file", target / "folder" / "f").map { it.readRaw() })
+        }
+    }
+
     @Test
     fun `in a folder that may not be listed only a link that may lead to an excluded file is a failure`() {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)

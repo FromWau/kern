@@ -62,13 +62,14 @@ internal class ListedSpelling(
     ): OsString? {
         val keyOf = { other: OsString -> lookups.keyOrNull(folder.entry(other)) }
         val key = keyOf(name) ?: return null
-        val same = excludedIn[folder]?.sameFile(name) { keyOf(it) == key }
+        val excluded = excludedIn[folder] ?: return name
+        val same = excluded.sameFile(name) { keyOf(it) == key }
         if (same != null) {
             val info = lookups.ownInfo(folder.entry(name)).getOrElse { return null }
             return same.takeIf { info.type == FileType.Directory || info.links == 1 }
         }
         val isAnother = listingOf(folder)?.holdsFileOf(name, keyOf)
-            ?: name.showsCaseHeeded { lookups.ownInfo(folder.entry(it)) is Result.Error }
+            ?: excluded.showCaseHeeded(name) { lookups.ownInfo(folder.entry(it)) is Result.Error }
         return name.takeIf { isAnother }
     }
 
@@ -212,6 +213,16 @@ internal class ExcludedNames(private val names: Set<OsString>) {
         isSame: (OsString) -> Boolean,
     ): OsString? = (inCase(name) + beyondCase(name)).firstOrNull(isSame)
 
+    /** Whether one of these showed that their folder heeds case, or null while none was asked. */
+    private var heedsCase: Boolean? = null
+
+    /** Whether [name], or else one of these that is there, shows that their folder heeds case. */
+    fun showCaseHeeded(
+        name: OsString,
+        isMissing: (OsString) -> Boolean,
+    ): Boolean = name.showsCaseHeeded(isMissing) ||
+        heedsCase ?: names.any { !isMissing(it) && it.showsCaseHeeded(isMissing) }.also { heedsCase = it }
+
     /** Whether [name] is one of these. */
     operator fun contains(name: OsString): Boolean = name in names
 
@@ -230,7 +241,7 @@ internal class ExcludedNames(private val names: Set<OsString>) {
             listing()
         } catch (e: Exception) {
             val isAnother = key != null && same == null && inCase(name).isEmpty() &&
-                name.showsCaseHeeded { folder.isMissing(it) }
+                showCaseHeeded(name) { folder.isMissing(it) }
             return if (isAnother) name else throw e
         }
         if (name in listed) {
