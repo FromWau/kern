@@ -171,6 +171,8 @@ class WalkLookupsTest {
 
         val walked = at(link, walk(Symlinks.AsLinks, through = through))
 
+        // Where the failed read itself says that no link is there, nothing is looked up after it.
+        if (!swappedBack) return assertEquals(changedAt(link), walked)
         val allowed = listOf(
             changedAt(link),
             listOf(Ok(WalkEntry.Link(link, Path("a"), Path("missing")))),
@@ -409,6 +411,7 @@ class WalkLookupsTest {
 
         val walked = at(link, walk(Symlinks.Inside, through = through))
 
+        assertTrue(retargeted)
         val allowed = listOf(
             listOf(Ok(WalkEntry.Skipped(link, Path("a"), WalkSkip.LeadsOutside))),
             listOf(Ok(walkedFile(link, Path("a"), size = 1, viaLink = true))),
@@ -478,7 +481,9 @@ class WalkLookupsTest {
         }
         val walk = dir.walkTopDownWith(through, Symlinks.Inside, enter = { it.relative != Path("d") })
         // The link leads elsewhere by now, so each file's time is left out.
-        return at(link, walk.assertSuccess().toList()).timeless()
+        val walked = walk.assertSuccess().toList()
+        assertTrue(resolved >= resolvedTimes, "the link was resolved $resolved times")
+        return at(link, walked).timeless()
     }
 
     private fun linkedFolderAnswers() = listOf(
@@ -734,14 +739,16 @@ class WalkLookupsTest {
         lookups.after(Lookup.OwnInfo, file) { file.becomeLink(target) }
         var swappedBack = false
         val through = object : WalkLookups by lookups {
-            override fun ownInfo(path: Path) = lookups.ownInfo(path).also { own ->
-                if (path == file && !swappedBack && own.assertSuccess().type == FileType.Symlink) {
+            override fun isLink(path: Path) = lookups.isLink(path).also { isLink ->
+                if (path == file && !swappedBack && isLink) {
                     swappedBack = true
                     file.becomeFile("xy")
                 }
             }
         }
-        return at(file, walk(symlinks, exclude = setOf(excluded), through = through)).timeless()
+        val walked = walk(symlinks, exclude = setOf(excluded), through = through)
+        assertTrue(swappedBack)
+        return at(file, walked).timeless()
     }
 
     @Test
@@ -1058,6 +1065,71 @@ class WalkLookupsTest {
             "folder" to linkFollowed + linkFollowed,
         )
         assertEquals(expected, lookupsOfEach(Symlinks.Inside))
+    }
+
+    @Test
+    fun `the system is asked for the real path of a file a link leads to only with something excluded`() {
+        val linked = List(3) { (dir / "target$it").writeRaw("x") }
+        linked.forEachIndexed { at, file -> (dir / "to$at").linkTo(Path(file.nameOrEmpty())) }
+        val real = dir.realPath().assertSuccess()
+        val through = object : WalkLookups by lookups {
+            override fun resolvedFrom(
+                folder: RealFolder,
+                link: Path,
+            ): Resolved? = SystemLookups.resolvedFrom(folder, link)
+        }
+        fun asked() = linked.sumOf { file ->
+            lookups.of(real / file.nameOrEmpty()).count { it == Lookup.RealOrNull }
+        }
+
+        val _ = walk(Symlinks.Inside, through = through)
+        assertEquals(0, asked())
+
+        val _ = walk(Symlinks.Inside, exclude = setOf(dir / "target0"), through = through)
+        assertEquals(linked.size, asked())
+    }
+
+    /** The lookups of a system that ignores case: each link leads by the path that [spelled] has for it. */
+    private fun ignoringCase(spelled: Map<Path, Path>) = object : WalkLookups by lookups {
+        private val listed = spelled.entries.associate { (link, path) ->
+            path to SystemLookups.realPath(link).assertSuccess()
+        }
+
+        override fun resolvedFrom(
+            folder: RealFolder,
+            link: Path,
+        ): Resolved? = SystemLookups.resolvedFrom(folder, link)?.let { Resolved(spelled[link] ?: it.path, it.info) }
+
+        override fun realOrNull(path: Path): Path? = lookups.realOrNull(path).let { listed[path] ?: it }
+    }
+
+    @Test
+    fun `under Inside only a place that looks outside is asked for its real path and once`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        createDirectoriesRaw(dir / "sub")
+        (dir / "file").writeRaw("x")
+        val out = (outside / "out").writeRaw("x")
+        val toFile = (dir / "toFile").linkTo(Path("file"))
+        val toFolder = (dir / "toFolder").linkTo(Path("sub"))
+        val toOut = (dir / "toOut").linkTo(out)
+        val plain = (dir / "toPlain").linkTo(Path("file"))
+        val above = checkNotNull(dir.realPath().assertSuccess().parentOrNull())
+        val spelled = mapOf(
+            toFile to above / "ANOTHER CASE" / "file",
+            toFolder to above / "ANOTHER CASE" / "sub",
+            toOut to above / "OUT",
+        )
+
+        val walked = walk(Symlinks.Inside, through = ignoringCase(spelled)).map { it.assertSuccess() }
+
+        val skips = walked.filterIsInstance<WalkEntry.Skipped>().associate { it.path to it.why }
+        assertEquals(mapOf(toOut to WalkSkip.LeadsOutside, toFolder to WalkSkip.AlreadyEntered(Path("sub"))), skips)
+        val linked = walked.filterIsInstance<WalkEntry.File>().filter { it.viaLink }.map { it.path }
+        assertEquals(listOf(toFile, plain), linked)
+        fun asked(path: Path) = lookups.of(path).count { it == Lookup.RealOrNull }
+        assertEquals(1, asked(spelled.getValue(toFile)))
+        assertEquals(1, asked(spelled.getValue(toOut)))
+        assertEquals(0, asked(dir.realPath().assertSuccess() / "file"))
     }
 
     @Test

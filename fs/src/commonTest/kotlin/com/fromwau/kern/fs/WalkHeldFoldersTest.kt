@@ -4,6 +4,8 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -38,21 +40,6 @@ class WalkHeldFoldersTest {
     ): List<Result<WalkEntry, WalkFailure>> =
         root.walkTopDownWith(lookups, symlinks, exclude).assertSuccess().toList()
 
-    /** The lookups with [change] made once, before the first [call] at [path]. */
-    private fun changing(
-        call: HeldCall,
-        path: Path,
-        change: () -> Unit,
-    ): WalkLookups {
-        var changed = false
-        return HookedFolders(before = { made, at ->
-            if (made == call && at == path && !changed) {
-                changed = true
-                change()
-            }
-        })
-    }
-
     /** What a walk makes of `sub`, changed by [change] once looked at and before it is opened, in every mode. */
     private fun assertOpenedAs(
         why: WalkSkip,
@@ -60,8 +47,8 @@ class WalkHeldFoldersTest {
     ) {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
 
-        for (symlinks in Symlinks.entries) {
-            val walked = walk(symlinks, changing(HeldCall.Open, sub, change))
+        for (system in heldSystems) for (symlinks in Symlinks.entries) {
+            val walked = changing(HeldCall.Open, heldAt(sub, system), change, system) { walk(symlinks, it) }
 
             assertEquals(listOf(Ok(WalkEntry.Skipped(sub, Path("sub"), why))), walked, "$symlinks")
             assertEquals(emptyList(), heldOpenAtOrBelow(dir).orEmpty(), "still open after the walk")
@@ -82,13 +69,14 @@ class WalkHeldFoldersTest {
     @Test
     fun `another folder at the name by the time it is opened is walked`() {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
-        for (symlinks in Symlinks.entries) {
-            val lookups = changing(HeldCall.Open, sub) {
+        for (system in heldSystems) for (symlinks in Symlinks.entries) {
+            val change = {
                 sub.deleteTree()
                 createDirectoriesRaw(sub / "another")
             }
 
-            val walked = walk(symlinks, lookups).map { it.assertSuccess().relative }
+            val walked = changing(HeldCall.Open, heldAt(sub, system), change, system) { walk(symlinks, it) }
+                .map { it.assertSuccess().relative }
 
             assertEquals(listOf(Path("sub"), Path("sub", "another")), walked, "$symlinks")
             sub.deleteTree()
@@ -133,10 +121,10 @@ class WalkHeldFoldersTest {
     fun `a root the system tells no place for below a folder that may only be searched is walked`() {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val expected = walk(Symlinks.Inside, SystemLookups)
-        val unnamed = HookedFolders(place = noPlaceBelow(dir))
+        val unnamed = heldSystems.map { HookedFolders(system = it, place = noPlaceBelow(dir, it)) }
 
         dir.withMode(0b001_001_001, stillWorks = { dir.list() is Result.Success }) {
-            assertEquals(expected, walk(Symlinks.Inside, unnamed))
+            for (lookups in unnamed) assertEquals(expected, walk(Symlinks.Inside, lookups))
         }
     }
 
@@ -162,13 +150,14 @@ class WalkHeldFoldersTest {
     @Test
     fun `a folder reached only through a link by its turn is Changed though it is the same folder`() {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
-        for (symlinks in Symlinks.entries) {
-            val lookups = changing(HeldCall.Open, sub / "inner") {
+        for (system in heldSystems) for (symlinks in Symlinks.entries) {
+            val change = {
                 fileCalls.move(sub, dir / "moved")
-                links.make(sub, Path("..", "moved"))
+                val _ = links.make(sub, Path("..", "moved"))
             }
 
-            val last = walk(symlinks, lookups).last()
+            val inner = heldAt(sub / "inner", system)
+            val last = changing(HeldCall.Open, inner, change, system) { walk(symlinks, it) }.last()
 
             val changed = WalkEntry.Skipped(sub / "inner", Path("sub", "inner"), WalkSkip.Changed)
             assertEquals(Ok(changed), last, "$symlinks")
@@ -182,12 +171,13 @@ class WalkHeldFoldersTest {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         createDirectoriesRaw(dir / "out")
         (dir / "out" / "x").writeRaw("longer")
-        val lookups = changing(HeldCall.StatusOf, sub / "x") {
+        val change = {
             fileCalls.move(sub, dir / "sub.old")
-            links.make(sub, Path("..", "out"))
+            val _ = links.make(sub, Path("..", "out"))
         }
 
-        val file = walk(Symlinks.AsLinks, lookups).firstNotNullOf { (it as? Result.Success)?.value as? WalkEntry.File }
+        val file = changing(HeldCall.StatusOf, heldAt(sub / "x"), change) { walk(Symlinks.AsLinks, it) }
+            .firstNotNullOf { (it as? Result.Success)?.value as? WalkEntry.File }
 
         assertEquals(sub / "x" to 3L, file.path to file.size)
     }
@@ -222,15 +212,58 @@ class WalkHeldFoldersTest {
         links.make(sub / "file", Path("..", "..", "out", "deep", "o"))
         links.make(sub / "chain", Path("out", "deep"))
         links.make(sub / "none", Path("missing", "x"))
-        val unnamed = HookedFolders(place = noPlaceBelow(dir))
+        val unnamed = heldSystems.map { HookedFolders(system = it, place = noPlaceBelow(dir, it)) }
 
         for (symlinks in Symlinks.entries) {
             for (exclude in listOf(emptySet(), setOf(sub / "inner"), setOf(dir / "out" / "deep"))) {
                 val expected = walk(symlinks, SystemLookups, exclude)
-                assertEquals(expected, walk(symlinks, unnamed, exclude), "$symlinks without $exclude")
+                for (lookups in heldSystems + unnamed) {
+                    assertEquals(expected, walk(symlinks, lookups, exclude), "$symlinks without $exclude")
+                }
                 assertEquals(expected, walk(symlinks, ByPathLookups, exclude), "$symlinks by path without $exclude")
             }
         }
+    }
+
+    @Test
+    fun `an error of a walk names no folder by the second path its system has for it`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val real = dir.realPath().assertSuccess()
+        val folder = root / "a"
+        createDirectoriesRaw(folder)
+        (folder / "f").writeRaw("f")
+        for (system in heldSystems) {
+            links.make(root / "toFile", Path("a", "f"))
+            val steps = walk(Symlinks.Inside, system)
+            val file = steps.mapNotNull { (it as? Result.Success)?.value as? WalkEntry.File }.single { it.viaLink }
+            fileCalls.move(folder, dir / "a.old")
+            links.make(folder, Path("..", "a.old"))
+
+            assertEquals(Err(FileError.FolderReplaced(real / "root" / "a")), file.readText())
+            links.removeAll()
+            fileCalls.move(dir / "a.old", folder)
+
+            sub.withMode(0, stillWorks = { sub.list() is Result.Success }) {
+                val failure = walk(Symlinks.Inside, system).firstNotNullOf { (it as? Result.Error)?.error }
+                val exception = assertIs<FileError.Inaccessible>(failure.error).exception
+                assertEquals(real / "root" / "sub", assertIs<OsCallFailure>(exception).path)
+            }
+        }
+    }
+
+    @Test
+    fun `a place below the second root is told without it only where both paths lead to one folder`() {
+        val top = dir.realPath().assertSuccess()
+        val name = top.steps().first()
+        createDirectoriesRaw(dir.entry(name))
+        val system = object : WalkLookups by SystemLookups {
+            override val secondRoot: Path = top
+        }
+
+        // `top/<name>` and `/<name>` are both there, and are two folders.
+        val place = top.entry(name) / "x"
+        assertEquals(place, system.plainPlace(place))
     }
 
     @Test
