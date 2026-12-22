@@ -77,30 +77,31 @@ internal class SwappedTree(private val dir: Path) {
 
     /**
      * Asserts that no walk through [hooked] tells anything of `out`, with `a` a link from any one call on a held folder
-     * to one of the next, [lengths] calls later, in each of [modes].
+     * to one of the next, [lengths] calls later, in [symlinks] mode. Of [parts] tests that share the calls between them,
+     * each within the time one may take, this is [part].
      */
     fun assertNeverLeft(
-        modes: List<Symlinks>,
+        symlinks: Symlinks,
         lengths: List<Int>,
+        part: Int = 0,
+        parts: Int = 1,
         hooked: (before: () -> Unit) -> WalkLookups,
     ) {
-        for (symlinks in modes) {
-            var calls = 0
-            assertEquals(emptyList(), outsideSeen(symlinks, hooked { calls++ }), "$symlinks")
-            for (from in 0..<calls) {
-                for (length in lengths) {
-                    var call = 0
-                    val seen = outsideSeen(
-                        symlinks,
-                        hooked {
-                            if (call == from) swapForLink()
-                            if (call == from + length) swapBack()
-                            call++
-                        },
-                    )
-                    swapBack()
-                    assertEquals(emptyList(), seen, "$symlinks, a link from call $from for $length")
-                }
+        var calls = 0
+        assertEquals(emptyList(), outsideSeen(symlinks, hooked { calls++ }), "$symlinks")
+        for (from in part..<calls step parts) {
+            for (length in lengths) {
+                var call = 0
+                val seen = outsideSeen(
+                    symlinks,
+                    hooked {
+                        if (call == from) swapForLink()
+                        if (call == from + length) swapBack()
+                        call++
+                    },
+                )
+                swapBack()
+                assertEquals(emptyList(), seen, "$symlinks, a link from call $from for $length")
             }
         }
     }

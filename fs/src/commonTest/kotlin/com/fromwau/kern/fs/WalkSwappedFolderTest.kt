@@ -173,21 +173,62 @@ class WalkSwappedFolderTest {
     private fun SwappedTree.realRoot(file: WalkEntry.File): Path =
         if (file.viaLink) root.realPath().assertSuccess() else root
 
-    @Test
-    fun `a folder swapped for a link at any call of a walk that holds folders is never left`() {
+    /** Asserts that no walk in [symlinks] mode that holds folders leaves the tree by a link there for [lengths] calls. */
+    private fun assertHeldNeverLeft(
+        symlinks: Symlinks,
+        lengths: List<Int>,
+    ) {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        SwappedTree(dir).assertNeverLeft(symlinks, lengths) { before -> HookedFolders(before = { _, _ -> before() }) }
+    }
 
-        SwappedTree(dir).assertNeverLeft(Symlinks.entries, listOf(1, 2, 3, 5, 8, 1000)) { before ->
-            HookedFolders(before = { _, _ -> before() })
+    @Test
+    fun `under NoLinks a folder swapped for a link at any call is never left`() =
+        assertHeldNeverLeft(Symlinks.NoLinks, SHORT_SWAPS + LONG_SWAPS)
+
+    @Test
+    fun `under AsLinks a folder swapped for a link at any call is never left`() =
+        assertHeldNeverLeft(Symlinks.AsLinks, SHORT_SWAPS + LONG_SWAPS)
+
+    @Test
+    fun `under Inside a folder swapped for a link at any call for a few calls is never left`() =
+        assertHeldNeverLeft(Symlinks.Inside, SHORT_SWAPS)
+
+    @Test
+    fun `under Inside a folder swapped for a link at any call for many calls is never left`() =
+        assertHeldNeverLeft(Symlinks.Inside, LONG_SWAPS)
+
+    @Test
+    fun `under Anywhere a folder swapped for a link at any call for a few calls is never left`() =
+        assertHeldNeverLeft(Symlinks.Anywhere, SHORT_SWAPS)
+
+    @Test
+    fun `under Anywhere a folder swapped for a link at any call for many calls is never left`() =
+        assertHeldNeverLeft(Symlinks.Anywhere, LONG_SWAPS)
+
+    /** Asserts the same for [part] of three of the calls of a walk whose places the system does not tell. */
+    private fun assertUnnamedNeverLeft(part: Int) {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        SwappedTree(dir).assertNeverLeft(Symlinks.Inside, listOf(2), part, parts = 3) { before ->
+            HookedFolders(before = { _, _ -> before() }, place = noPlaceBelow(dir))
         }
     }
 
     @Test
-    fun `a folder swapped for a link is never left where the system tells no place`() {
-        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+    fun `a folder swapped for a link at every third call is never left where the system tells no place`() =
+        assertUnnamedNeverLeft(part = 0)
 
-        SwappedTree(dir).assertNeverLeft(listOf(Symlinks.Inside), listOf(2)) { before ->
-            HookedFolders(before = { _, _ -> before() }, place = noPlaceBelow(dir))
-        }
+    @Test
+    fun `a folder swapped for a link at every third call from the second is never left where no place is told`() =
+        assertUnnamedNeverLeft(part = 1)
+
+    @Test
+    fun `a folder swapped for a link at every third call from the third is never left where no place is told`() =
+        assertUnnamedNeverLeft(part = 2)
+
+    private companion object {
+        /** For how many calls a folder is a link. */
+        val SHORT_SWAPS = listOf(1, 2, 3)
+        val LONG_SWAPS = listOf(5, 8, 1000)
     }
 }
