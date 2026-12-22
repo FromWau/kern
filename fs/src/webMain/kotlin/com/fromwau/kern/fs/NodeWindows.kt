@@ -48,7 +48,7 @@ internal external interface WindowsCalls : JsAny {
 
     /**
      * 1 where the owner of the file at [name], a link followed, is this process's token user or its default owner, as
-     * [ownedByToken] decides; 0 where it is another; -1 where either cannot be read.
+     * [ownedByToken] decides; 0 where it is another; -1 where either cannot be read or the file has no owner.
      */
     fun ownedByMe(name: String): Int
 
@@ -144,7 +144,7 @@ internal fun openWindows(ffi: JsAny): FfiOpening = js(
         const osHandle = kernel.lib.toFunction(at, { arguments: [i32], return: pointer });
 
         const INVALID_HANDLE = BigInt.asUintN(64, BigInt(-1));
-        const ERROR_INVALID_HANDLE = 6, SHARE_ALL = 7, OPEN_EXISTING = 3;
+        const ERROR_INVALID_HANDLE = 6, ERROR_GEN_FAILURE = 31, SHARE_ALL = 7, OPEN_EXISTING = 3;
         const BACKUP_SEMANTICS = 0x2000000, OPEN_REPARSE_POINT = 0x200000;
         const DELETE = 0x10000, SYNCHRONIZE = 0x100000, READ_CONTROL = 0x20000, WRITE_DAC = 0x40000;
         const FILE_WRITE_ATTRIBUTES = 0x100, TOKEN_QUERY = 8, TOKEN_USER = 1, TOKEN_OWNER = 4;
@@ -166,7 +166,9 @@ internal fun openWindows(ffi: JsAny): FfiOpening = js(
             const handle = k.CreateFileW(wide(name), access, SHARE_ALL, null, OPEN_EXISTING, flags, null);
             return handle === INVALID_HANDLE ? null : handle;
         };
-        const failed = (done) => done !== 0 ? 0 : k.GetLastError();
+        // A failure whose last error reads 0 would pass for success.
+        const lastError = () => k.GetLastError() || ERROR_GEN_FAILURE;
+        const failed = (done) => done !== 0 ? 0 : lastError();
         const statusCode = (status) => status === 0 ? 0 : n.RtlNtStatusToDosError(status);
         const wholeFile = (call) => {
             const length = Buffer.alloc(8);
@@ -227,14 +229,14 @@ internal fun openWindows(ffi: JsAny): FfiOpening = js(
                 },
                 setModifiedTimeAt: (name, ticks) => {
                     const handle = open(name, FILE_WRITE_ATTRIBUTES, BACKUP_SEMANTICS);
-                    if (handle === null) return k.GetLastError();
+                    if (handle === null) return lastError();
                     const code = failed(k.SetFileTime(handle, null, null, ticksOf(ticks)));
                     k.CloseHandle(handle);
                     return code;
                 },
                 renamePosix: (from, to) => {
                     const handle = open(from, DELETE | SYNCHRONIZE, OPEN_REPARSE_POINT | BACKUP_SEMANTICS);
-                    if (handle === null) return k.GetLastError();
+                    if (handle === null) return lastError();
                     const name = Buffer.from(to, 'utf16le');
                     const info = Buffer.alloc(20 + name.length + 2);
                     info.writeUInt32LE(RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS, 0);
@@ -258,6 +260,7 @@ internal fun openWindows(ffi: JsAny): FfiOpening = js(
                     const mine = sid !== zero &&
                         (a.EqualSid(sid, token.userSid) !== 0 || a.EqualSid(sid, token.ownerSid) !== 0);
                     k.LocalFree(descriptor);
+                    if (sid === zero) return -1;
                     return mine ? 1 : 0;
                 },
                 copyDacl: (from, to) => {

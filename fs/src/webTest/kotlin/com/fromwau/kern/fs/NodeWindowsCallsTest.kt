@@ -102,6 +102,13 @@ class NodeWindowsCallsTest {
     }
 
     @Test
+    fun `a failed call whose last error reads 0 answers ERROR_GEN_FAILURE, never success`() {
+        assertEquals(ERROR_GEN_FAILURE, windows(fakeFfi("rename refused silently")).renamePosix("a", "b"))
+        assertEquals(ERROR_GEN_FAILURE, windows(fakeFfi("open refused silently")).setModifiedTimeAt("a", "1"))
+        assertEquals(ERROR_GEN_FAILURE, windows(fakeFfi("open refused silently")).renamePosix("a", "b"))
+    }
+
+    @Test
     fun `a modification time is a FILETIME passed alone, leaving the creation and access times`() {
         val fake = fakeFfi("lock")
 
@@ -162,6 +169,15 @@ class NodeWindowsCallsTest {
     @Test
     fun `an owner that cannot be read is unknown`() {
         assertEquals(-1, windows(fakeFfi("owner unreadable")).ownedByMe("a"))
+    }
+
+    @Test
+    fun `a file with no owner is unknown and its descriptor is freed`() {
+        val fake = fakeFfi("owner none")
+
+        assertEquals(-1, windows(fake).ownedByMe("a"))
+
+        assertEquals("LocalFree(p900)", callsAfterOpening(fake).last())
     }
 
     @Test
@@ -244,6 +260,7 @@ private const val STATUS_LOCK_NOT_GRANTED = 3221225557L
 private const val ERROR_ACCESS_DENIED = 5
 private const val ERROR_FILE_NOT_FOUND = 2
 private const val ERROR_INVALID_HANDLE = 6
+private const val ERROR_GEN_FAILURE = 31
 private const val DELETE_AND_SYNCHRONIZE = 1114112
 private const val BACKUP_SEMANTICS = 33554432
 private const val ENTRY_ITSELF = 35651584
@@ -266,19 +283,19 @@ private fun fakeFfi(scenario: String): JsAny = js(
             : typeof value === 'bigint' ? 'p' + value.toString(16)
             : Buffer.isBuffer(value) ? value.toString('hex') : String(value);
         const setPointer = (cell, value) => { if (cell) cell.writeBigUInt64LE(BigInt(value), 0) };
-        const owner = { 'owner user': 0x100, 'owner default': 0x200, 'owner other': 0x500 }[scenario];
+        const owner = { 'owner user': 0x100, 'owner default': 0x200, 'owner other': 0x500, 'owner none': 0 }[scenario];
         const control = { 'dacl protected': 0x1004, 'dacl inherited': 4, 'dacl refused': 4 }[scenario] || 0;
         const answers = {
             GetModuleHandleW: BigInt(0x400000),
             GetProcAddress: scenario === 'no uv_get_osfhandle' ? BigInt(0) : BigInt(0x1234),
             osHandle: scenario === 'no handle' ? ones : BigInt(7),
-            CreateFileW: scenario === 'open refused' ? ones : BigInt(9),
-            GetLastError: scenario === 'open refused' ? 2 : 5,
+            CreateFileW: scenario.startsWith('open refused') ? ones : BigInt(9),
+            GetLastError: scenario.endsWith('silently') ? 0 : scenario === 'open refused' ? 2 : 5,
             NtLockFile: scenario === 'lock not granted' ? 0xC0000055 : 0,
             NtUnlockFile: 0,
             RtlNtStatusToDosError: (status) => status === 0xC0000055 ? 33 : 317,
             SetFileTime: 1,
-            SetFileInformationByHandle: scenario === 'rename refused' ? 0 : 1,
+            SetFileInformationByHandle: scenario.startsWith('rename refused') ? 0 : 1,
             CreateSymbolicLinkW: 1,
             CloseHandle: 1,
             LocalFree: BigInt(0),
