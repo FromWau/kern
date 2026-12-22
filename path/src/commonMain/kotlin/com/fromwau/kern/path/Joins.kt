@@ -28,9 +28,9 @@ public fun Path.entry(name: OsString): Path {
     val child = Path(name, flavour)
     val separator = flavour.separator.code.toByte()
     val verbatim = parsed().verbatim
-    val isName = child.units.isNotEmpty() && !child.isDotName()
+    val isVerbatimName = verbatim && child.units.isNotEmpty() && !child.isDotName()
     return when {
-        !child.startsOutside() && !(verbatim && isName) -> pushed(child)
+        !child.startsOutside() && !isVerbatimName -> pushed(child)
         units.isEmpty() -> child.keptBelow()
         needsSeparator(parsed(), verbatim) -> Path(units + separator + child.units, flavour)
         else -> Path(units + child.units, flavour)
