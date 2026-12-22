@@ -66,9 +66,10 @@ class SuspendingSinkThreadedTest {
     @Test
     fun `a removed sink whose call hangs is let go of`() = runTest {
         val isSending = atomic(false)
-        val remote = SendRecorder(onSend = { _, _ ->
+        val remote = SendRecorder(timeout = 10.milliseconds, onSend = { _, _ ->
             isSending.value = true
-            awaitCancellation()
+            release.await(20.seconds)
+            null
         })
         val installed = logger.addOrFail(remote.sink)
         log.i { "sent" }
@@ -79,6 +80,42 @@ class SuspendingSinkThreadedTest {
 
         assertEquals<SinkState>(SinkState.Done.Abandoned, done)
         assertEquals(1, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a removed sink gets the whole time for the warning and for the full batch after it`() = runTest {
+        val logger = testLogger(retireTimeout = 1.seconds)
+        // Blocks past its own timeout, so the time for a call of a removed sink is the logger's.
+        val remote = SendRecorder(batch = 1, timeout = 1.milliseconds, onSend = { call, _ ->
+            if (call == 1) refused else null.also { release.await(600.milliseconds) }
+        })
+        val installed = logger.addOrFail(remote.sink)
+        logger.tag("app").i { "lost" }
+        val _ = logger.awaitFlushed()
+        logger.tag("app").i { "kept" }
+
+        logger.removeOrFail(remote.sink)
+
+        assertEquals<SinkState>(SinkState.Done.Closed, installed.state.first { it is SinkState.Done })
+        assertTrue(remote.landed.first().startsWith("dropped 1 entry"), "${remote.landed}")
+        assertEquals("kept", remote.landed.last())
+    }
+
+    @Test
+    fun `a removed sink let go of in its warning is reported as hung in a send`() = runTest {
+        val reports = mutableListOf<String>()
+        val logger = testLogger(reports, retireTimeout = 200.milliseconds)
+        val remote = SendRecorder(timeout = 1.milliseconds, onSend = { call, _ ->
+            if (call == 1) refused else null.also { release.await(20.seconds) }
+        })
+        val installed = logger.addOrFail(remote.sink)
+        logger.tag("app").i { "lost" }
+        val _ = logger.awaitFlushed()
+
+        logger.removeOrFail(remote.sink)
+
+        assertEquals<SinkState>(SinkState.Done.Abandoned, installed.state.first { it is SinkState.Done })
+        eventually { reports.any { "was let go of in a send that does not return" in it } }
     }
 
     @Test
