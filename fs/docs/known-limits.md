@@ -28,7 +28,17 @@ to 1024 bytes, so they refuse a short path that Linux follows.
   place out itself where it can hold folders open: native Linux, macOS and iOS, and the JVM, Android and Node.js on
   Linux with `/proc` mounted. Elsewhere such a folder is a failure in the walk and is not entered.
 - A link to something with no name left, as `/proc/self/fd` holds for a deleted file, is a failure in a walk under
-  `Inside` or with an `exclude`, since the walk cannot tell where it is.
+  `Inside` or with an `exclude`, since the walk cannot tell where it is. One to a deleted folder is `Skipped(Gone)`.
+
+**A walk of a tree another program changes.** A walk cannot hold a folder open on Windows, on WASI, on Node.js outside
+Linux, or on Android and Node.js where `/proc` is not mounted.
+
+- There a walk reaches each folder by its path, and asks where it is before and after it lists it. A folder swapped
+  for a link and back between two of those questions can show names and sizes from outside the root, under `Inside`
+  too.
+- Everywhere else a walk never leaves the folders it holds, whatever is swapped meanwhile.
+- A walk tells a folder by its device and inode number. A file system that gives a folder a new number while it is
+  walked, as some FUSE ones do, has it `Skipped(Changed)`.
 
 **Removing a tree another user can change.** On Android, Windows and Node.js `deleteRecursively()` reaches each
 folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to
@@ -133,9 +143,10 @@ other. Some systems and runtimes hold or pass only UTF-8:
 [Names that are not UTF-8](#names-that-are-not-utf-8) says. In a browser there are no files, and every
 call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) has files of its own. On Node.js:
 
-- **No folder is held open.** Node.js has no call that opens a name inside an open folder, and no `O_PATH`, so a
-  `Writer` and a walk reach each folder by its path. The limits above for Windows apply: a folder swapped for a link
-  as a call reaches it is followed, and a replaced root can go unnoticed.
+- **A `Writer` holds no folder open.** Node.js has no call that opens a name inside an open folder, and no `O_PATH`, so a
+  `Writer` reaches each folder by its path. The limits above for Windows apply: a folder swapped for a link as a call
+  reaches it is followed, and a replaced root can go unnoticed. Only a walk on Linux holds its folders, through
+  `/proc/self/fd`.
 - **Locks need `node:ffi` on a 64-bit Linux, macOS or Windows.** `node:ffi` is there from Node 26.1 behind
   `--experimental-ffi`, and on by default from 26.9. Every call that takes a lock or a claim needs it: `withLock`,
   `tryLock`, `singleInstance`, a `Writer`'s `tryLock` and `withLock`, `createDirectoryAtomically` on a path or a

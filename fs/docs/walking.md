@@ -59,7 +59,8 @@ Only under `AsLinks` does it yield a fifth kind, a `WalkEntry.Link`.
 | `NoLinks` | follows none |
 | `AsLinks` | follows none, and yields each as a `Link(path, relative, target)` |
 
-- Under `Inside` the walk never reads outside the root.
+- Under `Inside` the walk never reads outside the root. That holds even while another program changes the tree, where
+  the walk holds its folders open, and otherwise only for a tree nobody changes meanwhile. [Walk](#walk) says where.
 - A `Link`'s `target` is as the link holds it.
 - A followed link to a file is yielded as that file. A followed link to a folder is entered and yielded as a `Folder`.
 - Each real folder is walked once. One inside the root is walked under its own path.
@@ -305,10 +306,20 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
 - What `enter` throws ends the iteration.
 - An entry whose path is past the system's limit, `PATH_MAX`, is a failure `Inaccessible(cause = NameTooLong)`. That limit
   is 4096 bytes on Linux and 1024 on macOS and iOS.
-- A folder whose real path is past that limit, reached by a shorter path through a link, is walked like any other. The
-  walk works out where it is from folders it holds open, so `Inside` and `exclude` hold there too.
-- Where it cannot tell, as on Node.js on macOS, such a folder is the same failure and is not entered.
-  [Known limits](known-limits.md) says more.
+- **Folders held open.** On native Linux, macOS and iOS, and on the JVM, Android and Node.js on Linux with `/proc`
+  mounted, the walk holds a folder open while it lists it and looks at its entries, and looks each entry up in that
+  open folder. So a folder swapped for a link is never followed, at any moment.
+- It holds a few descriptors at once, at most three on native Linux in an ordinary tree, and none while your code runs
+  between two entries. With none left to open, a folder is a failure `Inaccessible(cause = TooManyOpenFiles)`.
+- A folder is opened again when its turn comes, through no link, and has to be the one the walk saw. Another one at its
+  name, a folder too, is `Skipped(Changed)`.
+- **Folders reached by path.** On Windows, on Node.js outside Linux and on WASI the walk asks where each folder is
+  before and after it lists it. A folder swapped for a link and back between two of those questions can still show
+  names and sizes from outside the root.
+- The walk yields paths. What you then read at one is reached by its path, whatever is there by then.
+- A folder whose real path is past `PATH_MAX`, reached by a shorter path through a link or as the working directory, is
+  walked like any other where folders are held open, and `Inside` and `exclude` hold there too. Elsewhere it is the
+  same `NameTooLong` failure and is not entered. [Known limits](known-limits.md) says more.
 - In a mirror, the folders above such an entry are still made in `dst`.
 - On Android 8 and 9 (API 26 to 28), a walk holds each folder through a descriptor that a program started with
   native `fork` and `exec` during the walk inherits. Programs started through `ProcessBuilder` or `Runtime.exec` do
@@ -329,7 +340,8 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
   `Skipped(Changed)`. Walk again, or watch the folder, to see what it became.
 - A waiting link may change before its turn, for example be pointed at a file or removed. It is `Skipped(Changed)`
   then, at that later point of the walk, not among its folder's entries.
-- A folder is never listed through a link the walk did not follow. A folder swapped for a link before the walk lists
+- A folder is never listed through a link the walk did not follow, with the limit [Walk](#walk) names where folders are
+  reached by path. A folder swapped for a link before the walk lists
   it, a followed link pointed elsewhere by then, and a folder whose folder above was swapped for a link are each
   `Skipped(Changed)`.
 - A failure's `path` is spelled from the root you passed. For a folder the walk reached only through a link, it is
