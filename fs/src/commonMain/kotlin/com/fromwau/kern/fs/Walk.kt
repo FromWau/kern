@@ -602,7 +602,7 @@ private class Walk(
                 atItsTurn(link)?.let { yield(it) }
                 continue
             }
-            when (val opening = reach.open(next.entry, next.place, next.viaLink)) {
+            when (val opening = next.reachedBy.open(next.entry, next.place, next.viaLink)) {
                 is FolderOpening.Open -> yieldSteps(looked(opening.folder, next.entry, listed = null))
                 is FolderOpening.Failed -> {
                     yield(Ok(next.entry))
@@ -651,11 +651,11 @@ private class Walk(
             for (child in children) {
                 val childRelative = relative.entry(child.nameOrEmpty())
                 when (val step = folder.stepAt(child, childRelative)) {
-                    is WalkStep.Folder -> subdirectories += step.judged()
+                    is WalkStep.Folder -> subdirectories += step.judged(folder.reachedBy)
                     is WalkStep.LinkedFolder -> {
-                        linkedFolders += PendingLink(step.entry, entry?.path ?: root, folder.place)
+                        linkedFolders += PendingLink(step.entry, entry?.path ?: root, folder.place, folder.reachedBy)
                     }
-                    is WalkStep.Yielded -> yielded += step.yielded(child, childRelative, reach)
+                    is WalkStep.Yielded -> yielded += step.yielded(child, childRelative, folder.reachedBy)
                 }
             }
             null
@@ -668,18 +668,21 @@ private class Walk(
     /** Judges the waiting [link] again, answering what to yield for it, or null when its folder is entered next. */
     private fun atItsTurn(link: PendingLink): Result<WalkEntry, WalkFailure>? {
         (val path, val relative) = link.entry
-        val step = when (val opening = reach.openAgain(link.folder, link.place)) {
-            is FolderOpening.Open -> opening.folder.use { it.stepAt(path, relative, deferLinks = false) }
+        var reachedBy = link.reachedBy
+        val step = when (val opening = reachedBy.openAgain(link.folder, link.place)) {
+            is FolderOpening.Open -> opening.folder.use { folder ->
+                folder.stepAt(path, relative, deferLinks = false).also { reachedBy = folder.reachedBy }
+            }
             is FolderOpening.Failed -> WalkStep.Failed(opening.error)
             is FolderOpening.Skipped -> WalkStep.Skip(WalkSkip.Changed)
         }
         return when (step) {
             is WalkStep.Folder if step.viaLink -> {
-                pending.addFirst(step.judged())
+                pending.addFirst(step.judged(reachedBy))
                 null
             }
             is WalkStep.LinkedFolder -> error("a link to a folder is judged when the walk comes back to it")
-            is WalkStep.Yielded if step.isOfALinkToAFolder() -> step.yielded(path, relative, reach)
+            is WalkStep.Yielded if step.isOfALinkToAFolder() -> step.yielded(path, relative, reachedBy)
             else -> Ok(WalkEntry.Skipped(path, relative, WalkSkip.Changed))
         }
     }
@@ -734,7 +737,7 @@ private class Walk(
         }
         val isFolder = led.info.type == FileType.Directory
         val landed = led.place?.let { place ->
-            if (staysIn(place)) reach.asListed(place).getOrElse { return it.failedFollowStep() } else place
+            if (staysIn(place)) reachedBy.asListed(place).getOrElse { return it.failedFollowStep() } else place
         }
         // Where a link leads decides whether it stays in, is excluded or was walked already, so one is not followed
         // where that cannot be told.
@@ -792,20 +795,25 @@ private class Looked(
     val thrown: Throwable?,
 )
 
-/** A folder the walk judged it enters, seen at [place], waiting for its listing, [viaLink] when it is a link. */
+/**
+ * A folder the walk judged it enters, seen at [place], waiting for its listing, [viaLink] when it is a link. It is
+ * [reachedBy] what saw it.
+ */
 private class Judged(
     val entry: WalkEntry.Folder,
     val place: Path,
     val viaLink: Boolean,
+    val reachedBy: WalkReach,
 )
 
-private fun WalkStep.Folder.judged(): Judged = Judged(entry, place, viaLink)
+private fun WalkStep.Folder.judged(reachedBy: WalkReach): Judged = Judged(entry, place, viaLink, reachedBy)
 
-/** A link to a folder, met in [folder], which was at [place]. */
+/** A link to a folder, met in [folder], which was at [place] and is [reachedBy] what saw it there. */
 private class PendingLink(
     val entry: WalkEntry.Folder,
     val folder: Path,
     val place: Path,
+    val reachedBy: WalkReach,
 )
 
 /**

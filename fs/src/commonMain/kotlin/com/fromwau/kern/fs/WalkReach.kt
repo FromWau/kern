@@ -66,6 +66,12 @@ internal sealed interface FolderOpening {
 internal interface WalkFolder : AutoCloseable {
     val place: Path
 
+    /**
+     * How what was seen here last is reached: it lists where a link led, and opens the files and folders. Another one
+     * may spell a place otherwise, so what was seen here is never handed to another.
+     */
+    val reachedBy: WalkReach
+
     fun list(): Result<List<Path>, FileError>
 
     /** What is at [entry] itself. */
@@ -249,7 +255,7 @@ internal class HeldReach(
         walked: Path,
         folder: OpenFolder,
         place: Path,
-    ): WalkFolder = HeldWalkFolder(walked, folder, place, places, lookups)
+    ): WalkFolder = HeldWalkFolder(this, walked, folder, place, places, lookups)
 }
 
 /** Why opening this file, its folder reached, failed with [failure]. */
@@ -297,6 +303,7 @@ internal class SourceInFolder(
 
 /** The folder [folder], walked as [walked] and found at [place], every entry looked up in it by one name. */
 private class HeldWalkFolder(
+    override val reachedBy: HeldReach,
     private val walked: Path,
     private val folder: OpenFolder,
     override val place: Path,
@@ -443,11 +450,12 @@ internal class PathReach(
         place: Path,
         listing: () -> Result<List<Path>, FileError>,
     ): WalkFolder =
-        PathWalkFolder(lookups, place, root, rootPlace, namesPlaces, excluded.isNotEmpty(), spelling, listing)
+        PathWalkFolder(this, lookups, place, root, rootPlace, namesPlaces, excluded.isNotEmpty(), spelling, listing)
 }
 
 /** The folder at [place], its entries looked at by their paths, the rest as [PathReach] has it. */
 private class PathWalkFolder(
+    override val reachedBy: PathReach,
     private val lookups: WalkLookups,
     override val place: Path,
     root: Path,

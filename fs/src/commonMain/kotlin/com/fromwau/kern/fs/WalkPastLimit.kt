@@ -19,12 +19,9 @@ internal class PathThenHeldReach(
 ) : WalkReach {
     private val byPath = PathReach(root, lookups, excluded)
 
-    /** Where the root is by its path, or null where its real path is too long, so the whole walk is held. */
+    /** Where the root is by its path, or null where its real path is too long, so every folder is held. */
     private var rootPlace: Path? = null
     private val held: HeldReach? by lazy(LazyThreadSafetyMode.NONE, ::heldTellingTheSame)
-
-    /** Where the last link followed in a held folder led, which was not spelled as listed there. */
-    private var ledHeld: Path? = null
 
     override fun root(): Result<WalkFolder, FileError> {
         val folder = byPath.root()
@@ -62,19 +59,16 @@ internal class PathThenHeldReach(
     private fun FolderOpening.either(walked: Path): FolderOpening =
         if (this is FolderOpening.Open) FolderOpening.Open(EitherFolder(walked, folder)) else this
 
-    override fun asListed(place: Path): Result<Path, FileError.LookupError> {
-        val isHeld = rootPlace == null || place == ledHeld
-        return if (isHeld) held?.asListed(place) ?: byPath.asListed(place) else byPath.asListed(place)
-    }
+    // Only what was seen by its path comes back here: what a held folder saw is asked of the held walk.
+    override fun asListed(place: Path): Result<Path, FileError.LookupError> = byPath.asListed(place)
 
     override fun openFile(file: SeenFile): Result<FileSource, FileError> {
-        if (rootPlace == null) held?.let { return it.openFile(file) }
         val opened = byPath.openFile(file)
         return if (opened.isTooLong()) held?.openFile(file) ?: opened else opened
     }
 
     /** Whether nothing at [place] can be reached by its path, whose own length passes the limit. */
-    private fun isHeldAt(place: Path): Boolean = rootPlace == null || place.encodedBytes().size >= PATH_MAX_BYTES
+    private fun isHeldAt(place: Path): Boolean = place.encodedBytes().size >= PATH_MAX_BYTES
 
     /**
      * The walk of folders held open, or null where there is none or where it tells the root or a folder on the way to
@@ -97,6 +91,8 @@ internal class PathThenHeldReach(
         private var heldHere: WalkFolder? = null
 
         override val place: Path = byPath.place
+
+        override val reachedBy: WalkReach get() = heldHere?.reachedBy ?: this@PathThenHeldReach
 
         override fun list(): Result<List<Path>, FileError> {
             val listed = byPath.list()
@@ -123,20 +119,15 @@ internal class PathThenHeldReach(
             entry: Path,
             placeFiles: Boolean,
         ): Followed {
-            heldHere?.let { return it.followed(entry, placeFiles) }
+            heldHere?.let { return it.follow(entry, placeFiles) }
             val followed = byPath.follow(entry, placeFiles)
             val tooLong = when (followed) {
                 is Followed.Led -> followed.unplaced?.isTooLong() == true
                 is Followed.Failed -> followed.error.isTooLong()
                 Followed.Dangling, Followed.Changed -> false
             }
-            return if (tooLong) heldFor(entry)?.followed(entry, placeFiles) ?: followed else followed
+            return if (tooLong) heldFor(entry)?.follow(entry, placeFiles) ?: followed else followed
         }
-
-        private fun WalkFolder.followed(
-            entry: Path,
-            placeFiles: Boolean,
-        ): Followed = follow(entry, placeFiles).also { ledHeld = (it as? Followed.Led)?.place }
 
         override fun becameLink(entry: Path): Boolean = (heldHere ?: byPath).becameLink(entry)
 

@@ -18,6 +18,13 @@ open class WalkPastPathMaxTest {
     /** What the walks look things up by, or null to skip them. */
     internal open val lookups: WalkLookups? = SystemLookups
 
+    /** [lookups] where a name in a folder past the limit is taken in any case, or null where none can be. */
+    internal open fun ignoringCase(): WalkLookups? = when {
+        ignoresCaseIn(dir) -> lookups
+        foldersHeldOpen -> IgnoringCase(SystemLookups)
+        else -> null
+    }
+
     /** The limit in bytes on a path those take. */
     internal open val pathMax: Int get() = hostPathMaxBytes
     private val dir = newTempDir()
@@ -68,9 +75,10 @@ open class WalkPastPathMaxTest {
         symlinks: Symlinks,
         exclude: Set<Path> = emptySet(),
         from: Path = root,
+        through: WalkLookups = checkNotNull(lookups),
         change: (Path) -> Unit = {},
     ): List<Pair<Path, String?>> = from
-        .walkTopDownWith(checkNotNull(lookups), symlinks, exclude)
+        .walkTopDownWith(through, symlinks, exclude)
         .assertSuccess()
         .take(MOST_STEPS)
         .onEach { step -> (step as? Result.Success)?.let { change(it.value.relative) } }
@@ -147,6 +155,35 @@ open class WalkPastPathMaxTest {
 
         assertEquals(listOf(Path("deep") to "skipped Excluded"), walked(Symlinks.Anywhere, exclude = setOf(upper)))
         assertEquals("File 1", walked(Symlinks.Anywhere, exclude = setOf(dir / "other")).toMap()[Path("deep", "f")])
+    }
+
+    @Test
+    fun `in a folder past PATH_MAX a link that spells what is excluded in another case is excluded`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val lookups = ignoringCase() ?: return println("skipped: no name is taken in another case here")
+        createDirectoriesRaw(dir / "short" / "Kept")
+        (dir / "short" / "Other").writeRaw("other")
+        val deep = linkPastPathMax { deepest ->
+            (deepest / "Secret").writeRaw("secret")
+            (deepest / "Café").writeRaw("café")
+            links.make(deepest / "l1", Path("secret"))
+            links.make(deepest / "l2", Path("CAFÉ"))
+            links.make(deepest / "l3", dir / "short" / "other")
+            links.make(deepest / "l4", dir / "short" / "kept")
+            links.make(deepest / "l5", Path("INNER"))
+            links.make(deepest / "inner" / "l6", Path("..", "secret"))
+        }
+        val excluded = setOf(deep / "Secret", deep / "Café", dir / "short" / "Other", dir / "short" / "Kept")
+
+        for (from in listOf(root, deep)) {
+            val seen = walked(Symlinks.Anywhere, excluded, from, lookups)
+                .associate { (val path = first, val what = second) -> path.nameOrEmpty().toString() to what }
+
+            val left = listOf("Secret", "Café", "l1", "l2", "l3", "l4", "l6").associateWith { seen[it] }
+            assertEquals(left.mapValues { "skipped Excluded" }, left, "from $from")
+            assertTrue(checkNotNull(seen["l5"]).startsWith("skipped AlreadyEntered"), "${seen["l5"]}")
+            assertEquals("File 1", seen["f"])
+        }
     }
 
     @Test

@@ -18,10 +18,7 @@ class WalkIgnoredCaseTest {
     }
 
     /** Whether names differing in case are one file here. */
-    private fun ignoresCase(): Boolean {
-        (dir / "Probe").writeRaw("probe")
-        return (dir / "probe").exists()
-    }
+    private fun ignoresCase(): Boolean = ignoresCaseIn(dir)
 
     @Test
     fun `a link that spells a folder in another case leads to that folder`() {
@@ -113,7 +110,7 @@ class WalkIgnoredCaseTest {
         val walked = dir.walkTopDown(Symlinks.Inside, exclude = setOf(secret)).assertSuccess()
             .mapNotNull { it.assertSuccess() as? WalkEntry.File }.map { it.relative }.toList()
 
-        assertEquals(listOf(Path("Probe"), Path("secret"), Path("to")), walked)
+        assertEquals(listOf(Path("secret"), Path("to")), walked)
         deleteLink(dir / "to")?.let { throw it }
     }
 }

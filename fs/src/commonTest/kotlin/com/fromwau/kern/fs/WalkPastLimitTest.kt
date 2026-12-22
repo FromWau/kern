@@ -98,6 +98,8 @@ internal val pastLimitHere: WalkLookups? =
 /** What a walk by paths makes of a folder past PATH_MAX once it may hold folders open for it. */
 class WalkPastPathMaxByPathTest : WalkPastPathMaxTest() {
     override val lookups: WalkLookups? = pastLimitHere?.let(::ByPathLookups)
+
+    override fun ignoringCase(): WalkLookups? = pastLimitHere?.let { ByPathLookups(IgnoringCase(it)) }
 }
 
 class WalkPastLimitTest {

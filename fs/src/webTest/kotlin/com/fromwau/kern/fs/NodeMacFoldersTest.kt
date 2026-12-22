@@ -28,10 +28,13 @@ class WalkPastPathMaxThroughFfiTest : WalkPastPathMaxTest() {
 
     override val pathMax: Int get() = 1024
 
-    override val lookups: WalkLookups? = fake?.let {
-        val folders = macFolderOpener(darwinCalls(it, "arm64"), knownLink(probe, probeLinks))
-        ByPathLookups(PastLimitLookups(assertNotNull(folders)), pathMax)
+    private val past = fake?.let {
+        PastLimitLookups(assertNotNull(macFolderOpener(darwinCalls(it, "arm64"), knownLink(probe, probeLinks))))
     }
+
+    override val lookups: WalkLookups? = past?.let { ByPathLookups(it, pathMax) }
+
+    override fun ignoringCase(): WalkLookups? = past?.let { ByPathLookups(IgnoringCase(it), pathMax) }
 
     @AfterTest
     fun cleanUpProbe() {
