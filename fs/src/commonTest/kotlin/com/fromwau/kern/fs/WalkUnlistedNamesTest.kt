@@ -81,6 +81,13 @@ class WalkUnlistedNamesTest {
         assertRead(setOf("open"), "Secret", MadeUp(inOtherCase = { FileKey(it.device, it.inode + ANOTHER) }))
 
     @Test
+    fun `where a name in another case cannot be looked up a name beyond ASCII is not read`() {
+        val failing = MadeUp(inOtherCase = { throw OsCallFailure(SystemCause.InputOutput, folder, "a failed read") })
+
+        assertRead(setOf("open"), "Secret", failing)
+    }
+
+    @Test
     fun `where no file has a key a name beyond ASCII is not read`() =
         assertRead(setOf("open"), "Secret", MadeUp(inOtherCase = { it }, keyOf = { FileKey(it.device, 0) }))
 
@@ -131,7 +138,11 @@ class WalkUnlistedNamesTest {
 
         override fun ownInfo(path: Path): Result<FileInfo, FileError.LookupError> = when {
             !system.isFolder(path.folderOrDot()) -> SystemLookups.ownInfo(path)
-            else -> statusIn(path)?.let { Ok(it.info) } ?: Err(FileError.NotFound(path))
+            else -> try {
+                statusIn(path)?.let { Ok(it.info) } ?: Err(FileError.NotFound(path))
+            } catch (e: OsCallFailure) {
+                Err(FileError.Inaccessible(path, e.ioCause, e))
+            }
         }
 
         override fun ownKeyOrNull(path: Path): FileKey? =

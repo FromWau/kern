@@ -69,10 +69,14 @@ internal class ListedSpelling(
             val info = lookups.ownInfo(folder.entry(name)).getOrElse { return null }
             return same.takeIf { info.type == FileType.Directory || info.links == 1 }
         }
-        val isAnother = listingOf(folder)?.holdsFileOf(name, keyOf)
-            ?: excluded.areShownNotToBe(name, lookups.keyOrNull(folder), oneKeyTells = false) {
-                lookups.ownStatusOrNull(folder.entry(it))
-            }
+        val isAnother = try {
+            listingOf(folder)?.holdsFileOf(name, keyOf)
+                ?: excluded.areShownNotToBe(name, lookups.keyOrNull(folder), oneKeyTells = false) {
+                    lookups.ownStatusOrNull(folder.entry(it))
+                }
+        } catch (_: NameUntold) {
+            false
+        }
         return name.takeIf { isAnother }
     }
 
@@ -84,7 +88,7 @@ internal class ListedSpelling(
         // Where a name in ASCII is not there in another case, its folder heeds case. Beyond ASCII that tells nothing.
         if (name.isAscii()) {
             val other = name.inOtherCase()
-            if (other == name || lookups.ownInfo(folder.entry(other)) is Result.Error) return name
+            if (other == name || lookups.isMissing(folder.entry(other))) return name
         }
         val listing = listingOf(folder) ?: return null
         val keyOf = { other: OsString -> lookups.keyOrNull(folder.entry(other)) }
@@ -112,8 +116,18 @@ internal fun Set<Path>.namesOnTheWay(): Map<Path, ExcludedNames> =
 /** The key of what is at [path] itself, or null where it has none: a system that numbers no files gives each a 0. */
 internal fun WalkLookups.keyOrNull(path: Path): FileKey? = ownKeyOrNull(path)?.takeIf { it.tellsFiles() }
 
-private fun WalkLookups.ownStatusOrNull(path: Path): EntryStatus? =
-    ownInfo(path).getOrNull()?.let { EntryStatus(it, keyOrNull(path) ?: FileKey(device = 0, inode = 0)) }
+private fun WalkLookups.isMissing(path: Path): Boolean = ownInfo(path).let {
+    it is Result.Error && it.error is FileError.NotFound
+}
+
+/** What is at [path] itself, null where nothing is, and [NameUntold] where that cannot be looked up. */
+private fun WalkLookups.ownStatusOrNull(path: Path): EntryStatus? = when (val own = ownInfo(path)) {
+    is Result.Success -> EntryStatus(own.value, keyOrNull(path) ?: FileKey(device = 0, inode = 0))
+    is Result.Error if own.error is FileError.NotFound -> null
+    is Result.Error -> throw NameUntold()
+}
+
+private class NameUntold : Exception()
 
 internal fun FileKey.tellsFiles(): Boolean = inode != 0L || inodeHigh != 0L
 
