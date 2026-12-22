@@ -55,7 +55,7 @@ class HangingSinkExitJvmTest {
         ).redirectErrorStream(true).redirectOutput(output).start()
         try {
             assertTrue(child.waitFor(20, TimeUnit.SECONDS), "the program did not end: ${output.readText()}")
-            assertContains(output.readText(), "closed: Error(error=CloseError(errors={never closes=[TimedOut(pending=0)")
+            assertContains(output.readText(), "CloseError(errors={never closes=[TimedOut(pending=0: ")
             assertEquals(exitCode, child.exitValue())
         } finally {
             val _ = child.destroyForcibly()

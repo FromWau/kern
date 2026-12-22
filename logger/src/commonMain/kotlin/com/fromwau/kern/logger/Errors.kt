@@ -24,13 +24,21 @@ public sealed interface SinkError : ResultError {
     /**
      * A close ran out of time with [pending] entries not yet written, a write still running then included. It drops
      * them, each counted once in [SinkHealth.dropped], all but a write still running, which may yet land. The sink is
-     * closed once that write returns. Every later close counts the dropped entries in [Lost]. With none pending, the
-     * sink wrote everything but its own close had not returned.
+     * closed once that write returns. Every later close counts the dropped entries in [Lost]. With none pending,
+     * everything queued was written but the sink's own close did not return in time, or could not start because an
+     * earlier call into the same sink still hangs. It then prints as a sentence saying so.
      *
      * Called from inside the sink's own write, a close cannot wait for that sink. It reports what is queued, drops
      * nothing and leaves the sink open.
      */
-    public data class TimedOut(val pending: Int) : SinkError
+    public data class TimedOut(val pending: Int) : SinkError {
+        override fun toString(): String =
+            if (pending > 0) {
+                "TimedOut(pending=$pending)"
+            } else {
+                "TimedOut(pending=0: everything queued was written, but the sink's close did not return in time)"
+            }
+    }
 
     /**
      * A close found that [count] entries were lost under the sink's name since it was first added, a sink removed and

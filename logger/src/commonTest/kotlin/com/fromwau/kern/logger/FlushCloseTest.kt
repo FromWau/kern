@@ -447,4 +447,13 @@ class FlushCloseTest {
         assertEquals(Ok(Unit), logger.awaitClosed(Duration.INFINITE))
         assertEquals(listOf("line"), sink.messages)
     }
+
+    @Test
+    fun `a TimedOut with nothing pending says what did not end`() {
+        assertEquals("TimedOut(pending=2)", SinkError.TimedOut(2).toString())
+        assertEquals(
+            "TimedOut(pending=0: everything queued was written, but the sink's close did not return in time)",
+            SinkError.TimedOut(0).toString(),
+        )
+    }
 }
