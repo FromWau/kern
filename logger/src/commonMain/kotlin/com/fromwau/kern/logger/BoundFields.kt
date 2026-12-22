@@ -6,8 +6,8 @@ import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.concurrent.atomics.fetchAndUpdate
 import kotlin.concurrent.atomics.update
+import kotlin.concurrent.atomics.updateAndFetch
 import kotlin.jvm.JvmField
 import kotlin.reflect.KClass
 import kotlin.time.Duration
@@ -51,7 +51,15 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
                 if (!block.addTo(all, wait, onSkip)) all += skippedFields
             } catch (e: Throwable) {
                 keepInterrupt(e)
-                if (block.isNewThrow(e)) onThrow(e)
+                val report = block.reportDue(e)
+                if (report != null) {
+                    try {
+                        onThrow(e)
+                    } catch (failed: Throwable) {
+                        report.hasFailed = true
+                        throw failed
+                    }
+                }
                 all += fieldsThrew(e)
             }
         }
@@ -69,7 +77,7 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
 internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
     private val lastRun = AtomicReference<FieldsRun?>(null)
     private val wasSkipped = AtomicBoolean(false)
-    private val thrown = AtomicReference<Set<KClass<*>>>(emptySet())
+    private val reports = AtomicReference<Map<KClass<*>, ThrowReport>>(emptyMap())
 
     /** Adds what the block returns to [all]; false when it is skipped. */
     inline fun addTo(
@@ -98,11 +106,27 @@ internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
         return true
     }
 
-    /** Whether no throw of [e]'s class came from this block before, for at most [MAX_THROW_REPORTS] classes. */
-    fun isNewThrow(e: Throwable): Boolean {
-        val before = thrown.fetchAndUpdate { if (it.size < MAX_THROW_REPORTS) it + e::class else it }
-        return before.size < MAX_THROW_REPORTS && e::class !in before
+    /**
+     * The report to make of [e]; null when one of its class was made or is being made, or once [MAX_THROW_REPORTS]
+     * classes have one.
+     */
+    fun reportDue(e: Throwable): ThrowReport? {
+        val due = ThrowReport()
+        val after = reports.updateAndFetch { before ->
+            val earlier = before[e::class]
+            val isDue = if (earlier == null) before.size < MAX_THROW_REPORTS else earlier.hasFailed
+            if (isDue) before + (e::class to due) else before
+        }
+        return due.takeIf { after[e::class] === it }
     }
+}
+
+/** The report of one class of throw from a [FieldsBlock]. */
+internal class ThrowReport {
+    /** Whether the next throw of the class has to be reported instead. A field, as [FieldsRun.isOver] is. */
+    @Volatile
+    @JvmField
+    var hasFailed: Boolean = false
 }
 
 /** A run of [block] on one thread, inside that of [outer]. */

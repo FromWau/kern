@@ -8,6 +8,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlin.time.Duration.Companion.ZERO
 import kotlinx.coroutines.test.runTest
@@ -246,6 +247,42 @@ class BoundFieldsTest {
         assertEquals(100, entries.count { "threw" in it.fields["fields"].toString() })
         assertEquals(2, sink.received.count { it.tag == INTERNAL_TAG })
         assertEquals(2, reports.size, "$reports")
+    }
+
+    @Test
+    fun `a throw whose report failed is reported at the next one of its class and then no more`() {
+        val bound = BoundFields(listOf(FieldsBlock { error("no request") }))
+        var tries = 0
+        fun build() = bound.with(
+            emptyMap(),
+            FieldsWait(ZERO, onWait = null),
+            onThrow = { if (++tries == 1) throw IllegalArgumentException("no room") },
+            onSkip = {},
+        )
+
+        assertFailsWith<IllegalArgumentException> { build() }
+        repeat(3) { val _ = build() }
+
+        assertEquals(2, tries)
+    }
+
+    @Test
+    fun `a throw while another of its class is being reported adds no report`() {
+        lateinit var build: () -> Unit
+        val bound = BoundFields(listOf(FieldsBlock { error("no request") }))
+        var reports = 0
+        build = {
+            val _ = bound.with(
+                emptyMap(),
+                FieldsWait(ZERO, onWait = null),
+                onThrow = { if (++reports < 5) build() },
+                onSkip = {},
+            )
+        }
+
+        build()
+
+        assertEquals(1, reports)
     }
 
     @Test
