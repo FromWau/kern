@@ -19,7 +19,11 @@ class TagLevelsTest {
     }
 
     /** The tags of [tags] whose entry at [level] reaches a sink set to [config]. */
-    private suspend fun reaching(config: SinkConfig, level: LogLevel, vararg tags: String): List<String> {
+    private suspend fun reaching(
+        config: SinkConfig,
+        level: LogLevel,
+        vararg tags: String,
+    ): List<String> {
         val _ = logger.addOrFail(sink, config)
         tags.forEach { tag -> logger.log(tag, level) { "entry" } }
         val _ = logger.awaitFlushed()

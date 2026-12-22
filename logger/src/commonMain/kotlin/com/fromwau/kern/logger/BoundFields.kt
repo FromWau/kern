@@ -9,7 +9,10 @@ internal class BoundFields(private val blocks: List<() -> Map<String, Any?>>) {
      * that throws is told to [onThrow] and leaves a placeholder. For an entry one of the blocks logs, just [own]: were
      * they to run again for it, they would without end.
      */
-    inline fun with(own: Map<String, Any?>, onThrow: (Throwable) -> Unit): Map<String, Any?> {
+    inline fun with(
+        own: Map<String, Any?>,
+        onThrow: (Throwable) -> Unit,
+    ): Map<String, Any?> {
         if (isReadingFields) return own
         val all = mutableMapOf<String, Any?>()
         isReadingFields = true

@@ -444,7 +444,10 @@ public class Logger {
     }
 
     /** Whether an entry of [tag] at [level] is built: when it is held, or some sink takes it. */
-    internal fun takes(tag: String, level: LogLevel): Boolean =
+    internal fun takes(
+        tag: String,
+        level: LogLevel,
+    ): Boolean =
         level != LogLevel.OFF && (holding.load() || delivery.load().takes(tag, level))
 
     private fun logEntry(
@@ -870,7 +873,10 @@ private class Delivery(
     }
 
     /** Whether any sink takes [level] for [tag], so a log call none takes returns before building its message. */
-    fun takes(tag: String, level: LogLevel): Boolean =
+    fun takes(
+        tag: String,
+        level: LogLevel,
+    ): Boolean =
         level.severity >= lowest && (byTag == null || level.severity >= byTag.of(tag).lowest)
 
     /**

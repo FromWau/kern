@@ -11,7 +11,10 @@ internal class SinkLevels(private val severities: IntArray) {
     /** The least severe level any sink takes. */
     val lowest: Int = severities.minOrNull() ?: LogLevel.OFF.severity
 
-    fun takes(index: Int, severity: Int): Boolean = severity >= severities[index]
+    fun takes(
+        index: Int,
+        severity: Int,
+    ): Boolean = severity >= severities[index]
 }
 
 /** The levels of [configs] for each tag, by their [SinkConfig.tags]. */
