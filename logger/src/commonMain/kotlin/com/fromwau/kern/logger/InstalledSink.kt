@@ -1362,12 +1362,15 @@ public class InstalledSink internal constructor(
         isSignalling = true
         try {
             val _ = scope.launchWithRoom {
-                owner.failAt?.invoke(Logger.Step.SIGNALLING)
-                // Without a pause the next would start at once, and keep several cores busy while a flush waits.
-                delay(SIGNAL_PAUSE)
-                // Cleared first, so what is dropped from here on starts the next one.
-                isSignalling = false
-                signalProgress()
+                try {
+                    owner.failAt?.invoke(Logger.Step.SIGNALLING)
+                    // Without a pause the next would start at once, and keep several cores busy while a flush waits.
+                    delay(SIGNAL_PAUSE)
+                } finally {
+                    // Cleared first, so what is dropped from here on starts the next one.
+                    isSignalling = false
+                    signalProgress()
+                }
             }
         } catch (e: Throwable) {
             isSignalling = false

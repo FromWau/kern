@@ -9,6 +9,7 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.getOrElse
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -103,7 +104,18 @@ public class Logger {
 
     // Not Dispatchers.Default, whose threads an app can hold: a worker or stall watch waiting for one would keep each
     // removed sink in memory.
-    private val scope = CoroutineScope(SupervisorJob() + sinkDispatcher())
+    private val scope = CoroutineScope(
+        SupervisorJob() +
+            sinkDispatcher() +
+            // Left uncaught, what fails in here would end an app on Android.
+            CoroutineExceptionHandler { _, e ->
+                try {
+                    reportFailure("a task of the logger failed\n${e.stackTraceOrPlaceholder()}")
+                } catch (_: Throwable) {
+                    // No room left even to report it.
+                }
+            },
+    )
     private val lock = Lock()
     // Held by configure alone, around the code of the app's it runs, so nothing but another configure waits for that.
     // No code of the app's runs under any other lock, here or in a sink, or that code could block all logging.

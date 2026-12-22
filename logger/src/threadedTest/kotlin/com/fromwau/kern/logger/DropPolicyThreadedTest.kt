@@ -29,7 +29,8 @@ import kotlinx.coroutines.withContext
 
 /** Full queues while other threads log, wait, flush and close. */
 class DropPolicyThreadedTest {
-    private val logger = testLogger()
+    private val reported = mutableListOf<String>()
+    private val logger = testLogger(reported)
     private val log = logger.tag("app")
     private val release = Gate()
 
@@ -434,6 +435,46 @@ class DropPolicyThreadedTest {
             signalling.open()
             release.open()
             assertEquals(Err(FlushError.Lost(mapOf("full" to 100L), emptyMap())), flushing.await())
+        }
+    }
+
+    @Test
+    fun `entries dropped without end while a flush waits signal it at most once a millisecond`() = runTest {
+        (val full = installed) = fullSink(drop = DropPolicy.Newest)
+        val signals = atomic(0)
+        logger.failAt = { if (it == Logger.Step.SIGNALLING) signals.incrementAndGet() }
+        withContext(Dispatchers.Default) {
+            val flushing = async { logger.awaitFlushed(20.seconds) }
+            eventually { full.isWaitedFor }
+
+            val start = TimeSource.Monotonic.markNow()
+            while (start.elapsedNow() < 200.milliseconds) log.i { "dropped" }
+            val seen = signals.value
+            val most = start.elapsedNow() / 1.milliseconds + 1
+
+            assertTrue(seen in 1..most.toInt(), "$seen signals, at most $most are due")
+            release.open()
+            val _ = flushing.await()
+        }
+    }
+
+    @Test
+    fun `a signal that fails is reported and the next one starts`() = runTest {
+        (val full = installed) = fullSink(drop = DropPolicy.Newest)
+        val signals = atomic(0)
+        logger.failAt = { if (it == Logger.Step.SIGNALLING && signals.incrementAndGet() == 1) error("no room") }
+        withContext(Dispatchers.Default) {
+            val flushing = async { logger.awaitFlushed(20.seconds) }
+            eventually { full.isWaitedFor }
+
+            eventually {
+                log.i { "dropped" }
+                signals.value >= 2
+            }
+
+            eventually { reported.any { "no room" in it } }
+            release.open()
+            val _ = flushing.await()
         }
     }
 
