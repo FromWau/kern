@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.logger.test.TestSink
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -85,10 +86,35 @@ class TagLevelsTest {
     }
 
     @Test
-    fun `an empty tag covers no named one and a tag ending in a dot not the names one expects below it`() = runTest {
-        val config = SinkConfig(LogLevel.INFO, tags = mapOf("" to LogLevel.DEBUG, "net." to LogLevel.DEBUG))
+    fun `a tag with an empty part is refused for a new sink and for one in the list and nothing changes`() = runTest {
+        val _ = logger.addOrFail(sink, SinkConfig(LogLevel.INFO))
+        val before = logger.config.value
 
-        assertEquals(listOf("", "net."), reaching(config, LogLevel.DEBUG, "", "app", "net", "net.http", "net."))
+        listOf("", ".", "net.", ".net", "net..http").forEach { tag ->
+            val config = SinkConfig(LogLevel.OFF, tags = mapOf("db" to LogLevel.DEBUG, tag to LogLevel.DEBUG))
+            val reason = "a tag needs a name in each part between dots, was \"$tag\""
+
+            val kept = logger.configure { LoggerConfig(listOf(ConfiguredSink(sink, config))) }
+            val added = logger.configure { it.copy(sinks = it.sinks + ConfiguredSink(TestSink("new"), config)) }
+
+            assertEquals(Err(ConfigError.Invalid("test", reason)), kept)
+            assertEquals(Err(ConfigError.Invalid("new", reason)), added)
+        }
+
+        assertEquals(before, logger.config.value)
+        logger.tag("app").i { "still taken" }
+        logger.awaitFlushed().assertSuccess()
+        assertEquals(listOf("still taken"), sink.messages)
+    }
+
+    @Test
+    fun `an entry whose own tag has an empty part goes by the names before it or else by the level`() = runTest {
+        val config = SinkConfig(LogLevel.INFO, tags = mapOf("net" to LogLevel.DEBUG))
+
+        assertEquals(
+            listOf("net.", "net..http"),
+            reaching(config, LogLevel.DEBUG, "", ".", ".net", "net.", "net..http"),
+        )
     }
 
     @Test

@@ -13,8 +13,8 @@ their old levels. Every entry after it goes to the new list's sinks, by their ne
 It returns a `Result<Unit, ConfigError>`. On an error nothing changes:
 
 - `ConfigError.NameTaken`: two sinks in the new list share a name, or one sink is listed twice.
-- `ConfigError.Invalid`: a new sink's capacity is below one, its backoff is negative, or its `DropPolicy.Wait` is
-  negative or infinite.
+- `ConfigError.Invalid`: a new sink's capacity is below one, its backoff is negative, its `DropPolicy.Wait` is
+  negative or infinite, or any sink's `tags` hold a tag with an empty part, such as `net.`.
 
 Your lambda runs once, on your thread, and one `configure` at a time. So two calls from different threads never undo
 each other's change, and only another `configure` waits for a lambda that takes long. Until it returns, logging goes on

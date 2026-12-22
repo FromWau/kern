@@ -329,8 +329,10 @@ Log.tag("network").d { "up" }           // not logged, by the sink's level
 - A tag covers itself and the names below it, split at dots. So `net` covers `net.http`, but not `network`.
 - Of several tags that cover a name the longest counts. A name none covers goes by `level`.
 - A tag's level may be less severe than `level` or more. `OFF` takes nothing from that tag.
-- Tags are compared as written, case included. An empty tag covers no entry but one logged with an empty tag, so it is
-  no default: that is `level`. `net.` with a dot at the end does not cover `net.http`.
+- Tags are compared as written, case included. `configure` refuses a tag that is empty or has an empty part, such as
+  `net.` or `a..b`, with `ConfigError.Invalid`. The default for all other tags is `level`.
+- A logger may have such a tag. Then the names before its empty part count: `Log.tag("net.")` goes by `net`, and
+  `Log.tag("")` by `level`.
 - Each sink has its own `tags`. A message is built when at least one sink takes the entry.
 - Like `level`, new `tags` apply from the next entry logged. `configure` copies the map.
 

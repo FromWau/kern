@@ -110,8 +110,8 @@ private class LambdaSink(
  * @param timestamp whether a [LogFormat.TEXT] line starts with its time.
  * @param tags the least severe entry the sink takes under a tag, in place of [level], whether less severe or more. A
  *   tag covers itself and the names below it, split at dots: `net` covers `net.http`, but not `network`. Of several
- *   that cover a name the longest counts. Tags are compared as written, case included. So an empty one covers no
- *   entry but one logged with an empty tag, and `net.` does not cover `net.http`. [Logger.configure] copies the map.
+ *   that cover a name the longest counts. Tags are compared as written, case included. A tag that is empty or
+ *   has an empty part, such as `net.`, is refused with [ConfigError.Invalid]. [Logger.configure] copies the map.
  */
 public data class SinkConfig(
     val level: LogLevel = LogLevel.INFO,

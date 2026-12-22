@@ -62,8 +62,8 @@ public sealed interface ConfigError : ResultError {
     public data class NameTaken(val name: String) : ConfigError
 
     /**
-     * The sink [name] asked for something impossible, such as a capacity below one, a negative backoff or an endless
-     * wait.
+     * The sink [name] asked for something impossible, such as a capacity below one, a negative backoff, an endless wait
+     * or a level for a tag with an empty part.
      */
     public data class Invalid(
         val name: String,

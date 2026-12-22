@@ -44,5 +44,8 @@ internal fun SinkConfig.withOwnTags(): SinkConfig = copy(tags = tags.toMap())
 private fun SinkConfig.levelOf(tag: String): LogLevel =
     tags.entries.filter { tag.isCoveredBy(it.key) }.maxByOrNull { it.key.length }?.value ?: level
 
+/** Whether this tag is empty or has nothing before, between or after its dots, which covers no name meant by it. */
+internal fun String.hasEmptyPart(): Boolean = split('.').any { it.isEmpty() }
+
 private fun String.isCoveredBy(tag: String): Boolean =
     startsWith(tag) && (length == tag.length || this[tag.length] == '.')
