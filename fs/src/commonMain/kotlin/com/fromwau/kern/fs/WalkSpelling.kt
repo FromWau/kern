@@ -233,7 +233,10 @@ internal class ExcludedNames(private val names: Set<OsString>) {
         isSame: (OsString) -> Boolean,
     ): OsString? = (inCase(name) + beyondCase(name)).firstOrNull(isSame)
 
-    /** What these names showed of their folder, and its key then, since another may be mounted there by now. */
+    /**
+     * What these names showed of their folder, and its key then, so another one there by now is asked again. Not each is
+     * told apart so: two file systems mounted there in turn can give their top folders one key.
+     */
     private var shown: Pair<FileKey, SpellingsAre>? = null
 
     /**
