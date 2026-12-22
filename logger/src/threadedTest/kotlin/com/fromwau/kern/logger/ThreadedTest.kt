@@ -772,6 +772,31 @@ class ThreadedTest {
     }
 
     @Test
+    fun `a sink added back under a new name while it drains cannot share its old name with another`() = runTest {
+        val gate = Gate()
+        var says = "one"
+        val renamed = object : LogSink by Recorder("one", onWrite = { gate.await() }) {
+            override val name: String
+                get() = says
+        }
+        val draining = logger.addOrFail(renamed)
+        logger.tag("app").i { "entry" }
+        logger.removeOrFail(renamed)
+        says = "two"
+
+        listOf("one", "two").forEach { name ->
+            val both = listOf(ConfiguredSink(renamed, allLevels), ConfiguredSink(Recorder(name), allLevels))
+            assertEquals(Err(ConfigError.NameTaken(name)), logger.configure { LoggerConfig(both) })
+        }
+        assertEquals(emptyList(), logger.sinks.value)
+        assertEquals(SinkState.Draining, draining.state.value)
+
+        assertSame(draining, logger.addOrFail(renamed))
+        assertEquals("one", draining.name)
+        gate.open()
+    }
+
+    @Test
     fun `a sink added back while it still drains takes the settings it is paired with now`() = runTest {
         val release = Gate()
         val sink = Recorder(name = "returning", onWrite = { entry -> if (entry.message == "slow") release.await() })

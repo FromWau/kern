@@ -168,16 +168,17 @@ public class Logger {
      *
      * Unlike logging, configuring catches nothing: a throw from [transform], or from a new sink's [LogSink.name],
      * [LogSink.onFailure], [LogSink.capacity] or [LogSink.drop], read here on your thread, reaches you with nothing
-     * changed.
+     * changed. The list is copied first, so changing it later changes nothing here.
      *
      * @param transform makes the new config from the current one. It runs once, and one call at a time, so two calls
      *   from different threads never undo each other's change. Only another configure waits for it: until it returns,
-     *   logging goes on to the old sinks, and a [flush] or [close] covers those alone. A throw from this block is not
-     *   caught.
+     *   logging goes on to the old sinks, and a [flush] or [close] covers those alone. A configure called from inside
+     *   it applies at once, and then what the outer one returns replaces it. A throw from this block is not caught.
      * @return [ConfigError.NameTaken] when two sinks in the new list share a name, the same sink listed twice
      *   included, or [ConfigError.Invalid] when a new sink's capacity is below one, its backoff is negative, or its
      *   [DropPolicy.Wait] is negative or infinite. Nothing changes then. A name may be reused by a new sink
-     *   when the change removes the old one.
+     *   when the change removes the old one. A sink added back while it still drains keeps the name it had, and shares
+     *   neither that one nor the one it says now.
      */
     public fun configure(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> = configuring.withLock {
         change(transform(publishedConfig.value))
@@ -185,30 +186,35 @@ public class Logger {
 
     /** Makes [next] the config, reading the properties of its new sinks before any lock that others wait for. */
     private fun change(next: LoggerConfig): Result<Unit, ConfigError> {
+        // The app may still change its list, also while this reads it.
+        val sinks = next.sinks.toList()
+        val read = mutableListOf<Settings>()
         while (true) {
             val current = publishedSinks.value
-            val planned = next.sinks.map { (val sink, val config) ->
+            val planned = sinks.map { (val sink) ->
                 current.firstOrNull { it.sink === sink }?.let { Kept(it) }
-                    ?: settingsOf(sink, config).getOrElse { return Err(it) }
+                    ?: read.firstOrNull { it.sink === sink }
+                    ?: settingsOf(sink).getOrElse { return Err(it) }.also { read += it }
             }
-            val names = mutableSetOf<String>()
-            planned.forEach { if (!names.add(it.name)) return Err(ConfigError.NameTaken(it.name)) }
-            // Not so only when a property read just now configured this logger itself.
-            if (publishedSinks.value === current) {
-                apply(next, current, planned)
-                return Ok(Unit)
-            }
+            // Not so only when a property read just now configured this logger itself, which each sink's do once.
+            if (publishedSinks.value === current) return apply(LoggerConfig(sinks), current, planned)
         }
     }
 
-    private fun apply(next: LoggerConfig, current: List<InstalledSink>, planned: List<Plan>): Unit = lock.withLock {
+    private fun apply(
+        next: LoggerConfig,
+        current: List<InstalledSink>,
+        planned: List<Plan>,
+    ): Result<Unit, ConfigError.NameTaken> = lock.withLock {
         pruneRetiring()
         pruneStalled()
-        val installed = planned.map { plan ->
+        val names = mutableSetOf<String>()
+        planned.forEach { plan -> namesOf(plan).forEach { if (!names.add(it)) return Err(ConfigError.NameTaken(it)) } }
+        val installed = planned.mapIndexed { index, plan ->
             when (plan) {
                 is Kept -> plan.installed
                 is Settings -> reclaimed(plan.sink)
-                    ?: plan.install(this, scope, predecessorOf(plan.sink)).also { it.start() }
+                    ?: plan.install(next.sinks[index].config, this, scope, predecessorOf(plan.sink)).also { it.start() }
             }
         }
         installed.forEachIndexed { index, sink -> sink.applyConfig(next.sinks[index].config) }
@@ -222,6 +228,16 @@ public class Logger {
         previous.retire()
         publishDraining()
         forgetReports()
+        Ok(Unit)
+    }
+
+    /**
+     * The names no other sink of the list may have. A removed sink still draining goes on under its handle's name, or
+     * under the one it says now if it is done before the handle is taken back.
+     */
+    private fun namesOf(plan: Plan): Set<String> = when (plan) {
+        is Kept -> setOf(plan.installed.name)
+        is Settings -> setOfNotNull(retiring.firstOrNull { it.sink === plan.sink }?.name, plan.name)
     }
 
     /**
@@ -784,32 +800,26 @@ public class Logger {
     private class Held(val entry: LogEntry, val writer: InstalledSink?)
 
     /** What a config change does with one sink of the new list. */
-    private sealed interface Plan {
-        val name: String
-    }
+    private sealed interface Plan
 
     /** A sink in both lists, which keeps its handle. */
-    private class Kept(val installed: InstalledSink) : Plan {
-        override val name: String
-            get() = installed.name
-    }
+    private class Kept(val installed: InstalledSink) : Plan
 
     /** A new sink's properties, read once and checked. */
     private class Settings(
         val sink: LogSink,
-        override val name: String,
-        val config: SinkConfig,
+        val name: String,
         val onFailure: SinkFailure,
         val capacity: Int,
         val drop: DropPolicy,
     ) : Plan {
-        fun install(owner: Logger, scope: CoroutineScope, predecessor: Job?) =
+        fun install(config: SinkConfig, owner: Logger, scope: CoroutineScope, predecessor: Job?) =
             InstalledSink(sink, owner, name, config, onFailure, capacity, drop, predecessor, scope)
     }
 
-    private fun settingsOf(sink: LogSink, config: SinkConfig): Result<Settings, ConfigError> {
+    private fun settingsOf(sink: LogSink): Result<Settings, ConfigError> {
         val name = sink.name
-        val settings = Settings(sink, name, config, sink.onFailure, sink.capacity, sink.drop)
+        val settings = Settings(sink, name, sink.onFailure, sink.capacity, sink.drop)
         if (settings.capacity < 1) {
             return Err(ConfigError.Invalid(name, "capacity must be at least 1, was ${settings.capacity}"))
         }
