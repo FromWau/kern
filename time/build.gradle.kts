@@ -4,7 +4,7 @@ plugins {
 }
 
 description = "A time zone by name that answers alike on every Kotlin Multiplatform target, from the IANA time zone " +
-    "database kotlinx-datetime-zoneinfo bundles."
+    "database kotlinx-datetime-zoneinfo bundles, and the zone the system is set to."
 
 kotlin {
     // Adding dependsOn edges by hand switches the default hierarchy off, which strands nativeMain and every leaf

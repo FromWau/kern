@@ -196,9 +196,9 @@ Two cases can surprise you:
   and Node.js ignores it for the system's zone. A JVM that finds no zone runs at `GMT`, so `GMT` there is `OffsetOnly`.
   `currentTimeZone()` follows the clock its own program runs by.
 
-A zone you hold does not follow a change of the setting. Call `currentTimeZone()` again to see it. A call took between
-0.02 and 0.2 ms on a desktop PC, most of it spent reading the table, so calling it on each redraw is fine, but not for
-each row of a list.
+A zone you hold does not follow a change of the setting. Call `currentTimeZone()` again to see it. A call takes well
+under a millisecond on a desktop PC, most of it spent reading the table, so calling it on each redraw is fine, but not
+for each row of a list.
 
 ## Save a zone
 
@@ -312,9 +312,9 @@ goes on for millions of years, so take what you need.
 
 ## Where the answers come from
 
-Every target answers from the IANA time zone database that
-[`kotlinx-datetime-zoneinfo`](https://github.com/Kotlin/kotlinx-datetime#timezone-databases) bundles. The rules do not
-depend on the system, so a JVM, an Android device, Linux, Windows, a browser and a WASI runtime all agree.
+The rules come from the IANA time zone database that
+[`kotlinx-datetime-zoneinfo`](https://github.com/Kotlin/kotlinx-datetime#timezone-databases) bundles, never from the
+system.
 
 `time` brings in the release its version was built with. Its versions read `<IANA release>-spi.<kotlinx-datetime>`,
 such as `2026f-spi.0.9.0`. To get newer tzdata without a new `time`, declare a newer one yourself, built for the

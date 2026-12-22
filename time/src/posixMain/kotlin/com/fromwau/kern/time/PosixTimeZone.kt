@@ -52,12 +52,13 @@ internal fun PosixZoneSettings.zoneOfFile(
     path: String,
     now: Instant,
 ): CurrentZone {
-    val names = links(path).mapNotNull(::nameInDatabaseFolder).toList()
+    val files = links(path).toList()
+    val names = files.mapNotNull(::nameInDatabaseFolder)
     names.firstNotNullOfOrNull(::databaseZone)?.let { return CurrentZone.Known(it) }
     return when {
         names.isNotEmpty() -> offsetOnly(offsetAt(now), unknownName = names.first())
         path != LOCALTIME -> offsetOnly(offsetAt(now))
-        !exists(path) && linkTarget(path) == null -> CurrentZone.Known(TimeZone.UTC)
+        files.size == 1 && !exists(path) -> CurrentZone.Known(TimeZone.UTC)
         else -> zoneOfCopiedFile(now)
     }
 }
