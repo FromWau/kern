@@ -1208,6 +1208,7 @@ class ReadmeSnippetsJvmTest {
         SystemCause.ReadOnly -> "the disk is mounted read-only"
         SystemCause.NoSpace -> "the disk, or your quota on it, is full"
         SystemCause.Loop -> "a symlink on the way loops, or too many follow in a row"
+        SystemCause.LinkAboveRoot -> "a symlink on the way climbs above the root of its drive"
         SystemCause.TooManyOpenFiles -> "too many files are open"
         SystemCause.FileTooLarge -> "the file would grow past what the system allows"
         SystemCause.InputOutput -> "the disk failed to read or write"

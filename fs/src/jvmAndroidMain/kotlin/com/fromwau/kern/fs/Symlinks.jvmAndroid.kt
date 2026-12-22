@@ -94,3 +94,5 @@ internal actual fun realPath(path: Path): Path =
     nioCall(path, followLast = true) { path.toNio().toRealPath().toKernPath() }
 
 internal actual val systemTakesDotDotByName: Boolean = hostFlavour == Flavour.Windows
+
+internal actual val linkAboveRootRefused: Boolean = hostFlavour == Flavour.Windows

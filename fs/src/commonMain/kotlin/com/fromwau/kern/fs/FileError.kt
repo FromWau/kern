@@ -820,13 +820,12 @@ internal class NativeUnavailableFailure(
 ) : IOException("kern cannot call the system's C library here: $why")
 
 /**
- * What [this] failure at [path] says went wrong, or [SystemCause.Loop] where it names no cause and looking [path] up
- * follows symlinks round: the JVM reports a loop at the last name or in a folder above it as a bare
- * FileSystemException.
+ * What [this] failure at [path] says went wrong, or where it names no cause what [linkFailure] finds: the JVM reports a
+ * loop at the last name or in a folder above it, and on Windows a link above the root, as a bare FileSystemException.
  */
 internal fun Throwable?.causeAt(path: Path): SystemCause {
     val cause = this?.ioCause() ?: SystemCause.Other
-    return if (cause == SystemCause.Other && path.linksGoRound()) SystemCause.Loop else cause
+    return if (cause == SystemCause.Other) path.linkFailure() ?: cause else cause
 }
 
 /**
