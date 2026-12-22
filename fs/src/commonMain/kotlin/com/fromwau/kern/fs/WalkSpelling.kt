@@ -8,6 +8,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.result.getOrNull
 
 /**
  * Spells the real paths [lookups] tells one way, so one place has one path, where the system repeats the spelling it
@@ -69,7 +70,7 @@ internal class ListedSpelling(
             return same.takeIf { info.type == FileType.Directory || info.links == 1 }
         }
         val isAnother = listingOf(folder)?.holdsFileOf(name, keyOf)
-            ?: excluded.showCaseHeeded(name) { lookups.ownInfo(folder.entry(it)) is Result.Error }
+            ?: excluded.areShownNotToBe(name, lookups.keyOrNull(folder)) { lookups.ownStatusOrNull(folder.entry(it)) }
         return name.takeIf { isAnother }
     }
 
@@ -108,6 +109,9 @@ internal fun Set<Path>.namesOnTheWay(): Map<Path, ExcludedNames> =
 
 /** The key of what is at [path] itself, or null where it has none: a system that numbers no files gives each a 0. */
 internal fun WalkLookups.keyOrNull(path: Path): FileKey? = ownKeyOrNull(path)?.takeIf { it.tellsFiles() }
+
+private fun WalkLookups.ownStatusOrNull(path: Path): EntryStatus? =
+    ownInfo(path).getOrNull()?.let { EntryStatus(it, keyOrNull(path) ?: FileKey(device = 0, inode = 0)) }
 
 internal fun FileKey.tellsFiles(): Boolean = inode != 0L || inodeHigh != 0L
 
@@ -213,15 +217,35 @@ internal class ExcludedNames(private val names: Set<OsString>) {
         isSame: (OsString) -> Boolean,
     ): OsString? = (inCase(name) + beyondCase(name)).firstOrNull(isSame)
 
-    /** Whether one of these showed that their folder heeds case, or null while none was asked. */
-    private var heedsCase: Boolean? = null
+    /** What these names showed of their folder, and its key then, since another may be mounted there by now. */
+    private var shown: Pair<FileKey, SpellingsAre>? = null
 
-    /** Whether [name], or else one of these that is there, shows that their folder heeds case. */
-    fun showCaseHeeded(
+    /**
+     * Whether what is there as [name], whose key is none of theirs, is sure to be none of these in a folder that cannot
+     * be listed and has the key [folder]. [statusOf] looks a name up in it, null for one that is not there.
+     */
+    fun areShownNotToBe(
         name: OsString,
-        isMissing: (OsString) -> Boolean,
-    ): Boolean = name.showsCaseHeeded(isMissing) ||
-        heedsCase ?: names.any { !isMissing(it) && it.showsCaseHeeded(isMissing) }.also { heedsCase = it }
+        folder: FileKey?,
+        statusOf: (OsString) -> EntryStatus?,
+    ): Boolean {
+        val spellings = name.spellingsShown(statusOf) ?: shownByThese(folder, statusOf)
+        if (spellings != SpellingsAre.OneFile) return spellings == SpellingsAre.OtherFiles
+        // A system can fold ASCII case itself and still number a spelling anew that only its server takes for the same,
+        // as SMB can. That is one file with one size and one set of times.
+        val there = statusOf(name) ?: return false
+        return names.none { statusOf(it)?.info?.looksLike(there.info) == true }
+    }
+
+    private fun shownByThese(
+        folder: FileKey?,
+        statusOf: (OsString) -> EntryStatus?,
+    ): SpellingsAre {
+        shown?.let { (val at = first, val spellings = second) -> if (at == folder) return spellings }
+        val spellings = names.firstNotNullOfOrNull { it.spellingsShown(statusOf) } ?: SpellingsAre.Untold
+        if (folder != null) shown = folder to spellings
+        return spellings
+    }
 
     /** Whether [name] is one of these. */
     operator fun contains(name: OsString): Boolean = name in names
@@ -241,7 +265,7 @@ internal class ExcludedNames(private val names: Set<OsString>) {
             listing()
         } catch (e: Exception) {
             val isAnother = key != null && same == null && inCase(name).isEmpty() &&
-                showCaseHeeded(name) { folder.isMissing(it) }
+                areShownNotToBe(name, folder.status().key) { folder.statusOrNull(it) }
             return if (isAnother) name else throw e
         }
         if (name in listed) {
@@ -256,18 +280,36 @@ internal class ExcludedNames(private val names: Set<OsString>) {
     }
 }
 
-private fun OpenFolder.isMissing(name: OsString): Boolean = try {
-    val _ = statusOf(name)
-    false
+private fun OpenFolder.statusOrNull(name: OsString): EntryStatus? = try {
+    statusOf(name)
 } catch (e: Exception) {
-    if (e.ioCause() == SystemCause.NotFound) true else throw e
+    if (e.ioCause() == SystemCause.NotFound) null else throw e
 }
 
-/** Whether the folder this name is in heeds case, as it does where [isMissing] says another case of it is not there. */
-private fun OsString.showsCaseHeeded(isMissing: (OsString) -> Boolean): Boolean {
-    val other = inOtherCase()
-    return other != this && isMissing(other)
+/** What two spellings of a name that differ in case are in one folder. */
+private enum class SpellingsAre {
+    /** Names of their own. */
+    OtherFiles,
+
+    /** One file, with one key by either, so what has another key is another file. */
+    OneFile,
+
+    /** Neither was shown, as where a system numbers one file anew by each spelling. */
+    Untold,
 }
+
+/** What this name and its other ASCII case show, or null where it is not there, has no letter or tells neither. */
+private fun OsString.spellingsShown(statusOf: (OsString) -> EntryStatus?): SpellingsAre? {
+    val other = inOtherCase()
+    if (other == this) return null
+    val key = (statusOf(this) ?: return null).key
+    val otherKey = (statusOf(other) ?: return SpellingsAre.OtherFiles).key
+    return SpellingsAre.OneFile.takeIf { key == otherKey && key.tellsFiles() }
+}
+
+/** Whether this may be read of the same file as [other], whatever the keys. */
+private fun FileInfo.looksLike(other: FileInfo): Boolean =
+    type == other.type && size == other.size && modifiedAt == other.modifiedAt && changedAt == other.changedAt
 
 /** This name without its case, so names that differ only in that are equal. */
 private fun OsString.folded(): String {

@@ -1,0 +1,154 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertSuccess
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Which links into a folder that cannot be listed a walk follows, by what is there as a name in another case. */
+class WalkUnlistedNamesTest {
+    private val dir = newTempDir()
+    private val folder = dir / "big"
+    private val links = TestLinks()
+
+    init {
+        createDirectoriesRaw(folder)
+        for ((val at = index, val name = value) in NAMES.withIndex()) (folder / name).writeRaw("x".repeat(at + 1))
+        for (name in NAMES + "secret") {
+            links.make(dir / "to $name", Path("big") / name)
+        }
+    }
+
+    @AfterTest
+    fun cleanUp() {
+        links.removeAll()
+        dir.deleteTree()
+    }
+
+    /** The files that links lead to in a walk without [excluded] on [system], held and by path. */
+    private fun assertRead(
+        expected: Set<String>,
+        excluded: String,
+        system: MadeUp,
+    ) {
+        for (lookups in listOfNotNull(MadeUpByPath(system), MadeUpHeld(system).takeIf { foldersHeldOpen })) {
+            val steps = dir.walkTopDownWith(lookups, exclude = setOf(folder / excluded)).assertSuccess()
+            val files = steps.mapNotNull { (it as? Result.Success)?.value as? WalkEntry.File }
+            val read = files.map { it.relative.toString().removePrefix("to ") }.toSet()
+            // Where `Secret` is not excluded only a held walk follows a link this system made up to it.
+            val seen = if (excluded == "Secret") read else read - "secret"
+            assertEquals(expected, seen, "without $excluded, ${lookups::class.simpleName}")
+        }
+    }
+
+    @Test
+    fun `where a name in another case is not there every other name is read`() =
+        assertRead(NAMES - "Secret", "Secret", MadeUp(inOtherCase = { null }))
+
+    @Test
+    fun `where a name in another case has the same key a name with a key of its own is read`() {
+        assertRead(NAMES - "Secret", "Secret", MadeUp(inOtherCase = { it }))
+        assertRead(NAMES - "Café", "Café", MadeUp(inOtherCase = { it }))
+    }
+
+    @Test
+    fun `where a name in another case has another key a name beyond ASCII is not read`() =
+        assertRead(setOf("open"), "Secret", MadeUp(inOtherCase = { FileKey(it.device, it.inode + ANOTHER) }))
+
+    @Test
+    fun `where no file has a key a name beyond ASCII is not read`() =
+        assertRead(setOf("open"), "Secret", MadeUp(inOtherCase = { it }, keyOf = { FileKey(it.device, 0) }))
+
+    @Test
+    fun `where the excluded name has no ASCII letter only a name with one is read`() =
+        assertRead(setOf("open", "Café", "Secret"), "日本", MadeUp(inOtherCase = { it }))
+
+    @Test
+    fun `a name with a key of its own that looks like the excluded file is not read`() =
+        assertRead(NAMES - "Secret" - "Café", "Secret", MadeUp(inOtherCase = { it }, twin = "Café"))
+
+    /**
+     * What a file system made up over [folder] says of a name in it: what is there has the key [keyOf] makes of its
+     * own, and in another ASCII case the one [inOtherCase] makes of that, or is not there for null. [twin] looks like
+     * `Secret`.
+     */
+    private inner class MadeUp(
+        private val inOtherCase: (FileKey) -> FileKey?,
+        private val keyOf: (FileKey) -> FileKey = { it },
+        private val twin: String? = null,
+    ) {
+        private val real = folder.realPath().assertSuccess()
+
+        fun isFolder(path: Path): Boolean = path == folder || path == real
+
+        fun statusOf(name: OsString): EntryStatus? {
+            val listed = NAMES.firstOrNull { it.asciiLowercase() == name.toString().asciiLowercase() } ?: return null
+            val path = real / listed
+            val info = SystemLookups.ownInfo(if (listed == twin) real / "Secret" else path)
+            val key = keyOf(SystemLookups.ownKeyOrNull(path) ?: return null)
+            val told = if (name.toString() == listed) key else inOtherCase(key)
+            return told?.let { EntryStatus(info.assertSuccess(), it) }
+        }
+    }
+
+    private inner class MadeUpByPath(private val system: MadeUp) : ByPath() {
+        override val tellsListedNames: Boolean get() = false
+
+        override fun list(path: Path): Result<List<Path>, FileError> =
+            if (system.isFolder(path)) Err(denied(path)) else SystemLookups.list(path)
+
+        private fun statusIn(path: Path): EntryStatus? = system.statusOf(path.nameOrEmpty())
+
+        override fun ownInfo(path: Path): Result<FileInfo, FileError.LookupError> = when {
+            !system.isFolder(path.folderOrDot()) -> SystemLookups.ownInfo(path)
+            else -> statusIn(path)?.let { Ok(it.info) } ?: Err(FileError.NotFound(path))
+        }
+
+        override fun ownKeyOrNull(path: Path): FileKey? =
+            if (system.isFolder(path.folderOrDot())) statusIn(path)?.key else SystemLookups.ownKeyOrNull(path)
+    }
+
+    private inner class MadeUpHeld(private val system: MadeUp) : WalkLookups by SystemLookups {
+        override fun openFolder(
+            path: Path,
+            followLast: Boolean,
+            toList: Boolean,
+        ): OpenFolder? = SystemLookups.openFolder(path, followLast, toList)?.let(::Held)
+
+        private inner class Held(private val opened: OpenFolder) : OpenFolder by opened {
+            private val isFolder = opened.status().key == SystemLookups.ownKeyOrNull(folder)
+
+            override fun list(): List<OsString> =
+                if (isFolder) throw OsCallFailure(SystemCause.Denied, folder, "denied") else opened.list()
+
+            override fun statusOf(name: OsString): EntryStatus {
+                if (!isFolder) return opened.statusOf(name)
+                return system.statusOf(name) ?: throw OsCallFailure(SystemCause.NotFound, folder.entry(name), "none")
+            }
+
+            override fun open(
+                path: Path,
+                followLast: Boolean,
+                toList: Boolean,
+            ): OpenFolder = Held(opened.open(path, followLast, toList))
+        }
+    }
+
+    private fun denied(path: Path) = FileError.Inaccessible(path, SystemCause.Denied, null)
+
+    private companion object {
+        val NAMES = setOf("Secret", "open", "Café", "日本")
+
+        /** Added to a file's number for the one it has in another case. */
+        const val ANOTHER = 1L shl 40
+    }
+}
+
+private fun String.asciiLowercase(): String = map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
