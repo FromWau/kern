@@ -362,6 +362,21 @@ class ForeignCodeThreadedTest {
     }
 
     @Test
+    fun `a sink whose close closes the logger does not wait for the sink from inside whose close it is closed`() =
+        runTest {
+            val fromFirst = atomic<EmptyResult<CloseError>?>(null)
+            val first = logger.addOrFail(
+                BatchRecorder("first", onClose = { fromFirst.value = logger.close(3.seconds) }),
+            )
+            val _ = logger.addOrFail(BatchRecorder("second", onClose = { val _ = logger.close(3.seconds) }))
+
+            val _ = inTime { first.close(9.seconds) }
+
+            // It cannot wait for itself, but the second closed in time.
+            assertEquals(first.closeFailed(SinkError.TimedOut(0)), fromFirst.value)
+        }
+
+    @Test
     fun `a close whose entries another close dropped says so when the sink's close hangs`() = runTest {
         val writing = Gate()
         val sink = BatchRecorder(
