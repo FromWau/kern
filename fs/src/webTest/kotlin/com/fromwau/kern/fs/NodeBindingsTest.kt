@@ -113,17 +113,21 @@ class NodeBindingsTest {
     fun `a name not in UTF-8 round trips on Node`() = nonUtf8RoundTrip(newTempDir())
 
     @Test
-    fun `the lock through node ffi keeps another process out until its descriptor closes`() {
+    fun `the lock through node ffi keeps another process out until it is let go`() {
         val file = Path(dir, "app.lock")
         val flags = nodeFs.constants.O_RDWR or nodeFs.constants.O_CREAT
         val fd = nodeCall(file) { nodeFs.openSync(file.toNodeBuffer(), flags, 0b110_100_100) }
+        val windows = hostOs == HostOs.Windows
         try {
-            assertEquals(0, checkNotNull(nodeLibc.lock).tryLock(fd))
-            assertEquals("busy", lockfInAnotherProcess(file.toString()))
+            val taken = if (windows) nodeWindows.tryLock(fd) else checkNotNull(nodeLibc.lock).tryLock(fd)
+            assertEquals(0, taken)
+            assertEquals("busy", lockInAnotherProcess(file.toString()))
         } finally {
+            // Windows frees a lock left at close only when it gets to it, so kern lets go of it first.
+            if (windows) assertEquals(0, nodeWindows.unlock(fd))
             nodeFs.closeSync(fd)
         }
-        assertEquals("taken", lockfInAnotherProcess(file.toString()))
+        assertEquals("taken", lockInAnotherProcess(file.toString()))
     }
 }
 

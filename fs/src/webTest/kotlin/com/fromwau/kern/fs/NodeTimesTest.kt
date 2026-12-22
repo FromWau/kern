@@ -12,6 +12,8 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class NodeTimesTest {
@@ -58,6 +60,34 @@ class NodeTimesTest {
     }
 
     @Test
+    fun `setLastModified and an open file's time read back to the 100 nanoseconds Windows keeps`() {
+        if (hostOs != HostOs.Windows) return println(ONLY_WINDOWS)
+        val ticked = Instant.fromEpochSeconds(1_796_000_000, 123_456_700)
+        val file = newFile("w.txt")
+
+        setLastModified(file, ticked)
+        assertEquals(ticked, fileInfoAt(file).modifiedAt)
+
+        val later = ticked + 1.seconds + 100.nanoseconds
+        openFileSink(file, append = true, permissions = null, followLinks = true, newMode = NEW_FILE_MODE).use {
+            it.setModifiedTime(later)
+        }
+        assertEquals(later, fileInfoAt(file).modifiedAt)
+    }
+
+    @Test
+    fun `the error of a refused Windows call is read before anything replaces it`() {
+        if (hostOs != HostOs.Windows) return println(ONLY_WINDOWS)
+        val windows = nodeWindows
+        val missing = windowsNameOf(Path(dir, "missing"), windows)
+
+        // GetLastError is read by the next node:ffi call; work in between that replaced it would show here.
+        val codes = List(REFUSED_CALLS) { windows.setModifiedTimeAt(missing, "133000000000000000") }
+
+        assertEquals(mapOf(ERROR_FILE_NOT_FOUND to REFUSED_CALLS), codes.groupingBy { it }.eachCount())
+    }
+
+    @Test
     fun `setLastModified of a missing path is NotFound`() {
         val missing = Path(dir, "missing")
 
@@ -78,6 +108,10 @@ class NodeTimesTest {
         assertEquals(SystemCause.BadDescriptor, failure.ioCause)
     }
 }
+
+private const val ONLY_WINDOWS = "skipped: only a Windows host sets times through SetFileTime"
+private const val REFUSED_CALLS = 5_000
+private const val ERROR_FILE_NOT_FOUND = 2
 
 private fun accessNanos(
     fs: NodeFs,

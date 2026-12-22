@@ -28,7 +28,7 @@ internal actual val fileCalls: FileCalls = object : FileCalls {
     override fun move(
         from: Path,
         to: Path,
-    ) = nodeCall(from) { nodeFs.renameSync(from.toNodeBuffer(), to.toNodeBuffer()) }
+    ) = moveReplacing(from, to)
 }
 
 /** Removes the file, link or empty folder at [path], a link as itself; throws why it could not. */
