@@ -26,11 +26,11 @@ to 1024 bytes, so they refuse a short path that Linux follows.
 - On macOS and iOS native, a walk, `info()`, `mayExecute()`, `list()`, `readSymlink()` and a read of a file follow the
   links one by one instead, so they work as on Linux. Before macOS 13 and iOS 16 a folder on the way then has to be
   readable, not only searchable. Writes, moves and removals of such a path still fail with the cause `NameTooLong`.
-- On Node.js on macOS every such call fails with `NameTooLong`, a walk's included.
+- On Node.js on macOS every such call fails with `NameTooLong`, but for a walk [with `node:ffi`](#nodejs).
 - `realPath()` of a place whose real path is past `PATH_MAX` fails with `NameTooLong` on every system but Windows, which
   tells a path of up to 32,767 units and walks such a folder like any other. Elsewhere a walk works that place out
-  itself where it can hold folders open: native Linux, macOS and iOS, the JVM, and Android and Node.js on Linux with
-  `/proc` mounted. Where it cannot, such a folder is a failure in the walk and is not entered.
+  itself where it can hold folders open: native Linux, macOS and iOS, the JVM, Android and Node.js on Linux with
+  `/proc` mounted, and Node.js on macOS with `node:ffi`. Where it cannot, such a folder is a failure in the walk and is not entered.
 - A link to something with no name left, as `/proc/self/fd` holds for a deleted file, is a failure in a walk under
   `Inside` or with an `exclude`, since the walk cannot tell where it is. One to a deleted folder is `Skipped(Gone)`.
 
@@ -218,12 +218,19 @@ call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) h
 - **Worker threads on macOS can share a lock.** On Linux the lock belongs to the open file, so two worker threads of
   one process keep each other out as two processes do. macOS has no such lock: there the whole process holds it, so a
   second worker takes a lock the first one holds, and a worker that closes the lock file drops the lock for both.
+- **A walk past macOS's limit on a path needs `node:ffi` on x64 or arm64.** Node's own calls refuse a short path
+  whose links lead further than 1024 bytes, as said above. There a walk, and so `mirrorTo` reading its
+  source, goes on through macOS's calls on open folders, as on macOS native: it lists the folder, looks at its
+  entries and reads its files, with `Inside` and `exclude` holding. Every path Node takes stays with Node's calls.
+  Without `node:ffi`, where its calls do not answer as Node's do, or where they place the root or an excluded folder
+  elsewhere than Node does, such a folder is the failure `NameTooLong` and is not entered. `node:ffi` is there from
+  the Node versions named above for locks.
 - **`node:ffi` prints a warning.** The first time a process loads `node:ffi`, Node prints
   `ExperimentalWarning: FFI is an experimental feature and might change at any time` to standard error. kern loads it
   for the first lock or claim, for the first modification time it sets (a write with `modifiedAt`, a `copyTo` with
   `keepAttributes`, `mirrorTo`), and, on Linux on x64 or arm64 and on Windows only, for the first write over a file
   that exists, to read its attributes or owner. On Windows it also loads it for the first symlink it makes and the
-  first rename Windows refuses.
+  first rename Windows refuses, and on macOS for the first path a walk finds too long for Node.
   Start Node with `--disable-warning=ExperimentalWarning`, on the command line or in `NODE_OPTIONS`, to silence it.
   The warning has no code of its own, so this silences every experimental warning.
 - **Modification times are exact only with `node:ffi` on a 64-bit CPU.** On Linux and macOS on x64 or arm64 a time
