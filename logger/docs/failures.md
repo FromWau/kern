@@ -190,7 +190,7 @@ one per burst. The count is in `health`, and in the warning above.
 - Entries a full queue drops show in `health` once the sink takes its next entry or a flush or close starts. Reading
   `health` counts them at once.
 - Any sink can hold its `capacity` plus the entry being written. A `FileSink` can hold its `capacity` plus up to 256,
-  which it writes at once.
+  which it writes at once, and a `SuspendingSink` its `capacity` plus its `batch`.
 - An entry that a built-in sink cannot turn into text, for want of memory for example, is written with the first 1,000
   characters of its message and the class of the throw, which is also reported. The entries behind it are not affected.
 - A sink of your own that cannot take an entry once closed may return `ClosedAlready` from `write`. It then shows in

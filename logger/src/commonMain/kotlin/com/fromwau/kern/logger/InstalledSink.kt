@@ -318,7 +318,7 @@ public class InstalledSink internal constructor(
 
     /**
      * How many entries are waiting for the sink right now, those it is writing included: up to the sink's capacity
-     * plus one, or plus 256 for a `FileSink`, which writes up to that many at once.
+     * plus one, or plus what it is given at once: 256 for a `FileSink`, its own `batch` for a [SuspendingSink].
      */
     public val queued: Int
         get() = queue.size

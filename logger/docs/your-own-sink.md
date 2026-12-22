@@ -122,6 +122,8 @@ class UploadSink(private val client: UploadClient) : LogSink {
 ## A sink that logs
 
 An entry a sink logs from inside its `write`, on the thread of that call, goes to the other sinks and never back to
-itself. The logger cannot tell that for a client that logs from threads or a dispatcher of its own, nor for two sinks
-that log into each other. Each entry then makes a new one, without end. Set the level of that client's tag to `OFF` in
-this sink's `tags`, as [`logger-slf4j`](../../logger-slf4j/README.md#sinks-that-send-over-the-network) shows.
+itself. The same goes for the [function for its entries](sinks.md#a-function-for-a-sinks-entries). The logger cannot
+tell that for a client that logs from threads or a dispatcher of its own, nor for two sinks that log into each other,
+in their calls or in their functions. Each entry then makes a new one, without end. Set the level of the tag they log
+under to `OFF` in the `tags` of one of the sinks, as
+[`logger-slf4j`](../../logger-slf4j/README.md#sinks-that-send-over-the-network) shows for a client.
