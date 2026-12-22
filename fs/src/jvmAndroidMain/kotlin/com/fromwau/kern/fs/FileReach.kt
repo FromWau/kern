@@ -222,7 +222,7 @@ private fun holdOrMake(
     if (found is FileHold.Held) return MadeOrFound(found.descriptor, madeAt = null)
     // A link that leads to nothing. The system makes its target, since it follows no link another user planted in a
     // folder everyone may write (`fs.protected_symlinks`).
-    return when (val held = holdFile(path, making, mode)) {
+    return when (val held = holdWaitingOutLeases(path, making, mode)) {
         is FileHold.Held -> MadeOrFound(held.descriptor, madeAt = null)
         is FileHold.Refused -> throw held.failure(path, followLinks)
         FileHold.NotText -> null
@@ -259,7 +259,7 @@ private fun askAsCreating(
     val access = if (StandardOpenOption.READ in use.options) OpenFlag.RDWR else OpenFlag.WRONLY
     val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
     val flags = access.bit or OpenFlag.CREAT.bit or OpenFlag.NONBLOCK.bit or noFollow
-    when (val asked = holdFile(path, flags, mode)) {
+    when (val asked = holdWaitingOutLeases(path, flags, mode)) {
         is FileHold.Held -> asked.descriptor.use {
             if (keyAt(it.link) != PathKey.Found(key)) throw ReplacedMeanwhile(path)
         }
@@ -267,6 +267,16 @@ private fun askAsCreating(
         FileHold.NotText -> throw ReplacedMeanwhile(path)
     }
 }
+
+/** [holdFile] with [flags] that keep it from waiting on a FIFO, but waiting for the holder of a lease to let go. */
+private fun holdWaitingOutLeases(
+    path: Path,
+    flags: Int,
+    mode: Int,
+): FileHold = waitingOutLeases(
+    leased = { it is FileHold.Refused && it.errno == Errno.EAGAIN.valueHere() },
+    open = { holdFile(path, flags, mode) },
+)
 
 /** This refusal as java.nio throws it for an open of [path]. */
 private fun FileHold.Refused.failure(
