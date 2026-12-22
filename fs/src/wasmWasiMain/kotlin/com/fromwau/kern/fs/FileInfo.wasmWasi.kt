@@ -22,20 +22,22 @@ internal actual fun writeLastModified(
     path: Path,
     time: Instant,
 ) {
-    val at = path.wasiPath()
     val nanos = time.preview1Nanos(path)
-    withScopedMemoryAllocator { allocator ->
-        val name = allocator.units(at.relative)
-        wasiCall(path) {
-            pathFilestatSetTimes(
-                fd = at.fd,
-                lookupFlags = LookupFlag.following(true),
-                path = name.address,
-                pathLength = name.length,
-                accessed = 0L,
-                modified = nanos,
-                fstFlags = FstFlag.MTIM.bit,
-            )
+    withLinksFollowed(path, follow = true) { set, following ->
+        val at = set.wasiPath()
+        withScopedMemoryAllocator { allocator ->
+            val name = allocator.units(at.relative)
+            wasiCall(set) {
+                pathFilestatSetTimes(
+                    fd = at.fd,
+                    lookupFlags = LookupFlag.following(following),
+                    path = name.address,
+                    pathLength = name.length,
+                    accessed = 0L,
+                    modified = nanos,
+                    fstFlags = FstFlag.MTIM.bit,
+                )
+            }
         }
     }
 }

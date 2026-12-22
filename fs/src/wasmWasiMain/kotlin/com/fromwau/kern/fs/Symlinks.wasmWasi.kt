@@ -137,7 +137,7 @@ internal actual fun moveLink(
 // Preview1 has no realpath, so each name is looked up without following and a link's text put in its place.
 internal actual fun realPath(path: Path): Path = resolveReal(path, ::entryAt)
 
-private fun entryAt(path: Path): Entry {
+internal fun entryAt(path: Path): Entry {
     if (resolveIn(preopens, path) == null && leadsToAPreopen(preopens, path)) return Entry.Folder
     return when (statAt(path, follow = false).fileType()) {
         FileType.Directory -> Entry.Folder
