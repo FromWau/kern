@@ -1061,6 +1061,28 @@ class WalkLookupsTest {
     }
 
     @Test
+    fun `the system is asked for the real path of a file a link leads to only with something excluded`() {
+        val linked = List(3) { (dir / "target$it").writeRaw("x") }
+        linked.forEachIndexed { at, file -> (dir / "to$at").linkTo(Path(file.nameOrEmpty())) }
+        val real = dir.realPath().assertSuccess()
+        val through = object : WalkLookups by lookups {
+            override fun resolvedFrom(
+                folder: RealFolder,
+                link: Path,
+            ): Resolved? = SystemLookups.resolvedFrom(folder, link)
+        }
+        fun asked() = linked.sumOf { file ->
+            lookups.of(real / file.nameOrEmpty()).count { it == Lookup.RealOrNull }
+        }
+
+        val _ = walk(Symlinks.Inside, through = through)
+        assertEquals(0, asked())
+
+        val _ = walk(Symlinks.Inside, exclude = setOf(dir / "target0"), through = through)
+        assertEquals(linked.size, asked())
+    }
+
+    @Test
     fun `under Anywhere each entry is looked at itself once and a link resolved and asked again once followed`() {
         val expected = mapOf(
             "." to rootResolved,

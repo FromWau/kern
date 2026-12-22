@@ -427,7 +427,11 @@ private fun walkFrom(
     Sequence {
         val entries = callTime
         callTime = null
-        val reach = if (listed.held) HeldReach(root, rules.lookups) else PathReach(root, rules.lookups)
+        val reach = if (listed.held) {
+            HeldReach(root, rules.lookups)
+        } else {
+            PathReach(root, rules.lookups, spellFiles = rules.excluded.isNotEmpty())
+        }
         Walk(root, rules, reach).steps(entries).iterator()
     }
 }

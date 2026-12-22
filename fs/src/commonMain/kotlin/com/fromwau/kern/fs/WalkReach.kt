@@ -303,11 +303,13 @@ private fun Path.lookupFailure(failure: Exception): FileError.LookupError =
 
 /**
  * A walk where no folder can be held: each is reached by its path, and asked before and after its listing whether it is
- * still where it was seen. A swap undone between two of those questions goes unnoticed.
+ * still where it was seen. A swap undone between two of those questions goes unnoticed. With [spellFiles], the place of
+ * a file a link leads to is spelled as its folder lists it, at one more lookup for each such link.
  */
 internal class PathReach(
     private val root: Path,
     private val lookups: WalkLookups,
+    private val spellFiles: Boolean,
 ) : WalkReach {
     /** Whether the system names real paths here at all, as some Windows volumes do not. */
     private var namesPlaces = true
@@ -382,14 +384,15 @@ internal class PathReach(
     private fun folder(
         place: Path,
         listing: () -> Result<List<Path>, FileError>,
-    ): WalkFolder = PathWalkFolder(lookups, place, namesPlaces, listing)
+    ): WalkFolder = PathWalkFolder(lookups, place, namesPlaces, spellFiles, listing)
 }
 
-/** The folder at [place], its entries looked at by their paths; [namesPlaces] as [PathReach] has it. */
+/** The folder at [place], its entries looked at by their paths, the rest as [PathReach] has it. */
 private class PathWalkFolder(
     private val lookups: WalkLookups,
     override val place: Path,
     private val namesPlaces: Boolean,
+    private val spellFiles: Boolean,
     private val listing: () -> Result<List<Path>, FileError>,
 ) : WalkFolder {
     private val real = RealFolder(place)
@@ -407,8 +410,8 @@ private class PathWalkFolder(
         // Worked out from the folder's real path, since resolving every folder from the root again is most of the cost.
         val resolved = if (namesPlaces) lookups.resolvedFrom(real, entry) else null
         // A link may spell what it leads to in another case, which only the system can put right.
-        val placed = placeFiles || resolved?.info?.type == FileType.Directory
-        val spelled = resolved?.path?.takeIf { placed }?.let(lookups::realOrNull)
+        val ask = spellFiles || resolved?.info?.type == FileType.Directory
+        val spelled = resolved?.path?.takeIf { ask }?.let(lookups::realOrNull)
         val place = spelled ?: resolved?.path ?: lookups.realOrNull(entry)
         val led = resolved?.let { Ok(it.info) } ?: lookups.info(place ?: entry)
         // A link both before and after the lookup of what it leads to, or else what was read may be a file put there.
