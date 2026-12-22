@@ -172,7 +172,7 @@ public class FileSink(
     private var nextRoll: TimeMark? = null
     private var rollFailing = false
 
-    // Since when another holds the lock a roll takes, which takes it far less than a second to roll.
+    // Since when another sink holds the lock a roll takes. A roll needs it for far less than a second.
     private var busySince: TimeMark? = null
 
     // Set once the open file was moved to its number but no new one could be opened, so it is still the one written.
