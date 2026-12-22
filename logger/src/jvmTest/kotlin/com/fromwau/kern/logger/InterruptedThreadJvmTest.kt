@@ -143,4 +143,33 @@ class InterruptedThreadJvmTest {
         eventually { installed.queued == 0 }
         assertEquals(1L, installed.health.value.dropped)
     }
+
+    @Test
+    fun `an interrupt that ends the message block stays set and the entry is logged`() {
+        val sink = Recorder()
+        val _ = logger.addOrFail(sink)
+        Thread.currentThread().interrupt()
+
+        logger.tag("app").i {
+            Thread.sleep(10_000)
+            "never built"
+        }
+
+        assertTrue(Thread.interrupted(), "the interrupt is lost")
+        val _ = logger.flush()
+        assertEquals("<message threw InterruptedException>", sink.messages.last())
+    }
+
+    @Test
+    fun `an interrupt that ends the reading of the fields stays set`() {
+        val _ = logger.addOrFail(Recorder())
+        val fields = object : AbstractMap<String, Any?>() {
+            override val entries: Set<Map.Entry<String, Any?>>
+                get() = throw InterruptedException()
+        }
+
+        logger.log("app", LogLevel.INFO, fields = fields) { "entry" }
+
+        assertTrue(Thread.interrupted(), "the interrupt is lost")
+    }
 }

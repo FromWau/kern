@@ -12,4 +12,8 @@ internal actual fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: (
     if (interrupted) Thread.currentThread().interrupt()
 }
 
+internal actual fun keepInterrupt(thrown: Throwable) {
+    if (thrown is InterruptedException) Thread.currentThread().interrupt()
+}
+
 internal actual fun threadMayWait(): Boolean = !Thread.currentThread().isInterrupted

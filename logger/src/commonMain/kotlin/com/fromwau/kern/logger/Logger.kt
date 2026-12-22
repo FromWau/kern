@@ -480,6 +480,7 @@ public class Logger {
             message()
         } catch (e: Throwable) {
             reports += throwReport("the message of an entry tagged \"$tag\" threw", e)
+            keepInterrupt(e)
             "<message threw ${e::class.simpleName}>"
         }
         val kept = try {
@@ -487,6 +488,7 @@ public class Logger {
             if (copyFields) fields.toMap() else fields
         } catch (e: Throwable) {
             reports += throwReport("the fields of an entry tagged \"$tag\" threw", e)
+            keepInterrupt(e)
             mapOf("fields" to "<fields threw ${e::class.simpleName}>")
         }
 
