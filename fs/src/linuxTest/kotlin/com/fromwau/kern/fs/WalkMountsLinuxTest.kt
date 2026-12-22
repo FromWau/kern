@@ -129,6 +129,9 @@ class WalkMountsLinuxTest {
         assertCaseTellsNoFoldersApart(folder)
         assertCaseLeadsNoLinkOut(folder)
         assertCaseListsAFolderOnceForAllLinks(folder)
+        assertNoSpellingHidesWhatIsExcluded(folder, all = true)
+        assertDotlessIsAnotherName(folder)
+        assertOnlyADoubtfulLinkFails(folder)
         assertCaseHidesNoExcludedFile(folder)
         assertAChangeOfCaseHidesNoExcludedFile(folder)
     }

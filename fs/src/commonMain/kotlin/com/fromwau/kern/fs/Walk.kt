@@ -201,6 +201,9 @@ internal interface WalkLookups {
         link: Path,
     ): Resolved? = null
 
+    /** What tells what is at [path] itself from any other file, or null for a link or where that cannot be told. */
+    fun ownKeyOrNull(path: Path): FileKey? = null
+
     /** The real path of [path], as [Path.realPath] answers it. */
     fun realPath(path: Path): Result<Path, FileError.LookupError>
 
@@ -241,6 +244,9 @@ internal object SystemLookups : WalkLookups {
         toList: Boolean,
     ): OpenFolder? = com.fromwau.kern.fs.openFolder(path, followLast, toList)
 
+    // A link's key is that of what it leads to on some systems.
+    override fun ownKeyOrNull(path: Path): FileKey? = if (isLink(path)) null else fileKeyOrNull(path)
+
     override fun realPath(path: Path): Result<Path, FileError.LookupError> = path.realPath()
 
     override fun list(path: Path): Result<List<Path>, FileError> = path.list()
@@ -256,8 +262,7 @@ private class WalkRules(
     val enter: (WalkEntry.Folder) -> Boolean,
     val lookups: WalkLookups,
 ) {
-    private val excluded = exclude.mapTo(mutableSetOf()) { it.inOneForm() }
-    val excludesNothing: Boolean = excluded.isEmpty()
+    val excluded: Set<Path> = exclude.mapTo(mutableSetOf()) { it.inOneForm() }
 
     /** Why the walk does not enter [folder], which is at [place], or null when it does. */
     fun refusal(
@@ -455,7 +460,7 @@ private fun walkFrom(
         val reach = if (listed.held) {
             HeldReach(root, rules.lookups)
         } else {
-            PathReach(root, rules.lookups, spellFiles = !rules.excludesNothing)
+            PathReach(root, rules.lookups, rules.excluded)
         }
         Walk(root, rules, reach).steps(entries).iterator()
     }
@@ -623,7 +628,7 @@ private class Walk(
                 else -> linkItself(entry)
             }
         }
-        val byPlace = linksStayIn != null || !rules.excludesNothing
+        val byPlace = linksStayIn != null || rules.excluded.isNotEmpty()
         val led = when (val followed = follow(entry, placeFiles = byPlace)) {
             is Followed.Led -> followed
             is Followed.Failed -> return followed.error.failedFollowStep()

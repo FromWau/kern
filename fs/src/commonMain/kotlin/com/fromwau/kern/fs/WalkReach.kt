@@ -9,6 +9,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 
 /** How a walk reaches its folders and files: held open where the platform can, else each by its path. */
@@ -150,7 +151,7 @@ internal class HeldReach(
 ) : WalkReach {
     private val opener: FolderOpener = lookups::openFolder
     private var places = Places(opener)
-    private val listings = mutableMapOf<Path, NamesListed>()
+    private val listings = KeptListings()
 
     override fun root(): Result<WalkFolder, FileError> = try {
         val opened = opener(root, true, true) ?: error(NONE_HELD)
@@ -190,27 +191,23 @@ internal class HeldReach(
         val folder = place.folderOrDot()
         val name = place.nameOrEmpty()
         val isSpelling = excluded.mayBe(name) && places.open(folder, toList = false).use { held ->
-            excluded.isSpelling(name, held) { name in namesListed(folder, held.status().info, excluded) }
+            excluded.isSpelling(name, held) {
+                listings.of(folder, held.status().info) { namesListed(folder, excluded) }
+            }
         }
         Ok(isSpelling)
     } catch (e: Exception) {
         Err(place.lookupFailure(e))
     }
 
-    /** The names listed in [folder], which is [now], that may be one of [excluded]; listed again once it changed. */
+    /** The names listed in [folder] that may be one of [excluded]. */
     private fun namesListed(
         folder: Path,
-        now: FileInfo,
         excluded: ExcludedNames,
-    ): Set<OsString> {
-        listings[folder]?.takeIf { it.isOf(now) }?.let { return it.names }
-        val listing = places.open(folder, toList = true).use { opened ->
-            // Asked before it is listed, so a change made meanwhile shows the next time.
-            val listed = opened.status().info
-            NamesListed(listed, opened.list().filterTo(mutableSetOf(), excluded::mayBe))
-        }
-        listings[folder] = listing
-        return listing.names
+    ): FolderNames = places.open(folder, toList = true).use { opened ->
+        // Asked before it is listed, so a change made meanwhile shows the next time.
+        val now = opened.status().info
+        FolderNames(now, opened.list().filterTo(mutableSetOf(), excluded::mayBe))
     }
 
     // A link's file is opened where the link was seen to lead, so one pointed elsewhere since is not followed there.
@@ -237,15 +234,6 @@ internal class HeldReach(
         folder: OpenFolder,
         place: Path,
     ): WalkFolder = HeldWalkFolder(walked, folder, place, places, lookups)
-}
-
-/** The [names] kept of a listing of a folder that was [folder] then. */
-internal class NamesListed(
-    private val folder: FileInfo,
-    val names: Set<OsString>,
-) {
-    /** Whether the folder, by now [now], still holds what it did, as far as its times tell. */
-    fun isOf(now: FileInfo): Boolean = now.modifiedAt == folder.modifiedAt && now.changedAt == folder.changedAt
 }
 
 /** Why opening this file, its folder reached, failed with [failure]. */
@@ -347,19 +335,19 @@ private fun Path.lookupFailure(failure: Exception): FileError.LookupError =
 
 /**
  * A walk where no folder can be held: each is reached by its path, and asked before and after its listing whether it is
- * still where it was seen. A swap undone between two of those questions goes unnoticed. With [spellFiles], the place of
- * a file a link leads to is always spelled as its folder lists it, at one more lookup for each such link, and otherwise
- * only where it is told and looks to be outside the root.
+ * still where it was seen. A swap undone between two of those questions goes unnoticed. With something [excluded], the
+ * place of a file a link leads to is always asked for as its folder lists it, at one more lookup for each such link,
+ * and otherwise only where it is told and looks to be outside the root.
  */
 internal class PathReach(
     private val root: Path,
     private val lookups: WalkLookups,
-    private val spellFiles: Boolean,
+    private val excluded: Set<Path>,
 ) : WalkReach {
     /** Whether the system names real paths here at all, as some Windows volumes do not. */
     private var namesPlaces = true
     private var rootPlace = root
-    private val spelling = ListedSpelling(lookups) { rootPlace }
+    private val spelling = ListedSpelling(lookups, excluded) { rootPlace }
 
     override fun root(): Result<WalkFolder, FileError> {
         val real = lookups.realOrNull(root)
@@ -391,7 +379,7 @@ internal class PathReach(
     override fun isSpellingOf(
         place: Path,
         excluded: ExcludedNames,
-    ): Result<Boolean, FileError.LookupError> = Ok(false) // The system told the place as its folders list it.
+    ): Result<Boolean, FileError.LookupError> = Ok(false) // Its place is spelled as listed, or the link failed.
 
     override fun openFile(file: SeenFile): Result<FileSource, FileError> = file.openUnless { file.movedError() }
 
@@ -400,7 +388,11 @@ internal class PathReach(
         becameLink(lookups)?.let { return it }
         if (!namesPlaces) return null
         val now = lookups.realPath(path).getOrElse { return it }
-        val still = if (viaLink) mayRead(spelling.of(now).getOrElse { now }) else now.isStill(checkNotNull(place))
+        val still = if (viaLink) {
+            spelling.of(now, isFile = true).getOrNull()?.let(mayRead) == true
+        } else {
+            now.isStill(checkNotNull(place), isFile = true)
+        }
         return if (still) null else FileError.FolderReplaced(folder())
     }
 
@@ -423,13 +415,16 @@ internal class PathReach(
     }
 
     /** Whether this real path, asked for now, is [place], as this walk spells it. */
-    private fun Path.isStill(place: Path): Boolean = inOneForm() == place.inOneForm() ||
-        spelling.of(this, known = place).getOrElse { this }.inOneForm() == place.inOneForm()
+    private fun Path.isStill(
+        place: Path,
+        isFile: Boolean = false,
+    ): Boolean = inOneForm() == place.inOneForm() ||
+        spelling.of(this, known = place, isFile).getOrNull()?.inOneForm() == place.inOneForm()
 
     private fun folder(
         place: Path,
         listing: () -> Result<List<Path>, FileError>,
-    ): WalkFolder = PathWalkFolder(lookups, place, rootPlace, namesPlaces, spellFiles, spelling, listing)
+    ): WalkFolder = PathWalkFolder(lookups, place, rootPlace, namesPlaces, excluded.isNotEmpty(), spelling, listing)
 }
 
 /** The folder at [place], its entries looked at by their paths, the rest as [PathReach] has it. */
@@ -457,8 +452,8 @@ private class PathWalkFolder(
         // Worked out from the folder's real path, since resolving every folder from the root again is most of the cost.
         val resolved = if (namesPlaces) lookups.resolvedFrom(real, entry) else null
         // A link may spell what it leads to in another case, which only the system can put right.
-        val spelled = resolved?.takeIf { asksSpelling(it.path, it.info, placeFiles) }
-            ?.let { lookups.realOrNull(it.path) }
+        val asks = resolved?.let { asksSpelling(it.path, it.info, placeFiles) }
+        val spelled = resolved?.takeIf { asks == true }?.let { lookups.realOrNull(it.path) }
         val told = spelled ?: resolved?.path ?: lookups.realOrNull(entry)
         val led = resolved?.let { Ok(it.info) } ?: lookups.info(told ?: entry)
         // A link both before and after the lookup of what it leads to, or else what was read may be a file put there.
@@ -473,13 +468,9 @@ private class PathWalkFolder(
             return Followed.Dangling
         }
         if (told != null) {
-            if (!asksSpelling(told, info, placeFiles)) return Followed.Led(info, told)
-            val listed = spelling.of(told, known = place).getOrElse { error ->
-                // By a spelling that cannot be told it may lead to what is excluded.
-                if (!spellFiles) return Followed.Led(info, told)
-                val cause = (error as? FileError.Inaccessible)?.cause ?: SystemCause.Other
-                return Followed.Failed(FileError.Inaccessible(entry, cause, null))
-            }
+            if (!(asks ?: asksSpelling(told, info, placeFiles))) return Followed.Led(info, told)
+            val listed = spelling.of(told, known = place, isFile = info.type != FileType.Directory)
+                .getOrElse { return Followed.Failed(FileError.Inaccessible(entry, SystemCause.Other, null)) }
             return Followed.Led(info, listed)
         }
         return when (val real = lookups.realPath(entry)) {
@@ -536,7 +527,13 @@ internal fun WalkLookups.placesOf(
         if (real is Result.Error && real.error.isTooLong()) return Err(path.lookupFailure(e))
         null
     }
-    if (held == null) return real.map { PlacesFound(setOf(it, spelling.of(it).getOrElse { _ -> it })) }
+    if (held == null) {
+        return real.map {
+            val spelled = spelling.of(it).getOrElse { _ -> it }
+            val isSure = tellsListedNames || spelled.nameOrEmpty().isAscii()
+            PlacesFound(setOf(it, spelled), asGiven = if (isSure) emptySet() else setOf(spelled))
+        }
+    }
     return Ok(PlacesFound(held.places + setOfNotNull((real as? Result.Success)?.value), held.asGiven))
 }
 
@@ -566,16 +563,18 @@ internal fun WalkLookups.spellingsOf(places: Set<Path>): Set<Path> {
     for ((val folder = key, val inFolder = value) in places.groupBy { it.folderOrDot() }) {
         val names = inFolder.mapTo(mutableSetOf()) { it.nameOrEmpty() }
         val listed = try {
-            val held = openFolder(folder, followLast = true, toList = true)
-            if (held != null) {
-                held.use { it.spellings(names) }
-            } else {
-                list(folder).getOrElse { emptyList() }.map { it.nameOrEmpty() }.spellings(names)
+            openFolder(folder, followLast = true, toList = true)?.use { held ->
+                val listing = FolderNames(held.status().info, held.list().toSet())
+                names.flatMap { listing.mayBeNames(it, held::keyOrNull) }
+            } ?: info(folder).getOrNull()?.let { now ->
+                val entries = list(folder).getOrElse { emptyList() }
+                val listing = FolderNames(now, entries.mapTo(mutableSetOf()) { it.nameOrEmpty() })
+                names.flatMap { listing.mayBeNames(it) { name -> ownKeyOrNull(folder.entry(name)) } }
             }
         } catch (_: Exception) {
-            emptySet()
+            null
         }
-        listed.mapTo(spellings) { folder.entry(it) }
+        listed?.mapTo(spellings) { folder.entry(it) }
     }
     return spellings
 }

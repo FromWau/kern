@@ -1,9 +1,13 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /** Asserts that a walk of a tree made in [dir], where names differing in case are one, tells one folder by any case. */
 internal fun assertCaseTellsNoFoldersApart(dir: Path) {
@@ -144,7 +148,8 @@ internal fun assertCaseListsAFolderOnceForAllLinks(dir: Path) {
     createDirectoriesRaw(folder)
     for (name in listOf("one", "two")) (folder / name).writeRaw(name)
     val links = TestLinks()
-    for (name in listOf("a", "b", "c")) links.make(dir / "listed" / name, Path("photos/ONE"))
+    links.make(dir / "listed" / "a", Path("photos/ONE"))
+    for (name in listOf("b", "c")) links.make(dir / "listed" / name, Path("photos/tWO"))
     var lists = 0
     val lookups = object : ByPath() {
         override fun list(path: Path) = SystemLookups.list(path).also { if (path == folder) lists++ }
@@ -153,8 +158,163 @@ internal fun assertCaseListsAFolderOnceForAllLinks(dir: Path) {
         val files = (dir / "listed").walkTopDownWith(lookups, Symlinks.Inside, exclude = setOf(folder / "TWO"))
             .assertSuccess().mapNotNull { it.assertSuccess() as? WalkEntry.File }.map { it.relative }.toList()
 
-        assertEquals(listOf(Path("a"), Path("b"), Path("c"), Path("Photos/one")), files)
+        assertEquals(listOf(Path("a"), Path("Photos/one")), files)
         assertEquals(if (lookups.tellsListedNames) 1 else 3, lists, "for the excluded file, the links and the walk")
+    } finally {
+        links.removeAll()
+    }
+}
+
+/** Names one folder lists, each with others that a file system folding case as Unicode does takes for the same. */
+private val FOLDED_NAMES = listOf(
+    "Kapı.txt" to listOf("kapı.TXT", "KAPı.txt"),
+    "İzin.txt" to listOf("İZIN.txt"),
+    "Cafe\u0301" to listOf("Caf\u00e9", "CAF\u00c9", "CAFE\u0301"),
+    "Straße" to listOf("STRASSE", "strasse", "STRAßE"),
+    "\ufb01le" to listOf("FILE", "file"),
+    "\ud801\udc00x" to listOf("\ud801\udc28X"),
+    "Über" to listOf("über", "U\u0308BER"),
+)
+
+/** The file system's lookups by path, but none that tells a file by its key. */
+private class ByPathWithoutKeys : ByPath() {
+    override fun ownKeyOrNull(path: Path): FileKey? = null
+}
+
+/**
+ * Asserts that a file and a folder of a tree made in [dir], where names differing in case are one, are left out by
+ * every other spelling a link or `exclude` has for them. With [all] the file system folds every one of [FOLDED_NAMES].
+ */
+internal fun assertNoSpellingHidesWhatIsExcluded(
+    dir: Path,
+    all: Boolean = false,
+) {
+    for (isFolder in listOf(false, true)) for ((val listed = first, val spellings = second) in FOLDED_NAMES) {
+        val root = dir / "spelled$isFolder" / "${FOLDED_NAMES.indexOfFirst { it.first == listed }}"
+        val place = root / "in" / listed
+        createDirectoriesRaw(if (isFolder) place else root / "in")
+        (if (isFolder) place / "f" else place).writeRaw("secret")
+        (root / "in" / "Ünlü").writeRaw("open")
+        // Used as listed first, since Linux names an open folder by the case it was first looked up in.
+        if (isFolder) place.list().assertSuccess()
+        for (spelled in spellings) {
+            val isOne = (root / "in" / spelled).exists()
+            if (all) assertTrue(isOne, "$spelled is $listed here")
+            if (!isOne) continue
+            val links = TestLinks()
+            links.make(root / "to", Path("in") / spelled)
+            links.make(root / "toOpen", Path("in/Ünlü"))
+            try {
+                assertLeftOut(root, place, spelled)
+            } finally {
+                links.removeAll()
+            }
+        }
+    }
+}
+
+/** Asserts that the links `to`, which spells [place] as [spelled], and `toOpen` below [root] are told apart. */
+private fun assertLeftOut(
+    root: Path,
+    place: Path,
+    spelled: String,
+) {
+    val isFolder = place.fileType().assertSuccess() == FileType.Directory
+    val to = Path("to")
+    for (lookups in listOf(SystemLookups, ByPath(), ByPathWithoutKeys())) {
+        val what = "$place as $spelled by ${lookups::class.simpleName}"
+        val hasKeys = lookups !is ByPathWithoutKeys || lookups.tellsListedNames
+        val excluding = if (hasKeys) listOf(place, root / "in" / spelled) else listOf(place)
+        for (exclude in excluding) {
+            val steps = root.walkTopDownWith(lookups, Symlinks.Inside, setOf(exclude)).assertSuccess().toList()
+            val walked = steps.mapNotNull { (it as? Result.Success)?.value }
+            val failed = steps.mapNotNull { (it as? Result.Error)?.error?.relative }
+
+            // Without a key a name that only ASCII letters tell apart is still sure, and any other fails.
+            val isLeft = walked.any { it.relative == to && (it as? WalkEntry.Skipped)?.why == WalkSkip.Excluded }
+            assertEquals(if (isLeft) emptyList() else listOf(to), failed, what)
+            assertTrue(walked.none { it !is WalkEntry.Skipped && it.relative.startsWith(to) }, what)
+            val left = walked.filterIsInstance<WalkEntry.Skipped>().associate { it.relative to it.why }
+            assertEquals(WalkSkip.Excluded, left[Path("in") / place.nameOrEmpty()], what)
+            if (hasKeys) assertTrue(isLeft, what)
+            assertIs<WalkEntry.File>(walked.firstOrNull { it.relative == Path("toOpen") }, what)
+        }
+        if (!hasKeys) continue
+        val walked = root.walkTopDownWith(lookups, Symlinks.Inside).assertSuccess().map { it.assertSuccess() }
+        val seen = walked.first { it.relative == to }
+        if (isFolder) {
+            val why = WalkSkip.AlreadyEntered(Path("in") / place.nameOrEmpty())
+            assertEquals<WalkEntry>(WalkEntry.Skipped(root / "to", to, why), seen, what)
+        } else {
+            assertIs<WalkEntry.File>(seen, what)
+        }
+    }
+}
+
+/** Asserts that files whose names differ by `i` and `ı`, in a tree made in [dir], are never taken for each other. */
+internal fun assertDotlessIsAnotherName(dir: Path) {
+    val root = dir / "dotless"
+    createDirectoriesRaw(root)
+    (root / "Kapi.txt").writeRaw("dotted")
+    if ((root / "KAPı.TXT").exists()) return println("skipped: i and ı are one letter here")
+    (root / "KAPı.TXT").writeRaw("dotless")
+    val links = TestLinks()
+    links.make(root / "toDotted", Path("kapi.TXT"))
+    links.make(root / "toDotless", Path("kapı.txt"))
+    try {
+        val dotted = setOf("Kapi.txt", "toDotted")
+        val dotless = setOf("KAPı.TXT", "toDotless")
+        for (lookups in listOf(SystemLookups, ByPath())) for (name in listOf("kapi.TXT", "kapı.txt")) {
+            val left = if (name == "kapi.TXT") dotted else dotless
+            val other = dotted + dotless - left
+            val walked = root.walkTopDownWith(lookups, Symlinks.Inside, exclude = setOf(root / name)).assertSuccess()
+                .map { it.assertSuccess() }.toList()
+            val what = "without $name by ${lookups::class.simpleName}"
+            val skipped = walked.filterIsInstance<WalkEntry.Skipped>().map { it.relative.toString() }
+            assertEquals(left, skipped.toSet(), what)
+            assertEquals(other, walked.filterIsInstance<WalkEntry.File>().map { it.relative.toString() }.toSet(), what)
+        }
+    } finally {
+        links.removeAll()
+    }
+}
+
+/** Asserts that a link into an unlistable folder made in [dir] fails only where it may be an excluded file. */
+internal fun assertOnlyADoubtfulLinkFails(dir: Path) {
+    val root = dir / "unlisted"
+    val folder = root / "Files"
+    createDirectoriesRaw(folder)
+    for (name in listOf("Secret", "other", "Ünlü")) (folder / name).writeRaw(name)
+    val names = listOf("secret", "OTHER", "Ünlü")
+    val links = TestLinks()
+    for (name in names) links.make(root / "to-$name", Path("Files") / name)
+    val real = folder.realPath().assertSuccess()
+
+    fun walked(lookups: WalkLookups): List<String> =
+        root.walkTopDownWith(lookups, Symlinks.Inside, setOf(folder / "Secret")).assertSuccess()
+            .mapNotNull { step ->
+                when (step) {
+                    is Result.Success if step.value.relative.toString().startsWith("to-") ->
+                        "${step.value.relative} ${(step.value as? WalkEntry.Skipped)?.why ?: "read"}"
+                    is Result.Error if step.error.relative.toString().startsWith("to-") ->
+                        "${step.error.relative} failed"
+                    else -> null
+                }
+            }.toList()
+
+    class Unlistable(private val hasKeys: Boolean) : ByPath() {
+        override fun list(path: Path): Result<List<Path>, FileError> {
+            if (path != real && path != folder) return SystemLookups.list(path)
+            return Err(FileError.Inaccessible(path, SystemCause.Denied, null))
+        }
+
+        override fun ownKeyOrNull(path: Path): FileKey? = if (hasKeys) SystemLookups.ownKeyOrNull(path) else null
+    }
+    try {
+        val excluded = "to-secret ${WalkSkip.Excluded}"
+        assertEquals(listOf("to-OTHER read", excluded, "to-Ünlü read"), walked(Unlistable(hasKeys = true)))
+        // With no key either, any name beyond ASCII may be a spelling of the excluded one.
+        assertEquals(listOf("to-OTHER read", "to-secret failed", "to-Ünlü failed"), walked(Unlistable(hasKeys = false)))
     } finally {
         links.removeAll()
     }

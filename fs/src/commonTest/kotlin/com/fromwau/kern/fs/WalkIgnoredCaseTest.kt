@@ -45,6 +45,27 @@ class WalkIgnoredCaseTest {
     }
 
     @Test
+    fun `what is excluded is left out by every other spelling the file system takes for its name`() {
+        if (!ignoresCase()) return println(CASE_TELLS_APART)
+
+        assertNoSpellingHidesWhatIsExcluded(dir)
+    }
+
+    @Test
+    fun `a name with a dotless i is another than the one with a dot`() {
+        if (!ignoresCase()) return println(CASE_TELLS_APART)
+
+        assertDotlessIsAnotherName(dir)
+    }
+
+    @Test
+    fun `a link into a folder that cannot be listed fails only where it may be an excluded file`() {
+        if (!ignoresCase() || SystemLookups.tellsListedNames) return println(CASE_TELLS_APART)
+
+        assertOnlyADoubtfulLinkFails(dir)
+    }
+
+    @Test
     fun `a file excluded in one case is left out in any other`() {
         if (!ignoresCase()) return println(CASE_TELLS_APART)
 
