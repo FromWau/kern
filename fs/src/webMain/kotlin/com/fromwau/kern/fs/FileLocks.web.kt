@@ -11,9 +11,10 @@ import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.text.InternalKernApi
 
 /**
- * An fcntl lock through `node:ffi`, as [LockCalls.tryLock] takes it: a JVM holder, a native one and another Node
- * process all contend with it, and the OS frees it when its holder dies. Node's `fs` has no lock call, and `flock`
- * would not exclude the others.
+ * An OS lock through `node:ffi` that a JVM holder, a native one and another Node process all contend with, and that
+ * the OS frees when its holder dies. On Linux and macOS it is the fcntl lock [LockCalls.tryLock] takes; on Windows the
+ * byte range lock [WindowsCalls.tryLock] takes on the whole file, as kern's mingw build takes it with `LockFileEx`.
+ * Node's `fs` has no lock call, and `flock` would not exclude the others.
  */
 internal actual fun tryOsLock(
     lockFile: Path,
@@ -21,8 +22,8 @@ internal actual fun tryOsLock(
     newMode: Int,
 ): OsLock {
     lockUnsupportedHere(lockFile)?.let { return OsLock.Failed(NativeUnavailableFailure(it.why)) }
-    val lock = try {
-        nodeLibc.lock ?: throw NativeUnavailableFailure(NativeUnavailable.UnsupportedCpu)
+    val locker = try {
+        if (hostOs == HostOs.Windows) WindowsLocker(nodeWindows) else libcLocker()
     } catch (e: Exception) {
         return OsLock.Failed(e)
     }
@@ -31,7 +32,7 @@ internal actual fun tryOsLock(
     } catch (e: OsCallFailure) {
         return OsLock.NotOpened(e)
     }
-    val outcome = tryLock(lock, fd, lockFile)
+    val outcome = locker.take(fd, lockFile)
     if (outcome != null) {
         closeQuietly(fd)
         return outcome
@@ -41,22 +42,80 @@ internal actual fun tryOsLock(
     } catch (_: OsCallFailure) {
         null
     }
-    return OsLock.Held(key) { closeNodeFile(fd, lockFile) }
+    return OsLock.Held(key) { locker.release(fd, lockFile) }
+}
+
+/** How this host takes and lets go of the lock on a descriptor. */
+private interface NodeLocker {
+    /** Null once the lock on [fd] is taken; else what it came to. */
+    fun take(
+        fd: Int,
+        lockFile: Path,
+    ): OsLock?
+
+    /** Lets go of the lock on [fd] and closes it. */
+    fun release(
+        fd: Int,
+        lockFile: Path,
+    )
+}
+
+private fun libcLocker(): NodeLocker {
+    val lock = nodeLibc.lock ?: throw NativeUnavailableFailure(NativeUnavailable.UnsupportedCpu)
+    return object : NodeLocker {
+        override fun take(
+            fd: Int,
+            lockFile: Path,
+        ): OsLock? = tryLock(lock, fd, lockFile)
+
+        // Closing the descriptor is what lets an fcntl lock go.
+        override fun release(
+            fd: Int,
+            lockFile: Path,
+        ) = closeNodeFile(fd, lockFile)
+    }
+}
+
+private class WindowsLocker(
+    private val calls: WindowsCalls,
+) : NodeLocker {
+    override fun take(
+        fd: Int,
+        lockFile: Path,
+    ): OsLock? = windowsLockOutcome(calls.tryLock(fd), lockFile)
+
+    // Windows lets go of a lock left at close only when it gets to it, so a next holder could still be refused.
+    override fun release(
+        fd: Int,
+        lockFile: Path,
+    ) {
+        val unlocked = calls.unlock(fd)
+        closeNodeFile(fd, lockFile)
+        if (unlocked != 0) throw windowsFailure(unlocked, lockFile)
+    }
+}
+
+/** What the Win32 error [code] a Windows lock answered comes to, as on mingw; null for 0, once it is taken. */
+internal fun windowsLockOutcome(
+    code: Int,
+    lockFile: Path,
+): OsLock? = when (code) {
+    0 -> null
+    ERROR_LOCK_VIOLATION -> OsLock.Busy(holderPid = null)
+    else -> OsLock.Failed(windowsFailure(code, lockFile))
 }
 
 internal actual fun lockUnsupportedHere(path: Path): FileError.Unsupported? =
     (unsupportedHere(path)?.why ?: nodeLockUnavailable())?.let { FileError.Unsupported(path, it) }
 
-/** Why this Node takes no lock, or null where it does, or where the C library would not load. */
+/** Why this Node takes no lock, or null where it does, or where the system libraries would not load. */
 internal fun nodeLockUnavailable(
     os: HostOs = hostOs,
     ffiAnswer: () -> NativeUnavailable? = { ffiLockUnavailable },
 ): NativeUnavailable? =
     when (os) {
-        // LockFileEx takes a HANDLE, which Node's descriptors do not give.
-        HostOs.Windows -> NativeUnavailable.NodeOnWindows
-        HostOs.Linux, HostOs.Apple.MacOs -> ffiAnswer()
-        // kern knows the C library's name and errno call only of Linux and macOS.
+        HostOs.Linux, HostOs.Apple.MacOs, HostOs.Windows -> ffiAnswer()
+        // kern knows the system libraries and their calls only of Linux, macOS and Windows.
         else -> NativeUnavailable.NodeOnOtherSystem
     }
 

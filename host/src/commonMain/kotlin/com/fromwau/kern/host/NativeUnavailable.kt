@@ -34,7 +34,7 @@ public enum class NativeUnavailable {
     Wasi,
 
     /**
-     * Node.js has no `node:ffi` module, so kern cannot call the C library's file lock: Node 26.1 to 26.8 need
+     * Node.js has no `node:ffi` module, so kern cannot call the system's file lock: Node 26.1 to 26.8 need
      * `--experimental-ffi`, Node 26.9 and newer have it unless started with `--no-experimental-ffi`, and older Node and
      * Bun have none. Run Node 26.9 or newer.
      */
@@ -44,14 +44,8 @@ public enum class NativeUnavailable {
     FfiDenied,
 
     /**
-     * Node.js runs on Windows, where kern's file lock is `LockFileEx` on a handle, and Node's file descriptors give no
-     * handle to lock. Run Node on Linux or macOS, or use kern's JVM or native targets on Windows.
-     */
-    NodeOnWindows,
-
-    /**
      * Node.js runs on a system other than Linux, macOS and Windows, such as Android (Termux) or FreeBSD, where kern
-     * calls no C library through `node:ffi`. Run Node on Linux or macOS.
+     * calls no system library through `node:ffi`. Run Node on Linux, macOS or Windows.
      */
     NodeOnOtherSystem,
 }

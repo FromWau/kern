@@ -14,18 +14,18 @@ import kotlinx.io.IOException
  * [NativeUnavailable.FfiDenied] where its permission model refuses it; an [IOException] where no C library would load.
  */
 internal val nodeLibc: NodeLibc
-    get() = when (val outcome = libcOutcome) {
-        is LibcOutcome.Loaded -> outcome.libc
-        is LibcOutcome.Unavailable -> throw NativeUnavailableFailure(outcome.why)
-        LibcOutcome.NotLoaded -> throw IOException("node:ffi could not load the system's C library")
-    }
+    get() = libcOutcome.callsOrThrow("the system's C library")
 
-/** Why this Node takes no lock through `node:ffi`, or null where it does or where no C library would load. */
+/** Why this Node takes no lock through `node:ffi`, or null where it does or where no system library would load. */
 internal val ffiLockUnavailable: NativeUnavailable?
-    get() = when (val outcome = libcOutcome) {
-        is LibcOutcome.Unavailable -> outcome.why
-        is LibcOutcome.Loaded -> if (outcome.libc.lock == null) NativeUnavailable.UnsupportedCpu else null
-        LibcOutcome.NotLoaded -> null
+    get() = if (hostOs == HostOs.Windows) {
+        (windowsOutcome as? FfiOutcome.Unavailable)?.why
+    } else {
+        when (val outcome = libcOutcome) {
+            is FfiOutcome.Unavailable -> outcome.why
+            is FfiOutcome.Loaded -> if (outcome.calls.lock == null) NativeUnavailable.UnsupportedCpu else null
+            FfiOutcome.NotLoaded -> null
+        }
     }
 
 /** The CPUs `process.arch` names where kern's `node:ffi` calls are laid out. */
@@ -34,32 +34,63 @@ internal val WIDE_CPUS: Set<String> = setOf("x64", "arm64")
 internal fun nodeProcessArch(): String = js("process.arch")
 
 /** The C library's calls where there are any to make, and null where [nodeLibc] throws. */
-internal val nodeLibcOrNull: NodeLibc? get() = (libcOutcome as? LibcOutcome.Loaded)?.libc
+internal val nodeLibcOrNull: NodeLibc? get() = (libcOutcome as? FfiOutcome.Loaded)?.calls
 
-private sealed interface LibcOutcome {
-    class Loaded(val libc: NodeLibc) : LibcOutcome
+/**
+ * The Windows calls Node lacks, reached through `node:ffi` on first use on a Windows host. Throws as [nodeLibc] does,
+ * with [NativeUnavailable.UnsupportedCpu] on a CPU other than x64 and arm64.
+ */
+internal val nodeWindows: WindowsCalls
+    get() = windowsOutcome.callsOrThrow("kernel32, ntdll and advapi32")
 
-    class Unavailable(val why: NativeUnavailable) : LibcOutcome
+/** The Windows calls where there are any to make, and null where [nodeWindows] throws. */
+internal val nodeWindowsOrNull: WindowsCalls? get() = (windowsOutcome as? FfiOutcome.Loaded)?.calls
 
-    data object NotLoaded : LibcOutcome
+/** What loading system calls through `node:ffi` came to. */
+private sealed interface FfiOutcome<out T : JsAny> {
+    class Loaded<T : JsAny>(val calls: T) : FfiOutcome<T>
+
+    class Unavailable(val why: NativeUnavailable) : FfiOutcome<Nothing>
+
+    data object NotLoaded : FfiOutcome<Nothing>
 }
 
-private val libcOutcome: LibcOutcome by lazy {
-    val ffi = builtinModuleOrNull("node:ffi") ?: return@lazy LibcOutcome.Unavailable(NativeUnavailable.NodeWithoutFfi)
-    val wide = nodeProcessArch() in WIDE_CPUS
-    val exact = wide && (hostOs == HostOs.Linux || hostOs == HostOs.Apple.MacOs)
-    val opening = openLibc(ffi, wide, exact, hostOs == HostOs.Linux, hostOs == HostOs.Apple.MacOs)
+private fun <T : JsAny> FfiOutcome<T>.callsOrThrow(libraries: String): T = when (this) {
+    is FfiOutcome.Loaded -> calls
+    is FfiOutcome.Unavailable -> throw NativeUnavailableFailure(why)
+    FfiOutcome.NotLoaded -> throw IOException("node:ffi could not load $libraries")
+}
+
+/** What [open] made of `node:ffi`, or why there was none to give it. */
+private fun <T : JsAny> ffiOutcome(open: (ffi: JsAny) -> FfiOpening): FfiOutcome<T> {
+    val ffi = builtinModuleOrNull("node:ffi") ?: return FfiOutcome.Unavailable(NativeUnavailable.NodeWithoutFfi)
+    val opening = open(ffi)
     val calls = opening.calls
-    when {
-        calls != null -> LibcOutcome.Loaded(calls)
-        opening.denied -> LibcOutcome.Unavailable(NativeUnavailable.FfiDenied)
-        else -> LibcOutcome.NotLoaded
+    return when {
+        calls != null -> FfiOutcome.Loaded(calls.unsafeCast<T>())
+        opening.denied -> FfiOutcome.Unavailable(NativeUnavailable.FfiDenied)
+        else -> FfiOutcome.NotLoaded
     }
 }
 
-/** What opening the C library came to: its [calls], or [denied] where the permission model refused `dlopen`. */
-private external interface LibcOpening : JsAny {
-    val calls: NodeLibc?
+private val libcOutcome: FfiOutcome<NodeLibc> by lazy {
+    val wide = nodeProcessArch() in WIDE_CPUS
+    val exact = wide && (hostOs == HostOs.Linux || hostOs == HostOs.Apple.MacOs)
+    ffiOutcome { ffi -> openLibc(ffi, wide, exact, hostOs == HostOs.Linux, hostOs == HostOs.Apple.MacOs) }
+}
+
+// Every struct openWindows lays out is that of a 64-bit Windows.
+private val windowsOutcome: FfiOutcome<WindowsCalls> by lazy {
+    if (nodeProcessArch() in WIDE_CPUS) {
+        ffiOutcome(::openWindows)
+    } else {
+        FfiOutcome.Unavailable(NativeUnavailable.UnsupportedCpu)
+    }
+}
+
+/** What opening system libraries came to: their [calls], or [denied] where the permission model refused `dlopen`. */
+internal external interface FfiOpening : JsAny {
+    val calls: JsAny?
     val denied: Boolean
 }
 
@@ -142,7 +173,7 @@ private fun openLibc(
     exact: Boolean,
     linux: Boolean,
     mac: Boolean,
-): LibcOpening = js(
+): FfiOpening = js(
     """(() => {
         const errnoCall = mac ? '__error' : '__errno_location';
         const calls = {

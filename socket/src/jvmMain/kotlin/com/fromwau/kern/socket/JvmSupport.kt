@@ -19,7 +19,6 @@ internal actual val unableToReach: NativeUnavailable? by lazy {
         NativeUnavailable.Wasi,
         NativeUnavailable.NodeWithoutFfi,
         NativeUnavailable.FfiDenied,
-        NativeUnavailable.NodeOnWindows,
         NativeUnavailable.NodeOnOtherSystem,
         null,
         ->
