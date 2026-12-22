@@ -85,13 +85,11 @@ gain only this:
 `timeZoneOf` reads an IANA zone name, `UTC`, or an offset.
 
 - A name is matched in its IANA casing: `europe/vienna` and `utc` are `TimeZoneError.Unknown`, as is a name the table
-  lacks and a name with a space around it.
+  lacks and a name with a space around it. [Names people type](#names-people-type) shows how to accept any casing.
 - An alias keeps the name you asked for: `US/Pacific` is the zone `US/Pacific`, with the rules of
   `America/Los_Angeles`.
 - `EST` is -05:00 all year. For New York's time, which has summer time, use `America/New_York`.
 - `PST`, `IST` and other three-letter names only the JDK and ICU know are `Unknown`.
-- `java.time.ZoneId.of` knows a slightly different set: it refuses `EST`, `MST`, `HST` and `ROC`, and accepts
-  `SystemV/EST5` and its family, which IANA dropped.
 
 Offsets, up to 18 hours either side:
 
@@ -101,8 +99,10 @@ Offsets, up to 18 hours either side:
 | `UTC+2`, `GMT+2`, `UT+2`, with any offset form above | the prefix and the offset, such as `UTC+02:00` |
 | `+02:30`, `+0230` | `+02:30` |
 | `+02:30:15` | `+02:30:15`: an offset may carry seconds |
-| `Z`, `z` | `Z`, which is UTC |
-| `+2:30`, `+230` | `Unknown`: with minutes, the hour needs two digits |
+| `Z`, `z`, `+00:00` | `Z`: an offset of zero prints as `Z` |
+| `+2:30`, `+5:30`, `+230` | `Unknown`: with minutes, the hour needs two digits |
+| `utc+2`, `gmt+2` | `Unknown`: the prefix is in capitals |
+| `−5`, with the Unicode minus | `Unknown`: the minus is the one on the keyboard, `-5` |
 | `+19`, `+18:01` | `Unknown`: past 18 hours |
 
 `GMT+5` and `Etc/GMT+5` are opposites. `GMT+5` is an offset, +05:00. `Etc/GMT+5` is an IANA name whose sign is
@@ -120,36 +120,58 @@ println(names.first()) // Africa/Abidjan
 ```
 
 The set comes in no order, so sort it for a menu. In IANA's release 2026f, 253 of the 597 names are aliases of another,
-such as `Asia/Calcutta` of `Asia/Kolkata`. A picker that lists them all shows many zones twice, and the table does not
-say which names belong together. The count changes with the table's version. Offsets such as `+02:00` are not in
-it, though `timeZoneOf` reads them.
+such as `Asia/Calcutta` of `Asia/Kolkata`, and the table does not say which names belong together. The count changes
+with the table's version. Offsets such as `+02:00` are not in it, though `timeZoneOf` reads them.
 
-### Search the zones
+### Names people type
 
-Let people find their zone by a part of its name:
+No two names differ only in their casing, so a typed name can be matched without it. Offsets go to `timeZoneOf` as they
+are:
 
 ```kotlin
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.time.TimeZoneError
+import com.fromwau.kern.time.timeZoneOf
+import kotlinx.datetime.TimeZone
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.zoneinfo.Bundled
 
-fun search(typed: String): List<String> {
-    val wanted = typed.trim().replace(' ', '_')
-    return TimeZoneContext.Bundled.availableZoneIds()
-        .filter { !it.startsWith("Etc/") && it.contains(wanted, ignoreCase = true) }
-        .sorted()
+fun timeZoneTyped(text: String): Result<TimeZone, TimeZoneError.Unknown> {
+    val typed = text.trim()
+    val listed = TimeZoneContext.Bundled.availableZoneIds().firstOrNull { it.equals(typed, ignoreCase = true) }
+    return timeZoneOf(listed ?: typed)
 }
 
-println(search("vien")) // [Asia/Vientiane, Europe/Vienna]
-println(search("new york")) // [America/New_York]
+println(timeZoneTyped(" europe/vienna").getOrNull()?.id) // Europe/Vienna
+println(timeZoneTyped("+2").getOrNull()?.id) // +02:00
+```
+
+To let people find a zone by a part of its name, compare only letters, digits and `/`, and put the cities that start
+with the typed text first:
+
+```kotlin
+fun search(typed: String): List<String> {
+    val wanted = searchable(typed)
+    return TimeZoneContext.Bundled.availableZoneIds()
+        .filter { '/' in it && !it.startsWith("Etc/") && wanted in searchable(it) }
+        .sortedWith(compareBy({ !searchable(it.substringAfterLast('/')).startsWith(wanted) }, { it }))
+}
+
+fun searchable(text: String): String = text.lowercase().filter { it.isLetterOrDigit() || it == '/' }
+
+println(search("port au prince")) // [America/Port-au-Prince]
+println(search("st. johns")) // [America/St_Johns]
+println(search("ist")) // [Asia/Istanbul, Europe/Istanbul, America/Boa_Vista, Indian/Christmas]
 println(search("munich")) // []
 ```
 
-A zone is named after one city for a whole region. A name the search does not find is often a real city without a zone
-of its own: Munich's time is `Europe/Berlin`. That is why kern does not guess a zone from the spelling. An app that lets
-people type any city needs a list of cities with their zones.
-
-The search leaves out `Etc/`, as those names have the sign reversed: `Etc/GMT+5` is -05:00. If people may type an offset
-such as `+02:00`, give the text to `timeZoneOf` first.
+- Show each result with its offset now, `zone.offsetAt(Clock.System.now())`. Someone who types `ist` for India's time
+  then sees that Istanbul is not it: the search knows no abbreviations.
+- A zone is named after one city for a whole region, so many real cities find nothing: Munich's time is
+  `Europe/Berlin`. An app that lets people type any city needs a list of cities with their zones.
+- The search leaves out names without a `/`, such as `EST` and `UTC`, and `Etc/`, whose signs are reversed. Offer `UTC`
+  as an entry of its own.
 
 ## The current zone
 
@@ -175,14 +197,19 @@ fun settingLine(current: CurrentZone): String = when (current) {
 }
 ```
 
+In tests, build the answer yourself: `CurrentZone.Known(zone)` or
+`CurrentZone.OffsetOnly(FixedOffsetTimeZone(UtcOffset(hours = -8)), unknownName = "PST")`.
+
 - `Known`: the system names its zone and the table has it. It is right for past and future dates.
 - `OffsetOnly`: only the offset the system's clock runs at right now. It has no summer time, so a date in another
   season may come out an hour off. `unknownName` is the name the system gave which the table lacks, such as `PST`. It
-  is null when the system gave no name, or one its own clock contradicts.
+  is null when the system gave no name, or one that does not fit its own clock. The JVM and Node.js hide most bad values
+  of `TZ`, so it is often null there: use it for a message, not for logic.
 
-A system at UTC is `Known(UTC)` or an `OffsetOnly` at offset zero, depending on the platform and the setting: a JVM
-without a setting, `TZ=GMT` on the JVM and Node.js, and `TZ=""` on Node.js give `OffsetOnly`. So do not take
-`OffsetOnly` for an error.
+A system at UTC is `Known(UTC)` or an `OffsetOnly` at offset zero, depending on the platform and the setting. So do not
+take `OffsetOnly` for an error. `TZ=UTC` gives `Known(UTC)` on every platform that reads `TZ`. A JVM in a container
+without any zone setting runs at `GMT` and gives `OffsetOnly`, as do `TZ=GMT` on the JVM and Node.js, and `TZ=""` on
+Node.js.
 
 What each platform reads:
 
@@ -196,9 +223,10 @@ What each platform reads:
 - **Apple, native:** `TZ` in the same way, then the device's setting.
 - **Windows, native:** the system's setting. Windows has one zone for several countries, so a PC in Vienna answers
   `Europe/Berlin`. When the user switched off the automatic change to summer time, it is `OffsetOnly`.
-- **JVM and Android:** `java.util.TimeZone.getDefault()`, the zone `java.time` uses too, though with the rules
-  of kern's table. If those give another offset now, the JVM's clock is right. A desktop JVM reads the system's setting
-  once, at its start.
+- **JVM and Android:** the name of `java.util.TimeZone.getDefault()`, with the rules of kern's table. The
+  zone is right on an outdated JDK too, where `java.time` in the same program can show another time. A default a
+  program made up without the rules of its name, such as `SimpleTimeZone(3600000, "UTC")`, gives `OffsetOnly`. A
+  desktop JVM reads the system's setting once, at its start.
 - **Node.js and browsers:** the zone `Intl` names, if `Date` runs at that zone's offset now. If not, `Date` is right.
 - **WASI:** always `UTC`, as WASI has no such setting.
 
@@ -210,8 +238,7 @@ Two cases can surprise you:
   `tzdata-legacy`.
 - **A `TZ` the JVM or Node.js reads in its own way.** For `TZ=GMT+3` the C library, native programs and Node.js run
   three hours behind UTC, and the JVM three hours ahead. `TZ=EST5EDT,M3.2.0,M11.1.0` has no summer time on the JVM,
-  and Node.js ignores it for the system's zone. A JVM that finds no zone runs at `GMT` or at a fixed offset such as
-  `GMT+01:00`, so both are `OffsetOnly` there. `currentTimeZone()` follows the clock its own program runs by.
+  and Node.js ignores it for the system's zone. `currentTimeZone()` follows the clock its own program runs by.
 
 A zone you hold does not follow a change of the setting. Call `currentTimeZone()` again to see it. A long-running Linux
 program may keep the old clock where its C library caches the file, as with `TZ=:/etc/localtime`, and then gets
@@ -228,16 +255,15 @@ Of the current zone, save only a `Known`. The id of an `OffsetOnly` would freeze
 val toSave = (currentTimeZone() as? CurrentZone.Known)?.zone?.id
 ```
 
+An IANA name comes back as you wrote it, except `GMT+0` and `GMT-0`, which become `GMT`. An offset takes its full
+form. Every `id` can be looked up again:
+
 ```kotlin
 println(timeZoneOf("US/Pacific").getOrNull()?.id) // US/Pacific
 println(timeZoneOf("+2").getOrNull()?.id) // +02:00
 println(timeZoneOf("GMT+0").getOrNull()?.id) // GMT
 println(timeZoneOf("+0").getOrNull()?.id) // Z
-println(timeZoneOf("-00:00").getOrNull()?.id) // Z
 ```
-
-An IANA name comes back as you wrote it, except `GMT+0` and `GMT-0`, which become `GMT`. An offset takes its full
-form. Every `id` can be looked up again.
 
 A table can lack a name another one has, for example when a newer version of your app saved it. When the lookup of a
 saved name fails, keep the string and work with a fallback, so that the user's choice is there again after an update.
@@ -283,8 +309,20 @@ kotlinx-datetime has deprecated it.
 val skipped = LocalDateTime.parse("2026-03-29T02:30").toInstant(vienna, TransitionHandler.USE_OFFSET_BEFORE)
 println(skipped) // 2026-03-29T01:30:00Z
 println(skipped.toLocalDateTime(vienna)) // 2026-03-29T03:30
-val twice = LocalDateTime.parse("2026-10-25T02:30").toInstant(vienna, TransitionHandler.USE_OFFSET_BEFORE)
-println(twice) // 2026-10-25T00:30:00Z
+```
+
+The earlier instant can be the wrong one. On 2026-10-25 a flight leaves London at 01:45, just before the clocks go back,
+and lands in Vienna at 02:30, just after. It takes 45 minutes, but `USE_OFFSET_BEFORE` makes it minus 15. An `Overlap`
+has both instants, so take the one that fits:
+
+```kotlin
+val takeoff = Instant.parse("2026-10-25T00:45:00Z") // 01:45 in London
+val landing = LocalDateTime.parse("2026-10-25T02:30")
+val info = vienna.offsetInfoFor(landing)
+if (info is LocalDateTimeOffsetInfo.Overlap) {
+    println(landing.toInstant(info.offsetBefore) - takeoff) // -15m
+    println(landing.toInstant(info.offsetAfter) - takeoff) // 45m
+}
 ```
 
 To refuse such times instead, pass `REJECT_TRANSITIONS`, which throws an `IllegalArgumentException` for both.
@@ -294,22 +332,28 @@ To refuse such times instead, pass `REJECT_TRANSITIONS`, which throws an `Illega
 A day does not always start at midnight, as clocks can skip it. `atStartOfDayIn` finds the first moment of the date:
 
 ```kotlin
+import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.time.timeZoneOf
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TransitionHandler
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.atTime
+import kotlinx.datetime.toInstant
+
 val toronto = timeZoneOf("America/Toronto").getOrNull() ?: return
 val date = LocalDate(1919, 3, 31)
 println(date.atStartOfDayIn(toronto)) // 1919-03-31T04:30:00Z
 println(date.atTime(0, 0).toInstant(toronto, TransitionHandler.USE_OFFSET_BEFORE)) // 1919-03-31T05:00:00Z
 ```
 
-A whole day can be missing too. Samoa crossed the date line and had no 2011-12-30, so its noon answers noon of the
-31st:
+### Every day at the same time
 
-```kotlin
-val apia = timeZoneOf("Pacific/Apia").getOrNull() ?: return
-val noon = LocalDate(2011, 12, 30).atTime(12, 0).toInstant(apia, TransitionHandler.USE_OFFSET_BEFORE)
-println(noon.toLocalDateTime(apia)) // 2011-12-31T12:00
-```
+A loop that makes one instant for each date, as an alarm does, has two traps:
 
-A loop that makes one instant for each day gets the same instant twice there, so drop duplicates.
+- **The same instant twice.** Samoa crossed the date line and had no 2011-12-30, so in `Pacific/Apia` noon of that day
+  is noon of the 31st. Drop duplicates.
+- **A time that lands on the next date.** 23:30 on 2026-03-28 is skipped in `America/Nuuk` and becomes
+  2026-03-29T01:30Z, 00:30 on the 29th there. To find the next ring after a moment, start one day before its date.
 
 ### The next clock change
 
@@ -321,6 +365,26 @@ println("${next?.offsetBefore} to ${next?.offsetAfter}") // +02:00 to +01:00
 
 A zone without clock changes ahead, such as `UTC`, gives an empty sequence. One with summer time gives a sequence that
 goes on for millions of years, so take what you need.
+
+## Coming from java.time
+
+| java.time | Here |
+|---|---|
+| `ZoneId.of(name)` | `timeZoneOf(name)` |
+| `ZoneId.systemDefault()` | `currentTimeZone().zone` |
+| `instant.atZone(zone).toLocalDateTime()` | `instant.toLocalDateTime(zone)` |
+| `local.atZone(zone).toInstant()` | `local.toInstant(zone, TransitionHandler.USE_OFFSET_BEFORE)` |
+| `zone.rules.getValidOffsets(local)` | `zone.offsetInfoFor(local)` |
+| `zone.rules.nextTransition(instant)` | `zone.transitionsAfter(instant).firstOrNull()` |
+| `date.atStartOfDay(zone).toInstant()` | `date.atStartOfDayIn(zone)` |
+| `instant.atZone(zone).toOffsetDateTime()`, printed | `instant.format(ISO_DATE_TIME_OFFSET, zone.offsetAt(instant))` |
+
+`ISO_DATE_TIME_OFFSET` is in `kotlinx.datetime.format.DateTimeComponents.Formats`, and prints
+`2026-07-01T14:00:00+02:00`.
+
+`zone.toJavaZoneId()` takes only the name along. The `ZoneId` has the JDK's rules, not those of this table, so an
+outdated JDK can answer another time. It throws for `EST`, `MST`, `HST` and `ROC`, which `ZoneId.of` refuses. The other
+way round, `ZoneId.of` accepts `SystemV/EST5` and its family, which IANA dropped.
 
 ## Limits
 

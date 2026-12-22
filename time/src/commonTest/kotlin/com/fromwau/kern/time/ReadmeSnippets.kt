@@ -1,5 +1,6 @@
 package com.fromwau.kern.time
 
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrNull
 import kotlinx.datetime.DateTimeArithmeticException
 import kotlinx.datetime.FixedOffsetTimeZone
@@ -12,12 +13,15 @@ import kotlinx.datetime.TransitionHandler
 import kotlinx.datetime.UtcOffset
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.atTime
+import kotlinx.datetime.format
+import kotlinx.datetime.format.DateTimeComponents
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.zoneinfo.Bundled
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -56,8 +60,9 @@ class ReadmeSnippets {
         }
         listOf("+02:30", "+0230").forEach { assertEquals("+02:30", idOf(it), it) }
         assertEquals("+02:30:15", idOf("+02:30:15"))
-        listOf("Z", "z").forEach { assertEquals("Z", idOf(it), it) }
-        listOf("+2:30", "+230", "+19", "+18:01", "utc").forEach { assertNull(idOf(it), it) }
+        listOf("Z", "z", "+00:00").forEach { assertEquals("Z", idOf(it), it) }
+        listOf("+2:30", "+5:30", "+230", "utc+2", "gmt+2", "−5", "+19", "+18:01", "utc")
+            .forEach { assertNull(idOf(it), it) }
         assertEquals("+18:00", idOf("+18"))
     }
 
@@ -89,17 +94,37 @@ class ReadmeSnippets {
         assertTrue("+02:00" !in names)
     }
 
-    private fun search(typed: String): List<String> {
-        val wanted = typed.trim().replace(' ', '_')
-        return TimeZoneContext.Bundled.availableZoneIds()
-            .filter { !it.startsWith("Etc/") && it.contains(wanted, ignoreCase = true) }
-            .sorted()
+    private fun timeZoneTyped(text: String): Result<TimeZone, TimeZoneError.Unknown> {
+        val typed = text.trim()
+        val listed = TimeZoneContext.Bundled.availableZoneIds().firstOrNull { it.equals(typed, ignoreCase = true) }
+        return timeZoneOf(listed ?: typed)
     }
 
     @Test
+    fun `a typed name is found in any casing`() {
+        val names = TimeZoneContext.Bundled.availableZoneIds()
+        assertEquals(names.size, names.map { it.lowercase() }.toSet().size)
+        names.forEach { assertEquals(timeZoneOf(it), timeZoneTyped(it.lowercase())) }
+        assertEquals("Europe/Vienna", timeZoneTyped(" europe/vienna").getOrNull()?.id)
+        assertEquals("UTC", timeZoneTyped("utc").getOrNull()?.id)
+        assertEquals("+02:00", timeZoneTyped("+2").getOrNull()?.id)
+        assertPrints("Error(error=Unknown(name=utc+2))", timeZoneTyped("utc+2"))
+    }
+
+    private fun search(typed: String): List<String> {
+        val wanted = searchable(typed)
+        return TimeZoneContext.Bundled.availableZoneIds()
+            .filter { '/' in it && !it.startsWith("Etc/") && wanted in searchable(it) }
+            .sortedWith(compareBy({ !searchable(it.substringAfterLast('/')).startsWith(wanted) }, { it }))
+    }
+
+    private fun searchable(text: String): String = text.lowercase().filter { it.isLetterOrDigit() || it == '/' }
+
+    @Test
     fun `a search finds the zones that hold what was typed`() {
-        assertPrints("[Asia/Vientiane, Europe/Vienna]", search("vien"))
-        assertPrints("[America/New_York]", search("new york"))
+        assertPrints("[America/Port-au-Prince]", search("port au prince"))
+        assertPrints("[America/St_Johns]", search("st. johns"))
+        assertPrints("[Asia/Istanbul, Europe/Istanbul, America/Boa_Vista, Indian/Christmas]", search("ist"))
         assertPrints("[]", search("munich"))
     }
 
@@ -111,6 +136,35 @@ class ReadmeSnippets {
         assertPrints("2011-12-31T12:00", noons[1].toLocalDateTime(apia))
         assertEquals(noons[2], noons[1])
         assertEquals(2, noons.distinct().size)
+    }
+
+    @Test
+    fun `a time skipped late in the evening lands on the next date`() {
+        val nuuk = checkNotNull(timeZoneOf("America/Nuuk").getOrNull())
+        val evening = LocalDate(2026, 3, 28).atTime(23, 30)
+        val rings = evening.toInstant(nuuk, TransitionHandler.USE_OFFSET_BEFORE)
+        assertPrints("2026-03-29T01:30:00Z", rings)
+        assertPrints("2026-03-29T00:30", rings.toLocalDateTime(nuuk))
+    }
+
+    @Test
+    fun `a landing in the repeated hour has two instants`() {
+        val london = checkNotNull(timeZoneOf("Europe/London").getOrNull())
+        val takeoff = Instant.parse("2026-10-25T00:45:00Z")
+        assertPrints("2026-10-25T01:45", takeoff.toLocalDateTime(london))
+        val landing = LocalDateTime.parse("2026-10-25T02:30")
+        val info = assertIs<LocalDateTimeOffsetInfo.Overlap>(vienna.offsetInfoFor(landing))
+        assertPrints("-15m", landing.toInstant(info.offsetBefore) - takeoff)
+        assertPrints("45m", landing.toInstant(info.offsetAfter) - takeoff)
+        val before = landing.toInstant(vienna, TransitionHandler.USE_OFFSET_BEFORE)
+        assertEquals(landing.toInstant(info.offsetBefore), before)
+    }
+
+    @Test
+    fun `an instant prints with its offset`() {
+        val noon = Instant.parse("2026-07-01T12:00:00Z")
+        val format = DateTimeComponents.Formats.ISO_DATE_TIME_OFFSET
+        assertEquals("2026-07-01T14:00:00+02:00", noon.format(format, vienna.offsetAt(noon)))
     }
 
     @Test

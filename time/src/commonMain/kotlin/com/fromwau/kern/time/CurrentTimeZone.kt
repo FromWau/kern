@@ -34,7 +34,8 @@ public sealed interface CurrentZone {
      * another season may come out an hour off, so do not save it as the user's zone or plan future dates with it.
      *
      * @property unknownName the zone name the system gave which the time zone database lacks, such as `PST`, or null
-     *   when it gave none, as with the rule `TZ=EST5`, or gave one its own clock contradicts.
+     *   when it gave none, as with the rule `TZ=EST5`, or gave one that does not fit its own clock. The JVM and Node.js
+     *   hide most bad values of `TZ`, so use it for a message and not for logic.
      */
     public data class OffsetOnly(
         override val zone: FixedOffsetTimeZone,
@@ -49,8 +50,9 @@ public sealed interface CurrentZone {
  * println(Clock.System.now().toLocalDateTime(currentTimeZone().zone))
  * ```
  *
- * It always answers: when the system names no zone the database has, or one its own clock contradicts, with the offset
- * that clock runs at now, as [CurrentZone.OffsetOnly]. WASI has no such setting, so the zone there is always `UTC`.
+ * It always answers: when the system names no zone the database has, or one that does not fit its own clock, with the
+ * offset that clock runs at now, as [CurrentZone.OffsetOnly]. On an outdated JDK the zone is still [CurrentZone.Known],
+ * and `java.time` may then show another time. WASI has no such setting, so the zone there is always `UTC`.
  *
  * The zone you hold does not follow a setting the user changes; call again to see it. A desktop JVM reads the
  * setting once, when it starts.
