@@ -2,8 +2,8 @@ package com.fromwau.kern.dirs
 
 import com.fromwau.kern.dirs.IgnoredBecause.NotAbsolute
 import com.fromwau.kern.dirs.IgnoredBecause.NotPrivateFolder
-import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
