@@ -92,6 +92,8 @@ link leads to can then be written to or removed from, by a mirror into that `Wri
 - A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows, native or
   under Node.js, and WASI hold no folder open, since a held folder on Windows could not be removed or renamed and
   WASI cannot tell a Windows host, so a root replaced there can go unnoticed.
+- Where folders are held open, a `Writer` call and `deleteRecursively()` take one descriptor for each folder down to
+  the deepest. A tree nested deeper than the process may open files fails with the cause `TooManyOpenFiles`.
 - [Writer](writer.md#permissions-and-platforms) says more.
 
 **`createDirectoryAtomically` on the JVM, Android and Node.js** can replace an empty folder made at the path between
