@@ -89,7 +89,7 @@ internal class Stage(
  * can be none; [osLock] tries the claim's OS lock.
  */
 @PublishedApi
-internal fun Path.makeStage(osLock: (lockFile: Path) -> OsLock = { tryOsLock(it) }): Result<Stage, FileError> {
+internal fun Path.makeStage(osLock: (lockFile: Path) -> OsLock = { it.tryOsLock() }): Result<Stage, FileError> {
     refusedPath()?.let { return it }
     lockUnsupportedHere(this)?.let { return Err(it) }
     existingOrUnknown()?.let { return it }

@@ -49,6 +49,8 @@ object FileLocks {
   else never get to write it.
 - A [private writer](writer.md#keep-a-secret)'s new lock files are `600`.
 - A folder, FIFO, device or socket at the lock path is `NotRegularFile`.
+- A link at the lock path is followed, except [one another user left](writing.md#links-and-other-files) in a folder
+  such as `/tmp`, which is `LockFailed` with the cause `Denied`.
 - The lock is not reentrant. A second lock on a file this process holds waits as for any other holder. Then it is
   `LockBusy` naming this process.
 - `withLock` blocks its thread while it waits. Coroutine code uses `awaitLock` from
@@ -179,8 +181,8 @@ You do not need this part on a first read. Come back when a lock waits, fails or
   coroutine is cancelled.
 - When you call `withLock` from a coroutine, the work may call suspending functions. The wait still blocks.
 - `tryLock` answers a second lock of this process's own at once.
-- On native Linux, a second spelling of one lock file can pass the in-process check, such as a dangling
-  symlink or a hard link to it. `fcntl` then lets the same process through, so lock a plain file nothing links to.
+- On native Linux, a hard link to a lock file passes the in-process check. `fcntl` then lets the same process
+  through, so lock a file without other hard links.
 - Without `result { }`, work that returns a `Result` comes back nested. `withLock { ... }.flatten()` makes it one,
   and `flatten(AppError::File)` maps the lock's error.
 - Map after `flatten()`. Before it, `mapError` reaches only the lock's error.

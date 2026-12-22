@@ -408,9 +408,10 @@ public sealed interface FileError : ResultError {
     }
 
     /**
-     * The folder a [Writer] was made for is no longer at [path], its real path: it was moved or deleted, or another
-     * folder or a link stands there now. Nothing was done, unless a write was under way: what it leaves is in the
-     * folder the root went to, as [Writer.writeStreamed] describes.
+     * The folder at [path] is not the one it was. For a [WalkEntry.File], the folder the walk saw it in was moved or is
+     * a link by now, and nothing was read. For a [Writer], the folder it was made for is no longer at [path], its real
+     * path: it was moved or deleted, or another folder or a link stands there now. Nothing was done, unless a write was
+     * under way: what it leaves is in the folder the root went to, as [Writer.writeStreamed] describes.
      */
     public data class FolderReplaced(override val path: Path) : FileError {
         override fun toString(): String = printed("FolderReplaced", "path" to path)
@@ -727,9 +728,8 @@ public enum class AtomicRefusal {
 /**
  * What is at a path. A FIFO, a device or a socket is told apart where the platform says what it is: Linux, Apple, and
  * the JVM on a file system with unix attributes. Android reads the same attribute, which has not been tested on a
- * device. Windows native, unverified there, calls a device such as `NUL` or `COM1` a [CharacterDevice] and a named
- * pipe a [Fifo], and looking one up opens it, so looking up a named pipe connects to its server. Elsewhere each of
- * them is [Other].
+ * device. Windows native calls a device such as `NUL` a [CharacterDevice] and a named pipe a [Fifo], and looking one
+ * up opens it, so looking up a named pipe connects to its server. Elsewhere each of them is [Other].
  */
 public enum class FileType {
     Regular,
@@ -973,7 +973,7 @@ internal inline fun writeEvery(
  * A failed call kern made to the OS itself on [path], typed from the error code that call set, in [words]; [errno] is
  * that code where it was the C library's errno, and [cause] the platform's own exception where kern typed that one.
  */
-internal class OsCallFailure(
+internal open class OsCallFailure(
     val ioCause: SystemCause,
     val path: Path,
     val words: String,

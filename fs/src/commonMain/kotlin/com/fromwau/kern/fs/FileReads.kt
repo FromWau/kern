@@ -67,8 +67,8 @@ public fun Path.readText(
  *   `/dev/zero`. A folder, a socket and a block device stay [FileError.NotRegularFile], since a block device holds a
  *   whole disk rather than a stream. [trusted] judges the folder before the open and the FIFO or device itself once
  *   it is open, so after its writer came. Windows native reads a named pipe such as `\\.\pipe\name`, though with
- *   [trusted], whose look-up before the open connects to the pipe, one with a single instance is busy by then; and,
- *   unverified on Windows, a device such as `NUL` or `COM1`.
+ *   [trusted], whose look-up before the open connects to the pipe, one with a single instance is busy by then; and
+ *   a device such as `NUL`. A serial port such as `COM1` is untested.
  * @param accept asked about the file this call opened, as [info] would describe it, before any of it is read. False
  *   is [FileError.Refused] with that info, and nothing is read. The info is the open file's own, so a file swapped in
  *   at the path after the open is never the one described, and a file deleted or replaced after the open is read as
@@ -272,8 +272,8 @@ private fun FileSource.sizeOrNull(): Long? = try {
  *
  * @param followLinks true answers what a symlink at this path finally leads to, so never [FileType.Symlink]. False
  *   answers [FileType.Symlink] for any link, one whose target is missing or that goes round included, and what is
- *   there for anything else; links among the folders above are followed either way. Windows native, unverified, names
- *   a junction a link too, and a cloud placeholder or deduplicated file the file or folder it holds.
+ *   there for anything else; links among the folders above are followed either way. Windows native names a junction
+ *   a link too, and a deduplicated file or, untested, a cloud placeholder the file or folder it holds.
  * @return the type; [FileError.NotFound] when nothing is there, or [FileError.Inaccessible] when it may not be looked
  *   up, a loop of links included when they are followed.
  */

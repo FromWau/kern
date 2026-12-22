@@ -52,9 +52,9 @@ fun Path.stamp(): Result<FileStamp, FileError.LookupError>
 - `way` says how it replaced the file: `WriteWay.Renamed` or `WriteWay.InPlace`.
 - `info` is the `FileInfo` of the file it left. It is read once the content and time are in, and for a rename once
   the file is renamed.
-- Linux reads that info from the written file's own descriptor, so a file another process puts at the path
+- Linux, the JVM and Android read that info from the written file itself, so a file another process puts at the path
   afterwards is never the one it describes.
-- The JVM and Android look the path up by name right after the write.
+- Without `/proc` the JVM and Android look the path up by name right after the write.
 
 ### By rename
 
@@ -92,6 +92,11 @@ fun Path.stamp(): Result<FileStamp, FileError.LookupError>
 - So a write through a dangling link creates its target and the missing folders on the way, wherever it leads.
 - Where you do not want that, check `fileType(followLinks = false)` first. It answers `Symlink` for any link.
 - `Path.writer()` on a dangling link makes the folder it leads to the same way.
+- **A link another user left in a folder such as `/tmp` is refused** as `Inaccessible` with the cause `Denied`, by a
+  write, a copy onto it, `Path.writer()` and `openAppend`, and by a lock as `LockFailed` with that cause. Such a folder
+  is sticky and writable by everyone. Only your own links and those of the folder's owner are followed there, at the
+  path itself and at each link it leads through. Linux keeps the same rule as `fs.protected_symlinks`; kern keeps it on
+  macOS, iOS and Android too, and where Linux has it off.
 - Anything at the path that is not a regular file is `NotRegularFile`, as for a read.
 
 ### A backup a killed write left

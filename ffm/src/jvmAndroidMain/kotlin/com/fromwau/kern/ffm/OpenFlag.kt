@@ -10,7 +10,9 @@ public enum class OpenFlag(
 ) {
     RDONLY(0, 0),
     WRONLY(1, 1),
+    RDWR(2, 2),
     CREAT(0x40, 0x40),
+    EXCL(0x80, 0x80),
     NOCTTY(0x100, 0x100),
     TRUNC(0x200, 0x200),
     APPEND(0x400, 0x400),

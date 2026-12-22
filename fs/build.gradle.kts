@@ -109,6 +109,7 @@ val jvmTestWithoutTempFolder = tasks.register<Test>("jvmTestWithoutTempFolder") 
     val jvmTest = tasks.named<Test>("jvmTest")
     testClassesDirs = files(jvmTest.map { it.testClassesDirs })
     classpath = files(jvmTest.map { it.classpath })
+    javaLauncher = jvmTest.flatMap { it.javaLauncher }
     useJUnitPlatform()
     filter.includeTestsMatching(uidProcTestClass)
     systemProperty("java.io.tmpdir", layout.buildDirectory.dir("missing-tmpdir").get().asFile.path)
@@ -126,4 +127,8 @@ wasiTestPreopen()
 tasks.withType<KotlinJsTest>().configureEach {
     // node:ffi warns that it is experimental on first use.
     nodeJsArgs += "--disable-warning=ExperimentalWarning"
+    // Node awaits it before it loads the tests, so none of them is timed while Python starts.
+    val pythonLocks = layout.projectDirectory.file("src/webTest/node/pythonLocks.mjs").asFile
+    inputs.file(pythonLocks).withPropertyName("pythonLocks").withPathSensitivity(PathSensitivity.RELATIVE)
+    nodeJsArgs += "--import=${pythonLocks.toURI()}"
 }

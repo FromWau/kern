@@ -164,6 +164,8 @@ class LateOfferThreadedTest {
 
     @Test
     fun `no close flush or configure is held up while sinks come and go`() = runTest {
+        // One held up by a busy machine for longer than the tests' short time would be abandoned.
+        logger.retireTimeout = 20.seconds
         val sinks = List(3) { Recorder("sink $it", capacity = Int.MAX_VALUE) }
         val handles = atomic(emptySet<InstalledSink>())
         val slowest = atomic(Duration.ZERO)

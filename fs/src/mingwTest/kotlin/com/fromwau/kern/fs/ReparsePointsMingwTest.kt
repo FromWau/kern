@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertError
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,6 +40,15 @@ class ReparsePointsMingwTest {
 
         assertEquals(Err(FileError.NotFound(junction)), junction.fileType(followLinks = false))
         assertEquals(Ok(FileType.Regular), (target / "kept.txt").fileType())
+    }
+
+    @Test
+    fun `a WSL symlink is a link whose target cannot be read`() {
+        val link = (dir / "link").writeRaw("")
+        setReparsePoint(link, wslSymlinkData())
+
+        assertEquals(Ok(FileType.Symlink), link.fileType(followLinks = false))
+        val _ = link.readSymlink().assertError<FileError.Inaccessible>()
     }
 
     // A deduplicated file keeps its data behind a reparse point that names nothing else, as a cloud placeholder does.

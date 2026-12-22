@@ -191,15 +191,16 @@ These differ by platform. Check them when a test passes on one target and fails 
 - **The JVM and Node.js run the `mkfifo` command**, since neither has a call that makes a FIFO, so they need one on
   the `PATH`. A missing command is `WriteFailed`, with the cause `Unsupported` on Node.js.
 - **`setModifiedAt` keeps microseconds on Linux.** It sets the access time there too. The JVM and Windows
-  keep what the file system keeps. Node.js on Linux and macOS on x64 or arm64 sets nanoseconds through `node:ffi` and
-  leaves the access time; without `node:ffi`, on another CPU, or on a Windows host, it keeps about 240 nanoseconds and
-  sets the access time.
+  keep what the file system keeps. Node.js on x64 or arm64 sets it through `node:ffi`, to the nanosecond on Linux
+  and macOS and to the 100 nanoseconds Windows keeps on Windows, and leaves the access time; without `node:ffi` or on
+  another CPU, it keeps about 240 nanoseconds and sets the access time.
 - **On the JVM and Android `setModifiedAt` needs read access to the file.** So a file of yours with mode `000` is
   `WriteFailed` there. Linux native sets its time.
 - **Windows native** keeps only whether the owner may write. `chmod` sets that as the file's read-only flag.
 - Making a symlink on Windows needs Developer Mode or the right to make links.
-- CI runs the Windows native tests on Windows Server 2025 (`mingwX64Test`). The JVM on Windows is not tested there.
-- **Node.js is tested on Linux only.** A browser makes no files: every helper answers `Unsupported` there.
+- **The JVM makes files on Linux only.** On Windows `scratchDir()` throws, and every other helper answers
+  `Unsupported` with `why` `NotLinux`.
+- **Node.js is tested on Linux and Windows.** A browser makes no files: every helper answers `Unsupported` there.
 - **WASI** works in the folders the host pre-opened, so pre-open the temp folder `scratchDir()` uses. It has no
   permission bits and no FIFOs, so `chmod` and `mkfifo` are `WriteFailed` with the cause `Unsupported`. It is tested
   on wasmtime, which keeps the whole time and refuses only an absolute `symlinkTo` target. Node's WASI is not tested:

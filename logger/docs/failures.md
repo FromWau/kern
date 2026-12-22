@@ -65,7 +65,8 @@ Once the sink takes a write again after dropping entries, a warning in their pla
 
 The warning is logged at `WARN` with the tag `kern.logger`. It carries the count in its field `dropped`, a `Long`.
 
-- It reaches the sink that dropped the entries whatever that sink's level and `tags`, so a crash reporter at `ERROR` sees it too.
+- It reaches the sink that dropped the entries whatever that sink's level and `tags`, so a crash reporter at `ERROR`
+  sees it too.
 - A sink gets at most one such warning a second. Drops in between add to the next warning's count.
 - A close writes a warning that is still pending.
 
@@ -97,6 +98,9 @@ An entry counts as `dropped` when one of these loses it:
 - a full queue,
 - a `Drop` failure or its backoff,
 - a close that gave up,
+- a log call that found the stack or the memory full before it queued the entry,
+- a sink's worker that failed between two calls into the sink, for want of memory for example, which costs it the
+  entries it had just taken,
 - a `FileSink` that could not write a line of a deleted log file again.
 
 `health` belongs to one `InstalledSink` and starts at zero for a new one, so a reload that builds its sinks anew
@@ -162,6 +166,13 @@ one per burst. The count is in `health`, and in the warning above.
 
 ## Details
 
+- A log call that finds the stack or the memory full does not throw. An entry it could not queue counts as dropped for
+  every sink that would have taken it, and one line on standard error says why. That count needs no memory. Where
+  the stack has no room even to count exactly, calls on several threads that fail in the very same moment may count as
+  one. Only a call that cannot even begin, for want of stack or of memory for its own arguments, throws that error to
+  you as any other call does, and then nothing is counted.
+- An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
+  without any of them loses it. After a full memory it can take a `flush`, a `close` or a full queue.
 - Entries a full queue drops show in `health` once the sink takes its next entry or a flush or close starts. Reading
   `health` counts them at once.
 - Any sink can hold its `capacity` plus the entry being written. A `FileSink` can hold its `capacity` plus up to 256,

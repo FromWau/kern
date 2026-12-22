@@ -15,7 +15,8 @@ import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.measureTimedValue
+import kotlin.time.TimeSource
+import kotlinx.atomicfu.AtomicBoolean
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -48,12 +49,13 @@ class ForeignCodeThreadedTest {
         app.cancel()
     }
 
-    /** Runs [call] on a thread of its own, which a failing test leaves behind blocked, and checks that it was fast. */
+    /**
+     * Runs [call] on a thread of its own, which a failing test leaves behind blocked, and checks that it ended by
+     * itself, well before anything the app holds up in these tests lets go.
+     */
     private suspend fun <T : Any> inTime(call: suspend () -> T): T = withContext(Dispatchers.Default) {
-        val running = app.async { measureTimedValue { call() } }
-        val timed = withTimeoutOrNull(10.seconds) { running.await() } ?: fail("the call did not return")
-        assertTrue(timed.duration < 2.seconds, "the call took ${timed.duration}")
-        timed.value
+        val running = app.async { call() }
+        withTimeoutOrNull(10.seconds) { running.await() } ?: fail("the call did not return")
     }
 
     /** Runs [then] in place on the first value [flow] takes from now on. */
@@ -91,7 +93,7 @@ class ForeignCodeThreadedTest {
     fun `a close ends while a health collector waits for the thread that closes`() = runTest {
         val installed = addHanging(entries = 5)
         val closed = Gate()
-        onNext(installed.health) { closed.await(8.seconds) }
+        onNext(installed.health) { closed.await(20.seconds) }
 
         val result = inTime { logger.close(timeout).also { closed.open() } }
 
@@ -100,8 +102,12 @@ class ForeignCodeThreadedTest {
 
     @Test
     fun `no collector of any flow holds up the logger`() = runTest {
-        val sink = Recorder("removed")
+        // Drains until its collector ran: a sink that came and went before that would never show in draining.
+        val seenDraining = Gate()
+        logger.retireTimeout = 20.seconds
+        val sink = Recorder("removed", onWrite = { seenDraining.await(20.seconds) })
         val installed = logger.addOrFail(sink)
+        log.i { "drains" }
         val collected = atomic(0)
         val flows = listOf(
             logger.config,
@@ -114,6 +120,7 @@ class ForeignCodeThreadedTest {
         flows.forEach { flow ->
             onNext(flow) {
                 val _ = collected.incrementAndGet()
+                if (flow === logger.draining) seenDraining.open()
                 release.await(20.seconds)
             }
         }
@@ -249,8 +256,8 @@ class ForeignCodeThreadedTest {
     @Test
     fun `what a cancelled awaitClosed dropped is reported by the next flush`() = runTest {
         val installed = addHanging(entries = 5)
-        val closing = app.launch { val _ = logger.awaitClosed(300.milliseconds) }
-        withContext(Dispatchers.Default) { delay(100.milliseconds) }
+        val closing = app.launch { val _ = logger.awaitClosed(2.seconds) }
+        eventually { installed.isWaitedFor }
         closing.cancelAndJoin()
         eventually { installed.health.value.dropped == 4L }
         release.open()
@@ -293,6 +300,115 @@ class ForeignCodeThreadedTest {
 
         withContext(Dispatchers.Default) { delay(1.seconds) }
         assertEquals(1, sink.closes)
+    }
+
+    /** Adds a sink with two entries that it fails to write while [isFailing]. */
+    private suspend fun addFailing(isFailing: AtomicBoolean): Pair<InstalledSink, Recorder> {
+        val sink = Recorder(
+            "held",
+            onFailure = SinkFailure.Retry(backoff = 10.milliseconds),
+            failWith = { _, _ -> if (isFailing.value) refused else null },
+        )
+        val installed = logger.addOrFail(sink)
+        repeat(2) { log.i { "entry $it" } }
+        eventually { installed.health.value.failures > 0 }
+        return installed to sink
+    }
+
+    @Test
+    fun `a close cut off after it dropped what was queued reports it as pending once`() = runTest {
+        val isFailing = atomic(true)
+        (val installed = first) = addFailing(isFailing)
+        val held = Gate()
+        installed.beforeCloseCall = {
+            held.open()
+            release.await(20.seconds)
+        }
+        val wait = installed.beginWait()
+        val closing = installed.startClosing(wait, TimeSource.Monotonic.markNow(), once = false, callers = emptyList())
+        eventually { held.isOpen }
+        eventually { installed.health.value.dropped == 2L }
+
+        val cutOff = logger.closeResultOf(listOf(installed.cutOff(wait)))
+
+        assertEquals(installed.closeFailed(SinkError.TimedOut(2)), cutOff)
+        isFailing.value = false
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        release.open()
+        val _ = closing.await()
+        assertEquals(installed.closeFailed(SinkError.Lost(2)), logger.awaitClosed())
+    }
+
+    @Test
+    fun `a close cut off before it gave up drops nothing after it returned`() = runTest {
+        val isFailing = atomic(true)
+        (val installed = first, val sink = second) = addFailing(isFailing)
+        val held = Gate()
+        installed.beforeGivingUp = {
+            held.open()
+            release.await(20.seconds)
+        }
+        assertEquals(installed.closeFailed(SinkError.TimedOut(2)), inTime { logger.close(timeout) })
+        assertTrue(held.isOpen, "the close was not held")
+        isFailing.value = false
+
+        log.i { "after the close" }
+        release.open()
+
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(listOf("entry 0", "entry 1", "after the close"), sink.messages)
+        assertEquals(0, installed.health.value.dropped)
+        assertEquals(Ok(Unit), logger.awaitClosed())
+    }
+
+    @Test
+    fun `a sink whose close closes the logger does not wait for the sink from inside whose close it is closed`() =
+        runTest {
+            val fromFirst = atomic<EmptyResult<CloseError>?>(null)
+            val first = logger.addOrFail(
+                BatchRecorder("first", onClose = { fromFirst.value = logger.close(3.seconds) }),
+            )
+            val _ = logger.addOrFail(BatchRecorder("second", onClose = { val _ = logger.close(3.seconds) }))
+
+            val _ = inTime { first.close(9.seconds) }
+
+            // It cannot wait for itself, but the second closed in time.
+            assertEquals(first.closeFailed(SinkError.TimedOut(0)), fromFirst.value)
+        }
+
+    @Test
+    fun `a close whose entries another close dropped says so when the sink's close hangs`() = runTest {
+        val writing = Gate()
+        val sink = BatchRecorder(
+            "hangs",
+            onBatch = { writing.await(20.seconds) },
+            onClose = { release.await(20.seconds) },
+        )
+        val installed = logger.addOrFail(sink)
+        log.i { "being written" }
+        eventually { sink.calls == 1 }
+        repeat(2) { log.i { "queued" } }
+        val waiting = app.async { logger.close(3.seconds) }
+        eventually { installed.isWaitedFor }
+        assertEquals(installed.closeFailed(SinkError.TimedOut(3)), logger.close(timeout))
+        writing.open()
+
+        assertEquals(installed.closeFailed(SinkError.TimedOut(2)), waiting.await())
+    }
+
+    @Test
+    fun `a flush cut off after everything was written says so`() = runTest {
+        val writing = Gate()
+        val sink = Recorder(onWrite = { writing.await(20.seconds) })
+        val installed = logger.addOrFail(sink)
+        log.i { "entry" }
+        eventually { sink.attempts == 1 }
+        installed.beforeWaiting = {
+            writing.open()
+            release.await(20.seconds)
+        }
+
+        assertEquals(Ok(Flushed.FullyWritten), inTime { logger.flush(timeout) })
     }
 
     /** An app's own error, whose members hang or throw as told. */

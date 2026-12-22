@@ -32,7 +32,7 @@ private val rootDirectory: java.nio.file.Path = Paths.get("/")
  * On POSIX hosts a path the JDK's charset cannot spell (any name that is not UTF-8, or `café` under `LANG=C`, where
  * `Paths.get` throws `InvalidPathException`) is built from its file URI, each byte escaped, which the JDK decodes to
  * exactly those bytes (run on JDK 17, 21 and 27). On macOS so is any text beyond ASCII, which JDK 17's `Paths.get`
- * turns into NFD (JDK source, not run here). On Windows the UTF-16 text goes to `Paths.get` (JDK source, not run here).
+ * turns into NFD (JDK source, not run here). On Windows the UTF-16 text goes to `Paths.get`.
  */
 @InternalKernApi
 public fun Path.toJavaPathOrNull(): java.nio.file.Path? = toJavaPathOrNull(hostFlavour)

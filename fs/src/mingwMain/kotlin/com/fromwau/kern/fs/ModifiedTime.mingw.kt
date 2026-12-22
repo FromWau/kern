@@ -43,12 +43,11 @@ import com.fromwau.kern.fs.win32.kern_fs_SetFileTime as SetFileTime
 
 internal actual fun fileInfoAt(path: Path): FileInfo = attributeInfoAt(path, ownType = false)
 
-// Unverified on Windows, as ownFileTypeAt is.
 internal actual fun ownFileInfoAt(path: Path): FileInfo = attributeInfoAt(path, ownType = true)
 
 /**
  * The info of what is at [path], read through a handle opened for its attributes alone, a reparse point there typed
- * [FileType.Symlink] and described itself with [ownType]. Unverified on Windows.
+ * [FileType.Symlink] and described itself with [ownType].
  */
 @OptIn(ExperimentalForeignApi::class)
 private fun attributeInfoAt(
@@ -106,7 +105,7 @@ private fun listedInfoAt(
  * The info of the file open as [handle], at [path], a reparse point typed [FileType.Symlink] with [ownType], and a
  * character device or pipe typed as `GetFileType` says. A Windows file has no mode beyond the read-only flag and no
  * owner this reads, so those stay null, as does [FileInfo.changedAt] on a file system that keeps no change time, such
- * as FAT. Unverified on Windows.
+ * as FAT, which no test covers.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal fun handleInfo(
@@ -140,8 +139,7 @@ private fun changeTimeOf(handle: HANDLE): Instant? = memScoped {
     if (read == 0 || ticks == 0L) null else instantOfWindowsTicks(ticks)
 }
 
-// Unverified on Windows: the attributes are the link's own, and a device the attributes cannot tell from a file is
-// Regular.
+// The attributes are the link's own. A device the attributes cannot tell from a file is Regular, which is untested.
 @OptIn(ExperimentalForeignApi::class, InternalKernApi::class)
 internal actual fun ownFileTypeAt(path: Path): FileType? = memScoped {
     val data = alloc<WIN32_FILE_ATTRIBUTE_DATA>()
@@ -205,7 +203,6 @@ private fun streamInfo(type: FileType): FileInfo = FileInfo(
 private fun FILETIME.toInstant(): Instant =
     instantOfWindowsTicks(dwHighDateTime.toLong() shl 32 or dwLowDateTime.toLong())
 
-// Unverified on Windows.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun writeLastModified(
     path: Path,

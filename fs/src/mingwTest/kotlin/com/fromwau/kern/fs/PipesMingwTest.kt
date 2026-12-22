@@ -4,6 +4,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.map
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -57,6 +58,20 @@ class PipesMingwTest {
             }
         } finally {
             if (serverOpen) CloseHandle(server)
+        }
+    }
+
+    @Test
+    fun `a named pipe is a Fifo and looking it up connects to its server`() {
+        val name = "\\\\.\\pipe\\kern-${Uuid.random()}"
+        val server = onePipeInstance(name)
+        try {
+            assertEquals(Ok(FileType.Fifo), Path(name).fileType())
+
+            // The look-up took the one instance there is, so the next finds the pipe busy.
+            val _ = Path(name).fileType().assertError<FileError.Inaccessible>()
+        } finally {
+            CloseHandle(server)
         }
     }
 

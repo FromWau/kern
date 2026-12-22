@@ -100,7 +100,8 @@ every other sink, as an `ERROR` entry tagged `kern.logger`. `configure` is setup
 
 A log call never suspends and never throws, from any thread. It never waits for a sink to write, unless you give that
 sink [`DropPolicy.Wait`](docs/failures.md#waiting-for-room). It may wait briefly for a lock while it queues the entry,
-and while a hold is on.
+and while a hold is on. One that finds the stack or the memory full returns too, and an entry it could not queue
+[counts as dropped](docs/failures.md#details).
 
 ### Fields
 

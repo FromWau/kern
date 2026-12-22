@@ -6,7 +6,7 @@ import platform.windows.ERROR_ALREADY_EXISTS
 import platform.windows.ERROR_FILE_EXISTS
 import com.fromwau.kern.fs.win32.kern_fs_MoveFileExW as MoveFileExW
 
-// Unverified on Windows: without MOVEFILE_REPLACE_EXISTING, a move onto an existing path is refused.
+// Without MOVEFILE_REPLACE_EXISTING, a move onto an existing path is refused.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun renameNoReplace(
     from: Path,

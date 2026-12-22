@@ -2,19 +2,19 @@ package com.fromwau.kern.logger
 
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.jvm.JvmField
 
 /** How many tags one config remembers the levels of. An app that makes up tags as it runs does not fill the memory. */
 internal const val MAX_REMEMBERED_TAGS = 256
 
 /** The least severe level each sink of one config takes, by the sink's place in it. */
-internal class SinkLevels(private val severities: IntArray) {
+internal class SinkLevels(
+    // A field, since a log call that found the stack full reads it.
+    @JvmField
+    val severities: IntArray,
+) {
     /** The least severe level any sink takes. */
     val lowest: Int = severities.minOrNull() ?: LogLevel.OFF.severity
-
-    fun takes(
-        index: Int,
-        severity: Int,
-    ): Boolean = severity >= severities[index]
 }
 
 /** The levels of [configs] for each tag, by their [SinkConfig.tags]. */

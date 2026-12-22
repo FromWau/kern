@@ -89,6 +89,40 @@ jobs:
             **/build/test-results/
           retention-days: 14
 
+  # The build stays on JDK 25, and jvmTestOnTarget runs the tests on the oldest JDK a consumer may have: this job runs
+  # them on the newest.
+  jvm-newest-x64:
+    name: JVM on the newest JDK (x64)
+    needs: warm-up-x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # Before setup-build, which points Gradle at every JDK installed by then and makes 25 the default.
+      - uses: actions/setup-java@v6
+        id: newest
+        with:
+          distribution: temurin
+          java-version: latest
+          set-default: false
+      - uses: ./.github/actions/setup-build
+        with:
+          musl: 'true'
+      # Each test JVM prints its own version. Without auto-download a JDK setup-java did not install fails the build.
+      - env:
+          NEWEST: ${{ steps.newest.outputs.version }}
+        run: >-
+          ./gradlew jvmTest :fs:jvmTestWithoutTempFolder
+          -Pkern.testJdk="${NEWEST%%.*}" -Porg.gradle.java.installations.auto-download=false --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-x64-jvm-newest
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
+
   # The libc matrix runs on every push, not only before a release: fs, exec and socket call the C library from the JVM
   # and Kotlin/Native, and a break on old glibc or musl is cheapest to find on the push that made it.
   libc-matrix:

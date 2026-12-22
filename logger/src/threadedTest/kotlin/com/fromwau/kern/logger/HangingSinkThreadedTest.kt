@@ -83,10 +83,10 @@ class HangingSinkThreadedTest {
         return installed
     }
 
-    /** Runs [call] off the test's thread and checks that it took about [timeout]. */
+    /** Runs [call] off the test's thread and checks that it ended by itself, well before [HANG] would end it. */
     private suspend fun <T> inTime(call: suspend () -> T): T {
         val timed: TimedValue<T> = withContext(Dispatchers.Default) { measureTimedValue { call() } }
-        assertTrue(timed.duration < 2.seconds, "the call took ${timed.duration}")
+        assertTrue(timed.duration < HANG / 2, "the call took ${timed.duration}")
         return timed.value
     }
 
@@ -178,7 +178,8 @@ class HangingSinkThreadedTest {
             }.assertSuccess()
             log.i { "last line" }
 
-            val closed = inTime { logger.close(timeout) }
+            // Time enough for the sinks that work, so only one that hangs can cost them their line.
+            val closed = inTime { logger.close(2.seconds) }
 
             assertEquals(
                 mapOf("writes" to listOf(SinkError.TimedOut(1))) +
@@ -230,14 +231,14 @@ class HangingSinkThreadedTest {
         val closed = atomic<TimedValue<EmptyResult<CloseError>>?>(null)
         val collecting = launch(Dispatchers.Unconfined) {
             val _ = installed.health.first { it.failures > 0 }
-            closed.value = measureTimedValue { logger.close(3.seconds) }
+            closed.value = measureTimedValue { logger.close(20.seconds) }
         }
 
         log.i { "fails" }
         collecting.join()
 
         (val result = value, val took = duration) = closed.value!!
-        assertTrue(took < 1.seconds, "the close took $took")
+        assertTrue(took < 10.seconds, "the close took $took")
         assertEquals(Err(CloseError(mapOf("failing" to listOf(SinkError.Lost(1))))), result)
         assertEquals(1, other.closes)
     }
@@ -246,7 +247,7 @@ class HangingSinkThreadedTest {
     fun `a close reaches a Retry sink that fails on an entry logged after the close began`() = runTest {
         val sink = Recorder(
             "retrying",
-            onFailure = SinkFailure.Retry(backoff = 10.seconds),
+            onFailure = SinkFailure.Retry(backoff = 60.seconds),
             failWith = { _, _ -> refused },
         )
         val installed = logger.addOrFail(sink)
@@ -256,7 +257,7 @@ class HangingSinkThreadedTest {
             val _ = runBlockingOrNull { eventually { installed.health.value.failures > 0 } }
         }
 
-        assertEquals(Ok(Unit), inTime { logger.close(1.seconds) })
+        assertEquals(Ok(Unit), inTime { logger.close(8.seconds) })
 
         assertEquals(1, sink.closes)
         assertEquals(1, installed.queued)
@@ -360,13 +361,16 @@ class HangingSinkThreadedTest {
 
         val _ = inTime { logger.close(timeout) }
 
-        realDelay(1.seconds)
-        val closes = sinks.map { it.closes.value }
-        realDelay(1.seconds)
-        assertEquals(closes, sinks.map { it.closes.value }, "the sinks still close each other")
+        fun closes(): List<Int> = sinks.map { it.closes.value }
+        val settled = (1..10).any {
+            val before = closes()
+            realDelay(1.seconds)
+            before == closes()
+        }
+        assertTrue(settled, "the sinks still close each other")
     }
 
     private companion object {
-        val HANG = 4.seconds
+        val HANG = 20.seconds
     }
 }

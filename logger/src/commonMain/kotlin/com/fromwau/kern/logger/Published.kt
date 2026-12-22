@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.logger
 
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -92,15 +93,26 @@ internal class Published<T>(
         val values = mutableListOf<Published<*>>()
         private val asked = AtomicInt(0)
 
+        // Whether a round was asked for and may never run, as starting it threw. The next one asked for starts it.
+        @Volatile
+        private var isRoundLost = false
+
         fun ask() {
-            if (asked.fetchAndAdd(1) > 0) return
-            val _ = scope.launch(sinkDispatcher()) {
-                do {
-                    val answered = asked.load()
-                    // Read last to first, so what a later one builds on is in what is read of the earlier ones.
-                    values.asReversed().map { it.newestToShow() }.asReversed().forEach { show -> show() }
-                } while (asked.addAndFetch(-answered) > 0)
+            if (asked.fetchAndAdd(1) > 0 && !isRoundLost) return
+            isRoundLost = false
+            try {
+                val _ = scope.launchWithRoom { show() }
+            } catch (_: Throwable) {
+                isRoundLost = true
             }
+        }
+
+        private fun show() {
+            do {
+                val answered = asked.load()
+                // Read last to first, so what a later one builds on is in what is read of the earlier ones.
+                values.asReversed().map { it.newestToShow() }.asReversed().forEach { show -> show() }
+            } while (asked.addAndFetch(-answered) > 0)
         }
     }
 

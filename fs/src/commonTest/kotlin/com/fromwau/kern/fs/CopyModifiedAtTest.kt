@@ -2,10 +2,12 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.setModifiedAt
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.time.Instant
 
 class CopyModifiedAtTest {
@@ -40,6 +42,17 @@ class CopyModifiedAtTest {
         writer.copyFrom(source, "a.md", keepAttributes = true, modifiedAt = given).assertSuccess()
 
         assertEquals(given, modifiedAt(writer.root / "a.md"))
+    }
+
+    @Test
+    fun `copyFrom of a file a walk yielded takes a name as text and refuses one that is no relative path`() {
+        val file = source.walkTopDown().assertSuccess().single().assertSuccess() as WalkEntry.File
+
+        writer.copyFrom(file, "sub/a.md", keepAttributes = true).assertSuccess()
+
+        assertEquals("text", (writer.root / "sub" / "a.md").readRaw())
+        assertEquals(sourceTime, modifiedAt(writer.root / "sub" / "a.md"))
+        assertIs<FileError.InvalidRelativePath>(writer.copyFrom(file, "../a.md").assertError())
     }
 
     @Test

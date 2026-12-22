@@ -773,6 +773,7 @@ class ThreadedTest {
 
     @Test
     fun `a sink added back under a new name while it drains cannot share its old name with another`() = runTest {
+        logger.retireTimeout = 20.seconds
         val gate = Gate()
         var says = "one"
         val renamed = object : LogSink by Recorder("one", onWrite = { gate.await() }) {

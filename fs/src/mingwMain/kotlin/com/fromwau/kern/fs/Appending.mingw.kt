@@ -35,9 +35,11 @@ import com.fromwau.kern.fs.win32.kern_fs_SetFilePointerEx as SetFilePointerEx
 
 // FILE_APPEND_DATA without FILE_WRITE_DATA is Windows' append mode: every WriteFile lands at the end, whole. Read
 // access lets lastByte read the open file; a file this process may only write is still appended to. Windows has no
-// POSIX permissions, so [permissions] and [newMode] are ignored.
+// POSIX permissions, so [permissions] and [newMode] are ignored. A link is followed whatever [target] says, as
+// [openFileSink] follows it.
 internal actual fun openAppendFile(
     path: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
 ): Result<AppendFile, FileError> {

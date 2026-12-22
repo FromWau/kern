@@ -90,14 +90,21 @@ internal fun Int.withNodePermissions(
     close = { closeQuietly(it) },
 )
 
-/** Opens the file at [path] with [flags] as [openReadable] does, a new file getting [creationMode]. */
+/**
+ * Opens the file at [path] with [flags] as [openReadable] does, a new file getting [creationMode]. The open goes to
+ * [at], where [path] was found to land.
+ */
 internal fun openNodeFile(
     path: Path,
     flags: Int,
     creationMode: Int = NEW_FILE_MODE,
     followLinks: Boolean = true,
     streams: Boolean = false,
-): Int = openReadable(streams, NodeOpening(path, flags, creationMode, followLinks))
+    at: Path = path,
+): Int = openReadable(streams, NodeOpening(path, flags, creationMode, followLinks, at))
+
+/** The flag that keeps an open from following a link at its last name unless [followLinks], 0 on a host without one. */
+internal fun nodeNoFollow(followLinks: Boolean): Int = if (followLinks) 0 else nodeFs.constants.O_NOFOLLOW ?: 0
 
 /** What the file open as [fd] on [path] is, or throws why it could not be read. */
 internal fun fileInfoOf(
@@ -118,22 +125,26 @@ internal fun closeQuietly(fd: Int) {
     }
 }
 
-/** One open of [path] with [flags], over Node's file descriptors; Node has no way to clear `O_NONBLOCK` again. */
+/**
+ * One open of [path], going to [at], with [flags], over Node's file descriptors; Node has no way to clear `O_NONBLOCK`
+ * again.
+ */
 private class NodeOpening(
     private val path: Path,
     private val flags: Int,
     private val creationMode: Int,
     private val followLinks: Boolean,
+    private val at: Path,
 ) : DescriptorCalls<Int> {
     private var lastFailure: OsCallFailure? = null
 
     override fun open(nonBlocking: Boolean): Opened<Int> {
         val constants = nodeFs.constants
         val all = flags or
-            (if (followLinks) 0 else constants.O_NOFOLLOW ?: 0) or
+            nodeNoFollow(followLinks) or
             (if (nonBlocking) constants.O_NONBLOCK ?: 0 else 0)
         return try {
-            Opened.Fd(nodeFs.openSync(path.toNodeBuffer(), all, creationMode))
+            Opened.Fd(nodeFs.openSync(at.toNodeBuffer(), all, creationMode))
         } catch (e: JsException) {
             val failure = e.asNodeFailure(path) ?: throw e
             lastFailure = failure
@@ -141,7 +152,7 @@ private class NodeOpening(
         }
     }
 
-    override fun typeThere(): FileType? = typeOrNull(path, followLinks)
+    override fun typeThere(): FileType? = typeOrNull(at, followLinks)
 
     override fun typeOf(fd: Int): FileType = nodeCall(path) { nodeFs.fstatSync(fd, bigintStats) }.fileType()
 

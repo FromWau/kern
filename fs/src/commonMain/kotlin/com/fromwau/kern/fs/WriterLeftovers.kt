@@ -142,7 +142,8 @@ private fun Writer.whereItSits(leftover: Leftover): Result<Writer, FileError>? {
     namesBelowRoot(via).onError { return Err(it) }
     val folder = leftover.copy.folderOrNull() ?: return null
     val realFolder = folder.canonicalPath().getOrNull()
-    if (realFolder == null || via.linkedFolder() != realFolder) {
+    val linkedFolder = via.linkedFolder().getOrElse { return Err(shown(it)) }
+    if (realFolder == null || linkedFolder != realFolder) {
         return Err(shown(FileError.Escapes(leftover.copy, boundary, realFolder ?: folder)))
     }
     return folder.newWriter(RootRule.Trusted, create = false, asked = leftover.copy)
@@ -151,13 +152,15 @@ private fun Writer.whereItSits(leftover: Leftover): Result<Writer, FileError>? {
 /**
  * The real folder the symlink at this path leads to: its target's real path for a link to a folder, and the real
  * folder its target sits in for a link to a file or to nothing, where a write through it leaves its copies. Null when
- * this is no link, or its chain of links goes round.
+ * this is no link, or its chain of links goes round; [FileError.Inaccessible] for a link [checkedChainEnd] refuses.
  */
-private fun Path.linkedFolder(): Path? {
-    if (!isSymlink(this)) return null
-    val end = linkChainEnd() ?: return null
-    if (end.fileType() == Ok(FileType.Directory)) return end.realPath().getOrNull()
-    return end.folderOrNull()?.canonicalPath()?.getOrNull()
+internal fun Path.linkedFolder(
+    owners: LinkOwners? = systemLinkOwners,
+): Result<Path?, FileError.LookupError> {
+    if (!isSymlink(this)) return Ok(null)
+    val end = checkedChainEnd(owners).getOrElse { return Err(it) }?.path ?: return Ok(null)
+    if (end.fileType() == Ok(FileType.Directory)) return Ok(end.realPath().getOrNull())
+    return Ok(end.folderOrNull()?.canonicalPath()?.getOrNull())
 }
 
 /**

@@ -20,7 +20,7 @@ public sealed interface Pending {
     public val count: Int
 
     /**
-     * A write failed under [SinkFailure.Retry] while the flush waited, with [error]. The flush stopped waiting for
+     * A write that began after the flush did failed under [SinkFailure.Retry], with [error]. The flush stopped waiting for
      * this sink; its entries are retried after the backoff.
      */
     public data class GaveUp(

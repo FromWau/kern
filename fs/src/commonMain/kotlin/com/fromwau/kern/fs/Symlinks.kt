@@ -63,8 +63,8 @@ public fun Path.isSymlink(): Result<Boolean, FileError> {
  *
  * @return the target; [FileError.NotASymlink] naming what is there instead when this path is no symlink,
  *   [FileError.NotFound] when nothing is, or [FileError.Inaccessible] when it may not be looked up or read. On
- *   Windows native, which is unverified, a junction reads as a link too, another kind of link, such as a WSL one, is
- *   [FileError.Inaccessible], and a cloud placeholder or deduplicated file is no link.
+ *   Windows native a junction reads as a link too, another kind of link, such as a WSL one, is
+ *   [FileError.Inaccessible], and a deduplicated file or, untested, a cloud placeholder is no link.
  */
 public fun Path.readSymlink(): Result<Path, FileError> = readSymlinkWith(::readLink)
 
@@ -265,13 +265,17 @@ internal expect fun readLinkTarget(path: Path): OsString
 internal fun readLink(path: Path): Path = Path(readLinkTarget(path))
 
 /**
- * A last `.` for a link [target], as written, that ends in a slash, which only a folder answers, as it answers
- * `name/.`; nothing for any other. Resolving a link a name at a time needs it, since a path drops that slash.
+ * A last `.` for a link [target], as written, that ends in a slash or in `/.`, which only a folder answers; nothing for
+ * any other. Resolving a link a name at a time needs it, since a path drops both.
  */
 internal fun folderOnlyEnd(
     target: OsString,
     flavour: Flavour = hostFlavour,
-): List<OsString> = if (target.endsInSeparator(flavour)) listOf(CURRENT_DIR) else emptyList()
+): List<OsString> {
+    val folderOnly = target.endsInSeparator(flavour) || target.endsWithText("/.") ||
+        flavour == Flavour.Windows && target.endsWithText("\\.")
+    return if (folderOnly) listOf(CURRENT_DIR) else emptyList()
+}
 
 /** Whether this link target, as written, ends in a separator of [flavour]: `/`, and on Windows `\` too. */
 internal fun OsString.endsInSeparator(flavour: Flavour = hostFlavour): Boolean =
@@ -601,7 +605,7 @@ internal fun realPathOrNull(path: Path): Path? = try {
 }
 
 /** One spelling of this path, so the same file reached through a link and named directly compare equal. */
-internal fun Path.oneName(): Path = realPathOrNull(this) ?: this
+internal fun Path.oneName(): Path = (realPathOrNull(this) ?: this).inOneForm()
 
 /** A folder's real path, its names split once for every link resolved from it. */
 internal class RealFolder(
@@ -635,6 +639,7 @@ internal fun resolvedFrom(
     fun follow(at: Path): Boolean {
         if (++followed > LINKS_FOLLOWED) return false
         val target = readLinkTarget(at)
+        if (target.isEmpty()) return false
         val targetPath = Path(target)
         root = rootAfterLink(root, targetPath) ?: return false
         if (targetPath.hasRoot) names.clear()
@@ -681,8 +686,16 @@ internal fun resolvedFrom(
 internal fun userSpelling(
     windows: String,
     fullPathOf: (String) -> String?,
+): String = if (windows.length + 1 > LEGACY_MAX_PATH) windows else plainSpelling(windows, fullPathOf)
+
+/**
+ * [windows] without its verbatim prefix, as [userSpelling] takes it away but whatever the length, as the JVM and
+ * Node.js spell a real path. It stays only where the plain spelling names another file, as for a name ending in a dot.
+ */
+internal fun plainSpelling(
+    windows: String,
+    fullPathOf: (String) -> String?,
 ): String {
-    if (windows.length + 1 > LEGACY_MAX_PATH) return windows
     val plain = when {
         windows.startsWith(VERBATIM_UNC_PREFIX) -> "\\\\" + windows.removePrefix(VERBATIM_UNC_PREFIX)
         windows.startsWith(VERBATIM_PREFIX) && windows.isVerbatimDriveRoot() -> windows.removePrefix(VERBATIM_PREFIX)

@@ -191,10 +191,10 @@ data.writeStreamed("exports/events.log") { out ->
 The parts go into the temp, and the file is replaced once the block returns, as
 [Writing](writing.md#write-a-large-file-a-piece-at-a-time) describes for a path. A root replaced while the block runs is
 `FolderReplaced`, or `RestoreFailed` when an `inPlace` file could not be put back, with nothing placed in the new root.
-A private or trusted writer whose root no longer passes its check by then answers `Refused`, with nothing placed. On
-Linux, macOS and iOS a replaced root's write is undone in the folder the root went to. On the JVM, Android, Windows
-and Node.js, which reach a writer's folders by path, it stays there: the temp as a `Leftover.Temp`, and an `inPlace`
-file as written, with its backup a `Leftover.Backup` that `restore` puts back.
+A private or trusted writer whose root no longer passes its check by then answers `Refused`, with nothing placed. A
+replaced root's write is undone in the folder the root went to. On Windows and Node.js, and on the JVM and Android
+without `/proc`, which reach a writer's folders by path, it stays there instead: the temp as a `Leftover.Temp`, and an
+`inPlace` file as written, with its backup a `Leftover.Backup` that `restore` puts back.
 
 ### Append to a log another tool rotates
 
@@ -424,6 +424,8 @@ when each one comes.
 **`copyFrom`:**
 
 - `modifiedAt` gives the copy that time, in place of the one `keepAttributes` keeps.
+- `source` is a path, or a `WalkEntry.File` a walk yielded, which is opened where the walk saw it and never through a
+  link put there since. That one can also answer `FolderReplaced` naming the source's folder.
 - `NotFound`, `NotRegularFile` or `Inaccessible` name `source`, and come before anything is touched. After that it
   answers what a write answers.
 
@@ -491,10 +493,11 @@ when each one comes.
 - Windows keeps no such permissions, so there a private writer is a shared one. By default, Windows' own rules on a
   user's profile, which holds `%APPDATA%` and `%LOCALAPPDATA%`, let in only that user, `SYSTEM` and the Administrators,
   so files kern's base directories hold are private there all the same.
-- Linux opens each folder on the way one at a time without following a link, so a folder swapped for a link while a
-  call runs is never entered.
-- The JVM, Android, Windows, Node.js and WASI reach each folder by its path and check it just before use, so a folder
-  swapped for a link in that moment is followed.
+- Native Linux, macOS and iOS, and the JVM and Android with `/proc` mounted, hold each folder on the way open and work
+  in it, so a folder swapped for a link while a call runs is never entered.
+- Windows, Node.js and WASI, and the JVM and Android without `/proc`, reach each folder by its path and check it just
+  before use. A folder swapped for a link in that moment is followed, and what the link leads to can be written to or
+  removed from.
 - Linux and Android hold a writer's root open as a path alone, with `O_PATH`, so a root its owner may write and enter
   but not list still works on the JVM and Android.
 - macOS, iOS and Node.js hold a writer's root open for reading, so there a root its owner may not list cannot get a

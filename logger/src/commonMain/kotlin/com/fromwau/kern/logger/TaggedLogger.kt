@@ -249,7 +249,12 @@ public class TaggedLogger internal constructor(
     internal inline fun levelOrError(level: () -> LogLevel): LogLevel = try {
         level()
     } catch (e: Throwable) {
-        logger.reportThrow("the level of an entry tagged \"$tag\" threw", e, from = currentWriter)
+        keepInterrupt(e)
+        try {
+            logger.reportThrow("the level of an entry tagged \"$tag\" threw", e, from = currentWriter)
+        } catch (_: Throwable) {
+            // No room on the stack or heap for the report, which must not end the app.
+        }
         LogLevel.ERROR
     }
 }

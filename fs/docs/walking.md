@@ -25,7 +25,7 @@ fun Path.mirrorTo(
         /* size and modification time match, and the copy was made at least 2 s after the source changed */
     },
     copy: (source: WalkEntry.File, out: Writer, name: OsString) -> EmptyResult<FileError> = { source, out, name ->
-        out.copyFrom(source.path, name, keepAttributes = true).map { }
+        out.copyFrom(source, name, keepAttributes = true).map { }
     },
 ): Result<MirrorReport, FileError>
 ```
@@ -59,7 +59,10 @@ Only under `AsLinks` does it yield a fifth kind, a `WalkEntry.Link`.
 | `NoLinks` | follows none |
 | `AsLinks` | follows none, and yields each as a `Link(path, relative, target)` |
 
-- Under `Inside` the walk never reads outside the root.
+- Under `Inside` the walk tells nothing from outside the root, and `openRead`, `readText` and `readBytes` of a `File` it
+  yields read nothing from there. That holds even while another program changes the tree, where the walk holds its
+  folders open, and otherwise only for a tree nobody changes meanwhile. [Walk](#walk) says where.
+- Reading a file by its `path` instead goes wherever that path leads by then.
 - A `Link`'s `target` is as the link holds it.
 - A followed link to a file is yielded as that file. A followed link to a folder is entered and yielded as a `Folder`.
 - Each real folder is walked once. One inside the root is walked under its own path.
@@ -141,11 +144,11 @@ val report = siteFolder.writer().getOrElse { return warn(it) }.use { site ->
         },
         copy = { source, out, name ->
             val written = if (source.path.extensionOrNull() == OsString("md")) {
-                source.path
+                source
                     .readText(maxBytes = 1_048_576)
                     .flatMap { out.writeText(name, render(it), modifiedAt = source.modifiedAt) }
             } else {
-                out.copyFrom(source.path, name, modifiedAt = source.modifiedAt)
+                out.copyFrom(source, name, modifiedAt = source.modifiedAt)
             }
             written.map { }
         },
@@ -157,6 +160,8 @@ val report = siteFolder.writer().getOrElse { return warn(it) }.use { site ->
   the site does not have.
 - `outputOf` writes each `a.md` as `a.html`. It joins the names with the `/` a `Writer` takes, on Windows too, and
   keeps each name's bytes, so a name that is not text is copied as it is.
+- `source.readText` and `copyFrom(source, name)` open the file where the walk saw it, never through a link put there
+  since. `source.path.readText` would follow one.
 - A folder keeps its name, as [One output each](#one-output-each) shows with `thing.md/`.
 - `keep` keeps the `.git` and the `CNAME` that only the site has.
 - `copy` gives each page its source's modification time. A rendered page never matches its source's size, so
@@ -234,7 +239,7 @@ val report = stickFolder.writer(create = false).getOrElse { return warn(it) }.us
             current
         },
         copy = { source, out, name ->
-            out.copyFrom(source.path, name, modifiedAt = source.modifiedAt).map { written ->
+            out.copyFrom(source, name, modifiedAt = source.modifiedAt).map { written ->
                 val copy = written.info
                 val stamps = Stamp(source.size, source.modifiedAt) to Stamp(copy.size, copy.modifiedAt)
                 copies[source.relative] = stamps
@@ -300,11 +305,40 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
 - Each subfolder is yielded as a `Folder` just before its own entries.
 - A folder that cannot be listed is yielded before its failure. One gone by the time the walk lists it is
   `Skipped(Gone)` instead.
+- `walkTopDown` lists the root at once. The first iteration looks up those names in whatever folder is at the root by
+  then, so with a root `cur -> v1` pointed at `v2` in between, the names of `v1` are `Skipped(Gone)` and those only `v2`
+  has are not walked.
 - Iterating the entries a second time walks afresh. A root that can no longer be listed is then the walk's one
   failure, with the root as its `path` and an empty `relative`.
 - What `enter` throws ends the iteration.
 - An entry whose path is past the system's limit, `PATH_MAX`, is a failure `Inaccessible(cause = NameTooLong)`. That limit
-  is 4096 bytes on Linux.
+  is 4096 bytes on Linux and 1024 on macOS and iOS.
+- **Folders held open.** On native Linux, macOS and iOS, on the JVM, and on Android and Node.js on Linux with `/proc`
+  mounted, the walk holds a folder open while it lists it and looks at its entries, and looks each entry up in
+  that open folder. So a folder swapped for a link is never followed, at any moment.
+- It holds a few descriptors at once, at most three on native Linux in an ordinary tree, and none while your code runs
+  between two entries. With none left to open, a folder is a failure `Inaccessible(cause = TooManyOpenFiles)`.
+- `enter` is your code too, and it is asked while the folder above is held open.
+- A folder is opened again when its turn comes, through no link. Another folder at its name by then is walked in its
+  place, since it is in the tree too. A link or a file there is `Skipped(Changed)`.
+- A followed link leads through each folder on its way, which has to be one you may search. Before macOS 13 and iOS 16
+  it has to be one you may read too.
+- A root in another mount namespace, such as one below `/proc/<pid>/root`, is walked there. A link that leads out of it
+  to a folder this process cannot reach by its path is a failure under `Anywhere`.
+- `mirrorTo` from such a root answers `NotFound` where this process has nothing at the root's path there.
+- **Folders reached by path.** On Windows, on Node.js outside Linux and on WASI the walk asks where each folder is
+  before and after it lists it. A folder swapped for a link and back between two of those questions can still show
+  names and sizes from outside the root.
+- `File.openRead()`, `readText()` and `readBytes()` open a file where the walk saw it, in its folder and through no
+  link. A folder that is a link by now is `FolderReplaced`, and a link now at the name is `NotRegularFile`. A file gone,
+  or one whose folder was moved or removed, is `NotFound`. Another file or folder there by now is read in its place.
+- Where folders are reached by path, that is asked before and after the open, with the same limit.
+- The `File` of a root that is a file is opened by its `path`. A link is followed there only if the root was one when
+  the walk was made.
+- A `File` you make or `copy()` yourself is read by its `path`, whatever is there by then.
+- A folder whose real path is past `PATH_MAX`, reached by a shorter path through a link or as the working directory, is
+  walked like any other on Windows and where folders are held open, and `Inside` and `exclude` hold there too.
+  Elsewhere it is the same `NameTooLong` failure and is not entered. [Known limits](known-limits.md) says more.
 - In a mirror, the folders above such an entry are still made in `dst`.
 - On Android 8 and 9 (API 26 to 28), a walk holds each folder through a descriptor that a program started with
   native `fork` and `exec` during the walk inherits. Programs started through `ProcessBuilder` or `Runtime.exec` do
@@ -325,7 +359,8 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
   `Skipped(Changed)`. Walk again, or watch the folder, to see what it became.
 - A waiting link may change before its turn, for example be pointed at a file or removed. It is `Skipped(Changed)`
   then, at that later point of the walk, not among its folder's entries.
-- A folder is never listed through a link the walk did not follow. A folder swapped for a link before the walk lists
+- A folder is never listed through a link the walk did not follow, with the limit [Walk](#walk) names where folders are
+  reached by path. A folder swapped for a link before the walk lists
   it, a followed link pointed elsewhere by then, and a folder whose folder above was swapped for a link are each
   `Skipped(Changed)`.
 - A failure's `path` is spelled from the root you passed. For a folder the walk reached only through a link, it is
@@ -472,7 +507,13 @@ and types, never what a file holds.
   after the source changed.
 - Windows does not say when a copy was made, so there size and modification time alone decide.
 - `isCurrent` is never asked about a symlink or anything else at the output.
-- Every other file goes through `copy`. By default that is `Writer.copyFrom` with `keepAttributes`.
+- Every other file goes through `copy`. By default that is `Writer.copyFrom` of the walk's `File`, with
+  `keepAttributes`.
+- The mirror plans first and copies later, so the source may change in between. The default copy opens each file where
+  the walk saw it, and takes its content, time and permission bits from that one open file. One no longer there, or
+  whose folder is now a link, is a failure, never a copy of what the link leads to.
+- A `copy` of your own gets the same `File`. Read it with `readText`, `readBytes` or `openRead`, or hand it to
+  `copyFrom`. `source.path` is a path like any other, and follows a link put there since.
 - That copy is renamed into place, so a hard link in `dst` is cut rather than written through. The next run finds the
   copy current where both file systems keep the source's time precision.
 - That copy keeps the source's permission bits within `755`, so a `600` file, such as a private writer's, stays `600`.
@@ -519,7 +560,8 @@ and types, never what a file holds.
 
 #### Links in `dst`
 
-Everything done in `dst` goes through the `Writer`, so it stays below its root.
+Everything done in `dst` goes through the `Writer`, so it stays below its root. While another program changes `dst`,
+that holds on native Linux, macOS and iOS only, as [Known limits](known-limits.md) says of a `Writer`.
 
 Someone may leave a symlink in `dst` where the source has a folder or a file. That link stands in the entry's way. It
 is in the plan, and it is removed as a link just before the entry is placed. It is never written through.

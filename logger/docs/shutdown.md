@@ -19,6 +19,7 @@ in its own `close()`, and your thread may be interrupted. JS and Wasm are the ex
   no later call reports that `TimedOut` again.
 - A sink that hangs keeps no program alive. The process ends when `main` returns or at `exitProcess`, and a shutdown
   hook that closes the logger ends too.
+- Each call closes every sink again, even an idle one. Calls that overlap may share one close of a sink and its result.
 
 What `close` waits for:
 
@@ -42,15 +43,17 @@ order:
 
 - `TimedOut(pending)` when the time ran out. `pending` counts every entry not yet written, a write still running
   included. All but the running write are dropped. That write may yet land, and the sink is closed once it returns.
-  `TimedOut(0)` means that everything queued was written, but the sink's own `close()` did not return in time, and it
-  prints that. It also comes for a sink you added back while an earlier call into the same object still hangs: its
+  When the process gave the logger no thread in time to drop them, they stay queued and may yet be written too.
+  `TimedOut(0)` means that nothing is left in the queue, but the sink's own `close()` did not return in time, and it
+  prints that. Entries lost before are in `Lost`. It also comes for a sink you added back while an earlier call into the same object still hangs: its
   `close()` cannot run before that call returns.
 - The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
   file was deleted. Another is an error when the warning for entries the sink dropped could not be written.
 - `Lost(count)` when `count` entries were lost under that name since it was first added, a sink removed and added back
   included. Every close reports the whole count, including a loss an earlier flush or close reported.
 
-The entries a timed-out close drops are counted in its `TimedOut`. From the next close on they are in `Lost`.
+The entries a timed-out close drops are counted in its `TimedOut`. From the next close on they are in `Lost`. Of two
+closes running at once, both may count the same dropped entries in their `TimedOut`.
 
 Each name is one entry. A sink removed with `configure` adds into the entry of its name, while it drains and after it
 was closed. Each sink's own [`health`](failures.md#watching-a-sinks-health) counts only what it dropped. The list for
@@ -120,8 +123,8 @@ Otherwise flush succeeds with one of two `Flushed` values:
 
 A `Pending` is one of two:
 
-- `GaveUp(count, error)` for a `Retry` sink whose write failed while flush waited. That ends the wait for that sink at
-  once.
+- `GaveUp(count, error)` for a `Retry` sink whose write began after the call and failed. That ends the wait for that
+  sink at once. A write that was already running when you called is tried again first.
 - `TimedOut(count)` for a sink still writing when the time ran out.
 
 When a removed sink still draining shares the name, the counts add up. The entry is then a `GaveUp` if any of them gave

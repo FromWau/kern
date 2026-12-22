@@ -8,6 +8,8 @@ import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
@@ -453,7 +455,7 @@ public fun Path.leftovers(): Result<List<Leftover>, FileError> {
     // A folder named by a trailing separator is not a file a write could have left copies of.
     if (hasTrailingSeparator) return looked.map { emptyList() }
     if (looked is Result.Error && looked.error !is FileError.NotFound) return looked
-    val target = writeTarget()
+    val target = writeTarget().getOrElse { return Err(it) }.path
     val holder = target.folderOrNull() ?: return Ok(emptyList())
     val via = linkToCopies()
     return holder.list().map { entries ->
@@ -642,22 +644,24 @@ internal fun Path.partialBackupTooLong(target: Path): Err<FileError.NameTooLong>
 @InternalKernApi
 public object LeftoverNames {
     /** `.<name>.<id>.tmp` beside [file], a [Leftover.Temp]. */
-    public fun temp(file: Path): Path = file.writeTarget().besideWith(TEMP_SUFFIX)
+    public fun temp(file: Path): Path = file.landsAt().besideWith(TEMP_SUFFIX)
 
     /** `.<id>.tmp` beside [file], a [Leftover.UnnamedTemp]. */
-    public fun unnamedTemp(file: Path): Path = file.writeTarget().unnamedTempBeside(newWriteId())
+    public fun unnamedTemp(file: Path): Path = file.landsAt().unnamedTempBeside(newWriteId())
 
     /** `.<name>.<id>.bak` beside [file], a [Leftover.Backup]. */
-    public fun backup(file: Path): Path = file.writeTarget().besideWith(BACKUP_SUFFIX)
+    public fun backup(file: Path): Path = file.landsAt().besideWith(BACKUP_SUFFIX)
 
     /** `.<name>.<id>.bak.part` beside [file], a [Leftover.PartialBackup]. */
-    public fun partialBackup(file: Path): Path = file.writeTarget().besideWith(PARTIAL_BACKUP_SUFFIX)
+    public fun partialBackup(file: Path): Path = file.landsAt().besideWith(PARTIAL_BACKUP_SUFFIX)
 
     /** `.<name>.<id>.dir` beside [file], a [Leftover.StagedFolder]. */
     public fun stagedFolder(file: Path): Path = file.besideWith(STAGE_SUFFIX)
 
     /** `.<name>.<id>.link` beside [file], a [Leftover.StagedLink]. */
     public fun stagedLink(file: Path): Path = file.besideWith(STAGED_LINK_SUFFIX)
+
+    private fun Path.landsAt(): Path = writeTarget().getOrNull()?.path ?: this
 }
 
 /** Where the id can start at the earliest: after the leading dot, a one-character file name and a dot. */
