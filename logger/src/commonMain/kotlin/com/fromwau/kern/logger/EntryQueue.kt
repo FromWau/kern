@@ -9,8 +9,6 @@ import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 
 /** Entries a worker took from its [EntryQueue] in one go, still counted as queued until [EntryQueue.settle]. */
 internal class Batch(
@@ -73,7 +71,7 @@ internal class EntryQueue(
     private val onDropped: () -> Unit,
 ) {
     // Held for a few steps at a time, with nothing else locked under it and nothing of the user's run.
-    private val lock = reentrantLock()
+    private val lock = QueueLock()
     private val lines = Array(LogLevel.entries.size) { Line() }
     private var waiting = 0
     private var newestPosition = 0L
@@ -180,6 +178,10 @@ internal class EntryQueue(
     fun settle(batch: Batch) {
         val _ = taken.compareAndSet(batch, null)
     }
+
+    /** The batch taken last, if it is not settled. */
+    val unsettledBatch: Batch?
+        get() = taken.load()
 
     /** Takes every waiting entry out, for a caller that counts them as lost itself. */
     fun drain(): List<LogEntry> = lock.withLock {

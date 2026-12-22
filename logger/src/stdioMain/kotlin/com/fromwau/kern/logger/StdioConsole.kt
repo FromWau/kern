@@ -11,12 +11,9 @@ import com.fromwau.kern.terminal.err
 import com.fromwau.kern.terminal.out
 import com.fromwau.kern.terminal.withAnsi
 import kotlin.concurrent.Volatile
-import kotlinx.atomicfu.locks.ReentrantLock
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 
 /** One per stream, held for each whole line, so lines that several sinks write to one stream never interleave. */
-private val streamLocks: Map<Stream, ReentrantLock> = Stream.entries.associateWith { reentrantLock() }
+private val streamLocks: Map<Stream, Lock> = Stream.entries.associateWith { Lock() }
 
 /**
  * Writes each entry as a line to [stream] of a terminal of its own, coloured for its severity when [color] allows it.

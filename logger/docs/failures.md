@@ -162,6 +162,8 @@ one per burst. The count is in `health`, and in the warning above.
 
 ## Details
 
+- A log call that runs out of stack or memory throws that error to you, as any other call does, and may lose its own
+  entry. The sinks go on: the next log call, flush or close repairs what the failed one left undone.
 - Entries a full queue drops show in `health` once the sink takes its next entry or a flush or close starts. Reading
   `health` counts them at once.
 - Any sink can hold its `capacity` plus the entry being written. A `FileSink` can hold its `capacity` plus up to 256,

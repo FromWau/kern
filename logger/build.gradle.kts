@@ -9,6 +9,8 @@ description = "A Kotlin Multiplatform logger that never throws: every destinatio
 kotlin {
     compilerOptions {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
+        // QueueLock is an expect class, which Kotlin still marks as Beta.
+        freeCompilerArgs.add("-Xexpect-actual-classes")
     }
 
     // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf
