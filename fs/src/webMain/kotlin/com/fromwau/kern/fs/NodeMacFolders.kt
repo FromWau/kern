@@ -85,7 +85,7 @@ internal fun openMacFolders(
         const READABLE = 0x01100000; // O_RDONLY | O_DIRECTORY | O_CLOEXEC
         const zero = BigInt(0), second = BigInt(1000000000);
         const cPath = (path) => Buffer.concat([path, Buffer.alloc(1)]);
-        // errno must be read by the very next ffi call, as openLibc does. A 0 would read as success, or as descriptor 0.
+        // errno must be read by the very next ffi call, as openLibc does. A 0 would read as success or descriptor 0.
         const errno = () => ffi.getInt32(c.__error(), 0) || EIO;
         const time = (b, at) => b.readBigInt64LE(at) * second + b.readBigInt64LE(at + 8);
         // Named before it is returned: Kotlin/JS writes an arrow that only returns a literal without its parentheses.

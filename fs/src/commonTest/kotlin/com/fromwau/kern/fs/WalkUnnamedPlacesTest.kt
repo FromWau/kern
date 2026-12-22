@@ -9,7 +9,10 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** A walk where a place's real path is too long and the platform has no way to work it out, as Node.js on macOS without `node:ffi`. */
+/**
+ * A walk where a place's real path is too long and the platform has no way to work it out, as Node.js on macOS without
+ * `node:ffi`.
+ */
 class WalkUnnamedPlacesTest {
     private val dir = newTempDir()
     private val root = dir / "root"

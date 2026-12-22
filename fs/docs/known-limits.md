@@ -30,7 +30,8 @@ to 1024 bytes, so they refuse a short path that Linux follows.
 - `realPath()` of a place whose real path is past `PATH_MAX` fails with `NameTooLong` on every system but Windows, which
   tells a path of up to 32,767 units and walks such a folder like any other. Elsewhere a walk works that place out
   itself where it can hold folders open: native Linux, macOS and iOS, the JVM, Android and Node.js on Linux with
-  `/proc` mounted, and Node.js on macOS with `node:ffi`. Where it cannot, such a folder is a failure in the walk and is not entered.
+  `/proc` mounted, and Node.js on macOS with `node:ffi`. Where it cannot, such a folder is a failure in the walk and is
+  not entered.
 - A link to something with no name left, as `/proc/self/fd` holds for a deleted file, is a failure in a walk under
   `Inside` or with an `exclude`, since the walk cannot tell where it is. One to a deleted folder is `Skipped(Gone)`.
 

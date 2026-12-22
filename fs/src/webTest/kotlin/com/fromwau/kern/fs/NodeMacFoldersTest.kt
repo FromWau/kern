@@ -18,6 +18,7 @@ import kotlin.test.assertNull
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 
+private const val NO_MAC_CALLS = "skipped: this is neither Linux nor a macOS whose Node has node:ffi"
 private const val NOT_LINUX = "skipped: the stand-in for macOS's calls is made of Linux's /proc"
 
 /** The walk of [WalkPastPathMaxTest] through macOS's folder calls, which [fakeDarwin] makes on Linux. */
@@ -81,7 +82,8 @@ class NodeMacFoldersTest {
 
     @Test
     fun `a folder held open tells what Node tells of what is in it`() {
-        for (system in systems("")) {
+        val systems = systems("").ifEmpty { return println(NO_MAC_CALLS) }
+        for (system in systems) {
             val inside = dir / system.name
             createDirectoriesRaw(inside / "sub")
             (inside / "f").writeRaw("content")
@@ -114,6 +116,7 @@ class NodeMacFoldersTest {
 
     @Test
     fun `a path refused with its links as too long is followed a link at a time and leaves nothing open`() {
+        val systems = systems("refuses links").ifEmpty { return println(NO_MAC_CALLS) }
         val name = "n".repeat(200)
         val deep = dir / name / name / name / name
         createDirectoriesRaw(deep)
@@ -123,7 +126,7 @@ class NodeMacFoldersTest {
         links.make(dir / "file", Path("second", "f"))
         links.make(dir / "round", Path("round"))
 
-        for (system in systems("refuses links")) {
+        for (system in systems) {
             checkNotNull(system.folders(dir / "second", true, true)).use {
                 assertEquals(listOf(OsString("f")), it.list())
             }
