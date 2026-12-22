@@ -309,7 +309,8 @@ public class InstalledSink internal constructor(
                 closeIfRequested()
                 // A gap entry still failing is otherwise written with the next batch, which this handle has no more of.
                 giveUpFailedGapEntry()
-                if (callsReturned.complete() && isAbandoned) owner.pruneDone()
+                val returned = withoutWaitingForRoom { callsReturned.complete() }
+                if (returned && isAbandoned) owner.pruneDone()
             }
         }
     }
@@ -1015,9 +1016,9 @@ public class InstalledSink internal constructor(
         signalProgress()
     }
 
-    /** Lets every waiting flush and close look again at what is settled. */
+    /** Lets every waiting flush and close look again at what is settled, which may resume them in place. */
     private fun signalProgress() {
-        if (waiters.load() > 0) progress.update { it + 1 }
+        if (waiters.load() > 0) withoutWaitingForRoom { progress.update { it + 1 } }
     }
 
     private fun closeIfRequested() {
