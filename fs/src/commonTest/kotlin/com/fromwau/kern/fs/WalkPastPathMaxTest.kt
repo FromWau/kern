@@ -257,20 +257,17 @@ class WalkPastPathMaxTest {
             createDirectoriesRaw(deepest / "out")
             (deepest / "out" / "g").writeRaw("secret")
         }
-        var swapped = false
-        val lookups = HookedFolders(before = { call, at ->
-            if (call == HeldCall.StatusOf && at.nameOrEmpty() == OsString("g") && !swapped) {
-                swapped = true
-                inReach {
-                    fileCalls.move(chain(lower) / "inner", chain(lower) / "inner.old")
-                    links.make(chain(lower) / "inner", Path("out"))
-                }
+        val change = {
+            inReach {
+                fileCalls.move(chain(lower) / "inner", chain(lower) / "inner.old")
+                val _ = links.make(chain(lower) / "inner", Path("out"))
             }
-        })
+        }
 
-        val walked = deep.walkTopDownWith(lookups, Symlinks.NoLinks).assertSuccess().toList()
+        val walked = changing(HeldCall.StatusOf, { it.nameOrEmpty() == OsString("g") }, change) { lookups ->
+            deep.walkTopDownWith(lookups, Symlinks.NoLinks).assertSuccess().toList()
+        }
 
-        assertTrue(swapped)
         val file = walked.firstNotNullOf { step ->
             ((step as? Result.Success)?.value as? WalkEntry.File)?.takeIf { it.path == deep / "inner" / "g" }
         }

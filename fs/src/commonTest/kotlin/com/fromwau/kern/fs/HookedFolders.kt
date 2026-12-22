@@ -3,7 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.entry
-import com.fromwau.kern.result.assertSuccess
+import kotlin.test.assertTrue
 
 /** A call on a folder a walk holds, or the [Open] of one. */
 internal enum class HeldCall { Open, Status, List, StatusOf, ReadLink, OpenFile, Place }
@@ -15,13 +15,14 @@ internal enum class HeldCall { Open, Status, List, StatusOf, ReadLink, OpenFile,
 internal class HookedFolders(
     private val before: (HeldCall, Path) -> Unit = { _, _ -> },
     private val after: (HeldCall, Path) -> Unit = { _, _ -> },
+    private val system: WalkLookups = SystemLookups,
     private val place: (Path?) -> Path? = { it },
-) : WalkLookups by SystemLookups {
+) : WalkLookups by system {
     override fun openFolder(
         path: Path,
         followLast: Boolean,
         toList: Boolean,
-    ): OpenFolder? = hooked(HeldCall.Open, path) { SystemLookups.openFolder(path, followLast, toList) }
+    ): OpenFolder? = hooked(HeldCall.Open, path) { system.openFolder(path, followLast, toList) }
         ?.let { Hooked(it, path) }
 
     private fun <T> hooked(
@@ -66,6 +67,88 @@ internal class HookedFolders(
     }
 }
 
+/** Whether a call on a held folder is about [path], given or as [system] places it: macOS tells two paths for one. */
+internal fun heldAt(
+    path: Path,
+    system: WalkLookups = SystemLookups,
+): (Path) -> Boolean {
+    val above = system.openFolder(path.folderOrDot(), followLast = true, toList = false)?.use { it.placeOrNull() }
+    val names = setOfNotNull(path, above?.entry(path.nameOrEmpty()))
+    return { it in names }
+}
+
+/**
+ * What [walk] answers with lookups that make [change] once, before the first [call] at a path [isAt] takes. It fails
+ * when no such call came, since the walk then shows nothing.
+ */
+internal fun <T> changing(
+    call: HeldCall,
+    isAt: (Path) -> Boolean,
+    change: () -> Unit,
+    system: WalkLookups = SystemLookups,
+    walk: (WalkLookups) -> T,
+): T {
+    var changed = false
+    val before = { made: HeldCall, at: Path ->
+        if (made == call && !changed && isAt(at)) {
+            changed = true
+            change()
+        }
+    }
+    return walk(HookedFolders(before, system = system)).also { assertTrue(changed, "no $call the change waits for") }
+}
+
+/** The systems a test of held folders runs on: this one, and one as [TwoNames] where this one tells one path. */
+internal val heldSystems: List<WalkLookups> =
+    if (SystemLookups.secondRoot == null) listOf(SystemLookups, TwoNames) else listOf(SystemLookups)
+
+/** The file system's lookups as macOS answers them, which tells an open folder's place below a second root. */
+internal object TwoNames : WalkLookups by SystemLookups {
+    override val secondRoot: Path = Path("/second")
+
+    private fun Path.plain(): Path =
+        if (startsWith(secondRoot)) steps().drop(1).fold(Path("/")) { path, name -> path.entry(name) } else this
+
+    override fun isLink(path: Path): Boolean = SystemLookups.isLink(path.plain())
+
+    override fun info(path: Path) = SystemLookups.info(path.plain())
+
+    override fun ownInfo(path: Path) = SystemLookups.ownInfo(path.plain())
+
+    override fun ownKeyOrNull(path: Path): FileKey? = SystemLookups.ownKeyOrNull(path.plain())
+
+    override fun openFolder(
+        path: Path,
+        followLast: Boolean,
+        toList: Boolean,
+    ): OpenFolder? = named(path) { SystemLookups.openFolder(path.plain(), followLast, toList) }?.let(::Placed)
+
+    /** What [look] answers, its failure naming the [path] it was asked by, as the system's own does. */
+    private fun <T> named(
+        path: Path,
+        look: () -> T,
+    ): T = try {
+        look()
+    } catch (e: OsCallFailure) {
+        throw OsCallFailure(e.ioCause, path, e.words, e.errno, e)
+    }
+
+    private class Placed(private val folder: OpenFolder) : OpenFolder by folder {
+        override fun open(
+            path: Path,
+            followLast: Boolean,
+            toList: Boolean,
+        ): OpenFolder {
+            // Only the root of the system holds the second one.
+            val at = if (path == Path("second") && folder.placeOrNull() == Path("/")) Path("/") else path.plain()
+            return Placed(folder.open(at, followLast, toList))
+        }
+
+        override fun placeOrNull(): Path? =
+            folder.placeOrNull()?.steps()?.fold(secondRoot) { path, name -> path.entry(name) }
+    }
+}
+
 /** The file system's own lookups, but none that holds a folder, as on a platform that cannot. */
 internal open class ByPath : WalkLookups by SystemLookups {
     override fun openFolder(
@@ -76,8 +159,12 @@ internal open class ByPath : WalkLookups by SystemLookups {
 }
 
 /** The place of a held folder, but none for [top] and all below it, as past the system's limit on a path. */
-internal fun noPlaceBelow(top: Path): (Path?) -> Path? {
-    val real = SystemLookups.realPath(top).assertSuccess()
+internal fun noPlaceBelow(
+    top: Path,
+    system: WalkLookups = SystemLookups,
+): (Path?) -> Path? {
+    // Asked as a walk asks, since macOS names a held folder by another path than its real one.
+    val real = checkNotNull(system.openFolder(top, followLast = true, toList = false)?.use { it.placeOrNull() })
     return { place -> place?.takeUnless { it.startsWith(real) } }
 }
 

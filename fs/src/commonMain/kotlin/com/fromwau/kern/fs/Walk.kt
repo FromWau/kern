@@ -173,6 +173,9 @@ internal interface WalkLookups {
     /** Whether a real path has each name as its folder lists it, rather than as it was asked for. */
     val tellsListedNames: Boolean get() = true
 
+    /** The folder the system tells the place of an open folder below, though what is there has a plainer path too. */
+    val secondRoot: Path? get() = null
+
     /** Whether [path] is itself a symlink, as [isSymlink] answers. */
     fun isLink(path: Path): Boolean
 
@@ -237,6 +240,8 @@ internal object SystemLookups : WalkLookups {
         folder: RealFolder,
         link: Path,
     ): Resolved? = com.fromwau.kern.fs.resolvedFrom(folder, link)
+
+    override val secondRoot: Path? = if (hostOs is HostOs.Apple) Path("/System/Volumes/Data") else null
 
     override fun openFolder(
         path: Path,

@@ -144,6 +144,30 @@ internal fun OpenFolder.keyOrNull(name: OsString): FileKey? = try {
     if (e.ioCause() == SystemCause.NotFound) null else throw e
 }
 
+/**
+ * [place] as a caller knows it: without [WalkLookups.secondRoot], where the folders on the way are the same ones there.
+ * What is at [place] may be gone or a link by now, so the last folder that can be told decides.
+ */
+internal fun WalkLookups.plainPlace(place: Path): Path {
+    val second = secondRoot?.takeIf { place.startsWith(it) } ?: return place
+    val names = place.steps().drop(second.steps().size)
+    val first = place.root()
+    for (count in names.size downTo 1) {
+        val way = names.take(count)
+        val key = ownKeyOrNull(second.withNames(way)) ?: continue
+        return if (ownKeyOrNull(first.withNames(way)) == key) first.withNames(names) else place
+    }
+    return place
+}
+
+/** This [failure] naming its [plainPlace], since an error shows it to the caller. */
+internal fun WalkLookups.plainFailure(failure: Exception): Exception {
+    if (failure !is OsCallFailure) return failure
+    val plain = plainPlace(failure.path)
+    if (plain == failure.path) return failure
+    return OsCallFailure(failure.ioCause, plain, failure.words, failure.errno, failure)
+}
+
 private fun Path.withNames(names: List<OsString>): Path = names.fold(this) { path, name -> path.entry(name) }
 
 /**

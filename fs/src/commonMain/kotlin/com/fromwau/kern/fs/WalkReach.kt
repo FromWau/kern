@@ -180,7 +180,7 @@ internal class HeldReach(
         when {
             e.meansReplaced() -> FolderOpening.Skipped(WalkSkip.Changed)
             e.ioCause() == SystemCause.NotFound -> FolderOpening.Skipped(WalkSkip.Gone)
-            else -> FolderOpening.Failed(listFailed(walked, e))
+            else -> FolderOpening.Failed(listFailed(walked, lookups.plainFailure(e)))
         }
     }
 
@@ -197,7 +197,7 @@ internal class HeldReach(
         }
         Ok(isSpelling)
     } catch (e: Exception) {
-        Err(place.lookupFailure(e))
+        Err(lookups.plainPlace(place).lookupFailure(lookups.plainFailure(e)))
     }
 
     /** The names listed in [folder] that may be one of [excluded]. */
@@ -216,8 +216,8 @@ internal class HeldReach(
         val folder = try {
             places.open(at.folderOrDot(), toList = false)
         } catch (e: Exception) {
-            val moved = e.meansReplaced()
-            return Err(if (moved) FileError.FolderReplaced(file.folder()) else file.path.lookupFailure(e))
+            if (e.meansReplaced()) return Err(FileError.FolderReplaced(lookups.plainPlace(file.folder())))
+            return Err(file.path.lookupFailure(lookups.plainFailure(e)))
         }
         return try {
             val opened = folder.closedOnFailure {
@@ -287,7 +287,7 @@ private class HeldWalkFolder(
     override fun list(): Result<List<Path>, FileError> = try {
         Ok(folder.entriesAs(walked))
     } catch (e: Exception) {
-        Err(listFailed(walked, e))
+        Err(listFailed(walked, lookups.plainFailure(e)))
     }
 
     override fun own(entry: Path): Result<FileInfo, FileError.LookupError> {
@@ -299,7 +299,7 @@ private class HeldWalkFolder(
         return try {
             Ok(folder.statusOf(entry.nameOrEmpty()).info)
         } catch (e: Exception) {
-            Err(entry.lookupFailure(e))
+            Err(entry.lookupFailure(lookups.plainFailure(e)))
         }
     }
 
@@ -320,7 +320,7 @@ private class HeldWalkFolder(
             now is Result.Success && now.value.type != FileType.Symlink -> Followed.Changed
             now is Result.Error && now.error is FileError.NotFound -> Followed.Changed
             e.ioCause() == SystemCause.NotFound -> Followed.Dangling
-            else -> Followed.Failed(entry.lookupFailure(e))
+            else -> Followed.Failed(entry.lookupFailure(lookups.plainFailure(e)))
         }
     }
 
@@ -526,7 +526,7 @@ internal fun WalkLookups.placesOf(
     val held = try {
         placeByFolders(path)
     } catch (e: Exception) {
-        if (real is Result.Error && real.error.isTooLong()) return Err(path.lookupFailure(e))
+        if (real is Result.Error && real.error.isTooLong()) return Err(path.lookupFailure(plainFailure(e)))
         null
     }
     if (held == null) {
