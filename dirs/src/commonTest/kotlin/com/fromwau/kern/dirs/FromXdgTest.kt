@@ -169,26 +169,23 @@ class FromXdgTest {
 
     @Test
     fun `fromXdg lists an XDG_RUNTIME_DIR naming no private folder as ignored and has no runtime root`() {
-        val env = mapOf("HOME" to absolute("/home/me"), "XDG_RUNTIME_DIR" to absolute("/nowhere/run"))
+        val env = mapOf("HOME" to absolute("/home/me"), "XDG_RUNTIME_DIR" to missingLocalFolder)
 
         val base = BaseDirs.fromXdg(MapVariables(env), accountHome = null).assertSuccess()
 
         assertNull(base.runtimeHome)
         assertEquals(
-            listOf(
-                IgnoredVariable("XDG_RUNTIME_DIR", OsString(absolute("/nowhere/run"),
-            ), IgnoredBecause.NotPrivateFolder),
-            ),
+            listOf(IgnoredVariable("XDG_RUNTIME_DIR", OsString(missingLocalFolder), IgnoredBecause.NotPrivateFolder)),
             base.ignored,
         )
     }
 
     @Test
     fun `fromXdg with strict refuses an XDG_RUNTIME_DIR naming no private folder as NotPrivate`() {
-        val env = mapOf("HOME" to absolute("/home/me"), "XDG_RUNTIME_DIR" to absolute("/nowhere/run"))
+        val env = mapOf("HOME" to absolute("/home/me"), "XDG_RUNTIME_DIR" to missingLocalFolder)
 
         assertEquals(
-            Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", OsString(absolute("/nowhere/run")))),
+            Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", OsString(missingLocalFolder))),
             BaseDirs.fromXdg(MapVariables(env), accountHome = null, strict = true),
         )
     }
