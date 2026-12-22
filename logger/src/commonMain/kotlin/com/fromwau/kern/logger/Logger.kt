@@ -9,13 +9,11 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.getOrElse
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -107,14 +105,7 @@ public class Logger {
     private val scope = CoroutineScope(
         SupervisorJob() +
             sinkDispatcher() +
-            // Left uncaught, what fails in here would end an app on Android.
-            CoroutineExceptionHandler { _, e ->
-                try {
-                    reportFailure("a task of the logger failed\n${e.stackTraceOrPlaceholder()}")
-                } catch (_: Throwable) {
-                    // No room left even to report it.
-                }
-            },
+            TaskFailures { reportFailure("a task of the logger failed\n${it.stackTraceOrPlaceholder()}") },
     )
     private val lock = Lock()
     // Held by configure alone, around the code of the app's it runs, so nothing but another configure waits for that.

@@ -3,7 +3,6 @@ package com.fromwau.kern.logger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 /** At 48, worker launches from a stack that had just overflowed still overflowed inside the dispatcher. */
 private const val DEPTH = 200
@@ -22,7 +21,7 @@ internal fun CoroutineScope.launchWithRoom(
     block: suspend CoroutineScope.() -> Unit,
 ): Job {
     requireStackRoom()
-    return launch(dispatcher, block = block)
+    return launchTask(dispatcher, block)
 }
 
 // More parameters than registers, so each level takes about as much of the stack once compiled as before.

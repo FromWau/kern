@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlin.concurrent.Volatile
@@ -477,7 +476,7 @@ public class InstalledSink internal constructor(
             moveTo(Life.Running.Draining(removal, deadline, call = running.call))
             stallWatch?.cancel()
             // On a view of its own: one that abandons its sink may wait for a configure, and holds up no other.
-            stallWatch = scope.launch(owner.workerDispatcher()) { watchCalls(timeout, removal) }
+            stallWatch = scope.launchTask(owner.workerDispatcher()) { watchCalls(timeout, removal) }
         }
         mendWorker()
     }
