@@ -18,7 +18,7 @@ internal class CallFields(
             if (hasOwnMdc) putAll(mdcFields())
             val names = markers.map { it.toString() }
             if (names.isNotEmpty()) put("marker", names.singleOrNull() ?: names)
-            pairs.forEach { put(it.key ?: "null", it.value) }
+            pairs.forEach { put(it.key, it.value) }
         }.entries
     }
 }

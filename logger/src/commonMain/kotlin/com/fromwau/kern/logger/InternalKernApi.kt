@@ -69,12 +69,13 @@ public fun <T> withRenderingReportsTo(report: (String) -> Unit, block: () -> T):
 
 /**
  * Renders an entry as one line in [format], without its line break, the way the built-in sinks do: as text when
- * [format] throws, which is reported. The local zone of a [LogFormat.TEXT] line is looked up once, on the first entry.
+ * [format] throws, which is reported, and reduced to its message when that throws too. The local zone of a
+ * [LogFormat.TEXT] line is looked up once, on the first entry.
  */
 @InternalKernApi
 public fun lineRenderer(format: LogFormat): (entry: LogEntry, timestamp: Timestamp) -> String {
     val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
-    return { entry, timestamp -> entry.render(format, localClock, timestamp) }
+    return { entry, timestamp -> entry.orReducedLine { render(format, localClock, timestamp) } }
 }
 
 /** Whether an entry at this level reaches a sink set to [threshold], ranked by severity as the logger ranks it. */

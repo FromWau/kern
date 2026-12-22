@@ -7,13 +7,18 @@ import com.fromwau.kern.logger.LoggerConfig
 import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
+import org.slf4j.event.Level
+import org.slf4j.event.SubstituteLoggingEvent
+import org.slf4j.helpers.SubstituteLogger
 
 class SinksAndThreadsTest {
     private val log = LoggerFactory.getLogger("app.Service")
@@ -39,6 +44,24 @@ class SinksAndThreadsTest {
         Log.flush().assertSuccess()
         assertEquals(listOf("order", "sent order"), other.written().map { it.message })
         assertEquals(1, writes.get())
+    }
+
+    @Test
+    fun `an entry SLF4J kept while it started arrives through its stand-in for the logger`() {
+        val sink = onlySink()
+        val standIn = SubstituteLogger("app.Service", LinkedBlockingQueue(), false)
+        standIn.setDelegate(log)
+
+        // SLF4J looks the method up by its name, and drops the entry without it.
+        assertTrue(standIn.isDelegateEventAware)
+        standIn.log(
+            SubstituteLoggingEvent().apply {
+                level = Level.WARN
+                message = "early"
+            },
+        )
+
+        assertEquals(listOf("early"), sink.written().map { it.message })
     }
 
     @Test
