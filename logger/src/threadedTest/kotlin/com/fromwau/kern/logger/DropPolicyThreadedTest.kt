@@ -412,6 +412,32 @@ class DropPolicyThreadedTest {
     }
 
     @Test
+    fun `entries dropped while a flush waits start one signal for it at a time`() = runTest {
+        (val full = installed) = fullSink(drop = DropPolicy.Newest)
+        val signals = atomic(0)
+        val signalling = Gate()
+        logger.failAt = { step ->
+            if (step == Logger.Step.SIGNALLING) {
+                val _ = signals.incrementAndGet()
+                signalling.await(20.seconds)
+            }
+        }
+        withContext(Dispatchers.Default) {
+            val flushing = async { logger.awaitFlushed(20.seconds) }
+            eventually { full.isWaitedFor }
+
+            repeat(100) { log.i { "dropped" } }
+            eventually { signals.value > 0 }
+            delay(100.milliseconds)
+
+            assertEquals(1, signals.value)
+            signalling.open()
+            release.open()
+            assertEquals(Err(FlushError.Lost(mapOf("full" to 100L), emptyMap())), flushing.await())
+        }
+    }
+
+    @Test
     fun `an idle removed sink is closed while a log call waits for another sink`() = runTest {
         val idle = Recorder("idle")
         val installed = logger.addOrFail(idle)

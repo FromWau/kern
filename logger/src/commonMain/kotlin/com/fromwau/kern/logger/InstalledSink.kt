@@ -56,6 +56,8 @@ internal val CLOSE_GRACE: Duration = 250.milliseconds
 /** How many different throws one sink reports from rendering and givenUp; past that they only flood the others. */
 private const val MAX_THROW_REPORTS = 64
 
+private val SIGNAL_PAUSE: Duration = 1.milliseconds
+
 private val FAILED_WORKER_PAUSE: Duration = 100.milliseconds
 
 /** One call into a sink, told apart from the next even when a retry writes the same [batch]; null for a close. */
@@ -160,6 +162,10 @@ public class InstalledSink internal constructor(
     private val queue = EntryQueue(capacity, drop, onDropped = { countLost(1) })
     private val waiters = AtomicInt(0)
     private val progress = MutableStateFlow(0L)
+
+    // Whether a signalProgressLater is yet to look. A field, so clearing it takes no call, which a full stack fails.
+    @Volatile
+    private var isSignalling = false
 
     // Guards the gap, which a close dropping entries, the worker and a fold of what overflowed all move, and the
     // throws reported.
@@ -1225,11 +1231,23 @@ public class InstalledSink internal constructor(
 
     /**
      * [signalProgress] from a log call, whose stack may be too full to resume a flush: that would then never go on, but
-     * a coroutine that does not start costs nobody else.
+     * a coroutine that does not start costs nobody else. One at a time, as a full queue drops with every log call.
      */
     private fun signalProgressLater() {
-        if (waiters.load() > 0) {
-            val _ = scope.launchWithRoom { signalProgress() }
+        if (waiters.load() == 0 || isSignalling) return
+        isSignalling = true
+        try {
+            val _ = scope.launchWithRoom {
+                owner.failAt?.invoke(Logger.Step.SIGNALLING)
+                // Without a pause the next would start at once, and keep several cores busy while a flush waits.
+                delay(SIGNAL_PAUSE)
+                // Cleared first, so what is dropped from here on starts the next one.
+                isSignalling = false
+                signalProgress()
+            }
+        } catch (e: Throwable) {
+            isSignalling = false
+            throw e
         }
     }
 

@@ -80,7 +80,7 @@ public class Logger {
     /** Runs at each [Step], so a test can throw there what a full stack or heap would. */
     internal var failAt: ((Step) -> Unit)? = null
 
-    internal enum class Step { QUEUED, WAKING, WOKEN, LEAVING, WRITING, RECOVERING }
+    internal enum class Step { QUEUED, WAKING, WOKEN, LEAVING, WRITING, RECOVERING, SIGNALLING }
 
     /** Runs in a log call after it joined the list in force, before it offers, so a test can change the list then. */
     internal var beforeOffer: (() -> Unit)? = null
