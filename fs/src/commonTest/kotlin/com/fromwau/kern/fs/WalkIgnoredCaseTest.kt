@@ -66,6 +66,13 @@ class WalkIgnoredCaseTest {
     }
 
     @Test
+    fun `what is excluded is not read by another spelling where each spelling has a file key of its own`() {
+        if (!ignoresCase() || SystemLookups.tellsListedNames) return println(CASE_TELLS_APART)
+
+        assertKeysBySpellingHideNothingExcluded(dir)
+    }
+
+    @Test
     fun `a file excluded in one case is left out in any other`() {
         if (!ignoresCase()) return println(CASE_TELLS_APART)
 

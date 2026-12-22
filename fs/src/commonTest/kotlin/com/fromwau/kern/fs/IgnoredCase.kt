@@ -1,7 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -176,9 +178,86 @@ private val FOLDED_NAMES = listOf(
     "Über" to listOf("über", "U\u0308BER"),
 )
 
-/** The file system's lookups by path, but none that tells a file by its key. */
-private class ByPathWithoutKeys : ByPath() {
-    override fun ownKeyOrNull(path: Path): FileKey? = null
+/** The file system's lookups by path, but none that tells a file by its key, which is [key] for each. */
+private class ByPathWithoutKeys(private val key: FileKey? = null) : ByPath() {
+    override fun ownKeyOrNull(path: Path): FileKey? = key
+}
+
+/** The keys of a file system that numbers what is there anew by each spelling, as sshfs does. */
+private class KeysBySpelling {
+    private val numbers = mutableMapOf<Path, Long>()
+
+    fun of(path: Path): FileKey = FileKey(device = 1, inode = numbers.getOrPut(path) { numbers.size + 1L })
+}
+
+private class ByPathKeyedBySpelling : ByPath() {
+    private val keys = KeysBySpelling()
+
+    override fun ownKeyOrNull(path: Path): FileKey? = SystemLookups.ownKeyOrNull(path)?.let { keys.of(path) }
+}
+
+/** The held folders of such a file system, each at the spelling it was opened by. */
+private class HeldKeyedBySpelling : WalkLookups by SystemLookups {
+    private val keys = KeysBySpelling()
+
+    override fun ownKeyOrNull(path: Path): FileKey? = SystemLookups.ownKeyOrNull(path)?.let { keys.of(path) }
+
+    override fun openFolder(
+        path: Path,
+        followLast: Boolean,
+        toList: Boolean,
+    ): OpenFolder? = SystemLookups.openFolder(path, followLast, toList)?.let { Held(it, path) }
+
+    private inner class Held(
+        private val folder: OpenFolder,
+        private val at: Path,
+    ) : OpenFolder by folder {
+        override fun status(): EntryStatus = EntryStatus(folder.status().info, keys.of(at))
+
+        override fun statusOf(name: OsString): EntryStatus =
+            EntryStatus(folder.statusOf(name).info, keys.of(at.entry(name)))
+
+        override fun open(
+            path: Path,
+            followLast: Boolean,
+            toList: Boolean,
+        ): OpenFolder = Held(folder.open(path, followLast, toList), if (path.isAbsolute) path else at / path)
+
+        override fun placeOrNull(): Path = at
+    }
+}
+
+/**
+ * Asserts that no link reads or enters what is excluded by another spelling in a tree made in [dir], where names
+ * differing in case are one but have a file key each, and that ordinary names are read.
+ */
+internal fun assertKeysBySpellingHideNothingExcluded(dir: Path) {
+    val names = FOLDED_NAMES + ("Secret" to listOf("secret", "SECRET"))
+    for (isFolder in listOf(false, true)) for ((val number = index, val named = value) in names.withIndex()) {
+        val root = dir.realPath().assertSuccess() / "keyed$isFolder" / "$number"
+        val place = root / "in" / named.first
+        createDirectoriesRaw(if (isFolder) place else root / "in")
+        (if (isFolder) place / "f" else place).writeRaw("secret")
+        (root / "in" / "Ünlü").writeRaw("open")
+        (root / "in" / "plain").writeRaw("open")
+        val links = TestLinks()
+        for ((val at = index, val spelled = value) in named.second.withIndex()) {
+            if (!(root / "in" / spelled).exists()) continue
+            links.make(root / "to$at", Path("in") / spelled)
+            if (isFolder) links.make(root / "to${at}f", Path("in") / spelled / "f")
+        }
+        for (name in listOf("Ünlü", "plain")) links.make(root / "open $name", Path("in") / name)
+        try {
+            for (lookups in listOfNotNull(ByPathKeyedBySpelling(), HeldKeyedBySpelling().takeIf { foldersHeldOpen })) {
+                val steps = root.walkTopDownWith(lookups, Symlinks.Inside, setOf(place)).assertSuccess().toList()
+                val seen = steps.mapNotNull { (it as? Result.Success)?.value }.filter { it !is WalkEntry.Skipped }
+                val expected = setOf("in", "in/plain", "in/Ünlü", "open plain", "open Ünlü")
+                assertEquals(expected, seen.map { "${it.relative}" }.toSet(), "$place by ${lookups::class.simpleName}")
+            }
+        } finally {
+            links.removeAll()
+        }
+    }
 }
 
 /**
@@ -221,7 +300,7 @@ private fun assertLeftOut(
 ) {
     val isFolder = place.fileType().assertSuccess() == FileType.Directory
     val to = Path("to")
-    for (lookups in listOf(SystemLookups, ByPath(), ByPathWithoutKeys())) {
+    for (lookups in listOf(SystemLookups, ByPath(), ByPathWithoutKeys(), ByPathWithoutKeys(FileKey(1, 0)))) {
         val what = "$place as $spelled by ${lookups::class.simpleName}"
         val hasKeys = lookups !is ByPathWithoutKeys || lookups.tellsListedNames
         val excluding = if (hasKeys) listOf(place, root / "in" / spelled) else listOf(place)
@@ -285,13 +364,16 @@ internal fun assertOnlyADoubtfulLinkFails(dir: Path) {
     val folder = root / "Files"
     createDirectoriesRaw(folder)
     for (name in listOf("Secret", "other", "Ünlü")) (folder / name).writeRaw(name)
-    val names = listOf("secret", "OTHER", "Ünlü")
+    // `Hard` has a second hard link, which may be the one its link means.
+    (folder / "Hard").writeRaw("Hard")
+    val hardLinks = (root / "hard").hardLinkedTo(folder / "Hard")
+    val names = listOf("secret", "OTHER", "Ünlü") + if (hardLinks) listOf("hARD") else emptyList()
     val links = TestLinks()
     for (name in names) links.make(root / "to-$name", Path("Files") / name)
     val real = folder.realPath().assertSuccess()
 
     fun walked(lookups: WalkLookups): List<String> =
-        root.walkTopDownWith(lookups, Symlinks.Inside, setOf(folder / "Secret")).assertSuccess()
+        root.walkTopDownWith(lookups, Symlinks.Inside, setOf(folder / "Secret", folder / "Hard")).assertSuccess()
             .mapNotNull { step ->
                 when (step) {
                     is Result.Success if step.value.relative.toString().startsWith("to-") ->
@@ -302,19 +384,22 @@ internal fun assertOnlyADoubtfulLinkFails(dir: Path) {
                 }
             }.toList()
 
-    class Unlistable(private val hasKeys: Boolean) : ByPath() {
+    class Unlistable(private val keyOf: (Path) -> FileKey?) : ByPath() {
         override fun list(path: Path): Result<List<Path>, FileError> {
             if (path != real && path != folder) return SystemLookups.list(path)
             return Err(FileError.Inaccessible(path, SystemCause.Denied, null))
         }
 
-        override fun ownKeyOrNull(path: Path): FileKey? = if (hasKeys) SystemLookups.ownKeyOrNull(path) else null
+        override fun ownKeyOrNull(path: Path): FileKey? = keyOf(path)
     }
     try {
         val excluded = "to-secret ${WalkSkip.Excluded}"
-        assertEquals(listOf("to-OTHER read", excluded, "to-Ünlü read"), walked(Unlistable(hasKeys = true)))
-        // With no key either, any name beyond ASCII may be a spelling of the excluded one.
-        assertEquals(listOf("to-OTHER read", "to-secret failed", "to-Ünlü failed"), walked(Unlistable(hasKeys = false)))
+        val hard = if (hardLinks) listOf("to-hARD failed") else emptyList()
+        // Unlisted, any name beyond ASCII may be a spelling of the excluded one, whatever its key.
+        val keyed = listOf("to-OTHER read") + hard + listOf(excluded, "to-Ünlü failed")
+        assertEquals(keyed, walked(Unlistable(SystemLookups::ownKeyOrNull)))
+        val keyless = listOf("to-OTHER read") + hard + listOf("to-secret failed", "to-Ünlü failed")
+        for (key in listOf(null, FileKey(1, 0))) assertEquals(keyless, walked(Unlistable { key }), "key $key")
     } finally {
         links.removeAll()
     }

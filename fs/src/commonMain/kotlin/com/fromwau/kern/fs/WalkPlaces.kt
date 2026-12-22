@@ -139,7 +139,7 @@ private fun OpenFolder.placeByFoldersAbove(): Path {
 }
 
 internal fun OpenFolder.keyOrNull(name: OsString): FileKey? = try {
-    statusOf(name).key
+    statusOf(name).key.takeIf { it.tellsFiles() }
 } catch (e: Exception) {
     if (e.ioCause() == SystemCause.NotFound) null else throw e
 }
@@ -154,18 +154,19 @@ internal fun WalkLookups.plainPlace(place: Path): Path {
     val first = place.root()
     for (count in names.size downTo 1) {
         val way = names.take(count)
-        val key = ownKeyOrNull(second.withNames(way)) ?: continue
-        return if (ownKeyOrNull(first.withNames(way)) == key) first.withNames(names) else place
+        val key = keyOrNull(second.withNames(way)) ?: continue
+        return if (keyOrNull(first.withNames(way)) == key) first.withNames(names) else place
     }
     return place
 }
 
 /** This [failure] naming its [plainPlace], since an error shows it to the caller. */
 internal fun WalkLookups.plainFailure(failure: Exception): Exception {
+    if (failure is FolderMoved) return FolderMoved(plainPlace(failure.place))
     if (failure !is OsCallFailure) return failure
     val plain = plainPlace(failure.path)
     if (plain == failure.path) return failure
-    return OsCallFailure(failure.ioCause, plain, failure.words, failure.errno, failure)
+    return OsCallFailure(failure.ioCause, plain, failure.words, failure.errno, failure.cause)
 }
 
 private fun Path.withNames(names: List<OsString>): Path = names.fold(this) { path, name -> path.entry(name) }
@@ -218,7 +219,7 @@ internal inline fun <T> OpenFolder.closedOnFailure(block: () -> T): T = try {
 }
 
 /** What was at [place] is somewhere else by now. */
-internal class FolderMoved(place: Path) : Exception("$place is no longer the folder it was")
+internal class FolderMoved(val place: Path) : Exception("$place is no longer the folder it was")
 
 /** Whether this failure to open a folder at its place says that something else is there, not that nothing is. */
 internal fun Throwable.meansReplaced(): Boolean = when {

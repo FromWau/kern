@@ -42,15 +42,18 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - What a mirror writes goes through a `Writer`, whose own limits are below.
 - On Linux, a folder that ignores case is named by the spelling the system last looked it up in. A link that spells it
   in another case can be told from it once that name was forgotten in between, and the folder is then walked twice.
-- A file or folder in `exclude` is left out by any spelling of its name where the folder it is in ignores case. In a
-  folder you may search but not list, one spelled in another case in `exclude` itself may not be.
-- In such a folder a link can be a failure when its target may be an excluded file by another spelling, also where names
-  differing in case are different files: with `Secret` excluded, a link to `secret` can be one.
+- A file or folder in `exclude` is not read or entered through a link by any spelling of its name, where the folder it is
+  in ignores case. A name that is not listed as spelled is told by that listing, or by the file's device and inode.
+- A link is a failure where its target may be an excluded one and nothing can tell. So it is in a folder you may search
+  but not list, and on a file system that gives each spelling its own inode, as sshfs does over a folder that ignores
+  case. A link that spells an ordinary name there in another way can fail too.
+- `exclude` itself has to spell a name as its folder lists it where neither the case of ASCII letters nor the inode tells
+  the two are one, as on such a file system, or in a folder you may not list. Otherwise it leaves nothing out, and no
+  error says so. For a folder in `exclude` on such a file system, ASCII case counts too.
 - Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,
   a link that spells that name in another way is left out all the same.
-- Under WASI, and on Android and Node.js on Linux where `/proc` is not mounted, a name spelled in another way is told by
-  listing its folder, and one beyond ASCII by the file's device and inode too. A link is a failure where its target, a
-  file or a folder, may be an excluded one and neither can tell, as where that file has several hard links.
+- Under WASI, and on Android and Node.js on Linux where `/proc` is not mounted, a link that spells an excluded file with
+  several hard links in another way is a failure where its folder cannot be listed.
 - A listing made to tell names is kept while the times of its folder stay the same. Where a file system keeps coarse
   times or caches them, a change made during the walk can be missed.
 - On macOS a link inside the root can be `LeadsOutside` when the root is on the data volume, its real path is within 20

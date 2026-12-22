@@ -133,6 +133,7 @@ class WalkMountsLinuxTest {
         assertNoSpellingHidesWhatIsExcluded(folder, all = true)
         assertDotlessIsAnotherName(folder)
         assertOnlyADoubtfulLinkFails(folder)
+        assertKeysBySpellingHideNothingExcluded(folder)
         assertCaseHidesNoExcludedFile(folder)
         assertAChangeOfCaseHidesNoExcludedFile(folder)
     }

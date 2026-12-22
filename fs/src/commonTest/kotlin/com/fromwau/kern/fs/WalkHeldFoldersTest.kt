@@ -4,6 +4,7 @@ import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -249,6 +250,20 @@ class WalkHeldFoldersTest {
                 assertEquals(real / "root" / "sub", assertIs<OsCallFailure>(exception).path)
             }
         }
+    }
+
+    @Test
+    fun `a place below the second root is told without it only where both paths lead to one folder`() {
+        val top = dir.realPath().assertSuccess()
+        val name = top.steps().first()
+        createDirectoriesRaw(dir.entry(name))
+        val system = object : WalkLookups by SystemLookups {
+            override val secondRoot: Path = top
+        }
+
+        // `top/<name>` and `/<name>` are both there, and are two folders.
+        val place = top.entry(name) / "x"
+        assertEquals(place, system.plainPlace(place))
     }
 
     @Test

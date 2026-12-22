@@ -23,11 +23,7 @@ internal class ListedSpelling(
     private val root: Path by lazy(LazyThreadSafetyMode.NONE, root)
     private val listings = KeptListings()
 
-    /** The names that lead to what is excluded, by the folder each is in. */
-    private val excludedIn: Map<Path, ExcludedNames> = excluded
-        .flatMap { path -> generateSequence(path) { it.folderOrNull() }.filter { it.folderOrNull() != null } }
-        .groupBy({ it.folderOrDot() }, { it.nameOrEmpty() })
-        .mapValues { ExcludedNames(it.value.toSet()) }
+    private val excludedIn = excluded.namesOnTheWay()
 
     /**
      * The real path [place] so spelled, [known] being one that already is. The last name of a file, [isFile], is told
@@ -57,17 +53,23 @@ internal class ListedSpelling(
 
     /**
      * The name of the excluded one in [folder] that is there as [name], which no listing told, or [name] where it is
-     * none of them. Null where neither is sure: it has no key here, or has another hard link that may be the one meant.
+     * sure to be none of them. Null where neither is: it has no key here, one that no listed name has, or another hard
+     * link that may be the one meant.
      */
     private fun excludedName(
         folder: Path,
         name: OsString,
     ): OsString? {
-        val there = folder.entry(name)
-        val key = lookups.ownKeyOrNull(there) ?: return null
-        val same = excludedIn[folder]?.sameFile(name) { lookups.ownKeyOrNull(folder.entry(it)) == key } ?: return name
-        val info = lookups.ownInfo(there).getOrElse { return null }
-        return same.takeIf { info.type == FileType.Directory || info.links == 1 }
+        val keyOf = { other: OsString -> lookups.keyOrNull(folder.entry(other)) }
+        val key = keyOf(name) ?: return null
+        val same = excludedIn[folder]?.sameFile(name) { keyOf(it) == key }
+        if (same != null) {
+            val info = lookups.ownInfo(folder.entry(name)).getOrElse { return null }
+            return same.takeIf { info.type == FileType.Directory || info.links == 1 }
+        }
+        val isAnother = listingOf(folder)?.holdsFileOf(name, keyOf)
+            ?: name.showsCaseHeeded { lookups.ownInfo(folder.entry(it)) is Result.Error }
+        return name.takeIf { isAnother }
     }
 
     /** The name [folder] lists [name] by, or null where that cannot be told. */
@@ -81,7 +83,7 @@ internal class ListedSpelling(
             if (other == name || lookups.ownInfo(folder.entry(other)) is Result.Error) return name
         }
         val listing = listingOf(folder) ?: return null
-        val keyOf = { other: OsString -> lookups.ownKeyOrNull(folder.entry(other)) }
+        val keyOf = { other: OsString -> lookups.keyOrNull(folder.entry(other)) }
         val spelled = listing.toldName(name, keyOf)
         val onWayToRoot = if (root.startsWith(folder)) root.steps().getOrNull(folder.steps().size) else null
         return onWayToRoot?.takeIf { spelled != null && listing.toldName(it, keyOf) == spelled } ?: spelled
@@ -96,6 +98,17 @@ internal class ListedSpelling(
         }
     }
 }
+
+/** The names that lead to these excluded paths, by the folder each is in. */
+internal fun Set<Path>.namesOnTheWay(): Map<Path, ExcludedNames> =
+    flatMap { path -> generateSequence(path) { it.folderOrNull() }.filter { it.folderOrNull() != null } }
+        .groupBy({ it.folderOrDot() }, { it.nameOrEmpty() })
+        .mapValues { ExcludedNames(it.value.toSet()) }
+
+/** The key of what is at [path] itself, or null where it has none: a system that numbers no files gives each a 0. */
+internal fun WalkLookups.keyOrNull(path: Path): FileKey? = ownKeyOrNull(path)?.takeIf { it.tellsFiles() }
+
+internal fun FileKey.tellsFiles(): Boolean = inode != 0L || inodeHigh != 0L
 
 /** The listings a walk keeps of the folders it has to tell names in, each made once while the folder is unchanged. */
 internal class KeptListings {
@@ -146,6 +159,12 @@ internal class FolderNames(
         keyOf: (OsString) -> FileKey?,
     ): OsString? = told.getOrPut(name) { asciiName(name) ?: namesOfKey(name, keyOf).singleOrNull() }
 
+    /** Whether what is there as [name] is sure to be listed, by that name or by one with its file key. */
+    fun holdsFileOf(
+        name: OsString,
+        keyOf: (OsString) -> FileKey?,
+    ): Boolean = name in names || namesOfKey(name, keyOf).isNotEmpty()
+
     /** Every name that may be listed for what is there as [name]: the told one, or else each that differs in case. */
     fun mayBeNames(
         name: OsString,
@@ -193,39 +212,50 @@ internal class ExcludedNames(private val names: Set<OsString>) {
         isSame: (OsString) -> Boolean,
     ): OsString? = (inCase(name) + beyondCase(name)).firstOrNull(isSame)
 
+    /** Whether [name] is one of these. */
+    operator fun contains(name: OsString): Boolean = name in names
+
     /**
-     * Whether [name] in [folder] is a spelling of one of these. [listing] gives the names listed there that [mayBe] one
-     * of these, and throws where it cannot be listed.
+     * The name [folder] lists [name] by, or that of the one of these it is. [listing] gives the names listed there and
+     * throws where it cannot be listed. It fails too where [name] may be one of these and nothing tells.
      */
-    fun isSpelling(
+    fun listedName(
         name: OsString,
         folder: OpenFolder,
         listing: () -> FolderNames,
-    ): Boolean {
-        val inCase = inCase(name)
-        val others = inCase.ifEmpty { beyondCase(name) }
+    ): OsString {
+        val key = folder.keyOrNull(name)
+        val same = if (key == null) null else sameFile(name) { folder.keyOrNull(it) == key }
         val listed = try {
             listing()
         } catch (e: Exception) {
-            if (inCase.isNotEmpty() || folder.isOneOf(name, others)) throw e
-            return false
+            val isAnother = key != null && same == null && inCase(name).isEmpty() &&
+                name.showsCaseHeeded { folder.isMissing(it) }
+            return if (isAnother) name else throw e
         }
         if (name in listed) {
             // One file with one hard link has one name, so the folder was changed since it was listed.
-            return inCase.isNotEmpty() && folder.statusOf(name).info.links == 1 && folder.isOneOf(name, inCase)
+            val isRenamed = same != null && same in inCase(name) && folder.statusOf(name).info.links == 1
+            return if (isRenamed) same else name
         }
-        listed.toldName(name, folder::keyOrNull)?.let { return it in names }
-        return inCase.isNotEmpty() || folder.isOneOf(name, others)
+        listed.toldName(name, folder::keyOrNull)?.let { return it }
+        if (same != null) return same
+        if (listed.holdsFileOf(name, folder::keyOrNull)) return name
+        throw OsCallFailure(SystemCause.Other, Path("").entry(name), "it may be an excluded one by another spelling")
     }
 }
 
-/** Whether [name] and one of [others] are one file here, by another spelling or as hard links. */
-private fun OpenFolder.isOneOf(
-    name: OsString,
-    others: Collection<OsString>,
-): Boolean {
-    val key = statusOf(name).key
-    return others.any { keyOrNull(it) == key }
+private fun OpenFolder.isMissing(name: OsString): Boolean = try {
+    val _ = statusOf(name)
+    false
+} catch (e: Exception) {
+    if (e.ioCause() == SystemCause.NotFound) true else throw e
+}
+
+/** Whether the folder this name is in heeds case, as it does where [isMissing] says another case of it is not there. */
+private fun OsString.showsCaseHeeded(isMissing: (OsString) -> Boolean): Boolean {
+    val other = inOtherCase()
+    return other != this && isMissing(other)
 }
 
 /** This name without its case, so names that differ only in that are equal. */
@@ -234,14 +264,17 @@ private fun OsString.folded(): String {
     return CharArray(text.length) { text[it].uppercaseChar().lowercaseChar() }.concatToString()
 }
 
-/** This name in ASCII with the case of each letter the other way. */
+/** This name with the case of each ASCII letter the other way. */
 private fun OsString.inOtherCase(): OsString {
-    val text = toString()
-    return OsString(
-        CharArray(text.length) {
-            if (text[it].isUpperCase()) text[it].lowercaseChar() else text[it].uppercaseChar()
-        }.concatToString(),
-    )
+    val bytes = encodedBytes()
+    for (at in bytes.indices) {
+        val letter = bytes[at].toInt().toChar()
+        if (letter in 'a'..'z' || letter in 'A'..'Z') bytes[at] = (bytes[at].toInt() xor CASE_BIT).toByte()
+    }
+    return checkNotNull(OsString.fromEncodedBytesOrNull(bytes))
 }
+
+/** The bit that tells a small ASCII letter from its capital. */
+private const val CASE_BIT = 0x20
 
 internal fun OsString.isAscii(): Boolean = encodedBytes().all { it >= 0 }

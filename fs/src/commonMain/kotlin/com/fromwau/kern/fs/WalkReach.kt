@@ -30,11 +30,8 @@ internal interface WalkReach {
         place: Path,
     ): FolderOpening
 
-    /** Whether the file seen at [place] is one of those [excluded] in its folder, by another spelling of its name. */
-    fun isSpellingOf(
-        place: Path,
-        excluded: ExcludedNames,
-    ): Result<Boolean, FileError.LookupError>
+    /** [place], where a link led, with each name that may be another spelling of an excluded one as it is listed. */
+    fun asListed(place: Path): Result<Path, FileError.LookupError>
 
     /** The file the walk met as [file], opened for reading where it was seen. */
     fun openFile(file: SeenFile): Result<FileSource, FileError>
@@ -148,7 +145,10 @@ private fun Path.rootFailure(failure: Exception): FileError {
 internal class HeldReach(
     private val root: Path,
     private val lookups: WalkLookups,
+    excluded: Set<Path>,
 ) : WalkReach {
+    private val excludedIn = excluded.namesOnTheWay()
+    private var rootPlace = root
     private val opener: FolderOpener = lookups::openFolder
     private var places = Places(opener)
     private val listings = KeptListings()
@@ -158,11 +158,12 @@ internal class HeldReach(
         val folder = opened.closedOnFailure {
             val place = places.of(opened) { lookups.realOrNull(root) }
             places = opener.placesFor(root, opened, place)
+            rootPlace = place
             held(root, opened, place)
         }
         Ok(folder)
     } catch (e: Exception) {
-        Err(root.rootFailure(e))
+        Err(root.rootFailure(lookups.plainFailure(e)))
     }
 
     override fun open(
@@ -184,30 +185,35 @@ internal class HeldReach(
         }
     }
 
-    override fun isSpellingOf(
-        place: Path,
-        excluded: ExcludedNames,
-    ): Result<Boolean, FileError.LookupError> = try {
-        val folder = place.folderOrDot()
-        val name = place.nameOrEmpty()
-        val isSpelling = excluded.mayBe(name) && places.open(folder, toList = false).use { held ->
-            excluded.isSpelling(name, held) {
-                listings.of(folder, held.status().info) { namesListed(folder, excluded) }
-            }
+    override fun asListed(place: Path): Result<Path, FileError.LookupError> {
+        var listed = place.root()
+        for (name in place.steps()) {
+            val at = listed.entry(name)
+            val excluded = excludedIn[listed]
+            // The names that lead to the root are as the walk has them.
+            val isSure = excluded == null || name in excluded || !excluded.mayBe(name) || rootPlace.startsWith(at)
+            listed = if (isSure) at else listed.entry(listedName(listed, name, excluded).getOrElse { return Err(it) })
         }
-        Ok(isSpelling)
-    } catch (e: Exception) {
-        Err(lookups.plainPlace(place).lookupFailure(lookups.plainFailure(e)))
+        return Ok(listed)
     }
 
-    /** The names listed in [folder] that may be one of [excluded]. */
-    private fun namesListed(
+    private fun listedName(
         folder: Path,
+        name: OsString,
         excluded: ExcludedNames,
-    ): FolderNames = places.open(folder, toList = true).use { opened ->
+    ): Result<OsString, FileError.LookupError> = try {
+        val listed = places.open(folder, toList = false).use { held ->
+            excluded.listedName(name, held) { listings.of(folder, held.status().info) { namesListed(folder) } }
+        }
+        Ok(listed)
+    } catch (e: Exception) {
+        Err(lookups.plainPlace(folder.entry(name)).lookupFailure(lookups.plainFailure(e)))
+    }
+
+    private fun namesListed(folder: Path): FolderNames = places.open(folder, toList = true).use { opened ->
         // Asked before it is listed, so a change made meanwhile shows the next time.
         val now = opened.status().info
-        FolderNames(now, opened.list().filterTo(mutableSetOf(), excluded::mayBe))
+        FolderNames(now, opened.list().toSet())
     }
 
     // A link's file is opened where the link was seen to lead, so one pointed elsewhere since is not followed there.
@@ -376,10 +382,8 @@ internal class PathReach(
         place: Path,
     ): FolderOpening = FolderOpening.Open(folder(place) { lookups.list(walked) })
 
-    override fun isSpellingOf(
-        place: Path,
-        excluded: ExcludedNames,
-    ): Result<Boolean, FileError.LookupError> = Ok(false) // Its place is spelled as listed, or the link failed.
+    // Already spelled so where the link was followed, or else that failed.
+    override fun asListed(place: Path): Result<Path, FileError.LookupError> = Ok(place)
 
     override fun openFile(file: SeenFile): Result<FileSource, FileError> = file.openUnless { file.movedError() }
 
@@ -571,7 +575,7 @@ internal fun WalkLookups.spellingsOf(places: Set<Path>): Set<Path> {
             } ?: info(folder).getOrNull()?.let { now ->
                 val entries = list(folder).getOrElse { emptyList() }
                 val listing = FolderNames(now, entries.mapTo(mutableSetOf()) { it.nameOrEmpty() })
-                names.flatMap { listing.mayBeNames(it) { name -> ownKeyOrNull(folder.entry(name)) } }
+                names.flatMap { listing.mayBeNames(it) { name -> keyOrNull(folder.entry(name)) } }
             }
         } catch (_: Exception) {
             null

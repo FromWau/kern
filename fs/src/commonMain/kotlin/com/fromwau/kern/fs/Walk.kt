@@ -282,12 +282,6 @@ private class WalkRules(
     /** The names of what is excluded, which a file that is no link must have to be one of them. */
     val excludedNames = excluded.mapTo(mutableSetOf()) { it.nameOrEmpty() }
 
-    private val excludedIn = excluded.groupBy({ it.folderOrNull() }, { it.nameOrEmpty() })
-        .mapValues { ExcludedNames(it.value.toSet()) }
-
-    /** The names of what is excluded in the folder [place] is in, or null for none. */
-    fun excludedBeside(place: Path): ExcludedNames? = excludedIn[place.inOneForm().folderOrNull()]
-
     /** Whether [place] is excluded itself. */
     fun isExcludedItself(place: Path): Boolean = place.inOneForm() in excluded
 
@@ -463,7 +457,7 @@ private fun walkFrom(
         val entries = callTime
         callTime = null
         val reach = if (listed.held) {
-            HeldReach(root, rules.lookups)
+            HeldReach(root, rules.lookups, rules.excluded)
         } else {
             PathReach(root, rules.lookups, rules.excluded)
         }
@@ -641,17 +635,14 @@ private class Walk(
             Followed.Changed -> return WalkStep.Skip(WalkSkip.Changed)
         }
         val isFolder = led.info.type == FileType.Directory
-        val landed = led.place
+        val landed = led.place?.let { place ->
+            if (staysIn(place)) reach.asListed(place).getOrElse { return it.failedFollowStep() } else place
+        }
         // Where a link leads decides whether it stays in, is excluded or was walked already, so one is not followed
         // where that cannot be told.
         if (landed == null && (byPlace || isFolder)) return checkNotNull(led.unplaced).failedFollowStep()
         if (landed != null && !staysIn(landed)) return WalkStep.Skip(WalkSkip.LeadsOutside)
-        val excluded = when {
-            landed == null -> false
-            rules.isExcluded(landed) -> true
-            isFolder -> false
-            else -> isExcludedInCase(landed).getOrElse { return it.failedFollowStep() }
-        }
+        val excluded = landed != null && rules.isExcluded(landed)
         val folder = WalkEntry.Folder(entry, relative)
         return when {
             excluded && (isFolder || led.info.type == FileType.Regular) -> WalkStep.Skip(WalkSkip.Excluded)
@@ -662,12 +653,6 @@ private class Walk(
             !deferLinks -> folderStep(folder, checkNotNull(landed), viaLink = true)
             else -> WalkStep.LinkedFolder(folder)
         }
-    }
-
-    /** Whether the file at [place], as a link spelled it, is an excluded one its folder lists in another case. */
-    private fun isExcludedInCase(place: Path): Result<Boolean, FileError.LookupError> {
-        val beside = rules.excludedBeside(place) ?: return Ok(false)
-        return reach.isSpellingOf(place, beside)
     }
 
     private fun staysIn(place: Path): Boolean = linksStayIn?.let { place.isAtOrBelow(it) } ?: true
