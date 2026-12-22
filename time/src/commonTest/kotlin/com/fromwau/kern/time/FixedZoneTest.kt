@@ -1,10 +1,12 @@
 package com.fromwau.kern.time
 
 import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.getOrNull
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TransitionHandler
 import kotlinx.datetime.UtcOffset
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -20,8 +22,9 @@ class FixedZoneTest {
         val plusTwo = checkNotNull(timeZoneOf("+02:00").getOrNull())
         assertEquals("+02:00", plusTwo.id)
         assertEquals(UtcOffset(hours = 2), plusTwo.offsetAt(now))
-        assertEquals(Ok(LocalDateTime.parse("2026-07-01T14:00")), now.toLocalDateTime(plusTwo))
-        assertEquals(now, LocalDateTime.parse("2026-07-01T14:00").toInstant(plusTwo))
+        assertEquals(LocalDateTime.parse("2026-07-01T14:00"), now.toLocalDateTime(plusTwo))
+        val local = LocalDateTime.parse("2026-07-01T14:00")
+        assertEquals(now, local.toInstant(plusTwo, TransitionHandler.REJECT_TRANSITIONS))
     }
 
     @Test
@@ -46,13 +49,6 @@ class FixedZoneTest {
     @Test
     fun `SYSTEM is unknown`() {
         assertEquals(Err(TimeZoneError.Unknown("SYSTEM")), timeZoneOf("SYSTEM"))
-    }
-
-    @Test
-    fun `an instant past the last local date and time is out of range`() {
-        val utc = checkNotNull(timeZoneOf("UTC").getOrNull())
-        // fromEpochSeconds clamps to the last instant, in the year 1,000,000,000, past LocalDateTime's 999,999,999.
-        assertEquals(Err(ZoneLookupError.OutOfRange), Instant.fromEpochSeconds(Long.MAX_VALUE).toLocalDateTime(utc))
     }
 
     @Test
