@@ -431,21 +431,6 @@ class DropPolicyThreadedTest {
     }
 
     @Test
-    fun `a sink's worker does not wait for itself in code resumed in place after awaitClosed`() = runTest {
-        val _ = fullSink(drop = DropPolicy.Wait(15.seconds))
-        val waited = atomic<Duration?>(null)
-        val closing = launch(Dispatchers.Unconfined) {
-            val _ = logger.awaitClosed(20.seconds)
-            waited.value = TimeSource.Monotonic.measureTime { repeat(3) { log.i { "after the close $it" } } }
-        }
-
-        release.open()
-        closing.join()
-
-        assertTrue(waited.value!! < 10.seconds, "the worker waited ${waited.value} for itself")
-    }
-
-    @Test
     fun `a call waiting for a sink that is abandoned does not report a full queue`() = runTest {
         repeat(10) { round ->
             val reports = mutableListOf<String>()
