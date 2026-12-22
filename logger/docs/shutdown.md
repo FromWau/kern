@@ -9,6 +9,19 @@ Part of [`logger`](../README.md).
 
 `close(timeout)` waits up to `timeout`, five seconds by default, for every sink's queue. Then it closes each sink.
 
+`close` returns by its timeout, or at most a second after it, whatever a sink does. A sink may hang in its `write` or
+in its own `close()`, and your thread may be interrupted. JS and Wasm are the exception, as
+[below](#on-js-and-wasm).
+
+- Each sink is closed on its own worker, all of them side by side. So a sink that hangs costs the others neither their
+  last lines nor their close.
+- A sink that has not finished by then is reported as `TimedOut`, and `close` returns without it. If it finishes later,
+  no later call reports that `TimedOut` again.
+- A sink that hangs keeps no program alive. The process ends when `main` returns or at `exitProcess`, and a shutdown
+  hook that closes the logger ends too.
+
+What `close` waits for:
+
 - It also waits for a sink you removed with `configure`, while that sink still writes what it had queued.
 - A sink in a `Retry` backoff tries again at once.
 - A `Retry` write that fails while close waits is tried again after the sink's backoff. That goes on until it is
@@ -29,6 +42,7 @@ order:
 
 - `TimedOut(pending)` when the time ran out. `pending` counts every entry not yet written, a write still running
   included. All but the running write are dropped. That write may yet land, and the sink is closed once it returns.
+  `TimedOut(0)` means that everything was written, but the sink's own `close()` had not returned.
 - The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
   file was deleted. Another is an error when the warning for entries the sink dropped could not be written.
 - `Lost(count)` when `count` entries were lost under that name since it was first added, a sink removed and added back
@@ -46,8 +60,7 @@ Log.close().onError { failed ->
 }
 ```
 
-`awaitClosed` does the same without blocking a thread, so you can call it from a main thread. It closes the sinks on
-its `dispatcher`, one at a time on `Dispatchers.IO` by default, `Dispatchers.Default` on JS and Wasm.
+`awaitClosed` does the same without blocking a thread, so you can call it from a main thread.
 
 The sinks stay configured and take the next entry, so call `close` to shut down, not to stop logging. To stop logging
 to a sink, remove it with `configure`.
@@ -115,6 +128,7 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 - A `Retry` write that fails is tried once more at once, without its backoff. When that fails too, `flush` reports
   `GaveUp` and keeps the entries for the sink's next retry. `close` drops them and reports `TimedOut`.
 - Once `timeout` has passed no further write starts. `Duration.ZERO` writes nothing.
+- The sinks' own code runs on the calling thread there, so a `write` or `close()` that never returns cannot be cut off.
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 
 ## On an interrupted thread
@@ -123,9 +137,8 @@ On the JVM, `flush()` and `close()` wait up to their `timeout` on an interrupted
 `shutdownNow` still gets its last lines out. An interrupt while they wait does not end the wait either. The thread is
 interrupted again once they return.
 
-A sink's own `close()` does not see that interrupt, so it can still write a footer or wait for its own threads. An
-interrupt that arrives while the sink's `close()` runs does reach it, since it may be the only way to end one that
-hangs.
+A sink never sees that interrupt, since its `write` and `close()` run on its own worker. So it can still write a footer
+or wait for its own threads.
 
 ## What flush and close count
 

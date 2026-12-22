@@ -56,8 +56,14 @@ public interface LogSink {
     /**
      * Releases what the sink holds open, after its queue has drained or the close timed out. A logger never calls it
      * while it is calling [write]. The next entry after a close is written as usual, so reopen whatever [write]
-     * needs. An error returned, or a throw, is a failure of the sink like a failed write. A throw from this call is
-     * caught and logged with its stack trace; the logger never throws.
+     * needs.
+     *
+     * On the JVM, Android and native it runs on the sink's own worker, never on the thread that called
+     * [Logger.close], so it must not need that thread. [Logger.close] returns by its timeout even when this hangs, and
+     * then reports [SinkError.TimedOut]. On JS and Wasm it runs on the only thread, where nothing can cut it off.
+     *
+     * An error returned, or a throw, is a failure of the sink like a failed write. A throw from this call is caught
+     * and logged with its stack trace; the logger never throws.
      */
     public fun close(): EmptyResult<SinkError> = Ok(Unit)
 }

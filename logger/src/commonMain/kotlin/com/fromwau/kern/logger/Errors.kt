@@ -24,7 +24,8 @@ public sealed interface SinkError : ResultError {
     /**
      * A close ran out of time with [pending] entries not yet written, a write still running then included. It drops
      * them, each counted once in [SinkHealth.dropped], all but a write still running, which may yet land. The sink is
-     * closed once that write returns. Every later close counts the dropped entries in [Lost].
+     * closed once that write returns. Every later close counts the dropped entries in [Lost]. With none pending, the
+     * sink wrote everything but its own close had not returned.
      *
      * Called from inside the sink's own write, a close cannot wait for that sink. It reports what is queued, drops
      * nothing and leaves the sink open.

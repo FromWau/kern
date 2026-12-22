@@ -434,7 +434,7 @@ class DropPolicyThreadedTest {
         val _ = fullSink(drop = DropPolicy.Wait(3.seconds))
         val waited = atomic<Duration?>(null)
         val closing = launch(Dispatchers.Unconfined) {
-            val _ = logger.awaitClosed(20.seconds, Dispatchers.Unconfined)
+            val _ = logger.awaitClosed(20.seconds)
             waited.value = TimeSource.Monotonic.measureTime { repeat(3) { log.i { "after the close $it" } } }
         }
 

@@ -16,7 +16,7 @@ public sealed interface SinkState {
         /** Done writing and closed. */
         public data object Closed : Done
 
-        /** One write ran five seconds without returning, so the logger let go of it; what it held is lost. */
+        /** One call into it ran five seconds without returning, so the logger let go of it; what it held is lost. */
         public data object Abandoned : Done
     }
 }

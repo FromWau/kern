@@ -19,15 +19,3 @@ internal actual fun <T> runBlockingOrNull(block: suspend () -> T): T? {
 }
 
 internal actual fun threadMayWait(): Boolean = !Thread.currentThread().isInterrupted
-
-internal actual fun <T> puttingOffInterrupt(keepThrown: Boolean, block: () -> T): T {
-    var interrupted = Thread.interrupted()
-    try {
-        return block()
-    } catch (e: InterruptedException) {
-        if (keepThrown) interrupted = true
-        throw e
-    } finally {
-        if (interrupted) Thread.currentThread().interrupt()
-    }
-}

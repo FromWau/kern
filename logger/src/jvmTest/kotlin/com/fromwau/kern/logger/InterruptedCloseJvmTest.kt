@@ -1,7 +1,6 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
-import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -13,19 +12,21 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.readLines
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.measureTimedValue
 
-/** What a sink's own calls see of an interrupt when an interrupted thread closes the logger. */
+/** A sink's own calls never see an interrupt of the thread that closes the logger. */
 class InterruptedCloseJvmTest {
     private val logger = testLogger()
     private val log = logger.tag("app")
@@ -157,60 +158,51 @@ class InterruptedCloseJvmTest {
         assertEquals(listOf("line", "footer"), file.readLines())
     }
 
-    /** Closes [close] on this thread and interrupts it once the sink's own close has begun. */
-    private fun closeInterruptedDuring(closing: CountDownLatch, close: () -> EmptyResult<CloseError>) =
-        measureTimedValue {
-            val closer = Thread.currentThread()
-            val interrupting = thread {
-                val _ = closing.await(5, TimeUnit.SECONDS)
-                closer.interrupt()
-            }
-            close().also { while (interrupting.isAlive) Thread.onSpinWait() }
-        }
+    /** A sink whose close hangs until [release], or until an interrupt. */
+    private fun hangingClose() = BatchRecorder(
+        name = "hangs",
+        onClose = { val _ = release.await(5, TimeUnit.SECONDS) },
+    )
 
     @Test
-    fun `an interrupt that arrives while a sink's close blocks reaches it and is kept`() {
-        val closing = CountDownLatch(1)
-        val installed = logger.addOrFail(
-            BatchRecorder(
-                name = "hangs",
-                onClose = {
-                    closing.countDown()
-                    val _ = release.await(20, TimeUnit.SECONDS)
-                },
-            ),
-        )
+    fun `a close interrupted before and all the while a sink's close hangs ends at its timeout`() {
+        val installed = logger.addOrFail(hangingClose())
+        val _ = logger.addOrFail(ChannelSink())
+        val closer = Thread.currentThread()
+        val done = AtomicBoolean(false)
+        val interrupting = thread {
+            while (!done.get()) {
+                closer.interrupt()
+                Thread.sleep(20)
+            }
+        }
 
-        (val closed = value, val took = duration) = closeInterruptedDuring(closing) { installed.close() }
+        (val closed = value, val took = duration) = measureTimedValue { logger.close(300.milliseconds) }
+        val keptInterrupt = Thread.interrupted()
+        done.set(true)
+        // A join here could be interrupted itself.
+        while (interrupting.isAlive) Thread.onSpinWait()
 
-        assertTrue(Thread.interrupted(), "the thread's interrupt was cleared")
-        assertTrue(took < 5.seconds, "the close hung for $took")
-        val error = assertIs<Err<CloseError>>(closed).error.errors.getValue("hangs").single()
-        assertIs<InterruptedException>(assertIs<Thrown>(assertIs<SinkError.Dropped>(error).error).throwable)
+        assertTrue(keptInterrupt, "the thread's interrupt was cleared")
+        assertEquals(installed.closeFailed(SinkError.TimedOut(0)), closed)
+        assertEquals(listOf("footer"), file.readLines())
+        assertTrue(took in 250.milliseconds..2.seconds, "the close took $took")
     }
 
     @Test
-    fun `an interrupt that ends one sink's close does not reach the next sink's`() {
-        val closing = CountDownLatch(1)
-        val hangs = BatchRecorder(
-            name = "hangs",
-            onClose = {
-                closing.countDown()
-                try {
-                    val _ = release.await(20, TimeUnit.SECONDS)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                }
-            },
+    fun `no call into a sink runs on the thread that closes the logger`() {
+        val threads = CopyOnWriteArrayList<Thread>()
+        val sink = BatchRecorder(
+            onBatch = { threads += Thread.currentThread() },
+            onClose = { threads += Thread.currentThread() },
         )
-        val _ = logger.addOrFail(hangs)
-        val _ = logger.addOrFail(ChannelSink())
+        val installed = logger.addOrFail(sink)
+        log.i { "line" }
 
-        (val closed = value, val took = duration) = closeInterruptedDuring(closing) { logger.close() }
+        assertEquals(Ok(Unit), logger.close())
+        assertEquals(Ok(Unit), installed.close())
 
-        assertTrue(Thread.interrupted(), "the thread's interrupt was cleared")
-        assertTrue(took < 5.seconds, "the close hung for $took")
-        assertEquals(Ok(Unit), closed)
-        assertEquals(listOf("footer"), file.readLines())
+        assertEquals(3, threads.size)
+        assertFalse(Thread.currentThread() in threads)
     }
 }

@@ -98,7 +98,7 @@ class ThreadedTest {
         // Lets the woken worker take whatever is still queued before the close goes on.
         installed.afterAbandonWake = {
             woken.complete(Unit)
-            val _ = runBlockingOrNull { withTimeoutOrNull(1.seconds) { writing.await() } }
+            val _ = runBlockingOrNull { withTimeoutOrNull(200.milliseconds) { writing.await() } }
         }
         try {
             logger.tag("app").i { "first" }
