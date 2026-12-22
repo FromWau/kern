@@ -93,6 +93,20 @@ class CanonicalPathTest {
     }
 
     @Test
+    fun `a file is read and written through a link made while its folder target was missing`() {
+        links.make(dir / "current", Path("release"))
+        createDirectoriesRaw(dir / "release" / "cfg")
+        (dir / "release" / "cfg" / "app.toml").writeRaw("a = 1")
+        val path = dir / "current" / "cfg" / "app.toml"
+
+        assertEquals(Ok("a = 1"), path.readText())
+        assertEquals(Ok(FileType.Regular), path.fileType())
+        assertEquals(Ok(real / "release" / "cfg" / "app.toml"), path.realPath())
+        path.writeText("a = 2").assertSuccess()
+        assertEquals("a = 2", (dir / "release" / "cfg" / "app.toml").readRaw())
+    }
+
+    @Test
     fun `a dangling link to an absolute target is followed there`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(dir / "abs", real / "elsewhere" / "deep")

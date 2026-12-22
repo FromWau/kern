@@ -678,8 +678,9 @@ public enum class NameProblem {
 
     /**
      * A symlink target such as `C:notes.txt`, relative to a drive's current folder, which Windows stores as the
-     * absolute path that folder gives when the link is made rather than as given. Refused on Windows only; elsewhere
-     * it is one plain name.
+     * absolute path that folder gives when the link is made rather than as given. Refused on Windows only, under WASI
+     * on a Windows host too, where the link is made, found stored otherwise and removed again; elsewhere it is one
+     * plain name.
      */
     DriveRelative,
 }
@@ -838,10 +839,19 @@ internal fun writeFailed(
     at: FailedAt? = null,
 ): FileError.WriteFileError {
     if (failure is LinkNotPutBack) return restoreFailed(path, failure.failure, backup = null)
+    if (failure is LinkTargetRefused) return failure.refusal
     return failure.unsupportedAt(path)
         ?: failure.notUtf8At(path)
         ?: FileError.WriteFailed(path, failure.causeAt(at?.path ?: path), failure, at.unlessAt(path))
 }
+
+/**
+ * The system stored another target than the one asked for a new link, which kern then removed again: [refusal] says
+ * why the target was refused.
+ */
+internal class LinkTargetRefused(
+    val refusal: FileError.InvalidName,
+) : IOException(refusal.toString())
 
 /**
  * A move removed the link to a folder at its target to replace it, as Windows native has to, then failed, and putting

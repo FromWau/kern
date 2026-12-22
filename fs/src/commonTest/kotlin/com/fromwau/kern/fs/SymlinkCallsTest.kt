@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
@@ -34,7 +35,7 @@ class SymlinkCallsTest {
             .assertSuccess()
             .use { it.switchSymlink("third", target) }
 
-        if (hostFlavour == Flavour.Windows) {
+        if (testHostOs == HostOs.Windows) {
             val refused = Err(FileError.InvalidName(target, NameProblem.DriveRelative))
             assertEquals(listOf(refused, refused, refused), listOf(made, switched, written))
             assertEquals(listOf(dir / "out"), fileCalls.list(dir).toList())

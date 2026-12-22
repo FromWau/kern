@@ -609,6 +609,7 @@ internal class WritePlan(
             var written: FileInfo? = null
             var changed = false
             var inPlace: Result<Written, FileError.WriteFileError>? = null
+            var tempLeft = false
             val failure = try {
                 copy.use {
                     failingAt(at) { sink.close() }
@@ -627,7 +628,7 @@ internal class WritePlan(
                             written = failingAt(FailedAt.LinkTarget(target)) { copy.info() }
                         } else {
                             // The temp goes first, so nothing is left beside the file whatever the write in place does.
-                            folder.deleteQuietly(temp.nameOrEmpty())
+                            tempLeft = !folder.deletedQuietly(temp.nameOrEmpty())
                             inPlace = writtenInPlaceFrom(copy)
                         }
                     }
@@ -636,6 +637,8 @@ internal class WritePlan(
             } catch (e: Exception) {
                 e
             }
+            // A host that refuses to delete a file still open, as wasmtime on Windows does, lets it go once closed.
+            if (tempLeft) folder.deleteQuietly(temp.nameOrEmpty())
             inPlace?.let { return it }
             if (failure != null || changed) {
                 folder.deleteQuietly(temp.nameOrEmpty())
@@ -680,6 +683,8 @@ internal class WritePlan(
             folder.deleteQuietly(temp.nameOrEmpty())
             return null
         }
+
+        override fun released() = copy.closeQuietly()
     }
 
     /**
@@ -723,6 +728,11 @@ internal class WritePlan(
             return restoreFailed(path, undone, backup = backupPath?.takeUnless { folder.isGone(it.nameOrEmpty()) })
         }
 
+        override fun released() {
+            file.closeQuietly()
+            backup?.closeQuietly()
+        }
+
         /** Puts the file back as it was, or removes a new one, as [undoFailure] does; why that failed, or null. */
         private fun undo(): Exception? {
             sink.closeQuietly()
@@ -762,6 +772,9 @@ internal abstract class OpenWrite(
     /** Undoes the write, the temp removed or the file put back as it was; why it could not be put back, or null. */
     protected abstract fun abandoned(): FileError.RestoreFailed?
 
+    /** Closes what the write holds open, unflushed, and leaves every file as it is, as a killed process would. */
+    protected abstract fun released()
+
     fun finish(): Result<Written, FileError.WriteFileError> {
         ended = true
         return placed()
@@ -778,13 +791,24 @@ internal abstract class OpenWrite(
         return abandoned()
     }
 
-    /** Puts what [content] writes into [sink] and finishes, or undoes it all when [content] fails. */
+    /**
+     * Puts what [content] writes into [sink] and finishes, or undoes it all when [content] fails. A Throwable that is no
+     * Exception goes on as thrown and stops the write as a killed process would: the files stay, nothing stays open.
+     */
     fun put(content: (Sink) -> Unit): Result<Written, FileError.WriteFileError> {
+        var killed = true
         try {
             content(sink)
             sink.flush()
+            killed = false
         } catch (e: Exception) {
+            killed = false
             return Err(fail(e))
+        } finally {
+            if (killed) {
+                ended = true
+                released()
+            }
         }
         return finish()
     }

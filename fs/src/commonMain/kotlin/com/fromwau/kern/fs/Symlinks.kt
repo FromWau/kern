@@ -177,11 +177,16 @@ internal fun Path.switchSymlinkWith(
  */
 internal fun Path.refusedLinkTarget(): Err<FileError.LookupError>? {
     refusedName()?.let { return it }
+    val driveRelative = hostFlavour == Flavour.Windows && isDriveRelativeShaped()
+    return if (driveRelative) Err(FileError.InvalidName(this, NameProblem.DriveRelative)) else null
+}
+
+/** Whether this path reads as one relative to a drive's current folder on Windows, such as `C:notes.txt`. */
+internal fun Path.isDriveRelativeShaped(): Boolean {
     val text = toString()
     val drive = text.length >= 2 && text[0].isLetter() && text[1] == ':'
     val rooted = text.getOrNull(2).let { it == '/' || it == '\\' }
-    val driveRelative = hostFlavour == Flavour.Windows && drive && !rooted
-    return if (driveRelative) Err(FileError.InvalidName(this, NameProblem.DriveRelative)) else null
+    return drive && !rooted
 }
 
 /**

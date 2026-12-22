@@ -34,14 +34,25 @@ internal actual val fileCalls: FileCalls = object : FileCalls {
         to: Path,
     ) {
         notAFolderNamed(from, to) { typeOrNull(it, followLinks = true) }?.let { throw it }
-        val source = from.wasiPath()
-        val target = to.wasiPath()
-        withScopedMemoryAllocator { allocator ->
-            val oldName = allocator.units(source.relative)
-            val newName = allocator.units(target.relative)
-            wasiCall(from) {
-                pathRename(source.fd, oldName.address, oldName.length, target.fd, newName.address, newName.length)
-            }
+        withLinksFollowed(from, follow = false) { moved, _ ->
+            withLinksFollowed(to, follow = false) { onto, _ -> rename(moved, onto, named = from) }
+        }
+    }
+}
+
+/** Renames [from] to [to] with `path_rename`, its failure naming [named]. */
+private fun rename(
+    from: Path,
+    to: Path,
+    named: Path,
+) {
+    val source = from.wasiPath()
+    val target = to.wasiPath()
+    withScopedMemoryAllocator { allocator ->
+        val oldName = allocator.units(source.relative)
+        val newName = allocator.units(target.relative)
+        wasiCall(named) {
+            pathRename(source.fd, oldName.address, oldName.length, target.fd, newName.address, newName.length)
         }
     }
 }
