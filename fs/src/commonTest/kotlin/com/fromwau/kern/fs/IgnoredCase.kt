@@ -395,7 +395,7 @@ internal fun assertOnlyADoubtfulLinkFails(dir: Path) {
     try {
         val excluded = "to-secret ${WalkSkip.Excluded}"
         val hard = if (hardLinks) listOf("to-hARD failed") else emptyList()
-        // Unlisted, any name beyond ASCII may be a spelling of the excluded one, whatever its key.
+        // Any name beyond ASCII may be a spelling of the excluded file, whatever its key.
         val keyed = listOf("to-OTHER read") + hard + listOf(excluded, "to-Ünlü failed")
         assertEquals(keyed, walked(Unlistable(SystemLookups::ownKeyOrNull)))
         val keyless = listOf("to-OTHER read") + hard + listOf("to-secret failed", "to-Ünlü failed")

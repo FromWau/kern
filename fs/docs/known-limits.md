@@ -47,8 +47,16 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - A link is a failure where its target may be an excluded one and nothing can tell. So it is in a folder you may search
   but not list, and on a file system that gives each spelling its own inode, as sshfs does over a folder that ignores
   case. A link that spells an ordinary name there in another way can fail too.
-- In a folder you may search but not list, a link to an ordinary name fails too where neither that name nor an excluded
-  one there has an ASCII letter, or where the folder ignores case and the name goes beyond ASCII.
+- In a folder you may search but not list, a link to an ordinary name beyond ASCII fails too where neither that name nor
+  an excluded one there has an ASCII letter, or where the folder ignores case. On macOS and iOS native it is read in a
+  folder that ignores case, unless it has the size and the times of an excluded file there, or no inode of its own.
+- A file system can heed case, take both forms of an accent for one name and give each its own inode, as sshfs may
+  over a case-sensitive macOS volume. In a folder you may not list, a link by the other form of an excluded name is then
+  a failure by its size and times, and so is one to another name beyond ASCII with the same size and times where either
+  name has a combining accent. A link by the other form is read all the same while the file is written, or where the
+  forms differ in no combining accent, as for Hangul syllables and their jamo, or the Ångström sign and `Å`.
+- On macOS a network file system may give a spelling an inode of its own. An excluded file there that is written during
+  the walk, in a folder you may not list, can then be read through a link that spells it in another way.
 - `exclude` itself has to spell a name as its folder lists it where neither the case of ASCII letters nor the inode tells
   the two are one, as on such a file system, or in a folder you may not list. Otherwise it leaves nothing out, and no
   error says so. For a folder in `exclude` on such a file system, ASCII case counts too.
