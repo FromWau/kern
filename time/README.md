@@ -211,34 +211,8 @@ take `OffsetOnly` for an error. `TZ=UTC` gives `Known(UTC)` on every platform th
 without any zone setting runs at `GMT` and gives `OffsetOnly`, as do `TZ=GMT` on the JVM and Node.js, and `TZ=""` on
 Node.js.
 
-What each platform reads:
-
-- **Linux, native:** the variable `TZ` as the C library reads it, `TZDIR` included, then the link `/etc/localtime`, then
-  `/etc/timezone` if `/etc/localtime` is a copied file. Without any of them it is `UTC`. A rule such as
-  `TZ=EST5EDT,M3.2.0,M11.1.0` names no zone, so it gives `OffsetOnly`. So does a name whose file holds another zone: a
-  container with the host's `/etc/localtime` mounted keeps the name of its image, such as `Etc/UTC`, while its clock
-  runs at the host's zone. Older zone data on the system matters only if it gives a wrong offset right now, or if it
-  differs from kern's table in the coming year and in each of the last five. The zone is then `OffsetOnly` too.
-  A wrong name can go unnoticed only while both zones show the same time and shared their rules until a few years ago.
-- **Apple, native:** `TZ` in the same way, then the device's setting.
-- **Windows, native:** the system's setting. Windows has one zone for several countries, so a PC in Vienna answers
-  `Europe/Berlin`. When the user switched off the automatic change to summer time, it is `OffsetOnly`.
-- **JVM and Android:** the name of `java.util.TimeZone.getDefault()`, with the rules of kern's table. The
-  zone is right on an outdated JDK too, where `java.time` in the same program can show another time. A default a
-  program made up without the rules of its name, such as `SimpleTimeZone(3600000, "UTC")`, gives `OffsetOnly`. A
-  desktop JVM reads the system's setting once, at its start.
-- **Node.js and browsers:** the zone `Intl` names, if `Date` runs at that zone's offset now. If not, `Date` is right.
-- **WASI:** always `UTC`, as WASI has no such setting.
-
-Two cases can surprise you:
-
-- **Linux without tzdata**, as in many container images. The C library then runs at UTC, `date` too, whatever zone is
-  set. `currentTimeZone()` answers the zone that was set, `Known(Asia/Tokyo)`, as the rules come from its own table.
-  The same goes for a single name the installed tzdata lacks, such as `US/Pacific` on Debian 13 without the package
-  `tzdata-legacy`.
-- **A `TZ` the JVM or Node.js reads in its own way.** For `TZ=GMT+3` the C library, native programs and Node.js run
-  three hours behind UTC, and the JVM three hours ahead. `TZ=EST5EDT,M3.2.0,M11.1.0` has no summer time on the JVM,
-  and Node.js ignores it for the system's zone. `currentTimeZone()` follows the clock its own program runs by.
+[What each platform reads](docs/current-zone.md) lists the settings behind the answer, and what containers without
+tzdata, an outdated JDK and an unusual `TZ` do to it.
 
 A zone you hold does not follow a change of the setting. Call `currentTimeZone()` again to see it. A long-running Linux
 program may keep the old clock where its C library caches the file, as with `TZ=:/etc/localtime`, and then gets
@@ -366,26 +340,6 @@ println("${next?.offsetBefore} to ${next?.offsetAfter}") // +02:00 to +01:00
 A zone without clock changes ahead, such as `UTC`, gives an empty sequence. One with summer time gives a sequence that
 goes on for millions of years, so take what you need.
 
-## Coming from java.time
-
-| java.time | Here |
-|---|---|
-| `ZoneId.of(name)` | `timeZoneOf(name)` |
-| `ZoneId.systemDefault()` | `currentTimeZone().zone` |
-| `instant.atZone(zone).toLocalDateTime()` | `instant.toLocalDateTime(zone)` |
-| `local.atZone(zone).toInstant()` | `local.toInstant(zone, TransitionHandler.USE_OFFSET_BEFORE)` |
-| `zone.rules.getValidOffsets(local)` | `zone.offsetInfoFor(local)` |
-| `zone.rules.nextTransition(instant)` | `zone.transitionsAfter(instant).firstOrNull()` |
-| `date.atStartOfDay(zone).toInstant()` | `date.atStartOfDayIn(zone)` |
-| `instant.atZone(zone).toOffsetDateTime()`, printed | `instant.format(ISO_DATE_TIME_OFFSET, zone.offsetAt(instant))` |
-
-`ISO_DATE_TIME_OFFSET` is in `kotlinx.datetime.format.DateTimeComponents.Formats`, and prints
-`2026-07-01T14:00:00+02:00`.
-
-`zone.toJavaZoneId()` takes only the name along. The `ZoneId` has the JDK's rules, not those of this table, so an
-outdated JDK can answer another time. It throws for `EST`, `MST`, `HST` and `ROC`, which `ZoneId.of` refuses. The other
-way round, `ZoneId.of` accepts `SystemV/EST5` and its family, which IANA dropped.
-
 ## Limits
 
 - **Instants about a billion years away throw.** `LocalDateTime` holds the years up to 999,999,999 either side of 0,
@@ -416,6 +370,13 @@ dependencies {
 
 After upgrading kotlinx-datetime, declare the `kotlinx-datetime-zoneinfo` built for that version too. Gradle compares
 the IANA release first, so an older table for a newer kotlinx-datetime loses to the one `time` brings.
+
+## More
+
+| Page | What it holds |
+|---|---|
+| [What the current zone is read from](docs/current-zone.md) | the settings each platform reads, containers without tzdata, an outdated JDK, an unusual `TZ` |
+| [Coming from java.time](docs/coming-from-java-time.md) | its calls and their counterparts, and why `toJavaZoneId()` can answer another time |
 
 ## License
 
