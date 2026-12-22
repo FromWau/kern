@@ -44,6 +44,9 @@ internal class FileReach(
     var path: Path,
     private val held: HeldDescriptor?,
 ) : AutoCloseable {
+    /** The number of the descriptor that holds the file, or null where nothing is held. */
+    val heldAs: Int? get() = held?.number
+
     /** Runs [call] with the path that reaches the file, its failure naming [path]. */
     inline fun <T> named(call: (at: Path) -> T): T {
         val link = held?.link ?: return call(path)

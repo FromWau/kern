@@ -197,6 +197,50 @@ class AppendingJvmTest {
     }
 
     @Test
+    fun `an open file's state and last byte look at no descriptor but its own`() {
+        assumeTrue(hasProc(), "no /proc to hold the file through")
+        val looks = mutableListOf<String>()
+        testBeforeDescriptorLook.set { link -> looks.add(Files.readSymbolicLink(link).toString()) }
+        try {
+            val log = file.openAppend(Reopen.WhenMoved()).assertSuccess()
+            for (round in 0..2) {
+                log.append("$round\n".encodeToByteArray()).assertSuccess()
+                assertEquals(Ok('\n'.code.toByte()), log.lastByte())
+                assertEquals(Ok(AppendState.Same), log.state())
+                if (round == 0) moveOpenFile() else Files.delete(Paths.get(file.toString()))
+                log.state().assertSuccess()
+            }
+            log.close()
+        } finally {
+            testBeforeDescriptorLook.set(null)
+        }
+
+        assertEquals(emptyList(), looks.filterNot { it.startsWith("$file") }.distinct())
+    }
+
+    @Test
+    fun `an append file keeps no descriptor once it is closed twice or could not be opened`() {
+        assumeTrue(hasProc(), "no /proc/self/fd to read open files in")
+        val opened = file.openAppend().assertSuccess()
+        opened.close()
+        // Has the numbers the closed file had, which a second close must leave alone.
+        val others = List(4) { Files.newByteChannel(Paths.get(file.toString())) }
+        opened.close()
+        opened.finish().assertError<FileError.Closed>()
+        others.forEach {
+            it.size()
+            it.close()
+        }
+        val finished = file.openAppend().assertSuccess()
+        finished.finish().assertSuccess()
+        finished.close()
+        val _ = openAppendFile(file, permissions = null) { throw java.io.IOException("refused") }
+            .assertError<FileError.WriteFailed>()
+
+        assertEquals(emptyList(), heldOpenAtOrBelow(file), "still open")
+    }
+
+    @Test
     fun `a file this process may only write is appended to and its last byte is Inaccessible`() {
         File(file.toString()).writeText("torn")
         Files.setPosixFilePermissions(Paths.get(file.toString()), PosixFilePermissions.fromString("-w-------"))

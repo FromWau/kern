@@ -15,6 +15,7 @@ import java.nio.file.FileSystemLoopException
 import java.nio.file.NoSuchFileException
 import java.nio.file.NotDirectoryException
 import java.nio.file.NotLinkException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Instant
 import kotlinx.io.Buffer
 
@@ -26,7 +27,12 @@ internal class HeldDescriptor(
     /** Its link in `/proc/self/fd`, which the kernel resolves to what is held, wherever that is by now. */
     val link: Path = Path("$PROC_DESCRIPTORS/$number")
 
-    override fun close() = release()
+    private val closed = AtomicBoolean(false)
+
+    // Once only: by a second time the number can be another file's.
+    override fun close() {
+        if (closed.compareAndSet(false, true)) release()
+    }
 }
 
 /**

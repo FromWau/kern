@@ -51,16 +51,17 @@ internal fun openAppendChannel(
     repeat(OPEN_ATTEMPTS) {
         (val out = channel, val reach, val key) =
             openReached(at, followLinks, permissions, newMode, OpenedFor.Appending)
-        reach.close()
         val named = try {
             onOpened()
             keyAt(at, followLinks)
         } catch (e: Exception) {
+            reach.close()
             out.close()
             throw e
         }
-        if (key != null && named == PathKey.Found(key)) return ChannelAppendFile(path, out, key, procFolder)
+        if (key != null && named == PathKey.Found(key)) return ChannelAppendFile(path, out, reach, key, procFolder)
         // Moved or deleted around the open: the channel may hold a file the path no longer names.
+        reach.close()
         out.close()
     }
     throw IOException("replaced while it was being opened")
@@ -69,6 +70,8 @@ internal fun openAppendChannel(
 private class ChannelAppendFile(
     override val path: Path,
     private val out: FileChannel,
+    // Kept for as long as the file is open, since Java hides the number of a channel's own descriptor.
+    private val reach: FileReach,
     private val opened: FileKey?,
     private val procFolder: JavaPath,
 ) : AppendFile {
@@ -111,6 +114,7 @@ private class ChannelAppendFile(
         } catch (e: Exception) {
             e
         }
+        reach.closeQuietly()
         val closeFailure = try {
             out.close()
             null
@@ -121,7 +125,7 @@ private class ChannelAppendFile(
         return Err(writeFailed(path, failure))
     }
 
-    // The descriptor's link under /proc/self/fd, found once, since the number stays this channel's until it closes.
+    // The descriptor's link under /proc/self/fd, found once, since the number stays this file's until it closes.
     private var descriptorLink: JavaPath? = null
 
     override fun state(): Result<AppendState, FileError> {
@@ -152,20 +156,32 @@ private class ChannelAppendFile(
     }
 
     private fun describingDescriptor(key: FileKey): JavaPath? {
-        val link = describingLink?.takeIf { keyOrNull(it) == key } ?: findDescriptor(key, Paths.get("/dev/fd"))
+        val link = describingLink?.takeIf { keyOrNull(it) == key } ?: reachedIn(Paths.get("/dev/fd"), key)
         describingLink = link
         return link
     }
 
     /**
      * The open file's descriptor under `/proc/self/fd`, which reaches the file itself even once deleted, or null
-     * without `/proc`. Java hides a channel's descriptor number, so it is found by its file key, which no other file
-     * can have while this one is open.
+     * without `/proc`.
      */
     private fun descriptor(key: FileKey): JavaPath? {
-        val link = descriptorLink?.takeIf { keyOrNull(it) == key } ?: findDescriptor(key, procFolder)
+        val link = descriptorLink?.takeIf { keyOrNull(it) == key } ?: reachedIn(procFolder, key)
         descriptorLink = link
         return link
+    }
+
+    /**
+     * The link in [folder] of a descriptor that has the open file. Where none is held, as without `/proc`, it is looked
+     * for by [key], which no other file can have while this one is open. That asks what every descriptor of the process
+     * holds, and waits for one on a mount that does not answer.
+     */
+    private fun reachedIn(
+        folder: JavaPath,
+        key: FileKey,
+    ): JavaPath? {
+        val number = reach.heldAs ?: return findDescriptor(key, folder)
+        return folder.resolve("$number").takeIf { keyOrNull(it) == key }
     }
 
     override fun lastByte(): Result<Byte?, FileError> {
@@ -188,6 +204,7 @@ private class ChannelAppendFile(
     override fun close() {
         if (closed) return
         closed = true
+        reach.closeQuietly()
         try {
             out.close()
         } catch (_: Exception) {
