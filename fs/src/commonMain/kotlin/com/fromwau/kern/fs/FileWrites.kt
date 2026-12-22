@@ -1011,7 +1011,7 @@ private fun Path.namesFolderThroughLink(): Boolean {
 }
 
 /** This path without the separator it ends in, and a root, which has no name, as it is. */
-private fun Path.withoutTrailingSeparator(): Path =
+internal fun Path.withoutTrailingSeparator(): Path =
     if (hasTrailingSeparator) nameOrNull()?.let(::withName) ?: this else this
 
 /** `Ok` when [failure] at this path means it is gone, otherwise why it could not be reached. */

@@ -68,8 +68,7 @@ internal fun notAFolderNamed(
     typeAt: (Path) -> FileType?,
 ): OsCallFailure? {
     if (!to.hasTrailingSeparator) return null
-    val named = to.nameOrNull()?.let { name -> to.parentOrNull()?.div(name) } ?: return null
-    val there = typeAt(named) ?: return null
+    val there = typeAt(to.withoutTrailingSeparator()) ?: return null
     return if (there == FileType.Directory) null else wasiFailure(from, Errno.ENOTDIR.wasi)
 }
 
