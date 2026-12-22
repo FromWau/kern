@@ -112,6 +112,38 @@ class NameProblemTest {
         assertNull(name.plainNameProblem(Flavour.Posix))
     }
 
+    private fun problemOn(
+        flavour: Flavour,
+        name: String,
+    ): NameProblem? = OsString(name).nameProblem(staged = false, flavour)
+
+    @Test
+    fun `a name that reads as a drive is DriveRelative on Windows only`() {
+        for (name in listOf("c:y", "c:", "Z:notes.txt", "c:.")) {
+            assertEquals(NameProblem.DriveRelative, problemOn(Flavour.Windows, name), name)
+            assertNull(problemOn(Flavour.Posix, name), name)
+        }
+        for (name in listOf("ab:c", "1:x", ":x", "c", ".c:y")) assertNull(problemOn(Flavour.Windows, name), name)
+    }
+
+    @Test
+    fun `text and units that read as a drive are judged alike`() {
+        val expected = NameProblem.DriveRelative.takeIf { hostFlavour == Flavour.Windows }
+
+        assertEquals(listOf(expected, expected), listOf("c:y".nameProblem(), OsString("c:y").nameProblem()))
+    }
+
+    @Test
+    fun `an earlier problem of a name that reads as a drive wins`() {
+        assertEquals(NameProblem.Separator, problemOn(Flavour.Windows, "c:/y"))
+        assertEquals(NameProblem.TooLong, problemOn(Flavour.Windows, "c:${"y".repeat(254)}"))
+    }
+
+    @Test
+    fun `a name that reads as a drive is still taken where an entry is only looked at or removed`() {
+        assertNull(OsString("c:y").plainNameProblem(Flavour.Windows))
+    }
+
     @Test
     fun `a name holding a lone surrogate is one name on Windows`() {
         assertNull(OsString("a${Char(0xD800)}").plainNameProblem(Flavour.Windows))

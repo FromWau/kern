@@ -236,7 +236,8 @@ The table gives the short meaning of each case. Details, below the table, has th
   and its limit on inotify instances is `TooManyOpenFiles`. A path with no folder above it that is there, such as a
   drive that is not mounted, is `NotFound`, and the JVM on macOS, whose `WatchService` only polls, is `Unsupported`.
 - `InvalidRelativePath`: the name is no relative path below `folder`, as `relativePathProblem()` says. It is also
-  what a call that makes an entry answers for a name shaped like a leftover, `LeftoverName`.
+  what a call that makes an entry answers for a name shaped like a leftover, `LeftoverName`, and on Windows for one
+  after the first that reads as a drive, as in `sub/c:y`, `DriveRelative`.
 - The `path` of `InvalidRelativePath` is `folder`. Nothing was looked up or done.
 - `PendingBackup`: a write of the file at the path found `backup` beside it, the old content a killed in-place write
   copied. That goes for a write through a `Writer` and for a `Path` write or copy.
@@ -393,7 +394,8 @@ The other types the calls take or hand back:
     name is `.` or `..`.
   - `LeftoverName`, shaped like a copy a write leaves, such as `.notes.md.<id>.tmp`
   - `LinksToItself`, which only `InvalidName` from `Writer.switchSymlink` carries.
-  - `DriveRelative`, which only `InvalidName` for a link target on Windows carries.
+  - `DriveRelative`, on Windows a name that reads as a drive, such as `c:y`, which would leave the folder it is joined
+    to. `InvalidName` carries it for a link target too.
   - `NotUtf8`, a name the file system or call refused because it takes only UTF-8, as APFS and wasmtime do.
 - `NameProblem.TooLongToStage`, a name past `MAX_STAGED_NAME_BYTES`, 212 bytes, and up to 255. Only
   `nameProblem(staged = true)` and `relativePathProblem(staged = true)` answer it. A stage or a link switch answers

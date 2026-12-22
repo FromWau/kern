@@ -35,6 +35,18 @@ class RelativePathProblemTest {
     }
 
     @Test
+    fun `a drive after the start is BadName DriveRelative at its index on Windows and part of a name elsewhere`() {
+        val bad = RelativePathProblem.BadName(1, OsString("c:y"), NameProblem.DriveRelative)
+        val judged = OsString("sub/c:y").relativePathProblem { _, name -> name.nameProblem(false, Flavour.Windows) }
+
+        assertEquals(bad, judged)
+        val here = bad.takeIf { hostFlavour == Flavour.Windows }
+        assertEquals(here, "sub/c:y".relativePathProblem())
+        assertEquals(here, OsString("sub/c:y").relativePathProblem())
+        assertNull("sub/ab:c".relativePathProblem())
+    }
+
+    @Test
     fun `a colon after more than one character is no drive`() {
         assertNull("ab:c".relativePathProblem())
         assertNull("1:x".relativePathProblem())

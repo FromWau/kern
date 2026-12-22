@@ -159,7 +159,8 @@ internal fun writerAt(
  * - A name is a relative path such as `"logs/app.log"`, checked by [relativePathProblem] before anything is looked
  *   at. One it refuses is [FileError.InvalidRelativePath] and nothing is touched. A name shaped like a write's
  *   leftover, [NameProblem.LeftoverName], is refused only by a call that would make an entry there, so a leftover
- *   can still be read, moved away and removed.
+ *   can still be read, moved away and removed. So is one after the first that reads as a drive on Windows, as in
+ *   `sub/c:y`, [NameProblem.DriveRelative].
  * - Every call opens the root again and makes sure it is still the folder this writer was made for. One moved, removed
  *   or replaced is [FileError.FolderReplaced], and nothing is done.
  * - A symlink among the folders on the way is followed only while where it leads stays below the root, or for a
@@ -1054,7 +1055,7 @@ public class Writer internal constructor(
 
     /**
      * [FileError.InvalidRelativePath] when [name] is no relative path below the root, or null. A leftover's name
-     * passes, as a call that only reads or removes what is there takes it.
+     * passes, and so does [NameProblem.DriveRelative], as a call that only reads or removes what is there takes them.
      */
     private fun refused(name: OsString): Err<FileError>? = closedError() ?: name
         .relativePathProblem { _, each -> each.plainNameProblem() }
@@ -1079,7 +1080,7 @@ public class Writer internal constructor(
         return closedError() ?: Err(shown(FileError.InvalidRelativePath(root, OsString(name), surrogate)))
     }
 
-    /** [refused], refusing a leftover's name too, for a call that makes an entry at [name]. */
+    /** [refused], refusing the names it lets pass too, for a call that makes an entry at [name]. */
     internal fun refusedToMake(name: OsString): Err<FileError>? = closedError()
         ?: name.relativePathProblem()?.let { Err(shown(FileError.InvalidRelativePath(root, name, it))) }
 

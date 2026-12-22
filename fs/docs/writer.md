@@ -50,6 +50,8 @@ These hold for every call on a writer. The details at the end of this section co
 - A name shaped like a write's leftover, such as `.notes.md.<id>.tmp`, is `NameProblem.LeftoverName`. Calls that make
   an entry refuse it, so a leftover scan never mistakes your file for a crash's.
 - Calls that read, move away or remove a leftover-shaped name take it. So does an append to one already there.
+- On Windows a name after the first that reads as a drive, as in `sub/c:y`, is `NameProblem.DriveRelative`. Calls that
+  make an entry refuse it, and calls that read, move away or remove one take it.
 - Each refusal of a name or a link target is a `FileError.NameRefused`: `InvalidRelativePath`, `Escapes`,
   `InvalidName` or `NameTooLong`. One `is` check tells a name the writer will not make from a write that failed.
   Nothing was changed.

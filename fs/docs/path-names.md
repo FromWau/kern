@@ -27,4 +27,5 @@ Part of [`fs`](../README.md).
 - Compare a path with `startsWith` or take `relativeToOrNull` only after `realPath()`: both read the names as
   written, so a link or a `..` on the way is not resolved.
 - In `relativePathProblem()`, `a//b` and `bin/` hold an empty name (`Empty`). A `\` inside a name is `Separator` on
-  Windows and part of the name elsewhere. The empty string is `BadName(0, "", Empty)`.
+  Windows and part of the name elsewhere. The empty string is `BadName(0, "", Empty)`. On Windows a drive at the start,
+  `c:x`, is `Absolute`, and one after it, `sub/c:y`, is `BadName(1, "c:y", DriveRelative)`.

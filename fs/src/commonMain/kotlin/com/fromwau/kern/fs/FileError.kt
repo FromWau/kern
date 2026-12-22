@@ -677,9 +677,10 @@ public enum class NameProblem {
     LinksToItself,
 
     /**
-     * A symlink target such as `C:notes.txt`, relative to a drive's current folder, which Windows stores as the
-     * absolute path that folder gives when the link is made rather than as given. Refused on Windows only, under WASI
-     * on a Windows host too; elsewhere it is one plain name.
+     * On Windows, a name or a symlink target that reads as relative to a drive's current folder, such as `C:notes.txt`
+     * or `c:`; elsewhere it is one plain name. As a name, which [nameProblem] and [relativePathProblem] refuse, it
+     * would leave the folder it is joined to. As a link's target, refused under WASI on a Windows host too, Windows
+     * would store the absolute path that folder gives when the link is made rather than the one given.
      */
     DriveRelative,
 }
