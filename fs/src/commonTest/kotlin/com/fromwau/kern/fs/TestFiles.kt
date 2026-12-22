@@ -339,9 +339,6 @@ internal const val NO_LINK_OUT = "skipped: wasmtime refuses a symlink to an abso
 /** Whether the tests run under WASI. */
 internal expect val underWasi: Boolean
 
-/** Whether [delete] removes a file named with a trailing separator, which java.nio drops from the name. */
-internal expect val deletesFileNamedAsFolder: Boolean
-
 /** Whether this runtime can run a program at all, which WASI cannot. */
 internal val programsRunHere: Boolean get() = !underWasi
 

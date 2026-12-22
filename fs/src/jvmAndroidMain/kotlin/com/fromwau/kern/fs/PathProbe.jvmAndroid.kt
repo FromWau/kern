@@ -2,11 +2,14 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.env.workingDirectory
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.path.toJavaPathOrNull
 import com.fromwau.kern.result.getOrNull
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
+import java.nio.file.LinkOption
 import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
 
@@ -15,6 +18,26 @@ import java.nio.file.attribute.BasicFileAttributes
  * `user.dir`, decoded text that loses each byte the JDK's charset cannot spell.
  */
 internal fun Path.toNio(): java.nio.file.Path = resolvedFromWorkingDirectory(toNioAsGiven())
+
+/**
+ * [toNio] for a call on what is at this path, or on a file it makes when [makesFile]. java.nio drops a trailing
+ * separator, which names a folder, so for a path ending in one this throws what the system answers instead: NotFound,
+ * as for `ENOTDIR`, where no folder of its own is there, a link to one included, and, where [makesFile], what an open
+ * that creates answers for such a name whatever is there.
+ */
+internal fun Path.toNioAsNamed(makesFile: Boolean = false): java.nio.file.Path {
+    val nio = toNio()
+    if (!hasTrailingSeparator) return nio
+    if (makesFile) throw OsCallFailure(namedFolderMadeAsFile, this, "Is a directory")
+    if (!Files.isDirectory(nio, LinkOption.NOFOLLOW_LINKS)) {
+        throw OsCallFailure(SystemCause.NotFound, this, "Not a directory")
+    }
+    return nio
+}
+
+// open(2) answers EISDIR for O_CREAT on such a name; Windows refuses it as an invalid name, which windowsCause reads.
+private val namedFolderMadeAsFile: SystemCause =
+    if (hostFlavour == Flavour.Windows) SystemCause.NotFound else SystemCause.IsADirectory
 
 /** This path as java.nio names it, a relative one kept relative, as a link stores its target. */
 internal fun Path.toNioAsGiven(): java.nio.file.Path =

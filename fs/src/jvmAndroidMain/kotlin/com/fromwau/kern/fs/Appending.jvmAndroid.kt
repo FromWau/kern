@@ -44,7 +44,11 @@ private fun openAppendChannel(
 ): Result<AppendFile, FileError> {
     val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)
     // Created first with its mode, so the open the keys are read around makes nothing.
-    Files.newByteChannel(path.toNio(), options, *creationAttributes(permissions ?: newMode)).close()
+    Files.newByteChannel(
+        path.toNioAsNamed(makesFile = true),
+        options,
+        *creationAttributes(permissions ?: newMode),
+    ).close()
     repeat(OPEN_ATTEMPTS) {
         val before = keyAt(path)
         val out = FileChannel.open(path.toNio(), options)

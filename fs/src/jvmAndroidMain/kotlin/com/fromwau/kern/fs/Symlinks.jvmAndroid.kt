@@ -12,10 +12,13 @@ import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 
-// A name java.nio cannot parse, as Windows refuses one holding `<` or `?`, can be no link.
+// A name java.nio cannot parse, as Windows refuses one holding `<` or `?`, can be no link, nor one with a trailing
+// separator, through which a lookup follows a link.
 internal actual fun isSymlink(path: Path): Boolean = try {
-    Files.isSymbolicLink(path.toNio())
+    Files.isSymbolicLink(path.toNioAsNamed())
 } catch (_: InvalidPathException) {
+    false
+} catch (_: OsCallFailure) {
     false
 }
 
@@ -29,7 +32,7 @@ internal expect fun linkTargetAsWritten(path: Path): OsString
 internal fun readLinkTargetByNio(path: Path): OsString = Files.readSymbolicLink(path.toNio()).toKernPath().toOsString()
 
 internal actual fun deleteLink(path: Path): Exception? = try {
-    nioCall(path, followLast = false) { Files.delete(path.toNio()) }
+    nioCall(path, followLast = false) { Files.delete(path.toNioAsNamed()) }
     null
 } catch (e: Exception) {
     e

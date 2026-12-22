@@ -7,6 +7,7 @@ import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.getOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -107,12 +108,97 @@ class PathsTest {
         link.createSymlink(Path("real")).assertSuccess()
         val through = slashed(link / "a.txt")
 
-        if (deletesFileNamedAsFolder) {
-            assertEquals(Ok(Unit), through.delete())
-            return
-        }
         assertEquals(Err(FileError.NotFound(through)), through.delete())
         assertEquals("text", file.readRaw())
+    }
+
+    @Test
+    fun `a delete of a file with a trailing separator is NotFound and leaves the file`() {
+        if (hostFlavour == Flavour.Windows) return
+        val file = (dir / "a.txt").writeRaw("text")
+
+        assertEquals(Err(FileError.NotFound(slashed(file))), slashed(file).delete())
+        assertEquals("text", file.readRaw())
+    }
+
+    // As unlink(2) follows a link named with a trailing separator, to a file that is no folder (ENOTDIR).
+    @Test
+    fun `a delete of a link to a file with a trailing separator is NotFound and leaves the link`() {
+        if (hostFlavour == Flavour.Windows) return
+        (dir / "a.txt").writeRaw("text")
+        val link = dir / "link"
+        link.createSymlink(Path("a.txt")).assertSuccess()
+
+        assertEquals(Err(FileError.NotFound(slashed(link))), slashed(link).delete())
+        assertEquals(Ok(true), link.isSymlink())
+    }
+
+    // As rmdir(2) refuses a link to a folder named with a trailing separator (ENOTDIR): the link is no folder itself.
+    @Test
+    fun `a delete of a link to a folder with a trailing separator is refused and leaves the link`() {
+        if (hostFlavour == Flavour.Windows) return
+        (dir / "real").createDirectories().assertSuccess()
+        val link = dir / "link"
+        link.createSymlink(Path("real")).assertSuccess()
+
+        assertEquals(Err(FileError.WriteFailed(slashed(link), SystemCause.NotFound, null)), slashed(link).delete())
+        assertEquals(Ok(true), link.isSymlink())
+    }
+
+    @Test
+    fun `a link named with a trailing separator is looked through and is no link`() {
+        if (hostFlavour == Flavour.Windows) return
+        (dir / "real").createDirectories().assertSuccess()
+        (dir / "a.txt").writeRaw("text")
+        val toFolder = dir / "folder-link"
+        toFolder.createSymlink(Path("real")).assertSuccess()
+        val toFile = dir / "file-link"
+        toFile.createSymlink(Path("a.txt")).assertSuccess()
+
+        assertEquals(Ok(false), slashed(toFolder).isSymlink())
+        assertEquals(Err(FileError.NotFound(slashed(toFile))), slashed(toFile).isSymlink())
+    }
+
+    // As open(2) answers EISDIR for O_CREAT on a name with a trailing separator, whatever is there.
+    @Test
+    fun `an append to a file with a trailing separator is refused as a folder and leaves the file`() {
+        if (hostFlavour == Flavour.Windows) return
+        val file = (dir / "a.txt").writeRaw("text")
+
+        val refused = Err(FileError.WriteFailed(slashed(file), SystemCause.IsADirectory, null))
+        assertEquals(refused, slashed(file).openAppend().also { opened -> opened.getOrNull()?.close() })
+        assertEquals("text", file.readRaw())
+    }
+
+    @Test
+    fun `an append to a missing name with a trailing separator is refused as a folder and makes nothing`() {
+        if (hostFlavour == Flavour.Windows) return
+        val missing = slashed(dir / "new")
+
+        val refused = Err(FileError.WriteFailed(missing, SystemCause.IsADirectory, null))
+        assertEquals(refused, missing.openAppend().also { opened -> opened.getOrNull()?.close() })
+        assertEquals(emptyList(), fileCalls.list(dir))
+    }
+
+    @Test
+    fun `a lock on a file with a trailing separator is refused as a folder`() {
+        if (hostFlavour == Flavour.Windows) return
+        if (!locksHere) return println(NO_LOCKS)
+        val file = (dir / "a.txt").writeRaw("text")
+
+        val refused = Err(FileError.LockFailed(slashed(file), SystemCause.IsADirectory, null))
+        assertEquals(refused, slashed(file).tryLock().also { held -> held.getOrNull()?.close() })
+    }
+
+    @Test
+    fun `a lock on a missing name with a trailing separator is refused as a folder and makes nothing`() {
+        if (hostFlavour == Flavour.Windows) return
+        if (!locksHere) return println(NO_LOCKS)
+        val missing = slashed(dir / "new")
+
+        val refused = Err(FileError.LockFailed(missing, SystemCause.IsADirectory, null))
+        assertEquals(refused, missing.tryLock().also { held -> held.getOrNull()?.close() })
+        assertEquals(emptyList(), fileCalls.list(dir))
     }
 
     /** [path] written with a trailing separator. */

@@ -7,5 +7,3 @@ import com.fromwau.kern.path.Path
 internal actual fun Path.symlinkHolding(target: String): Path = also { symlinkAt(it, OsString(target)) }
 
 internal actual val underWasi: Boolean = true
-
-internal actual val deletesFileNamedAsFolder: Boolean = false
