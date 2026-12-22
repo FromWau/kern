@@ -72,8 +72,9 @@ public fun Path.readText(
  * @param accept asked about the file this call opened, as [info] would describe it, before any of it is read. False
  *   is [FileError.Refused] with that info, and nothing is read. The info is the open file's own, so a file swapped in
  *   at the path after the open is never the one described, and a file deleted or replaced after the open is read as
- *   it was opened. A file [trusted] refused is never passed to it. A throw from this block is not caught, and is thrown
- *   from this call with the file closed.
+ *   it was opened. Under WASI on a Windows host, nothing can delete or replace the file while this call holds it open.
+ *   A file [trusted] refused is never passed to it. A throw from this block is not caught, and is thrown from this
+ *   call with the file closed.
  */
 public fun Path.readBytes(
     maxBytes: Long? = null,

@@ -198,6 +198,11 @@ checked here. wasmtime takes only UTF-8 names, as
   does, so that no program on the host follows it out of the sandbox: `createSymlink` answers `WriteFailed` with the
   cause `Denied`. Node's WASI also refuses a target starting with `..` with `ENOTCAPABLE`, wherever the link is;
   wasmtime makes it.
+- **On a Windows host, wasmtime pins every file kern holds open.** It opens files without `FILE_SHARE_DELETE`, so
+  until kern closes a file, no program, this one included, can move or delete it: a log another tool rotates stays
+  where it is and an `AppendFile` with `Reopen.WhenMoved` keeps appending to it, a file being read cannot be deleted
+  or replaced, and a write by rename onto a file kern holds open fails. kern answers such a move or delete as
+  `WriteFailed` with the cause `Denied`.
 - **wasmtime syncs no folder.** Its preview1 `fd_sync` takes only a file's descriptor, so a write by rename is not
   followed by a sync of its folder there, as on Windows.
 - **Node's WASI opens a link's target where it was asked not to.** So a read that must not follow a link looks at the

@@ -819,6 +819,9 @@ internal abstract class OpenWrite(
  * when that is missing. A directory that still holds entries is [FileError.WriteFailed]; [deleteRecursively]
  * clears a tree. A path whose last name is `.` or `..`, such as `dir / "sub" / ".."`, is [FileError.InvalidName] with
  * [NameProblem.DotName], as POSIX `rmdir` refuses it, and nothing is removed.
+ * Under WASI on a Windows host, a file kern holds open, such as an [AppendFile] or a file being read, cannot be
+ * deleted by this program or any other until it is closed, since wasmtime opens files without `FILE_SHARE_DELETE`:
+ * that is [FileError.WriteFailed] with the cause [SystemCause.Denied].
  *
  * @return `Ok` once the entry is gone; [FileError.NotFound] when nothing is there; [FileError.WriteFailed] when it
  *   could not be removed.
@@ -906,6 +909,9 @@ internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.type
  * [target]. This path or [target] with `.` or `..`
  * as its last name is [FileError.InvalidName] with [NameProblem.DotName], as POSIX `rename` refuses it, and nothing is
  * moved or created.
+ * Under WASI on a Windows host, a file kern holds open, such as an [AppendFile] or a file being read, cannot be
+ * moved or replaced by this program or any other until it is closed, since wasmtime opens files without
+ * `FILE_SHARE_DELETE`: that is [FileError.WriteFailed] with the cause [SystemCause.Denied].
  */
 public fun Path.moveTo(target: Path): EmptyResult<FileError> {
     refusedForRemoval()?.let { return it }
