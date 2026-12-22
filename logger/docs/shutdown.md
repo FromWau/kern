@@ -42,7 +42,9 @@ order:
 
 - `TimedOut(pending)` when the time ran out. `pending` counts every entry not yet written, a write still running
   included. All but the running write are dropped. That write may yet land, and the sink is closed once it returns.
-  `TimedOut(0)` means that everything was written, but the sink's own `close()` had not returned.
+  `TimedOut(0)` means that everything queued was written, but the sink's own `close()` did not return in time, and it
+  prints that. It also comes for a sink you added back while an earlier call into the same object still hangs: its
+  `close()` cannot run before that call returns.
 - The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
   file was deleted. Another is an error when the warning for entries the sink dropped could not be written.
 - `Lost(count)` when `count` entries were lost under that name since it was first added, a sink removed and added back
@@ -60,7 +62,19 @@ Log.close().onError { failed ->
 }
 ```
 
-`awaitClosed` does the same without blocking a thread, so you can call it from a main thread.
+`awaitClosed` does the same without blocking a thread, so you can call it from a main thread. In a
+cancelled coroutine it throws at once, with the close asked for but not waited for. So call it in a `finally` like this:
+
+```kotlin
+try {
+    serve()
+} finally {
+    withContext(NonCancellable) { Log.awaitClosed() }
+}
+```
+
+`close` and `flush` block their thread and run nothing else on it meanwhile. Called inside `runBlocking`, they leave its
+other coroutines waiting until they return.
 
 The sinks stay configured and take the next entry, so call `close` to shut down, not to stop logging. To stop logging
 to a sink, remove it with `configure`.
@@ -127,7 +141,8 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 
 - A `Retry` write that fails is tried once more at once, without its backoff. When that fails too, `flush` reports
   `GaveUp` and keeps the entries for the sink's next retry. `close` drops them and reports `TimedOut`.
-- Once `timeout` has passed no further write starts. `Duration.ZERO` writes nothing.
+- Once `timeout` has passed no further entry of yours is written. `Duration.ZERO` writes none. Only the warning that
+  says how many entries the sink dropped is still written before its `close()`.
 - The sinks' own code runs on the calling thread there, so a `write` or `close()` that never returns cannot be cut off.
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 

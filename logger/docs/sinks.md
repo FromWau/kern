@@ -28,8 +28,8 @@ A removed sink takes no further entries. It writes what it had queued and is the
 `configure` returns at once.
 
 - A removed sink that keeps failing under `Retry` gives up after five seconds. It counts what it had left as dropped.
-- A removed sink whose single write runs for five seconds without returning is abandoned.
-  [A write that hangs](your-own-sink.md#a-write-that-hangs) explains this.
+- A removed sink is abandoned when one call into it, a `write` or its `close()`, runs for five seconds without
+  returning. [A write that hangs](your-own-sink.md#a-write-that-hangs) explains this.
 - A sink added back takes the `config` it is given then. That holds while it still drains, and after it was closed or
   abandoned.
 
@@ -62,9 +62,9 @@ Its `state` is a `StateFlow<SinkState>`:
   the sink gets a new handle.
 - `Closed` once it is closed for good. Its `close()` then returns `ClosedAlready`. Adding the sink back gives it a new
   handle.
-- `Abandoned` when, once it was removed, one write had run for five seconds without returning. That write may have
-  started before or after the removal. The entries in that write and those still queued count as lost. No flush or
-  close waits for the sink again. Its `close()` and adding it back behave as after `Closed`.
+- `Abandoned` when, once it was removed, one call into it, a `write` or its `close()`, had run for five seconds without
+  returning. That call may have started before or after the removal. The entries in that call and those still queued
+  count as lost. No flush or close waits for the sink again. Its `close()` and adding it back behave as after `Closed`.
 
 `Closed` and `Abandoned` are both `SinkState.Done`, so `old.state.first { it is SinkState.Done }` waits until a removed
 sink is done either way.
@@ -78,7 +78,7 @@ Log.configure { config -> config.copy(sinks = config.sinks.filter { it.sink !== 
 withTimeoutOrNull(10.seconds) { old.state.first { it == SinkState.Done.Closed } }
 ```
 
-This waits for `Closed` alone, because an `Abandoned` sink may still be inside the write it hung in.
+This waits for `Closed` alone, because an `Abandoned` sink may still be inside the call it hung in.
 
 Three flows list the sinks:
 
@@ -88,15 +88,15 @@ Three flows list the sinks:
 - `Log.abandoned` lists the `Abandoned` sinks, oldest abandonment first. A sink leaves it once its stuck call has
   returned and its `close()` has run.
 
-Only a removed sink whose one write has run for five seconds reaches `Log.abandoned`. It joins `Log.abandoned` before it
-leaves `Log.draining`, so a panel never loses it. For a moment it may show in both. To show every sink in a panel:
+Only a removed sink with one call that has run for five seconds reaches `Log.abandoned`. It joins `Log.abandoned` before
+it leaves `Log.draining`, so a panel never loses it. For a moment it may show in both. To show every sink in a panel:
 
 ```kotlin
 scope.launch {
     combine(Log.sinks, Log.draining, Log.abandoned) { sinks, draining, abandoned ->
         sinks.map { "${it.name}: active" } +
             draining.map { "${it.name}: ${it.queued} left to write" } +
-            abandoned.map { "${it.name}: stuck in a write, its entries lost" }
+            abandoned.map { "${it.name}: stuck in a call, its entries lost" }
     }.collect { lines -> panel.show(lines) }
 }
 ```
