@@ -166,14 +166,24 @@ internal class EntryQueue(
      * The batch taken before must be settled.
      */
     fun take(limit: Int): Batch? = lock.withLock {
-        val oldest = oldestLine()?.first
+        val line = oldestLine()
+        val oldest = line?.first
         if (oldest == null) {
             isWorkerIdle = true
             return null
         }
         // Whatever may fail for want of memory comes before anything leaves the queue.
-        val batch = Batch(findOldest(minOf(limit, waiting)), oldest.position)
-        removeUpToCursors(batch.size)
+        val batch: Batch
+        if (limit == 1) {
+            // Most sinks take one at a time, which needs no look through every line.
+            onTaking()
+            batch = Batch(listOf(oldest.entry), oldest.position)
+            val _ = line.removeFirst()
+            waiting--
+        } else {
+            batch = Batch(findOldest(minOf(limit, waiting)), oldest.position)
+            removeUpToCursors(batch.size)
+        }
         taken.store(batch)
         takes++
         isStuck = false

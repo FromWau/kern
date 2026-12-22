@@ -51,6 +51,18 @@ class EntryQueueTest {
     }
 
     @Test
+    fun `a take of one entry that fails leaves it in the queue`() {
+        val queue = queue(DropPolicy.Newest, "a", "b")
+        takesLeft = 0
+
+        val _ = assertFailsWith<RanOut> { queue.take(limit = 1) }
+
+        takesLeft = Int.MAX_VALUE
+        assertEquals(listOf("a"), queue.take(limit = 1)?.entries?.messages())
+        assertEquals(listOf("b"), queue.drained().messages())
+    }
+
+    @Test
     fun `a drain that fails halfway leaves every entry in the queue`() {
         val queue = queue(DropPolicy.Newest, "a", "b", "c", "d")
         takesLeft = 2
