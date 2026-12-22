@@ -94,6 +94,7 @@ public class Logger {
         LEAVING,
         WRITING,
         RECOVERING,
+        REPLACING,
         SIGNALLING,
     }
 

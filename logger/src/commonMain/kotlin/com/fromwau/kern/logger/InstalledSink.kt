@@ -229,7 +229,7 @@ public class InstalledSink internal constructor(
     private var retryWaiting: Batch? = null
     private val takenFromRetry = mutableListOf<Batch>()
 
-    // Guards life, every read of it included, the open lists and the stall watch.
+    // Guards life, every read of it included, the open lists, the stall watch and a worker's replacement.
     private val lifeLock = Lock()
     private var life: Life = Life.Running.Active(call = null)
     private var removals = 0L
@@ -343,10 +343,14 @@ public class InstalledSink internal constructor(
      * good. One that is running needs none: it looks at the queue before it sleeps, or is woken here.
      */
     internal fun mendWorker() {
-        val old = asleepOn.load()
         val next = Channel<Unit>(Channel.CONFLATED)
-        if (old == null || !asleepOn.compareAndSet(old, next)) return wakeUp()
-        wake = next
+        // Both in one step, or of two calls here at once one would have every later wake go to the other's worker.
+        val old = lifeLock.withLock {
+            asleepOn.load()?.takeIf { asleepOn.compareAndSet(it, next) }?.also {
+                owner.failAt?.invoke(Logger.Step.REPLACING)
+                wake = next
+            }
+        } ?: return wakeUp()
         launchWorker(next)
         // Ends the old worker, if it can still wake.
         val _ = old.trySend(Unit)
@@ -836,6 +840,10 @@ public class InstalledSink internal constructor(
         lock.withLock { wait.isCutOff = true }
         return endOf(wait, outcome = null)
     }
+
+    /** Whether the worker sleeps, or is yet to run, for a test. */
+    internal val isAsleep: Boolean
+        get() = asleepOn.load() != null
 
     /** Whether a close waits for the worker to make it, for a test. */
     internal val isCloseAsked: Boolean
