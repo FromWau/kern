@@ -2,8 +2,10 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.text.InternalKernApi
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -133,6 +135,10 @@ internal fun openReached(
     use: OpenedFor,
     steps: OpenSteps = OpenSteps(),
 ): Reached {
+    // Java types no ENAMETOOLONG, and every system refuses a path this long.
+    if (path.encodedBytes().size >= PATH_MAX_BYTES) {
+        throw OsCallFailure(SystemCause.NameTooLong, path, "File name too long", Errno.ENAMETOOLONG.valueHere())
+    }
     val mode = permissions ?: newMode
     val hold = if (procFoldersHere) holdOrMake(path, followLinks, mode, use, steps.onMissing) else null
     if (hold == null) return openByPath(path, followLinks, permissions, newMode, use)

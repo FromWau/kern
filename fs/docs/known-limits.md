@@ -17,6 +17,9 @@ a cause.
 [Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS, the JVM and
 Android, and fails there on Windows and Node.js, and on Android without `/proc`.
 
+An append or a lock through a link, like a write, joins the folder of the link and the target as written. Where that is
+past the limit it fails with the cause `NameTooLong`, also where the system would have followed the link.
+
 **A short path through links to a deep folder.** macOS and iOS hold a link's target together with the names after it
 to 1024 bytes, so they refuse a short path that Linux follows.
 

@@ -391,6 +391,16 @@ class PlantedLinksTest {
     }
 
     @Test
+    fun `an append and a lock through a link whose way is too long say so`() {
+        if (systemLinkOwners == null) return println("kern leaves following a link to this platform")
+        val link = links.make(dir / "app.log", Path("mine/../".repeat(hostPathMaxBytes / 8 - 2) + "target"))
+
+        assertEquals(SystemCause.NameTooLong, link.openAppend().assertError<FileError.WriteFailed>().cause)
+        if (lockUnsupportedHere(dir) != null) return
+        assertEquals(SystemCause.NameTooLong, link.tryLock().assertError<FileError.LockFailed>().cause)
+    }
+
+    @Test
     fun `an append through a link of this user reaches an open file whose name is gone`() =
         withDeletedOpenFile { gone ->
             val link = links.make(dir / "app.log", gone)
