@@ -24,9 +24,10 @@ to 1024 bytes, so they refuse a short path that Linux follows.
   links one by one instead, so they work as on Linux. Before macOS 13 and iOS 16 a folder on the way then has to be
   readable, not only searchable. Writes, moves and removals of such a path still fail with the cause `NameTooLong`.
 - On Node.js on macOS every such call fails with `NameTooLong`, a walk's included.
-- `realPath()` of a place whose real path is past `PATH_MAX` fails with `NameTooLong` on every system. A walk works that
-  place out itself where it can hold folders open: native Linux, macOS and iOS, the JVM, and Android and
-  Node.js on Linux with `/proc` mounted. Elsewhere such a folder is a failure in the walk and is not entered.
+- `realPath()` of a place whose real path is past `PATH_MAX` fails with `NameTooLong` on every system but Windows, which
+  tells a path of up to 32,767 units and walks such a folder like any other. Elsewhere a walk works that place out
+  itself where it can hold folders open: native Linux, macOS and iOS, the JVM, and Android and Node.js on Linux with
+  `/proc` mounted. Where it cannot, such a folder is a failure in the walk and is not entered.
 - A link to something with no name left, as `/proc/self/fd` holds for a deleted file, is a failure in a walk under
   `Inside` or with an `exclude`, since the walk cannot tell where it is. One to a deleted folder is `Skipped(Gone)`.
 
@@ -41,8 +42,25 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - What a mirror writes goes through a `Writer`, whose own limits are below.
 - On Linux, a folder that ignores case is named by the spelling the system last looked it up in. A link that spells it
   in another case can be told from it once that name was forgotten in between, and the folder is then walked twice.
-- A file in `exclude` is left out by any spelling of its name where its folder ignores case. In a folder you may
-  search but not list, one spelled in another case in `exclude` itself is not.
+- A file or folder in `exclude` is not read or entered through a link by any spelling of its name, where the folder it is
+  in ignores case. A name that is not listed as spelled is told by that listing, or by the file's device and inode.
+- A link is a failure where its target may be an excluded one and nothing can tell. So it is in a folder you may search
+  but not list, and on a file system that gives each spelling its own inode, as sshfs does over a folder that ignores
+  case. A link that spells an ordinary name there in another way can fail too.
+- In a folder you may search but not list, a link to an ordinary name fails too where neither that name nor an excluded
+  one there has an ASCII letter, or where the folder ignores case and the name goes beyond ASCII.
+- `exclude` itself has to spell a name as its folder lists it where neither the case of ASCII letters nor the inode tells
+  the two are one, as on such a file system, or in a folder you may not list. Otherwise it leaves nothing out, and no
+  error says so. For a folder in `exclude` on such a file system, ASCII case counts too.
+- Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,
+  a link that spells that name in another way is left out all the same.
+- Under WASI, and on Android and Node.js on Linux where `/proc` is not mounted, a link that spells an excluded file with
+  several hard links in another way is a failure where its folder cannot be listed.
+- A listing made to tell names is kept while the times of its folder stay the same. Where a file system keeps coarse
+  times or caches them, a change made during the walk can be missed.
+- On macOS a link inside the root can be `LeadsOutside` when the root is on the data volume, its real path is within 20
+  bytes of the limit of 1024, and a folder above may be searched but not listed: the system then names the folder by
+  its `/Users/...` path in one place and by its `/System/Volumes/Data/...` path in the other.
 
 **Removing a tree another user can change.** On Android, Windows and Node.js `Path.deleteRecursively()` reaches each
 folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to

@@ -44,6 +44,15 @@ class SymlinksTest {
     }
 
     @Test
+    fun `a real path loses its prefix whatever its length`() {
+        val long = "a".repeat(300)
+
+        assertEquals("C:\\$long", plainSpelling("\\\\?\\C:\\$long", unchanged))
+        assertEquals("\\\\server\\share\\$long", plainSpelling("\\\\?\\UNC\\server\\share\\$long", unchanged))
+        assertEquals("\\\\?\\C:\\$long.", plainSpelling("\\\\?\\C:\\$long.") { "C:\\$long" })
+    }
+
+    @Test
     fun `a path without the prefix is kept as read with its slashes and backslashes`() {
         listOf("C:\\Users\\me", "\\\\server\\share\\x", "..\\x\\y", "sub/b.txt").forEach {
             assertEquals(it, userSpelling(it, unchanged))

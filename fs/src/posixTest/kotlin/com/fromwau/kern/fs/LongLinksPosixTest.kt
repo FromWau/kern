@@ -161,18 +161,15 @@ class LongLinksPosixTest {
         val root = dir / "root"
         createDirectoriesRaw(root)
         val link = links.make(root / "link", Path("..", "deep"))
-        var retargeted = false
-        val lookups = HookedFolders(before = { call, at ->
-            if (call == HeldCall.StatusOf && at.nameOrEmpty() == OsString("f") && !retargeted) {
-                retargeted = true
-                link.delete().assertSuccess()
-                link.createSymlink(other).assertSuccess()
-            }
-        })
+        val change = {
+            link.delete().assertSuccess()
+            link.createSymlink(other).assertSuccess()
+        }
 
-        val walked = byFolders { root.walkTopDownWith(lookups, Symlinks.Anywhere).assertSuccess().toList() }
+        val walked = changing(HeldCall.StatusOf, { it.nameOrEmpty() == OsString("f") }, change) { lookups ->
+            byFolders { root.walkTopDownWith(lookups, Symlinks.Anywhere).assertSuccess().toList() }
+        }
 
-        assertTrue(retargeted)
         val files = walked.mapNotNull { (it as? Result.Success)?.value as? WalkEntry.File }
         assertTrue(files.isNotEmpty())
         assertEquals(emptyList(), files.filter { it.size != 7L }, "walked $deep")

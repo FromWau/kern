@@ -109,6 +109,7 @@ class WalkMountsLinuxTest {
         val walked = (at / "root").walkTopDownWith(lookups, Symlinks.Inside).assertSuccess()
             .map { it.assertSuccess().relative }.toList()
 
+        assertEquals(emptyList(), waiting, "a mount was never made")
         val c = Path("a", "b", "c")
         assertEquals(listOf(Path("a"), Path("a", "b"), c, c / "f"), walked)
     }
@@ -127,6 +128,13 @@ class WalkMountsLinuxTest {
         val folder = at / "m" / "d"
         if (!folder.exists()) return println("skipped: this kernel has no tmpfs that ignores case")
         assertCaseTellsNoFoldersApart(folder)
+        assertCaseLeadsNoLinkOut(folder)
+        assertCaseListsAFolderOnceForAllLinks(folder)
+        assertNoSpellingHidesWhatIsExcluded(folder, all = true)
+        assertDotlessIsAnotherName(folder)
+        assertOnlyADoubtfulLinkFails(folder)
+        assertKeysBySpellingHideNothingExcluded(folder)
         assertCaseHidesNoExcludedFile(folder)
+        assertAChangeOfCaseHidesNoExcludedFile(folder)
     }
 }
