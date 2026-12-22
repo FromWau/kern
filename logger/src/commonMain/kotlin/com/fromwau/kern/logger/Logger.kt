@@ -468,6 +468,7 @@ public class Logger {
         message: () -> String,
     ) {
         // Apart from the building, whose size would keep the JVM from inlining this check into a call no sink takes.
+        // After a change here run the benchmark filteredCall of :logger-benchmark.
         if (takes(tag, level)) buildAndSend(tag, level, throwable, error, fields, copyFields, bound, at, message)
     }
 
