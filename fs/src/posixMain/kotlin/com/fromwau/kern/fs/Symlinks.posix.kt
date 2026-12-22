@@ -63,3 +63,5 @@ internal actual fun realPath(path: Path): Path = memScoped {
 }
 
 internal actual val systemTakesDotDotByName: Boolean = false
+
+internal actual val linkAboveRootRefused: Boolean = false

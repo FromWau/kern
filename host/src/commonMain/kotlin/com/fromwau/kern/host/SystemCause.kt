@@ -26,6 +26,12 @@ public enum class SystemCause {
     /** Too many symlinks on the way, or a symlink was met where none may be: `ELOOP`. */
     Loop,
 
+    /**
+     * A symlink on the way holds a target whose `..`s climb above the root of its drive, which Windows refuses to
+     * follow: `ERROR_INVALID_REPARSE_DATA`. Linux and macOS stay at the root instead, so only a Windows host answers it.
+     */
+    LinkAboveRoot,
+
     /** This process or the system has as many open files as it may: `EMFILE`, `ENFILE`. */
     TooManyOpenFiles,
 

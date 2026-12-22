@@ -3,6 +3,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
@@ -10,13 +11,36 @@ import com.fromwau.kern.path.toNodeBuffer
 import kotlin.time.Instant
 
 internal actual fun fileInfoAt(path: Path): FileInfo =
-    nodeCall(path) { nodeFs.statSync(path.toNodeBuffer(), bigintStats) }.toFileInfo()
+    nodeLookup(path) { nodeFs.statSync(path.toNodeBuffer(), bigintStats) }.toFileInfo()
 
 internal actual fun ownFileInfoAt(path: Path): FileInfo =
-    nodeCall(path) { nodeFs.lstatSync(path.toNodeBuffer(), bigintStats) }.toFileInfo()
+    nodeLookup(path) { nodeFs.lstatSync(path.toNodeBuffer(), bigintStats) }.toFileInfo()
 
 internal actual fun ownFileTypeAt(path: Path): FileType? = notFoundAsNull {
-    nodeCall(path) { nodeFs.lstatSync(path.toNodeBuffer(), bigintStats) }.fileType()
+    nodeLookup(path) { nodeFs.lstatSync(path.toNodeBuffer(), bigintStats) }.fileType()
+}
+
+internal actual val linkAboveRootRefused: Boolean = hostOs == HostOs.Windows
+
+/** [nodeCall] for a lookup of [path], whose not-found is [withLinkFailureOn] this host. */
+private inline fun <T> nodeLookup(
+    path: Path,
+    call: () -> T,
+): T = try {
+    nodeCall(path, call)
+} catch (e: OsCallFailure) {
+    throw e.withLinkFailureOn(hostOs)
+}
+
+/**
+ * This failure of a lookup, or on a Windows [os] for a not-found the cause [windowsLinkFailure] finds: libuv answers
+ * ENOENT there for links that go round, as its stat treats a missing name as final, and for a link above the root,
+ * which Windows refuses with `ERROR_INVALID_REPARSE_DATA`. A lookup that succeeds reads no link.
+ */
+internal fun OsCallFailure.withLinkFailureOn(os: HostOs): OsCallFailure {
+    if (os != HostOs.Windows || ioCause != SystemCause.NotFound) return this
+    val cause = path.windowsLinkFailure() ?: return this
+    return OsCallFailure(cause, path, words, errno, this)
 }
 
 internal actual fun writeLastModified(

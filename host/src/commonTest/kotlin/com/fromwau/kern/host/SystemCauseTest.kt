@@ -60,6 +60,7 @@ class SystemCauseTest {
             112u to SystemCause.NoSpace,
             1295u to SystemCause.NoSpace,
             1921u to SystemCause.Loop,
+            4392u to SystemCause.LinkAboveRoot,
             80u to SystemCause.AlreadyExists,
             183u to SystemCause.AlreadyExists,
             4u to SystemCause.TooManyOpenFiles,

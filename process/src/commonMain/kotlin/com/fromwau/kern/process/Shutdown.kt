@@ -98,9 +98,11 @@ private val installation = Installation(::installShutdownHandler, ::installShutd
  * ```
  *
  * A request that was ignored when the program started stays ignored, so a program started with `nohup` keeps
- * running when its terminal closes. Node cannot see this, and Windows does not check it yet; there all requests are
- * handled. A second request of any kind, while [handler] runs or the process is exiting, ends the process at once, as
- * that request would without a handler. On Windows a console window closing leaves [handler] about 5 seconds before
+ * running when its terminal closes. On Windows only Ctrl-C can be switched off at start, by `start /b`, a new process
+ * group or `SetConsoleCtrlHandler(NULL, TRUE)`, and it stays off, as Windows then calls no handler for it; Ctrl-Break
+ * and a console window closing cannot be, and always arrive as the request [ShutdownRequest] names for them. Node on
+ * Linux and macOS cannot see what was ignored and handles every request. A second request of any kind, while
+ * [handler] runs or the process is exiting, ends the process at once, as that request would without a handler. On Windows a console window closing leaves [handler] about 5 seconds before
  * the system ends the process, as [ShutdownRequest.Hangup] says.
  *
  * Without a handler a request ends a native process by its signal, so its parent sees a death by that signal, and the
@@ -144,8 +146,8 @@ public fun onShutdownRequest(
  * The process then ends when `main` returns or anything exits, with [exitCode], or without one as the first request
  * would without kern, as for [onShutdownRequest]. On the JVM a crash counts as an exit; natively a throw escaping
  * `main` ends the process as Kotlin/Native does, at once. Before a request it ends as it would without this call. A
- * second request ends the process at once, as it would without kern. Requests ignored at startup stay ignored, as for
- * [onShutdownRequest]. On Windows a console window closing leaves `main` about 5 seconds to finish, as
+ * second request ends the process at once, as it would without kern. Requests ignored at startup stay ignored, on
+ * Windows a Ctrl-C switched off at start, as for [onShutdownRequest]. On Windows a console window closing leaves `main` about 5 seconds to finish, as
  * [ShutdownRequest.Hangup] says.
  *
  * @param exitCode the code the process exits with after a request, in 0..255. Leave it null when a crash during

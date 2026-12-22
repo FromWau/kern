@@ -19,7 +19,8 @@ import kotlin.time.Instant
  * ```
  *
  * @return the info; [FileError.NotFound] when nothing is there, or [FileError.Inaccessible] when it may not be looked
- *   up.
+ *   up, on Windows with [SystemCause.LinkAboveRoot] for a link whose target climbs with `..` above the root of its
+ *   drive, which Windows refuses to follow where Linux, macOS and WASI stay at the root.
  */
 public fun Path.info(): Result<FileInfo, FileError.LookupError> {
     refusedPath()?.let { return it }

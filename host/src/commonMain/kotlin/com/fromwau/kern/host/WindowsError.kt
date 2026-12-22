@@ -5,8 +5,9 @@ package com.fromwau.kern.host
  * as Rust's `decode_error_kind` in `library/std/src/sys/io/error/windows.rs` maps them. Where Rust's kind has no kern
  * cause, the `errno` counterpart decides: `ERROR_DIRECTORY`, a name on the way that is not a folder, is
  * [SystemCause.NotFound] as `ENOTDIR` is, and `ERROR_FILENAME_EXCED_RANGE`, an invalid file name to Rust, is
- * [SystemCause.NameTooLong] as `ENAMETOOLONG` is. Sharing and lock violations, a folder that is not empty and a
- * malformed name stay [SystemCause.Other]: kern names no cause for them.
+ * [SystemCause.NameTooLong] as `ENAMETOOLONG` is. `ERROR_INVALID_REPARSE_DATA`, which a lookup answers for a symlink
+ * whose `..`s climb above the root of its drive, is [SystemCause.LinkAboveRoot]. Sharing and lock violations, a folder
+ * that is not empty and a malformed name stay [SystemCause.Other]: kern names no cause for them.
  */
 internal enum class WindowsError(
     val code: UInt,
@@ -28,6 +29,7 @@ internal enum class WindowsError(
     ERROR_DISK_FULL(112u, SystemCause.NoSpace),
     ERROR_DISK_QUOTA_EXCEEDED(1295u, SystemCause.NoSpace),
     ERROR_CANT_RESOLVE_FILENAME(1921u, SystemCause.Loop),
+    ERROR_INVALID_REPARSE_DATA(4392u, SystemCause.LinkAboveRoot),
     ERROR_TOO_MANY_OPEN_FILES(4u, SystemCause.TooManyOpenFiles),
     ERROR_NOT_ENOUGH_MEMORY(8u, SystemCause.NoResources),
     ERROR_OUTOFMEMORY(14u, SystemCause.NoResources),

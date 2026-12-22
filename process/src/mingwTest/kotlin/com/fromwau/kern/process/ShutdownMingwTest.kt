@@ -46,6 +46,7 @@ import platform.windows.Sleep
 import platform.windows.TRUE
 import platform.windows.TerminateProcess
 import platform.windows.WAIT_OBJECT_0
+import platform.windows.WAIT_TIMEOUT
 import platform.windows.WCHARVar
 import platform.windows.WINBOOL
 import platform.windows.WaitForSingleObject
@@ -72,6 +73,18 @@ class ShutdownMingwTest {
         assertEquals(ConsoleChild.Exit(130, listOf("handled Interrupt")), exit)
     }
 
+    // Wine turns Ctrl-Break into SIGQUIT, which runs no console handler, so this passes on Windows alone.
+    @Test
+    fun `a Ctrl-C switched off at start stays off while a Ctrl-Break is handled as Interrupt`() {
+        val child = ConsoleChild.start("handle", ctrlCSwitchedOff = true)
+        child.send(CTRL_C_EVENT)
+        child.assertStillWaitingAfter(IGNORED_EVENT_MILLIS)
+
+        val exit = child.sendThenFinish(CTRL_BREAK_EVENT)
+
+        assertEquals(ConsoleChild.Exit(130, listOf("handled Interrupt")), exit)
+    }
+
     @Test
     fun `a stop records Ctrl-C as Interrupt then exits 130`() {
         val exit = ConsoleChild.start("stop").sendThenFinish(CTRL_C_EVENT)
@@ -89,6 +102,9 @@ class ShutdownMingwTest {
 
 private const val WAIT_MILLIS = 30_000
 
+// Far longer than a handled Ctrl-C takes to end the child.
+private const val IGNORED_EVENT_MILLIS = 2_000
+
 /** A shutdown child sharing this console, whose standard output this process reads through a pipe. */
 private class ConsoleChild(
     private val process: HANDLE,
@@ -97,14 +113,29 @@ private class ConsoleChild(
     private val seen = mutableListOf<String>()
     private var pending = ""
 
-    /** Sends [event] to every process on this console once the child is ready, then waits for the child to end. */
-    fun sendThenFinish(event: Int): Exit {
+    /** Sends [event] to every process on this console once the child is ready. */
+    fun send(event: Int) {
         awaitLine("ready")
         if (GenerateConsoleCtrlEvent(event.convert(), 0u) == FALSE) {
             val error = GetLastError()
             TerminateProcess(process, 1u)
             fail("GenerateConsoleCtrlEvent: $error")
         }
+    }
+
+    /** Fails unless the child still runs [millis] from now, having said nothing since `ready`. */
+    fun assertStillWaitingAfter(millis: Int) {
+        val ended = WaitForSingleObject(process, millis.convert()) != WAIT_TIMEOUT.toUInt()
+        readAvailable()
+        if (ended || seen.size > 1 || pending.isNotEmpty()) {
+            TerminateProcess(process, 1u)
+            fail("the child did not keep waiting: $seen$pending")
+        }
+    }
+
+    /** [send]s [event], then waits for the child to end. */
+    fun sendThenFinish(event: Int): Exit {
+        send(event)
         if (WaitForSingleObject(process, WAIT_MILLIS.convert()) != WAIT_OBJECT_0) {
             TerminateProcess(process, 1u)
             fail("the child did not exit: $seen")
@@ -150,13 +181,18 @@ private class ConsoleChild(
 
     companion object {
         init {
-            // Ctrl-C goes to every process on the console, this one too, which must outlive it.
+            // Ctrl-C and Ctrl-Break go to every process on the console, this one too, which must outlive them.
             check(SetConsoleCtrlHandler(staticCFunction(::swallowEvent), TRUE) != FALSE) { "SetConsoleCtrlHandler" }
         }
 
-        fun start(mode: String): ConsoleChild = memScoped {
+        /** Starts the child in [mode], with Ctrl-C switched off as it inherits it when [ctrlCSwitchedOff]. */
+        fun start(
+            mode: String,
+            ctrlCSwitchedOff: Boolean = false,
+        ): ConsoleChild = memScoped {
             // A runner started in a new process group has Ctrl-C switched off, which the child would inherit.
-            check(SetConsoleCtrlHandler(null, FALSE) != FALSE) { "SetConsoleCtrlHandler" }
+            val switchedOff = if (ctrlCSwitchedOff) TRUE else FALSE
+            check(SetConsoleCtrlHandler(null, switchedOff) != FALSE) { "SetConsoleCtrlHandler" }
             val inherited = alloc<SECURITY_ATTRIBUTES>()
             inherited.nLength = sizeOf<SECURITY_ATTRIBUTES>().convert()
             inherited.bInheritHandle = TRUE
@@ -191,4 +227,5 @@ private class ConsoleChild(
     }
 }
 
-private fun swallowEvent(event: DWORD): WINBOOL = if (event.toInt() == CTRL_C_EVENT) TRUE else FALSE
+private fun swallowEvent(event: DWORD): WINBOOL =
+    if (event.toInt() == CTRL_C_EVENT || event.toInt() == CTRL_BREAK_EVENT) TRUE else FALSE

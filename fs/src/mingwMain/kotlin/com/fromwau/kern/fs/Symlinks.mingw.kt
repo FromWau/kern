@@ -341,3 +341,5 @@ private fun dosDevices(): Map<Char, String> = memScoped {
 private const val DRIVE_LETTERS = 26
 
 internal actual val systemTakesDotDotByName: Boolean = true
+
+internal actual val linkAboveRootRefused: Boolean = true

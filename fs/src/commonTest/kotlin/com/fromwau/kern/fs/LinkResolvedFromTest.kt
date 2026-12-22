@@ -1,8 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.fold
 import kotlin.test.AfterTest
@@ -86,10 +90,16 @@ class LinkResolvedFromTest {
     }
 
     @Test
-    fun `a link above the root of the file system stays at the root`() {
+    fun `a link above the root of the file system stays at the root and is LinkAboveRoot on Windows`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val depth = places.realPath().assertSuccess().components().size
-        assertAsRealPath(links.make(places / "high", Path(List(depth + 2) { ".." }.joinToString("/"))))
+        val high = links.make(places / "high", Path(List(depth + 2) { ".." }.joinToString("/")))
+        if (hostOs != HostOs.Windows || underWasi) return assertAsRealPath(high)
+
+        val refused = FileError.Inaccessible(high, SystemCause.LinkAboveRoot, null)
+        assertEquals(refused, high.realPath().assertError<FileError.Inaccessible>())
+        assertEquals(refused, high.info().assertError<FileError.Inaccessible>())
+        assertNull(resolved(high))
     }
 
     @Test

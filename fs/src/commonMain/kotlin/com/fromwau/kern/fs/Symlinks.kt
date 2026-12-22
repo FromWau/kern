@@ -338,6 +338,47 @@ public fun Path.linksOnTheWay(): List<Path>? {
     return links
 }
 
+/**
+ * Why looking this path up fails as Windows follows its symlinks, read by kern's own link reading: [SystemCause.Loop]
+ * when the links go round, past [LINKS_FOLLOWED], and [SystemCause.LinkAboveRoot] when a link's target climbs with
+ * `..` above the root of its drive; null for neither. Windows takes the asked path's `..`s by name before the lookup,
+ * and joins each link's target to the link's folder by name, so this does too.
+ */
+internal fun Path.windowsLinkFailure(): SystemCause? {
+    val start = try {
+        fromWorkingDirectory().byNames()
+    } catch (_: Exception) {
+        return null
+    }
+    var root = start.ancestors().last()
+    val pending = ArrayDeque(start.steps())
+    val names = mutableListOf<OsString>()
+    var followed = 0
+    while (pending.isNotEmpty()) {
+        val name = pending.removeFirst()
+        val target = try {
+            readLink(names.fold(root) { path, step -> path / step } / name)
+        } catch (_: Exception) {
+            names += name
+            continue
+        }
+        if (++followed > LINKS_FOLLOWED) return SystemCause.Loop
+        root = rootAfterLink(root, target) ?: return null
+        if (target.hasRoot) names.clear()
+        for (step in target.steps()) {
+            when (step) {
+                CURRENT_DIR -> Unit
+                PARENT_DIR -> names.removeLastOrNull() ?: return SystemCause.LinkAboveRoot
+                else -> names += step
+            }
+        }
+        // The joined name is looked up again from the root, any link in it followed in turn.
+        pending.addAll(0, names)
+        names.clear()
+    }
+    return null
+}
+
 /** As many links as Linux follows in one lookup. */
 internal const val LINKS_FOLLOWED = 40
 
@@ -357,7 +398,9 @@ internal expect fun moveLink(
 /**
  * The absolute path of what this path reaches, with every symlink on the way resolved, so two spellings of one
  * file or folder give one answer. A `..` after a link is the folder above the link's target, as Linux takes it, also
- * on Windows and WASI, whose own calls take `link/..` away by name.
+ * on Windows and WASI, whose own calls take `link/..` away by name. A link whose target climbs with `..` above the
+ * root of the file system stays at the root on Linux, macOS and WASI; Windows refuses to follow it, so there it is
+ * [FileError.Inaccessible] with [SystemCause.LinkAboveRoot].
  *
  * @return the resolved path; [FileError.NotFound] when nothing is there, or [FileError.Inaccessible] when it may
  *   not be looked up.
@@ -495,6 +538,22 @@ private fun Path.fromWorkingDirectory(): Path =
 /** Whether the system's own calls take `..` by name before any link is followed, as Win32 and WASI runtimes do. */
 internal expect val systemTakesDotDotByName: Boolean
 
+/**
+ * Whether the system refuses to follow a link whose target climbs with `..` above the root of its drive, as Windows
+ * does, where Linux, macOS and WASI runtimes stay at the root.
+ */
+internal expect val linkAboveRootRefused: Boolean
+
+/**
+ * The cause kern's own link reading finds for a lookup of this path that failed without one: [windowsLinkFailure]
+ * where [linkAboveRootRefused], else [SystemCause.Loop] when the links go round; null for none.
+ */
+internal fun Path.linkFailure(): SystemCause? = when {
+    linkAboveRootRefused -> windowsLinkFailure()
+    linksGoRound() -> SystemCause.Loop
+    else -> null
+}
+
 /** One absolute name for what [path] reaches with every link on the way followed, throwing why it cannot be had. */
 internal expect fun realPath(path: Path): Path
 
@@ -524,7 +583,8 @@ internal class Resolved(
 /**
  * Where [link], a symlink in [folder], resolves to, as [realPath] resolves it but without resolving the folder again.
  * It is worked out one name of the target at a time from [folder]'s real path, which holds no link. Null wherever it
- * cannot tell, such as a name that is not there, which [realPath] answers instead.
+ * cannot tell, such as a name that is not there, or a `..` above the root where [linkAboveRootRefused], which
+ * [realPath] answers instead.
  */
 internal fun resolvedFrom(
     folder: RealFolder,
@@ -553,7 +613,7 @@ internal fun resolvedFrom(
         while (pending.isNotEmpty()) {
             val name = pending.removeFirst()
             if (name.isDotName()) {
-                if (name == PARENT_DIR) names.removeLastOrNull()
+                if (name == PARENT_DIR && names.removeLastOrNull() == null && linkAboveRootRefused) return null
                 last = null
                 continue
             }

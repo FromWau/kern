@@ -211,3 +211,5 @@ private fun OsString.namesIn(): List<OsString> = namesBetweenSlashes().filterNot
 private fun List<OsString>.asPath(): Path = fold(Path("/")) { path, name -> path / name }
 
 internal actual val systemTakesDotDotByName: Boolean = true
+
+internal actual val linkAboveRootRefused: Boolean = false

@@ -83,6 +83,7 @@ fun advice(cause: SystemCause): String = when (cause) {
     SystemCause.ReadOnly -> "the disk is mounted read-only"
     SystemCause.NoSpace -> "the disk, or your quota on it, is full"
     SystemCause.Loop -> "a symlink on the way loops, or too many follow in a row"
+    SystemCause.LinkAboveRoot -> "a symlink on the way climbs above the root of its drive"
     SystemCause.TooManyOpenFiles -> "too many files are open"
     SystemCause.FileTooLarge -> "the file would grow past what the system allows"
     SystemCause.InputOutput -> "the disk failed to read or write"
@@ -255,8 +256,8 @@ The table gives the short meaning of each case. Details, below the table, has th
 ### SystemCause
 
 `SystemCause` is kern's one meaning of a system refusal, shared with exec and socket and defined in kern's `host`
-module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loop`, `TooManyOpenFiles`,
-`FileTooLarge`, `InputOutput`, `NameTooLong` or `Other`. This is how each platform maps to them.
+module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loop`, `LinkAboveRoot`,
+`TooManyOpenFiles`, `FileTooLarge`, `InputOutput`, `NameTooLong` or `Other`. This is how each platform maps to them.
 
 - On Android, the `errno` of its `Os` calls decides, for the opens and lookups it makes through them. A path that has
   no exact text goes through java.nio instead, as [Known limits](known-limits.md#names-that-are-not-utf-8) says.
@@ -273,6 +274,10 @@ module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loo
   Linux counts. It counts the links at the last name and in every folder above.
 - So a link to itself, or a path below one, is `Loop` on the JVM too. The JVM reports both as a bare
   `FileSystemException`.
+- A lookup through a symlink whose target climbs with `..` above the root of its drive is `LinkAboveRoot` on a
+  Windows host, which refuses to follow it with `ERROR_INVALID_REPARSE_DATA`. Linux, macOS and WASI stay at the root
+  instead. Node on Windows answers `ENOENT` for it, and for links that go round, so there a not-found lookup reads the
+  links on the way to tell them apart.
 - Removing a symlink on native is this library's own call, typed as above.
 - On the JVM and Linux, a write into a folder this process may not write, or onto a file it may not read or write, is
   `WriteFailed(cause = Denied)`.
