@@ -103,25 +103,46 @@ class WalkUnlistedNamesTest {
             MadeUp(inOtherCase = { it }, tellsListedNames = true, twin = "Café"),
         )
 
+    @Test
+    fun `a name with an accent composed otherwise that looks like the excluded file is not read where case is heeded`() {
+        val decomposed = "Cafe\u0301"
+        if ((folder / decomposed).exists()) return println("skipped: an accent is one name in both forms here")
+        (folder / decomposed).writeRaw("x")
+        links.make(dir / "to $decomposed", Path("big") / decomposed)
+        for ((val excluded = first, val other = second) in listOf("Café" to decomposed, decomposed to "Café")) {
+            val names = NAMES + decomposed
+            val alike = MadeUp(inOtherCase = { null }, names = names, twin = other, twinOf = excluded)
+
+            assertRead(names - excluded - other, excluded, alike)
+            assertRead(names - excluded, excluded, MadeUp(inOtherCase = { null }, names = names))
+        }
+    }
+
+    @Test
+    fun `a name without an accent that looks like the excluded file is read where case is heeded`() =
+        assertRead(NAMES - "Secret", "Secret", MadeUp(inOtherCase = { null }, twin = "Café"))
+
     /**
      * What a file system made up over [folder] says of a name in it: what is there has the key [keyOf] makes of its
      * own, and in another ASCII case the one [inOtherCase] makes of that, or is not there for null. [twin] looks like
-     * `Secret`.
+     * [twinOf].
      */
     private inner class MadeUp(
         private val inOtherCase: (FileKey) -> FileKey?,
         private val keyOf: (FileKey) -> FileKey = { it },
         val tellsListedNames: Boolean = false,
+        private val names: Set<String> = NAMES,
         private val twin: String? = null,
+        private val twinOf: String = "Secret",
     ) {
         private val real = folder.realPath().assertSuccess()
 
         fun isFolder(path: Path): Boolean = path == folder || path == real
 
         fun statusOf(name: OsString): EntryStatus? {
-            val listed = NAMES.firstOrNull { it.asciiLowercase() == name.toString().asciiLowercase() } ?: return null
+            val listed = names.firstOrNull { it.asciiLowercase() == name.toString().asciiLowercase() } ?: return null
             val path = real / listed
-            val info = SystemLookups.ownInfo(if (listed == twin) real / "Secret" else path)
+            val info = SystemLookups.ownInfo(if (listed == twin) real / twinOf else path)
             val key = keyOf(SystemLookups.ownKeyOrNull(path) ?: return null)
             val told = if (name.toString() == listed) key else inOtherCase(key)
             return told?.let { EntryStatus(info.assertSuccess(), it) }

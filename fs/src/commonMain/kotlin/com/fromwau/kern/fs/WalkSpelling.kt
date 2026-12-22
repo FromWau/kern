@@ -248,12 +248,14 @@ internal class ExcludedNames(private val names: Set<OsString>) {
         statusOf: (OsString) -> EntryStatus?,
     ): Boolean {
         val spellings = name.spellingsShown(statusOf) ?: shownByThese(folder, statusOf)
-        if (spellings != SpellingsAre.OneFile) return spellings == SpellingsAre.OtherFiles
-        if (!oneKeyTells) return false
+        if (spellings == SpellingsAre.Untold || spellings == SpellingsAre.OneFile && !oneKeyTells) return false
         // A client can fold ASCII case itself and still number a spelling anew that only its server takes for the same,
-        // as SMB may. That is one file with one size and one set of times, but while it is written.
+        // as SMB may. One that heeds case can take both forms of an accent for one name and number each, as sshfs over
+        // APFS may. Either is one file with one size and one set of times, but while it is written.
+        val alike = names.filter { spellings == SpellingsAre.OneFile || it.hasAccentApart() || name.hasAccentApart() }
+        if (alike.isEmpty()) return true
         val there = statusOf(name) ?: return false
-        return names.none { statusOf(it)?.info?.looksLike(there.info) == true }
+        return alike.none { statusOf(it)?.info?.looksLike(there.info) == true }
     }
 
     private fun shownByThese(
@@ -327,6 +329,9 @@ private fun OsString.spellingsShown(statusOf: (OsString) -> EntryStatus?): Spell
     val otherKey = (statusOf(other) ?: return SpellingsAre.OtherFiles).key
     return SpellingsAre.OneFile.takeIf { key == otherKey && key.tellsFiles() }
 }
+
+/** Whether an accent here is a character of its own, as in one of the two forms of a name with one. */
+private fun OsString.hasAccentApart(): Boolean = toString().any { it.category == CharCategory.NON_SPACING_MARK }
 
 /** Whether this may be read of the same file as [other], whatever the keys. */
 private fun FileInfo.looksLike(other: FileInfo): Boolean =
