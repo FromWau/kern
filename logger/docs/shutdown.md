@@ -117,6 +117,12 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 - Once `timeout` has passed no further write starts. `Duration.ZERO` writes nothing.
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 
+## On an interrupted thread
+
+On the JVM, `flush()` and `close()` wait up to their `timeout` on an interrupted thread too, so a worker stopped by
+`shutdownNow` still gets its last lines out. An interrupt while they wait does not end the wait either. The thread is
+interrupted again once they return.
+
 ## What flush and close count
 
 - `health.dropped` counts each dropped entry once, as it is dropped, whatever dropped it. That includes a close that ran

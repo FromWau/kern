@@ -236,7 +236,7 @@ public class Logger {
      * the flush reports as lost, and flush goes on waiting for the rest.
      *
      * Called from inside a sink's write it cannot wait for that sink, which is reported as pending at once. On an
-     * interrupted thread it waits for nothing and reports what each sink still has queued, keeping the interrupt.
+     * interrupted thread it waits as usual, and the thread keeps its interrupt.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once.
@@ -287,9 +287,9 @@ public class Logger {
      * Ends a hold, if any, waits up to [timeout] for every sink's queue, a sink removed by [configure] and still
      * draining included, then closes each sink. A write that fails under [SinkFailure.Retry] is tried again after
      * the sink's backoff until it is written or the time runs out; then the entries still queued are dropped,
-     * counted in [SinkHealth.dropped], before the sink is closed. On an interrupted thread it waits for nothing, so
-     * the same happens at once, and the interrupt stays set. Every sink stays configured and takes the next entry,
-     * so call this where your app exits, not to stop logging.
+     * counted in [SinkHealth.dropped], before the sink is closed. On an interrupted thread it waits as usual, and the
+     * thread keeps its interrupt. Every sink stays configured and takes the next entry, so call this where your app
+     * exits, not to stop logging.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries

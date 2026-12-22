@@ -244,7 +244,9 @@ public class InstalledSink internal constructor(
      * A write that fails under [SinkFailure.Retry] while close waits is tried again after the sink's backoff, until
      * it is written or the time runs out. Then the entries still queued are dropped, counted in [SinkHealth.dropped],
      * and the sink is closed anyway, once a write still running returns. Under [SinkFailure.Drop] a failed write
-     * loses its entry as usual and close goes on waiting for the rest.
+     * loses its entry as usual and close goes on waiting for the rest. On an interrupted thread it waits as usual,
+     * and the thread keeps its interrupt.
+     *
      * Called from inside this sink's own write it cannot wait for itself: it reports [SinkError.TimedOut] at once and
      * leaves the sink open. On JS and Wasm, where a thread cannot wait, it writes the queued entries itself, as
      * [Logger.close] does there.

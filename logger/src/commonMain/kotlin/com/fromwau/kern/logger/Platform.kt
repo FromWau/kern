@@ -21,8 +21,9 @@ internal fun reportToStandardErrorOrDrop(message: String) {
 internal expect fun sinkDispatcher(): CoroutineDispatcher
 
 /**
- * Runs [block] to completion on this thread, or returns null at once where a thread cannot wait (JS, Wasm) or when
- * the thread is interrupted (JVM), whose interrupt it keeps.
+ * Runs [block] to completion on this thread, or returns null at once where a thread cannot wait (JS, Wasm). An
+ * interrupt (JVM) cancels [block] and runs it again from its start, so it must end by a deadline fixed outside it and
+ * not by a timeout of its own. The interrupt is set again once it has finished.
  */
 internal expect fun <T> runBlockingOrNull(block: suspend () -> T): T?
 
