@@ -256,11 +256,28 @@ private fun SeenFile.openFailure(failure: Exception): FileError = when {
     else -> path.lookupFailure(failure)
 }
 
-/** Opens this file by its path, a link at its name followed only where the walk followed one there. */
-internal fun SeenFile.openByPath(): Result<FileSource, FileError> = try {
-    Ok(openFileSource(path, followLinks = viaLink))
-} catch (e: Exception) {
-    Err(openFailure(e))
+/** Opens this file, the root of a walk, by its path, a link at its name followed only where the walk followed one. */
+internal fun SeenFile.openAsRoot(lookups: WalkLookups): Result<FileSource, FileError> =
+    openUnless { becameLink(lookups) }
+
+/** That this file, seen as no link, is one by now, or null while it is as it was seen. */
+private fun SeenFile.becameLink(lookups: WalkLookups): FileError? =
+    if (!viaLink && lookups.isLink(path)) FileError.NotRegularFile(path, FileType.Symlink) else null
+
+/**
+ * Opens this file by its path unless [moved] says why not. It is asked before the open and after it, so what is read is
+ * what was there in between: on Windows the native and the Node.js open follow a link even where told not to.
+ */
+private fun SeenFile.openUnless(moved: () -> FileError?): Result<FileSource, FileError> {
+    moved()?.let { return Err(it) }
+    val opened = try {
+        openFileSource(path, followLinks = viaLink)
+    } catch (e: Exception) {
+        return Err(openFailure(e))
+    }
+    val since = moved() ?: return Ok(opened)
+    opened.closeQuietly()
+    return Err(since)
 }
 
 /** The open file [file], with the [folder] it was opened in, held for as long. */
@@ -375,18 +392,11 @@ internal class PathReach(
         excluded: ExcludedNames,
     ): Result<Boolean, FileError.LookupError> = Ok(false) // The system told the place as its folders list it.
 
-    // Asked before the open and after it, as for a folder, so what is read is what was there in between.
-    override fun openFile(file: SeenFile): Result<FileSource, FileError> {
-        file.movedError()?.let { return Err(it) }
-        val opened = file.openByPath().getOrElse { return Err(it) }
-        val moved = file.movedError() ?: return Ok(opened)
-        opened.closeQuietly()
-        return Err(moved)
-    }
+    override fun openFile(file: SeenFile): Result<FileSource, FileError> = file.openUnless { file.movedError() }
 
     /** Why this file is not read any more, or null while it is where the walk may read it. */
     private fun SeenFile.movedError(): FileError? {
-        if (!viaLink && lookups.isLink(path)) return FileError.NotRegularFile(path, FileType.Symlink)
+        becameLink(lookups)?.let { return it }
         if (!namesPlaces) return null
         val now = lookups.realPath(path).getOrElse { return it }
         val still = if (viaLink) mayRead(now) else now == place

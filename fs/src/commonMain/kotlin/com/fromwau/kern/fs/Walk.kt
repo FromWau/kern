@@ -118,7 +118,7 @@ internal fun Path.walkTopDownWith(
         FileType.Regular -> {
             val seen = SeenFile(this, this, this, viaLink = lookups.isLink(this)) { true }
             val file = fileEntry(Path("").entry(nameOrEmpty()), found, seen.viaLink)
-            Ok(sequenceOf(Ok(file.also { it.openSeen = seen::openByPath })))
+            Ok(sequenceOf(Ok(file.also { it.openSeen = { seen.openAsRoot(lookups) } })))
         }
         FileType.Directory -> walkFrom(this, rules)
         else -> Err(FileError.NotRegularFile(this, found.type))

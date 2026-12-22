@@ -118,6 +118,22 @@ class WalkSwappedFolderTest {
     }
 
     @Test
+    fun `a root that is a file is asked if a link before and after it is opened`() {
+        val root = (dir / "file").writeRaw("file")
+        val answers = ArrayDeque<Boolean>()
+        val lookups = object : ByPath() {
+            override fun isLink(path: Path) = answers.removeFirstOrNull() ?: SystemLookups.isLink(path)
+        }
+        val file = root.walkTopDownWith(lookups).assertSuccess().single().assertSuccess() as WalkEntry.File
+        assertEquals(Ok("file"), file.readText())
+
+        for (seen in listOf(listOf(true), listOf(false, true))) {
+            answers += seen
+            assertEquals(Err(FileError.NotRegularFile(root, FileType.Symlink)), file.readText(), "$seen")
+        }
+    }
+
+    @Test
     fun `a file whose folder moved is gone and one whose folder is another by now is read there`() {
         val folder = dir / "root" / "a"
         createDirectoriesRaw(folder)
