@@ -109,6 +109,7 @@ logger's README describes [both](../logger/README.md#line-formats). A log file i
 - When several entries wait in the queue, as under a burst, they go out together. One write holds up to 256 lines.
   That lets the file keep up with a far heavier load.
 - Each write holds only whole lines.
+- In a text file, a line that starts at the margin starts an entry. The further lines of an entry are indented.
 - A crash keeps everything already written.
 - Two processes or two loggers writing to one local file never tear each other's lines. A network file system does
   not promise that, and neither does a write the system cuts short, as below.

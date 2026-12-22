@@ -445,6 +445,28 @@ three suspend. A test that runs on threads instead of in `runTest` wraps them in
 
 A tag longer than 35 characters is cut.
 
+Only the first line of an entry starts at the margin. The further lines of its message and its stack trace are indented
+by four spaces:
+
+```kotlin
+log.w("name" to "a.txt\nb.txt", "dir" to "C:\\logs") { "skipped a file\nits name has a line break" }
+```
+
+```
+2026-08-11T14:34:56.789+02:00 WARN    Scanner - skipped a file
+    its name has a line break name=a.txt\nb.txt dir=C:\\logs
+```
+
+So text from outside, such as a file name or a request header, cannot pose as an entry of its own, nor recolour or clear
+the terminal that shows the log:
+
+- In the message and the stack trace, line breaks and tabs stay. Every other control character is escaped, such as `\033`
+  for an escape.
+- In a tag, a field and an error, line breaks and tabs are escaped too.
+- A backslash is written as two, so `\n` in the log always stands for a line break.
+
+The rule is `kern:terminal`'s [`escapeControls()`](../terminal/docs/quoting.md).
+
 `LogFormat.JSON` is one object per line, whatever is in the message, so a shipper reads the file a line at a time. Its
 keys are `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace` and `error`. The last three are left out when
 the entry has none.

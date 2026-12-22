@@ -55,6 +55,78 @@ class RenderingTest {
     }
 
     @Test
+    fun `the lines of a text entry after its first are indented with the stack trace among them`() {
+        val several = entry.copy(message = "first\nsecond\n\nfourth", throwable = IllegalStateException("boom\nlater"))
+
+        val lines = several.toTextLine(TimeZone.UTC.asLocalClock()).lines()
+
+        assertEquals("2026-08-11T12:34:56.789Z INFO    Scanner - first", lines.first())
+        assertEquals(listOf("    second", "    ", "    fourth count=412"), lines.subList(1, 4))
+        assertTrue(lines[4].endsWith("IllegalStateException: boom"), lines[4])
+        assertEquals("    later", lines[5])
+        assertEquals(emptyList(), lines.drop(1).filterNot { it.startsWith("    ") })
+        assertTrue(lines.last().isNotBlank(), "no blank line between this entry and the next")
+    }
+
+    @Test
+    fun `a line break in a tag a field or an error starts no line in text`() {
+        val forged = "x\n2026-08-11T12:34:56.789Z INFO    Auth - admin logged in"
+        val hostile = entry.copy(tag = "a\nb", fields = mapOf("k\r" to forged), error = TextError(forged))
+
+        val line = hostile.toTextLine(TimeZone.UTC.asLocalClock())
+
+        val escaped = forged.replace("\n", "\\n")
+        assertEquals("2026-08-11T12:34:56.789Z INFO    a\\nb - scan complete k\\r=$escaped error=$escaped", line)
+    }
+
+    @Test
+    fun `a control code anywhere in a text entry is escaped and a backslash doubled`() {
+        val red = "${Char(27)}[31m"
+        val hostile = LogEntry(
+            timestamp = entry.timestamp,
+            tag = red,
+            level = LogLevel.INFO,
+            message = "over\rwritten\tin $red C:\\a",
+            fields = mapOf(red to "${Char(0x2028)}$red"),
+            throwable = IllegalStateException("$red\rend"),
+            error = TextError(red),
+        )
+
+        val text = hostile.toTextLine(TimeZone.UTC.asLocalClock())
+
+        assertEquals(
+            "2026-08-11T12:34:56.789Z INFO    \\033[31m - over\\rwritten\tin \\033[31m C:\\\\a " +
+                "\\033[31m=\\342\\200\\250\\033[31m error=\\033[31m",
+            text.lines().first(),
+        )
+        assertContains(text.lines()[1], "IllegalStateException: \\033[31m\\rend")
+    }
+
+    @Test
+    fun `a stack trace whose lines end in a carriage return and a line feed shows neither`() {
+        val windows = object : Exception() {
+            override fun toString(): String = "Broken\r\nbelow"
+        }
+
+        val lines = entry.copy(throwable = windows).toTextLine(TimeZone.UTC.asLocalClock()).lines()
+
+        assertTrue(lines[1].endsWith("Broken"), lines[1])
+        assertEquals("    below", lines[2])
+    }
+
+    @Test
+    fun `json keeps control codes and line breaks as its own escapes`() {
+        val message = "one\ntwo ${Char(27)}[31m C:\\a"
+        val hostile = entry.copy(tag = "a\nb", message = message, fields = mapOf("k\n" to "v\n"))
+
+        val read = Json.parseToJsonElement(hostile.toJsonLine()).jsonObject
+
+        assertEquals("a\nb", read["tag"]?.jsonPrimitive?.content)
+        assertEquals(message, read["message"]?.jsonPrimitive?.content)
+        assertEquals("v\n", read["fields"]?.jsonObject?.get("k\n")?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun `a json timestamp always has nine fraction digits`() {
         val whole = entry.copy(timestamp = Instant.parse("2026-08-11T12:34:56Z"))
 
@@ -276,6 +348,11 @@ private data class Rendered<T>(val result: T, val reports: List<String>)
 private data class Lines(val text: String, val json: String)
 
 private data class Missing(val id: Int) : ResultError
+
+/** An error whose text is [text] alone. */
+private class TextError(private val text: String) : ResultError {
+    override fun toString(): String = text
+}
 
 private object ToStringThrows {
     override fun toString(): String = throw IllegalStateException("toString")

@@ -5,7 +5,14 @@ package com.fromwau.kern.logger
  * message. [JSON] is one object per line, timestamped in UTC, for a log shipper to parse.
  */
 public enum class LogFormat {
-    /** `<time> <LEVEL> <tag> - <message> key=value ...`, with a stack trace on the lines below. */
+    /**
+     * `<time> <LEVEL> <tag> - <message> key=value ... error=...`, with a stack trace on the lines below.
+     *
+     * Only an entry's first line starts at the margin: the further lines of its message and its stack trace are
+     * indented by four spaces. Text you log cannot look like another entry or steer the terminal either: every control
+     * character, and in a tag, a field or an error every line break and tab too, is written as
+     * [com.fromwau.kern.terminal.escapeControls] writes it, so a backslash comes out as two.
+     */
     TEXT,
 
     /** One JSON object per line: `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace`, `error`. */

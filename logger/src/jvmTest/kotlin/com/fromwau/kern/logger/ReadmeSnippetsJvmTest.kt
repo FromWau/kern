@@ -165,6 +165,25 @@ class ReadmeSnippetsJvmTest {
     }
 
     @Test
+    fun `a text entry indents its further lines and escapes its fields`() {
+        val lines = mutableListOf<String>()
+        val render = lineRenderer(LogFormat.TEXT)
+        val sink = LogSink("text") { entry, _ ->
+            lines += render(entry, Timestamp.Off)
+            Ok(Unit)
+        }
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+
+        log.w("name" to "a.txt\nb.txt", "dir" to "C:\\logs") { "skipped a file\nits name has a line break" }
+        Log.close().assertSuccess()
+
+        assertEquals(
+            "WARN    Scanner - skipped a file\n    its name has a line break name=a.txt\\nb.txt dir=C:\\\\logs",
+            lines.single(),
+        )
+    }
+
+    @Test
     fun `an audit sink that waits for room loses nothing`() {
         val store = mutableListOf<String>()
         val audit = LogSink("audit", capacity = 1, drop = DropPolicy.Wait(max = 200.milliseconds)) { entry, _ ->
