@@ -7,14 +7,30 @@ description = "A time zone by name that answers alike on every Kotlin Multiplatf
     "database kotlinx-datetime-zoneinfo bundles."
 
 kotlin {
+    // Adding dependsOn edges by hand switches the default hierarchy off, which strands nativeMain and every leaf
+    // under it. Re-applying it before the custom set below keeps both.
+    applyDefaultHierarchyTemplate()
+
     kernAllTargets()
 
     sourceSets {
         commonMain.dependencies {
-            // api: timeZoneOf returns a Result, and a zone answers in kotlinx-datetime's types.
+            // api: the functions return a Result of kotlinx-datetime's TimeZone, and a caller lists the bundled zones.
             api(project(":result"))
             api(libs.kotlinx.datetime)
-            implementation(kotlinxDatetimeZoneinfo())
+            api(kotlinxDatetimeZoneinfo())
         }
+        commonTest.dependencies {
+            implementation(project(":fuzzy"))
+        }
+
+        // Every target but the web, where kotlinx-datetime names the current zone without a trap.
+        val outsideWebMain = create("outsideWebMain") {
+            dependsOn(commonMain.get())
+        }
+        jvmMain.get().dependsOn(outsideWebMain)
+        androidMain.get().dependsOn(outsideWebMain)
+        nativeMain.get().dependsOn(outsideWebMain)
+        wasmWasiMain.get().dependsOn(outsideWebMain)
     }
 }

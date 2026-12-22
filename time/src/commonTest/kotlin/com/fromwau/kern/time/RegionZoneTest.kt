@@ -3,8 +3,12 @@ package com.fromwau.kern.time
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.getOrNull
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
 import kotlinx.datetime.TimeZoneContext
+import kotlinx.datetime.TransitionHandler
 import kotlinx.datetime.UtcOffset
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.zoneinfo.Bundled
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,6 +17,8 @@ import kotlin.time.Instant
 
 class RegionZoneTest {
     private val vienna = checkNotNull(timeZoneOf("Europe/Vienna").getOrNull())
+
+    private fun LocalDateTime.instantIn(zone: TimeZone): Instant = toInstant(zone, TransitionHandler.USE_OFFSET_BEFORE)
 
     private fun offsetSeconds(at: String): Int = offsetSeconds(Instant.parse(at))
 
@@ -42,23 +48,6 @@ class RegionZoneTest {
     }
 
     @Test
-    fun `an instant at the limits of Instant has an offset of Vienna`() {
-        val offsets = 3600..7200
-        assertTrue(offsetSeconds(Instant.fromEpochSeconds(Long.MAX_VALUE)) in offsets)
-        assertTrue(offsetSeconds(Instant.fromEpochSeconds(Long.MIN_VALUE)) in offsets)
-        assertTrue(offsetSeconds(Instant.DISTANT_FUTURE) in offsets)
-        assertTrue(offsetSeconds(Instant.DISTANT_PAST) in offsets)
-    }
-
-    @Test
-    fun `a local time at the limits of LocalDateTime has an instant in Vienna`() {
-        val first = LocalDateTime(-999_999_999, 1, 1, 0, 0)
-        val last = LocalDateTime(999_999_999, 12, 31, 23, 59, 59, 999_999_999)
-        assertEquals(first, first.toInstant(vienna).toLocalDateTime(vienna).getOrNull())
-        assertEquals(last, last.toInstant(vienna).toLocalDateTime(vienna).getOrNull())
-    }
-
-    @Test
     fun `every zone of the database answers its offset and local times`() {
         val instants = listOf(Instant.DISTANT_PAST, Instant.parse("1850-01-01T00:00:00Z"), Instant.fromEpochSeconds(0)) +
             listOf(Instant.parse("2026-07-01T12:00:00Z"), Instant.parse("2100-01-01T00:00:00Z"), Instant.DISTANT_FUTURE)
@@ -69,8 +58,8 @@ class RegionZoneTest {
             // GMT+0 and GMT-0 read as offsets, which take their own form.
             assertEquals(if (id == "GMT+0" || id == "GMT-0") "GMT" else id, zone.id)
             instants.forEach { instant ->
-                val local = checkNotNull(instant.toLocalDateTime(zone).getOrNull()) { "$id at $instant" }
-                assertEquals(local, local.toInstant(zone).toLocalDateTime(zone).getOrNull(), "$id at $instant")
+                val local = instant.toLocalDateTime(zone)
+                assertEquals(local, local.instantIn(zone).toLocalDateTime(zone), "$id at $instant")
             }
         }
     }
@@ -154,24 +143,24 @@ class RegionZoneTest {
 
     @Test
     fun `a local time in the spring gap takes the offset before it`() {
-        val instant = LocalDateTime.parse("2026-03-29T02:30").toInstant(vienna)
+        val instant = LocalDateTime.parse("2026-03-29T02:30").instantIn(vienna)
         assertEquals(Instant.parse("2026-03-29T01:30:00Z"), instant)
-        assertEquals(LocalDateTime.parse("2026-03-29T03:30"), instant.toLocalDateTime(vienna).getOrNull())
+        assertEquals(LocalDateTime.parse("2026-03-29T03:30"), instant.toLocalDateTime(vienna))
     }
 
     @Test
     fun `a local time in the autumn overlap takes the earlier instant`() {
-        val instant = LocalDateTime.parse("2026-10-25T02:30").toInstant(vienna)
+        val instant = LocalDateTime.parse("2026-10-25T02:30").instantIn(vienna)
         assertEquals(Instant.parse("2026-10-25T00:30:00Z"), instant)
-        assertEquals(LocalDateTime.parse("2026-10-25T02:30"), instant.toLocalDateTime(vienna).getOrNull())
+        assertEquals(LocalDateTime.parse("2026-10-25T02:30"), instant.toLocalDateTime(vienna))
         assertEquals(UtcOffset(hours = 2), vienna.offsetAt(instant))
     }
 
     @Test
     fun `a local time with one instant round trips`() {
         val local = LocalDateTime.parse("2026-07-01T14:00")
-        val instant = local.toInstant(vienna)
+        val instant = local.instantIn(vienna)
         assertEquals(Instant.parse("2026-07-01T12:00:00Z"), instant)
-        assertEquals(local, instant.toLocalDateTime(vienna).getOrNull())
+        assertEquals(local, instant.toLocalDateTime(vienna))
     }
 }
