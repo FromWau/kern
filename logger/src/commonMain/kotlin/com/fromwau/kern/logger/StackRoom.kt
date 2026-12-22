@@ -5,18 +5,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** Far above 48, with which a launch still overflowed inside the dispatcher in ColdStackOverflowJvmTest. */
-private const val LAUNCH_DEPTH = 200
-
-/** So much more that a thread whose stack has just overflowed has to leave what filled it first. */
-internal const val MEND_DEPTH: Int = 600
+/** At 48, worker launches from a stack that had just overflowed still overflowed inside the dispatcher. */
+private const val DEPTH = 200
 
 /**
  * Fails here when the stack is nearly full, as it can be in a log call, rather than inside a dispatcher. One that fails
  * halfway may never run anything again, and the one the sinks use shares its threads with the app's `Dispatchers.IO`.
  */
-internal fun requireStackRoom(depth: Int = LAUNCH_DEPTH) {
-    val _ = use(depth, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+internal fun requireStackRoom() {
+    val _ = use(DEPTH, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
 }
 
 /** Launches [block] on a thread of the logger's, from a call whose stack may be nearly full. */
