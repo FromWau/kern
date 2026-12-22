@@ -153,8 +153,8 @@ The line also comes for entries a sink lost by itself, for those of an [abandone
 sink, and for those a close gave up on. A failed write that costs its entry has its failure line and gets no second one.
 
 Later drops under that name add no line. The next one is reported again once a sink of that name has written an entry
-after a minute without any drop, or once no sink of that name is left. So a sink that drops in bursts gets one line, not one per burst. The count is in
-`health`, and in the warning above.
+after a minute without any drop, or once no sink of that name is left. So a sink that drops in bursts gets one line, not
+one per burst. The count is in `health`, and in the warning above.
 
 ## Details
 
