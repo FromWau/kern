@@ -486,7 +486,7 @@ public class InstalledSink internal constructor(
             val _ = openLists.remove(list)
             openLists.isEmpty()
         }
-        if (isLast) mendWorker()
+        if (isLast) wakeUp()
     }
 
     /**
