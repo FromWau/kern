@@ -201,7 +201,7 @@ public class Logger {
                     ?: settingsOf(sink).getOrElse { return Err(it) }.also { read += it }
             }
             // Not so only when a property read just now configured this logger itself, which each sink's do once.
-            if (publishedSinks.value === current) return apply(LoggerConfig(sinks), current, planned)
+            if (publishedSinks.value === current) return apply(next.copy(sinks = sinks), current, planned)
         }
     }
 
@@ -360,8 +360,8 @@ public class Logger {
      *   other sink's errors by name. First [SinkError.TimedOut] when the time ran out, or else the error the sink's
      *   own close returned. Then [SinkError.Lost] with every entry lost under that name since it was first added,
      *   including losses a flush already reported and entries an earlier close dropped. A sink removed by
-     *   [configure] adds into the entry of its name, where the first 16 different errors of such sinks are kept. A
-     *   flush after this reports only what is lost from then on.
+     *   [configure] adds into the entry of its name, where the first 16 errors of such sinks are kept. A flush
+     *   after this reports only what is lost from then on.
      */
     public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
         endHold()
@@ -585,7 +585,7 @@ public class Logger {
         while (true) {
             val current = delivery.load()
             current.enter()
-            // A config change in between retired the list this call joined, and may already have ended its intake.
+            // A config change in between retired the list this call joined, and may already have ended it.
             if (delivery.load() !== current) {
                 current.exit()
                 continue
