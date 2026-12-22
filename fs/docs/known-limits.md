@@ -21,24 +21,26 @@ fails there on Android, Windows and Node.js.
 to 1024 bytes, so they refuse a short path that Linux follows.
 
 - On macOS and iOS native, a walk, `info()`, `mayExecute()`, `list()`, `readSymlink()` and a read of a file follow the
-  links one by one instead, so they work as on Linux. A folder on the way may then have to be readable, not only
-  searchable. Writes, moves and removals of such a path still fail with the cause `NameTooLong`.
+  links one by one instead, so they work as on Linux. Before macOS 13 and iOS 16 a folder on the way then has to be
+  readable, not only searchable. Writes, moves and removals of such a path still fail with the cause `NameTooLong`.
 - On Node.js on macOS every such call fails with `NameTooLong`, a walk's included.
 - `realPath()` of a place whose real path is past `PATH_MAX` fails with `NameTooLong` on every system. A walk works that
-  place out itself where it can hold folders open: native Linux, macOS and iOS, and the JVM, Android and Node.js on
-  Linux with `/proc` mounted. Elsewhere such a folder is a failure in the walk and is not entered.
+  place out itself where it can hold folders open: native Linux, macOS and iOS, the JVM, and Android and
+  Node.js on Linux with `/proc` mounted. Elsewhere such a folder is a failure in the walk and is not entered.
 - A link to something with no name left, as `/proc/self/fd` holds for a deleted file, is a failure in a walk under
   `Inside` or with an `exclude`, since the walk cannot tell where it is. One to a deleted folder is `Skipped(Gone)`.
 
-**A walk of a tree another program changes.** A walk cannot hold a folder open on Windows, on WASI, on Node.js outside
-Linux, or on Android and Node.js where `/proc` is not mounted.
+**A walk or a mirror of a tree another program changes.** A walk cannot hold a folder open on Windows, on WASI, on
+Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 
 - There a walk reaches each folder by its path, and asks where it is before and after it lists it. A folder swapped
   for a link and back between two of those questions can show names and sizes from outside the root, under `Inside`
   too.
+- A file is asked the same before and after it is opened, so such a swap can have a mirror copy a file from outside.
 - Everywhere else a walk never leaves the folders it holds, whatever is swapped meanwhile.
-- A walk tells a folder by its device and inode number. A file system that gives a folder a new number while it is
-  walked, as some FUSE ones do, has it `Skipped(Changed)`.
+- What a mirror writes goes through a `Writer`, whose own limits are below.
+- On Linux, a folder that ignores case is named by the spelling the system last looked it up in. A link that spells it
+  in another case can be told from it once that name was forgotten in between, and the folder is then walked twice.
 
 **Removing a tree another user can change.** On Android, Windows and Node.js `deleteRecursively()` reaches each
 folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to

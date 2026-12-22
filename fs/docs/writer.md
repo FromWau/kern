@@ -424,6 +424,8 @@ when each one comes.
 **`copyFrom`:**
 
 - `modifiedAt` gives the copy that time, in place of the one `keepAttributes` keeps.
+- `source` is a path, or a `WalkEntry.File` a walk yielded, which is opened where the walk saw it and never through a
+  link put there since. That one can also answer `FolderReplaced` naming the source's folder.
 - `NotFound`, `NotRegularFile` or `Inaccessible` name `source`, and come before anything is touched. After that it
   answers what a write answers.
 

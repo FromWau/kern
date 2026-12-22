@@ -67,7 +67,7 @@ fun Path.mirrorTo(
         /* size and modification time match, and the copy was made at least 2 s after the source changed */
     },
     copy: (source: WalkEntry.File, out: Writer, name: OsString) -> EmptyResult<FileError> = { source, out, name ->
-        out.copyFrom(source.path, name, keepAttributes = true).map { }
+        out.copyFrom(source, name, keepAttributes = true).map { }
     },
 ): Result<MirrorReport, FileError>
 inline fun <S, E : FileError> Result<S, E>.orIfNotFound(value: () -> S): Result<S, E>
@@ -196,6 +196,14 @@ class Writer : Reader {
     fun copyFrom(
         source: Path,
         name: String,
+        keepAttributes: Boolean = false,
+        executable: Boolean = false,
+        replaceLink: Boolean = false,
+        modifiedAt: Instant? = null,
+    ): Result<Written, FileError>
+    fun copyFrom(
+        source: WalkEntry.File,
+        name: OsString,
         keepAttributes: Boolean = false,
         executable: Boolean = false,
         replaceLink: Boolean = false,
