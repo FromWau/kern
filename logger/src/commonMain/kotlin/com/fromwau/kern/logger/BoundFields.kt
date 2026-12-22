@@ -57,7 +57,7 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
  * when they go on for too long. Runs that begin later do not count, or a busy logger would make a call wait for ever.
  */
 internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
-    internal val runs = AtomicReference<List<FieldsRun>>(emptyList())
+    val runs = AtomicReference<List<FieldsRun>>(emptyList())
     private val wasSkipped = AtomicBoolean(false)
     private val thrown = AtomicReference<Set<KClass<*>>>(emptySet())
 
@@ -108,7 +108,7 @@ internal class FieldsRun(
     @JvmField
     var isOver: Boolean = false
 
-    internal val waiting = AtomicReference<List<ParkableThread>>(emptyList())
+    val waiting = AtomicReference<List<ParkableThread>>(emptyList())
 
     fun includes(block: FieldsBlock): Boolean = this.block === block || outer?.includes(block) == true
 

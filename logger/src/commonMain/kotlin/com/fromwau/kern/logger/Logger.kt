@@ -516,9 +516,9 @@ public class Logger {
             onSkip = {
                 reportFailure(
                     "an entry tagged \"$tag\" lacks the fields of a fields block that was still running on another " +
-                        "thread after $fieldsWait. The block is slow, waits for another thread, or needs a lock that a " +
-                        "thread holds while it logs. Let it only read values that are at hand. This is told once for " +
-                        "each block",
+                        "thread after $fieldsWait. The block is slow, waits for another thread, or needs a lock that " +
+                        "a thread holds while it logs. Let it only read values that are at hand. This is told once " +
+                        "for each block",
                 )
             },
         ) ?: own

@@ -46,7 +46,8 @@ class BoundFieldsJvmTest {
     /** An instance of [ThrownFromNewLoader] from a class loader of its own, and so of a class of its own. */
     private fun newThrowableClass(): Throwable {
         val name = ThrownFromNewLoader::class.java.name
-        val bytes = checkNotNull(ThrownFromNewLoader::class.java.getResourceAsStream("/${name.replace('.', '/')}.class")).readBytes()
+        val file = ThrownFromNewLoader::class.java.getResource("/${name.replace('.', '/')}.class")
+        val bytes = checkNotNull(file).readBytes()
         val loader = object : ClassLoader(null) {
             override fun findClass(name: String): Class<*> = defineClass(name, bytes, 0, bytes.size)
         }
@@ -58,7 +59,9 @@ class BoundFieldsJvmTest {
         val expected = mapOf<String, Any?>("user" to "ada")
         repeat(200) { round ->
             val fields = BoundFields(emptyList()) + { expected }
-            fun read(): Map<String, Any?> = fields.with(emptyMap(), FieldsWait(ZERO, onWait = null), onThrow = {}, onSkip = {})
+            fun read(): Map<String, Any?> =
+                fields.with(emptyMap(), FieldsWait(ZERO, onWait = null), onThrow = {}, onSkip = {})
+
             val sameThread = AtomicReference<Map<String, Any?>>()
 
             // Reads at every depth until the stack is full, which so ends at another place in each round.
