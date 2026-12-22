@@ -148,7 +148,7 @@ private class GapEntry(val gap: Gap, val entry: LogEntry)
 public class InstalledSink internal constructor(
     /** The sink as it was configured. */
     public val sink: LogSink,
-    private val owner: Logger,
+    internal val owner: Logger,
     /** The sink's name, read once when it was configured. */
     public val name: String,
     config: SinkConfig,

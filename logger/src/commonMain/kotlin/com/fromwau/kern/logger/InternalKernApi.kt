@@ -31,11 +31,31 @@ public fun reportRenderingThrew(what: String, thrown: Throwable) {
     unownedRenderingReport.load()("$INTERNAL_TAG: could not render $what\n${thrown.stackTraceOrPlaceholder()}")
 }
 
+/**
+ * Says on standard error that the sink whose write or close runs on this thread [met] something the app should know of
+ * though no entry failed, such as `could not roll its file`. Each call writes a line, so the sink calls it once per
+ * trouble. Called from anywhere else, it writes there too, as [reportRenderingThrew] does.
+ */
+@InternalKernApi
+public fun reportBySink(met: String) {
+    val writer = currentWriter
+    if (writer != null) return writer.owner.reportFailure("sink \"${writer.name}\" $met")
+    unownedRenderingReport.load()("$INTERNAL_TAG: a sink $met")
+}
+
+/** A sink with settings of its own, which [Logger.configure] checks together with its capacity and its failures. */
+@InternalKernApi
+public interface CheckedSink : LogSink {
+    /** What is impossible about them, the reason of a [ConfigError.Invalid]; null for nothing. */
+    @InternalKernApi
+    public val settingsProblem: String?
+}
+
 private val unownedRenderingReport = AtomicReference<(String) -> Unit>(::reportToStandardErrorOrDrop)
 
 /**
- * For kern's own tests: runs [block] with what [reportRenderingThrew] writes outside a sink's write or close sent to
- * [report], not standard error.
+ * For kern's own tests: runs [block] with what [reportRenderingThrew] and [reportBySink] write outside a sink's write
+ * or close sent to [report], not standard error.
  */
 @InternalKernApi
 public fun <T> withRenderingReportsTo(report: (String) -> Unit, block: () -> T): T {

@@ -3,7 +3,7 @@ plugins {
 }
 
 description = "A log file sink for kern:logger: FileSink appends each entry to a file in one write, starts a new " +
-    "file when the old one is rotated or deleted, and reports every failure as kern:fs's typed FileError."
+    "file when the old one is rotated, deleted or full, and reports every failure as kern:fs's typed FileError."
 
 kotlin {
     compilerOptions {
@@ -23,6 +23,7 @@ kotlin {
         }
 
         commonTest.dependencies {
+            implementation(project(":fs-test"))
             implementation(project(":test-support"))
             implementation(project(":result-test"))
             implementation(libs.kotlinx.coroutines.test)
