@@ -238,6 +238,9 @@ public class Logger {
      * Called from inside a sink's write it cannot wait for that sink, which is reported as pending at once. On an
      * interrupted thread it waits for nothing and reports what each sink still has queued, keeping the interrupt.
      *
+     * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
+     * [timeout] has passed. A write that fails under Retry is tried once more at once.
+     *
      * ```kotlin
      * when (val flushed = Log.flush()) {
      *     Ok(Flushed.FullyWritten) -> Unit
@@ -250,17 +253,15 @@ public class Logger {
      *   [Flushed.StillQueued] with a [Pending] for each sink name that still holds entries: [Pending.GaveUp] with
      *   the failure of a Retry write, or [Pending.TimedOut] when the time ran out. An error only for a loss:
      *   [FlushError.Lost] with how many entries each name lost since the last flush or close, which this reports
-     *   once, and the sinks still holding entries. A sink removed by [configure] adds into the entry of its name. On
-     *   JS and Wasm, where a thread cannot block, [FlushError.CannotWait] at once; use [awaitFlushed] there.
+     *   once, and the sinks still holding entries. A sink removed by [configure] adds into the entry of its name.
      */
     public fun flush(timeout: Duration = 5.seconds): Result<Flushed, FlushError> {
         endHold()
-        val waited = waitedOn()
-        val sinks = waited.draining
-        val writer = currentWriter
-        val undrained = runBlockingOrNull { undrained(sinks, writer, timeout, retryFailureEndsWait = true) }
-            ?: if (threadsCanWait) waiting(sinks, writer) else return Err(FlushError.CannotWait)
-        return flushResult(waited.draining, undrained)
+        val deadline = TimeSource.Monotonic.markNow() + timeout
+        val drain = Drain(waitedOn().draining)
+        val undrained = runBlockingOrNull { drain.await(deadline, retryFailureEndsWait = true) }
+            ?: drain.writeHere(deadline)
+        return flushResult(drain.sinks, undrained)
     }
 
     /**
@@ -272,14 +273,14 @@ public class Logger {
      */
     public suspend fun awaitFlushed(timeout: Duration = 5.seconds): Result<Flushed, FlushError> {
         endHold()
-        val waited = waitedOn()
-        val writer = currentWriter
+        val deadline = TimeSource.Monotonic.markNow() + timeout
+        val drain = Drain(waitedOn().draining)
         // Off the caller's dispatcher, so the timeout runs in real time even under a test's virtual clock, and off
         // Dispatchers.Default, whose threads an app can hold past any timeout.
         val undrained = withContext(sinkDispatcher()) {
-            undrained(waited.draining, writer, timeout, retryFailureEndsWait = true)
+            drain.await(deadline, retryFailureEndsWait = true)
         }
-        return flushResult(waited.draining, undrained)
+        return flushResult(drain.sinks, undrained)
     }
 
     /**
@@ -288,8 +289,11 @@ public class Logger {
      * the sink's backoff until it is written or the time runs out; then the entries still queued are dropped,
      * counted in [SinkHealth.dropped], before the sink is closed. On an interrupted thread it waits for nothing, so
      * the same happens at once, and the interrupt stays set. Every sink stays configured and takes the next entry,
-     * so call this where your app exits, not to stop logging. On JS and Wasm it cannot wait, so whatever is still
-     * queued is dropped: call [awaitClosed] there.
+     * so call this where your app exits, not to stop logging.
+     *
+     * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
+     * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries
+     * of that sink still queued are dropped.
      *
      * @return `Ok` only when every sink wrote everything queued before the call, never lost an entry since it was
      *   added, and closed cleanly, so this result alone can set an exit status. Otherwise [CloseError] with each
@@ -302,13 +306,12 @@ public class Logger {
         endHold()
         val deadline = TimeSource.Monotonic.markNow() + timeout
         val waited = waitedOn(closing = true)
-        val sinks = waited.draining
-        val writer = currentWriter
-        val undrained = runBlockingOrNull { undrained(sinks, writer, timeout, retryFailureEndsWait = false) }
-            ?: waiting(sinks, writer)
-        val closed = sinks.map { sink ->
+        val drain = Drain(waited.draining)
+        val undrained = runBlockingOrNull { drain.await(deadline, retryFailureEndsWait = false) }
+            ?: drain.writeHere(deadline)
+        val closed = drain.sinks.map { sink ->
             val errors = when (sink) {
-                writer -> sink.closeErrors(SinkError.TimedOut(sink.queued))
+                in drain.callingHere -> sink.closeErrors(SinkError.TimedOut(sink.queued))
                 else -> sink.closeAfter(drained = sink !in undrained, deadline, once = sink in waited.retiring)
             }
             Named(sink.name, errors)
@@ -332,14 +335,13 @@ public class Logger {
         endHold()
         val deadline = TimeSource.Monotonic.markNow() + timeout
         val waited = waitedOn(closing = true)
-        val sinks = waited.draining
-        val writer = currentWriter
+        val drain = Drain(waited.draining)
         // Closing calls into each sink, which may block.
         val closed = withContext(dispatcher) {
-            val undrained = undrained(sinks, writer, timeout, retryFailureEndsWait = false)
-            sinks.map { sink ->
+            val undrained = drain.await(deadline, retryFailureEndsWait = false)
+            drain.sinks.map { sink ->
                 val errors = when (sink) {
-                    writer -> sink.closeErrors(SinkError.TimedOut(sink.queued))
+                    in drain.callingHere -> sink.closeErrors(SinkError.TimedOut(sink.queued))
                     else -> sink.awaitCloseAfter(drained = sink !in undrained, deadline, once = sink in waited.retiring)
                 }
                 Named(sink.name, errors)
@@ -529,30 +531,6 @@ public class Logger {
     }
 
     /**
-     * Waits for every sink of [sinks] but [writer], all within [timeout]; returns why each sink whose queue did not
-     * drain did not, [writer] among them when it is one of [sinks].
-     */
-    private suspend fun undrained(
-        sinks: List<InstalledSink>,
-        writer: InstalledSink?,
-        timeout: Duration,
-        retryFailureEndsWait: Boolean,
-    ): Map<InstalledSink, Pending> {
-        val deadline = TimeSource.Monotonic.markNow() + timeout
-        val waits = sinks.filter { it !== writer }.map { it.beginWait() }
-        return buildMap {
-            if (writer != null && writer in sinks) put(writer, Pending.TimedOut(writer.queued))
-            waits.forEach { wait ->
-                wait.sink.awaitDrained(wait, -deadline.elapsedNow(), retryFailureEndsWait)?.let { put(wait.sink, it) }
-            }
-        }
-    }
-
-    /** What a call that could not wait leaves undrained: [writer], and every sink with entries still queued. */
-    private fun waiting(sinks: List<InstalledSink>, writer: InstalledSink?): Map<InstalledSink, Pending> =
-        sinks.filter { it === writer || it.queued > 0 }.associateWith { Pending.TimedOut(it.queued) }
-
-    /**
      * The configured sinks, the removed ones still draining, and what the removed ones done draining lost; [closing]
      * also resets what the next flush reports of the latter.
      */
@@ -617,6 +595,26 @@ public class Logger {
     ) {
         /** What a flush or close waits for. */
         val draining: List<InstalledSink> = configured + retiring
+    }
+
+    /** One flush or close of [sinks], covering what is queued as it is made on the thread that calls it. */
+    private class Drain(val sinks: List<InstalledSink>) {
+        /** The sinks this call came from the inside of, which it must neither wait for nor call. */
+        val callingHere: List<InstalledSink> = InstalledSink.sinksCallingHere()
+        private val waits = sinks.filter { it !in callingHere }.map { it.beginWait() }
+
+        /** Waits for every sink's worker until [deadline]; returns why each sink whose queue did not drain did not. */
+        suspend fun await(deadline: TimeMark, retryFailureEndsWait: Boolean): Map<InstalledSink, Pending> =
+            undrained { it.sink.awaitDrained(it, deadline, retryFailureEndsWait) }
+
+        /** [await] where a thread cannot wait: writes each queue on this one. */
+        fun writeHere(deadline: TimeMark): Map<InstalledSink, Pending> =
+            undrained { it.sink.writeHere(it, deadline) }
+
+        private inline fun undrained(drain: (InstalledSink.Wait) -> Pending?): Map<InstalledSink, Pending> = buildMap {
+            sinks.filter { it in callingHere }.forEach { put(it, Pending.TimedOut(it.queued)) }
+            waits.forEach { wait -> drain(wait)?.let { put(wait.sink, it) } }
+        }
     }
 
     private class Held(val entry: LogEntry, val writer: InstalledSink?)
@@ -730,7 +728,7 @@ private fun MutableMap<String, Long>.add(name: String, count: Long) {
 /** The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure]. */
 public val Log: Logger = Logger()
 
-private val SinkFailure.backoff: Duration
+internal val SinkFailure.backoff: Duration
     get() = when (this) {
         is SinkFailure.Drop -> backoff
         is SinkFailure.Retry -> backoff

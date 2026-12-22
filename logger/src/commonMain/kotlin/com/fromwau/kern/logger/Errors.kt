@@ -62,7 +62,7 @@ public sealed interface ConfigError : ResultError {
     ) : ConfigError
 }
 
-/** Why [Logger.flush] or [Logger.awaitFlushed] returned an error: entries were lost, or the call could not wait. */
+/** Why [Logger.flush] or [Logger.awaitFlushed] returned an error: entries were lost. */
 public sealed interface FlushError : ResultError {
     /**
      * Entries were lost since the last flush or close.
@@ -78,12 +78,6 @@ public sealed interface FlushError : ResultError {
         val lost: Map<String, Long>,
         val stillQueued: Map<String, Pending>,
     ) : FlushError
-
-    /**
-     * The blocking [Logger.flush] cannot wait on JS and Wasm, which have one thread. The hold, if any, has ended;
-     * call [Logger.awaitFlushed] to wait.
-     */
-    public data object CannotWait : FlushError
 }
 
 /**

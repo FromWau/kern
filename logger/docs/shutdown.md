@@ -78,7 +78,6 @@ Log.flush().onError { error ->
         is FlushError.Lost -> error.lost.forEach { (val name = key, val count = value) ->
             System.err.println("$name lost $count")
         }
-        FlushError.CannotWait -> Unit
     }
 }
 ```
@@ -107,6 +106,16 @@ check. It is false for `StillQueued`, where nothing is lost but some entries are
 ```kotlin
 val everythingWritten = Log.flush() == Ok(Flushed.FullyWritten)
 ```
+
+## On JS and Wasm
+
+A thread cannot wait there, so `flush()` and `close()` write the queues themselves on the calling thread, before they
+return. Your `main` can end with `Log.close()` as it does on the JVM.
+
+- A `Retry` write that fails is tried once more at once, without its backoff. When that fails too, `flush` reports
+  `GaveUp` and keeps the entries for the sink's next retry. `close` drops them and reports `TimedOut`.
+- Once `timeout` has passed no further write starts. `Duration.ZERO` writes nothing.
+- Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 
 ## What flush and close count
 

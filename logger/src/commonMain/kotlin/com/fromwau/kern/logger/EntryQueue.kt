@@ -85,6 +85,10 @@ internal class EntryQueue(
     val newest: Long
         get() = lock.withLock { newestPosition }
 
+    /** Whether a batch is taken and not yet settled. */
+    val isTaken: Boolean
+        get() = taken.load() != null
+
     /** Whether every entry up to the position [target] was written or dropped. */
     fun isSettled(target: Long): Boolean = lock.withLock {
         val oldest = taken.load()?.firstPosition ?: oldestLine()?.first?.position

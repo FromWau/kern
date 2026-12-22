@@ -26,9 +26,6 @@ internal expect fun sinkDispatcher(): CoroutineDispatcher
  */
 internal expect fun <T> runBlockingOrNull(block: suspend () -> T): T?
 
-/** Whether a thread may block at all: false on JS and Wasm, where [runBlockingOrNull] always returns null. */
-internal expect val threadsCanWait: Boolean
-
 /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
 internal expect var currentWriter: InstalledSink?
 
