@@ -399,7 +399,7 @@ internal class PathReach(
         becameLink(lookups)?.let { return it }
         if (!namesPlaces) return null
         val now = lookups.realPath(path).getOrElse { return it }
-        val still = if (viaLink) mayRead(now) else now == place
+        val still = if (viaLink) mayRead(now) else now.inOneForm() == place?.inOneForm()
         return if (still) null else FileError.FolderReplaced(folder())
     }
 
@@ -417,7 +417,7 @@ internal class PathReach(
                 is Result.Success -> FolderOpening.Skipped(WalkSkip.Changed)
             }
         }
-        val still = (now == place || !namesPlaces) && (viaLink || !lookups.isLink(path))
+        val still = (!namesPlaces || now.inOneForm() == place.inOneForm()) && (viaLink || !lookups.isLink(path))
         return if (still) null else FolderOpening.Skipped(WalkSkip.Changed)
     }
 
@@ -452,7 +452,7 @@ private class PathWalkFolder(
         val resolved = if (namesPlaces) lookups.resolvedFrom(real, entry) else null
         // A link may spell what it leads to in another case, which only the system can put right.
         val spelled = resolved?.takeIf {
-            spellFiles || it.info.type == FileType.Directory || placeFiles && !it.path.startsWith(rootPlace)
+            spellFiles || it.info.type == FileType.Directory || placeFiles && !it.path.isAtOrBelow(rootPlace)
         }?.let { lookups.realOrNull(it.path) }
         val place = spelled ?: resolved?.path ?: lookups.realOrNull(entry)
         val led = resolved?.let { Ok(it.info) } ?: lookups.info(place ?: entry)

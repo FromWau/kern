@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Component
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.WindowsPrefix
 import com.fromwau.kern.path.toWideString
@@ -115,6 +116,24 @@ internal fun Path.isVerbatim(): Boolean = when ((components().firstOrNull() as? 
     is WindowsPrefix.Verbatim, is WindowsPrefix.VerbatimDisk, is WindowsPrefix.VerbatimUnc -> true
     else -> false
 }
+
+/**
+ * This real path in the form two of them are compared in: `\\?\C:\x` as `C:\x` and `\\?\UNC\server\share\x` as
+ * `\\server\share\x`, so what is in a folder is told to be there in whichever form Windows named each. It is not for
+ * a call, since Windows may read a name behind `\\?\` differently without it.
+ */
+internal fun Path.inOneForm(): Path {
+    if (flavour != Flavour.Windows) return this
+    val spelled = windowsSpelling()
+    return when ((components().firstOrNull() as? Component.Prefix)?.prefix) {
+        is WindowsPrefix.VerbatimDisk -> Path(spelled.removePrefix(VERBATIM_PREFIX), flavour)
+        is WindowsPrefix.VerbatimUnc -> Path("\\\\" + spelled.removePrefix(VERBATIM_UNC_PREFIX), flavour)
+        else -> this
+    }
+}
+
+/** Whether this real path is [folder] or below it, both compared [inOneForm]. */
+internal fun Path.isAtOrBelow(folder: Path): Boolean = inOneForm().startsWith(folder.inOneForm())
 
 /** The `FILE_ATTRIBUTE_*` bits fs decides on, by Windows' numbers. */
 internal enum class WindowsAttribute(val bit: UInt) {

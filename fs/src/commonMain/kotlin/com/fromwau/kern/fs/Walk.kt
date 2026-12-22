@@ -238,10 +238,13 @@ internal object SystemLookups : WalkLookups {
  */
 private class WalkRules(
     val symlinks: Symlinks,
-    val excluded: Set<Path>,
+    exclude: Set<Path>,
     val enter: (WalkEntry.Folder) -> Boolean,
     val lookups: WalkLookups,
 ) {
+    private val excluded = exclude.mapTo(mutableSetOf()) { it.inOneForm() }
+    val excludesNothing: Boolean = excluded.isEmpty()
+
     /** Why the walk does not enter [folder], which is at [place], or null when it does. */
     fun refusal(
         folder: WalkEntry.Folder,
@@ -252,17 +255,20 @@ private class WalkRules(
         else -> null
     }
 
-    /** The names of the paths in [excluded], which a file that is no link must have to be one of them. */
+    /** The names of what is excluded, which a file that is no link must have to be one of them. */
     val excludedNames = excluded.mapTo(mutableSetOf()) { it.nameOrEmpty() }
 
     private val excludedIn = excluded.groupBy({ it.folderOrNull() }, { it.nameOrEmpty() })
         .mapValues { ExcludedNames(it.value.toSet()) }
 
-    /** The names of the paths in [excluded] that are in the folder [place] is in, or null for none. */
-    fun excludedBeside(place: Path): ExcludedNames? = excludedIn[place.folderOrNull()]
+    /** The names of what is excluded in the folder [place] is in, or null for none. */
+    fun excludedBeside(place: Path): ExcludedNames? = excludedIn[place.inOneForm().folderOrNull()]
 
-    /** Whether [place] is a path in [excluded] or below one. */
-    fun isExcluded(place: Path): Boolean = excluded.any { place.startsWith(it) }
+    /** Whether [place] is excluded itself. */
+    fun isExcludedItself(place: Path): Boolean = place.inOneForm() in excluded
+
+    /** Whether [place] is excluded itself or below what is. */
+    fun isExcluded(place: Path): Boolean = place.inOneForm().let { at -> excluded.any { at.startsWith(it) } }
 }
 
 /** One entry [walkTopDown] reached, at [path]: a folder root joined with [relative], or a file root itself. */
@@ -435,7 +441,7 @@ private fun walkFrom(
         val reach = if (listed.held) {
             HeldReach(root, rules.lookups)
         } else {
-            PathReach(root, rules.lookups, spellFiles = rules.excluded.isNotEmpty())
+            PathReach(root, rules.lookups, spellFiles = !rules.excludesNothing)
         }
         Walk(root, rules, reach).steps(entries).iterator()
     }
@@ -455,8 +461,9 @@ private class Walk(
     private val linkedFolders = ArrayDeque<PendingLink>()
 
     /**
-     * Where each folder walked so far really is, and the relative path it was walked under, null for the root, so one
-     * reached again through a link is recognised. Null where no link is followed: nothing else reaches a folder twice.
+     * Where each folder walked so far really is, [inOneForm], and the relative path it was walked under, null for the
+     * root, so one reached again through a link is recognised. Null where no link is followed: nothing else reaches a
+     * folder twice.
      */
     private var entered: MutableMap<Path, Path?>? = null
 
@@ -469,7 +476,7 @@ private class Walk(
             return@sequence
         }
         val place = folder.place
-        entered = if (rules.symlinks.followsLinks()) mutableMapOf(place to null) else null
+        entered = if (rules.symlinks.followsLinks()) mutableMapOf(place.inOneForm() to null) else null
         linksStayIn = place.takeIf { rules.symlinks == Symlinks.Inside }
         yieldSteps(looked(folder, entry = null, listed = callTime))
         while (true) {
@@ -486,7 +493,7 @@ private class Walk(
                     yield(Err(WalkFailure(next.entry.path, next.entry.relative, opening.error)))
                 }
                 is FolderOpening.Skipped -> {
-                    entered?.remove(next.place)
+                    entered?.remove(next.place.inOneForm())
                     yield(Ok(WalkEntry.Skipped(next.entry.path, next.entry.relative, opening.why)))
                 }
             }
@@ -580,7 +587,7 @@ private class Walk(
                 // By name first, so a file no excluded path could be is asked nothing more.
                 entry.nameOrEmpty() !in rules.excludedNames -> file
                 becameLink(entry) -> WalkStep.Skip(WalkSkip.Changed)
-                at in rules.excluded -> WalkStep.Skip(WalkSkip.Excluded)
+                rules.isExcludedItself(at) -> WalkStep.Skip(WalkSkip.Excluded)
                 else -> file
             }
             FileType.Directory -> folderStep(WalkEntry.Folder(entry, relative), at, viaLink = false)
@@ -602,7 +609,7 @@ private class Walk(
                 else -> linkItself(entry)
             }
         }
-        val byPlace = linksStayIn != null || rules.excluded.isNotEmpty()
+        val byPlace = linksStayIn != null || !rules.excludesNothing
         val led = when (val followed = follow(entry, placeFiles = byPlace)) {
             is Followed.Led -> followed
             is Followed.Failed -> return followed.error.failedFollowStep()
@@ -639,7 +646,7 @@ private class Walk(
         return reach.isSpellingOf(place, beside)
     }
 
-    private fun staysIn(place: Path): Boolean = linksStayIn?.let { place.startsWith(it) } ?: true
+    private fun staysIn(place: Path): Boolean = linksStayIn?.let { place.isAtOrBelow(it) } ?: true
 
     private fun mayReadAt(place: Path): Boolean = staysIn(place) && !rules.isExcluded(place)
 
@@ -662,10 +669,11 @@ private class Walk(
         viaLink: Boolean,
     ): WalkStep {
         val walked = entered
-        if (walked != null && place in walked) return WalkStep.Skip(WalkSkip.AlreadyEntered(walked[place]))
+        val at = place.inOneForm()
+        if (walked != null && at in walked) return WalkStep.Skip(WalkSkip.AlreadyEntered(walked[at]))
         rules.refusal(folder, place)?.let { return WalkStep.Skip(it) }
         // Recorded only once entered, so a folder refused above is still walked under the next path that reaches it.
-        walked?.put(place, folder.relative)
+        walked?.put(at, folder.relative)
         return WalkStep.Folder(folder, place, viaLink)
     }
 }

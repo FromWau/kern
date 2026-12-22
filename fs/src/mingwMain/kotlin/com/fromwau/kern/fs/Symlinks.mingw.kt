@@ -304,7 +304,7 @@ internal actual fun realPath(path: Path): Path {
             }
             onOwnDrive ?: throw windowsFailure(error, path)
         }
-        return Path(userSpelling(final, ::fullPathOrNull))
+        return Path(plainSpelling(final, ::fullPathOrNull))
     } finally {
         CloseHandle(handle)
     }

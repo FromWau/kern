@@ -1258,7 +1258,7 @@ public class Writer internal constructor(
             path
         }
         // Through a missing folder, or with a last name `..`, the rest keeps a `..`, which can climb out of the root.
-        val below = real.relativeToOrNull(root)
+        val below = real.inOneForm().relativeToOrNull(root.inOneForm())
             ?.takeIf { Component.ParentDir !in it.components() }
             ?.writerName()
             ?.takeUnless { it.isEmpty() }

@@ -233,6 +233,33 @@ class WindowsRulesTest {
     fun `a file owned by neither the user nor the default owner of the token is not owned by this process`() {
         assertFalse(ownedByToken("other", user = "runner", defaultOwner = "Administrators") { a, b -> a == b })
     }
+
+    @Test
+    fun `a real path is below another whichever of them is verbatim`() {
+        val forms = listOf(
+            listOf("C:\\x", "\\\\?\\C:\\x"),
+            listOf("\\\\server\\share", "\\\\?\\UNC\\server\\share"),
+        )
+        for (folders in forms) for (folder in folders) for (other in folders) {
+            val above = Path(folder, Flavour.Windows)
+
+            assertTrue(Path("$other\\a.\\b", Flavour.Windows).isAtOrBelow(above), "$other below $folder")
+            assertTrue(Path(other, Flavour.Windows).isAtOrBelow(above), "$other at $folder")
+            assertEquals(above.inOneForm(), Path(other, Flavour.Windows).inOneForm())
+        }
+        val drive = Path("\\\\?\\C:\\x", Flavour.Windows)
+        assertFalse(Path("C:\\xy", Flavour.Windows).isAtOrBelow(drive))
+        assertFalse(Path("\\\\C:\\x", Flavour.Windows).isAtOrBelow(drive))
+    }
+
+    @Test
+    fun `a path of a volume without a letter and a path of another system keep their form`() {
+        for (volume in listOf("\\\\?\\Volume{01234567}\\x", "\\\\.\\COM3", "C:\\x")) {
+            assertEquals(Path(volume, Flavour.Windows), Path(volume, Flavour.Windows).inOneForm())
+        }
+        val posix = Path("\\\\?\\C:\\x", Flavour.Posix)
+        assertEquals(posix, posix.inOneForm())
+    }
 }
 
 /** Where a link on drive C is, as `GetFullPathNameW` names it. */
