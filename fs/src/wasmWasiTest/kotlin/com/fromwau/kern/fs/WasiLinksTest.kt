@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -49,10 +50,13 @@ class WasiLinksTest {
         assertEquals(LinkPlace(null, OsString("link/")), linkPlace(OsString("link/")))
     }
 
+    // A byte under PATH_MAX; Windows keeps it twice in UTF-16 in a 16,384-byte reparse buffer after a 20-byte header.
+    private val longestLinkTarget: Int
+        get() = if (testHostOs == HostOs.Windows) (16_384 - 20) / 4 else hostPathMaxBytes - 1
+
     @Test
     fun `a link target as long as the host holds reads back whole`() {
-        // 4095 bytes on Linux; an Apple host holds at most 1023, still past the first read's 256.
-        val target = "a/".repeat(hostPathMaxBytes / 2 - 1) + "a"
+        val target = "a/".repeat(longestLinkTarget / 2) + "a"
         val link = (dir / "link").symlinkHolding(target)
 
         assertEquals(OsString(target), readLinkTarget(link))
