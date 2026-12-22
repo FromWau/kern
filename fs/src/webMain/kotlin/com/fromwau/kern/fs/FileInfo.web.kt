@@ -35,8 +35,8 @@ private inline fun <T> nodeLookup(
 /**
  * This failure of a lookup, or on a Windows [os] for a not-found the cause [walk] finds: libuv answers ENOENT there
  * for links that go round, as its stat treats a missing name as final, and for a link above the root, which Windows
- * refuses with `ERROR_INVALID_REPARSE_DATA`. A lookup that succeeds reads no link, nor does a missing name in a folder
- * reached through none, which [walk] would read one link per name to find no cause for.
+ * refuses with `ERROR_INVALID_REPARSE_DATA`. A lookup that succeeds reads no link, nor does one that is
+ * [missingWithNoLinkOnTheWay].
  */
 internal fun OsCallFailure.withLinkFailureOn(
     os: HostOs,
@@ -50,7 +50,7 @@ internal fun OsCallFailure.withLinkFailureOn(
 
 /**
  * Whether this path, read by its names as Windows reads it, is a missing name in a folder that is its own real path,
- * so no link is on the way: two calls, where the walk reads one link per name.
+ * so no link is on the way. Cheaper than [windowsLinkFailure], which reads a link per name.
  */
 private fun Path.missingWithNoLinkOnTheWay(): Boolean = try {
     val named = fromWorkingDirectory().byNames()

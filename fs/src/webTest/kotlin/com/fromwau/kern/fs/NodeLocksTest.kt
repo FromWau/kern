@@ -216,8 +216,8 @@ private fun spawnHolder(
     })()""",
 )
 
-// On Windows python3 may be a launcher whose interpreter is a child of its own, so the whole tree is ended, and before
-// the launcher: once that is gone, taskkill cannot find its children.
+// On Windows python3 may be a launcher whose interpreter is a child of its own. taskkill ends both, but finds the child
+// only while the launcher still runs, so the launcher is not killed first.
 private fun killHolder(child: JsAny): Unit =
     if (hostOs == HostOs.Windows) killTree(child) else killProcess(child)
 
