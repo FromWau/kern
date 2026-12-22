@@ -168,6 +168,19 @@ class FsTestTest {
     }
 
     @Test
+    fun `chmod and setModifiedAt of a file named with a trailing separator are NotFound and change nothing`() {
+        val file = dir / "a.txt"
+        file.writeText("a").assertSuccess()
+        val before = file.info().assertSuccess()
+        val slashed = Path("$file/")
+
+        assertEquals(Err(FileError.NotFound(slashed)), slashed.setModifiedAt(Instant.parse("2001-02-03T04:05:06Z")))
+        assertEquals(Err(FileError.NotFound(slashed)), slashed.chmod(0b100_000_000))
+        val after = file.info().assertSuccess()
+        assertEquals(listOf(before.modifiedAt, before.permissions), listOf(after.modifiedAt, after.permissions))
+    }
+
+    @Test
     fun `setModifiedAt of nothing is NotFound and of a path holding a NUL InvalidName`() {
         val at = Instant.parse("2001-02-03T04:05:06Z")
         val withNul = Path("${dir / "a.txt"}\u0000b")

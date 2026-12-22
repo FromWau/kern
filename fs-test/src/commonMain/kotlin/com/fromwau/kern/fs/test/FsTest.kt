@@ -7,6 +7,7 @@ import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createHardLink
 import com.fromwau.kern.fs.createSymlink
+import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.of
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.fs.permissions
@@ -19,6 +20,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
@@ -163,6 +165,8 @@ public fun Path.setModifiedAt(at: Instant): EmptyResult<FileError> = changed { s
 @OptIn(InternalKernApi::class)
 private inline fun Path.changed(change: () -> Unit): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }
+    // Settled before the change: java.nio drops the separator, and would change the file.
+    if (hasTrailingSeparator && info().errorOrNull() is FileError.NotFound) return Err(FileError.NotFound(this))
     return try {
         change()
         Ok(Unit)
