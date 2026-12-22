@@ -102,6 +102,37 @@ class WalkSwappedFolderTest {
     }
 
     @Test
+    fun `a root that is a file is not read through a link put there since`() {
+        val root = (dir / "file").writeRaw("file")
+        val out = (dir / "out").writeRaw("outside")
+        val file = root.walkTopDown().assertSuccess().single().assertSuccess() as WalkEntry.File
+        assertEquals(Ok("file"), file.readText())
+
+        fileCalls.delete(root, mustExist = true)
+        createLink(root, Path("out"))?.let { throw it }
+
+        assertEquals(Err(FileError.NotRegularFile(root, FileType.Symlink)), file.readText())
+        val linked = root.walkTopDown().assertSuccess().single().assertSuccess() as WalkEntry.File
+        assertEquals(Ok(out.readRaw()), linked.readText())
+        deleteLink(root)?.let { throw it }
+    }
+
+    @Test
+    fun `a file whose folder moved is gone and one whose folder is another by now is read there`() {
+        val folder = dir / "root" / "a"
+        createDirectoriesRaw(folder)
+        (folder / "f").writeRaw("f")
+        val file = (dir / "root").walkTopDown().assertSuccess().firstNotNullOf { it.assertSuccess() as? WalkEntry.File }
+
+        fileCalls.move(folder, dir / "moved")
+        assertEquals(Err(FileError.NotFound(folder / "f")), file.readText())
+
+        createDirectoriesRaw(folder)
+        (folder / "f").writeRaw("another")
+        assertEquals(Ok("another"), file.readText())
+    }
+
+    @Test
     fun `a root given by a link that leads elsewhere by the iteration is walked by the names listed before`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         for ((val folder = first, val name = second) in listOf("v1" to "one", "v2" to "two")) {

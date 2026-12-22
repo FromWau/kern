@@ -117,8 +117,9 @@ internal fun Path.walkTopDownWith(
     val rules = WalkRules(symlinks, excluded, enter, lookups)
     return when (found.type) {
         FileType.Regular -> {
-            val relative = Path("").entry(nameOrEmpty())
-            Ok(sequenceOf(Ok(fileEntry(relative, found, viaLink = lookups.isLink(this)))))
+            val seen = SeenFile(this, this, this, viaLink = lookups.isLink(this)) { true }
+            val file = fileEntry(Path("").entry(nameOrEmpty()), found, seen.viaLink)
+            Ok(sequenceOf(Ok(file.also { it.openSeen = seen::openByPath })))
         }
         FileType.Directory -> walkFrom(this, rules)
         else -> Err(FileError.NotRegularFile(this, found.type))
@@ -278,19 +279,23 @@ public sealed interface WalkEntry {
         val modifiedAt: Instant,
         val viaLink: Boolean,
     ) : WalkEntry {
-        /** Opens the file where the walk saw it; null for one no walk of a folder yielded, which is read by [path]. */
+        /** Opens the file where the walk saw it; null for one no walk yielded, which is read by [path]. */
         internal var openSeen: (() -> Result<FileSource, FileError>)? = null
 
         /**
          * Opens the file for reading where the walk saw it. A folder or the file itself swapped for a link since then
          * is never followed, as reading [path] would, so under [Symlinks.Inside], [Symlinks.AsLinks] and
-         * [Symlinks.NoLinks] what is read is inside the root the walk was given. Where the walk holds no folder open,
-         * as [walkTopDown] says, that is asked before and after the open, and a swap undone in between goes unnoticed.
-         * An entry made by its constructor or `copy` is read by its [path].
+         * [Symlinks.NoLinks] what is read is inside the root the walk was given. Another file there by now, or one in
+         * another folder there, is read in its place. Where the walk holds no folder open, as [walkTopDown] says, all
+         * this is asked before and after the open, and a swap undone in between goes unnoticed.
          *
-         * @return the open file; [FileError.NotFound] when it is gone, [FileError.NotRegularFile] when a link or
-         *   anything else that is no file is there by now, [FileError.FolderReplaced] when its folder was swapped or
-         *   moved, or [FileError.Inaccessible].
+         * The entry of a root that is a file itself is opened by its [path], no link followed at its name unless one
+         * was there when the walk was made. An entry made by its constructor or `copy` is read by its [path], wherever
+         * that leads.
+         *
+         * @return the open file; [FileError.NotFound] when it is gone, or its folder was moved or removed;
+         *   [FileError.NotRegularFile] when a link or anything else that is no file is there by now;
+         *   [FileError.FolderReplaced] when its folder is a link or a file by now; or [FileError.Inaccessible].
          */
         public fun openRead(): Result<ReadFile, FileError> = openSource().map { SourceReadFile(path, it) }
 

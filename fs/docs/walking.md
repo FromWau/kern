@@ -330,8 +330,11 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
   before and after it lists it. A folder swapped for a link and back between two of those questions can still show
   names and sizes from outside the root.
 - `File.openRead()`, `readText()` and `readBytes()` open a file where the walk saw it, in its folder and through no
-  link. A folder swapped or moved since is `FolderReplaced`, a link now at the name is `NotRegularFile`, and a file
-  gone is `NotFound`. Where folders are reached by path, that is asked before and after the open, with the same limit.
+  link. A folder that is a link by now is `FolderReplaced`, and a link now at the name is `NotRegularFile`. A file gone,
+  or one whose folder was moved or removed, is `NotFound`. Another file or folder there by now is read in its place.
+- Where folders are reached by path, that is asked before and after the open, with the same limit.
+- The `File` of a root that is a file is opened by its `path`. A link is followed there only if the root was one when
+  the walk was made.
 - A `File` you make or `copy()` yourself is read by its `path`, whatever is there by then.
 - A folder whose real path is past `PATH_MAX`, reached by a shorter path through a link or as the working directory, is
   walked like any other where folders are held open, and `Inside` and `exclude` hold there too. Elsewhere it is the

@@ -229,6 +229,13 @@ private fun SeenFile.openFailure(failure: Exception): FileError = when {
     else -> path.lookupFailure(failure)
 }
 
+/** Opens this file by its path, a link at its name followed only where the walk followed one there. */
+internal fun SeenFile.openByPath(): Result<FileSource, FileError> = try {
+    Ok(openFileSource(path, followLinks = viaLink))
+} catch (e: Exception) {
+    Err(openFailure(e))
+}
+
 /** The open file [file], with the [folder] it was opened in, held for as long. */
 private class SourceInFolder(
     private val file: FileSource,
@@ -339,11 +346,7 @@ internal class PathReach(
     // Asked before the open and after it, as for a folder, so what is read is what was there in between.
     override fun openFile(file: SeenFile): Result<FileSource, FileError> {
         file.movedError()?.let { return Err(it) }
-        val opened = try {
-            openFileSource(file.path, followLinks = file.viaLink)
-        } catch (e: Exception) {
-            return Err(file.openFailure(e))
-        }
+        val opened = file.openByPath().getOrElse { return Err(it) }
         val moved = file.movedError() ?: return Ok(opened)
         opened.closeQuietly()
         return Err(moved)
