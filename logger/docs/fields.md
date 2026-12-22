@@ -57,11 +57,14 @@ No entry is lost for this. One without the fields of a block has
 and those of the blocks that did run. When one block uses up the 100 ms, the call no longer waits for the next ones: it
 skips each that another thread is running at that moment, and runs the others.
 
+The 100 ms are the time of one log call. An entry that a block logs itself has 100 ms of its own, so the call around it
+can take several times that. A pause of the whole program longer than 100 ms, such as a long garbage collection, can cost
+an entry these fields too.
+
 Kern cannot help with a block that waits for other threads in every case. These can still hang your app:
 
 - The block waits for work on the pool it is logged from, and that pool has three threads or fewer. All of them can then
   be inside the block.
-- The block waits for a thread that itself waits for a `fields` block.
 - The block makes a new logger each time, with a new block that does the same on yet another thread.
 
 A run that hangs costs each call on another thread the 100 ms at first. From a second after a call first gave up on it,
