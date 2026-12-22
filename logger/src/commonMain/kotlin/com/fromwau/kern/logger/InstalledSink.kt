@@ -119,7 +119,7 @@ public class InstalledSink internal constructor(
     public val name: String,
     config: SinkConfig,
     private val onFailure: SinkFailure,
-    capacity: Int,
+    private val capacity: Int,
     drop: DropPolicy,
     private val predecessor: Job?,
 ) {
@@ -397,6 +397,10 @@ public class InstalledSink internal constructor(
                 val _ = wake.trySend(Unit)
             }
             Offered.Dropped -> signalProgress()
+            Offered.DroppedFirst -> {
+                signalProgress()
+                owner.reportFirstDropLater(name, "sink \"$name\" drops entries: its queue of $capacity is full")
+            }
         }
     }
 
@@ -426,6 +430,7 @@ public class InstalledSink internal constructor(
         countLost(lost.count)
         lock.withLock { gap = lost.plus(gap) }
         updateHealth { it.copy(dropped = it.dropped + lost.count) }
+        owner.reportFirstDrop(name, "sink \"$name\" lost ${entries(lost.count)} it had taken")
     }
 
     /** Reports what [what] threw while this sink rendered an entry, unless this sink reported the same before. */
@@ -584,7 +589,17 @@ public class InstalledSink internal constructor(
         } finally {
             lock.withLock { abandoning-- }
         }
-        return lock.withLock { droppedByClose - before + queue.unsettled(target) }.toInt()
+        var dropped = 0L
+        var running = 0
+        lock.withLock {
+            dropped = droppedByClose - before
+            running = queue.unsettled(target)
+        }
+        // A failing sink has said so on standard error already.
+        if (dropped > 0 && mutableHealth.value.failingSince == null) {
+            owner.reportFirstDrop(name, "sink \"$name\" dropped ${entries(dropped)}: a close ran out of time")
+        }
+        return dropped.toInt() + running
     }
 
     /**
@@ -634,6 +649,8 @@ public class InstalledSink internal constructor(
             if (!endWrite(write)) return giveUpInSink(batch)
             if (error == null) {
                 if (mutableHealth.value.failingSince != null) updateHealth { it.copy(failingSince = null) }
+                // What was dropped while this write ran counts before the write does as a recovery.
+                if (queue.hasDropped) foldOverflow()
                 owner.wroteSuccessfully(name)
                 return settle(batch)
             }
@@ -745,18 +762,23 @@ public class InstalledSink internal constructor(
      * and the sink is [SinkState.Done.Abandoned]. False when [write] has returned meanwhile.
      */
     private fun abandonIfRunning(write: Write, removal: Long): Boolean {
-        val abandoned = lifeLock.withLock {
+        val lost = lifeLock.withLock {
             val draining = life as? Life.Running.Draining
             if (draining?.removal != removal) return true
             if (draining.write !== write) return false
+            val lost = queue.size
             loseAll(write.batch)
             queue.end()
             signalProgress()
             moveTo(Life.Done.Abandoned)
             stallWatch = null
-            true
+            lost
         }
-        if (abandoned) owner.pruneDone()
+        owner.pruneDone()
+        owner.reportFirstDrop(
+            name,
+            "sink \"$name\" was let go of in a write that does not return: ${entries(lost.toLong())} lost",
+        )
         return true
     }
 
@@ -857,6 +879,7 @@ public class InstalledSink internal constructor(
             gap = dropped.plus(gap)
             updateHealth { it.copy(dropped = it.dropped + dropped.count) }
         }
+        owner.stillDropping(name)
     }
 
     /** Takes the pending gap, what a full queue dropped included, leaving none. */

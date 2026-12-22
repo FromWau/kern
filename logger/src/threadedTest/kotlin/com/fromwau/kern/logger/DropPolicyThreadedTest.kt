@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -278,5 +279,53 @@ class DropPolicyThreadedTest {
         eventually { installed.state.value == SinkState.Done.Closed }
         assertEquals(listOf("first", "queued", "waiting"), sink.messages)
         assertEquals(0, sink.writesAfterClose)
+    }
+
+    @Test
+    fun `a log call that drops does not wait for standard error`() = runTest {
+        val reporting = Gate()
+        logger.reportFailuresTo {
+            reporting.open()
+            release.await(20.seconds)
+        }
+        val _ = fullSink(drop = DropPolicy.LeastSevere)
+
+        val waited = took { log.i { "drops" } }
+
+        assertTrue(waited < 2.seconds, "the call waited $waited")
+        withContext(Dispatchers.Default) { reporting.await() }
+    }
+
+    @Test
+    fun `the quiet time of a drop report counts from the last drop and not from the first`() = runTest {
+        val reports = mutableListOf<String>()
+        val logger = testLogger(reports)
+        logger.dropReportQuiet = 400.milliseconds
+        (val installed) = fullSink(drop = DropPolicy.LeastSevere, logger = logger)
+        logger.tag("app").i { "drops and is reported" }
+        realDelay(500.milliseconds)
+        logger.tag("app").i { "drops while the write still hangs" }
+        release.open()
+        eventually { installed.queued == 0 }
+
+        logger.reportFirstDrop(installed.name, "again")
+
+        assertEquals(1, reports.size, "$reports")
+    }
+
+    @Test
+    fun `an abandoned sink and a close that ran out of time each say what was lost`() = runTest {
+        val reports = mutableListOf<String>()
+        val logger = testLogger(reports, retireTimeout = 200.milliseconds)
+        (val sink = sink, val slow = installed) = fullSink("slow", DropPolicy.LeastSevere, logger)
+        val _ = withContext(Dispatchers.Default) { slow.close(50.milliseconds) }
+        assertEquals(listOf("kern.logger: sink \"slow\" dropped 1 entry: a close ran out of time"), reports.toList())
+
+        logger.removeOrFail(sink)
+        val _ = fullSink("hung", DropPolicy.LeastSevere, logger)
+        logger.removeAll()
+
+        val line = "kern.logger: sink \"hung\" was let go of in a write that does not return: 2 entries lost"
+        eventually { logger.draining.value.isEmpty() && reports.toList().contains(line) }
     }
 }

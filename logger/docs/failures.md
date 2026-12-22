@@ -139,6 +139,19 @@ Later failures under that name only count in `health`, until a sink of that name
 is reported again. A reload that builds a failing sink anew under the same name does not repeat the line. If standard
 error itself throws, that one line is lost and the logger goes on.
 
+The first entry a sink drops is reported in one line too, since an entry lost to a full queue is no failed write:
+
+```
+kern.logger: sink "file:/var/log/app.log" drops entries: its queue of 10000 is full
+```
+
+The line also comes for entries a sink lost by itself, for those of an [abandoned](your-own-sink.md#a-write-that-hangs)
+sink, and for those a close gave up on. A failed write that costs its entry has its failure line and gets no second one.
+
+Later drops under that name add no line. The next one is reported again once a sink of that name has written an entry
+after a minute without any drop. So a sink that drops in bursts gets one line, not one per burst. The count is in
+`health`, and in the warning above.
+
 ## Details
 
 - Entries a full queue drops show in `health` once the sink takes its next entry or a flush or close starts. Reading

@@ -1186,7 +1186,7 @@ class ThreadedTest {
         eventually { sink.closes == 1 }
 
         assertEquals(SinkHealth(dropped = 3), installed.health.value)
-        assertEquals(emptyList(), reports)
+        assertEquals(emptyList(), reports.filter { it.contains("failed") })
         assertEquals(Err(CloseError(mapOf("hung" to listOf(SinkError.Lost(3))))), logger.awaitClosed(5.seconds))
     }
 

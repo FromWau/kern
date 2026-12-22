@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -27,9 +28,14 @@ import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.plusAssign
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+
+/** How long a sink must have dropped nothing before its next drop is reported on standard error again. */
+private val DROP_REPORT_QUIET: Duration = 1.minutes
 
 /** How many entries [Logger.holdUntilConfigured] holds; past that the oldest give way. */
 private const val MAX_HELD = 1024
@@ -65,6 +71,9 @@ public class Logger {
     @Volatile
     internal var retireTimeout: Duration = 5.seconds
 
+    @Volatile
+    internal var dropReportQuiet: Duration = DROP_REPORT_QUIET
+
     // Not Dispatchers.Default, whose threads an app can hold: a worker or stall watch waiting for one would keep each
     // removed sink in memory.
     private val scope = CoroutineScope(SupervisorJob() + sinkDispatcher())
@@ -89,10 +98,12 @@ public class Logger {
     private val mutableDraining = MutableStateFlow<List<InstalledSink>>(emptyList())
     private val mutableAbandoned = MutableStateFlow<List<InstalledSink>>(emptyList())
 
-    // The names whose failure was reported and that have not written since; failingNames mirrors its size.
-    private val failureLock = reentrantLock()
-    private val reportedNames = mutableSetOf<String>()
-    private val failingNames = AtomicInt(0)
+    // The names whose failure was reported and that have not written since, and those whose drop was reported, with
+    // when they last dropped. openReports mirrors how many both hold, so a write with none open takes no lock.
+    private val reportLock = reentrantLock()
+    private val failingNames = mutableSetOf<String>()
+    private val droppingNames = mutableMapOf<String, TimeMark>()
+    private val openReports = AtomicInt(0)
 
     private val holding = AtomicBoolean(false)
     private val held = ArrayDeque<Held>()
@@ -382,9 +393,7 @@ public class Logger {
      * [thrown], what it threw, as [reportThrow] does.
      */
     internal fun reportFirstFailure(sink: InstalledSink, message: String, thrown: Throwable?) {
-        val first = failureLock.withLock {
-            reportedNames.add(sink.name).also { failingNames.store(reportedNames.size) }
-        }
+        val first = reportLock.withLock { failingNames.add(sink.name).also { countOpenReports() } }
         if (!first) return
         if (thrown == null) reportFailure(message) else reportThrow(message, thrown, from = sink)
     }
@@ -399,14 +408,48 @@ public class Logger {
         if (!holding.load() || !hold(report, from)) dispatch(report, from)
     }
 
+    /**
+     * Reports [message] for a sink called [name] that dropped entries, unless a drop of that name was reported before
+     * and it has not recovered since: written an entry after dropping none for [dropReportQuiet]. A sink that drops in
+     * bursts so gets one line, not one per burst.
+     */
+    internal fun reportFirstDrop(name: String, message: String) {
+        if (beginsToDrop(name)) reportFailure(message)
+    }
+
+    /** [reportFirstDrop] for a log call, which does not wait for standard error. */
+    internal fun reportFirstDropLater(name: String, message: String) {
+        if (!beginsToDrop(name)) return
+        val _ = scope.launch { reportFailure(message) }
+    }
+
+    private fun beginsToDrop(name: String): Boolean = reportLock.withLock {
+        val first = droppingNames.put(name, TimeSource.Monotonic.markNow()) == null
+        countOpenReports()
+        first
+    }
+
+    /** Says a sink called [name] dropped more entries just now. */
+    internal fun stillDropping(name: String) {
+        reportLock.withLock { if (name in droppingNames) droppingNames[name] = TimeSource.Monotonic.markNow() }
+    }
+
+    /** Guarded by [reportLock]. */
+    private fun countOpenReports() = openReports.store(failingNames.size + droppingNames.size)
+
     /** Holds [lock] while [block] runs. */
     private inline fun <T> locked(block: () -> T): T = lock.withLock { withoutWaitingForRoom(block) }
 
-    /** Lets the next failure of the sink [name] be reported again. */
+    /** Lets the next failure of the sink [name] be reported again, and its next drop once it has dropped none long. */
     internal fun wroteSuccessfully(name: String) {
-        if (failingNames.load() == 0) return
-        failureLock.withLock {
-            if (reportedNames.remove(name)) failingNames.store(reportedNames.size)
+        if (openReports.load() == 0) return
+        reportLock.withLock {
+            val _ = failingNames.remove(name)
+            val lastDrop = droppingNames[name]
+            if (lastDrop != null && lastDrop.elapsedNow() >= dropReportQuiet) {
+                val _ = droppingNames.remove(name)
+            }
+            countOpenReports()
         }
     }
 

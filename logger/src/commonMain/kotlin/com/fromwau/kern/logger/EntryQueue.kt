@@ -29,6 +29,9 @@ internal enum class Offered {
 
     /** An entry was dropped: this one, or one that made room for it. */
     Dropped,
+
+    /** [Dropped], the first since [EntryQueue.takeDropped]. */
+    DroppedFirst,
 }
 
 /**
@@ -69,9 +72,10 @@ internal class EntryQueue(
     private var droppedFrom = Instant.DISTANT_FUTURE
     private var droppedTo = Instant.DISTANT_PAST
 
-    // Lets takeDropped, which runs for every write, look without the lock.
+    /** Whether [takeDropped] has something to take, read without the lock since every write asks. */
     @Volatile
-    private var hasDropped = false
+    var hasDropped: Boolean = false
+        private set
 
     /** The entries waiting and those taken but not yet settled. */
     val size: Int
@@ -213,7 +217,7 @@ internal class EntryQueue(
         if (entry.timestamp > droppedTo) droppedTo = entry.timestamp
         hasDropped = true
         onDropped()
-        return Offered.Dropped
+        return if (droppedCount == 1L) Offered.DroppedFirst else Offered.Dropped
     }
 
     private fun admitCallers() {
