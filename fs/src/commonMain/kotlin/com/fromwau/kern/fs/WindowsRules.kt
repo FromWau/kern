@@ -106,7 +106,7 @@ private fun Path.isRootedOnNoDrive(): Boolean = components().firstOrNull() == Co
 
 /** This rooted path on the drive or share of the path [full] names. */
 private fun Path.onDriveOf(full: String): Path {
-    val drive = Path(full, flavour).ancestors().last().windowsSpelling().trimEnd('\\')
+    val drive = Path(full, flavour).root().windowsSpelling().trimEnd('\\')
     return Path(drive + windowsSpelling(), flavour)
 }
 

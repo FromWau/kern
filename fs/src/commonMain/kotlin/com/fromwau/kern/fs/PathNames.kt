@@ -187,7 +187,7 @@ internal fun OsString.namesCutToPrint(): String = namesBetweenSlashes().joinToSt
 
 /** This path's root as written, its separators as they are and each name in it, such as a UNC share, [cutToPrint]. */
 private fun Path.rootCutToPrint(): String {
-    val units = ancestors().last().encodedBytes()
+    val units = root().encodedBytes()
     return buildString {
         var start = 0
         for (end in 0..units.size) {
@@ -244,7 +244,7 @@ internal fun Path.byNames(): Path {
             !hasRoot -> kept += PARENT_DIR
         }
     }
-    val start = ancestors().last()
+    val start = root()
     if (kept.isEmpty() && start.components().isEmpty()) return Path(".")
     return kept.fold(start) { path, name -> path.entry(name) }
 }

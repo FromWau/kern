@@ -1,12 +1,14 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.path.OsString
-import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.LeftoverKind
+import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.leaveLeftover
 import com.fromwau.kern.fs.test.setModifiedAt
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -22,8 +24,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import com.fromwau.kern.path.Flavour
-import com.fromwau.kern.path.Path
 
 class WriterTest {
     private val dir = newTempDir()

@@ -62,7 +62,7 @@ class MoveSwapsTest {
     }
 
     @Test
-    fun `a folder named with a trailing separator moves over an empty folder and not over a full one`() {
+    fun `a folder named with a trailing separator moves to a free name and not over a full folder`() {
         val folder = dir / "x"
         createDirectoriesRaw(folder)
         (folder / "a.txt").writeRaw("a")
