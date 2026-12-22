@@ -92,11 +92,13 @@ class SuspendingBlocksTest {
         val started = CompletableDeferred<Unit>()
         var held: Writer? = null
         val running = launch {
-            val _ = app.withRunTemp { temp ->
+            val outcome = app.withRunTemp { temp ->
                 held = temp
                 started.complete(Unit)
                 awaitCancellation()
             }
+            // Once the block ran this does nothing; before, it fails the test at once rather than leave it waiting.
+            started.completeExceptionally(AssertionError("withRunTemp never ran its block: $outcome"))
         }
         started.await()
 
@@ -126,10 +128,12 @@ class SuspendingBlocksTest {
         if (!locksHere) return@runTest println(NO_LOCKS)
         val started = CompletableDeferred<Unit>()
         val running = launch {
-            val _ = lockFile.withLock {
+            val outcome = lockFile.withLock {
                 started.complete(Unit)
                 awaitCancellation()
             }
+            // Once the block ran this does nothing; before, it fails the test at once rather than leave it waiting.
+            started.completeExceptionally(AssertionError("withLock never ran its block: $outcome"))
         }
         started.await()
 
