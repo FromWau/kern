@@ -6,6 +6,7 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.text.InternalKernApi
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
@@ -86,8 +87,13 @@ public actual fun createHardLink(
     e
 }
 
-internal actual fun realPath(path: Path): Path =
+internal actual fun realPath(path: Path): Path = try {
     nioCall(path, followLast = true) { path.toNio().toRealPath().toKernPath() }
+} catch (e: FileSystemException) {
+    // java.nio types no ENAMETOOLONG, and a short path through links can have a real one past the limit.
+    val cause = path.wayCauseOrNull(followLast = true, spelledWhole = true) ?: throw e
+    throw OsCallFailure(cause, path, e.reason ?: cause.name, cause = e)
+}
 
 internal actual val systemTakesDotDotByName: Boolean = hostFlavour == Flavour.Windows
 

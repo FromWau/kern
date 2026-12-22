@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.toKernPath
 import java.nio.file.FileAlreadyExistsException
@@ -60,9 +61,13 @@ internal fun FileSystemException.typedAt(
  * What looking [this] path up meets on the way, found by java.nio lookups of one name at a time from folders that are
  * no links: [SystemCause.NotFound] where a name with more after it, or written with a trailing slash, is no folder, as
  * `ENOTDIR` says, and [SystemCause.Loop] past [LINKS_FOLLOWED] links, as `ELOOP` says. A link at the last name is
- * followed only when [followLast]. Null where the way holds neither, or a lookup on it fails.
+ * followed only when [followLast]. With [spelledWhole], for a call that names the whole way with no link on it, a way
+ * that reaches [PATH_MAX_BYTES] so is [SystemCause.NameTooLong]. Null where the way holds none, or a lookup on it fails.
  */
-internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
+internal fun Path.wayCauseOrNull(
+    followLast: Boolean,
+    spelledWhole: Boolean = false,
+): SystemCause? {
     // No call through nioCall here: it would come back to this lookup for a failure of its own.
     val start = try {
         if (isAbsolute) this else Path(".").toNio().toRealPath().toKernPath() / this
@@ -75,6 +80,7 @@ internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
     while (names.isNotEmpty()) {
         val next = current.entry(names.removeFirst())
         val last = names.isEmpty()
+        if (spelledWhole && next.encodedBytes().size >= PATH_MAX_BYTES) return SystemCause.NameTooLong
         val found = try {
             Files.readAttributes(next.toNio(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         } catch (_: Exception) {

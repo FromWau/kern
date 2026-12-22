@@ -643,6 +643,9 @@ private fun Path.walkStep(
     val real = lazy(LazyThreadSafetyMode.NONE) {
         linkReal ?: if (heldIn != null && !isLink) heldIn.entry(nameOrEmpty()) else lookups.oneName(this)
     }
+    // Where a link leads decides whether it stays in and is not excluded, so one that cannot be resolved is not followed.
+    val judgedByPlace = linksStayIn != null || rules.excluded.isNotEmpty()
+    if (isLink && judgedByPlace && real.value == this) return unresolvedLinkStep(lookups)
     if (linksStayIn != null && isLink && !real.value.startsWith(linksStayIn)) {
         return WalkStep.Skip(WalkSkip.LeadsOutside)
     }
@@ -734,6 +737,12 @@ private fun Path.targetEndsInSeparator(): Boolean = try {
     readLinkTarget(this).endsInSeparator()
 } catch (_: Exception) {
     false
+}
+
+/** What a walk does with this link, which leads somewhere the system names no real path for, as one past PATH_MAX. */
+private fun Path.unresolvedLinkStep(lookups: WalkLookups): WalkStep = when (val resolved = lookups.realPath(this)) {
+    is Result.Success -> WalkStep.Skip(WalkSkip.Changed)
+    is Result.Error -> resolved.error.failedFollowStep()
 }
 
 /** A linked folder a walk enters after the folder it is [listedIn]. */
