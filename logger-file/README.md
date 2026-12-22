@@ -233,8 +233,7 @@ Lines written before that window went with the deleted file. They are not writte
 so a file deleted after a quiet spell starts with the next entry, and `flush` and `close` report no loss for it.
 
 A close of the sink in that window writes them at once. Native builds and the JVM on Linux and Android do this.
-The JVM on macOS cannot tell a deleted file from a moved one, so there the lines of that window are counted as
-dropped. Any line of that window not written again shows in `health.dropped` and in a warning line in the new file.
+Any line of that window not written again shows in `health.dropped` and in a warning line in the new file.
 
 Writing them again can fail, as any write can. That is a failure of the sink like any other:
 
@@ -246,9 +245,7 @@ Writing them again can fail, as any write can. That is a failure of the sink lik
 
 ## Platform notes
 
-**Windows.** The JVM on Windows opens the file so that no other process can move or delete it while it is open.
-There a rotation succeeds only between a `close()` on its `InstalledSink` and the next entry, which opens the file
-again.
+**The JVM needs Linux.** A JVM on macOS or Windows fails every write with `FileError.Unsupported`.
 
 **A file size limit ends a native process.** Under `ulimit -f` or systemd's `LimitFSIZE=`, the write that crosses
 the limit ends the process with `SIGXFSZ`. Ignore `SIGXFSZ` at the start of `main` to avoid that, with

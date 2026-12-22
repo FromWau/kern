@@ -74,7 +74,7 @@ internal val ROLL_RETRY_INTERVAL: Duration = 1.seconds
  * open, says so once on standard error and tries again every second. A numbered file may be read, moved or deleted at
  * any time.
  *
- * The JVM on Windows opens the file so that no other process can move or delete it until the sink is closed.
+ * On the JVM this needs Linux: elsewhere every write fails with [FileError.Unsupported].
  *
  * A failure is [SinkError.Dropped] carrying kern:fs's [FileError]: [FileError.WriteFailed] with its cause for a
  * refused write, such as on a full disk, [FileError.PartlyWritten] for a write cut short, and
