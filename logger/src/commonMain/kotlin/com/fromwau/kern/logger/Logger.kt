@@ -385,7 +385,8 @@ public class Logger {
      *
      * It returns by its timeout, or at most a second after it, whatever a sink does in its write or close: each sink
      * is closed on its own worker, all of them side by side, and one that has not finished by then is reported as
-     * [SinkError.TimedOut]. A sink that hangs keeps no program alive.
+     * [SinkError.TimedOut]. A sink that hangs keeps no program alive. Each call closes every sink again, even an idle
+     * one, but calls that overlap may share one close of a sink and its result.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries

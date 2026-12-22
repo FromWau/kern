@@ -19,6 +19,7 @@ in its own `close()`, and your thread may be interrupted. JS and Wasm are the ex
   no later call reports that `TimedOut` again.
 - A sink that hangs keeps no program alive. The process ends when `main` returns or at `exitProcess`, and a shutdown
   hook that closes the logger ends too.
+- Each call closes every sink again, even an idle one. Calls that overlap may share one close of a sink and its result.
 
 What `close` waits for:
 

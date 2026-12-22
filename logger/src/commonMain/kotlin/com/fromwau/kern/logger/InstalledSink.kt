@@ -517,6 +517,9 @@ public class InstalledSink internal constructor(
     /** Runs on a close right before it takes the sink to close it, so a test can change the sink's state first. */
     internal var beforeCloseCall: () -> Unit = {}
 
+    /** Runs on the worker right after it answered a close, so a test can ask for the next one then. */
+    internal var afterCloseAnswered: () -> Unit = {}
+
     /** Runs as a fold takes what a full queue dropped, before health counts it, so a test can read health then. */
     internal var afterOverflowTaken: () -> Unit = {}
 
@@ -833,6 +836,10 @@ public class InstalledSink internal constructor(
         lock.withLock { wait.isCutOff = true }
         return endOf(wait, outcome = null)
     }
+
+    /** Whether a close waits for the worker to make it, for a test. */
+    internal val isCloseAsked: Boolean
+        get() = closeRequest != null
 
     /** How many log calls wait for room in the queue right now, for a test. */
     internal val waitingCalls: Int
@@ -1365,11 +1372,14 @@ public class InstalledSink internal constructor(
     private fun closeIfRequested() {
         if (closeRequest == null) return
         val request = lock.withLock { takeCloseRequest().also { runningClose = it } } ?: return
-        try {
-            request.outcome.value = callClose(request.once, request.callers)
+        val outcome = try {
+            callClose(request.once, request.callers)
         } finally {
+            // Before the answer: whoever got it may ask again at once, and must not be given this same close.
             lock.withLock { runningClose = null }
         }
+        request.outcome.value = outcome
+        afterCloseAnswered()
     }
 
     /** Takes the close asked for, which nobody then changes or joins any more. */
