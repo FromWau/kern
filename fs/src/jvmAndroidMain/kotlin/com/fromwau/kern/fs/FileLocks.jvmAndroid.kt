@@ -61,7 +61,7 @@ private fun openChannel(
     newMode: Int,
 ): FileChannel = openWithMode(lockFile, permissions, newMode) { creation ->
     FileChannel.open(
-        lockFile.toNioAsNamed(makesFile = true),
+        lockFile.toNio(),
         setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE),
         *creation,
     )

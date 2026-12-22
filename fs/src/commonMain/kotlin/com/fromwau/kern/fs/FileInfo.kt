@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.text.InternalKernApi
@@ -25,7 +26,9 @@ import kotlin.time.Instant
 public fun Path.info(): Result<FileInfo, FileError.LookupError> {
     refusedPath()?.let { return it }
     return try {
-        Ok(fileInfoAt(this))
+        val info = fileInfoAt(withoutTrailingSeparator())
+        // As probeAsNamed judges it.
+        if (hasTrailingSeparator && info.type != FileType.Directory) Err(FileError.NotFound(this)) else Ok(info)
     } catch (e: Exception) {
         inaccessibleUnlessGone(e)
     }

@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -40,7 +41,8 @@ import kotlin.time.TimeSource
  * @return the open file; [FileError.NotRegularFile] when a directory, FIFO, device or socket is at the path,
  *   [FileError.Inaccessible] when the path may not be looked up, the error creating the parent folders gave, or
  *   [FileError.WriteFailed] with the platform's cause when the file would not open or could not be narrowed. A path
- *   ending in `.` or `..` names a folder and is refused as [writeText] refuses it, before any folder is made.
+ *   ending in `.` or `..` names a folder and is refused as [writeText] refuses it, before any folder is made, and so
+ *   is one ending in a separator where no folder is, as [FileError.WriteFailed] with [SystemCause.IsADirectory].
  */
 public fun Path.openAppend(
     reopen: Reopen = Reopen.Never,
@@ -96,10 +98,17 @@ public sealed interface Reopen {
     }
 }
 
+/**
+ * Whether this path ends in a separator, which names a folder, and no folder is there, so no file is opened or made at
+ * it, as open(2) answers `EISDIR` when it may create the file.
+ */
+internal fun Path.namesNoFile(): Boolean = hasTrailingSeparator && !isFolderAt(this)
+
 /** [openAppend] without reopening: the file now at this path, held open, made `600` first with [ownerOnly]. */
 private fun Path.openOnce(ownerOnly: Boolean): Result<AppendFile, FileError> {
     refusedPath()?.let { return it }
     if (endsInDotName()) return Err(folderWriteError(namedEntry()))
+    if (namesNoFile()) return Err(FileError.WriteFailed(this, SystemCause.IsADirectory, null))
     val created = folderOrNull()?.let { makeFolders(it, pathFolderMode(ownerOnly)) }
     if (created is Result.Error) return created
     when (val found = metadata()) {

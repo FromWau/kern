@@ -8,9 +8,11 @@ Part of [`fs`](../README.md).
   `relativeToOrNull()` included, is in [`kern:path`'s rules](../../path/README.md#rules).
 - An absolute right side such as `"/x"` replaces `dir` in `dir / "/x"`, as Rust's `PathBuf::push` does. Check a name
   from outside with `relativePathProblem()` before joining it.
-- A trailing separator reaches the system. `Path("notes.txt/")` names a folder `notes.txt`, so a read or a write of a
-  regular file there is `NotFound` and leaves the file alone. Windows refuses such a name as invalid, and kern answers
-  `NotFound` there too, as POSIX does with `ENOTDIR`. This is unverified on Windows.
+- A trailing separator names a folder, as POSIX reads it. kern applies that rule itself, so it holds on Windows too.
+  A read, a write or a `delete()` of `Path("notes.txt/")` where `notes.txt` is a regular file, or a link to one, is
+  `NotFound` and leaves the file alone.
+- `openAppend()` and `tryLock()` of such a path, or of a missing one, fail with `SystemCause.IsADirectory`. They make
+  neither a file nor a folder.
 - `expandTilde(home)` expands `~` and `~/...`. It leaves `~bob/...` alone, so the result can still be relative.
 - `realPath()` looks the path up, so a missing one is `NotFound`.
 - A `..` after a link is the folder above the link's target, as Linux takes it, in `realPath()` and `canonicalPath()`

@@ -84,11 +84,6 @@ class NioWayJvmTest {
     }
 
     @Test
-    fun `a probe of a file written with a trailing slash finds it absent`() {
-        assertEquals(PathProbe.Absent, probePathByNio(Path("$file/")))
-    }
-
-    @Test
     fun `a probe through a loop is denied for the loop`() {
         val probe = assertIs<PathProbe.Denied>(probePathByNio(loop / "x"))
 

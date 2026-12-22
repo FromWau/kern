@@ -42,5 +42,20 @@ internal fun presentProbe(
     size: Long,
 ): PathProbe.Present = PathProbe.Present(Found(type, if (type == FileType.Regular) size else -1L))
 
+/**
+ * What [lookUp] finds at this path. One ending in a separator names a folder, as POSIX reads it, so it is looked up by
+ * the name before the separator and anything but a folder there is [PathProbe.Absent]. Kern decides that itself: Node
+ * on Windows drops the separator, and Win32 refuses such a name as invalid even where it leads into a loop of links.
+ */
+internal fun Path.probeAsNamed(lookUp: (Path) -> PathProbe = ::probePath): PathProbe {
+    if (!hasTrailingSeparator) return lookUp(this)
+    val probe = lookUp(withoutTrailingSeparator())
+    return if (probe is PathProbe.Present && probe.found.type != FileType.Directory) PathProbe.Absent else probe
+}
+
+/** This path without the separator it ends in, and a root, which has no name, as it is. */
+internal fun Path.withoutTrailingSeparator(): Path =
+    if (hasTrailingSeparator) nameOrNull()?.let(::withName) ?: this else this
+
 /** Whether something is at [path] once links are followed. */
-internal fun followedExists(path: Path): Boolean = probePath(path) is PathProbe.Present
+internal fun followedExists(path: Path): Boolean = path.probeAsNamed() is PathProbe.Present

@@ -52,7 +52,7 @@ internal object WideFileCalls : FileCalls {
 
     override fun list(folder: Path): Collection<Path> = memScoped {
         val found = alloc<WIN32_FIND_DATAW>()
-        val search = FindFirstFileW(folder.windowsName() + "\\*", found.ptr)
+        val search = FindFirstFileW(folder.windowsName().trimEnd('\\') + "\\*", found.ptr)
         if (search == null || search == INVALID_HANDLE_VALUE) throw windowsFailure(lastWindowsError(), folder)
         try {
             buildList {
@@ -72,7 +72,8 @@ internal object WideFileCalls : FileCalls {
         path: Path,
         mustExist: Boolean,
     ) {
-        val failure = deleteLink(path) ?: return
+        // DeleteFileW refuses a name ending in a separator as invalid, which would hide why a folder there stays.
+        val failure = deleteLink(path.withoutTrailingSeparator()) ?: return
         if (!mustExist && failure.ioCause() == SystemCause.NotFound) return
         throw failure
     }

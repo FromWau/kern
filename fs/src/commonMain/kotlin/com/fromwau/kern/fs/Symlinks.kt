@@ -52,7 +52,7 @@ public enum class Symlinks {
 public fun Path.isSymlink(): Result<Boolean, FileError> {
     refusedPath()?.let { return it }
     // Anything at the path that is not a link reads the same followed or not.
-    return if (isSymlink(this)) Ok(true) else metadata().map { false }
+    return if (isLinkAsNamed()) Ok(true) else metadata().map { false }
 }
 
 /**
@@ -69,7 +69,7 @@ public fun Path.readSymlink(): Result<Path, FileError> = readSymlinkWith(::readL
 /** [readSymlink], with the link's content read by [read], which throws why it cannot be read. */
 internal fun Path.readSymlinkWith(read: (Path) -> Path): Result<Path, FileError> {
     refusedPath()?.let { return it }
-    if (!isSymlink(this)) return notASymlink()
+    if (!isLinkAsNamed()) return notASymlink()
     return try {
         Ok(read(this))
     } catch (e: Exception) {
@@ -112,15 +112,17 @@ private fun Path.notASymlink(): Result<Nothing, FileError> =
  *   [NameProblem.NotUtf8] for a [target] that is not UTF-8 on Node on Windows without `node:ffi`, whose `symlinkSync`
  *   would store it changed;
  *   [FileError.WriteFailed] with the platform's cause when the link could not be made otherwise, such as for a missing
- *   folder to make it in, which is not created and is the cause [SystemCause.NotFound]. On Windows a link needs
- *   Developer Mode or the right to make links. Node's WASI, which is untested, makes a link only to a relative [target]
- *   that does not start with `..`: it refuses an absolute one, and one starting with `..` wherever the link is, as
- *   [FileError.WriteFailed] with the cause [SystemCause.Denied].
+ *   folder to make it in, which is not created and is the cause [SystemCause.NotFound], as it is for a path ending in
+ *   a separator where no folder is. On Windows a link needs Developer Mode or the right to make links. Node's WASI,
+ *   which is untested, makes a link only to a relative [target] that does not start with `..`: it refuses an absolute
+ *   one, and one starting with `..` wherever the link is, as [FileError.WriteFailed] with the cause
+ *   [SystemCause.Denied].
  */
 @OptIn(InternalKernApi::class)
 public fun Path.createSymlink(target: Path): EmptyResult<FileError> {
     refusedPath()?.let { return it }
     target.refusedLinkTarget()?.let { return it }
+    if (hasTrailingSeparator) return Err(alreadyExistsOr { noLinkNamedAsFolder() })
     val failure = createLink(this, target) ?: return Ok(Unit)
     // Asked of what is there rather than of the failure, whose cause the platform may not type.
     return Err(alreadyExistsOr { writeFailed(this, failure) })
@@ -163,6 +165,7 @@ internal fun Path.switchSymlinkWith(
     target.refusedLinkTarget()?.let { return it }
     val staged = stagedBeside(STAGED_LINK_SUFFIX, LongName.StagedLink).getOrElse { return Err(it) }
     notALinkHere()?.let { return it }
+    if (hasTrailingSeparator) return Err(noLinkNamedAsFolder())
     val created = folderOrNull()?.let { makeFolders(it) }
     if (created is Result.Error) return created
     staged.createSymlink(target).onError { return Err(it) }
@@ -221,6 +224,9 @@ internal inline fun Path.alreadyExistsOr(otherwise: () -> FileError): FileError 
         is Result.Error -> otherwise()
     }
 
+/** Why no link is made at this path, which ends in a separator and so names a folder, as `symlink` answers ENOENT. */
+private fun Path.noLinkNamedAsFolder(): FileError = FileError.WriteFailed(this, SystemCause.NotFound, null)
+
 /** Makes [path] a symlink holding [target] as given, without replacing anything; null, or the failure that kept it. */
 internal expect fun createLink(
     path: Path,
@@ -239,6 +245,9 @@ public expect fun createHardLink(
 
 /** Whether [path] is itself a symlink, rather than what it points at. */
 internal expect fun isSymlink(path: Path): Boolean
+
+/** [isSymlink] of this path, and false for one ending in a separator, which names the folder a link leads to. */
+internal fun Path.isLinkAsNamed(): Boolean = !hasTrailingSeparator && isSymlink(this)
 
 /** What the symlink [path] holds, as written, throwing why it cannot be read, such as it being no symlink. */
 internal expect fun readLinkTarget(path: Path): OsString
@@ -295,7 +304,7 @@ public fun Path.linkChain(): List<Path>? {
     repeat(LINKS_FOLLOWED + 1) {
         val current = chain.last()
         // Checked first: reading a plain file as a link throws, and an idle watch walks this chain on every check.
-        if (unsupportedHere(current) != null || !isSymlink(current)) return chain
+        if (unsupportedHere(current) != null || !current.isLinkAsNamed()) return chain
         val next = try {
             readLink(current)
         } catch (_: Exception) {
@@ -506,7 +515,7 @@ private class Canonical(
                 }
                 is Result.Error -> if (looked.error !is FileError.NotFound) return looked
             }
-            if (isSymlink(systemReads(level))) {
+            if (systemReads(level).isLinkAsNamed()) {
                 if (++followed > LINKS_FOLLOWED) return Err(FileError.Inaccessible(asked, SystemCause.Loop, null))
                 val target = try {
                     readLink(systemReads(level))

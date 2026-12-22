@@ -33,7 +33,6 @@ internal actual val fileCalls: FileCalls = object : FileCalls {
         from: Path,
         to: Path,
     ) {
-        notAFolderNamed(from, to) { typeOrNull(it, followLinks = true) }?.let { throw it }
         withLinksFollowed(from, follow = false) { moved, _ ->
             withLinksFollowed(to, follow = false) { onto, _ -> rename(moved, onto, named = from) }
         }
@@ -55,21 +54,6 @@ private fun rename(
             pathRename(source.fd, oldName.address, oldName.length, target.fd, newName.address, newName.length)
         }
     }
-}
-
-/**
- * The `ENOTDIR` a move of [from] to [to] answers on Linux when [to] ends in a separator and [typeAt] finds something
- * other than a folder at its name; null otherwise. Wasmtime off Linux checks only that [from] is a folder, and moves
- * it.
- */
-internal fun notAFolderNamed(
-    from: Path,
-    to: Path,
-    typeAt: (Path) -> FileType?,
-): OsCallFailure? {
-    if (!to.hasTrailingSeparator) return null
-    val there = typeAt(to.withoutTrailingSeparator()) ?: return null
-    return if (there == FileType.Directory) null else wasiFailure(from, Errno.ENOTDIR.wasi)
 }
 
 /** Removes the file, link or empty folder at [path], a link as itself; throws why it could not. */

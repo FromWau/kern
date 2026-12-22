@@ -18,7 +18,6 @@ import platform.windows.CREATE_NEW
 import platform.windows.DWORDVar
 import platform.windows.ERROR_ACCESS_DENIED
 import platform.windows.ERROR_BROKEN_PIPE
-import platform.windows.ERROR_INVALID_NAME
 import platform.windows.FILE_APPEND_DATA
 import platform.windows.FILE_BEGIN
 import platform.windows.FILE_READ_ATTRIBUTES
@@ -48,12 +47,9 @@ internal actual fun openFileSource(
     val access = GENERIC_READ.convert<UInt>() or FILE_READ_ATTRIBUTES.convert<UInt>()
     val handle = openHandle(path, access, OPEN_EXISTING) ?: run {
         val error = lastWindowsError()
-        // A folder opens only with backup semantics, so a refusal is looked into, as is a folder named with a trailing
-        // separator, which Windows refuses as an invalid name. Not before the open: a lookup opens what it looks at,
-        // and an open of a named pipe takes one of its server's instances.
-        val folderRefused = error == ERROR_ACCESS_DENIED.convert<UInt>() ||
-            error == ERROR_INVALID_NAME.convert<UInt>() && path.hasTrailingSeparator
-        if (folderRefused) refuseNotRegularAt(path, streams)
+        // A folder opens only with backup semantics, so a refusal is looked into. Not before the open: a lookup opens
+        // what it looks at, and an open of a named pipe takes one of its server's instances.
+        if (error == ERROR_ACCESS_DENIED.convert<UInt>()) refuseNotRegularAt(path, streams)
         throw windowsFailure(error, path)
     }
     val type = handleTypeOf(handle)

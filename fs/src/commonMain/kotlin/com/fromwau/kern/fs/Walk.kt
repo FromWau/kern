@@ -177,7 +177,7 @@ internal interface WalkLookups {
 
 /** The lookups of the file system itself. */
 internal object SystemLookups : WalkLookups {
-    override fun isLink(path: Path): Boolean = isSymlink(path)
+    override fun isLink(path: Path): Boolean = path.isLinkAsNamed()
 
     override fun info(path: Path): Result<FileInfo, FileError.LookupError> = path.info()
 

@@ -278,7 +278,8 @@ private fun FileSource.sizeOrNull(): Long? = try {
  *   up, a loop of links included when they are followed.
  */
 public fun Path.fileType(followLinks: Boolean = true): Result<FileType, FileError> {
-    if (followLinks) return metadata().map { typeOf(it) }
+    // A name ending in a separator is a folder's, so a link there is followed whatever followLinks says.
+    if (followLinks || hasTrailingSeparator) return metadata().map { typeOf(it) }
     refusedPath()?.let { return it }
     return try {
         ownFileTypeAt(this)?.let { Ok(it) } ?: Err(FileError.NotFound(this))
@@ -337,7 +338,7 @@ internal fun Path.metadata(
     lookUp: (Path) -> PathProbe = ::probePath,
 ): Result<Found, FileError.LookupError> {
     refusedPath()?.let { return it }
-    return when (val probe = lookUp(this)) {
+    return when (val probe = probeAsNamed(lookUp)) {
         is PathProbe.Present -> Ok(probe.found)
         PathProbe.Absent -> Err(FileError.NotFound(this))
         is PathProbe.Denied -> Err(inaccessible(this, probe.failure))

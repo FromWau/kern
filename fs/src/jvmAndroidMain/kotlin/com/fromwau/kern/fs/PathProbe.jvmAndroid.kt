@@ -2,9 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.env.workingDirectory
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.path.toJavaPathOrNull
 import com.fromwau.kern.result.getOrNull
 import java.nio.file.Files
@@ -20,24 +18,16 @@ import java.nio.file.attribute.BasicFileAttributes
 internal fun Path.toNio(): java.nio.file.Path = resolvedFromWorkingDirectory(toNioAsGiven())
 
 /**
- * [toNio] for a call on what is at this path, or on a file it makes when [makesFile]. java.nio drops a trailing
- * separator, which names a folder, so a path ending in one throws what the system would answer. A file it makes is
- * refused whatever is there. Anything else is NotFound, as for `ENOTDIR`, unless a folder itself is there: a link to
- * one is not.
+ * [toNio] for removing what is at this path. java.nio drops a trailing separator, which names a folder, so a path
+ * ending in one is NotFound, as for `ENOTDIR`, unless a folder itself is there: a link to one is not.
  */
-internal fun Path.toNioAsNamed(makesFile: Boolean = false): java.nio.file.Path {
+internal fun Path.toNioAsNamed(): java.nio.file.Path {
     val nio = toNio()
-    if (!hasTrailingSeparator) return nio
-    if (makesFile) throw OsCallFailure(namedFolderMadeAsFile, this, "Is a directory")
-    if (!Files.isDirectory(nio, LinkOption.NOFOLLOW_LINKS)) {
+    if (hasTrailingSeparator && !Files.isDirectory(nio, LinkOption.NOFOLLOW_LINKS)) {
         throw OsCallFailure(SystemCause.NotFound, this, "Not a directory")
     }
     return nio
 }
-
-// open(2) answers EISDIR for O_CREAT on such a name; Windows refuses it as an invalid name, which windowsCause reads.
-private val namedFolderMadeAsFile: SystemCause =
-    if (hostFlavour == Flavour.Windows) SystemCause.NotFound else SystemCause.IsADirectory
 
 /** This path as java.nio names it, a relative one kept relative, as a link stores its target. */
 internal fun Path.toNioAsGiven(): java.nio.file.Path =
@@ -62,10 +52,7 @@ internal fun probePathByNio(path: Path): PathProbe = try {
     val attributes = nioCall(path, followLast = true) {
         Files.readAttributes(path.toNio(), BasicFileAttributes::class.java)
     }
-    val type = attributes.fileType()
-    // java.nio drops a trailing slash, which only a folder answers: stat(2) refuses anything else with ENOTDIR.
-    if (path.hasTrailingSeparator && type != FileType.Directory) return PathProbe.Absent
-    presentProbe(type, attributes.size())
+    presentProbe(attributes.fileType(), attributes.size())
 } catch (e: Exception) {
     e.asProbe()
 }

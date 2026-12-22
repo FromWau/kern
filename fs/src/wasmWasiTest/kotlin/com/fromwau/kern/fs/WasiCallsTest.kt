@@ -8,7 +8,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 
 class WasiCallsTest {
     private val preopen = Path("/tmp")
@@ -22,25 +21,6 @@ class WasiCallsTest {
             closeFd(fd, preopen)
         }
         assertEquals(FileType.Directory, statAt(preopen, follow = false).fileType())
-    }
-
-    @Test
-    fun `a move to a name ending in a separator where a file is answers ENOTDIR`() {
-        val failure = notAFolderNamed(Path("/tmp/d"), Path("/tmp/x/")) { FileType.Regular }
-
-        assertEquals(Errno.ENOTDIR.wasi, assertNotNull(failure).errno)
-        assertEquals(SystemCause.NotFound, failure.ioCause)
-    }
-
-    @Test
-    fun `a move to a name ending in a separator goes ahead where a folder or nothing is`() {
-        assertNull(notAFolderNamed(Path("/tmp/d"), Path("/tmp/x/")) { FileType.Directory })
-        assertNull(notAFolderNamed(Path("/tmp/d"), Path("/tmp/x/")) { null })
-    }
-
-    @Test
-    fun `a move to a name without a trailing separator looks nothing up`() {
-        assertNull(notAFolderNamed(Path("/tmp/d"), Path("/tmp/x")) { error("looked up $it") })
     }
 
     /** wasmtime's preview1 `fd_sync` takes only a file's descriptor, though its WASI 0.2 sync takes a folder's. */

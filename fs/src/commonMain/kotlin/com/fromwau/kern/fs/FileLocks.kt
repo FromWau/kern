@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -156,9 +157,9 @@ internal fun Path.acquireLock(
  *
  * @return the held lock; [FileError.LockBusy] with a `waited` of zero when another holder, in this process or
  *   another, has it; [FileError.NotRegularFile] when a folder, FIFO, device or socket is at this path;
- *   [FileError.LockFailed] when it could not be attempted; [FileError.Unsupported] on a Node that takes no lock (no
- *   `node:ffi`, FFI denied, a CPU other than x64 or arm64, or a Windows host); or the error creating the parent folders
- *   gave.
+ *   [FileError.LockFailed] when it could not be attempted, with [SystemCause.IsADirectory] for a path ending in a
+ *   separator where no folder is; [FileError.Unsupported] on a Node that takes no lock (no `node:ffi`, FFI
+ *   denied, a CPU other than x64 or arm64, or a Windows host); or the error creating the parent folders gave.
  */
 public fun Path.tryLock(): Result<FileLock, FileError> =
     lockGate().flatMap { gate -> attemptLock(gate, unopened = ::lockFailed) { tryOsLock(this) } }
@@ -280,6 +281,7 @@ internal fun Path.lockGate(
 ): Result<Path, FileError> {
     refusedPath()?.let { return it }
     lockUnsupported(this)?.let { return Err(it) }
+    if (namesNoFile()) return Err(FileError.LockFailed(this, SystemCause.IsADirectory, null))
     // Looked up first, since the OS lock takes a FIFO without complaint and refuses a folder without naming it one.
     val found = metadata().getOrNull()
     if (found != null && found.type != FileType.Regular) return Err(FileError.NotRegularFile(this, typeOf(found)))

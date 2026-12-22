@@ -40,27 +40,15 @@ internal actual fun moveLink(
     path: Path,
     target: Path,
 ): Exception? = try {
-    if (target.hasTrailingSeparator && !movesOntoFolderName(path, target)) {
-        throw OsCallFailure(SystemCause.NotFound, target, "Not a directory")
-    }
     val _ = nioCall(path, followLast = false) {
         nioCall(target, followLast = false) {
-            Files.move(path.toNioAsNamed(), target.toNio(), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.ATOMIC_MOVE)
+            Files.move(path.toNio(), target.toNio(), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.ATOMIC_MOVE)
         }
     }
     null
 } catch (e: Exception) {
     e
 }
-
-/**
- * Whether rename(2) moves [path] onto [target] named with a trailing separator, which java.nio drops: only a folder
- * goes there, and not onto a link to one (ENOTDIR).
- */
-private fun movesOntoFolderName(
-    path: Path,
-    target: Path,
-): Boolean = Files.isDirectory(path.toNio(), LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(target.toNio())
 
 /**
  * A link's target from java.nio's [exact] bytes, which lack a trailing slash, and [text], the same link read as text

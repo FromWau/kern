@@ -449,9 +449,8 @@ public data class ScanFailure(
 public fun Path.leftovers(): Result<List<Leftover>, FileError> {
     refusedPath()?.let { return it }
     val looked = metadata()
-    notAFolderNamed(looked)?.let { return it }
     // A folder named by a trailing separator is not a file a write could have left copies of.
-    if (hasTrailingSeparator) return Ok(emptyList())
+    if (hasTrailingSeparator) return looked.map { emptyList() }
     if (looked is Result.Error && looked.error !is FileError.NotFound) return looked
     val target = writeTarget()
     val holder = target.folderOrNull() ?: return Ok(emptyList())
