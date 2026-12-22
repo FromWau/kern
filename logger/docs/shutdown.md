@@ -123,6 +123,10 @@ On the JVM, `flush()` and `close()` wait up to their `timeout` on an interrupted
 `shutdownNow` still gets its last lines out. An interrupt while they wait does not end the wait either. The thread is
 interrupted again once they return.
 
+A sink's own `close()` does not see that interrupt, so it can still write a footer or wait for its own threads. An
+interrupt that arrives while the sink's `close()` runs does reach it, since it may be the only way to end one that
+hangs.
+
 ## What flush and close count
 
 - `health.dropped` counts each dropped entry once, as it is dropped, whatever dropped it. That includes a close that ran

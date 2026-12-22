@@ -27,6 +27,12 @@ internal expect fun sinkDispatcher(): CoroutineDispatcher
  */
 internal expect fun <T> runBlockingOrNull(block: suspend () -> T): T?
 
+/**
+ * Runs [block] with the interrupt this thread arrived with put off (JVM), and sets it again after. An interrupt that
+ * arrives meanwhile reaches [block]; with [keepThrown], one it ended by throwing is set again as well.
+ */
+internal expect fun <T> puttingOffInterrupt(keepThrown: Boolean, block: () -> T): T
+
 /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
 internal expect var currentWriter: InstalledSink?
 

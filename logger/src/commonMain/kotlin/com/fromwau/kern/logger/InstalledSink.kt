@@ -516,6 +516,7 @@ public class InstalledSink internal constructor(
     internal fun closeAfter(drained: Boolean, deadline: TimeMark, once: Boolean): List<SinkError> = finishClose(
         drained,
         once,
+        onCaller = true,
         settleOrGiveUp = { target -> val _ = runBlockingOrNull { awaitSettled(target, deadline) } },
         lockCall = {
             val predecessorReturned = predecessor == null ||
@@ -533,6 +534,7 @@ public class InstalledSink internal constructor(
     ): List<SinkError> = finishClose(
         drained,
         once,
+        onCaller = false,
         settleOrGiveUp = { target -> awaitSettled(target, deadline) },
         lockCall = {
             val predecessorReturned = predecessor == null ||
@@ -557,9 +559,11 @@ public class InstalledSink internal constructor(
         }
     }
 
+    /** [onCaller] when this runs on the thread that called the blocking close, whose interrupt is its owner's. */
     private inline fun finishClose(
         drained: Boolean,
         once: Boolean,
+        onCaller: Boolean,
         settleOrGiveUp: (target: Long) -> Unit,
         lockCall: () -> Boolean,
     ): List<SinkError> {
@@ -576,13 +580,13 @@ public class InstalledSink internal constructor(
                     isAbandoned -> null
                     // Its worker closed it for good meanwhile, which is the close this one waited to make.
                     isDone -> retiredWith?.let(::Err) ?: Ok(Unit)
-                    else -> closeSinkLocked(once)
+                    else -> closeSinkLocked(once, onCaller)
                 }
             } finally {
                 callLock.unlock()
             }
             else -> {
-                requestClose(once)
+                requestClose(once, onCaller)
                 null
             }
         }
@@ -919,20 +923,18 @@ public class InstalledSink internal constructor(
         }
     }
 
-    private fun writeOne(entry: LogEntry): SinkError? = try {
+    private fun writeOne(entry: LogEntry): SinkError? = writing { sink.write(entry, mutableConfig.value) }
+
+    private inline fun writing(write: () -> EmptyResult<SinkError>): SinkError? = try {
         closedSinceWrite = false
-        sink.write(entry, mutableConfig.value).errorOrNull()
+        write().errorOrNull()
     } catch (e: Throwable) {
         // A CancellationException included: write does not suspend, so it is the sink's own.
         threw(e)
     }
 
-    private fun writeBatch(sink: BatchSink, entries: List<LogEntry>): SinkError? = try {
-        closedSinceWrite = false
-        sink.writeBatch(entries, mutableConfig.value).errorOrNull()
-    } catch (e: Throwable) {
-        threw(e)
-    }
+    private fun writeBatch(sink: BatchSink, entries: List<LogEntry>): SinkError? =
+        writing { sink.writeBatch(entries, mutableConfig.value) }
 
     /** Reports the throw with its stack trace; [failed] then finds the name reported and adds no second line. */
     private fun threw(thrown: Throwable): SinkError {
@@ -1010,11 +1012,11 @@ public class InstalledSink internal constructor(
         callLock.withLock { closeIfRequestedLocked() }
     }
 
-    private fun closeIfRequestedLocked() {
+    private fun closeIfRequestedLocked(onCaller: Boolean = false) {
         val request = closeRequested.exchange(null) ?: return
         // A Closed sink's worker closed it last, after anything a request could still be waiting for.
         if (!isDone) {
-            val _ = closeSinkLocked(once = request == CloseRequest.Once)
+            val _ = closeSinkLocked(once = request == CloseRequest.Once, onCaller)
         }
     }
 
@@ -1022,7 +1024,7 @@ public class InstalledSink internal constructor(
      * Leaves the close to whoever next holds [callLock] after a write: the worker, or this call if it is free now.
      * With [once], as [closeSinkLocked] takes it, unless a close without it is already asked for.
      */
-    private fun requestClose(once: Boolean) {
+    private fun requestClose(once: Boolean, onCaller: Boolean) {
         if (once) {
             val _ = closeRequested.compareAndSet(null, CloseRequest.Once)
         } else {
@@ -1033,7 +1035,7 @@ public class InstalledSink internal constructor(
         // The worker may have finished its write and checked for a request before the store above.
         if (predecessor?.isCompleted != false && callLock.tryLock()) {
             try {
-                closeIfRequestedLocked()
+                closeIfRequestedLocked(onCaller)
             } finally {
                 callLock.unlock()
             }
@@ -1053,16 +1055,19 @@ public class InstalledSink internal constructor(
      * Writes a pending gap, then closes the sink; with [once], only if something was written since its last close.
      * Entries the close itself lost get their gap written after it, and the sink is closed again. A failed close,
      * or a gap it could not write, is a failure of the sink like a failed write.
+     *
+     * An interrupt set before does not reach the sink, whose footer it would cost; one that arrives during a call into
+     * the sink does, as it may be the only way to end that call. With [onCaller] the thread keeps the latter too.
      */
-    private fun closeSinkLocked(once: Boolean = false): EmptyResult<SinkError> {
+    private fun closeSinkLocked(once: Boolean = false, onCaller: Boolean = false): EmptyResult<SinkError> {
         if (once && closedSinceWrite) return lastClose
         val closed = callingSink {
-            val gapFailure = writeGapLocked()
-            val closeFailure = closeSinkOnce()
+            val gapFailure = writeGapLocked(onCaller)
+            val closeFailure = closeSinkOnce(onCaller)
             foldOverflow()
             val lostWhileClosing = gapFailure == null && lock.withLock { gap != null }
-            val lateGapFailure = if (lostWhileClosing) writeGapLocked() else null
-            val recloseFailure = if (lostWhileClosing && lateGapFailure == null) closeSinkOnce() else null
+            val lateGapFailure = if (lostWhileClosing) writeGapLocked(onCaller) else null
+            val recloseFailure = if (lostWhileClosing && lateGapFailure == null) closeSinkOnce(onCaller) else null
             val failure = closeFailure ?: recloseFailure ?: gapFailure ?: lateGapFailure
             if (failure == null) Ok(Unit) else Err(failure)
         }
@@ -1072,21 +1077,25 @@ public class InstalledSink internal constructor(
         return closed
     }
 
-    private fun closeSinkOnce(): SinkError? = try {
-        sink.close().errorOrNull()
+    private fun closeSinkOnce(onCaller: Boolean = false): SinkError? = try {
+        puttingOffInterrupt(keepThrown = onCaller) { sink.close() }.errorOrNull()
     } catch (e: Throwable) {
         threw(e)
     }
 
     /** Writes the gap entry that failed before, then the pending gap, if any; returns why that failed, or null. */
-    private fun writeGapLocked(): SinkError? {
+    private fun writeGapLocked(onCaller: Boolean): SinkError? {
+        fun write(entry: LogEntry): SinkError? = writing {
+            puttingOffInterrupt(keepThrown = onCaller) { sink.write(entry, mutableConfig.value) }
+        }
+
         takeFailedGapEntry()?.let { failed ->
-            val error = writeOne(failed.entry)
+            val error = write(failed.entry)
             gapWritten(failed, error)
             if (error != null) return error
         }
         val pending = takeGapEntry() ?: return null
-        return writeOne(pending.entry).also { gapWritten(pending, it) }
+        return write(pending.entry).also { gapWritten(pending, it) }
     }
 
     private fun takeFailedGapEntry(): GapEntry? = lock.withLock { failedGapEntry.also { failedGapEntry = null } }

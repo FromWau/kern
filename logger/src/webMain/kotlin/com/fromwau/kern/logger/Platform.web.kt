@@ -15,3 +15,5 @@ internal actual var holdsLoggerLock: Boolean = false
 internal actual fun threadMayWait(): Boolean = false
 
 internal actual fun currentParkableThread(): ParkableThread = error("no thread waits here")
+
+internal actual fun <T> puttingOffInterrupt(keepThrown: Boolean, block: () -> T): T = block()
