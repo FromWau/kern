@@ -1227,7 +1227,7 @@ class ThreadedTest {
         runTest {
             val logger = testLogger(retireTimeout = 500.milliseconds)
             val slowStarted = Gate()
-            val hungStarted = atomic<TimeSource.Monotonic.ValueTimeMark?>(null)
+            val slowReturned = atomic<TimeSource.Monotonic.ValueTimeMark?>(null)
             val release = Gate()
             val sink = Recorder(
                 name = "late",
@@ -1235,8 +1235,9 @@ class ThreadedTest {
                     if (entry.message.startsWith("slow")) {
                         slowStarted.open()
                         val _ = runBlockingOrNull { delay(300.milliseconds) }
+                        // Before the hung write starts, so a pause of this thread only lengthens what is measured.
+                        if (entry.message == "slow 1") slowReturned.value = TimeSource.Monotonic.markNow()
                     } else {
-                        hungStarted.value = TimeSource.Monotonic.markNow()
                         release.await(10.seconds)
                     }
                 },
@@ -1248,14 +1249,13 @@ class ThreadedTest {
                 withContext(Dispatchers.Default) { slowStarted.await() }
                 logger.removeOrFail(sink)
                 withContext(Dispatchers.Default) {
-                    withTimeoutOrNull(3.seconds) { while (hungStarted.value == null) delay(5.milliseconds) }
+                    withTimeoutOrNull(3.seconds) { while (slowReturned.value == null) delay(5.milliseconds) }
                 }
-                val hungAt = assertNotNull(hungStarted.value, "the sink was abandoned before its slow writes returned")
+                val slowEnd = assertNotNull(slowReturned.value, "the slow writes did not return")
                 eventually { installed.state.value == SinkState.Done.Abandoned }
-                val hungFor = hungAt.elapsedNow()
+                val abandonedAfter = slowEnd.elapsedNow()
 
-                // hungAt is taken inside onWrite, a moment after the worker marks the write's start.
-                assertTrue(hungFor >= 495.milliseconds, "abandoned after the write hung for only $hungFor")
+                assertTrue(abandonedAfter >= 500.milliseconds, "abandoned $abandonedAfter after the last slow write")
                 assertEquals(List(2) { "slow $it" }, sink.messages)
                 assertEquals(Err(CloseError(mapOf("late" to listOf(SinkError.Lost(1))))), logger.awaitClosed())
             } finally {
