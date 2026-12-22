@@ -53,6 +53,8 @@ class LongLinksPosixTest {
         createDirectoriesRaw(chain(upper))
         createDirectoriesRaw(chain(lower))
         (chain(lower) / "f").writeRaw("content")
+        // Before the move: Apple follows no short path to a folder this deep for a change of mode.
+        (chain(lower) / "f").chmod(0b111_000_000).assertSuccess()
         chain(lower).div("l").symlinkHolding("f")
         fileCalls.move(lower, lowerMoved)
         links.make(dir / "hop", chain(upper))
@@ -123,7 +125,6 @@ class LongLinksPosixTest {
     @Test
     fun `a file past PATH_MAX that may be run is told so`() {
         val deep = linkPastPathMax()
-        (deep / "f").chmod(0b111_000_000).assertSuccess()
 
         assertEquals(Ok(true), byFolders { (deep / "f").mayExecute() })
         assertEquals(Ok(true), (deep / "f").mayExecute())
