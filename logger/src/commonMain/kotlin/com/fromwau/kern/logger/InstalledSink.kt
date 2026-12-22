@@ -849,7 +849,7 @@ public class InstalledSink internal constructor(
             if (wait.isCutOff) return null
             target = queue.newest
             val before = droppedByClose
-            countDropped(queue.drain(), byClose = true)
+            queue.drain { countDropped(it, byClose = true) }
             abandoning++
             wait.giveUp = GiveUp(target, ++abandons)
             retryWaiting?.let { batch ->
@@ -1275,10 +1275,12 @@ public class InstalledSink internal constructor(
      */
     private fun countDropped(entries: List<LogEntry>, byClose: Boolean, isReported: Boolean = false) {
         if (entries.isEmpty()) return
+        // What may fail for want of memory comes first, so counting again after that counts nothing twice.
+        val grown = entries.fold(gap) { gap, entry -> gap.plus(entry) }
+        publishedHealth.update { it.copy(dropped = it.dropped + entries.size) }
+        gap = grown
         if (byClose) droppedByClose += entries.size else lostSinceAdded += entries.size.toLong()
         if (!isReported) lostSinceReport += entries.size.toLong()
-        entries.forEach { gap = gap.plus(it) }
-        publishedHealth.update { it.copy(dropped = it.dropped + entries.size) }
     }
 
     private fun countLost(count: Long) {

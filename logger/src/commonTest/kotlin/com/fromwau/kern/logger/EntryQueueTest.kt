@@ -29,6 +29,12 @@ class EntryQueueTest {
     private fun entry(message: String, level: LogLevel = LogLevel.INFO) =
         LogEntry(Clock.System.now(), "app", level, message)
 
+    private fun EntryQueue.drained(): List<LogEntry> {
+        var drained = emptyList<LogEntry>()
+        drain { drained = it }
+        return drained
+    }
+
     private fun List<LogEntry>.messages() = map { it.message }
 
     @Test
@@ -41,7 +47,7 @@ class EntryQueueTest {
         assertEquals(4, queue.size)
         takesLeft = Int.MAX_VALUE
         assertEquals(listOf("a", "b", "c"), queue.take(limit = 3)?.entries?.messages())
-        assertEquals(listOf("d"), queue.drain().messages())
+        assertEquals(listOf("d"), queue.drained().messages())
     }
 
     @Test
@@ -49,11 +55,20 @@ class EntryQueueTest {
         val queue = queue(DropPolicy.Newest, "a", "b", "c", "d")
         takesLeft = 2
 
-        val _ = assertFailsWith<RanOut> { queue.drain() }
+        val _ = assertFailsWith<RanOut> { queue.drained() }
 
         takesLeft = Int.MAX_VALUE
-        assertEquals(listOf("a", "b", "c", "d"), queue.drain().messages())
+        assertEquals(listOf("a", "b", "c", "d"), queue.drained().messages())
         assertEquals(0, queue.size)
+    }
+
+    @Test
+    fun `a drain whose entries could not be counted leaves them in the queue`() {
+        val queue = queue(DropPolicy.Newest, "a", "b")
+
+        val _ = assertFailsWith<RanOut> { queue.drain { throw RanOut() } }
+
+        assertEquals(listOf("a", "b"), queue.drained().messages())
     }
 
     @Test
@@ -64,7 +79,7 @@ class EntryQueueTest {
             val _ = assertFailsWith<RanOut> { queue.offer(entry("c", LogLevel.ERROR)) }
             isCountFailing = false
 
-            assertEquals(listOf("a", "b"), queue.drain().messages(), "$drop")
+            assertEquals(listOf("a", "b"), queue.drained().messages(), "$drop")
         }
     }
 }

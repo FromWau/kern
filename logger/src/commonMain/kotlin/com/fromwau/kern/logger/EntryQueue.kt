@@ -190,12 +190,14 @@ internal class EntryQueue(
     val unsettledBatch: Batch?
         get() = taken.load()
 
-    /** Takes every waiting entry out, for a caller that counts them as lost itself. */
-    fun drain(): List<LogEntry> = lock.withLock {
-        val drained = findOldest(waiting)
-        removeUpToCursors(drained.size)
-        admitCallers()
-        drained
+    /** Takes every waiting entry out once [count] has counted them as lost; one that throws leaves them all. */
+    fun drain(count: (List<LogEntry>) -> Unit) {
+        lock.withLock {
+            val drained = findOldest(waiting)
+            count(drained)
+            removeUpToCursors(drained.size)
+            admitCallers()
+        }
     }
 
     /**
