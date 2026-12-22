@@ -147,7 +147,7 @@ shows [the recipe](../logger/README.md#console-sinks).
 | `Inaccessible(cause, exception)` | the path may not be looked up                                            |
 | `InvalidRelativePath`, `Escapes` | a `NameRefused`: a `name` a sink's `Writer` refuses, or a link out of it |
 | `FolderReplaced`                 | the folder of a sink's `Writer` was moved, deleted or replaced           |
-| `Unsupported`                    | the JDK [denies native access](#platform-notes)                          |
+| `Unsupported`                    | the JVM is [not on Linux, or denies native access](#platform-notes)      |
 
 `cause` is a `SystemCause` such as `Denied` or `NoSpace`. It is typed only where the platform says so without its
 message being read. Otherwise it is `Other`, with the platform's own exception in `exception`.
@@ -263,8 +263,8 @@ goes for up to the sink's `capacity` of them.
 Lines written before that window went with the deleted file. They are not written again and not counted as dropped,
 so a file deleted after a quiet spell starts with the next entry, and `flush` and `close` report no loss for it.
 
-A close of the sink in that window writes them at once. Native builds and the JVM on Linux and Android do this.
-Any line of that window not written again shows in `health.dropped` and in a warning line in the new file.
+A close of the sink in that window writes them at once. Any line of that window not written again shows in
+`health.dropped` and in a warning line in the new file.
 
 Writing them again can fail, as any write can. That is a failure of the sink like any other:
 
