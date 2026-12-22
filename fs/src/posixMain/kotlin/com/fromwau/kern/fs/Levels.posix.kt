@@ -18,10 +18,8 @@ import platform.posix.O_DIRECTORY
 import platform.posix.O_NOFOLLOW
 import platform.posix.O_RDONLY
 import platform.posix.close
-import platform.posix.closedir
 import platform.posix.dup
 import platform.posix.errno
-import platform.posix.fdopendir
 import platform.posix.fstat
 import platform.posix.fsync
 import platform.posix.rewinddir
@@ -247,19 +245,10 @@ private class DescriptorLevel(
         // fdopendir takes over the descriptor it is handed and closes it, so it gets a copy of this one.
         val copy = if (readable) dup(descriptor) else reopenReadable(descriptor)
         if (copy < 0) throw errnoFailure(about = path)
-        val stream = fdopendir(copy)
-        if (stream == null) {
-            val failure = errnoFailure(about = path)
-            close(copy)
-            throw failure
-        }
-        try {
-            // A dup shares the read offset, so a listing before this one would leave the stream at its end.
-            rewinddir(stream)
-            return readNames(stream, path)
-        } finally {
-            closedir(stream)
-        }
+        val stream = folderStreamOf(copy, about = path)
+        // A dup shares the read offset, so a listing before this one would leave the stream at its end.
+        rewinddir(stream)
+        return stream.useNames(path)
     }
 
     override fun openAppend(
