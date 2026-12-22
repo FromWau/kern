@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -107,6 +108,11 @@ public class Logger {
             sinkDispatcher() +
             TaskFailures { reportFailure("a task of the logger failed\n${it.stackTraceOrPlaceholder()}") },
     )
+
+    /** How many tasks of the logger have not ended, for a test. */
+    internal val openTasks: Int
+        get() = scope.coroutineContext.job.children.count()
+
     private val lock = Lock()
     // Held by configure alone, around the code of the app's it runs, so nothing but another configure waits for that.
     // No code of the app's runs under any other lock, here or in a sink, or that code could block all logging.

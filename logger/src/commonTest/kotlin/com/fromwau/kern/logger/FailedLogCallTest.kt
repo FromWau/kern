@@ -232,8 +232,8 @@ class FailedLogCallTest {
         assertRepairs { assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed()) }
     }
 
-    @Test
-    fun `a log call replaces a worker whose successor a flush could not start`() = runTest {
+    /** Has a worker sleep in a long backoff, and checks that no worker is left over once [replace] and a log call ran. */
+    private suspend fun assertLeavesOneWorker(replace: (InstalledSink) -> Unit) {
         logger.workerDispatcher = { Breaking(sinkDispatcher()) }
         val isRefusing = atomic(true)
         val sink = Recorder(
@@ -243,13 +243,28 @@ class FailedLogCallTest {
         val installed = logger.addOrFail(sink)
         log.i { "retried" }
         eventually { installed.isAsleep && installed.health.value.failures == 1L }
+        eventually { logger.openTasks == 1 }
         isRefusing.value = false
-        isBreakDue.value = true
-        val _ = assertFails { installed.beginWait() }
 
+        replace(installed)
         log.i { "after" }
 
         eventually { sink.messages == listOf("retried", "after") }
+        // One left asleep would keep a program on Node running until its backoff is over.
+        eventually { logger.openTasks == 1 }
+    }
+
+    @Test
+    fun `a flush that replaces a worker in its backoff ends it`() = runTest {
+        assertLeavesOneWorker { val _ = it.beginWait() }
+    }
+
+    @Test
+    fun `a log call replaces a worker whose successor a flush could not start`() = runTest {
+        assertLeavesOneWorker {
+            isBreakDue.value = true
+            val _ = assertFails { it.beginWait() }
+        }
     }
 
     /** Loses the wake of an idle worker with nothing queued, which a flush then does not wait for. */

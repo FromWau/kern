@@ -355,6 +355,13 @@ public class InstalledSink internal constructor(
         } catch (e: Throwable) {
             // The old worker's place is taken already, so the next log call has to try again.
             owner.isMendDue = true
+            // Its backoff would otherwise keep a program on Node running until it is over.
+            try {
+                requireStackRoom()
+                val _ = old.trySend(Unit)
+            } catch (_: Throwable) {
+                // It then ends by itself, once its backoff is over.
+            }
             throw e
         }
         // Ends the old worker, if it can still wake.
@@ -1072,7 +1079,7 @@ public class InstalledSink internal constructor(
         val limit = drainingDeadline()?.let { minOf(backoff, -it.elapsedNow()) } ?: backoff
         sleep(bed) {
             val _ = withTimeoutOrNull(limit) {
-                while (wakes.load() == seen) bed.receive()
+                while (wakes.load() == seen && asleepOn.load() === bed) bed.receive()
             }
         }
     }
