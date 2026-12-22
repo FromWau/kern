@@ -49,7 +49,8 @@ class WalkMountsLinuxTest {
             "echo host | tee \"\$1/app/root/sub/host\" \"\$1/app/other/host\" >&2 && " +
             "{ unshare -m sh -c 'mount -t tmpfs t \"\$1/app\" && cd \"\$1/app\" && mkdir -p root/sub other && " +
             "echo f > root/sub/f && echo o > other/o && ln -s sub/f root/file && ln -s ../other root/up && " +
-            "ln -s ../other/o root/upFile && echo \$\$ > \"\$1/pid.new\" && mv \"\$1/pid.new\" \"\$1/pid\" && " +
+            "ln -s ../other/o root/upFile && ln -s \"\$1/app/root/sub/host\" root/host && " +
+            "echo \$\$ > \"\$1/pid.new\" && mv \"\$1/pid.new\" \"\$1/pid\" && " +
             "exec timeout 30 sleep 30' sh \"\$1\" & } && " +
             "for i in \$(seq 100); do [ -e \"\$1/pid\" ] || sleep 0.05; done && [ -e \"\$1/pid\" ]",
     )
@@ -64,14 +65,16 @@ class WalkMountsLinuxTest {
             val anywhere = root.walkTopDown(Symlinks.Anywhere).assertSuccess().toList()
 
             val outside = listOf("up", "upFile").map { WalkEntry.Skipped(root / it, Path(it), WalkSkip.LeadsOutside) }
-            assertEquals<List<WalkEntry>>(outside, inside.filterIsInstance<WalkEntry.Skipped>())
+            // An absolute link is read in this namespace, where another folder is at the root's path.
+            val hosts = WalkEntry.Skipped(root / "host", Path("host"), WalkSkip.Changed)
+            val skipped = inside.filterIsInstance<WalkEntry.Skipped>().sortedBy { it.relative.toString() }
+            assertEquals(listOf(hosts) + outside, skipped)
             val files = inside.filterIsInstance<WalkEntry.File>()
             assertEquals(listOf(Path("file"), Path("sub", "f")), files.map { it.relative })
             assertEquals(listOf("f\n", "f\n"), files.map { it.readText().assertSuccess() })
             // The host has another folder at the path the link's one has there.
             val failed = anywhere.filterIsInstance<Result.Error<WalkFailure>>().map { it.error.relative }
             assertEquals(listOf(Path("up")), failed)
-            assertEquals(emptyList(), anywhere.filter { "host" in it.toString().substringAfterLast("root") })
         } finally {
             kill(pid.toInt(), SIGKILL)
         }
