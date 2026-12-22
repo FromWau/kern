@@ -393,17 +393,30 @@ public class InstalledSink internal constructor(
     }
 
     /**
-     * Queues [entry] for the worker, or drops one by its [DropPolicy] when the queue is full. Blocks for room only
-     * under [DropPolicy.Wait].
+     * Queues [entry] for the worker, or drops one by its [DropPolicy] when the queue is full. Never blocks: a wait for
+     * room under [DropPolicy.Wait] joins those the log call already has in [waits]. Returns them, null for none.
      */
-    internal fun offer(entry: LogEntry) {
-        when (queue.offer(entry)) {
-            Offered.Queued -> Unit
-            Offered.ForIdleWorker -> {
+    internal fun offer(entry: LogEntry, waits: WaitsForRoom?): WaitsForRoom? =
+        when (val offered = queue.offer(entry, behindOwn = waits != null && waits.isWaitingFor(this))) {
+            is Offered.Outcome -> {
+                offeredWith(offered)
+                waits
+            }
+            is Offered.Waiting -> (waits ?: WaitsForRoom()).also { it.add(this, offered) }
+        }
+
+    internal fun awaitRoom(caller: Offered.Waiting, start: TimeMark) {
+        offeredWith(queue.awaitRoom(caller, start))
+    }
+
+    private fun offeredWith(outcome: Offered.Outcome) {
+        when (outcome) {
+            Offered.Outcome.Queued -> Unit
+            Offered.Outcome.ForIdleWorker -> {
                 val _ = wake.trySend(Unit)
             }
-            Offered.Dropped -> signalProgress()
-            Offered.DroppedFirst -> {
+            Offered.Outcome.Dropped -> signalProgress()
+            Offered.Outcome.DroppedFirst -> {
                 signalProgress()
                 owner.reportFirstDropLater(name, "sink \"$name\" drops entries: its queue of $capacity is full")
             }
@@ -835,9 +848,8 @@ public class InstalledSink internal constructor(
             val draining = life as? Life.Running.Draining
             if (draining?.removal != removal) return true
             if (draining.write !== write) return false
-            val lost = queue.size
             loseAll(write.batch)
-            queue.end()
+            val lost = write.batch.size + queue.end()
             signalProgress()
             moveTo(Life.Done.Abandoned)
             stallWatch = null

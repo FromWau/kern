@@ -399,31 +399,30 @@ public class Logger {
         message: () -> String,
     ) {
         if (level == LogLevel.OFF) return
+        if (!holding.load() && level.severity < delivery.load().lowest) return
 
-        fun entry(): LogEntry {
-            val time = at ?: Clock.System.now()
-            val text = try {
-                message()
-            } catch (e: Throwable) {
-                reportThrow("the message of an entry tagged \"$tag\" threw", e, from = currentWriter)
-                "<message threw ${e::class.simpleName}>"
-            }
-            val kept = if (copyFields) copyOf(fields, tag) else fields
-            return LogEntry(time, tag, level, text, kept, throwable, error)
+        // Sent once the entry is built, so none of your code runs between their places in a queue.
+        var reports = emptyList<LogEntry>()
+        val time = at ?: Clock.System.now()
+        val text = try {
+            message()
+        } catch (e: Throwable) {
+            reports += throwReport("the message of an entry tagged \"$tag\" threw", e)
+            "<message threw ${e::class.simpleName}>"
+        }
+        val kept = try {
+            // Copied since another thread may change the map, which can also make the copy throw.
+            if (copyFields) fields.toMap() else fields
+        } catch (e: Throwable) {
+            reports += throwReport("the fields of an entry tagged \"$tag\" threw", e)
+            mapOf("fields" to "<fields threw ${e::class.simpleName}>")
         }
 
-        // Built before taking the lock a hold needs, so a slow or locking message holds up no other log call.
-        val built = if (holding.load()) entry().also { if (hold(it, currentWriter)) return } else null
-        if (level.severity < delivery.load().lowest) return
-        dispatch(built ?: entry(), currentWriter)
-    }
-
-    /** A copy of [fields], or a field saying that reading them threw, as a map changed by another thread may. */
-    private fun copyOf(fields: Map<String, Any?>, tag: String): Map<String, Any?> = try {
-        fields.toMap()
-    } catch (e: Throwable) {
-        reportThrow("the fields of an entry tagged \"$tag\" threw", e, from = currentWriter)
-        mapOf("fields" to "<fields threw ${e::class.simpleName}>")
+        val writer = currentWriter
+        var waits: WaitsForRoom? = null
+        reports.forEach { waits = holdOrOffer(it, writer, waits) }
+        waits = holdOrOffer(LogEntry(time, tag, level, text, kept, throwable, error), writer, waits)
+        waits?.await()
     }
 
     /**
@@ -441,9 +440,13 @@ public class Logger {
      * every sink but [from], the one that threw; during a hold the entry is held like any other.
      */
     internal fun reportThrow(message: String, thrown: Throwable, from: InstalledSink?) {
+        holdOrOffer(throwReport(message, thrown), from, waits = null)?.await()
+    }
+
+    /** Reports [message] with [thrown]'s stack trace to standard error, and returns the entry that says so. */
+    private fun throwReport(message: String, thrown: Throwable): LogEntry {
         reportFailure("$message\n${thrown.stackTraceOrPlaceholder()}")
-        val report = internalEntry(LogLevel.ERROR, message, throwable = thrown)
-        if (!holding.load() || !hold(report, from)) dispatch(report, from)
+        return internalEntry(LogLevel.ERROR, message, throwable = thrown)
     }
 
     /**
@@ -515,8 +518,16 @@ public class Logger {
         }
     }
 
-    /** Queues [entry] for every sink that takes it except [writer], the sink whose write logged it. */
-    private fun dispatch(entry: LogEntry, writer: InstalledSink?) {
+    /** Holds [entry] during a hold, or else [offer]s it. */
+    private fun holdOrOffer(entry: LogEntry, writer: InstalledSink?, waits: WaitsForRoom?): WaitsForRoom? =
+        if (holding.load() && hold(entry, writer)) waits else offer(entry, writer, waits)
+
+    /**
+     * Offers [entry] to every sink that takes it except [writer], the sink whose write logged it. Returns the full
+     * queues it now waits for, with those in [waits]; null for none. The caller waits once it has offered everything,
+     * so no sink is held up by another's full queue.
+     */
+    private fun offer(entry: LogEntry, writer: InstalledSink?, waits: WaitsForRoom?): WaitsForRoom? {
         while (true) {
             val current = delivery.load()
             current.enter()
@@ -525,12 +536,12 @@ public class Logger {
                 current.exit()
                 continue
             }
+            // An entry left waiting needs no count: its queue is full, so its sink is not done before it is in or lost.
             try {
-                current.send(entry, writer)
+                return current.offer(entry, writer, waits)
             } finally {
                 current.exit()
             }
-            return
         }
     }
 
@@ -551,7 +562,7 @@ public class Logger {
             if (!holding.load()) return
             val dropped = droppedFromThisHold
             if (dropped > 0) {
-                dispatch(
+                replay(
                     internalEntry(
                         LogLevel.WARN,
                         "dropped the $dropped oldest held entries: more than $MAX_HELD were held",
@@ -559,11 +570,16 @@ public class Logger {
                     writer = null,
                 )
             }
-            held.forEach { dispatch(it.entry, it.writer) }
+            held.forEach { replay(it.entry, it.writer) }
             held.clear()
             droppedFromThisHold = 0
             holding.store(false)
         }
+    }
+
+    /** [offer]s a held entry under [lock], where no call waits for room. */
+    private fun replay(entry: LogEntry, writer: InstalledSink?) {
+        val _ = offer(entry, writer, waits = null)
     }
 
     /**
@@ -745,10 +761,14 @@ private class Delivery(
     private val removed = AtomicReference<List<InstalledSink.Retirement>?>(null)
     private val ended = AtomicBoolean(false)
 
-    /** Queues [entry] for every sink whose level takes it except [writer], the sink whose write logged it. */
-    fun send(entry: LogEntry, writer: InstalledSink?) {
+    /** Offers [entry] to every sink whose level takes it except [writer]; returns [waits] with those it waits for. */
+    fun offer(entry: LogEntry, writer: InstalledSink?, waits: WaitsForRoom?): WaitsForRoom? {
         val severity = entry.level.severity
-        sinks.forEachIndexed { index, sink -> if (sink !== writer && severity >= levels[index]) sink.offer(entry) }
+        var all = waits
+        sinks.forEachIndexed { index, sink ->
+            if (sink !== writer && severity >= levels[index]) all = sink.offer(entry, all)
+        }
+        return all
     }
 
     fun enter() {

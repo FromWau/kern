@@ -2,6 +2,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
@@ -53,6 +54,23 @@ class DropPolicyThreadedTest {
         eventually { sink.attempts == 1 }
         logger.tag("app").i { "queued" }
         return FullSink(sink, installed)
+    }
+
+    /** One full sink for each of [waits], all of them busy until [release] opens. */
+    private suspend fun hungSinks(waits: List<Duration>): List<InstalledSink> {
+        val sinks = waits.mapIndexed { index, max ->
+            Recorder(
+                name = "hung $index",
+                capacity = 1,
+                drop = DropPolicy.Wait(max),
+                onWrite = { release.await(20.seconds) },
+            )
+        }
+        logger.configure { LoggerConfig(sinks.map { ConfiguredSink(it, allLevels) }) }.assertSuccess()
+        log.i { "first" }
+        eventually { sinks.all { it.attempts == 1 } }
+        log.i { "queued" }
+        return logger.sinks.value
     }
 
     private data class FullSink(val sink: Recorder, val installed: InstalledSink)
@@ -327,5 +345,121 @@ class DropPolicyThreadedTest {
 
         val line = "kern.logger: sink \"hung\" was let go of in a write that does not return: 2 entries lost"
         eventually { logger.draining.value.isEmpty() && reports.toList().contains(line) }
+    }
+
+    @Test
+    fun `a log call into several hung sinks waits once and not once per sink`() = runTest {
+        val _ = hungSinks(List(3) { 500.milliseconds })
+
+        val waited = took { log.i { "waits" } }
+
+        assertTrue(waited in 450.milliseconds..1.seconds, "one call waited $waited for three sinks")
+    }
+
+    @Test
+    fun `a message that throws makes the call wait once for its report and its entry`() = runTest {
+        val slow = Recorder(
+            capacity = 1,
+            drop = DropPolicy.Wait(700.milliseconds),
+            onWrite = { release.await(600.milliseconds) },
+        )
+        val _ = logger.addOrFail(slow)
+        log.i { "first" }
+        eventually { slow.attempts == 1 }
+        log.i { "queued" }
+
+        val waited = took { log.i { error("no message") } }
+
+        assertTrue(waited < 1.seconds, "the call waited $waited")
+    }
+
+    @Test
+    fun `the report of a throwing message and its entry wait for room in that order`() = runTest {
+        (val sink) = fullSink(drop = DropPolicy.Wait(20.seconds))
+        withContext(Dispatchers.Default) {
+            val waiting = launch { log.i { error("no message") } }
+            delay(100.milliseconds)
+            release.open()
+            waiting.join()
+        }
+
+        val _ = logger.awaitFlushed()
+        assertEquals(
+            listOf(
+                "first",
+                "queued",
+                "the message of an entry tagged \"app\" threw",
+                "<message threw IllegalStateException>",
+            ),
+            sink.messages,
+        )
+    }
+
+    @Test
+    fun `a sink after a full one in the list gets the entry while the call still waits`() = runTest {
+        val _ = fullSink("audit", DropPolicy.Wait(10.seconds))
+        val console = Recorder("console")
+        val _ = logger.addOrFail(console)
+        withContext(Dispatchers.Default) {
+            val waiting = launch { log.e { "failed" } }
+
+            eventually { console.messages == listOf("failed") }
+
+            assertFalse(waiting.isCompleted, "the call did not wait for the audit sink")
+            release.open()
+        }
+    }
+
+    @Test
+    fun `an idle removed sink is closed while a log call waits for another sink`() = runTest {
+        val idle = Recorder("idle")
+        val installed = logger.addOrFail(idle)
+        val _ = fullSink(drop = DropPolicy.Wait(10.seconds))
+        withContext(Dispatchers.Default) {
+            val waiting = launch { log.i { "waits" } }
+            delay(100.milliseconds)
+            logger.removeOrFail(idle)
+
+            eventually { installed.state.value == SinkState.Done.Closed }
+
+            assertFalse(waiting.isCompleted, "the call did not wait for the full sink")
+            release.open()
+        }
+        assertEquals(listOf("first", "queued", "waits"), idle.messages)
+        assertEquals(0, idle.writesAfterClose)
+    }
+
+    @Test
+    fun `a call waiting for a sink that is abandoned does not report a full queue`() = runTest {
+        repeat(10) { round ->
+            val reports = mutableListOf<String>()
+            val logger = testLogger(reports, retireTimeout = 50.milliseconds)
+            (val sink) = fullSink("hung $round", DropPolicy.Wait(15.seconds), logger)
+            withContext(Dispatchers.Default) {
+                val waiting = launch { logger.tag("app").i { "waiting" } }
+                delay(20.milliseconds)
+                logger.removeOrFail(sink)
+                waiting.join()
+            }
+
+            eventually { reports.toList().isNotEmpty() }
+            assertEquals(
+                listOf("kern.logger: sink \"hung $round\" was let go of in a write that does not return: 3 entries lost"),
+                reports.toList(),
+            )
+        }
+    }
+
+    @Test
+    fun `a short wait ends in its own time while the call still waits for a longer one`() = runTest {
+        val short = hungSinks(listOf(10.seconds, 100.milliseconds))[1]
+        withContext(Dispatchers.Default) {
+            val waiting = launch { log.i { "waits" } }
+
+            eventually { short.health.value.dropped == 1L }
+
+            assertFalse(waiting.isCompleted, "the call did not wait for the longer one")
+            release.open()
+        }
     }
 }

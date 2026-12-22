@@ -1,0 +1,45 @@
+package com.fromwau.kern.logger
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.time.TimeSource
+
+/** The queue's own answers to an offer, where a thread may wait. */
+class EntryQueueThreadedTest {
+    private val queue = EntryQueue(capacity = 1, drop = DropPolicy.Wait(1.seconds), onDropped = {})
+
+    private fun entry(message: String) = LogEntry(Instant.DISTANT_PAST, "app", LogLevel.INFO, message)
+
+    @Test
+    fun `a second entry of one log call stays behind the first when other calls stopped waiting meanwhile`() {
+        val _ = queue.offer(entry("queued"))
+        val longAgo = TimeSource.Monotonic.markNow() - 2.seconds
+        val other = assertIs<Offered.Waiting>(queue.offer(entry("other")))
+        val report = assertIs<Offered.Waiting>(queue.offer(entry("report")))
+        val _ = queue.awaitRoom(other, longAgo)
+        assertEquals(Offered.Outcome.Dropped, queue.offer(entry("another call")))
+
+        val own = assertIs<Offered.Waiting>(queue.offer(entry("entry"), behindOwn = true))
+
+        val taken = List(3) { queue.take(limit = 1)!!.also(queue::settle).entries.single().message }
+        assertEquals(listOf("another call", "report", "entry"), taken)
+        assertEquals(Offered.Outcome.Queued, report.outcome)
+        assertEquals(Offered.Outcome.Queued, own.outcome)
+    }
+
+    @Test
+    fun `an entry offered to an ended queue is dropped but not for want of room`() {
+        val _ = queue.offer(entry("queued"))
+        val waiting = assertIs<Offered.Waiting>(queue.offer(entry("waiting")))
+
+        assertEquals(2, queue.end())
+
+        assertEquals(Offered.Outcome.Dropped, waiting.outcome)
+        assertEquals(2L, queue.takeDropped()?.count)
+        assertEquals(Offered.Outcome.Dropped, queue.offer(entry("late")))
+        assertEquals(1L, queue.takeDropped()?.count)
+    }
+}

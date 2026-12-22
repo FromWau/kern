@@ -38,8 +38,12 @@ val audit = LogSink("audit", drop = DropPolicy.Wait(max = 200.milliseconds)) { e
 The log call then blocks its thread, so do not use `Wait` for a sink your main thread logs to. `configure` refuses a
 `max` that is negative or infinite.
 
-A sink that hangs costs your app one wait, not one per line. Once a call has waited `max` in which the sink took
-nothing, later calls drop at once, until the sink takes an entry again.
+A call first queues the entry for every sink that has room, and then waits for the full ones all at once. So it blocks
+for the longest `max` among them at most, and no other sink gets the entry late.
+
+A sink that hangs does not cost a wait per line. Once a call has waited `max` in which the sink took nothing, later
+calls drop at once, until the sink takes an entry again. Each thread already waiting by then still waits out its own
+`max`, so with many threads logging, each can wait once.
 
 Some calls never wait, since the sink could be waiting for them. They drop as `LeastSevere` does at once:
 
