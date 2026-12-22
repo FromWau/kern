@@ -323,6 +323,19 @@ class FailedLogCallTest {
         }
 
     @Test
+    fun `a count without room that another thread set back takes nothing back and goes on`() = runTest {
+        val installed = logger.addOrFail(Recorder())
+        installed.failedWithoutRoom = 3
+        assertEquals(3, installed.health.value.dropped)
+
+        installed.failedWithoutRoom = 2
+        assertEquals(3, installed.health.value.dropped)
+
+        installed.failedWithoutRoom = 3
+        assertEquals(4, installed.health.value.dropped)
+    }
+
+    @Test
     fun `a sink that an entry could not be offered to keeps it from no other sink`() = runTest {
         val failing = logger.addOrFail(Recorder("failing"))
         val other = Recorder("other")
