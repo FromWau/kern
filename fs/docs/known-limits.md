@@ -87,8 +87,6 @@ link leads to can then be written to or removed from, by a mirror into that `Wri
 
 - The JVM and Android name what is in a folder they hold open through `/proc/self/fd`. Where `/proc` is not mounted, as
   in some chroots, they reach each folder by its path and share this limit.
-- The JVM and Android set the mode and time of a file they write by its name in the folder held open. A program that
-  swaps that very file for a link in that moment has them set on what the link leads to.
 - A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows, native or
   under Node.js, and WASI hold no folder open, since a held folder on Windows could not be removed or renamed and
   WASI cannot tell a Windows host, so a root replaced there can go unnoticed.

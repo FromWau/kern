@@ -15,8 +15,6 @@ import java.nio.file.Path as JavaPath
 
 private const val OPEN_ATTEMPTS = 4
 
-private const val PROC_DESCRIPTORS = "/proc/self/fd"
-
 internal actual fun openAppendFile(
     path: Path,
     permissions: Int?,
@@ -69,11 +67,8 @@ internal fun openAppendChannel(
             throw e
         }
         val kept = after is PathKey.Found && after == before
-        // A channel has no call to set its file's mode, so it goes by the path, which named the open file when last
-        // checked.
-        if (kept) {
-            val opened = after.key
-            return ChannelAppendFile(path, out.withPermissionsAt(at, permissions), opened, procFolder)
+        if (kept && (permissions == null || out.givenPermissions(at, followLinks, permissions))) {
+            return ChannelAppendFile(path, out, after.key, procFolder)
         }
         // Created, moved or deleted around the open: the channel may hold a file the path no longer names.
         out.close()
@@ -224,17 +219,21 @@ private inline fun <T> uninterrupted(block: () -> T): T {
     }
 }
 
-private fun findDescriptor(
+/** The link in [folder] of a descriptor that holds the file [key] tells, other than [besides]; null without one. */
+internal fun findDescriptor(
     key: FileKey,
     folder: JavaPath,
+    besides: Int? = null,
 ): JavaPath? = try {
-    Files.newDirectoryStream(folder).use { links -> links.firstOrNull { keyOrNull(it) == key } }
+    Files.newDirectoryStream(folder).use { links ->
+        links.firstOrNull { it.fileName.toString() != "$besides" && keyOrNull(it) == key }
+    }
 } catch (_: Exception) {
     null
 }
 
 // A descriptor closed meanwhile, or one with nothing to read, such as a socket, has no key.
-private fun keyOrNull(path: JavaPath): FileKey? = try {
+internal fun keyOrNull(path: JavaPath): FileKey? = try {
     (nioKeyAt(path) as? PathKey.Found)?.key
 } catch (_: Exception) {
     null

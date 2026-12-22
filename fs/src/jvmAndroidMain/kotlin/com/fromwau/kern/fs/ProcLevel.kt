@@ -18,13 +18,13 @@ import java.nio.file.NotLinkException
 import kotlin.time.Instant
 import kotlinx.io.Buffer
 
-/** A folder held open as the descriptor [number] until closed. */
+/** A folder or a file held open as the descriptor [number] until closed. */
 internal class HeldDescriptor(
-    number: Int,
+    val number: Int,
     private val release: () -> Unit,
 ) : AutoCloseable {
-    /** The folder's link in `/proc/self/fd`, which the kernel resolves to the folder itself, wherever it is by now. */
-    val link: Path = Path("/proc/self/fd/$number")
+    /** Its link in `/proc/self/fd`, which the kernel resolves to what is held, wherever that is by now. */
+    val link: Path = Path("$PROC_DESCRIPTORS/$number")
 
     override fun close() = release()
 }

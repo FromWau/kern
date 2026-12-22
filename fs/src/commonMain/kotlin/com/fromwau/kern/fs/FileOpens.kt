@@ -102,7 +102,7 @@ internal interface FileSink : RawSink {
     /** Sets the file's own permission bits to [bits]; a platform with none does nothing. */
     fun setPermissions(bits: Int)
 
-    /** What the open file is, as [Path.info] describes it, read from the file itself but on the JVM and Android. */
+    /** What the open file is, as [Path.info] describes it, read from the file itself where the platform can. */
     fun info(): FileInfo
 }
 

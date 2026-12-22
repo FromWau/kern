@@ -70,12 +70,14 @@ private fun openChannel(
     permissions: Int?,
     newMode: Int,
     followLinks: Boolean,
-): FileChannel = openWithMode(lockFile, permissions, newMode) { creation ->
-    FileChannel.open(
-        lockFile.toNio(),
-        setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE) + linkOptions(followLinks),
-        *creation,
-    )
+): FileChannel {
+    val options = setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE) +
+        linkOptions(followLinks)
+    val open = { FileChannel.open(lockFile.toNio(), options, *creationAttributes(permissions ?: newMode)) }
+    if (permissions == null) return open()
+    val opened = openReached(lockFile, followLinks, permissions, open)
+    opened.reach.close()
+    return opened.channel
 }
 
 public actual fun fileKeyOrNull(path: Path): FileKey? = fileKeyOrNull(path, followLinks = true)

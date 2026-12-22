@@ -39,6 +39,17 @@ internal actual fun holdDescriptor(
     }
 }
 
+internal actual fun holdFile(
+    at: Path,
+    followLinks: Boolean,
+): HeldDescriptor? {
+    val calls = FfmFiles.calls()
+    return when (val opened = calls.openAt(AT_FDCWD, at.encodedBytes(), fileHoldFlags(followLinks))) {
+        is Opened.Fd -> HeldDescriptor(opened.fd) { calls.close(opened.fd) }
+        is Opened.Failed -> if (opened.errno.meansFolderMoved()) null else throw calls.failure(opened.errno, at)
+    }
+}
+
 /** A [HeldFolder] open as [fd], at [path], each name read and removed relative to it. */
 private class FdHeldFolder(
     private val calls: FfmFiles,

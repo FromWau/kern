@@ -11,6 +11,7 @@ import com.fromwau.kern.path.Path
 import java.io.FileDescriptor
 import java.io.IOException
 import java.nio.channels.FileChannel
+import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 
 internal actual fun openFolder(
@@ -41,12 +42,35 @@ internal actual fun holdDescriptor(
     val held = try {
         holdNumbered(at, followLast = false, toList = false)
     } catch (e: Exception) {
-        // As ENOENT, ENOTDIR and ELOOP are typed.
-        val moved = e is FolderMoved || e.ioCause() == SystemCause.NotFound || e.ioCause() == SystemCause.Loop
-        throw if (moved) LevelMoved(about) else e.renamed(from = at, to = about)
+        throw if (e.meansMoved()) LevelMoved(about) else e.renamed(from = at, to = about)
     }
     return HeldDescriptor(held.fd) { closeQuietly(held) }
 }
+
+/** Whether nothing this open takes is there by now, as ENOENT, ENOTDIR and ELOOP are typed. */
+private fun Exception.meansMoved(): Boolean =
+    this is FolderMoved || ioCause() == SystemCause.NotFound || ioCause() == SystemCause.Loop
+
+internal actual fun holdFile(
+    at: Path,
+    followLinks: Boolean,
+): HeldDescriptor? {
+    val text = at.toStringOrNull()
+    // Os.open takes no name that is not text, so such a file is opened through the descriptor its caller has of it.
+    val from = text ?: openDescriptorOf(at, followLinks) ?: return null
+    val held = try {
+        numbered(osCall(at) { Os.open(from, fileHoldFlags(followLinks || text == null), 0) })
+    } catch (e: Exception) {
+        if (e.meansMoved()) return null
+        throw e
+    }
+    return HeldDescriptor(held.fd) { closeQuietly(held) }
+}
+
+private fun openDescriptorOf(
+    at: Path,
+    followLinks: Boolean,
+): String? = fileKeyOrNull(at, followLinks)?.let { findDescriptor(it, Paths.get(PROC_DESCRIPTORS))?.toString() }
 
 private fun closeQuietly(held: ParcelFileDescriptor) {
     try {
@@ -69,7 +93,7 @@ private fun holdByNio(
         throw OsCallFailure(SystemCause.NotFound, path, "Not a directory", Errno.ENOTDIR.valueHere())
     }
     FileChannel.open(nio, setOf(StandardOpenOption.READ) + linkOptions(followLast)).use {
-        fileCalls.list(Path("/proc/self/fd")).firstNotNullOfOrNull { heldAs(it, found.key) }
+        fileCalls.list(Path(PROC_DESCRIPTORS)).firstNotNullOfOrNull { heldAs(it, found.key) }
     } ?: throw FolderMoved(path)
 }
 

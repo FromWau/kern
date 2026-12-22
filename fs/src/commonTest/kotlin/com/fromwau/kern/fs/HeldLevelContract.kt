@@ -17,6 +17,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.io.buffered
+import kotlinx.io.readString
 import kotlinx.io.writeString
 
 /**
@@ -188,6 +189,48 @@ abstract class HeldLevelContract {
     fun `a link put at a name is neither appended to nor locked through`() = held().use { level ->
         val _ = level.openAppend(OsString("link"), null, NEW_FILE_MODE).assertError<FileError.WriteFailed>()
         val _ = assertIs<OsLock.NotOpened>(level.tryLock(OsString("link"), null, NEW_FILE_MODE))
+    }
+
+    /** Moves what is at [name] in [sub] to `away` and puts a link to the file [f] in [victim] there. */
+    private fun swapFileForLink(name: OsString) {
+        fileCalls.move(sub / name, sub / "away")
+        (sub / name).createSymlink(victim / f).assertSuccess()
+    }
+
+    @Test
+    fun `a new file keeps its mode and time once its name is a link`() = held().use { level ->
+        level.createHeldFile(made, permissions = 0b110_000_000).use { file ->
+            swapFileForLink(made)
+            file.sink().buffered().use { it.writeString("new") }
+            file.setPermissions(0b110_100_000)
+            file.setModifiedTime(time)
+
+            assertEquals(0b110_100_000, file.permissionBits())
+            assertEquals(time, file.info().modifiedAt)
+            assertEquals("new", file.source().buffered().use { it.readString() })
+        }
+
+        assertEquals(untouched, victim.described())
+        val away = ownFileInfoAt(sub / "away")
+        assertEquals(0b110_100_000, away.permissions?.bits)
+        assertEquals(time, away.modifiedAt)
+    }
+
+    @Test
+    fun `a file written in place keeps its mode and time once its name is a link`() = held().use { level ->
+        level.openSink(f, append = false, permissions = 0b110_000_000).use { sink ->
+            swapFileForLink(f)
+            sink.setPermissions(0b110_100_000)
+            sink.setModifiedTime(time)
+
+            assertEquals(0b110_100_000, sink.permissionBits())
+            assertEquals(time, sink.info().modifiedAt)
+        }
+
+        assertEquals(untouched, victim.described())
+        val away = ownFileInfoAt(sub / "away")
+        assertEquals(0b110_100_000, away.permissions?.bits)
+        assertEquals(time, away.modifiedAt)
     }
 
     @Test
