@@ -2,6 +2,10 @@
 
 package com.fromwau.kern.time
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArrayOf
@@ -21,10 +25,6 @@ import platform.posix.setenv
 import platform.posix.time_tVar
 import platform.posix.tzset
 import platform.posix.unsetenv
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.time.Clock
-import kotlin.time.Instant
 
 class CLibraryAgreementTest {
     private fun withTz(
@@ -52,9 +52,10 @@ class CLibraryAgreementTest {
 
     @Test
     fun `the current zone has the offset of localtime under any TZ`() {
-        val named = listOf(null, "Asia/Tokyo", ":America/New_York", "/usr/share/zoneinfo/Asia/Kolkata")
+        val database = getenv("TZDIR")?.toKString()?.ifEmpty { null } ?: "/usr/share/zoneinfo"
+        val named = listOf(null, "Asia/Tokyo", ":America/New_York", "$database/Asia/Kolkata")
         // Without tzdata the C library runs a named zone at UTC, where currentTimeZone answers the zone.
-        val hasTzdata = access("/usr/share/zoneinfo/Asia/Tokyo", F_OK) == 0
+        val hasTzdata = access("$database/Asia/Tokyo", F_OK) == 0
         val settings = (if (hasTzdata) named else emptyList()) + listOf(
             "",
             "UTC",

@@ -49,8 +49,14 @@ class RegionZoneTest {
 
     @Test
     fun `every zone of the database answers its offset and local times`() {
-        val instants = listOf(Instant.DISTANT_PAST, Instant.parse("1850-01-01T00:00:00Z"), Instant.fromEpochSeconds(0)) +
-            listOf(Instant.parse("2026-07-01T12:00:00Z"), Instant.parse("2100-01-01T00:00:00Z"), Instant.DISTANT_FUTURE)
+        val instants = listOf(
+            Instant.DISTANT_PAST,
+            Instant.parse("1850-01-01T00:00:00Z"),
+            Instant.fromEpochSeconds(0),
+            Instant.parse("2026-07-01T12:00:00Z"),
+            Instant.parse("2100-01-01T00:00:00Z"),
+            Instant.DISTANT_FUTURE,
+        )
         val ids = TimeZoneContext.Bundled.availableZoneIds()
         assertTrue(ids.size > 500, "${ids.size} zones")
         ids.forEach { id ->

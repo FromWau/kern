@@ -231,6 +231,15 @@ class LinuxTimeZoneTest {
     }
 
     @Test
+    fun `a zone whose clock agrees from now on is known though no past year did`() {
+        val spring = Instant.parse("2027-05-01T12:00:00Z")
+        val vienna = zone("Europe/Vienna")
+        val agreeingAhead = { at: Instant -> if (at >= spring) vienna.offsetAt(at) else UtcOffset(hours = 5) }
+
+        assertEquals(known("Europe/Vienna"), linkedTo("Europe/Vienna", agreeingAhead).linuxTimeZone(spring))
+    }
+
+    @Test
     fun `a zone whose clock agreed in one of the last five whole years is known`() {
         val spring = Instant.parse("2027-05-01T12:00:00Z")
         val vienna = zone("Europe/Vienna")
