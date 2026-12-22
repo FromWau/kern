@@ -49,6 +49,8 @@ object FileLocks {
   else never get to write it.
 - A [private writer](writer.md#keep-a-secret)'s new lock files are `600`.
 - A folder, FIFO, device or socket at the lock path is `NotRegularFile`.
+- A link at the lock path is followed, except [one another user left](writing.md#links-and-other-files) in a folder
+  such as `/tmp`, which is `LockFailed` with the cause `Denied`.
 - The lock is not reentrant. A second lock on a file this process holds waits as for any other holder. Then it is
   `LockBusy` naming this process.
 - `withLock` blocks its thread while it waits. Coroutine code uses `awaitLock` from

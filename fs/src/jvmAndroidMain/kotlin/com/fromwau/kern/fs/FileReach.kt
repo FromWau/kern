@@ -233,6 +233,7 @@ private fun holdOrMake(
 private fun linkRefusal(path: Path): Exception {
     val flags = OpenFlag.WRONLY.bit or OpenFlag.NOFOLLOW.bit or OpenFlag.NONBLOCK.bit
     return when (val asked = holdFile(path, flags)) {
+        is FileHold.Refused if asked.errno == Errno.ENOENT.valueHere() -> ReplacedMeanwhile(path)
         is FileHold.Refused -> asked.failure(path, followLinks = false)
         is FileHold.Held -> {
             asked.descriptor.close()
@@ -292,9 +293,6 @@ private fun FileHold.Refused.failure(
         else -> FileSystemException(file, null, words)
     }
 }
-
-/** How often an open is tried in all while its file is replaced each time. */
-internal const val OPEN_ATTEMPTS = 4
 
 /** Removes the file made at [path] while it is still the one [key] tells. */
 private fun removeQuietly(

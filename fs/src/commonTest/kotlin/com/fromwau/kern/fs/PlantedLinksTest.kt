@@ -17,6 +17,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.time.Duration
+import kotlin.time.TimeSource
 import kotlinx.io.writeString
 
 /**
@@ -155,6 +157,140 @@ class PlantedLinksTest {
         assertEquals(true, followed(UNMAPPED, UNMAPPED, TMP_MODE), "both ids unknown to a user namespace")
         assertFalse(followed(UNMAPPED, ROOT, TMP_MODE), "an id unknown to a user namespace in /tmp of its root")
     }
+
+    private fun Path.appendAs(
+        owners: LinkOwners,
+        reopen: Reopen = Reopen.Never,
+    ): Result<AppendFile, FileError> = openAppend(reopen, TimeSource.Monotonic, owners = owners)
+
+    private fun Path.lockAs(owners: LinkOwners): Result<FileLock, FileError> =
+        acquireLock(Duration.ZERO, osLock = { it.tryOsLock(owners) })
+
+    @Test
+    fun `an append refuses a planted link to a file and one to nothing`() {
+        val victim = (victims / "victim").writeRaw("kept")
+        val file = links.make(dir / "app.log", Path("mine/victim"))
+        val nothing = links.make(dir / "new.log", Path("mine/missing"))
+        val folder = links.make(dir / "folder", Path("mine"))
+
+        for (link in listOf(file, nothing, folder)) {
+            val refused = link.appendAs(MadeUpOwners()).assertError<FileError.Inaccessible>()
+            assertEquals(link, refused.path)
+            assertEquals(SystemCause.Denied, refused.cause)
+        }
+
+        assertEquals("kept", victim.readRaw())
+        assertEquals(listOf(victim), victims.list().assertSuccess())
+    }
+
+    @Test
+    fun `a lock refuses a planted link to a file and one to nothing`() {
+        if (lockUnsupportedHere(dir) != null) return println("no lock to take here")
+        val victim = (victims / "victim").writeRaw("kept")
+        val file = links.make(dir / "app.lock", Path("mine/victim"))
+        val nothing = links.make(dir / "new.lock", Path("mine/missing"))
+        val folder = links.make(dir / "folder", Path("mine"))
+
+        for (link in listOf(file, nothing)) {
+            val refused = link.lockAs(MadeUpOwners()).assertError<FileError.LockFailed>()
+            assertEquals(link, refused.path)
+            assertEquals(SystemCause.Denied, refused.cause)
+        }
+        val refused = folder.lockGate(MadeUpOwners()).assertError<FileError.LockFailed>()
+        assertEquals(SystemCause.Denied, refused.cause)
+
+        assertEquals(listOf(victim), victims.list().assertSuccess())
+    }
+
+    @Test
+    fun `an append and a lock go through a link of this user also to a file they make`() {
+        val target = (victims / "target").writeRaw("old ")
+        val link = links.make(dir / "app.log", Path("mine/target"))
+        val dangling = links.make(dir / "new.log", Path("mine/new"))
+        val owners = MadeUpOwners(owner = { ME })
+
+        for (path in listOf(link, dangling)) {
+            path.appendAs(owners).assertSuccess().use {
+                assertEquals(path, it.path)
+                it.append("new".encodeToByteArray()).assertSuccess()
+                assertEquals(Ok(AppendState.Same), it.state())
+            }
+            assertEquals(Ok(true), path.isSymlink())
+        }
+        assertEquals("old new", target.readRaw())
+        assertEquals("new", (victims / "new").readRaw())
+
+        if (lockUnsupportedHere(dir) != null) return
+        for (name in listOf("target", "made.lock")) {
+            val lockLink = links.make(dir / "to-$name", Path("mine/$name"))
+            lockLink.lockAs(owners).assertSuccess().use { assertEquals(Ok(Unit), it.check()) }
+            assertEquals(true, (victims / name).exists())
+        }
+    }
+
+    @Test
+    fun `an append reopened after a rotation refuses a planted link in the place of the log`() {
+        val victim = (victims / "victim").writeRaw("kept")
+        val log = (dir / "app.log").writeRaw("")
+        log.appendAs(MadeUpOwners(), Reopen.WhenMoved()).assertSuccess().use { open ->
+            fileCalls.move(log, dir / "app.log.1")
+            links.make(log, Path("mine/victim"))
+
+            assertEquals(log, open.append("new".encodeToByteArray()).assertError<FileError.Inaccessible>().path)
+            deleteLink(log)?.let { throw it }
+            open.append("again".encodeToByteArray()).assertSuccess()
+        }
+
+        assertEquals("kept", victim.readRaw())
+        assertEquals("again", log.readRaw())
+    }
+
+    @Test
+    fun `an open for appending or locking follows no link put at its target meanwhile`() {
+        if (systemLinkOwners == null) return println("kern leaves following a link to this platform")
+        val victim = (victims / "victim").writeRaw("kept")
+        val link = links.make(dir / "app.log", Path("mine/victim"))
+        val asItWas = WriteTarget(link, followLinks = false)
+
+        val append = openAppendFile(link, asItWas, permissions = null).assertError<FileError.WriteFailed>()
+        assertEquals(true, append.exception.isReplacedMeanwhile())
+        if (lockUnsupportedHere(dir) == null) {
+            val lock = assertIs<OsLock.NotOpened>(tryOsLock(link, asItWas))
+            assertEquals(true, lock.failure.isReplacedMeanwhile())
+        }
+        assertEquals("kept", victim.readRaw())
+    }
+
+    @Test
+    fun `an open that met a link put there meanwhile looks at it again`() {
+        val owners = systemLinkOwners ?: return println("kern leaves following a link to this platform")
+        val target = (victims / "target").writeRaw("old ")
+        val link = links.make(dir / "app.log", Path("mine/target"))
+
+        // As if there had been no link yet at the first look.
+        fun late(): LinkOwners = object : LinkOwners by owners {
+            var looks = 0
+
+            override fun linkAt(path: Path): OwnedLink? = if (looks++ == 0) null else owners.linkAt(path)
+        }
+
+        link.appendAs(late()).assertSuccess().use { it.append("new".encodeToByteArray()).assertSuccess() }
+        assertEquals("old new", target.readRaw())
+        if (lockUnsupportedHere(dir) == null) link.lockAs(late()).assertSuccess().close()
+    }
+
+    @Test
+    fun `an append through a link of this user reaches an open file whose name is gone`() =
+        withDeletedOpenFile { gone ->
+            val link = links.make(dir / "app.log", gone)
+            val owners = MadeUpOwners(owner = { ME })
+
+            for (path in listOf(gone, link)) {
+                path.appendAs(owners).assertSuccess().use { it.append("+".encodeToByteArray()).assertSuccess() }
+            }
+            assertEquals("old++", gone.readRaw())
+            assertEquals(listOf(link, victims), dir.list().assertSuccess().sortedBy { "$it" })
+        }
 
     @Test
     fun `a writer refuses a planted link as its root and makes nothing behind it`() {

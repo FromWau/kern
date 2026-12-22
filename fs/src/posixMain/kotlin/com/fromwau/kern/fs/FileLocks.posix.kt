@@ -39,9 +39,10 @@ import platform.posix.timespec
  */
 internal actual fun tryOsLock(
     lockFile: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
-): OsLock = tryOsLockAt(Opening(lockFile), permissions, newMode)
+): OsLock = tryOsLockAt(Opening(lockFile, target), permissions, newMode)
 
 /** [tryOsLock] of the lock file [opening] names. */
 @OptIn(ExperimentalForeignApi::class)
@@ -82,7 +83,9 @@ internal fun tryOsLockAt(
         val info = alloc<stat>()
         if (fstat(descriptor, info.ptr) == 0) info.key() else null
     }
-    return OsLock.Held(key, keyNow = opening::keyThere) {
+    // From the working directory the whole path is asked again, links that lead elsewhere by now included.
+    val keyNow = if (opening.folder == WORKING_DIRECTORY) null else opening::keyThere
+    return OsLock.Held(key, keyNow = keyNow) {
         if (close(descriptor) != 0) throw errnoFailure(about = lockFile)
     }
 }

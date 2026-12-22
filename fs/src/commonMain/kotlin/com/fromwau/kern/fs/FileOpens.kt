@@ -121,15 +121,18 @@ internal expect fun createHeldFile(
 /** An open kern refused because what is at the path is no regular file but a [type]. */
 internal class NotRegularFileFailure(val type: FileType) : IOException("not a regular file but a $type")
 
-/** Another file or a link took the name [path] between two looks at it, as a rotated log's does, while it was [being]. */
+/** Another file or a link took the name [path] between two looks at it, as a rotated log's does. */
 internal class ReplacedMeanwhile(
     path: Path,
     being: String = "opened",
 ) : OsCallFailure(SystemCause.Other, path, "replaced while it was being $being")
 
-/** Whether this is an open that follows no link meeting one, or anything else put at the name since it was looked at. */
-internal fun FileError.isReplacedMeanwhile(): Boolean =
-    this is FileError.WriteFailed && (cause == SystemCause.Loop || exception is ReplacedMeanwhile)
+/** How often an open is tried in all while its file is replaced each time. */
+internal const val OPEN_ATTEMPTS = 4
+
+/** Whether an open that follows no link failed this way for what was put at the name since it was looked at. */
+internal fun Throwable?.isReplacedMeanwhile(): Boolean =
+    this is ReplacedMeanwhile || this?.ioCause() == SystemCause.Loop
 
 /**
  * What a write of [path] that failed this way answers: the refused open's own error, or [FileError.WriteFailed] naming

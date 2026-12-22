@@ -187,9 +187,7 @@ internal class ProcLevel(
             keyNow = { fileKeyOrNull(linkTo(name), followLinks = false) },
             lock.release,
         )
-        is OsLock.Busy -> lock
-        is OsLock.NotOpened -> OsLock.NotOpened(lock.failure.renamed(from = held.link, to = path))
-        is OsLock.Failed -> OsLock.Failed(lock.failure.renamed(from = held.link, to = path))
+        else -> lock.renamed(from = held.link, to = path)
     }
 
     override fun close() = held.close()
@@ -268,7 +266,7 @@ private fun FileSystemException.renamed(
     from: Path,
     to: Path,
 ): FileSystemException {
-    val start = from.toString()
+    val start = from.toNio().toString()
     val end = to.toNio().toString()
     val moved = { text: String? ->
         when {

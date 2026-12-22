@@ -13,11 +13,12 @@ import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 // Preview1 has no modes, so [permissions] and [newMode] are not used.
 internal actual fun openAppendFile(
     path: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
 ): Result<AppendFile, FileError> {
     val fd = try {
-        openForAppending(path)
+        openForAppending(target)
     } catch (e: Exception) {
         return Err(e.writeError(path))
     }
@@ -30,14 +31,14 @@ internal actual fun openAppendFile(
     return Ok(DescriptorAppendFile(path, fd, key))
 }
 
-private fun openForAppending(path: Path): Int {
+private fun openForAppending(target: WriteTarget): Int {
     val oflags = OpenFlag.CREAT.bit
     return try {
         // Read access lets lastByte read the open file; a file this process may only write is still appended to.
-        openAt(path, oflags, Right.READ_AND_WRITE_FILE, FdFlag.APPEND.bit, follow = true)
+        openAt(target.path, oflags, Right.READ_AND_WRITE_FILE, FdFlag.APPEND.bit, target.followLinks)
     } catch (e: OsCallFailure) {
         if (e.ioCause != SystemCause.Denied) throw e
-        openAt(path, oflags, Right.WRITE_FILE, FdFlag.APPEND.bit, follow = true)
+        openAt(target.path, oflags, Right.WRITE_FILE, FdFlag.APPEND.bit, target.followLinks)
     }
 }
 

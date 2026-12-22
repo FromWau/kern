@@ -16,22 +16,24 @@ import java.nio.file.Path as JavaPath
 
 internal actual fun openAppendFile(
     path: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
-): Result<AppendFile, FileError> = openAppendFile(path, permissions, newMode, onOpened = {})
+): Result<AppendFile, FileError> = openAppendFile(path, target, permissions, newMode, onOpened = {})
 
 // The path is looked at again after the open, to tell a file rotated meanwhile; [onOpened] runs between the two.
 internal fun openAppendFile(
     path: Path,
+    target: WriteTarget = WriteTarget(path, followLinks = true),
     permissions: Int?,
     newMode: Int = NEW_FILE_MODE,
     procFolder: JavaPath = Paths.get(PROC_DESCRIPTORS),
     steps: OpenSteps = OpenSteps(),
     onOpened: () -> Unit,
 ): Result<AppendFile, FileError> = try {
-    Ok(openAppendChannel(path, path, followLinks = true, permissions, newMode, procFolder, steps, onOpened))
+    Ok(openAppendChannel(target.path, path, target.followLinks, permissions, newMode, procFolder, steps, onOpened))
 } catch (e: Exception) {
-    Err(writeFailed(path, e))
+    Err(writeFailed(path, e.renamed(from = target.path, to = path)))
 }
 
 /**

@@ -335,7 +335,7 @@ internal fun Path.whyNotBegun(
     // It alone tells where the backup is.
     if (failed is FileError.RestoreFailed) return failed
     writeTarget(owners).onError { return it }
-    if (failed !is FileError.WriteFailed || !failed.isReplacedMeanwhile()) return failed
+    if (failed !is FileError.WriteFailed || !failed.exception.isReplacedMeanwhile()) return failed
     return FileError.WriteFailed(this, SystemCause.Other, ReplacedMeanwhile(this, being = "written"), failed.at)
 }
 

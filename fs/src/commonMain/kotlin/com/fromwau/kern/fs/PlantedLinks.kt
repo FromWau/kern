@@ -95,7 +95,7 @@ internal class LinkOwnersByPath(
 
 private const val LINK_LOOKS = 4
 
-/** Where a write of a path lands: at [path], a link at whose last name is followed only when [followLinks]. */
+/** Where a write or an open of a path lands: at [path], a link at its last name followed only when [followLinks]. */
 internal class WriteTarget(
     val path: Path,
     val followLinks: Boolean,
@@ -125,6 +125,19 @@ internal fun Path.writeTarget(
         end.path
     }
     return Ok(WriteTarget(target, followLinks = false))
+}
+
+/**
+ * What an open of this path to append to or to lock opens: the end of its links, which it then follows no further, or
+ * all of them again where the system alone can, as for a loop it answers with its own error.
+ *
+ * @return the target, or what [writeTarget] answers for a link it refuses.
+ */
+internal fun Path.openTarget(owners: LinkOwners?): Result<WriteTarget, FileError.LookupError> {
+    val bySystem = WriteTarget(this, followLinks = true)
+    if (owners == null) return Ok(bySystem)
+    val end = checkedChainEnd(owners).getOrElse { return Err(it) }
+    return Ok(if (end == null || end.isLedToByProc()) bySystem else WriteTarget(end.path, followLinks = false))
 }
 
 /** Where a chain of links leads: [path], held by [lastLink], or the start itself where [lastLink] is null. */

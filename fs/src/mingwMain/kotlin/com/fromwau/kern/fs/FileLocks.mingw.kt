@@ -30,11 +30,12 @@ private const val WHOLE_FILE: UInt = 0xFFFFFFFFu
  *
  * `LOCKFILE_FAIL_IMMEDIATELY`, one try, as the other actuals do: the caller retries within its own bound.
  * Windows names no holder, so [FileError.LockBusy] carries no pid. A Windows file has no POSIX mode, so [permissions]
- * and [newMode] are ignored.
+ * and [newMode] are ignored. A link is followed whatever [target] says, as [openFileSink] follows it.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun tryOsLock(
     lockFile: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
 ): OsLock {

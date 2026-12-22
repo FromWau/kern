@@ -67,11 +67,12 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 followed, and what the link leads to is removed. Linux, macOS, iOS, the JVM and Android hold each folder open instead,
 so the link's target is left alone.
 
-**Links other users leave in `/tmp`.** A write refuses one, as [Writing](writing.md#links-and-other-files) says.
+**Links other users leave in `/tmp`.** A write, `openAppend` and a lock refuse one, as
+[Writing](writing.md#links-and-other-files) says.
 
 - Only the last name is judged, as Linux judges it. A folder on the way that is another user's link is followed.
-- `openAppend`, a lock and every read leave the question to the system. Linux refuses such a link while
-  `fs.protected_symlinks` is on. Where nothing like it is on, the link is followed.
+- Every read leaves the question to the system. Linux refuses such a link while `fs.protected_symlinks` is on. Where
+  nothing like it is on, the link is followed.
 - WASI does not say who owns a file, so kern follows every link there that the runtime follows.
 - In a user namespace every id it has no name for reads as one id, `65534`. Kern cannot tell such users apart, so
   there only the system judges a link, and one swapped as it is judged can be followed.
@@ -246,8 +247,8 @@ layer, not checked here. wasmtime takes only UTF-8 names, as
   on a path or a `Writer`, `withRunTemp`, `staleTempRuns` and `clearStaleTempRuns`. `currentProcessIdOrNull()` is null.
 - **No permission bits and no owners.** `info().permissions` and `permissions()` are null, `ownerOnly`, `executable`
   and the bits a write is given are ignored, as on Windows, and a trusted read refuses nothing for its mode or owner.
-  `mayExecute()` answers false for every file, since WASI runs no program. A write cannot refuse another user's link
-  in a folder such as `/tmp` either.
+  `mayExecute()` answers false for every file, since WASI runs no program. A write or an
+  `openAppend` cannot refuse another user's link in a folder such as `/tmp` either.
 - **No FIFOs, extended attributes or ACLs.** Preview1 has no call for any of them, so a write by rename drops a
   file's extended attributes and ACL, as on Android and macOS.
 - **Node's WASI keeps modification times to the second**, since it drops the fraction it is given, so `mirrorTo`

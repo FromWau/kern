@@ -13,9 +13,20 @@ import java.nio.channels.OverlappingFileLockException
  */
 internal actual fun tryOsLock(
     lockFile: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
-): OsLock = tryOsLock(lockFile, permissions, newMode, followLinks = true)
+): OsLock = tryOsLock(target.path, permissions, newMode, target.followLinks).renamed(from = target.path, to = lockFile)
+
+/** This answer with its failure as the same one met at [to], where it names [from]. */
+internal fun OsLock.renamed(
+    from: Path,
+    to: Path,
+): OsLock = when (this) {
+    is OsLock.Held, is OsLock.Busy -> this
+    is OsLock.NotOpened -> OsLock.NotOpened(failure.renamed(from, to))
+    is OsLock.Failed -> OsLock.Failed(failure.renamed(from, to))
+}
 
 /** [tryOsLock], a link at [lockFile] followed only with [followLinks]. */
 internal fun tryOsLock(

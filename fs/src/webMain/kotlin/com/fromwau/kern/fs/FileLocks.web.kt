@@ -18,6 +18,7 @@ import com.fromwau.kern.text.InternalKernApi
  */
 internal actual fun tryOsLock(
     lockFile: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
 ): OsLock {
@@ -28,7 +29,7 @@ internal actual fun tryOsLock(
         return OsLock.Failed(e)
     }
     val fd = try {
-        openLockFile(lockFile, permissions, newMode)
+        openLockFile(lockFile, target, permissions, newMode)
     } catch (e: OsCallFailure) {
         return OsLock.NotOpened(e)
     }
@@ -122,12 +123,14 @@ internal fun nodeLockUnavailable(
 // O_NONBLOCK: opening a FIFO put at the path waits for no other end; a regular file ignores it.
 private fun openLockFile(
     lockFile: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
 ): Int {
     val constants = nodeFs.constants
-    val flags = constants.O_RDWR or constants.O_CREAT or (constants.O_NONBLOCK ?: 0)
-    return nodeCall(lockFile) { nodeFs.openSync(lockFile.toNodeBuffer(), flags, permissions ?: newMode) }
+    val flags = constants.O_RDWR or constants.O_CREAT or (constants.O_NONBLOCK ?: 0) or
+        nodeNoFollow(target.followLinks)
+    return nodeCall(lockFile) { nodeFs.openSync(target.path.toNodeBuffer(), flags, permissions ?: newMode) }
         .withNodePermissions(lockFile, permissions)
 }
 
