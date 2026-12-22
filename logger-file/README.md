@@ -197,9 +197,7 @@ open and tries again every second.
 can be renamed. Bind the folder instead.
 
 **A log only you may read stays so.** When `app.log` gives its group and everyone else no right, such as `600`, each new
-file is `600` too. Any other mode, such as `640`, is not carried over: the new file gets the mode your umask gives. A
-sink on a `Writer` carries none over, so take a `privateWriter()` there, which makes every file `600` and needs a
-folder only you may read.
+file is `600` too. Any other mode, such as `640`, is not carried over: the new file gets the mode of any new log.
 
 **A crash in the middle of a roll loses no file.** A file is only ever moved to a free number, but for the oldest one.
 The next roll goes on where the last one stopped.
@@ -210,7 +208,7 @@ The next roll goes on where the last one stopped.
   for more than a second, the roll fails as above.
 - Do not delete that file. Two processes could then roll at once and lose a file.
 - Whoever can open it can hold the lock and so stop every roll. The sink makes it `600`, unless the group or others may
-  write `app.log`. A `Writer` that is not private makes it `644`.
+  write `app.log`.
 - In a folder others may write to, they can also stop the rolls with a file of their own at that name.
 - Of several users who share a log, only the owner of the lock file rolls it. The others write on, as long as the new
   file lets them: that takes a umask such as `002` in each process.

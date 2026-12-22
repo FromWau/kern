@@ -72,7 +72,7 @@ internal val ROLL_RETRY_INTERVAL: Duration = 1.seconds
  * With [rolling], the sink moves a full file away itself, as [Rolling] describes. Use that or logrotate, not both. A
  * roll that fails, such as in a folder you may not write to, loses nothing: the sink writes on to the file it has
  * open, says so once on standard error and tries again every second. A numbered file may be read, moved or deleted at
- * any time. A log at a [path] that only its owner had any right to, such as `600`, is followed by a file made `600`.
+ * any time. A log that only its owner had any right to, such as `600`, is followed by a file made `600`.
  *
  * On the JVM this needs Linux: elsewhere every write fails with [FileError.Unsupported].
  *
@@ -136,7 +136,9 @@ public class FileSink(
         rolling: Rolling? = null,
     ) : this(writer.root / name, format, sinkName, onFailure, capacity, drop, rolling) {
         // The sink notices a moved or deleted file itself, so each reopen is one more plain open through the writer.
-        openFile = { _, _ -> writer.openAppend(name, replaceLink = true) }
+        openFile = { _, ownerOnly ->
+            if (ownerOnly) writer.openAppendOwnerOnly(name) else writer.openAppend(name, replaceLink = true)
+        }
         rollCalls = WriterRollCalls(writer, name)
     }
 

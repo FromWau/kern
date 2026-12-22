@@ -2,15 +2,20 @@ package com.fromwau.kern.logger.file
 
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileInfo
+import com.fromwau.kern.fs.Writer
+import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.delete
+import com.fromwau.kern.fs.isSymlink
 import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.permissions
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.fs.writer
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
@@ -18,31 +23,70 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.TestTimeSource
 
-/** Who may read a log and its lock once a [FileSink] has rolled it. */
-class FileRollingPermissionsTest {
-    private val dir = newTempDir()
-    private val file = Path(dir, "app.log")
+/** Who may read a log and its lock once a [FileSink] on its path has rolled it. */
+class PathRollingPermissionsTest : FileRollingPermissionsContract() {
+    override fun fileSink(rolling: Rolling): FileSink = FileSink(file, rolling = rolling)
+}
+
+/** The same for a [FileSink] below a shared [Writer]. */
+class WriterRollingPermissionsTest : FileRollingPermissionsContract() {
+    private val writer = dir.writer().assertSuccess()
+
+    @AfterTest
+    fun closeWriter() = writer.close()
+
+    override fun fileSink(rolling: Rolling): FileSink = FileSink(writer, "app.log", rolling = rolling)
+
+    @Test
+    fun `a link put in place of the log is replaced by a file only its owner may read`() {
+        if (!hasModes) return
+        val other = dir / "other"
+        other.writeText("theirs\n").assertSuccess()
+        other.chmod(0b110_100_100).assertSuccess()
+        makeLog(OWNER_ONLY)
+        val sink = sink(maxBytes = 10_000)
+        sink.log()
+        file.delete().assertSuccess()
+        file.createSymlink(other).assertSuccess()
+
+        time += FILE_CHECK_INTERVAL
+        sink.log()
+        sink.close().assertSuccess()
+
+        assertEquals(Ok(false), file.isSymlink())
+        assertEquals("rw-------", mode(file))
+        assertEquals(listOf("theirs"), other.messages())
+    }
+}
+
+/** What holds for the modes of a rolled log however the sink reaches it. */
+abstract class FileRollingPermissionsContract {
+    protected val dir = newTempDir()
+    protected val file = Path(dir, "app.log")
     private val lock = Path(dir, ".app.log.lock")
-    private val time = TestTimeSource()
+    protected val time = TestTimeSource()
 
     // Windows native has no permission bits.
-    private val hasModes = dir.permissions().assertSuccess() != null
+    protected val hasModes = dir.permissions().assertSuccess() != null
 
     @AfterTest
     fun cleanUp() = dir.deleteTree()
 
     private fun rolled(number: Int): Path = Path(dir, "app.log.$number")
 
-    private fun mode(path: Path): String = path.permissions().assertSuccess().toString()
+    protected fun mode(path: Path): String = path.permissions().assertSuccess().toString()
 
     /** A sink that by default rolls before every entry but the first of an empty file. */
-    private fun sink(maxBytes: Long = 1): FileSink =
-        FileSink(file, rolling = Rolling(maxBytes, keep = 3)).also { it.timeSource = time }
+    protected fun sink(maxBytes: Long = 1): FileSink =
+        fileSink(Rolling(maxBytes, keep = 3)).also { it.timeSource = time }
 
-    private fun FileSink.log(times: Int = 1) =
+    /** A sink on [file]. */
+    protected abstract fun fileSink(rolling: Rolling): FileSink
+
+    protected fun FileSink.log(times: Int = 1) =
         repeat(times) { write(entry, SinkConfig()).assertSuccess() }
 
-    private fun makeLog(mode: Int) {
+    protected fun makeLog(mode: Int) {
         file.writeText("before\n").assertSuccess()
         file.chmod(mode).assertSuccess()
     }
