@@ -191,12 +191,12 @@ public class InstalledSink internal constructor(
     private var runningClose: CloseRequest? = null
     private var finalOutcome: CloseOutcome? = null
 
-    // How many calls into the sink have begun, each numbered so, and the newest that failed. A flush gives up on none
-    // that began before it: what made that one fail may be over.
-    private val callsBegun = AtomicLong(0)
+    // How many writes have begun, each numbered so, and the newest that failed. A flush gives up on none that began
+    // before it: what made that one fail may be over.
+    private val writesBegun = AtomicLong(0)
 
     @Volatile
-    private var newestFailedCall = 0L
+    private var newestFailedWrite = 0L
 
     // Signalled as a removed sink starts a call, so its stall watch need not poll.
     private val callStarts = Channel<Unit>(Channel.CONFLATED)
@@ -722,7 +722,7 @@ public class InstalledSink internal constructor(
     /** What a flush or close waits for, taken as it starts; it also cuts a Retry backoff short. */
     internal fun beginWait(): Wait {
         foldOverflow()
-        val wait = lock.withLock { Wait(this, queue.newest, callsBegun.load(), droppedByClose) }
+        val wait = lock.withLock { Wait(this, queue.newest, writesBegun.load(), droppedByClose) }
         // A worker asleep behind entries may have been woken in vain, which no call can tell.
         if (queued > 0) mendWorker() else wakeUp()
         return wait
@@ -742,14 +742,14 @@ public class InstalledSink internal constructor(
             val _ = whileWaiting {
                 withTimeoutOrNull(timeout) {
                     progress.first {
-                        isSettled(wait.target) || (failureEndsWait && newestFailedCall > wait.callsBegun)
+                        isSettled(wait.target) || (failureEndsWait && newestFailedWrite > wait.writesBegun)
                     }
                 }
             }
         }
         if (isSettled(wait.target)) return null
         foldOverflow()
-        val hasFailed = failureEndsWait && newestFailedCall > wait.callsBegun
+        val hasFailed = failureEndsWait && newestFailedWrite > wait.writesBegun
         val failure = if (hasFailed) publishedHealth.value.lastError else null
         return if (failure != null) Pending.GaveUp(queued, failure) else Pending.TimedOut(queued)
     }
@@ -1026,7 +1026,10 @@ public class InstalledSink internal constructor(
         if (!beginCall(call)) return true
         owner.failAt?.invoke(Logger.Step.WRITING)
         val error = attempt(batch)
-        if (error != null && !isAbandoned) callingSink { failed(error) }
+        if (error != null && !isAbandoned) {
+            newestFailedWrite = writesBegun.load()
+            callingSink { failed(error) }
+        }
         if (!endCall(call)) {
             giveUpInSink(batch)
             return true
@@ -1219,7 +1222,7 @@ public class InstalledSink internal constructor(
      * [BatchSink] in one call with the gap first, any other sink one entry at a time. Returns why that failed, or null.
      */
     private fun attempt(batch: Batch): SinkError? = callingSink {
-        callsBegun += 1
+        writesBegun += 1
         val gapEntry = takeGapEntryIfDue()
         val gapError: SinkError?
         val error: SinkError?
@@ -1299,7 +1302,6 @@ public class InstalledSink internal constructor(
                 lastError = error,
             )
         }
-        newestFailedCall = callsBegun.load()
         signalProgress()
         owner.reportFirstFailure(this, thrown = null) { "sink \"$name\" failed: ${printed(error)}" }
     }
@@ -1426,7 +1428,6 @@ public class InstalledSink internal constructor(
      */
     private fun closeSink(once: Boolean, callers: Set<InstalledSink>): EmptyResult<SinkError> {
         if (once && closedSinceWrite) return lastClose
-        callsBegun += 1
         val closed = callingSink(callers) {
             val gapFailure = writeGap()
             val closeFailure = closeSinkOnce()
@@ -1489,11 +1490,11 @@ public class InstalledSink internal constructor(
         }
     }
 
-    /** What a flush or close waits for on one sink: [target] settled, unless a write that began after [callsBegun] fails. */
+    /** What a flush or close waits for on one sink: [target] settled, unless a write that began after [writesBegun] fails. */
     internal class Wait(
         val sink: InstalledSink,
         val target: Long,
-        val callsBegun: Long,
+        val writesBegun: Long,
         /** How many entries closes had dropped as this began. */
         val closeDrops: Long,
     ) {
