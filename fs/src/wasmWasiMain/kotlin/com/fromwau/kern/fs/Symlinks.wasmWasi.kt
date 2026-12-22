@@ -11,10 +11,30 @@ import kotlin.wasm.ExperimentalWasmInterop
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 
+/**
+ * A target such as `C:notes.txt` is stored as given on a POSIX host, while Windows stores it as absolute, read from that
+ * drive's current folder, and wasmtime then refuses to read it back. WASI cannot tell its host, so such a link is read
+ * back once made and, stored as another target, removed again and refused as [NameProblem.DriveRelative], as Windows
+ * native refuses it.
+ */
 internal actual fun createLink(
     path: Path,
     target: Path,
-): Exception? = failureOrNull { symlinkAt(path, target.toOsString()) }
+): Exception? {
+    failureOrNull { symlinkAt(path, target.toOsString()) }?.let { return it }
+    if (!target.isDriveRelativeShaped() || readsBackAs(path, target)) return null
+    deleteLink(path)?.let { return it }
+    return LinkTargetRefused(FileError.InvalidName(target, NameProblem.DriveRelative))
+}
+
+private fun readsBackAs(
+    link: Path,
+    target: Path,
+): Boolean = try {
+    readLinkTarget(link) == target.toOsString()
+} catch (_: OsCallFailure) {
+    false
+}
 
 /**
  * Makes [path] a symlink holding [target] as it is, made from the folder it is named in: wasmtime on Windows looks a
