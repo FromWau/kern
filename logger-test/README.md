@@ -96,7 +96,8 @@ class CheckoutTest {
 A `TestSink` takes every sink's defaults: a `capacity` of 10,000, `DropPolicy.LeastSevere` and `SinkFailure.Drop()`.
 
 Its level is the one its `ConfiguredSink` gives it. `ConfiguredSink(sink)` alone takes `INFO` and above, so pass
-`SinkConfig(LogLevel.VERBOSE)` to see every entry.
+`SinkConfig(LogLevel.VERBOSE)` to see every entry. A [level per tag](../logger/README.md#a-level-per-tag) works as for
+any sink.
 
 | member               | what it gives you                                                                       |
 |----------------------|-----------------------------------------------------------------------------------------|

@@ -99,8 +99,20 @@ Nothing is required. The defaults:
 - So by default an `ERROR` entry is an event, a breadcrumb and a log. An `INFO` entry is a breadcrumb and a log.
 - Logs reach Sentry only when your app sets `options.logs.enabled = true`. Without it, the log is skipped without an
   error.
-- The level in the sink's `SinkConfig` comes first. An entry below it reaches none of the three.
+- The sink's `SinkConfig` comes first. An entry that its `level` and `tags` do not let in reaches none of the three.
 - An entry below all three levels is written without sending anything, whether Sentry runs or not.
+
+A [level per tag](../logger/README.md#a-level-per-tag) in the `SinkConfig` lets entries in to the sink, and the three
+levels then apply to every tag alike. So for `DEBUG` breadcrumbs from one tag alone, lower both:
+
+```kotlin
+val sentry = SentrySink(breadcrumbs = LogLevel.DEBUG)
+val config = SinkConfig(level = LogLevel.INFO, tags = mapOf("Checkout" to LogLevel.DEBUG))
+Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(sentry, config)) }
+    .onError { error -> Log.tag("App").w(error) { "not logging to Sentry" } }
+```
+
+The `tags` of `SentrySink` are something else: the [fields an event carries as Sentry tags](#on-a-server).
 
 [What an entry becomes](docs/what-an-entry-becomes.md) says where each part of an entry lands on each destination.
 

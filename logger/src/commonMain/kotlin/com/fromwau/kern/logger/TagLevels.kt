@@ -1,0 +1,45 @@
+package com.fromwau.kern.logger
+
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+
+/** How many tags one config remembers the levels of. An app that makes up tags as it runs does not fill the memory. */
+internal const val MAX_REMEMBERED_TAGS = 256
+
+/** The least severe level each sink of one config takes, by the sink's place in it. */
+internal class SinkLevels(private val severities: IntArray) {
+    /** The least severe level any sink takes. */
+    val lowest: Int = severities.minOrNull() ?: LogLevel.OFF.severity
+
+    fun takes(index: Int, severity: Int): Boolean = severity >= severities[index]
+}
+
+/** The levels of [configs] for each tag, by their [SinkConfig.tags]. */
+@OptIn(ExperimentalAtomicApi::class)
+internal class TagLevels(private val configs: List<SinkConfig>) {
+    /** The least severe level any sink takes for any tag. */
+    val lowest: Int = configs.minOf { config -> (config.tags.values + config.level).minOf { it.severity } }
+
+    // Copied for each tag added, so a log call reads it without a lock.
+    private val remembered = AtomicReference(emptyMap<String, SinkLevels>())
+
+    fun of(tag: String): SinkLevels {
+        val known = remembered.load()
+        known[tag]?.let { return it }
+        val levels = SinkLevels(IntArray(configs.size) { configs[it].levelOf(tag).severity })
+        // Another thread adding a tag right now wins, and this one is worked out again at its next entry.
+        if (known.size < MAX_REMEMBERED_TAGS) {
+            val _ = remembered.compareAndSet(known, known + (tag to levels))
+        }
+        return levels
+    }
+}
+
+/** These settings with a copy of their tags, which nothing changes any more. */
+internal fun SinkConfig.withOwnTags(): SinkConfig = copy(tags = tags.toMap())
+
+private fun SinkConfig.levelOf(tag: String): LogLevel =
+    tags.entries.filter { tag.isCoveredBy(it.key) }.maxByOrNull { it.key.length }?.value ?: level
+
+private fun String.isCoveredBy(tag: String): Boolean =
+    startsWith(tag) && (length == tag.length || this[tag.length] == '.')

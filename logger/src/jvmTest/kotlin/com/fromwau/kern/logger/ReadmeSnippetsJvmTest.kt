@@ -94,6 +94,23 @@ class ReadmeSnippetsJvmTest {
     }
 
     @Test
+    fun `a level per tag logs what its comments say`() {
+        val sink = Recorder()
+        val config = SinkConfig(
+            level = LogLevel.INFO,
+            tags = mapOf("net" to LogLevel.DEBUG, "net.http" to LogLevel.WARN),
+        )
+        Log.configure { it.copy(sinks = listOf(ConfiguredSink(sink, config))) }.assertSuccess()
+
+        Log.tag("net.dns").d { "resolved" }
+        Log.tag("net.http").i { "GET /" }
+        Log.tag("network").d { "up" }
+        Log.close().assertSuccess()
+
+        assertEquals(listOf("resolved"), sink.messages)
+    }
+
+    @Test
     fun `an audit sink that waits for room loses nothing`() {
         val store = mutableListOf<String>()
         val audit = LogSink("audit", capacity = 1, drop = DropPolicy.Wait(max = 200.milliseconds)) { entry, _ ->

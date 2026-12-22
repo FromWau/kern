@@ -171,7 +171,7 @@ Every destination is a `LogSink`, the built-in ones included. `Log` and every ne
 | Android                          | logcat, at the matching priority                                           |
 
 The sinks live in the logger's config. Each one sits in a `ConfiguredSink` with its `SinkConfig`. A `SinkConfig` holds
-the least severe `level` the sink takes, `INFO` by default, and its `timestamp`.
+the least severe `level` the sink takes, `INFO` by default, its [`tags`](#a-level-per-tag) and its `timestamp`.
 
 Add a sink with `configure`. Here it is a `FileSink` from [`logger-file`](../logger-file/README.md):
 
@@ -276,6 +276,8 @@ fun setLogLevel(sink: LogSink, level: LogLevel): Result<Unit, ConfigError> = Log
 }
 ```
 
+Both keep the sink's `tags`, so a tag with a level of its own stays at it.
+
 A new `level` applies from the next entry logged, to every sink of the change at once, so no entry is taken by one
 sink's old level and another's new one. A new `timestamp` also applies to entries already queued.
 
@@ -284,6 +286,31 @@ Under load an entry waits in the sink's queue before it reaches the console, so 
 arrived, not when it was logged. Keep `Timestamp.On` where exact times matter.
 
 Read an `InstalledSink`'s `config` to show the current setting, or collect it to react to a change.
+
+### A level per tag
+
+`tags` gives a sink another level for some tags, to look into one part of an app or to quieten a noisy one:
+
+```kotlin
+val config = SinkConfig(level = LogLevel.INFO, tags = mapOf("net" to LogLevel.DEBUG, "net.http" to LogLevel.WARN))
+Log.configure { it.copy(sinks = listOf(ConfiguredSink(PlatformSink(), config))) }
+    .onError { error -> log.w(error) { "keeping the old levels" } }
+
+Log.tag("net.dns").d { "resolved" }     // logged, by "net"
+Log.tag("net.http").i { "GET /" }       // not logged, by "net.http"
+Log.tag("network").d { "up" }           // not logged, by the sink's level
+```
+
+- A tag covers itself and the names below it, split at dots. So `net` covers `net.http`, but not `network`.
+- Of several tags that cover a name the longest counts. A name none covers goes by `level`.
+- A tag's level may be less severe than `level` or more. `OFF` takes nothing from that tag.
+- Tags are compared as written, case included. An empty tag covers no entry but one logged with an empty tag, so it is
+  no default: that is `level`. `net.` with a dot at the end does not cover `net.http`.
+- Each sink has its own `tags`. A message is built when at least one sink takes the entry.
+- Like `level`, new `tags` apply from the next entry logged. `configure` copies the map.
+
+The logger's reports of its own failures have the tag `kern.logger`. The warning about entries a sink dropped reaches
+that sink whatever its `tags` say.
 
 ## Failures
 

@@ -65,7 +65,7 @@ Once the sink takes a write again after dropping entries, a warning in their pla
 
 The warning is logged at `WARN` with the tag `kern.logger`. It carries the count in its field `dropped`, a `Long`.
 
-- It reaches the sink that dropped the entries whatever that sink's level, so a crash reporter at `ERROR` sees it too.
+- It reaches the sink that dropped the entries whatever that sink's level and `tags`, so a crash reporter at `ERROR` sees it too.
 - A sink gets at most one such warning a second. Drops in between add to the next warning's count.
 - A close writes a warning that is still pending.
 

@@ -1,10 +1,13 @@
 package com.fromwau.kern.logger.sentry
 
+import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.Flushed
 import com.fromwau.kern.logger.LogLevel
+import com.fromwau.kern.logger.LoggerConfig
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.result.assertSuccess
 import io.sentry.Hint
 import io.sentry.SentryEnvelope
 import io.sentry.SentryItemType
@@ -36,6 +39,22 @@ class SentrySinkRenderingJvmTest {
         assertEquals(listOf("WARN", "ERROR", "WTF"), events.map { it.message?.formatted })
         assertEquals(listOf("DEBUG", "INFO", "WARN", "ERROR", "WTF"), breadcrumbs.map { it.message })
         assertEquals(listOf("INFO", "WARN", "ERROR", "WTF"), logs.map { it.body })
+    }
+
+    @Test
+    fun `a level per tag lets an entry in and the destination's own level still decides`() = withSentry {
+        val sentry = SentrySink(breadcrumbs = LogLevel.DEBUG)
+        val config = SinkConfig(level = LogLevel.INFO, tags = mapOf("Checkout" to LogLevel.DEBUG))
+        val logger = sentryLogger(sentry)
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(sentry, config))) }.assertSuccess()
+
+        logger.tag("Checkout").d { "cart checked" }
+        logger.tag("Search").d { "index read" }
+        logger.tag("Search").i { "found" }
+        logger.close().assertSuccess()
+
+        assertEquals(listOf("cart checked", "found"), breadcrumbs.map { it.message })
+        assertEquals(listOf("found"), logs.map { it.body })
     }
 
     @Test

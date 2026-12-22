@@ -172,7 +172,7 @@ public class Logger {
      *
      * Unlike logging, configuring catches nothing: a throw from [transform], or from a new sink's [LogSink.name],
      * [LogSink.onFailure], [LogSink.capacity] or [LogSink.drop], read here on your thread, reaches you with nothing
-     * changed. The list is copied first, so changing it later changes nothing here.
+     * changed. The list and each [SinkConfig.tags] are copied first, so changing them later changes nothing here.
      *
      * @param transform makes the new config from the current one. It runs once, and one call at a time, so two calls
      *   from different threads never undo each other's change. Only another configure waits for it: until it returns,
@@ -190,8 +190,8 @@ public class Logger {
 
     /** Makes [next] the config, reading the properties of its new sinks before any lock that others wait for. */
     private fun change(next: LoggerConfig): Result<Unit, ConfigError> {
-        // The app may still change its list, also while this reads it.
-        val sinks = next.sinks.toList()
+        // The app may still change its list and the tags in it, also while this reads them.
+        val sinks = next.sinks.toList().map { it.copy(config = it.config.withOwnTags()) }
         val read = mutableListOf<Settings>()
         while (true) {
             val current = publishedSinks.value
@@ -455,7 +455,7 @@ public class Logger {
         message: () -> String,
     ) {
         if (level == LogLevel.OFF) return
-        if (!holding.load() && level.severity < delivery.load().lowest) return
+        if (!holding.load() && !delivery.load().takes(tag, level)) return
 
         // Sent once the entry is built, so none of your code runs between their places in a queue.
         var reports = emptyList<LogEntry>()
@@ -852,10 +852,11 @@ private class Delivery(
     val sinks: List<InstalledSink>,
     configs: List<SinkConfig>,
 ) {
-    private val levels = IntArray(sinks.size) { configs[it].level.severity }
+    private val levels = SinkLevels(IntArray(sinks.size) { configs[it].level.severity })
 
-    /** The least severe level any sink takes, so a log call below it returns before building its message. */
-    val lowest: Int = levels.minOrNull() ?: LogLevel.OFF.severity
+    /** Null when no sink has a level for a tag, which spares each log call the look at its tag. */
+    private val byTag = if (configs.any { it.tags.isNotEmpty() }) TagLevels(configs) else null
+    private val lowest = byTag?.lowest ?: levels.lowest
 
     private val senders = AtomicInt(0)
     private val isRetired = AtomicBoolean(false)
@@ -865,12 +866,20 @@ private class Delivery(
         sinks.forEach { it.listOpened() }
     }
 
-    /** Offers [entry] to every sink whose level takes it except [writer]; returns [waits] with those it waits for. */
+    /** Whether any sink takes [level] for [tag], so a log call none takes returns before building its message. */
+    fun takes(tag: String, level: LogLevel): Boolean =
+        level.severity >= lowest && (byTag == null || level.severity >= byTag.of(tag).lowest)
+
+    /**
+     * Offers [entry] to every sink whose level for its tag takes it except [writer]; returns [waits] with those it
+     * waits for.
+     */
     fun offer(entry: LogEntry, writer: InstalledSink?, waits: WaitsForRoom?, mayWait: Boolean): WaitsForRoom? {
         val severity = entry.level.severity
+        val forTag = byTag?.of(entry.tag) ?: levels
         var all = waits
         sinks.forEachIndexed { index, sink ->
-            if (sink !== writer && severity >= levels[index]) all = sink.offer(entry, all, mayWait)
+            if (sink !== writer && forTag.takes(index, severity)) all = sink.offer(entry, all, mayWait)
         }
         return all
     }
