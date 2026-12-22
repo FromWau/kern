@@ -343,7 +343,8 @@ public class InstalledSink internal constructor(
             val deadline = TimeSource.Monotonic.markNow() + timeout
             moveTo(Life.Running.Draining(removal, deadline, intakeEnded = false, write = running.write))
             stallWatch?.cancel()
-            stallWatch = scope.launch { watchWrites(timeout, removal) }
+            // On a view of its own: one that abandons its sink may wait for a configure, and holds up no other.
+            stallWatch = scope.launch(sinkDispatcher()) { watchWrites(timeout, removal) }
             Retirement(removal)
         }
         wakeUp()

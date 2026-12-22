@@ -55,7 +55,8 @@ to a sink, remove it with `configure`.
 The logger has no exit hook of its own. On the JVM and native, entries still queued when the process ends are lost.
 
 The workers never keep a JVM or Android process alive. Each sink runs on its own view of `Dispatchers.IO`, whose
-threads are daemon threads.
+threads are daemon threads. Neither do they wait for a thread your app holds: a view has threads beyond the limit of
+`Dispatchers.IO`, and the logger uses no thread of `Dispatchers.Default` there.
 
 ## Flushing
 

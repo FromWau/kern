@@ -12,7 +12,6 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,8 +64,9 @@ public class Logger {
     @Volatile
     internal var retireTimeout: Duration = 5.seconds
 
-    // Only waits run here; every call into a sink runs on that sink's own dispatcher.
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Not Dispatchers.Default, whose threads an app can hold: a worker or stall watch waiting for one would keep each
+    // removed sink in memory.
+    private val scope = CoroutineScope(SupervisorJob() + sinkDispatcher())
     private val lock = reentrantLock()
     private val mutableConfig = MutableStateFlow(LoggerConfig(emptyList()))
     private val mutableSinks = MutableStateFlow<List<InstalledSink>>(emptyList())
@@ -261,8 +261,9 @@ public class Logger {
         endHold()
         val waited = waitedOn()
         val writer = currentWriter
-        // Off the caller's dispatcher, so the timeout runs in real time even under a test's virtual clock.
-        val undrained = withContext(Dispatchers.Default) {
+        // Off the caller's dispatcher, so the timeout runs in real time even under a test's virtual clock, and off
+        // Dispatchers.Default, whose threads an app can hold past any timeout.
+        val undrained = withContext(sinkDispatcher()) {
             undrained(waited.draining, writer, timeout, retryFailureEndsWait = true)
         }
         return flushResult(waited.draining, undrained)
