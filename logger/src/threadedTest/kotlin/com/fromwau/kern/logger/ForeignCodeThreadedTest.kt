@@ -273,4 +273,20 @@ class ForeignCodeThreadedTest {
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
         assertEquals(listOf<SinkError>(SinkError.Lost(3)), logger.awaitClosed().errorOrNull()?.errors?.get("late"))
     }
+
+    @Test
+    fun `a sink whose close closes the logger from another thread is not closed again and again`() = runTest {
+        val sink = BatchRecorder(
+            "loops",
+            onClose = {
+                val _ = runBlockingOrNull { app.async { logger.close(20.milliseconds) }.await() }
+            },
+        )
+        val _ = logger.addOrFail(sink)
+
+        val _ = inTime { logger.close(5.seconds) }
+
+        withContext(Dispatchers.Default) { delay(1.seconds) }
+        assertEquals(1, sink.closes)
+    }
 }

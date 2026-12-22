@@ -174,6 +174,7 @@ public class InstalledSink internal constructor(
     // for the worker's look at whether there is one, so a write with none takes no lock.
     @Volatile
     private var closeRequest: CloseRequest? = null
+    private var runningClose: CloseRequest? = null
     private var finalOutcome: CloseOutcome? = null
 
     // Signalled as a removed sink starts a call, so its stall watch need not poll.
@@ -1055,6 +1056,9 @@ public class InstalledSink internal constructor(
         val request = lock.withLock {
             val final = finalOutcome
             if (final != null) return CloseRequest(once, emptySet()).also { it.outcome.value = final }
+            // Nothing was written since that close began, and a sink whose own close leads to this one, on whatever
+            // thread, would otherwise be closed forever.
+            runningClose?.let { return it }
             // Shared, so closes that come while the sink hangs do not pile up.
             val pending = closeRequest ?: CloseRequest(once, emptySet()).also { closeRequest = it }
             pending.once = pending.once && once
@@ -1068,8 +1072,12 @@ public class InstalledSink internal constructor(
     /** Makes the close asked for, if any. */
     private fun closeIfRequested() {
         if (closeRequest == null) return
-        val request = takeCloseRequest() ?: return
-        request.outcome.value = callClose(request.once, request.callers)
+        val request = lock.withLock { takeCloseRequest().also { runningClose = it } } ?: return
+        try {
+            request.outcome.value = callClose(request.once, request.callers)
+        } finally {
+            lock.withLock { runningClose = null }
+        }
     }
 
     /** Takes the close asked for, which nobody then changes or joins any more. */
