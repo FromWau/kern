@@ -59,7 +59,18 @@ internal class ProcLevel(
     override fun openSource(
         name: OsString,
         streams: Boolean,
-    ): FileSource = SourceIn(named { inside.openSource(name, streams) })
+    ): FileSource {
+        if (name.toStringOrNull() != null) return SourceIn(named { inside.openSource(name, streams) })
+        // Android reads the info of an open file whose name is not text by its path, so the link has to stay.
+        val kept = holdDescriptor(linkTo(CURRENT_DIR), about = path)
+        val again = ProcLevel(kept, path)
+        return try {
+            again.SourceIn(again.named { again.inside.openSource(name, streams) }, kept)
+        } catch (e: Exception) {
+            kept.close()
+            throw e
+        }
+    }
 
     override fun openSink(
         name: OsString,
@@ -174,8 +185,13 @@ internal class ProcLevel(
 
     override fun close() = held.close()
 
-    /** [source], its failures naming the file below [path]. */
-    private inner class SourceIn(private val source: FileSource) : FileSource by source {
+    /** [source], its failures naming the file below [path], with [kept] held open until it is closed. */
+    private inner class SourceIn(
+        private val source: FileSource,
+        private val kept: HeldDescriptor? = null,
+    ) : FileSource {
+        private var closed = false
+
         override fun info(): FileInfo = named { source.info() }
 
         override fun readAtMostTo(
@@ -183,7 +199,15 @@ internal class ProcLevel(
             byteCount: Long,
         ): Long = named { source.readAtMostTo(sink, byteCount) }
 
-        override fun close() = named { source.close() }
+        override fun close() {
+            if (closed) return
+            closed = true
+            try {
+                named { source.close() }
+            } finally {
+                kept?.close()
+            }
+        }
     }
 
     /** [sink], its failures naming the file below [path]. */

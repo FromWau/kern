@@ -279,11 +279,20 @@ abstract class HeldLevelContract {
 
     @Test
     fun `a file outlives the folder it was opened in`() {
-        val source = held().use { it.openSource(f) }
+        val names = if (onlyUtf8NamesHere) listOf(f) else oddNames() + f
+        val sources = held().use { level ->
+            names.map { name ->
+                (sub / name).writeRaw("f")
+                level.openSource(name)
+            }
+        }
         val append = held().use { it.openAppend(f, null, NEW_FILE_MODE).assertSuccess() }
 
-        assertEquals(1L, source.info().size)
-        source.close()
+        assertEquals(names.map { 1L }, sources.map { it.info().size })
+        sources.forEach {
+            it.close()
+            it.close()
+        }
         assertEquals(Ok(AppendState.Same), append.state())
         append.append("!".encodeToByteArray()).assertSuccess()
         assertEquals(Ok('!'.code.toByte()), append.lastByte())

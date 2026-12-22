@@ -102,9 +102,9 @@ public inline fun Path.writeStreamed(
  * not be put back, its backup stays beside it, where [leftoversIn] finds it as a [Leftover.Backup], and a rethrown
  * exception carries why as a suppressed one. Before the new file takes the name, the root is checked once more, so a
  * root replaced while [fill] ran is [FileError.FolderReplaced], and one a private or trusted writer may no longer keep
- * to is [FileError.Refused], each with nothing placed. On Linux, macOS and iOS a write whose root was replaced is
- * undone in the folder the root went to. On the JVM, Android and Windows, which reach a writer's folders by path, it
- * stays there: the temp as a [Leftover.Temp] that [leftoversIn] finds, and an [inPlace] file as written,
+ * to is [FileError.Refused], each with nothing placed. A write whose root was replaced is undone in the folder the root
+ * went to where a [Writer] holds its folders open. On Windows, Node.js and WASI, and without `/proc` on the JVM and
+ * Android, it stays there: the temp as a [Leftover.Temp] that [leftoversIn] finds, and an [inPlace] file as written,
  * with its backup a [Leftover.Backup].
  *
  * ```kotlin
