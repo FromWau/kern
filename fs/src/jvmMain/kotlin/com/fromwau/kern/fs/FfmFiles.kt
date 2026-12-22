@@ -355,8 +355,17 @@ internal class FfmFiles private constructor() {
         path: Path,
         followLinks: Boolean,
         streams: Boolean,
+    ): FileSource = openSourceAt(AT_FDCWD, path.encodedBytes(), path, followLinks, streams)
+
+    /** [openSource] of [name] in the folder open as [folder]; [path] names the file in a failure. */
+    fun openSourceAt(
+        folder: Int,
+        name: ByteArray,
+        path: Path,
+        followLinks: Boolean,
+        streams: Boolean,
     ): FileSource {
-        val fd = openReadable(streams, ReadOpen(path, followLinks))
+        val fd = openReadable(streams, ReadOpen(folder, name, path, followLinks))
         return ChunkedSource(
             READ_CHUNK_BYTES,
             readOnce = { chunk, size -> read(fd, chunk, size, path) },
@@ -365,8 +374,10 @@ internal class FfmFiles private constructor() {
         )
     }
 
-    /** One read open of [path] from the working directory, a link at its last name followed when [followLinks]. */
+    /** One read open of [name] in [folder], the file [path], a link at its last name followed when [followLinks]. */
     private inner class ReadOpen(
+        private val folder: Int,
+        private val name: ByteArray,
         private val path: Path,
         private val followLinks: Boolean,
     ) : DescriptorCalls<Int> {
@@ -374,7 +385,7 @@ internal class FfmFiles private constructor() {
             val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
             val waiting = if (nonBlocking) OpenFlag.NONBLOCK.bit else 0
             val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit or noFollow or waiting
-            return openAt(AT_FDCWD, path.encodedBytes(), flags)
+            return openAt(folder, name, flags)
         }
 
         override fun typeThere(): FileType? = typeOrNull(path, followLinks)

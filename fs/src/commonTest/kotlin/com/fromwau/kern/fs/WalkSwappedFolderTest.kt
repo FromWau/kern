@@ -1,7 +1,10 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -72,6 +75,35 @@ class WalkSwappedFolderTest {
             tree.swapBack()
         }
     }
+
+    @Test
+    fun `a file whose folder is a link before or while it is opened by its path is not read there`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val tree = SwappedTree(dir)
+        val f = tree.root / "a" / "f"
+        val toFile = tree.root / "toFile"
+        var swapAfter = -1
+        val lookups = object : ByPath() {
+            override fun realPath(path: Path) = SystemLookups.realPath(path).also {
+                if ((path == f || path == toFile) && swapAfter-- == 0) tree.swapForLink()
+            }
+        }
+        val files = tree.root.walkTopDownWith(lookups, Symlinks.Inside).assertSuccess()
+            .mapNotNull { it.assertSuccess() as? WalkEntry.File }.filter { it.path == f || it.path == toFile }.toList()
+        assertEquals(setOf(f, toFile), files.map { it.path }.toSet())
+
+        for (file in files) {
+            assertEquals(Ok("f"), file.readText(), "${file.relative} while nothing is swapped")
+            swapAfter = 0
+            assertEquals(Err(FileError.FolderReplaced(tree.realRoot(file) / "a")), file.readText(), "${file.relative}")
+            assertEquals(Err(FileError.FolderReplaced(tree.realRoot(file) / "a")), file.readText(), "${file.relative}")
+            tree.swapBack()
+        }
+    }
+
+    /** The root as an error spells it: a link's file is named by where the link led, which is a real path. */
+    private fun SwappedTree.realRoot(file: WalkEntry.File): Path =
+        if (file.viaLink) root.realPath().assertSuccess() else root
 
     @Test
     fun `a folder swapped for a link at any call of a walk that holds folders is never left`() {

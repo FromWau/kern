@@ -75,6 +75,12 @@ private class DescriptorFolder(
         toList: Boolean,
     ): OpenFolder = openFolderIn(descriptor, path, followLast, toList)
 
+    override fun openFile(
+        name: OsString,
+        followLast: Boolean,
+        about: Path,
+    ): FileSource = openSourceAt(Opening(about, descriptor, name, followLinks = followLast))
+
     override fun placeOrNull(): Path? = placeOfDescriptor(descriptor)
 
     override fun close() {

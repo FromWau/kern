@@ -1,5 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -10,6 +13,7 @@ import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
+import java.nio.file.NotLinkException
 import java.nio.file.StandardCopyOption
 
 // A name java.nio cannot parse, as Windows refuses one holding `<` or `?`, can be no link, nor one with a trailing
@@ -27,7 +31,11 @@ internal actual fun isSymlink(path: Path): Boolean = try {
 internal expect fun linkTargetAsWritten(path: Path): OsString
 
 /** [readLinkTarget] through java.nio, which keeps no trailing slash of the target. */
-internal fun readLinkTargetByNio(path: Path): OsString = Files.readSymbolicLink(path.toNio()).toKernPath().toOsString()
+internal fun readLinkTargetByNio(path: Path): OsString = try {
+    Files.readSymbolicLink(path.toNio()).toKernPath().toOsString()
+} catch (e: NotLinkException) {
+    throw OsCallFailure(SystemCause.InvalidInput, path, "not a link", Errno.EINVAL.valueHere(), e)
+}
 
 internal actual fun deleteLink(path: Path): Exception? = try {
     nioCall(path, followLast = false) { Files.delete(path.toNioAsNamed()) }

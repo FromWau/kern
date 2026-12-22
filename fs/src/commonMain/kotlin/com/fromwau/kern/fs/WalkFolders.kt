@@ -26,6 +26,16 @@ internal interface OpenFolder : AutoCloseable {
     /** What the symlink at [name] holds, as written. */
     fun readLink(name: OsString): OsString
 
+    /**
+     * The file [name] opened for reading as [openFileSource] opens one, a link there followed only with [followLast].
+     * [about] is the path a failure names. This folder has to stay open for as long as the file.
+     */
+    fun openFile(
+        name: OsString,
+        followLast: Boolean,
+        about: Path,
+    ): FileSource
+
     /** The folder at [path], read from this one, as [openFolder] opens one. */
     fun open(
         path: Path,
@@ -37,7 +47,10 @@ internal interface OpenFolder : AutoCloseable {
     fun placeOrNull(): Path?
 }
 
-/** What an entry is, [info], and what tells it from any other, [key], from one lookup. */
+/**
+ * What an entry is, [info], and what tells it from any other, [key], from one lookup. Some file systems give a folder a
+ * new number each time the kernel looks it up afresh, so two keys compare only while both folders are held open.
+ */
 internal class EntryStatus(
     val info: FileInfo,
     val key: FileKey,
@@ -82,6 +95,12 @@ internal abstract class ProcFolder(fd: Int) : OpenFolder {
         followLast: Boolean,
         toList: Boolean,
     ): OpenFolder = openFolder(base / path, followLast, toList) ?: error(NONE_HELD)
+
+    override fun openFile(
+        name: OsString,
+        followLast: Boolean,
+        about: Path,
+    ): FileSource = openFileSource(base.entry(name), followLinks = followLast)
 
     override fun placeOrNull(): Path? = try {
         Path(readLinkTarget(base)).takeIf { it.isAbsolute }

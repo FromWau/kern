@@ -147,16 +147,6 @@ class WalkLookupsTest {
     }
 
     @Test
-    fun `under AsLinks a link swapped for a file just before its target is read is looked at once more as itself`() {
-        val link = (dir / "a").linkTo(Path("missing"))
-        lookups.before(Lookup.LinkTarget, link) { link.becomeFile("xy") }
-
-        val _ = walk(Symlinks.AsLinks)
-
-        assertEquals(listOf(Lookup.OwnInfo, Lookup.LinkTarget, Lookup.OwnInfo), lookups.of(link))
-    }
-
-    @Test
     fun `under AsLinks a link that is a file as its target is read and a link to a folder after is never entered`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         createDirectoriesRaw(dir / "elsewhere")

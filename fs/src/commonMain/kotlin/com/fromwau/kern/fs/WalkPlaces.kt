@@ -12,45 +12,129 @@ import com.fromwau.kern.path.entry
 internal typealias FolderOpener = (path: Path, followLast: Boolean, toList: Boolean) -> OpenFolder?
 
 /**
- * Where a folder was when the walk looked at it: its real path [place], [key] telling it from any other, and [above]
- * telling the folder it was looked up in, null where that is not known.
+ * Tells where the folders a walk holds are, their places, and opens them again there. A place is a real path, and is
+ * opened through no link, so the folder there is the one of that name now, whatever a link put meanwhile leads to.
  */
-internal class Seen(
-    val place: Path,
-    val key: FileKey,
-    val above: FileKey?,
-)
+internal open class Places(protected val opener: FolderOpener) {
+    /** The folder at [place], reached through no link at any name, or [FolderMoved] where that cannot be told. */
+    open fun open(
+        place: Path,
+        toList: Boolean,
+    ): OpenFolder = opener.openAt(place, toList)
+
+    /**
+     * The real path of [folder], asked of the open folder itself. Where the system names none, as past its limit on a
+     * path, it is put together from the names the folders above have for it. Where one of those may only be searched,
+     * [resolved], where the system says the folder is, is taken once it leads back to it.
+     */
+    open fun of(
+        folder: OpenFolder,
+        resolved: () -> Path? = { null },
+    ): Path {
+        folder.placeOrNull()?.let { return it }
+        val place = try {
+            folder.placeByFoldersAbove()
+        } catch (e: Exception) {
+            if (e.ioCause() != SystemCause.Denied) throw e
+            return resolved()?.takeIf { leadsTo(it, folder) } ?: throw e
+        }
+        // A folder above may have moved while the names were read, so they count only where they lead back here.
+        val there = opener.openAt(place, toList = false).use { it.status().key }
+        if (there != folder.status().key) throw FolderMoved(place)
+        return place
+    }
+
+    /** Whether [folder] is what is at [place]. Both are open while they are compared, so its number stays its own. */
+    fun leadsTo(
+        place: Path,
+        folder: OpenFolder,
+    ): Boolean = try {
+        opener.openAt(place, toList = false).use { it.status().key } == folder.status().key
+    } catch (e: Exception) {
+        if (e.ioCause() == SystemCause.TooManyOpenFiles) throw e
+        false
+    }
+}
 
 /**
- * The real path of this folder, asked of the open folder itself. Where the system names none, as past its limit on a
- * path, it is put together from the names the folders above have for it.
+ * The [Places] of a walk whose root is at [rootPlace] but cannot be reached there: one in another mount namespace, as
+ * below `/proc/<pid>/root`, or below a folder this user may not search. It is opened as [root], as the caller gave it,
+ * and what is below it from there.
  */
-internal fun OpenFolder.place(opener: FolderOpener): Path {
-    placeOrNull()?.let { return it }
-    val place = placeByFoldersAbove()
-    // A folder above may have moved while the names were read, so they count only where they lead back here.
-    val there = opener.openAt(place, toList = false).use { it.status().key }
-    if (there != status().key) throw FolderMoved(place)
-    return place
+private class PlacesBelowRoot(
+    opener: FolderOpener,
+    private val root: Path,
+    private val rootPlace: Path,
+) : Places(opener) {
+    /** Places outside the root where a link led and this process finds something else, or nothing. */
+    private val unreachable = mutableSetOf<Path>()
+
+    override fun open(
+        place: Path,
+        toList: Boolean,
+    ): OpenFolder {
+        if (!place.startsWith(rootPlace)) {
+            if (unreachable.any { place.startsWith(it) }) {
+                throw OsCallFailure(SystemCause.Other, place, "this path leads to something else here")
+            }
+            return opener.openAt(place, toList)
+        }
+        val names = place.steps().drop(rootPlace.steps().size)
+        val top = opener(root, true, toList && names.isEmpty()) ?: error(NONE_HELD)
+        val now = top.placeOrNull()
+        if (now != null && now != rootPlace) {
+            top.close()
+            throw FolderMoved(root)
+        }
+        return top.descend(names, toList)
+    }
+
+    override fun of(
+        folder: OpenFolder,
+        resolved: () -> Path?,
+    ): Path {
+        val place = super.of(folder, resolved)
+        // The same path can be another folder's here, so it counts only where it leads back.
+        if (!place.startsWith(rootPlace)) {
+            if (!leadsTo(place, folder)) unreachable += place
+        } else if (open(place, toList = false).use { it.status().key } != folder.status().key) {
+            throw FolderMoved(place)
+        }
+        return place
+    }
+}
+
+/** The [Places] of a walk whose root, given as [root], is held as [opened] and at [rootPlace]. */
+internal fun FolderOpener.placesFor(
+    root: Path,
+    opened: OpenFolder,
+    rootPlace: Path,
+): Places {
+    val places = Places(this)
+    return if (places.leadsTo(rootPlace, opened)) places else PlacesBelowRoot(this, root, rootPlace)
 }
 
 private fun OpenFolder.placeByFoldersAbove(): Path {
     val names = ArrayDeque<OsString>()
-    var below: OpenFolder? = null
+    var folder = this
     try {
         while (true) {
-            val folder = below ?: this
-            val key = folder.status().key
             val above = folder.open(Path(PARENT_DIR), followLast = true, toList = true)
-            below?.close()
-            below = above
-            if (above.status().key == key) return Path("/").withNames(names)
-            val name = above.list().firstOrNull { above.keyOrNull(it) == key } ?: throw FolderMoved(Path(CURRENT_DIR))
-            names.addFirst(name)
+            val below = folder
+            folder = above
+            try {
+                // Below stays open until its name is found, since its number may be another once it is let go.
+                val key = below.status().key
+                if (above.status().key == key) return Path("/").withNames(names)
+                val name = above.list().firstOrNull { above.keyOrNull(it) == key }
+                names.addFirst(name ?: throw FolderMoved(Path(CURRENT_DIR)))
+            } finally {
+                if (below !== this) below.close()
+            }
             above.placeOrNull()?.let { return it.withNames(names) }
         }
     } finally {
-        below?.close()
+        if (folder !== this) folder.close()
     }
 }
 
@@ -109,27 +193,7 @@ internal inline fun <T> OpenFolder.closedOnFailure(block: () -> T): T = try {
     throw e
 }
 
-/**
- * The folder [seen] opened again to be listed: the one at its place, reached through no link, and still the same.
- * Throws [FolderMoved] for another.
- */
-internal fun FolderOpener.openAgain(
-    seen: Seen,
-    toList: Boolean,
-): OpenFolder {
-    val opened = openAt(seen.place, toList)
-    val now = opened.closedOnFailure { opened.status().key }
-    if (now == seen.key) return opened
-    opened.close()
-    // A file system mounted there since, as an automounter does on the first open, is another folder at the same name.
-    if (now.device == seen.key.device || seen.above == null) throw FolderMoved(seen.place)
-    return openAt(seen.place.folderOrDot(), toList = false).use { above ->
-        if (above.status().key != seen.above) throw FolderMoved(seen.place)
-        above.open(Path("").entry(seen.place.nameOrEmpty()), followLast = false, toList = toList)
-    }
-}
-
-/** The folder at [place] is another one by now, or none can be told to be there. */
+/** What was at [place] is somewhere else by now. */
 internal class FolderMoved(place: Path) : Exception("$place is no longer the folder it was")
 
 /** Whether this failure to open a folder at its place says that something else is there, not that nothing is. */
@@ -140,22 +204,28 @@ internal fun Throwable.meansReplaced(): Boolean = when {
     else -> (this as? OsCallFailure)?.errno.let { it != null && it != Errno.ENOENT.valueHere() }
 }
 
-/** What following a link came to: what is there, and where, as [seen], or null for something no path names. */
+/** Whether this failure to read a link says that what is there is none. */
+internal fun Throwable.saysNoLink(): Boolean =
+    (this as? OsCallFailure)?.errno.let { it != null && it == Errno.EINVAL.valueHere() }
+
+/** What following a link came to: what is there, and its [place], or null for something no path names. */
 internal class Landing(
     val info: FileInfo,
-    val seen: Seen?,
+    val place: Path?,
 )
 
 /**
  * Follows the link at [name] in this folder, which is at [place]: each folder on the way is opened and asked where it
- * is, and what the last link leads to is looked up in the folder held, so [Landing.seen] and [Landing.info] are one
- * thing's. The place of what is no folder is told only with [placeFiles].
+ * is, and what the last link leads to is looked up in the folder held, so [Landing.place] and [Landing.info] are one
+ * thing's. A folder is asked for its own name too, which a link may spell in another case. The place of what is no
+ * folder is told only with [placeFiles]. [resolved] is where the system says the link leads, or null.
  */
 internal fun OpenFolder.follow(
     name: OsString,
     place: Path,
     placeFiles: Boolean,
-    opener: FolderOpener,
+    places: Places,
+    resolved: () -> Path?,
 ): Landing {
     var folder = this
     var folderPlace: Path? = place
@@ -176,19 +246,21 @@ internal fun OpenFolder.follow(
                     folder = next
                     folderPlace = null
                 }
-                if (endsAtFolder) return folder.landing(opener)
+                if (endsAtFolder) return folder.landing(places, resolved)
                 last = path.nameOrEmpty()
                 val there = folder.statusOf(last)
+                if (there.info.type == FileType.Directory) {
+                    folder.landingAt(last, places, resolved)?.let { return it }
+                }
                 if (there.info.type != FileType.Symlink) {
-                    if (there.info.type != FileType.Directory && !placeFiles) return Landing(there.info, seen = null)
-                    val above = folderPlace ?: folder.place(opener)
-                    val aboveKey = if (there.info.type == FileType.Directory) folder.status().key else null
-                    return Landing(there.info, Seen(above.entry(last), there.key, aboveKey))
+                    if (there.info.type != FileType.Directory && !placeFiles) return Landing(there.info, place = null)
+                    val above = folderPlace ?: places.of(folder) { resolved()?.folderOrDot() }
+                    return Landing(there.info, above.entry(last))
                 }
             } catch (e: Exception) {
                 if (e.ioCause() != SystemCause.NotFound || endsAtFolder) throw e
                 // The text of a link the kernel makes, as /proc/self/fd holds, may lead nowhere where the link does.
-                return landingThrough(name, opener) ?: throw e
+                return landingThrough(name, places) ?: throw e
             }
         }
         throw OsCallFailure(SystemCause.Loop, Path("").entry(name), "more than $LINKS_FOLLOWED links")
@@ -198,21 +270,36 @@ internal fun OpenFolder.follow(
 }
 
 /** This folder as what a link led to. */
-private fun OpenFolder.landing(opener: FolderOpener): Landing {
-    val own = status()
-    return Landing(own.info, Seen(place(opener), own.key, above = null))
+private fun OpenFolder.landing(
+    places: Places,
+    resolved: () -> Path?,
+): Landing = Landing(status().info, places.of(this, resolved))
+
+/** The folder [name] in this one as what a link led to, or null where this user may not open it. */
+private fun OpenFolder.landingAt(
+    name: OsString,
+    places: Places,
+    resolved: () -> Path?,
+): Landing? {
+    val opened = try {
+        open(Path("").entry(name), followLast = false, toList = false)
+    } catch (e: Exception) {
+        if (e.ioCause() == SystemCause.Denied) return null
+        throw if (e.meansReplaced()) FolderMoved(Path("").entry(name)) else e
+    }
+    return opened.use { it.landing(places, resolved) }
 }
 
 /** What the system itself reaches through the link [last], or null when that is nothing. */
 private fun OpenFolder.landingThrough(
     last: OsString,
-    opener: FolderOpener,
+    places: Places,
 ): Landing? = try {
     val info = infoThrough(last)
     if (info.type != FileType.Directory) {
-        Landing(info, seen = null)
+        Landing(info, place = null)
     } else {
-        open(Path("").entry(last), followLast = true, toList = false).use { it.landing(opener) }
+        open(Path("").entry(last), followLast = true, toList = false).use { it.landing(places) { null } }
     }
 } catch (e: Exception) {
     if (e.ioCause() == SystemCause.NotFound) null else throw e

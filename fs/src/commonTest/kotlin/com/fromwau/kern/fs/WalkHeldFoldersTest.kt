@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -78,10 +80,83 @@ class WalkHeldFoldersTest {
     }
 
     @Test
-    fun `a folder swapped for another folder before it is opened is Changed`() = assertOpenedAs(WalkSkip.Changed) {
-        // Moved, not removed, so its inode is not given to the new one.
-        fileCalls.move(sub, newTempDir() / "sub")
-        createDirectoriesRaw(sub / "another")
+    fun `another folder at the name by the time it is opened is walked`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        for (symlinks in Symlinks.entries) {
+            val lookups = changing(HeldCall.Open, sub) {
+                sub.deleteTree()
+                createDirectoriesRaw(sub / "another")
+            }
+
+            val walked = walk(symlinks, lookups).map { it.assertSuccess().relative }
+
+            assertEquals(listOf(Path("sub"), Path("sub", "another")), walked, "$symlinks")
+            sub.deleteTree()
+            createDirectoriesRaw(sub)
+        }
+    }
+
+    @Test
+    fun `a quiet tree whose folders get a new number at each lookup is walked and read whole`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        links.make(sub / "in", Path("inner"))
+        links.make(root / "file", Path("sub", "inner", "y"))
+        for (place in listOf({ path: Path? -> path }, noPlaceBelow(dir))) {
+            for (symlinks in Symlinks.entries) {
+                val walked = walk(symlinks, UnstableNumbers(place))
+
+                assertEquals(walk(symlinks, SystemLookups), walked, "$symlinks")
+                val files = walked.mapNotNull { it.assertSuccess() as? WalkEntry.File }
+                assertEquals(files.map { it.path.readRaw() }, files.map { it.readText().assertSuccess() }, "$symlinks")
+            }
+        }
+    }
+
+    @Test
+    fun `a link the system says is none is Changed though it is one again`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        val link = links.make(root / "link", Path("sub", "x"))
+        val noLink = HookedFolders(before = { call, at ->
+            if (call == HeldCall.ReadLink && at == link) {
+                throw OsCallFailure(SystemCause.InvalidInput, at, "not a link", Errno.EINVAL.valueHere())
+            }
+        })
+
+        for (symlinks in listOf(Symlinks.Inside, Symlinks.Anywhere, Symlinks.AsLinks)) {
+            val step = walk(symlinks, noLink).single { (it as? Result.Success)?.value?.path == link }
+
+            assertEquals(Ok(WalkEntry.Skipped(link, Path("link"), WalkSkip.Changed)), step, "$symlinks")
+        }
+    }
+
+    @Test
+    fun `a root the system tells no place for below a folder that may only be searched is walked`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        val expected = walk(Symlinks.Inside, SystemLookups)
+        val unnamed = HookedFolders(place = noPlaceBelow(dir))
+
+        dir.withMode(0b001_001_001, stillWorks = { dir.list() is Result.Success }) {
+            assertEquals(expected, walk(Symlinks.Inside, unnamed))
+        }
+    }
+
+    @Test
+    fun `a link through a folder that may only be searched is followed`() {
+        val closed = dir / "closed"
+        createDirectoriesRaw(closed / "in")
+        (closed / "in" / "f").writeRaw("f")
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        links.make(root / "to", Path("..", "closed", "in"))
+        links.make(root / "toFile", Path("..", "closed", "in", "f"))
+
+        closed.withMode(0b001_001_001, stillWorks = { closed.list() is Result.Success }) {
+            val walked = walk(Symlinks.Anywhere, SystemLookups).map { it.assertSuccess() }
+
+            val files = walked.filterIsInstance<WalkEntry.File>()
+                .filter { it.viaLink || it.path.startsWith(root / "to") }
+            assertEquals(setOf(Path("to", "f"), Path("toFile")), files.map { it.relative }.toSet())
+            assertEquals(setOf("f"), files.map { it.readText().assertSuccess() }.toSet())
+        }
     }
 
     @Test

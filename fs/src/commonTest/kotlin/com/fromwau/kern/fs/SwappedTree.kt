@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.assertEquals
@@ -53,7 +54,10 @@ internal class SwappedTree(private val dir: Path) {
         return block().also { fileCalls.move(aside, a) }
     }
 
-    /** What a walk in [symlinks] mode through [lookups] tells of `out`, which is nothing where it stays in the tree. */
+    /**
+     * What a walk in [symlinks] mode through [lookups] tells or reads of `out`, which is nothing where it stays in the
+     * tree.
+     */
     fun outsideSeen(
         symlinks: Symlinks,
         lookups: WalkLookups,
@@ -66,7 +70,7 @@ internal class SwappedTree(private val dir: Path) {
             val relative = if (step is Result.Error) step.error.relative else step.assertSuccess().relative
             val entry = (step as? Result.Success)?.value
             val outside = relative.nameOrEmpty().toString().startsWith("secret") ||
-                entry is WalkEntry.File && entry.size == OUTSIDE.length.toLong()
+                entry is WalkEntry.File && (entry.size == OUTSIDE.length.toLong() || entry.readText() == Ok(OUTSIDE))
             outside && (symlinks != Symlinks.Anywhere || asFolder && relative.startsWith(Path("a")))
         }
     }
@@ -101,7 +105,7 @@ internal class SwappedTree(private val dir: Path) {
         }
     }
 
-    private companion object {
+    companion object {
         const val OUTSIDE = "outside the tree"
     }
 }

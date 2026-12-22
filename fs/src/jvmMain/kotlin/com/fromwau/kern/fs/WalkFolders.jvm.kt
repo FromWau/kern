@@ -50,6 +50,12 @@ private class FdFolder(
         toList: Boolean,
     ): OpenFolder = openFolderIn(calls, fd, path, followLast, toList)
 
+    override fun openFile(
+        name: OsString,
+        followLast: Boolean,
+        about: Path,
+    ): FileSource = calls.openSourceAt(fd, name.encodedBytes(), about, followLast, streams = false)
+
     override fun placeOrNull(): Path? = try {
         Path(calls.readLinkTarget(Path("/proc/self/fd/$fd"))).takeIf { it.isAbsolute }
     } catch (_: OsCallFailure) {
