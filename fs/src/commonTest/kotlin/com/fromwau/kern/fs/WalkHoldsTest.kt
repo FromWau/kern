@@ -1,13 +1,12 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import kotlin.test.assertNotEquals
 
-/** Which folders a walk keeps open, counted as this process's open descriptors. */
+/** Which folders a walk keeps open, read from this process's open descriptors. */
 class WalkHoldsTest {
     private val dir = newTempDir()
 
@@ -16,31 +15,24 @@ class WalkHoldsTest {
         dir.deleteTree()
     }
 
-    private val descriptors = Path("/proc/self/fd")
-
-    private fun openDescriptors(): Int = fileCalls.list(descriptors).size
-
     @Test
     fun `a walk paused at an entry holds no folder open`() {
-        if (!followedExists(descriptors)) return println("skipped: no /proc/self/fd here to count open descriptors in")
+        if (heldOpenAtOrBelow(dir) == null) return println("skipped: no /proc/self/fd here to read open descriptors in")
         createDirectoriesRaw(dir / "sub" / "inner")
         (dir / "sub" / "a").writeRaw("a")
-        // A first walk loads what it needs, such as a class from a jar the JVM then keeps open, before the count.
-        val _ = dir.walkTopDown().assertSuccess().toList()
-        val before = openDescriptors()
-        var whileListing = 0
+        val whileListing = mutableListOf<String>()
 
-        val entries = dir.walkTopDown(enter = { whileListing = maxOf(whileListing, openDescriptors()); true })
+        val entries = dir.walkTopDown(enter = { whileListing += heldOpenAtOrBelow(dir).orEmpty(); true })
             .assertSuccess()
             .iterator()
         while (entries.next().assertSuccess().path != dir / "sub" / "a") continue
 
-        // The folder being listed is open while enter is asked, so the count sees a held folder.
+        // The folder being listed is open while enter is asked, so a held folder shows.
         if (foldersHeldOpen) {
-            assertTrue(whileListing > before, "while listing $whileListing, before $before")
+            assertNotEquals(emptyList(), whileListing.toList(), "held open while listing")
         } else {
             println(NO_FOLDER_HELD)
         }
-        assertEquals(before, openDescriptors())
+        assertEquals(emptyList(), heldOpenAtOrBelow(dir), "held open while paused")
     }
 }

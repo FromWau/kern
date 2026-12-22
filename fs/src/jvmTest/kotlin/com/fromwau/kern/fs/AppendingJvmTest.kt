@@ -166,10 +166,8 @@ class AppendingJvmTest {
 
     @Test
     fun `a file deleted while it is being opened leaks no handle`() {
-        assumeTrue(hasProc(), "no /proc/self/fd to count open files with")
-        val descriptors = File("/proc/self/fd")
+        assumeTrue(hasProc(), "no /proc/self/fd to read open files in")
         File(file.toString()).writeText("")
-        val before = descriptors.list()!!.size
         var delete = true
 
         val opened = openAppendFile(file, permissions = null) {
@@ -181,7 +179,7 @@ class AppendingJvmTest {
         assertEquals(Ok(Unit), opened.append("after\n".encodeToByteArray()))
         opened.close()
 
-        assertEquals(before, descriptors.list()!!.size, "open file descriptors")
+        assertEquals(emptyList(), heldOpenAtOrBelow(file), "still open")
         assertEquals("after\n", File(file.toString()).readText())
     }
 
