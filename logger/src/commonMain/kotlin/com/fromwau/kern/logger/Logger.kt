@@ -427,19 +427,20 @@ public class Logger {
         at: Instant? = null,
         message: () -> String,
     ) {
-        logEntry(tag, level, throwable, error, fields, copyFields = true, at, message)
+        logEntry(tag, level, throwable, error, fields, copyFields = true, bound = null, at, message)
     }
 
-    /** [log] with [fields] that nothing changes any more, so the entry takes the map as it is. */
+    /** [log] with [fields] that nothing changes any more, so the entry takes the map as it is, after [bound]'s. */
     internal fun logWithOwnFields(
         tag: String,
         level: LogLevel,
-        throwable: Throwable? = null,
-        error: ResultError? = null,
-        fields: Map<String, Any?> = emptyMap(),
+        throwable: Throwable?,
+        error: ResultError?,
+        fields: Map<String, Any?>,
+        bound: BoundFields?,
         message: () -> String,
     ) {
-        logEntry(tag, level, throwable, error, fields, copyFields = false, at = null, message)
+        logEntry(tag, level, throwable, error, fields, copyFields = false, bound, at = null, message)
     }
 
     private fun logEntry(
@@ -449,6 +450,7 @@ public class Logger {
         error: ResultError?,
         fields: Map<String, Any?>,
         copyFields: Boolean,
+        bound: BoundFields?,
         at: Instant?,
         message: () -> String,
     ) {
@@ -464,13 +466,16 @@ public class Logger {
             reports += throwReport("the message of an entry tagged \"$tag\" threw", e)
             "<message threw ${e::class.simpleName}>"
         }
-        val kept = try {
+        val own = try {
             // Copied since another thread may change the map, which can also make the copy throw.
             if (copyFields) fields.toMap() else fields
         } catch (e: Throwable) {
             reports += throwReport("the fields of an entry tagged \"$tag\" threw", e)
-            mapOf("fields" to "<fields threw ${e::class.simpleName}>")
+            fieldsThrew(e)
         }
+        val kept = bound?.with(own) { e ->
+            reports += throwReport("the fields of an entry tagged \"$tag\" threw", e)
+        } ?: own
 
         val writer = currentWriter
         var waits: WaitsForRoom? = null

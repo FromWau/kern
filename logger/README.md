@@ -120,6 +120,17 @@ such as a copy of a list rather than the list itself.
   included. Past that it reports none, so one broken value logged in many shapes cannot flood the other sinks.
 - A key passed twice keeps its last value.
 
+To add the same fields to every entry, such as a request id, make a logger with `fields { }`:
+
+```kotlin
+val log = Log.tag("Checkout").fields { mapOf("request" to request.id) }
+
+log.i("order" to 7) { "paid" }   // request=r1 order=7
+```
+
+The block runs once for each entry that a sink takes, on the thread that logs. The call's own fields win.
+[Fields on every entry](docs/fields.md) covers nesting, context parameters and SLF4J's `MDC`.
+
 ### Exceptions and errors
 
 ```kotlin
@@ -392,6 +403,7 @@ Both timestamps are ISO 8601.
 
 | page | what it covers |
 |---|---|
+| [Fields on every entry](docs/fields.md) | `fields { }`, the fields of a request, SLF4J's `MDC` |
 | [Managing sinks](docs/sinks.md) | what `configure` changes, finding a sink, a removed sink draining, built-in sinks |
 | [Writing a sink](docs/your-own-sink.md) | a write that hangs, a sink that holds something open |
 | [Failures](docs/failures.md) | dropped entries, a sink's health, each `SinkError`, the line on standard error |

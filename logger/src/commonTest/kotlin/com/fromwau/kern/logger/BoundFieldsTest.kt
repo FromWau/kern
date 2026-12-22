@@ -1,0 +1,201 @@
+package com.fromwau.kern.logger
+
+import com.fromwau.kern.logger.test.TestSink
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.ResultError
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertSame
+import kotlinx.coroutines.test.runTest
+
+class BoundFieldsTest {
+    private val reports = mutableListOf<String>()
+    private val logger = testLogger(reports)
+    private val sink = TestSink()
+
+    @AfterTest
+    fun cleanup() {
+        logger.removeAll()
+    }
+
+    @Test
+    fun `a logger with fields adds them to every entry before the ones of the call`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val log = logger.tag("Checkout").fields { mapOf("request" to "r1") }
+        val failed: Result<Unit, Refused> = Err(Refused)
+
+        log.i { "started" }
+        log.w(Refused, "attempt" to 2) { "retrying" }
+        log.e(IllegalStateException("boom"), "attempt" to 3) { "gave up" }
+        failed.logError(log) { "not paid" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals(
+            listOf(
+                listOf("request" to "r1"),
+                listOf("request" to "r1", "attempt" to 2),
+                listOf("request" to "r1", "attempt" to 3),
+                listOf("request" to "r1"),
+            ),
+            sink.received.map { it.fields.toList() },
+        )
+    }
+
+    @Test
+    fun `the logger that fields was called on stays without them`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val log = logger.tag("Checkout")
+        val _ = log.fields { mapOf("request" to "r1") }
+
+        log.i { "plain" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals(emptyMap(), sink.received.single().fields)
+    }
+
+    @Test
+    fun `nested fields add up and the inner one wins and the call wins over both`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val log = logger.tag("Checkout")
+            .fields { mapOf("a" to "outer", "b" to "outer", "c" to "outer") }
+            .fields { mapOf("b" to "inner", "c" to "inner") }
+
+        log.i("c" to "call") { "paid" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals(mapOf<String, Any?>("a" to "outer", "b" to "inner", "c" to "call"), sink.received.single().fields)
+    }
+
+    @Test
+    fun `the block runs once per entry however many sinks take it and not at all when none does`() = runTest {
+        val second = TestSink("second")
+        val _ = logger.addOrFail(sink, SinkConfig(LogLevel.INFO))
+        val _ = logger.addOrFail(second, SinkConfig(LogLevel.INFO))
+        var runs = 0
+        val log = logger.tag("Checkout").fields { mapOf("run" to ++runs) }
+
+        log.d { "filtered" }
+        log.i { "first" }
+        log.i { "second" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals(2, runs)
+        assertEquals(listOf<Any?>(1, 2), sink.received.map { it.fields["run"] })
+        assertEquals(listOf<Any?>(1, 2), second.received.map { it.fields["run"] })
+    }
+
+    @Test
+    fun `a held entry takes its fields when it is logged`() = runTest {
+        val _ = logger.addOrFail(sink)
+        var request = "r1"
+        val log = logger.tag("Checkout").fields { mapOf("request" to request) }
+
+        logger.holdUntilConfigured()
+        log.i { "held" }
+        request = "r2"
+        val _ = logger.awaitFlushed()
+
+        assertEquals("r1", sink.received.single().fields["request"])
+    }
+
+    @Test
+    fun `an entry keeps its fields when the block changes the map it returned`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val context = mutableMapOf<String, Any?>()
+        val log = logger.tag("Checkout").fields { context.also { it["step"] = it.size } }
+
+        logger.holdUntilConfigured()
+        log.i { "first" }
+        context["added"] = "later"
+        val _ = logger.awaitFlushed()
+
+        assertEquals(mapOf<String, Any?>("step" to 0), sink.received.single().fields)
+    }
+
+    @Test
+    fun `a block that throws is reported and the entry keeps its message and every other field`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val thrown = IllegalStateException("no request")
+        val log = logger.tag("Checkout")
+            .fields { mapOf("host" to "a") }
+            .fields { throw thrown }
+
+        log.i("order" to 7) { "paid" }
+        val _ = logger.awaitFlushed()
+
+        val entry = sink.received.single { it.tag == "Checkout" }
+        assertEquals("paid", entry.message)
+        assertEquals(
+            mapOf<String, Any?>("host" to "a", "fields" to "<fields threw IllegalStateException>", "order" to 7),
+            entry.fields,
+        )
+        val report = sink.received.single { it.tag == INTERNAL_TAG }
+        assertContains(report.message, "the fields of an entry tagged \"Checkout\" threw")
+        assertSame(thrown, report.throwable)
+        assertContains(reports.single(), thrown.stackTraceToString())
+    }
+
+    @Test
+    fun `a map that throws while it is read is reported and the entry still logged`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val broken = object : AbstractMap<String, Any?>() {
+            override val entries: Set<Map.Entry<String, Any?>>
+                get() = throw IllegalStateException("changed meanwhile")
+        }
+
+        logger.tag("Checkout").fields { broken }.i("order" to 7) { "paid" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals(7, sink.received.single { it.tag == "Checkout" }.fields["order"])
+        assertContains(reports.single(), "the fields of an entry tagged \"Checkout\" threw")
+    }
+
+    @Test
+    fun `an entry logged by a fields block carries its own fields alone`() = runTest {
+        val _ = logger.addOrFail(sink)
+        var log = logger.tag("Checkout")
+        val other = logger.tag("Session").fields {
+            log.d { "reading the session" }
+            mapOf("session" to "s1")
+        }
+        log = log.fields {
+            other.d("cached" to true) { "reading the request" }
+            mapOf("request" to "r1")
+        }
+
+        log.i { "first" }
+        log.i { "second" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals(
+            listOf(
+                "reading the request" to mapOf<String, Any?>("cached" to true),
+                "first" to mapOf<String, Any?>("request" to "r1"),
+                "reading the request" to mapOf<String, Any?>("cached" to true),
+                "second" to mapOf<String, Any?>("request" to "r1"),
+            ),
+            sink.received.map { it.message to it.fields },
+        )
+    }
+
+    @Test
+    fun `a block that threw runs again for the next entry`() = runTest {
+        val _ = logger.addOrFail(sink)
+        var runs = 0
+        val log = logger.tag("Checkout").fields {
+            check(++runs > 1) { "not yet" }
+            mapOf("run" to runs)
+        }
+
+        log.i { "first" }
+        log.i { "second" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals(2, sink.received.single { it.message == "second" }.fields["run"])
+    }
+
+    private data object Refused : ResultError
+}

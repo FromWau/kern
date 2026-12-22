@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.onError
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
@@ -28,6 +29,68 @@ class ReadmeSnippetsJvmTest {
         Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
 
         assertEquals(emptyList<String>(), printed)
+    }
+
+    @Test
+    fun `a logger with fields adds the request to what the call passes`() {
+        val sink = Recorder()
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        val request = Request(id = "r1", user = "ada")
+
+        val log = Log.tag("Checkout").fields { mapOf("request" to request.id) }
+
+        log.i("order" to 7) { "paid" }
+        Log.close().assertSuccess()
+
+        assertEquals(listOf<Pair<String, Any?>>("request" to "r1", "order" to 7), sink.entries.single().fields.toList())
+    }
+
+    private class Request(val id: String, val user: String)
+
+    context(request: Request)
+    private fun TaggedLogger.ofRequest(): TaggedLogger =
+        fields { mapOf("request" to request.id, "user" to request.user) }
+
+    context(request: Request)
+    private fun pay(order: Int) {
+        log.ofRequest().i("order" to order) { "paid" }
+    }
+
+    @Test
+    fun `a context parameter gives an entry the fields of its request`() {
+        val sink = Recorder()
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+
+        context(Request("r1", "ada")) { pay(order = 7) }
+        Log.close().assertSuccess()
+
+        assertEquals(
+            listOf<Pair<String, Any?>>("request" to "r1", "user" to "ada", "order" to 7),
+            sink.entries.single().fields.toList(),
+        )
+    }
+
+    /** Stands in for SLF4J's, whose copy is null while nothing was put. */
+    private object MDC {
+        val values = ThreadLocal<Map<String, String>?>()
+
+        fun getCopyOfContextMap(): Map<String, String>? = values.get()?.toMap()
+    }
+
+    @Test
+    fun `fields read from the MDC are those of the thread that logs`() {
+        val sink = Recorder()
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        val log = Log.tag("Checkout").fields { MDC.getCopyOfContextMap().orEmpty() }
+
+        thread {
+            MDC.values.set(mapOf("request" to "r1"))
+            log.i { "in a request" }
+        }.join()
+        log.i { "outside" }
+        Log.close().assertSuccess()
+
+        assertEquals(listOf(mapOf<String, Any?>("request" to "r1"), emptyMap()), sink.entries.map { it.fields })
     }
 
     @Test
