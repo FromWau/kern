@@ -64,13 +64,22 @@ internal fun currentZoneNamed(
     name: String?,
     offsetNow: UtcOffset,
     now: Instant,
+): CurrentZone = currentZoneNamed(name, offsetNow) { zone ->
+    // Node may name another zone than its clock runs in: TZ=PST is America/Los_Angeles to Intl and UTC to Date.
+    zone.offsetAt(now) == offsetNow
+}
+
+/** The current zone for a system that calls it [name], or only [offsetNow] unless the name [isBelieved]. */
+internal fun currentZoneNamed(
+    name: String?,
+    offsetNow: UtcOffset,
+    isBelieved: (TimeZone) -> Boolean,
 ): CurrentZone {
     if (name.isNullOrEmpty()) return offsetOnly(offsetNow)
     val zone = timeZoneOf(name).getOrNull() ?: return offsetOnly(offsetNow, unknownName = name)
     // An offset for a name has no summer time to know of, and GMT is also what a JDK answers when it finds no zone.
     if (zone is FixedOffsetTimeZone && zone != TimeZone.UTC) return offsetOnly(offsetNow)
-    // Node may name another zone than its clock runs in: TZ=PST is America/Los_Angeles to Intl and UTC to Date.
-    return if (zone.offsetAt(now) == offsetNow) CurrentZone.Known(zone) else offsetOnly(offsetNow)
+    return if (isBelieved(zone)) CurrentZone.Known(zone) else offsetOnly(offsetNow)
 }
 
 internal fun offsetOnly(
