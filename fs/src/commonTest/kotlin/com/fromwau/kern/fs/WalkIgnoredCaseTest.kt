@@ -38,6 +38,13 @@ class WalkIgnoredCaseTest {
     }
 
     @Test
+    fun `an excluded file whose name changes case and back during the walk is left out`() {
+        if (!ignoresCase()) return println(CASE_TELLS_APART)
+
+        assertAChangeOfCaseHidesNoExcludedFile(dir)
+    }
+
+    @Test
     fun `a hard link of an excluded file with a name in another case is a file of its own`() {
         if (ignoresCase() || !anyLinkTargetHere) return println("skipped: names differing in case are one file here")
         val secret = (dir / "Secret").writeRaw("secret")

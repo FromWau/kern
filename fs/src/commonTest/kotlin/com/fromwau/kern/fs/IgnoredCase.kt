@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 
 /** Asserts that a walk of a tree made in [dir], where names differing in case are one, tells one folder by any case. */
 internal fun assertCaseTellsNoFoldersApart(dir: Path) {
@@ -53,5 +54,51 @@ internal fun assertCaseHidesNoExcludedFile(dir: Path) {
         assertEquals(listOf(WalkEntry.Skipped(root / "to", Path("to"), WalkSkip.Excluded)), asLinks)
     } finally {
         links.removeAll()
+    }
+}
+
+/**
+ * Asserts that a file of a tree made in [dir], where names differing in case are one, stays left out when its name
+ * changes case and back while it is walked, with a hard link of it elsewhere or without.
+ */
+internal fun assertAChangeOfCaseHidesNoExcludedFile(dir: Path) {
+    for (hardLinked in listOf(false, true)) {
+        val root = dir / "changed$hardLinked"
+        val folder = root / "files"
+        for (it in listOf("files", "x1", "x2")) createDirectoriesRaw(root / it)
+        val secret = (folder / "Secret").writeRaw("secret")
+        if (hardLinked && !(root / "other").hardLinkedTo(secret)) return println("skipped: no hard links here")
+        // By another name in between, since a rename that changes only the case does nothing on Linux.
+        fun rename(
+            from: String,
+            to: String,
+        ) {
+            renameOver(folder / from, folder / "between")
+            renameOver(folder / "between", folder / to)
+        }
+        val links = TestLinks()
+        links.make(root / "x1" / "a", Path("../files/secret"))
+        links.make(root / "x2" / "b", Path("../files/secret"))
+        if (hardLinked) links.make(root / "to", Path("OTHER"))
+        try {
+            val seen = mutableMapOf<Path, WalkEntry>()
+            for (step in root.walkTopDown(Symlinks.Inside, exclude = setOf(secret)).assertSuccess()) {
+                val entry = step.assertSuccess()
+                seen[entry.relative] = entry
+                if (entry.relative == Path("files/Secret")) rename("Secret", "secret")
+                if (entry.relative == Path("x1/a")) rename("secret", "Secret")
+            }
+
+            val last = Path("x2/b")
+            assertEquals<WalkEntry?>(WalkEntry.Skipped(root / last, last, WalkSkip.Excluded), seen[last])
+            val first = Path("x1/a")
+            if (foldersHeldOpen && !hardLinked) {
+                assertEquals<WalkEntry?>(WalkEntry.Skipped(root / first, first, WalkSkip.Excluded), seen[first])
+            }
+            // Another name of the excluded file is not excluded, by whatever case a link spells it.
+            if (hardLinked) assertIs<WalkEntry.File>(seen[Path("to")])
+        } finally {
+            links.removeAll()
+        }
     }
 }

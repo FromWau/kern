@@ -138,30 +138,88 @@ private fun OpenFolder.placeByFoldersAbove(): Path {
     }
 }
 
-/** Whether these are one name but for case, which a folder that ignores case takes for one. */
-private fun OsString.isInCase(other: OsString): Boolean = toString().equals(other.toString(), ignoreCase = true)
-
-/** [name] as these names of one folder spell it, or null when none of them does. */
-internal fun List<OsString>.spelling(name: OsString): OsString? =
-    if (name in this) name else firstOrNull { it.isInCase(name) }
-
-/**
- * The name this folder lists the entry [name] by, which differs where it ignores case, or [name] where it lists none
- * for it. The folder has to be open to be listed.
- */
-internal fun OpenFolder.listedName(name: OsString): OsString {
-    val listed = list()
-    listed.spelling(name)?.let { return it }
-    val key = keyOrNull(name) ?: return name
-    return listed.firstOrNull { keyOrNull(it) == key } ?: name
+/** This name without its case, so names that differ only in that are equal. */
+private fun OsString.folded(): String {
+    val text = toString()
+    return CharArray(text.length) { text[it].uppercaseChar().lowercaseChar() }.concatToString()
 }
 
-/** Whether [name] may be another spelling here of one of [others], or a hard link of it. */
-internal fun OpenFolder.mayBeOneOf(
+private fun OsString.isAscii(): Boolean = encodedBytes().all { it >= 0 }
+
+/** Those of these, the names one folder lists, that differ only in case from one of [names] that is not listed. */
+internal fun List<OsString>.spellings(names: Set<OsString>): Set<OsString> {
+    val folds = names.unlistedIn(this).mapTo(mutableSetOf()) { it.folded() }
+    return if (folds.isEmpty()) emptySet() else filterTo(mutableSetOf()) { it.folded() in folds }
+}
+
+private fun Set<OsString>.unlistedIn(listed: List<OsString>): Set<OsString> {
+    val unlisted = toMutableSet()
+    for (name in listed) unlisted -= name
+    return unlisted
+}
+
+/**
+ * The names this folder lists the entries [names] by where it lists them by others, as one that ignores case may, from
+ * one listing. The folder has to be open to be listed.
+ */
+internal fun OpenFolder.spellings(names: Set<OsString>): Set<OsString> {
+    val listed = list()
+    val inCase = listed.spellings(names)
+    val folds = inCase.mapTo(mutableSetOf()) { it.folded() }
+    val rest = names.unlistedIn(listed).filter { it.folded() !in folds }
+    if (rest.isEmpty()) return inCase
+    // Only beyond ASCII are there spellings that differ in more than case.
+    val ascii = rest.all { it.isAscii() }
+    val keys = rest.mapNotNullTo(mutableSetOf()) { keyOrNull(it) }
+    if (keys.isEmpty()) return inCase
+    return inCase + listed.filter { (!ascii || !it.isAscii()) && keyOrNull(it) in keys }
+}
+
+/** The [names] of the excluded files in one folder, and which others there may be spellings of them. */
+internal class ExcludedNames(private val names: Set<OsString>) {
+    private val byFold = names.groupBy { it.folded() }
+    private val beyondAscii = names.filterNot { it.isAscii() }
+
+    /** Those of these that differ from [name] only in case. */
+    private fun inCase(name: OsString): List<OsString> = byFold[name.folded()].orEmpty()
+
+    /** Those of these that [name] may be a spelling of that differs in more than case. */
+    private fun beyondCase(name: OsString): Collection<OsString> = if (name.isAscii()) beyondAscii else names
+
+    fun mayBe(name: OsString): Boolean = inCase(name).isNotEmpty() || beyondCase(name).isNotEmpty()
+
+    /**
+     * Whether [name] in [folder] is a spelling of one of these. [listed] answers whether the folder lists that very
+     * name, as it does a file of its own, and throws where it cannot be listed.
+     */
+    fun isSpelling(
+        name: OsString,
+        folder: OpenFolder,
+        listed: () -> Boolean,
+    ): Boolean {
+        val inCase = inCase(name)
+        if (inCase.isEmpty()) {
+            val others = beyondCase(name)
+            if (others.isEmpty()) return false
+            val isListed = try {
+                listed()
+            } catch (e: Exception) {
+                if (folder.isOneOf(name, others)) throw e
+                return false
+            }
+            return !isListed && folder.isOneOf(name, others)
+        }
+        if (!listed()) return true
+        // One file with one hard link has one name, so the folder was changed since it was listed.
+        return folder.statusOf(name).info.links == 1 && folder.isOneOf(name, inCase)
+    }
+}
+
+/** Whether [name] and one of [others] are one file here, by another spelling or as hard links. */
+private fun OpenFolder.isOneOf(
     name: OsString,
-    others: List<OsString>,
+    others: Collection<OsString>,
 ): Boolean {
-    if (others.any { it.isInCase(name) }) return true
     val key = statusOf(name).key
     return others.any { keyOrNull(it) == key }
 }

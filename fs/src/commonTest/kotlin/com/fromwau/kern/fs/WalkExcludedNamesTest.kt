@@ -1,0 +1,109 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertSuccess
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** How often a walk lists a folder to tell which names in it are spellings of an excluded one. */
+class WalkExcludedNamesTest {
+    private val dir = newTempDir()
+    private val big = dir / "big"
+    private val links = TestLinks()
+    private var lists = 0
+    private var mayList = true
+    private val lookups = HookedFolders(before = { call, at ->
+        if (call == HeldCall.List && at.nameOrNull().toString() == "big") {
+            if (!mayList) throw OsCallFailure(SystemCause.Denied, at, "listing it is refused")
+            lists++
+        }
+    })
+
+    init {
+        createDirectoriesRaw(big)
+    }
+
+    @AfterTest
+    fun cleanUp() {
+        links.removeAll()
+        dir.deleteTree()
+    }
+
+    /** The files a walk without [exclude] yields. */
+    private fun filesWithout(
+        exclude: Set<Path>,
+        symlinks: Symlinks = Symlinks.Inside,
+    ): Set<Path> = dir.walkTopDownWith(lookups, symlinks, exclude).assertSuccess()
+        .mapNotNull { it.assertSuccess() as? WalkEntry.File }.mapTo(mutableSetOf()) { it.relative }
+
+    @Test
+    fun `a folder is listed once for all the excluded files in it`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        val excluded = List(20) { (big / "Secret$it").writeRaw("x") }.toSet()
+        (big / "open").writeRaw("x")
+
+        for (symlinks in Symlinks.entries) {
+            lists = 0
+            assertEquals(setOf(Path("big/open")), filesWithout(excluded, symlinks), "$symlinks")
+            assertEquals(2, lists, "one for the excluded files and one to walk it, $symlinks")
+        }
+    }
+
+    @Test
+    fun `a folder is listed once for all the links to hard links of excluded files in it`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        val excluded = List(20) { (big / "Secret$it").writeRaw("x") }
+        if ((big / "secret0").exists()) return println("skipped: names differing in case are one file here")
+        for ((val at = index, val file = value) in excluded.withIndex()) {
+            if (!(big / "secret$at").hardLinkedTo(file)) return println("skipped: no hard links here")
+            links.make(dir / "to$at", Path("big/secret$at"))
+        }
+
+        val expected = List(20) { listOf(Path("to$it"), Path("big/secret$it")) }.flatten().toSet()
+        assertEquals(expected, filesWithout(excluded.toSet()))
+        assertEquals(3, lists, "one for the excluded files, one for the links and one to walk it")
+    }
+
+    @Test
+    fun `a link to a hard link of an excluded file with a name of its own lists nothing`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        val secret = (big / "Secret").writeRaw("x")
+        if (!(big / "copy").hardLinkedTo(secret)) return println("skipped: no hard links here")
+        links.make(dir / "to", Path("big/copy"))
+
+        assertEquals(setOf(Path("to"), Path("big/copy")), filesWithout(setOf(secret)))
+        assertEquals(2, lists, "one for the excluded file and one to walk it")
+    }
+
+    @Test
+    fun `a hard link of an excluded file with a name beyond ASCII is a file of its own`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        val secret = (big / "Secret").writeRaw("x")
+        if (!(big / "café").hardLinkedTo(secret)) return println("skipped: no hard links here")
+        for (name in listOf("a", "b")) links.make(dir / name, Path("big/café"))
+
+        assertEquals(setOf(Path("a"), Path("b"), Path("big/café")), filesWithout(setOf(secret)))
+        assertEquals(3, lists, "one for the excluded file, one for the links and one to walk it")
+    }
+
+    @Test
+    fun `in a folder that may not be listed only a link that may lead to an excluded file is a failure`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        val secret = (big / "Secret").writeRaw("x")
+        for (name in listOf("open", "café")) (big / name).writeRaw("x")
+        val other = big / "secret"
+        if (!other.exists()) other.writeRaw("x")
+        for (name in listOf("open", "café", "secret")) links.make(dir / "to $name", Path("big/$name"))
+        mayList = false
+
+        val walked = dir.walkTopDownWith(lookups, exclude = setOf(secret)).assertSuccess().toList()
+
+        val files = walked.mapNotNull { ((it as? Result.Success)?.value as? WalkEntry.File)?.relative }
+        assertEquals(setOf(Path("to café"), Path("to open")), files.toSet())
+        val failed = walked.mapNotNull { (it as? Result.Error)?.error?.path }
+        assertEquals(setOf(dir / "to secret", big), failed.toSet())
+    }
+}

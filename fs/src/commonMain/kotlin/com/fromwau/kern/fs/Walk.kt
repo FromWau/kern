@@ -1,7 +1,6 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.printed
@@ -135,22 +134,27 @@ private fun Set<Path>.realPaths(
     linksByPlace: Boolean,
 ): Result<Set<Path>, FileError> {
     val places = mutableSetOf<Path>()
+    val asGiven = mutableSetOf<Path>()
     for (path in this) {
         // Refused first, so a native lookup never reads a path holding a NUL as the shorter one before it.
         val byPlace = linksByPlace && path.refusedPath() == null && lookups.isLink(path)
         val resolved = if (byPlace) lookups.ownPlaces(path) else lookups.placesOf(path)
         when (resolved) {
-            is Result.Success -> places += resolved.value
+            is Result.Success -> {
+                places += resolved.value.places
+                asGiven += resolved.value.asGiven
+            }
             is Result.Error -> if (resolved.error !is FileError.NotFound) return resolved
         }
     }
-    return Ok(places)
+    return Ok(places + lookups.spellingsOf(asGiven))
 }
 
-/** Where the symlink [link] itself is: each real path of the folder it is in, joined with the name it lists it by. */
-private fun WalkLookups.ownPlaces(link: Path): Result<Set<Path>, FileError> =
-    placesOf(link.folderOrDot()).map { folders ->
-        folders.mapTo(mutableSetOf()) { listedAt(it.entry(link.nameOrEmpty())) }
+/** Where the symlink [link] itself is: each real path of the folder it is in, joined with its name. */
+private fun WalkLookups.ownPlaces(link: Path): Result<PlacesFound, FileError> =
+    placesOf(link.folderOrDot()).map { above ->
+        val own = above.places.mapTo(mutableSetOf()) { it.entry(link.nameOrEmpty()) }
+        PlacesFound(own, asGiven = own)
     }
 
 /** Whether a walk in this mode follows a link, rather than passing it over or yielding it as one. */
@@ -252,9 +256,10 @@ private class WalkRules(
     val excludedNames = excluded.mapTo(mutableSetOf()) { it.nameOrEmpty() }
 
     private val excludedIn = excluded.groupBy({ it.folderOrNull() }, { it.nameOrEmpty() })
+        .mapValues { ExcludedNames(it.value.toSet()) }
 
-    /** The names of the paths in [excluded] that are in the folder [place] is in. */
-    fun excludedBeside(place: Path): List<OsString> = excludedIn[place.folderOrNull()].orEmpty()
+    /** The names of the paths in [excluded] that are in the folder [place] is in, or null for none. */
+    fun excludedBeside(place: Path): ExcludedNames? = excludedIn[place.folderOrNull()]
 
     /** Whether [place] is a path in [excluded] or below one. */
     fun isExcluded(place: Path): Boolean = excluded.any { place.startsWith(it) }
@@ -630,8 +635,8 @@ private class Walk(
 
     /** Whether the file at [place], as a link spelled it, is an excluded one its folder lists in another case. */
     private fun isExcludedInCase(place: Path): Result<Boolean, FileError.LookupError> {
-        val beside = rules.excludedBeside(place)
-        return if (beside.isEmpty()) Ok(false) else reach.isSpellingOf(place, beside)
+        val beside = rules.excludedBeside(place) ?: return Ok(false)
+        return reach.isSpellingOf(place, beside)
     }
 
     private fun staysIn(place: Path): Boolean = linksStayIn?.let { place.startsWith(it) } ?: true

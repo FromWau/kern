@@ -128,5 +128,6 @@ class WalkMountsLinuxTest {
         if (!folder.exists()) return println("skipped: this kernel has no tmpfs that ignores case")
         assertCaseTellsNoFoldersApart(folder)
         assertCaseHidesNoExcludedFile(folder)
+        assertAChangeOfCaseHidesNoExcludedFile(folder)
     }
 }
