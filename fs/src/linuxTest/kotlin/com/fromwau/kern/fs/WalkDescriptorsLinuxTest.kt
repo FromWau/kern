@@ -95,6 +95,15 @@ class WalkDescriptorsLinuxTest {
         assertEquals(SystemCause.TooManyOpenFiles, refused.assertError<FileError.Inaccessible>().cause)
     }
 
+    @Test
+    fun `a real path worked out from held folders takes two descriptors and is not told with none`() {
+        val deep = (1..8).fold(dir) { path, _ -> path / "d".repeat(200) }
+        createDirectoriesRaw(deep)
+
+        assertEquals(deep.realPath().assertSuccess(), withDescriptorsLeft(2) { realPathPastLimit(deep) })
+        assertEquals(null, withDescriptorsLeft(0) { realPathPastLimit(deep) })
+    }
+
     private companion object {
         /** Low enough to use up, and above what the test binary holds open. */
         const val DESCRIPTOR_LIMIT = 256L

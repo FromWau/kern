@@ -1,7 +1,8 @@
-@file:OptIn(ExperimentalAtomicApi::class)
+@file:OptIn(ExperimentalAtomicApi::class, ExperimentalForeignApi::class)
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
@@ -11,6 +12,7 @@ import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -91,10 +93,14 @@ class LongLinksPosixTest {
             "round2" to "round",
             "aboveRoot" to "${"../".repeat(60)}$dir/other/f",
             "dot" to ".",
+            "dotAtFile" to "a/f/.",
+            "dotAtFolder" to "a/b/.",
         ) + if (testHostOs is HostOs.Apple) emptyMap() else slashAtFile
         for ((val link = key, val target = value) in targets) links.makeHolding(dir / link, target)
         val paths = targets.keys.map { dir / it } +
             targets.keys.map { Path("$dir/$it/") } +
+            targets.keys.map { Path("$dir/$it/.") } +
+            listOf(Path("$dir/a/f/."), Path("$dir/a/f/")) +
             listOf(dir / "relative" / ".." / "f", dir / "dot" / "dot" / "a" / "f", dir / "missing", dir, Path("/"))
 
         for (path in paths) {
@@ -108,9 +114,30 @@ class LongLinksPosixTest {
         info().map { it.type to it.size },
         SystemLookups.ownInfo(this).map { it.type to it.size },
         isSymlink(),
+        mayExecute(),
+        permissions(),
         list().map { it.toSet() },
         readText(),
     )
+
+    @Test
+    fun `a file past PATH_MAX that may be run is told so`() {
+        val deep = linkPastPathMax()
+        (deep / "f").chmod(0b111_000_000).assertSuccess()
+
+        assertEquals(Ok(true), byFolders { (deep / "f").mayExecute() })
+        assertEquals(Ok(true), (deep / "f").mayExecute())
+    }
+
+    @Test
+    fun `a link that holds nothing leads nowhere`() {
+        val link = dir / "empty"
+        // Linux makes no such link; Apple does, and answers ENOENT for following it.
+        if (platform.posix.symlink("", link.toString()) != 0) return println("skipped: this system makes no empty link")
+        links.make(dir / "through", Path("empty"))
+
+        assertEquals(FileError.NotFound(dir / "through"), byFolders { (dir / "through").info() }.assertError())
+    }
 
     @Test
     fun `more links than the system follows are a loop`() {

@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
@@ -44,5 +46,5 @@ internal inline fun Path.ownInfoInHeld(lookUp: (name: OsString) -> FileInfo): Re
     }
 }
 
-/** Linux's limit on a path handed to the system, in bytes: a walk holds a folder only on Linux. */
-internal const val PATH_MAX_BYTES = 4096
+/** The limit on a path handed to the system, its NUL counted, in bytes, where a walk holds folders. */
+internal val PATH_MAX_BYTES: Int = if (hostOs is HostOs.Apple) 1024 else 4096

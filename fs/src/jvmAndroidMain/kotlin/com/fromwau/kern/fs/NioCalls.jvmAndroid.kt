@@ -62,7 +62,8 @@ internal fun FileSystemException.typedAt(
  * no links: [SystemCause.NotFound] where a name with more after it, or written with a trailing slash, is no folder, as
  * `ENOTDIR` says, and [SystemCause.Loop] past [LINKS_FOLLOWED] links, as `ELOOP` says. A link at the last name is
  * followed only when [followLast]. With [spelledWhole], for a call that names the whole way with no link on it, a way
- * that reaches [PATH_MAX_BYTES] so is [SystemCause.NameTooLong]. Null where the way holds none, or a lookup on it fails.
+ * that reaches [PATH_MAX_BYTES] so is [SystemCause.NameTooLong]. Null where the way holds none of these, or a lookup
+ * on it fails.
  */
 internal fun Path.wayCauseOrNull(
     followLast: Boolean,

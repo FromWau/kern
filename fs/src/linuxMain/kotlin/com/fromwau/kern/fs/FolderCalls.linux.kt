@@ -65,6 +65,12 @@ internal actual fun accessAt(
     syscall(SYS_faccessat.toLong(), folder.toLong(), cName, mode.toLong()).toInt()
 }
 
+internal actual fun realUserAccessAt(
+    folder: Int,
+    name: OsString,
+    mode: Int,
+): Int = memScoped { syscall(SYS_faccessat.toLong(), folder.toLong(), cName(name), mode.toLong()).toInt() }
+
 // statfs's f_type for every FUSE file system.
 private const val FUSE_SUPER_MAGIC = 0x65735546L
 

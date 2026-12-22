@@ -17,6 +17,7 @@ import kotlinx.cinterop.readBytes
 import platform.posix.EINVAL
 import platform.posix.ELOOP
 import platform.posix.ENAMETOOLONG
+import platform.posix.ENOENT
 import platform.posix.PATH_MAX
 import platform.posix.close
 import platform.posix.errno
@@ -102,9 +103,6 @@ internal fun reachByFolders(
     }
 }
 
-/** How long a way [reachByFolders] names from one folder before it opens the folder there and goes on from that. */
-private const val HOP_BYTES = 512
-
 /** What reading a name as a symlink came to. */
 private sealed interface TargetRead {
     class Target(val target: OsString) : TargetRead
@@ -122,7 +120,12 @@ private fun readTargetAt(
     val buffer = allocArray<ByteVar>(PATH_MAX)
     val length = readLinkAt(folder, name.toOsString(), buffer, PATH_MAX)
     when {
-        length in 0..<PATH_MAX -> TargetRead.Target(OsString.fromSystemBytes(buffer.readBytes(length)))
+        length == 0 -> {
+            // As Apple's kernel answers for a link that holds nothing; Linux makes none.
+            set_posix_errno(ENOENT)
+            TargetRead.Failed
+        }
+        length in 1..<PATH_MAX -> TargetRead.Target(OsString.fromSystemBytes(buffer.readBytes(length)))
         length < 0 && errno == EINVAL -> TargetRead.NoLink
         else -> {
             // A target that fills the buffer may have been cut short.

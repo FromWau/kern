@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.Err
@@ -157,7 +158,7 @@ internal interface WalkLookups {
     /** What the symlink [path] holds, as [readLink] reads it, throwing why it cannot be read. */
     fun linkTarget(path: Path): Path
 
-    /** The real path of [path], or null where the system cannot name one, as [realPathOrNull] answers. */
+    /** What [realPath] answers for [path], or null where it cannot tell. */
     fun realOrNull(path: Path): Path?
 
     /** The folder at [real], which the walk reached as [walked], held open for one step where the platform can. */
@@ -172,7 +173,7 @@ internal interface WalkLookups {
         link: Path,
     ): Resolved? = null
 
-    /** The real path of [path], as [Path.realPath] answers it. */
+    /** The real path of [path], as [Path.realPath] answers it, one past the system's limit where kern can tell it. */
     fun realPath(path: Path): Result<Path, FileError.LookupError>
 
     /** The entries of the folder [path], as [Path.list] gives them. */
@@ -196,7 +197,11 @@ internal object SystemLookups : WalkLookups {
 
     override fun linkTarget(path: Path): Path = readLink(path)
 
-    override fun realOrNull(path: Path): Path? = realPathOrNull(path)
+    override fun realOrNull(path: Path): Path? = try {
+        com.fromwau.kern.fs.realPath(path)
+    } catch (e: Exception) {
+        if (e.ioCause() == SystemCause.NameTooLong) realPathPastLimit(path) else null
+    }
 
     override fun resolvedFrom(
         folder: RealFolder,
@@ -206,9 +211,16 @@ internal object SystemLookups : WalkLookups {
     override fun hold(
         real: Path,
         walked: Path,
-    ): WalkHold = openWalkFolder(real)
+    ): WalkHold {
+        val hold = openWalkFolder(real)
+        return if (hold == WalkHold.ByPath && real.encodedBytes().size >= PATH_MAX_BYTES) holdPastLimit(real) else hold
+    }
 
-    override fun realPath(path: Path): Result<Path, FileError.LookupError> = path.realPath()
+    override fun realPath(path: Path): Result<Path, FileError.LookupError> {
+        val real = path.realPath()
+        if (real.tooLongOrNull() == null) return real
+        return realPathPastLimit(path)?.let { Ok(it) } ?: real
+    }
 
     override fun list(path: Path): Result<List<Path>, FileError> = path.list()
 }
@@ -398,6 +410,12 @@ private fun entriesUnder(
     val linkedFolders = ArrayDeque<PendingLink>()
     val symlinks = rules.symlinks
     val rootReal = lookups.realOrNull(root)
+    val rootTooLong = if (rootReal == null && rootListed is Result.Success) lookups.tooLongToName(root) else null
+    if (rootTooLong != null) {
+        // Nothing below it could be told to be still below it.
+        yield(Err(WalkFailure(root, Path(""), rootTooLong)))
+        return@sequence
+    }
     val realRoot = rootReal ?: root
     // Where each folder walked so far really is, and the relative path it was walked under, null for the root, so one
     // reached again through a link is recognised. Only a followed link can reach a folder twice.
@@ -406,7 +424,7 @@ private fun entriesUnder(
     // The folder being walked, null for the root, which is never yielded, and where it resolved once listed.
     var current: Judged? = null
     var currentReal = realRoot
-    // A folder the system cannot name a real path for, as one past PATH_MAX, is listed by its path and not held.
+    // A folder the system names no real path for is listed by its path and not held, and no link is resolved from it.
     var currentResolved = rootReal != null
     var listed: Result<List<Path>, FileError>? = rootListed
     while (listed != null) {
@@ -428,7 +446,7 @@ private fun entriesUnder(
                     val held = (hold as? WalkHold.Held)?.folder
                     val throughLink = current?.throughLink ?: false
                     val above = currentReal.takeIf { entered == null }
-                    val listedIn = RealFolder(currentReal)
+                    val listedIn = RealFolder(currentReal).takeIf { currentResolved }
                     val heldIn = currentReal.takeIf { held != null }
                     val subdirectories = mutableListOf<Judged>()
                     val yielded = mutableListOf<Result<WalkEntry, WalkFailure>>()
@@ -486,7 +504,13 @@ private fun entriesUnder(
                     }
                 }
                 next.real?.let { entered?.remove(it) }
-                yield(Ok(WalkEntry.Skipped(next.entry.path, next.entry.relative, WalkSkip.Changed)))
+                val tooLong = lookups.tooLongToName(next.entry.path)
+                if (tooLong == null) {
+                    yield(Ok(WalkEntry.Skipped(next.entry.path, next.entry.relative, WalkSkip.Changed)))
+                } else {
+                    yield(Ok(next.entry))
+                    yield(Err(WalkFailure(next.entry.path, next.entry.relative, tooLong)))
+                }
                 continue
             }
             (val link, val listedIn) = linkedFolders.removeFirstOrNull() ?: break
@@ -522,11 +546,13 @@ private class Judged(
 ) {
     /**
      * Where the folder resolves, while it is still as judged: no link, unless reached through one, at [real] where
-     * links are followed, and below the folder it was listed in, still at [above], where they are not. Null otherwise.
+     * links are followed, and below the folder it was listed in, still at [above], where they are not. Null otherwise,
+     * and where its real path is too long for this platform to tell.
      */
     fun realIfAsJudged(lookups: WalkLookups): RealNow? {
         val path = entry.path
         val resolved = lookups.realOrNull(path)
+        if (resolved == null && lookups.tooLongToName(path) != null) return null
         val now = resolved ?: path
         val asJudged = when {
             real != null -> now == real && (throughLink || !lookups.isLink(path))
@@ -629,7 +655,7 @@ private fun Path.walkStep(
     entered: MutableMap<Path, Path?>?,
     linksStayIn: Path?,
     rules: WalkRules,
-    inFolder: RealFolder,
+    inFolder: RealFolder?,
     deferLinks: Boolean = true,
     own: Result<FileInfo, FileError.LookupError>? = null,
     heldIn: Path? = null,
@@ -641,11 +667,20 @@ private fun Path.walkStep(
     }
     // An entry that is no link, looked at in a folder held at its real path, is at that path joined with its name.
     val real = lazy(LazyThreadSafetyMode.NONE) {
-        linkReal ?: if (heldIn != null && !isLink) heldIn.entry(nameOrEmpty()) else lookups.oneName(this)
+        when {
+            linkReal != null -> linkReal
+            isLink -> lookups.oneName(this)
+            heldIn != null -> heldIn.entry(nameOrEmpty())
+            else -> lookups.realOrNull(this) ?: inFolder?.path?.entry(nameOrEmpty()) ?: this
+        }
     }
-    // Where a link leads decides whether it stays in and is not excluded, so one that cannot be resolved is not followed.
-    val judgedByPlace = linksStayIn != null || rules.excluded.isNotEmpty()
-    if (isLink && judgedByPlace && real.value == this) return unresolvedLinkStep(lookups)
+    if (isLink) {
+        // Where a link leads decides whether it stays in, is excluded or was walked already, so one is not followed
+        // where that cannot be told.
+        val judgedByPlace = linksStayIn != null || rules.excluded.isNotEmpty() || found.type == FileType.Directory
+        val unresolved = judgedByPlace && real.value == this
+        if (unresolved) return unresolvedLinkStep(lookups)
+    }
     if (linksStayIn != null && isLink && !real.value.startsWith(linksStayIn)) {
         return WalkStep.Skip(WalkSkip.LeadsOutside)
     }
@@ -693,7 +728,7 @@ private fun Path.walkStep(
  */
 private fun Path.firstLook(
     rules: WalkRules,
-    inFolder: RealFolder,
+    inFolder: RealFolder?,
     own: Result<FileInfo, FileError.LookupError>?,
 ): Look = if (rules.symlinks.followsLinks()) followingLook(rules.lookups, inFolder, own) else ownLook(rules, own)
 
@@ -703,7 +738,7 @@ private fun Path.firstLook(
  */
 private fun Path.followingLook(
     lookups: WalkLookups,
-    inFolder: RealFolder,
+    inFolder: RealFolder?,
     ownLooked: Result<FileInfo, FileError.LookupError>?,
 ): Look {
     val own = when (val looked = ownLooked ?: lookups.ownInfo(this)) {
@@ -713,7 +748,7 @@ private fun Path.followingLook(
     if (own.type != FileType.Symlink) return Look.Found(own, isLink = false)
     // A link's real path is never its own, so the same path back says it could not be resolved. Worked out from the
     // folder's real path, since resolving every folder from the root again is most of the cost.
-    val resolved = lookups.resolvedFrom(inFolder, this)
+    val resolved = inFolder?.let { lookups.resolvedFrom(it, this) }
     val real = resolved?.path ?: lookups.oneName(this).takeIf { it != this }
     val led = resolved?.let { Ok(it.info) } ?: lookups.info(real ?: this)
     // A link both before and after the lookup of what it leads to, or else what was read may be a file put there.
@@ -742,11 +777,14 @@ private fun Path.targetEndsInSeparator(): Boolean = try {
 /** What a walk does with this link, which leads somewhere the system names no real path for, as one past PATH_MAX. */
 private fun Path.unresolvedLinkStep(lookups: WalkLookups): WalkStep = when (val resolved = lookups.realPath(this)) {
     is Result.Success -> WalkStep.Skip(WalkSkip.Changed)
+    // Its target was looked up just now, so what is there has no name, as a deleted file the process holds open.
+    is Result.Error if resolved.error is FileError.NotFound && lookups.info(this) is Result.Success ->
+        WalkStep.Failed(FileError.Inaccessible(this, SystemCause.NotFound, null))
     is Result.Error -> resolved.error.failedFollowStep()
 }
 
-/** A linked folder a walk enters after the folder it is [listedIn]. */
-private data class PendingLink(val link: WalkEntry.Folder, val listedIn: RealFolder)
+/** A linked folder a walk enters after the folder it is [listedIn], null where that has no real path. */
+private data class PendingLink(val link: WalkEntry.Folder, val listedIn: RealFolder?)
 
 /**
  * What a walk's first look at an entry found, whether it is a symlink, and the real path a link resolved to, or the

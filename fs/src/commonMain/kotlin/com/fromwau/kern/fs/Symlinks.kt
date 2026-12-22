@@ -265,13 +265,17 @@ internal expect fun readLinkTarget(path: Path): OsString
 internal fun readLink(path: Path): Path = Path(readLinkTarget(path))
 
 /**
- * A last `.` for a link [target], as written, that ends in a slash, which only a folder answers, as it answers
- * `name/.`; nothing for any other. Resolving a link a name at a time needs it, since a path drops that slash.
+ * A last `.` for a link [target], as written, that ends in a slash or in `/.`, which only a folder answers; nothing for
+ * any other. Resolving a link a name at a time needs it, since a path drops both.
  */
 internal fun folderOnlyEnd(
     target: OsString,
     flavour: Flavour = hostFlavour,
-): List<OsString> = if (target.endsInSeparator(flavour)) listOf(CURRENT_DIR) else emptyList()
+): List<OsString> {
+    val folderOnly = target.endsInSeparator(flavour) || target.endsWithText("/.") ||
+        flavour == Flavour.Windows && target.endsWithText("\\.")
+    return if (folderOnly) listOf(CURRENT_DIR) else emptyList()
+}
 
 /** Whether this link target, as written, ends in a separator of [flavour]: `/`, and on Windows `\` too. */
 internal fun OsString.endsInSeparator(flavour: Flavour = hostFlavour): Boolean =
@@ -627,49 +631,64 @@ internal fun resolvedFrom(
     link: Path,
 ): Resolved? {
     if (!folder.path.isAbsolute) return null
+    val pending = listOf(link.nameOrEmpty())
+    return try {
+        resolved(folder, pending, WholePaths)
+    } catch (e: Exception) {
+        if (e.ioCause() != SystemCause.NameTooLong) return null
+        try {
+            PlacesByFolders().use { resolved(folder, pending, it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * Where the names [pending] lead from [folder], a real path, each link on the way followed and each place looked up
+ * through [places]. Null as [resolvedFrom] is; throws why a lookup failed.
+ */
+internal fun resolved(
+    folder: RealFolder,
+    pending: List<OsString>,
+    places: Places,
+): Resolved? {
     val names = folder.names.toMutableList()
-    val pending = ArrayDeque<OsString>()
+    val toCome = ArrayDeque(pending)
     var followed = 0
     var root = folder.path.root()
-    fun pathOf(names: List<OsString>) = names.fold(root) { path, name -> path.entry(name) }
-    fun follow(at: Path): Boolean {
+    fun follow(at: List<OsString>): Boolean {
         if (++followed > LINKS_FOLLOWED) return false
-        val target = readLinkTarget(at)
+        val target = places.readLink(root, at)
+        if (target.isEmpty()) return false
         val targetPath = Path(target)
         root = rootAfterLink(root, targetPath) ?: return false
         if (targetPath.hasRoot) names.clear()
-        pending.addAll(0, targetPath.steps() + folderOnlyEnd(target))
+        toCome.addAll(0, targetPath.steps() + folderOnlyEnd(target))
         return true
     }
     // The last name's lookup, kept so what is there is not looked up again.
     var last: FileInfo? = null
-    return try {
-        // Read where the folder really is, not through the walked path, which a link on the way may have left.
-        if (!follow(pathOf(names + link.nameOrEmpty()))) return null
-        while (pending.isNotEmpty()) {
-            val name = pending.removeFirst()
-            if (name.isDotName()) {
-                if (name == PARENT_DIR && names.removeLastOrNull() == null && linkAboveRootRefused) return null
-                last = null
-                continue
-            }
-            val at = pathOf(names + name)
-            val found = if (pending.isEmpty()) ownFileInfoAt(at) else null
+    while (toCome.isNotEmpty()) {
+        val name = toCome.removeFirst()
+        if (name.isDotName()) {
+            if (name == PARENT_DIR && names.removeLastOrNull() == null && linkAboveRootRefused) return null
             last = null
-            when (found?.type ?: ownFileTypeAt(at)) {
-                FileType.Symlink -> if (!follow(at)) return null
-                null -> return null
-                FileType.Directory -> names += name
-                // Only the last name may be no folder, as realPath refuses one with names after it.
-                else -> if (pending.isEmpty()) names += name else return null
-            }
-            if (found?.type != FileType.Symlink) last = found
+            continue
         }
-        val path = pathOf(names)
-        Resolved(path, last ?: ownFileInfoAt(path))
-    } catch (_: Exception) {
-        null
+        val at = names + name
+        val found = if (toCome.isEmpty()) places.ownInfo(root, at) else null
+        last = null
+        when (found?.type ?: places.ownType(root, at)) {
+            FileType.Symlink -> if (!follow(at)) return null
+            null -> return null
+            FileType.Directory -> names += name
+            // Only the last name may be no folder, as realPath refuses one with names after it.
+            else -> if (toCome.isEmpty()) names += name else return null
+        }
+        if (found?.type != FileType.Symlink) last = found
     }
+    return Resolved(root.withNames(names), last ?: places.ownInfo(root, names))
 }
 
 /**

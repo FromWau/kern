@@ -3,8 +3,10 @@ package com.fromwau.kern.fs
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
+import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
+import java.io.FileDescriptor
 import java.io.IOException
 
 /**
@@ -19,16 +21,33 @@ internal actual fun openWalkFolder(real: Path): WalkHold {
     } catch (e: ErrnoException) {
         return if (e.errno.meansFolderMoved()) WalkHold.Moved else WalkHold.ByPath
     }
+    return numbered(fd)?.let { WalkHold.Held(FdWalkFolder(it)) } ?: WalkHold.ByPath
+}
+
+internal actual fun openLookupFolder(path: Path): LookupFolder? {
+    val text = path.toStringOrNull() ?: return null
+    val held = numbered(osCall(path) { Os.open(text, FOLDER_OPEN or OpenFlag.PATH.bit, 0) }) ?: return null
+    return PathLookupFolder(Path("/proc/self/fd/${held.fd}")) { closeQuietly(held) }
+}
+
+/** A copy of [fd], which it closes, that tells its number; null when no copy could be made. */
+private fun numbered(fd: FileDescriptor): ParcelFileDescriptor? {
     // The only public way to the descriptor's number below API 30. The copy keeps close-on-exec only from API 29;
     // Android's own process start closes every descriptor above 2 in the child, a native fork and exec would not.
-    val numbered = try {
+    return try {
         ParcelFileDescriptor.dup(fd)
     } catch (_: IOException) {
         null
     } finally {
         closeQuietly(fd)
     }
-    return if (numbered == null) WalkHold.ByPath else WalkHold.Held(FdWalkFolder(numbered))
+}
+
+private fun closeQuietly(held: ParcelFileDescriptor) {
+    try {
+        held.close()
+    } catch (_: IOException) {
+    }
 }
 
 /**
@@ -47,10 +66,5 @@ private class FdWalkFolder(
         )
     }
 
-    override fun close() {
-        try {
-            held.close()
-        } catch (_: IOException) {
-        }
-    }
+    override fun close() = closeQuietly(held)
 }

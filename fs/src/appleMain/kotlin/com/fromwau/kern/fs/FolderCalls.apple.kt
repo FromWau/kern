@@ -44,6 +44,12 @@ internal actual fun accessAt(
     mode: Int,
 ): Int = memScoped { faccessat(folder, cName(name), mode, AT_EACCESS) }
 
+internal actual fun realUserAccessAt(
+    folder: Int,
+    name: OsString,
+    mode: Int,
+): Int = memScoped { faccessat(folder, cName(name), mode, 0) }
+
 internal actual fun statusAt(
     folder: Int,
     name: OsString,

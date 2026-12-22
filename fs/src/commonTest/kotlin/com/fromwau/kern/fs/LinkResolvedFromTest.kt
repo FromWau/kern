@@ -203,6 +203,14 @@ class LinkResolvedFromTest {
     }
 
     @Test
+    fun `a link target ending in a slash and a dot leads only to a folder`() {
+        assertEquals(listOf(CURRENT_DIR), folderOnlyEnd(OsString("app.png/."), Flavour.Posix))
+        assertEquals(listOf(CURRENT_DIR), folderOnlyEnd(OsString("app.png\\."), Flavour.Windows))
+        assertEquals(emptyList(), folderOnlyEnd(OsString("app.png."), Flavour.Posix))
+        assertNull(resolved(links.makeHolding(apps / "dotAtFile", "app.png/.")))
+    }
+
+    @Test
     fun `a Windows link target ending in a backslash leads only to a folder`() {
         assertEquals(listOf(CURRENT_DIR), folderOnlyEnd(OsString("app.png\\"), Flavour.Windows))
     }
