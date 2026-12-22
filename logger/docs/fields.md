@@ -62,12 +62,15 @@ cost an entry these fields too.
 Kern cannot help with a block that waits for other threads in every case. These can still hang your app:
 
 - The block waits for work on the pool it is logged from, and that pool has one thread. With several blocks that do so,
-  a pool with no more threads than there are blocks can hang too.
+  a pool with no more threads than there are blocks can hang too. A `fields { }` called for each request, as in
+  `ofRequest` below, makes a new block each time, so there a block must never wait for the pool it is logged from,
+  however many threads that pool has.
 - The block makes a new logger each time, with a new block that does the same on yet another thread.
 
 A run that hangs costs each call on another thread the 100 ms at first. From a second after a call first gave up on it,
 calls skip the block without waiting, until that run is over. They also do so for a run that 1,000 threads wait for
-already.
+already. Standard error tells only of a call that waited until its 100 ms were used up, not of one that skipped the
+block without waiting.
 
 ## Fields of a request
 

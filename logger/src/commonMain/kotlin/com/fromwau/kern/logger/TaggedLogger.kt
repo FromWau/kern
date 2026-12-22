@@ -208,14 +208,13 @@ public class TaggedLogger internal constructor(
      * This logger itself stays as it was.
      *
      * @param fields run once for each entry some sink takes, or that a hold keeps, on the thread that logs it, and on
-     *   one thread at a time. Read values that are at hand; do not wait in it for another thread or
-     *   coroutine, nor for a lock a thread may hold while it logs, or it can cost fields and even hang the app. The
-     *   entry copies the map. A throw from this block is caught and logged with its stack trace, once for each class of
-     *   throw for the life of the block; the logger never throws. Each entry is still logged, with
-     *   `<fields threw ...>` under the key `fields` and every other field. An entry has `<fields skipped, ...>` there
-     *   when it is logged by this block itself, or when other threads were running it for 100 ms, which is
-     *   how long a log call waits for its turn at most. An entry logged by this block has
-     *   100 ms of its own, so the call around it can take several times that.
+     *   one thread at a time. Read values that are at hand; do not wait in it for another thread or coroutine, nor for
+     *   a lock a thread may hold while it logs, or it can cost fields and even hang the app. The entry copies the map.
+     *   A throw from this block is caught and logged with its stack trace, once for each class of throw for the life of
+     *   the block; the logger never throws. Each entry is still logged, with `<fields threw ...>` under the key
+     *   `fields` and every other field. An entry has `<fields skipped, ...>` there when it is logged by this block
+     *   itself, or when another thread was running it and the call's 100 ms were used up or waiting was of no use. An
+     *   entry logged by this block has 100 ms of its own, so the call around it can take several times that.
      */
     public fun fields(fields: () -> Map<String, Any?>): TaggedLogger =
         TaggedLogger(tag, logger, bound?.plus(fields) ?: BoundFields(listOf(FieldsBlock(fields))))
