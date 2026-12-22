@@ -249,10 +249,12 @@ internal class EntryQueue(
                 lines.first { it.first != null }.takeIf { it.first!!.entry.level.severity <= entry.level.severity }
         }
         if (gaveWay == null) return countDropped(entry)
-        val dropped = gaveWay.removeFirst()
+        // Counted while still queued, so where counting fails it is not lost.
+        val outcome = countDropped(gaveWay.first!!.entry)
+        val _ = gaveWay.removeFirst()
         waiting--
         val _ = add(entry)
-        return countDropped(dropped.entry)
+        return outcome
     }
 
     /** Drops [entry] because the queue has ended, which whoever ended it reports. */

@@ -55,4 +55,16 @@ class EntryQueueTest {
         assertEquals(listOf("a", "b", "c", "d"), queue.drain().messages())
         assertEquals(0, queue.size)
     }
+
+    @Test
+    fun `an entry whose drop could not be counted stays in the queue`() {
+        listOf(DropPolicy.Oldest, DropPolicy.LeastSevere).forEach { drop ->
+            val queue = queue(drop, "a", "b")
+            isCountFailing = true
+            val _ = assertFailsWith<RanOut> { queue.offer(entry("c", LogLevel.ERROR)) }
+            isCountFailing = false
+
+            assertEquals(listOf("a", "b"), queue.drain().messages(), "$drop")
+        }
+    }
 }
