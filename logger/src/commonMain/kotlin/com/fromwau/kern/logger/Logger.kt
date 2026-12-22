@@ -26,6 +26,7 @@ import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.plusAssign
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -34,6 +35,9 @@ import kotlin.time.TimeSource
 
 /** How long a sink must have dropped nothing before its next drop is reported on standard error again. */
 private val DROP_REPORT_QUIET: Duration = 1.minutes
+
+/** How long a log call waits in all for its fields blocks that run on other threads, before it logs without them. */
+private val FIELDS_WAIT: Duration = 100.milliseconds
 
 /** How many entries [Logger.holdUntilConfigured] holds; past that the oldest give way. */
 private const val MAX_HELD = 1024
@@ -77,6 +81,12 @@ public class Logger {
 
     @Volatile
     internal var dropReportQuiet: Duration = DROP_REPORT_QUIET
+
+    @Volatile
+    internal var fieldsWait: Duration = FIELDS_WAIT
+
+    /** Runs in a log call that found a run of its fields block under way, before it waits for that run. */
+    internal var beforeFieldsWait: (() -> Unit)? = null
 
     /** Runs in a log call after it joined the list in force, before it offers, so a test can change the list then. */
     internal var beforeOffer: (() -> Unit)? = null
@@ -501,11 +511,14 @@ public class Logger {
         }
         val kept = bound?.with(
             own,
+            FieldsWait(fieldsWait, beforeFieldsWait),
             onThrow = { e -> reports += throwReport("the fields of an entry tagged \"$tag\" threw", e) },
-            onStuck = {
+            onSkip = {
                 reportFailure(
-                    "a fields block of the logger tagged \"$tag\" kept another thread waiting that logs through it, " +
-                        "whose entry has none of its fields; a fields block must not wait for other threads",
+                    "an entry tagged \"$tag\" lacks the fields of a fields block that was still running on another " +
+                        "thread after $fieldsWait. The block is slow, waits for another thread, or needs a lock that a " +
+                        "thread holds while it logs. Let it only read values that are at hand. This is told once for " +
+                        "each block",
                 )
             },
         ) ?: own

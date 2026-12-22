@@ -2,15 +2,16 @@
 
 package com.fromwau.kern.logger
 
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.fetchAndUpdate
 import kotlin.concurrent.atomics.update
+import kotlin.jvm.JvmField
 import kotlin.reflect.KClass
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /** What an entry has under `fields` in place of those of a block that was running already. */
@@ -19,15 +20,6 @@ internal const val FIELDS_SKIPPED = "<fields skipped, their block was running al
 /** How many blocks may run inside each other on one thread, for blocks that make new loggers without end. */
 internal const val MAX_NESTED_RUNS = 4
 
-/** How often a call looks for a free block before it parks its thread: most blocks return sooner than a park does. */
-private const val SPINS = 200
-
-/** How long a call waits for one run at a time, so a pause of the whole program costs it one such wait and not all. */
-private val WAIT: Duration = 10.milliseconds
-
-/** After so many waits for one and the same run a call takes it to be stuck. */
-private const val MAX_WAITS = 10
-
 /** The blocks given to [TaggedLogger.fields], the first call's first. */
 internal class BoundFields(private val blocks: List<FieldsBlock>) {
     operator fun plus(block: () -> Map<String, Any?>): BoundFields = BoundFields(blocks + FieldsBlock(block))
@@ -35,17 +27,18 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
     /**
      * What each block returns for one entry, and then [own], a later value of a key replacing an earlier one. A block
      * that throws or is skipped leaves a placeholder. [onThrow] is told the first throw of each class from a block, and
-     * [onStuck] the first time a block is skipped because another thread did not get out of it.
+     * [onSkip] the first time a block is skipped because [wait] was over before its runs on other threads were.
      */
     inline fun with(
         own: Map<String, Any?>,
+        wait: FieldsWait,
         onThrow: (Throwable) -> Unit,
-        onStuck: () -> Unit,
+        onSkip: () -> Unit,
     ): Map<String, Any?> {
         val all = mutableMapOf<String, Any?>()
         for (block in blocks) {
             try {
-                if (!block.addTo(all, onStuck)) all += skippedFields
+                if (!block.addTo(all, wait, onSkip)) all += skippedFields
             } catch (e: Throwable) {
                 keepInterrupt(e)
                 if (block.isNewThrow(e)) onThrow(e)
@@ -58,39 +51,37 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
 }
 
 /**
- * One block of [TaggedLogger.fields], run by one thread at a time. A block may wait for a thread that logs through the
- * same logger. Were it to run there too, it would wait again, and in a pool of one thread that second run would never
- * end. Whether a run waits for the calling thread cannot be seen, so a call waits for the run under way, which a block
- * that only reads ends at once, and skips the block when the run goes on.
+ * One block of [TaggedLogger.fields]. A block may wait for a thread that logs through the same logger. Were it to run
+ * there too, it would wait again, and in a pool of one thread that second run would never end. Whether a run waits for
+ * the calling thread cannot be seen, so a call first waits for the runs under way as it arrives, and skips the block
+ * when they go on for too long. Runs that begin later do not count, or a busy logger would make a call wait for ever.
  */
 internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
-    // The number of the run under way, or 0.
-    private val running = AtomicLong(0)
-    private val lastRun = AtomicLong(0)
-
-    // The last run a call gave up on, so no other call waits for it.
-    private val stuck = AtomicLong(0)
-    private val wasStuck = AtomicBoolean(false)
-    private val waiting = AtomicReference<List<ParkableThread>>(emptyList())
+    internal val runs = AtomicReference<List<FieldsRun>>(emptyList())
+    private val wasSkipped = AtomicBoolean(false)
     private val thrown = AtomicReference<Set<KClass<*>>>(emptySet())
 
     /** Adds what the block returns to [all]; false when it is skipped. */
     inline fun addTo(
         all: MutableMap<String, Any?>,
-        onStuck: () -> Unit,
+        wait: FieldsWait,
+        onSkip: () -> Unit,
     ): Boolean {
-        val outer = fieldsRun
+        val outer = fieldsRun?.orOuterUnderWay()
         if (outer != null && (outer.depth == MAX_NESTED_RUNS || outer.includes(this))) return false
-        if (!begin()) {
-            if (wasStuck.compareAndSet(expectedValue = false, newValue = true)) onStuck()
+        if (!wait.untilOver(runs.load())) {
+            if (wasSkipped.compareAndSet(expectedValue = false, newValue = true)) onSkip()
             return false
         }
-        fieldsRun = FieldsRun(this, outer)
+        val run = FieldsRun(this, outer)
         try {
+            runs.update { runs -> runs.filterNot { it.isOver } + run }
+            fieldsRun = run
             all.putAll(read())
         } finally {
+            run.isOver = true
             fieldsRun = outer
-            end()
+            run.wakeWaiting()
         }
         return true
     }
@@ -100,56 +91,63 @@ internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
         val before = thrown.fetchAndUpdate { if (it.size < MAX_THROW_REPORTS) it + e::class else it }
         return before.size < MAX_THROW_REPORTS && e::class !in before
     }
-
-    /** Begins a run once no other is under way; false when one is stuck. */
-    private fun begin(): Boolean {
-        repeat(SPINS) { if (tryBegin()) return true }
-        val thread = currentParkableThread()
-        waiting.update { it + thread }
-        try {
-            return beginAfterWait(thread)
-        } finally {
-            waiting.update { it - thread }
-        }
-    }
-
-    private fun beginAfterWait(thread: ParkableThread): Boolean {
-        val maxWaits = if (wasStuck.load()) 1 else MAX_WAITS
-        var waits = 0
-        while (true) {
-            val run = running.load()
-            if (run == 0L) {
-                if (tryBegin()) return true
-                waits = 0
-                continue
-            }
-            if (run == stuck.load()) return false
-            parkUntil(thread, TimeSource.Monotonic.markNow() + WAIT) { running.load() != run }
-            if (running.load() != run) {
-                waits = 0
-            } else if (++waits == maxWaits) {
-                stuck.store(run)
-            }
-        }
-    }
-
-    private fun tryBegin(): Boolean =
-        running.load() == 0L && running.compareAndSet(expectedValue = 0L, newValue = lastRun.addAndFetch(1))
-
-    private fun end() {
-        running.store(0L)
-        waiting.load().firstOrNull()?.unpark()
-    }
 }
 
-/** A run of [block] on this thread, inside that of [outer]. */
+/** A run of [block] on one thread, inside that of [outer]. */
 internal class FieldsRun(
     private val block: FieldsBlock,
     private val outer: FieldsRun?,
 ) {
     val depth: Int = (outer?.depth ?: 0) + 1
 
+    /**
+     * All that tells whether this run is under way. A field, so setting it takes no call, which a full stack would
+     * fail: the run would count as under way for good.
+     */
+    @Volatile
+    @JvmField
+    var isOver: Boolean = false
+
+    internal val waiting = AtomicReference<List<ParkableThread>>(emptyList())
+
     fun includes(block: FieldsBlock): Boolean = this.block === block || outer?.includes(block) == true
+
+    /** This run, or the innermost around it that is not over: a full stack can leave one that is on its thread. */
+    fun orOuterUnderWay(): FieldsRun? = if (isOver) outer?.orOuterUnderWay() else this
+
+    /** Blocks the calling thread until this run is over, or until [limit]; returns whether it is over. */
+    fun awaitOver(limit: TimeMark): Boolean {
+        val thread = currentParkableThread()
+        waiting.update { it + thread }
+        parkUntil(thread, limit) { isOver }
+        if (isOver) return true
+        // A run that never ends would gather every thread that logs.
+        waiting.update { it - thread }
+        return false
+    }
+
+    /** To call once [isOver] is set, so a thread that begins to wait meanwhile sees that. */
+    fun wakeWaiting() {
+        waiting.load().forEach { it.unpark() }
+    }
+}
+
+/** How long one log call may still wait, for all of its blocks together. [onWait] runs before each wait. */
+internal class FieldsWait(
+    private var left: Duration,
+    private val onWait: (() -> Unit)?,
+) {
+    /** Waits until those of [runs] that are under way are over; false when the time was up before. */
+    fun untilOver(runs: List<FieldsRun>): Boolean {
+        val underWay = runs.filterNot { it.isOver }
+        if (underWay.isEmpty()) return true
+        onWait?.invoke()
+        val start = TimeSource.Monotonic.markNow()
+        val limit = start + left
+        val areOver = underWay.all { it.awaitOver(limit) }
+        left -= start.elapsedNow()
+        return areOver
+    }
 }
 
 private val skippedFields: Map<String, Any?> = mapOf("fields" to FIELDS_SKIPPED)
