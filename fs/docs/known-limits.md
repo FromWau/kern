@@ -14,8 +14,8 @@ a cause.
 - Node.js: `NoSpace`, from the error's `code`.
 
 **Long paths.** A walk or a mirror that meets a path past the system's limit reports that entry as a failure.
-[Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS and the JVM, and
-fails there on Android, Windows and Node.js.
+[Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS, the JVM and
+Android, and fails there on Windows and Node.js, and on Android without `/proc`.
 
 **A short path through links to a deep folder.** macOS and iOS hold a link's target together with the names after it
 to 1024 bytes, so they refuse a short path that Linux follows.
