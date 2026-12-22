@@ -6,6 +6,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
@@ -99,16 +100,21 @@ public sealed interface Reopen {
 }
 
 /**
- * Whether this path ends in a separator, which names a folder, and no folder is there, so no file is opened or made at
- * it, as open(2) answers `EISDIR` when it may create the file.
+ * Why no file is opened or made at this path when it ends in a separator, which names a folder: why it cannot be looked
+ * up, or [isADirectory] where nothing is, as open(2) answers `EISDIR` when it may create the file. Null when it ends in
+ * none, and for what is there, which the caller judges.
  */
-internal fun Path.namesNoFile(): Boolean = hasTrailingSeparator && !isFolderAt(this)
+internal inline fun Path.refusedAsFile(isADirectory: (SystemCause) -> FileError): FileError? {
+    if (!hasTrailingSeparator) return null
+    val refused = metadata().errorOrNull() ?: return null
+    return if (refused is FileError.NotFound) isADirectory(SystemCause.IsADirectory) else refused
+}
 
 /** [openAppend] without reopening: the file now at this path, held open, made `600` first with [ownerOnly]. */
 private fun Path.openOnce(ownerOnly: Boolean): Result<AppendFile, FileError> {
     refusedPath()?.let { return it }
     if (endsInDotName()) return Err(folderWriteError(namedEntry()))
-    if (namesNoFile()) return Err(FileError.WriteFailed(this, SystemCause.IsADirectory, null))
+    refusedAsFile { FileError.WriteFailed(this, it, null) }?.let { return Err(it) }
     val created = folderOrNull()?.let { makeFolders(it, pathFolderMode(ownerOnly)) }
     if (created is Result.Error) return created
     when (val found = metadata()) {

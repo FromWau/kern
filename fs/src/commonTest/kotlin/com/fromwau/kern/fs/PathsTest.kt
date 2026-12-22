@@ -495,4 +495,53 @@ class PathsTest {
         val refused = Err(FileError.AlreadyExists(slashed(folder), FileType.Directory))
         assertEquals(refused, slashed(folder).createSymlink(Path("t")))
     }
+
+    @Test
+    fun `a link or a file put at a link to itself named with a trailing separator is refused for the loop`() {
+        val loop = (dir / "loop").also { it.createSymlink(Path("loop")).assertSuccess() }
+        val file = (dir / "a.txt").writeRaw("text")
+
+        for (path in listOf(slashed(loop), slashed(loop / "x"))) {
+            val refused = Err(FileError.Inaccessible(path, SystemCause.Loop, null))
+            assertEquals(refused, path.createSymlink(Path("t")), "createSymlink $path")
+            assertEquals(refused, path.switchSymlinkTo(Path("t")), "switchSymlinkTo $path")
+            assertEquals(refused, file.moveTo(path), "moveTo $path")
+            assertEquals(refused, path.openAppend(), "openAppend $path")
+            if (locksHere) assertEquals(refused, path.tryLock(), "tryLock $path")
+        }
+        assertEquals(setOf(loop, file), fileCalls.list(dir).toSet())
+    }
+
+    @Test
+    fun `a link or a file put at a name with a trailing separator below a folder that may not be entered is Denied`() {
+        if (!chmodHere) return println(NO_CHMOD)
+        val closed = (dir / "n").also { createDirectoriesRaw(it) }
+        val _ = (closed / "f").writeRaw("text")
+        val file = (dir / "a.txt").writeRaw("text")
+
+        closed.whileUnlistable {
+            for (path in listOf(slashed(closed / "zz"), slashed(closed / "f"))) {
+                val refused = Err(FileError.Inaccessible(path, SystemCause.Denied, null))
+                assertEquals(refused, path.createSymlink(Path("t")), "createSymlink $path")
+                assertEquals(refused, path.switchSymlinkTo(Path("t")), "switchSymlinkTo $path")
+                assertEquals(refused, file.moveTo(path), "moveTo $path")
+                assertEquals(refused, path.openAppend(), "openAppend $path")
+                if (locksHere) assertEquals(refused, path.tryLock(), "tryLock $path")
+            }
+        }
+    }
+
+    @Test
+    fun `a move or a link switch to a name with a trailing separator names the level above that is no folder`() {
+        val file = (dir / "a.txt").writeRaw("text")
+        val dangling = (dir / "dang").also { it.createSymlink(Path("missing")).assertSuccess() }
+
+        val belowFile = Err(FileError.NotADirectory(file, FileType.Regular))
+        assertEquals(belowFile, dangling.moveTo(slashed(file / "x")))
+        assertEquals(belowFile, slashed(file / "x").switchSymlinkTo(Path("t")))
+        val belowDangling = Err(FileError.WriteFailed(dangling, SystemCause.AlreadyExists, null))
+        assertEquals(belowDangling, file.moveTo(slashed(dangling / "x")))
+        assertEquals(belowDangling, slashed(dangling / "x").switchSymlinkTo(Path("t")))
+        assertEquals(setOf(file, dangling), fileCalls.list(dir).toSet())
+    }
 }

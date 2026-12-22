@@ -259,6 +259,8 @@ You do not need this part on a first read. Come back when a folder, move or link
   `Symlink` for any symlink.
 - A symlink to a folder named with a trailing separator, `link/`, is `WriteFailed` with `SystemCause.NotFound`, both
   as the source of a move to where a folder could go and as the `target` of a folder. No folder is made then.
+- A file or a symlink moved to `name/` where no folder is fails the same way. Where `name/` cannot be looked up, or a
+  level above it is no folder, that is the error.
 - A failure making `target`'s folders is what `createDirectories()` returns.
 - A missing source is `NotFound` before any folder is made.
 - A source or `target` whose last name is `.` or `..` is `InvalidName` with `DotName`, as POSIX `rename` refuses it.

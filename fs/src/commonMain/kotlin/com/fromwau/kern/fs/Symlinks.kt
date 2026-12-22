@@ -12,6 +12,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.result.fold
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
@@ -114,16 +115,16 @@ private fun Path.notASymlink(): Result<Nothing, FileError> =
  *   would store it changed;
  *   [FileError.WriteFailed] with the platform's cause when the link could not be made otherwise, such as for a missing
  *   folder to make it in, which is not created and is the cause [SystemCause.NotFound], as it is for a path ending in
- *   a separator where no folder is. On Windows a link needs Developer Mode or the right to make links. Node's WASI,
- *   which is untested, makes a link only to a relative [target] that does not start with `..`: it refuses an absolute
- *   one, and one starting with `..` wherever the link is, as [FileError.WriteFailed] with the cause
- *   [SystemCause.Denied].
+ *   a separator where no folder is; or [FileError.Inaccessible] when a path ending in one cannot be looked up. On
+ *   Windows a link needs Developer Mode or the right to make links. Node's WASI, which is untested, makes a link only
+ *   to a relative [target] that does not start with `..`: it refuses an absolute one, and one starting with `..`
+ *   wherever the link is, as [FileError.WriteFailed] with the cause [SystemCause.Denied].
  */
 @OptIn(InternalKernApi::class)
 public fun Path.createSymlink(target: Path): EmptyResult<FileError> {
     refusedPath()?.let { return it }
     target.refusedLinkTarget()?.let { return it }
-    if (hasTrailingSeparator) return Err(alreadyExistsOr { noLinkNamedAsFolder() })
+    if (hasTrailingSeparator) return Err(refusedLinkAsFolderName())
     val failure = createLink(this, target) ?: return Ok(Unit)
     // Asked of what is there rather than of the failure, whose cause the platform may not type.
     return Err(alreadyExistsOr { writeFailed(this, failure) })
@@ -166,7 +167,7 @@ internal fun Path.switchSymlinkWith(
     target.refusedLinkTarget()?.let { return it }
     val staged = stagedBeside(STAGED_LINK_SUFFIX, LongName.StagedLink).getOrElse { return Err(it) }
     notALinkHere()?.let { return it }
-    if (hasTrailingSeparator) return Err(noLinkNamedAsFolder())
+    if (hasTrailingSeparator) return Err(refusedAsFolderName())
     val created = folderOrNull()?.let { makeFolders(it) }
     if (created is Result.Error) return created
     staged.createSymlink(target).onError { return Err(it) }
@@ -225,8 +226,15 @@ internal inline fun Path.alreadyExistsOr(otherwise: () -> FileError): FileError 
         is Result.Error -> otherwise()
     }
 
-/** Why no link is made at this path, which ends in a separator and so names a folder, as `symlink` answers ENOENT. */
-private fun Path.noLinkNamedAsFolder(): FileError = FileError.WriteFailed(this, SystemCause.NotFound, null)
+/**
+ * Why no link is made at this path, which ends in a separator and so names a folder: the folder there, or why it cannot
+ * be looked up. Where no folder is, nothing is at this path, so the cause is NotFound also for the name of a file or a
+ * link to one, for which Linux answers EEXIST.
+ */
+private fun Path.refusedLinkAsFolderName(): FileError = metadata().fold(
+    onSuccess = { FileError.AlreadyExists(this, typeOf(it)) },
+    onError = { if (it is FileError.NotFound) FileError.WriteFailed(this, SystemCause.NotFound, null) else it },
+)
 
 /** Makes [path] a symlink holding [target] as given, without replacing anything; null, or the failure that kept it. */
 internal expect fun createLink(

@@ -282,7 +282,7 @@ internal fun Path.lockGate(
 ): Result<Path, FileError> {
     refusedPath()?.let { return it }
     lockUnsupported(this)?.let { return Err(it) }
-    if (namesNoFile()) return Err(FileError.LockFailed(this, SystemCause.IsADirectory, null))
+    refusedAsFile { FileError.LockFailed(this, it, null) }?.let { return Err(it) }
     // Looked up first, since the OS lock takes a FIFO without complaint and refuses a folder without naming it one.
     val found = metadata().getOrNull()
     if (found != null && found.type != FileType.Regular) return Err(FileError.NotRegularFile(this, typeOf(found)))

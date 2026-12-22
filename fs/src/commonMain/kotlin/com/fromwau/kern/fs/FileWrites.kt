@@ -11,6 +11,7 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.fold
+import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onError
@@ -950,9 +951,10 @@ internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.type
  * A folder replaces only an empty folder, and only where the OS allows it: one moved onto anything else is
  * [FileError.NotADirectory] naming [target] with what is there, [FileType.Symlink] for a link, whatever it leads to.
  * A [target] with a trailing separator names a folder, so a file or a link moved to it, where no folder is, is
- * [FileError.WriteFailed] with the cause [SystemCause.NotFound], as `rename` refuses it with `ENOTDIR`. So is a link to
- * a folder moved as `link/` to where a folder could go, and a folder moved onto one named so. No folder is created
- * then.
+ * [FileError.WriteFailed] with the cause [SystemCause.NotFound], as `rename` refuses it with `ENOTDIR`, or why
+ * [target] cannot be looked up, or what [createDirectories] answers for a level above it that is no folder. So is a
+ * link to a folder moved as `link/` to where a folder could go, and a folder moved onto one named so. No folder is
+ * created then.
  * Nothing at this path is [FileError.NotFound], answered before any folder is created; every other failure is
  * [FileError.WriteFailed] naming [target], since the source is evidently there, except on Windows native, where a
  * link to a folder at [target] that a failed move removed and could not make again is [FileError.RestoreFailed] naming
@@ -980,9 +982,8 @@ public fun Path.moveTo(target: Path): EmptyResult<FileError> {
     val there = if (target.isLinkAsNamed()) FileType.Symlink else target.fileType().getOrNull()
     moveRefusal(moving, there, target)?.let { return Err(it) }
     val sourceThroughLink = hasTrailingSeparator && isSymlink(withoutTrailingSeparator())
-    if (sourceThroughLink || !target.mayTake(moving)) {
-        return Err(FileError.WriteFailed(target, SystemCause.NotFound, null))
-    }
+    if (sourceThroughLink) return Err(FileError.WriteFailed(target, SystemCause.NotFound, null))
+    if (!target.mayTake(moving)) return Err(target.refusedAsFolderName())
     val created = target.folderOrNull()?.let { makeFolders(it) }
     if (created is Result.Error) return created
     if (sourceIsLink) return moveLink(this, target)?.let { Err(writeFailed(target, it)) } ?: Ok(Unit)
@@ -996,6 +997,20 @@ public fun Path.moveTo(target: Path): EmptyResult<FileError> {
             onError = { Err(it) },
         )
     }
+}
+
+/**
+ * Why nothing but a folder is put at this path, which ends in a separator: why it cannot be looked up, or the level
+ * above it that is no folder, as making the folders on the way answers, though none is made here.
+ */
+internal fun Path.refusedAsFolderName(): FileError {
+    val refused = metadata().errorOrNull()
+    if (refused != null && refused !is FileError.NotFound) return refused
+    val missing = folderOrNull()?.let { missingLevels(it).getOrElse { error -> return error } }.orEmpty()
+    // mkdir refuses a link to nothing, and only the topmost missing level can be one.
+    val dangling = missing.lastOrNull()?.takeIf { it.isLinkAsNamed() }
+    if (dangling != null) return FileError.WriteFailed(dangling, SystemCause.AlreadyExists, null)
+    return FileError.WriteFailed(this, SystemCause.NotFound, null)
 }
 
 /**
@@ -1147,17 +1162,7 @@ internal fun makeFolders(
     folderMode: Int = mode,
 ): EmptyResult<FileError.WriteFileError> {
     val above = if (folder.endsInDotName()) folderMode else mode
-    val missing = mutableListOf<Path>()
-    // Only the levels below the deepest existing directory: on Windows, an ancestor can be a UNC server name.
-    for (level in generateSequence(folder) { it.levelAbove() }) {
-        if (level.endsInDotName()) continue
-        val held = when (val here = level.directoryHere()) {
-            is Result.Success -> here.value
-            is Result.Error -> return here
-        }
-        if (held) break
-        missing += level
-    }
+    val missing = missingLevels(folder).getOrElse { return Err(it) }
     for (level in missing.asReversed()) {
         val failure = try {
             val _ = makeFolder(level, if (level == folder) folderMode else above)
@@ -1173,6 +1178,21 @@ internal fun makeFolders(
         if (!held) return Err(writeFailed(level, failure))
     }
     return Ok(Unit)
+}
+
+/**
+ * The levels [makeFolders] makes for [folder], deepest first, or why one can be none: it is something other than a
+ * folder, or cannot be looked up.
+ */
+private fun missingLevels(folder: Path): Result<List<Path>, FileError.WriteFileError> {
+    val missing = mutableListOf<Path>()
+    // Only the levels below the deepest existing directory: on Windows, an ancestor can be a UNC server name.
+    for (level in generateSequence(folder) { it.levelAbove() }) {
+        if (level.endsInDotName()) continue
+        if (level.directoryHere().getOrElse { return Err(it) }) break
+        missing += level
+    }
+    return Ok(missing)
 }
 
 /** The level [makeFolders] looks at after this one: the folder a trailing `.` names, else the folder this is in. */

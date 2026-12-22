@@ -12,7 +12,8 @@ Part of [`fs`](../README.md).
   A read, a write or a `delete()` of `Path("notes.txt/")` where `notes.txt` is a regular file, or a link to one, is
   `NotFound` and leaves the file alone.
 - `openAppend()` and `tryLock()` of such a path, or of a missing one, fail with `SystemCause.IsADirectory`. They make
-  neither a file nor a folder.
+  neither a file nor a folder. Where the path cannot be looked up, that is the error: `Inaccessible` with `Denied` or
+  `Loop`.
 - `expandTilde(home)` expands `~` and `~/...`. It leaves `~bob/...` alone, so the result can still be relative.
 - `realPath()` looks the path up, so a missing one is `NotFound`.
 - A `..` after a link is the folder above the link's target, as Linux takes it, in `realPath()` and `canonicalPath()`
