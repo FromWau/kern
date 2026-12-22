@@ -21,6 +21,14 @@ internal abstract class JavaFileCalls : FileCalls {
         from: Path,
         to: Path,
     ) {
+        // java.nio drops a trailing separator, with which rename(2) refuses a file put there since the folder was seen.
+        if (from.hasTrailingSeparator || to.hasTrailingSeparator) return renameAsNamed(from, to)
         moveLink(from, to)?.let { throw it }
     }
+
+    /** Renames [from] to [to] by rename(2), given both paths as written; throws why it could not. */
+    protected abstract fun renameAsNamed(
+        from: Path,
+        to: Path,
+    )
 }
