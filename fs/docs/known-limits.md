@@ -14,8 +14,8 @@ a cause.
 - Node.js: `NoSpace`, from the error's `code`.
 
 **Long paths.** A walk or a mirror that meets a path past the system's limit reports that entry as a failure.
-[Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS and the JVM, and
-fails there on Android, Windows and Node.js.
+[Walk](walking.md#walk) describes it. `deleteRecursively()` removes such a tree on Linux, macOS, iOS, the JVM and
+Android, and fails there on Windows and Node.js, and on Android without `/proc`.
 
 **A short path through links to a deep folder.** macOS and iOS hold a link's target together with the names after it
 to 1024 bytes, so they refuse a short path that Linux follows.
@@ -62,11 +62,10 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   bytes of the limit of 1024, and a folder above may be searched but not listed: the system then names the folder by
   its `/Users/...` path in one place and by its `/System/Volumes/Data/...` path in the other.
 
-**Removing a tree another user can change.** On Android, Windows and Node.js `Path.deleteRecursively()` reaches each
-folder by its path. A folder in the tree swapped for a symlink while it runs is followed, and what the link leads to
-is removed. Linux, macOS, iOS and the JVM hold each folder open instead, so the link's target is left alone. On the
-JVM that is not so for `Writer.delete`, `Writer.deleteRecursively` and what a mirror removes: those reach the folder by
-its path, as the `Writer` limit below says.
+**Removing a tree another user can change.** On Windows and Node.js, and on Android without `/proc`,
+`Path.deleteRecursively()` reaches each folder by its path. A folder in the tree swapped for a symlink while it runs is
+followed, and what the link leads to is removed. Linux, macOS, iOS, the JVM and Android hold each folder open instead,
+so the link's target is left alone.
 
 **Durability.** An in-place write forces nothing to disk, so it survives a crashed process but not a power cut. A rename
 write forces the temp file and then the folder: `fsync` on Linux and Node.js, `FileChannel.force` on the JVM.
@@ -101,12 +100,19 @@ copy of your own such as `.app.toml.before-my-edit.bak` is never counted.
 - Both are created afresh, never over a file at their name. They get the file's permissions, or `600` with
   `ownerOnly`, before any content goes in.
 
-**A `Writer` on the JVM, Android, Windows, Node.js and WASI** can follow a folder swapped for a link just as a call
-reaches it. What the link leads to can then be written to or removed from, by a mirror into that `Writer` too.
+**A `Writer` on Windows, Node.js and WASI** can follow a folder swapped for a link just as a call reaches it. What the
+link leads to can then be written to or removed from, by a mirror into that `Writer` too.
 
+- The JVM and Android name what is in a folder they hold open through `/proc/self/fd`. Where `/proc` is not mounted, as
+  in some chroots, they reach each folder by its path and share this limit.
+- Android sets the mode and time of a file by its name where that name is not text, since `android.system.Os` takes
+  names as text. A program that swaps that very file for a link in that moment has them set on what the link leads to.
 - A writer holds its root open so the folder cannot be replaced by a new one that passes for it. Windows, native or
   under Node.js, and WASI hold no folder open, since a held folder on Windows could not be removed or renamed and
   WASI cannot tell a Windows host, so a root replaced there can go unnoticed.
+- On the JVM and Android an open `AppendFile` takes two descriptors, one of them to know the file by.
+- Where folders are held open, a `Writer` call and `deleteRecursively()` take one descriptor for each folder down to
+  the deepest. A tree nested deeper than the process may open files fails with the cause `TooManyOpenFiles`.
 - [Writer](writer.md#permissions-and-platforms) says more.
 
 **`createDirectoryAtomically` on the JVM, Android and Node.js** can replace an empty folder made at the path between

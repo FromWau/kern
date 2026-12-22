@@ -328,8 +328,8 @@ The other types the calls take or hand back:
   [Writing](writing.md#write-modes) describes.
 - `Written(way, info)`, what a write did. `way` is a `WriteWay` enum of how it replaced the content: `Renamed` or
   `InPlace`. `info` is the `FileInfo` of the file it left.
-- That `info` is read from the file's own descriptor on Linux. On the JVM and Android it
-  is looked up by name right after the write.
+- That `info` is read from the written file itself on Linux, the JVM and Android. Without `/proc` the JVM and Android
+  look it up by name right after the write.
 - Its `info.changedAt` can be later than its `modifiedAt` with nothing changed since. Setting `modifiedAt` moves
   `changedAt`, and so can the rename. An `info()` read next matches it.
 - `Copied`, what `copyTo` did: a `Written`, or `Copied.Unchanged(info)` for a copy onto the file itself. Either has

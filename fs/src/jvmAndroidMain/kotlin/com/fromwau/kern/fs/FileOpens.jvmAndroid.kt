@@ -1,6 +1,5 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.text.InternalKernApi
 import kotlinx.io.RawSink
 import kotlinx.io.RawSource
 import kotlinx.io.asSink
@@ -20,19 +19,6 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileAttribute
 
-/**
- * Throws [NotRegularFileFailure] for anything at [path] but a regular file or a link the open refuses itself. Java has
- * no open that refuses a FIFO without waiting for the other end, so the type is looked up first.
- */
-private fun refuseNotRegular(
-    path: Path,
-    followLinks: Boolean,
-) {
-    val type = typeOrNull(path, followLinks) ?: return
-    if (type == FileType.Symlink || type.isReadable(streams = false)) return
-    throw NotRegularFileFailure(type)
-}
-
 /** The option that keeps an open from following a link at the last name, when it may not. */
 internal fun linkOptions(followLinks: Boolean): Array<LinkOption> =
     if (followLinks) emptyArray() else arrayOf(LinkOption.NOFOLLOW_LINKS)
@@ -44,23 +30,17 @@ internal actual fun openFileSink(
     followLinks: Boolean,
     newMode: Int,
 ): FileSink {
-    refuseNotRegular(path, followLinks)
-    val options = setOfNotNull(
-        StandardOpenOption.CREATE,
-        StandardOpenOption.WRITE,
-        StandardOpenOption.APPEND.takeIf { append },
-    ) + linkOptions(followLinks)
-    val channel = openWithMode(path, permissions, newMode) { creation ->
-        Files.newByteChannel(path.toNio(), options, *creation)
-    }
+    val use = if (append) OpenedFor.WritingAtEnd else OpenedFor.Writing
+    (val channel, val reach) = openReached(path, followLinks, permissions, newMode, use)
     try {
         // Emptied only once its mode is set, so a mode that cannot be set leaves the content as it was.
         if (!append) channel.truncate(0)
     } catch (e: Exception) {
+        reach.close()
         channel.close()
         throw e
     }
-    return PathSink(path, Channels.newOutputStream(channel).asSink())
+    return ReachedSink(reach, Channels.newOutputStream(channel).asSink())
 }
 
 internal actual fun checkWritable(path: Path) {
@@ -76,20 +56,20 @@ private fun isOnFuse(path: java.nio.file.Path): Boolean = try {
     false
 }
 
-private class PathSink(
-    private val path: Path,
-    sink: RawSink,
+private class ReachedSink(
+    private val reach: FileReach,
+    private val sink: RawSink,
 ) : FileSink,
     RawSink by sink {
-    @OptIn(InternalKernApi::class)
-    override fun setModifiedTime(time: Instant) = writeLastModified(path, time)
+    override fun setModifiedTime(time: Instant) = reach.setModifiedTime(time)
 
-    // A channel has no call of its own for these, so they go by the path, which this sink still holds.
-    override fun permissionBits(): Int? = permissionBits(path)
+    override fun permissionBits(): Int? = reach.permissionBits()
 
-    override fun setPermissions(bits: Int) = setFilePermissions(path, bits)
+    override fun setPermissions(bits: Int) = reach.setPermissions(bits)
 
-    override fun info(): FileInfo = fileInfoAt(path)
+    override fun info(): FileInfo = reach.info()
+
+    override fun close() = reach.use { sink.close() }
 }
 
 internal actual fun createHeldFile(
@@ -97,41 +77,9 @@ internal actual fun createHeldFile(
     permissions: Int?,
     newMode: Int,
 ): HeldFile {
-    val options = setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)
-    val channel = openWithMode(path, permissions, newMode) { creation ->
-        FileChannel.open(path.toNio(), options, *creation)
-    }
-    return ChannelFile(path, channel)
+    (val channel, val reach) = openReached(path, followLinks = false, permissions, newMode, OpenedFor.Creating)
+    return ChannelFile(reach, channel)
 }
-
-/**
- * Runs [open] with the attributes a file it creates gets, [permissions] when given so it is never wider, else
- * [newMode], and then sets [permissions] on the file at [path] too, since the umask can narrow a new file's mode and
- * one already there has its own. Throws why the mode could not be set, the opened channel closed.
- */
-internal inline fun <T : Closeable> openWithMode(
-    path: Path,
-    permissions: Int?,
-    newMode: Int,
-    open: (creation: Array<FileAttribute<*>>) -> T,
-): T = open(creationAttributes(permissions ?: newMode)).withPermissionsAt(path, permissions)
-
-/** [withPermissions] set by [path], which names this file just opened, as [openWithMode] sets them. */
-internal fun <T : Closeable> T.withPermissionsAt(
-    path: Path,
-    permissions: Int?,
-): T = withPermissions(
-    permissions,
-    setMode = { _, bits ->
-        try {
-            setFilePermissions(path, bits)
-            null
-        } catch (e: Exception) {
-            e
-        }
-    },
-    close = { it.close() },
-)
 
 // Applied only to a file the open creates.
 internal fun creationAttributes(permissions: Int?): Array<FileAttribute<*>> = if (permissions != null) {
@@ -141,17 +89,17 @@ internal fun creationAttributes(permissions: Int?): Array<FileAttribute<*>> = if
 }
 
 private class ChannelFile(
-    private var path: Path,
+    private val reach: FileReach,
     private var channel: FileChannel,
 ) : HeldFile {
     override fun moveTo(target: Path) {
-        renameOver(path, target)
-        path = target
+        renameOver(reach.path, target)
+        reach.path = target
     }
 
-    override fun setPermissions(bits: Int) = setFilePermissions(path, bits)
+    override fun setPermissions(bits: Int) = reach.setPermissions(bits)
 
-    override fun permissionBits(): Int? = permissionBits(path)
+    override fun permissionBits(): Int? = reach.permissionBits()
 
     override fun sink(): RawSink = object : OutputStream() {
         override fun write(byte: Int) = write(byteArrayOf(byte.toByte()), 0, 1)
@@ -186,9 +134,7 @@ private class ChannelFile(
         }
     }.asSource()
 
-    // A channel has no call of its own for this, so it goes by the path, which this file still holds.
-    @OptIn(InternalKernApi::class)
-    override fun setModifiedTime(time: Instant) = writeLastModified(path, time)
+    override fun setModifiedTime(time: Instant) = reach.setModifiedTime(time)
 
     override fun sync() = channel.force(true)
 
@@ -196,19 +142,18 @@ private class ChannelFile(
         val reading = try {
             openForReading()
         } catch (_: AccessDeniedException) {
-            withOwnerRead(path, open = ::openForReading)
+            reach.named { at -> withOwnerRead(at, open = ::openForReading) }
         }
         channel.close()
         channel = reading
     }
 
     private fun openForReading(): FileChannel =
-        FileChannel.open(path.toNio(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+        FileChannel.open(reach.path.toNio(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
 
-    // Read by the held file's own name, the temp it was created as or the name it was moved to.
-    override fun info(): FileInfo = fileInfoAt(path)
+    override fun info(): FileInfo = reach.info()
 
-    override fun close() = channel.close()
+    override fun close() = reach.use { channel.close() }
 }
 
 /**

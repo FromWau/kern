@@ -6,8 +6,8 @@ import com.fromwau.kern.path.entry
 
 /**
  * The folder a write's file sits in, where [WritePlan] makes its temp and backups beside it, each named within it.
- * [PathFolder] reaches it by its path, as every `Path` call does. A [Writer] on Linux, macOS and iOS holds it open
- * instead, so a folder swapped for a link mid-write is never written through. Every call throws what the platform said.
+ * [PathFolder] reaches it by its path, as every `Path` call does. A [Writer] holds it open instead where [openLevel]
+ * can, so a folder swapped for a link mid-write is never written through. Every call throws what the platform said.
  */
 internal interface WriteFolder {
     /** The path [name] in this folder has, which errors and leftovers name. */

@@ -52,9 +52,9 @@ fun Path.stamp(): Result<FileStamp, FileError.LookupError>
 - `way` says how it replaced the file: `WriteWay.Renamed` or `WriteWay.InPlace`.
 - `info` is the `FileInfo` of the file it left. It is read once the content and time are in, and for a rename once
   the file is renamed.
-- Linux reads that info from the written file's own descriptor, so a file another process puts at the path
+- Linux, the JVM and Android read that info from the written file itself, so a file another process puts at the path
   afterwards is never the one it describes.
-- The JVM and Android look the path up by name right after the write.
+- Without `/proc` the JVM and Android look the path up by name right after the write.
 
 ### By rename
 

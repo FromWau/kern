@@ -124,16 +124,20 @@ internal class FfmFiles private constructor() {
 
     private fun MemorySegment.errno(): Int = CapturedErrno.of(this)
 
-    /** [name] opened in the folder open as [folder], or at [name] itself for [AT_FDCWD]: the descriptor, or errno. */
+    /**
+     * [name] opened in the folder open as [folder], or at [name] itself for [AT_FDCWD], a file the open makes getting
+     * [mode]: the descriptor, or errno.
+     */
     fun openAt(
         folder: Int,
         name: ByteArray,
         flags: Int,
+        mode: Int = 0,
     ): Opened<Int> = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
         val path = cString(arena, name)
         val fd = retryingInterrupted({ state.errno() }) {
-            (openat.invokeWithArguments(state, folder, path, flags, 0) as Int).toLong()
+            (openat.invokeWithArguments(state, folder, path, flags, mode) as Int).toLong()
         }.toInt()
         if (fd >= 0) Opened.Fd(fd) else Opened.Failed(state.errno())
     }
@@ -436,7 +440,8 @@ internal class FfmFiles private constructor() {
         return OsCallFailure(SystemCause.ofErrno(errno), about, reason(errno), errno)
     }
 
-    private fun reason(errno: Int): String {
+    /** The system's own words for [errno]. */
+    fun reason(errno: Int): String {
         val message = strerror.invokeWithArguments(errno) as MemorySegment
         return if (message == MemorySegment.NULL) "errno $errno" else message.reinterpret(Long.MAX_VALUE).getString(0)
     }

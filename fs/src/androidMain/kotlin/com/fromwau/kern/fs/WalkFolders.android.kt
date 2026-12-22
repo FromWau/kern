@@ -1,7 +1,9 @@
 package com.fromwau.kern.fs
 
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
@@ -18,36 +20,88 @@ internal actual fun openFolder(
     toList: Boolean,
 ): OpenFolder? {
     if (!procFoldersHere) return null
-    val text = path.toStringOrNull() ?: return openByNio(path, followLast)
+    return HeldProcFolder(holdNumbered(path, followLast, toList), path)
+}
+
+/** The folder at [path] held open as [openFolder] opens one, for its descriptor's number. */
+private fun holdNumbered(
+    path: Path,
+    followLast: Boolean,
+    toList: Boolean,
+): ParcelFileDescriptor {
+    val text = path.toStringOrNull() ?: return holdByNio(path, followLast)
     val flags = if (toList) FOLDER_OPEN else PIN_OPEN
     val following = if (followLast) flags and OpenFlag.NOFOLLOW.bit.inv() else flags
-    return HeldProcFolder(numbered(osCall(path) { Os.open(text, following, 0) }), path)
+    return numbered(osCall(path) { Os.open(text, following, 0) })
+}
+
+internal actual fun holdDescriptor(
+    at: Path,
+    about: Path,
+): HeldDescriptor {
+    val held = try {
+        holdNumbered(at, followLast = false, toList = false)
+    } catch (e: Exception) {
+        throw if (e.meansMoved()) LevelMoved(about) else e.renamed(from = at, to = about)
+    }
+    return HeldDescriptor(held.fd) { closeQuietly(held) }
+}
+
+/** Whether nothing this open takes is there by now, as ENOENT, ENOTDIR and ELOOP are typed. */
+private fun Exception.meansMoved(): Boolean =
+    this is FolderMoved || ioCause() == SystemCause.NotFound || ioCause() == SystemCause.Loop
+
+internal actual fun holdFile(
+    at: Path,
+    flags: Int,
+    mode: Int,
+): FileHold {
+    val text = at.toStringOrNull() ?: return FileHold.NotText
+    val opened = try {
+        Os.open(text, flags or OpenFlag.CLOEXEC.bit, mode)
+    } catch (e: ErrnoException) {
+        return FileHold.Refused(e.errno, Os.strerror(e.errno))
+    }
+    val held = try {
+        numbered(opened)
+    } catch (_: IOException) {
+        // A copy of a descriptor just opened is refused only where none is left.
+        val none = OsConstants.EMFILE
+        return FileHold.Refused(none, Os.strerror(none), made = flags and OpenFlag.EXCL.bit != 0)
+    }
+    return FileHold.Held(HeldDescriptor(held.fd) { closeQuietly(held) })
+}
+
+private fun closeQuietly(held: ParcelFileDescriptor) {
+    try {
+        held.close()
+    } catch (_: IOException) {
+    }
 }
 
 /**
  * The folder at [path], a name that is not text, which [Os.open] does not take. java.nio opens it but tells no
  * descriptor, so the one it opened is found by the folder it leads to, and copied.
  */
-private fun openByNio(
+private fun holdByNio(
     path: Path,
     followLast: Boolean,
-): OpenFolder = nioCall(path, followLast) {
+): ParcelFileDescriptor = nioCall(path, followLast) {
     val nio = path.toNio()
     val found = nioStatus(nio, followLast)
     if (found.info.type != FileType.Directory) {
         throw OsCallFailure(SystemCause.NotFound, path, "Not a directory", Errno.ENOTDIR.valueHere())
     }
     FileChannel.open(nio, setOf(StandardOpenOption.READ) + linkOptions(followLast)).use {
-        fileCalls.list(Path("/proc/self/fd")).firstNotNullOfOrNull { heldAs(it, found.key, path) }
+        fileCalls.list(Path(PROC_DESCRIPTORS)).firstNotNullOfOrNull { heldAs(it, found.key) }
     } ?: throw FolderMoved(path)
 }
 
-/** The folder open as the descriptor [link] names, held as [path], or null when that is not the one [key] tells. */
+/** A copy of the descriptor [link] names, or null when that does not hold the folder [key] tells. */
 private fun heldAs(
     link: Path,
     key: FileKey,
-    path: Path,
-): OpenFolder? {
+): ParcelFileDescriptor? {
     // Another thread may close the descriptor or reuse its number meanwhile, so the copy is asked what it holds.
     val number = link.nameOrEmpty().toString().toInt()
     val copy = try {
@@ -55,15 +109,14 @@ private fun heldAs(
     } catch (_: IOException) {
         return null
     }
-    val folder = HeldProcFolder(copy, path)
     val held = try {
-        folder.status().key
-    } catch (_: OsCallFailure) {
+        Os.fstat(copy.fileDescriptor).fileKey()
+    } catch (_: ErrnoException) {
         // SELinux refuses the status of some descriptors the process was started with.
         null
     }
-    if (held == key) return folder
-    folder.close()
+    if (held == key) return copy
+    closeQuietly(copy)
     return null
 }
 
@@ -95,10 +148,5 @@ private class HeldProcFolder(
         nio = { nioStatus(it, followLinks = false) },
     )
 
-    override fun close() {
-        try {
-            held.close()
-        } catch (_: IOException) {
-        }
-    }
+    override fun close() = closeQuietly(held)
 }
