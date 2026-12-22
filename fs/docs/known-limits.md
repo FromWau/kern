@@ -128,32 +128,42 @@ call with a `Result` answers `Unsupported` with `why` `Browser`. [WASI](#wasi) h
 - **No folder is held open.** Node.js has no call that opens a name inside an open folder, and no `O_PATH`, so a
   `Writer` and a walk reach each folder by its path. The limits above for Windows apply: a folder swapped for a link
   as a call reaches it is followed, and a replaced root can go unnoticed.
-- **Locks need `node:ffi` on a 64-bit Linux or macOS.** `node:ffi` is there from Node 26.1 behind
+- **Locks need `node:ffi` on a 64-bit Linux, macOS or Windows.** `node:ffi` is there from Node 26.1 behind
   `--experimental-ffi`, and on by default from 26.9. Every call that takes a lock or a claim needs it: `withLock`,
   `tryLock`, `singleInstance`, a `Writer`'s `tryLock` and `withLock`, `createDirectoryAtomically` on a path or a
   `Writer`, `withRunTemp`, `staleTempRuns` and `clearStaleTempRuns`. Such a call answers `Unsupported` with `why`
   `NodeWithoutFfi` without `node:ffi`, and `FfiDenied` under `--permission` without `--allow-ffi`. On a CPU other than
-  x64 or arm64 it answers `UnsupportedCpu`. On a Windows host it answers `NodeOnWindows`, since Node gives no handle
-  to lock, and on any other system but Linux and macOS, such as Android (Termux) or FreeBSD, `NodeOnOtherSystem`. It
-  makes no folder before it answers.
+  x64 or arm64 it answers `UnsupportedCpu`, and on any other system but Linux, macOS and Windows, such as Android
+  (Termux) or FreeBSD, `NodeOnOtherSystem`. It makes no folder before it answers. On Windows the lock is the byte range
+  lock `LockFileEx` takes on the whole file, as on Windows native, taken with `NtLockFile` on the handle behind Node's
+  descriptor: another handle is refused it, one of the same process too.
 - **Worker threads on macOS can share a lock.** On Linux the lock belongs to the open file, so two worker threads of
   one process keep each other out as two processes do. macOS has no such lock: there the whole process holds it, so a
   second worker takes a lock the first one holds, and a worker that closes the lock file drops the lock for both.
 - **`node:ffi` prints a warning.** The first time a process loads `node:ffi`, Node prints
   `ExperimentalWarning: FFI is an experimental feature and might change at any time` to standard error. kern loads it
   for the first lock or claim, for the first modification time it sets (a write with `modifiedAt`, a `copyTo` with
-  `keepAttributes`, `mirrorTo`), and, on Linux on x64 or arm64 only, for the first write over a
-  file that exists, to read its attributes.
+  `keepAttributes`, `mirrorTo`), and, on Linux on x64 or arm64 and on Windows only, for the first write over a file
+  that exists, to read its attributes or owner. On Windows it also loads it for the first symlink it makes and the
+  first rename Windows refuses.
   Start Node with `--disable-warning=ExperimentalWarning`, on the command line or in `NODE_OPTIONS`, to silence it.
   The warning has no code of its own, so this silences every experimental warning.
 - **Modification times are exact only with `node:ffi` on a 64-bit CPU.** On Linux and macOS on x64 or arm64 a time
-  is set with `utimensat` or `futimens`, to the nanosecond, and the access time is left alone. Without `node:ffi`, on
-  another CPU, or on a Windows host, it is Node's `utimes`, which takes one double of seconds: about 240 nanoseconds
-  for today's dates, and it sets the access time too. A time set that way can read back unequal, so `mirrorTo` copies
-  those files again on each run. Reading a time is exact everywhere.
-- **Extended attributes and ACLs are copied only with `node:ffi` on a 64-bit Linux.** On Linux on x64 or arm64 a
-  rename write gives the new file the replaced file's ACL and extended attributes, as on native Linux. Without
-  `node:ffi`, on another CPU, or on another system, a rename write drops them, as on Android and macOS.
+  is set with `utimensat` or `futimens`, to the nanosecond, and on Windows with `SetFileTime`, to the 100 nanoseconds
+  Windows keeps; both leave the access time alone. Without `node:ffi` or on another CPU it is Node's `utimes`, which
+  takes one double of seconds: about 240 nanoseconds for today's dates, and it sets the access time too. A time set
+  that way can read back unequal, so `mirrorTo` copies those files again on each run. Reading a time is exact
+  everywhere.
+- **Extended attributes and ACLs are copied only with `node:ffi` on a 64-bit Linux or Windows.** On Linux on x64 or
+  arm64 a rename write gives the new file the replaced file's ACL and extended attributes, as on native Linux, and on
+  Windows its DACL, as on Windows native. Without `node:ffi`, on another CPU, or on another system, a rename write
+  drops them, as on Android and macOS.
+- **Windows without `node:ffi` is Node's own.** With `node:ffi` a Windows host does what Windows native does where
+  Node falls short, through kernel32, ntdll and advapi32, with Windows native's limits. Without it: a rename that
+  Windows' `MoveFileExW` refuses, onto a file another handle holds open or onto a link to a folder, fails with `EPERM`
+  as `Denied`; no owner is known, so an `Auto` write updates a file in place; a link is made by Node's `symlinkSync`,
+  which stores an absolute target behind `\\?\` and drops a trailing separator, and a target that is not UTF-8,
+  which it would store changed, is refused as `InvalidName` with `NotUtf8`.
 - **Tested on Linux only.** macOS and Windows hosts run the same code with their own rules, unchecked here.
 
 ## WASI
