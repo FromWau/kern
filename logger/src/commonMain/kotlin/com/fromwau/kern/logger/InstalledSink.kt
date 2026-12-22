@@ -73,12 +73,11 @@ private sealed interface Life {
 
         /**
          * Removed as the [removal]th removal of this handle: a write still failing past [deadline] gives up, and once
-         * [intakeEnded] and the queue is empty the worker closes the sink.
+         * no log call may send to the sink any more and the queue is empty, the worker closes it.
          */
         data class Draining(
             val removal: Long,
             val deadline: TimeMark,
-            val intakeEnded: Boolean,
             override val call: SinkCall?,
         ) : Running
     }
@@ -198,10 +197,13 @@ public class InstalledSink internal constructor(
     private var retryWaiting: Batch? = null
     private val takenFromRetry = mutableListOf<Batch>()
 
-    // Guards life, every read of it included, and the stall watch.
+    // Guards life, every read of it included, the open lists and the stall watch.
     private val lifeLock = reentrantLock()
     private var life: Life = Life.Running.Active(call = null)
     private var removals = 0L
+
+    // The lists holding this sink that a log call may still send through, the one in force included.
+    private var openLists = 0
     private var stallWatch: Job? = null
 
     // What the sink lost by itself: since the last flush or close, which reports it, and since it was added.
@@ -340,23 +342,32 @@ public class InstalledSink internal constructor(
     }
 
     /**
-     * Starts a removed sink's drain deadline. Its worker closes the sink once the returned retirement's intake has
-     * ended and it drained, unless [reclaim] takes it back first. One call running for [timeout] abandons it.
+     * Starts a removed sink's drain deadline. Its worker closes the sink once every list holding it has ended and it
+     * drained, unless [reclaim] takes it back first. One call running for [timeout] abandons it.
      */
-    internal fun retire(timeout: Duration): Retirement {
-        val retirement = lifeLock.withLock {
-            val removal = ++removals
+    internal fun retire(timeout: Duration) {
+        lifeLock.withLock {
             // Only a configured sink is removed, and a configured sink is Active.
-            val running = life as? Life.Running ?: return Retirement(removal)
+            val running = life as? Life.Running ?: return
+            val removal = ++removals
             val deadline = TimeSource.Monotonic.markNow() + timeout
-            moveTo(Life.Running.Draining(removal, deadline, intakeEnded = false, call = running.call))
+            moveTo(Life.Running.Draining(removal, deadline, call = running.call))
             stallWatch?.cancel()
             // On a view of its own: one that abandons its sink may wait for a configure, and holds up no other.
             stallWatch = scope.launch(sinkDispatcher()) { watchCalls(timeout, removal) }
-            Retirement(removal)
         }
         wakeUp()
-        return retirement
+    }
+
+    /** Says a list log calls send through holds this sink from now on, until [listEnded]. */
+    internal fun listOpened() {
+        lifeLock.withLock { openLists++ }
+    }
+
+    /** Says no log call sends through one of the lists holding this sink any more. */
+    internal fun listEnded() {
+        val isLast = lifeLock.withLock { --openLists == 0 }
+        if (isLast) wakeUp()
     }
 
     /**
@@ -437,6 +448,10 @@ public class InstalledSink internal constructor(
                 val _ = wake.trySend(Unit)
             }
             Offered.Outcome.Dropped -> signalProgress()
+            Offered.Outcome.DroppedAtEnd -> {
+                signalProgress()
+                owner.keepLateLoss(this)
+            }
             Offered.Outcome.DroppedFirst -> {
                 signalProgress()
                 val _ = owner.reportFirstDropLater(name, "sink \"$name\" drops entries: its queue of $capacity is full")
@@ -448,7 +463,10 @@ public class InstalledSink internal constructor(
     internal fun takeLostSinceReport(): Long = lostSinceReport.exchange(0)
 
     /** What the logger keeps of the sink's loss for the next flush, once the sink is done. Guarded by its lock. */
-    internal var keptLoss: KeptLoss? = null
+    internal val keptLosses = mutableListOf<KeptLoss>()
+
+    /** How much of [lostInAll] the logger keeps for every later close. Guarded by its lock. */
+    internal var keptLostInAll: Long = 0
 
     /** How many entries the sink lost since it was added, those a close dropped included. */
     internal val lostInAll: Long
@@ -473,6 +491,7 @@ public class InstalledSink internal constructor(
         countLost(lost.count)
         lock.withLock { gap = lost.plus(gap) }
         publishedHealth.update { it.copy(dropped = it.dropped + lost.count) }
+        if (isDone) owner.keepLateLoss(this)
         owner.reportFirstDrop(name, "sink \"$name\" lost ${entries(lost.count)} it had taken")
     }
 
@@ -888,7 +907,7 @@ public class InstalledSink internal constructor(
     private fun isDrainedAndRetired(): Boolean = lifeLock.withLock { isDrainedAndRetiredLocked() }
 
     private fun isDrainedAndRetiredLocked(): Boolean =
-        (life as? Life.Running.Draining)?.intakeEnded == true && queued == 0
+        life is Life.Running.Draining && openLists == 0 && queued == 0
 
     /**
      * Closes a removed sink that drained and, unless it was added back meanwhile, ends its removal: false then. Also
@@ -898,7 +917,13 @@ public class InstalledSink internal constructor(
         val outcome = callClose(once = true) as? CloseOutcome.Closed ?: return false
         val finished = callingSink {
             val finished = lifeLock.withLock {
-                isDrainedAndRetiredLocked().also { if (it) moveTo(Life.ClosingForGood) }
+                isDrainedAndRetiredLocked().also { isLast ->
+                    if (isLast) {
+                        // Nothing comes any more, but an entry that did would otherwise wait here for ever.
+                        val _ = queue.end()
+                        moveTo(Life.ClosingForGood)
+                    }
+                }
             }
             if (finished) {
                 giveUpFailedGapEntry()
@@ -1170,22 +1195,5 @@ public class InstalledSink internal constructor(
          * or close must not wait for one of them, nor call it.
          */
         fun sinksCallingHere(): List<InstalledSink> = currentWriter?.let { listOf(it) + it.calledFrom }.orEmpty()
-    }
-
-    /** One removal of this sink from a config, whose intake ends once the last log call sending to it has. */
-    internal inner class Retirement(private val removal: Long) {
-        /** Takes no further entries, unless the sink was added back or removed again since. */
-        fun endIntake() {
-            val ended = lifeLock.withLock {
-                val draining = life as? Life.Running.Draining
-                if (draining?.removal == removal) {
-                    moveTo(draining.copy(intakeEnded = true))
-                    true
-                } else {
-                    false
-                }
-            }
-            if (ended) wakeUp()
-        }
     }
 }

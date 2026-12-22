@@ -37,9 +37,9 @@ class EntryQueueThreadedTest {
 
         assertEquals(2, queue.end())
 
-        assertEquals(Offered.Outcome.Dropped, waiting.outcome)
+        assertEquals(Offered.Outcome.DroppedAtEnd, waiting.outcome)
         assertEquals(2L, queue.takeDropped()?.count)
-        assertEquals(Offered.Outcome.Dropped, queue.offer(entry("late")))
+        assertEquals(Offered.Outcome.DroppedAtEnd, queue.offer(entry("late")))
         assertEquals(1L, queue.takeDropped()?.count)
     }
 }

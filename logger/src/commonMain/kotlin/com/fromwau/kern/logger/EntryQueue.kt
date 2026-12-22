@@ -34,6 +34,9 @@ internal sealed interface Offered {
 
         /** [Dropped] for want of room, the first since [EntryQueue.takeDropped]. */
         data object DroppedFirst : Outcome
+
+        /** This entry was dropped because the queue has ended. */
+        data object DroppedAtEnd : Outcome
     }
 
     /** In line for room, which [EntryQueue.awaitRoom] waits for. */
@@ -242,7 +245,7 @@ internal class EntryQueue(
     /** Drops [entry] because the queue has ended, which whoever ended it reports. */
     private fun dropAtEnd(entry: LogEntry): Offered.Outcome {
         val _ = countDropped(entry)
-        return Offered.Outcome.Dropped
+        return Offered.Outcome.DroppedAtEnd
     }
 
     private fun countDropped(entry: LogEntry): Offered.Outcome {

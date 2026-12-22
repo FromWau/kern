@@ -75,6 +75,9 @@ public class Logger {
     @Volatile
     internal var dropReportQuiet: Duration = DROP_REPORT_QUIET
 
+    /** Runs in a log call after it joined the list in force and before it offers, so a test can change the list then. */
+    internal var beforeOffer: (() -> Unit)? = null
+
     // Not Dispatchers.Default, whose threads an app can hold: a worker or stall watch waiting for one would keep each
     // removed sink in memory.
     private val scope = CoroutineScope(SupervisorJob() + sinkDispatcher())
@@ -212,7 +215,8 @@ public class Logger {
         publishedSinks.value = installed
         publishedConfig.value = next
         retiring += removed
-        previous.retire(removed.map { it.retire(retireTimeout) })
+        removed.forEach { it.retire(retireTimeout) }
+        previous.retire()
         publishDraining()
         forgetReports()
     }
@@ -371,7 +375,7 @@ public class Logger {
     internal fun closeResultOf(ends: List<CloseEnd>, waited: Waited? = null): EmptyResult<CloseError> {
         // Under the lock that moves a finished sink's loss into keptLosses, so it is found in one place.
         val errors = lock.withLock {
-            keptLosses -= (waited?.keptLosses.orEmpty() + ends.mapNotNull { it.sink.keptLoss }).toSet()
+            keptLosses -= (waited?.keptLosses.orEmpty() + ends.flatMap { it.sink.keptLosses }).toSet()
             ends.map { end -> Named(end.sink.name, end.sink.closeErrors(end)) }
         }
         return closeResult(errors + waited?.removedErrors.orEmpty())
@@ -564,6 +568,7 @@ public class Logger {
             }
             // An entry left waiting needs no count: its queue is full, so its sink is not done before it is in or lost.
             try {
+                beforeOffer?.invoke()
                 return current.offer(entry, writer, waits, mayWait)
             } finally {
                 current.exit()
@@ -658,9 +663,26 @@ public class Logger {
         publishedDraining.value = retiring.filter { it.state.value == SinkState.Draining }
     }
 
+    /** Keeps what [sink] lost after it was done, for an entry that reached it late. */
+    internal fun keepLateLoss(sink: InstalledSink) {
+        // One still listed is pruned later, which keeps this loss with the rest.
+        lock.withLock { if (sink !in retiring) keepLoss(sink) }
+    }
+
     private fun keepErrors(sink: InstalledSink) {
-        val errors = listOfNotNull(sink.retiredWith, SinkError.Lost(sink.lostInAll))
-        removedErrors[sink.name] = foldCloseErrors(removedErrors[sink.name].orEmpty() + errors)
+        sink.retiredWith?.let { keepError(sink, it) }
+        keepLoss(sink)
+    }
+
+    private fun keepError(sink: InstalledSink, error: SinkError) {
+        removedErrors[sink.name] = foldCloseErrors(removedErrors[sink.name].orEmpty() + error)
+    }
+
+    /** Keeps what the done [sink] lost and is not kept yet. */
+    private fun keepLoss(sink: InstalledSink) {
+        val lostInAll = sink.lostInAll
+        keepError(sink, SinkError.Lost(lostInAll - sink.keptLostInAll))
+        sink.keptLostInAll = lostInAll
         val lost = sink.takeLostSinceReport()
         if (lost == 0L) return
         // So an app that never flushes keeps few. A close waiting right now then leaves its share to the flush too.
@@ -669,7 +691,9 @@ public class Logger {
             keptLosses.clear()
             summed.mapTo(keptLosses) { (val key, val value) -> KeptLoss(key, value) }
         }
-        sink.keptLoss = KeptLoss(sink.name, lost).also { keptLosses += it }
+        val kept = KeptLoss(sink.name, lost)
+        keptLosses += kept
+        sink.keptLosses += kept
     }
 
     private fun flushResult(
@@ -794,9 +818,9 @@ public class Logger {
 }
 
 /**
- * One configured list of sinks with the settings each has, and how many log calls are still sending to
- * it. Once a config change retires it, the last of those calls ends the intake of the sinks the change removed, so
- * no entry reaches a closed queue.
+ * One configured list of sinks with the settings each has, and how many log calls are still sending to it. Once a
+ * config change retires it, the last of those calls ends it for each of its sinks. A removed sink is closed only when
+ * every list that held it has ended, so no entry reaches a closed queue.
  */
 private class Delivery(
     val sinks: List<InstalledSink>,
@@ -808,8 +832,12 @@ private class Delivery(
     val lowest: Int = levels.minOrNull() ?: LogLevel.OFF.severity
 
     private val senders = AtomicInt(0)
-    private val removed = AtomicReference<List<InstalledSink.Retirement>?>(null)
-    private val ended = AtomicBoolean(false)
+    private val isRetired = AtomicBoolean(false)
+    private val hasEnded = AtomicBoolean(false)
+
+    init {
+        sinks.forEach { it.listOpened() }
+    }
 
     /** Offers [entry] to every sink whose level takes it except [writer]; returns [waits] with those it waits for. */
     fun offer(entry: LogEntry, writer: InstalledSink?, waits: WaitsForRoom?, mayWait: Boolean): WaitsForRoom? {
@@ -826,19 +854,20 @@ private class Delivery(
     }
 
     fun exit() {
-        if (senders.decrementAndFetch() == 0) endIntakeIfRetired()
+        if (senders.decrementAndFetch() == 0) endIfRetired()
     }
 
-    fun retire(removed: List<InstalledSink.Retirement>) {
-        this.removed.store(removed)
-        endIntakeIfRetired()
+    /** Ends this list once no log call sends through it any more. A newer list is in force already. */
+    fun retire() {
+        isRetired.store(true)
+        endIfRetired()
     }
 
-    private fun endIntakeIfRetired() {
-        val removed = removed.load() ?: return
-        // Re-read after removed: a sender may have entered since the exit that hit zero, and its exit ends the intake.
+    private fun endIfRetired() {
+        if (!isRetired.load()) return
+        // Re-read after isRetired: a sender may have entered since the exit that hit zero, and its exit ends the list.
         if (senders.load() != 0) return
-        if (ended.compareAndSet(expectedValue = false, newValue = true)) removed.forEach { it.endIntake() }
+        if (hasEnded.compareAndSet(expectedValue = false, newValue = true)) sinks.forEach { it.listEnded() }
     }
 }
 
