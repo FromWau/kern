@@ -216,7 +216,17 @@ private fun spawnHolder(
     })()""",
 )
 
-private fun killHolder(child: JsAny): Unit = js("child.kill('SIGKILL')")
+// On Windows python3 may be a launcher whose interpreter is a child of its own, so the whole tree is ended, and before
+// the launcher: once that is gone, taskkill cannot find its children.
+private fun killHolder(child: JsAny): Unit =
+    if (hostOs == HostOs.Windows) killTree(child) else killProcess(child)
+
+private fun killProcess(child: JsAny): Unit = js("child.kill('SIGKILL')")
+
+private fun killTree(child: JsAny): Unit = js(
+    """process.getBuiltinModule('child_process')
+        .spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', timeout: 20000 })""",
+)
 
 private fun pythonAvailable(): Boolean = js(
     "process.getBuiltinModule('child_process').spawnSync('python3', ['--version'], { timeout: 20000 }).status === 0",
