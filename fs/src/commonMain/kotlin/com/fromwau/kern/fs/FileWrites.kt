@@ -818,7 +818,8 @@ internal abstract class OpenWrite(
  * Removes this file, symlink or empty directory. A symlink goes as a link, so what it points at stays, also
  * when that is missing. A directory that still holds entries is [FileError.WriteFailed]; [deleteRecursively]
  * clears a tree. A path whose last name is `.` or `..`, such as `dir / "sub" / ".."`, is [FileError.InvalidName] with
- * [NameProblem.DotName], as POSIX `rmdir` refuses it, and nothing is removed.
+ * [NameProblem.DotName], as POSIX `rmdir` refuses it, and nothing is removed. A link to a folder named with a trailing
+ * separator, such as `link/`, is [FileError.WriteFailed] with the cause [SystemCause.NotFound], and the link stays.
  * Under WASI on a Windows host, no program, this one included, can delete a file kern holds open, such as an
  * [AppendFile] or a file being read, until it is closed: that is [FileError.WriteFailed] with the cause
  * [SystemCause.Denied].
@@ -828,6 +829,7 @@ internal abstract class OpenWrite(
  */
 public fun Path.delete(): EmptyResult<FileError> {
     refusedForRemoval()?.let { return it }
+    if (namesFolderThroughLink()) return Err(FileError.WriteFailed(this, SystemCause.NotFound, null))
     // A link is removed as itself, never the folder it may point at, and one whose target is missing is still there.
     return if (isSymlink(this)) {
         deleteLink(this)?.let { Err(writeFailed(this, it)) } ?: Ok(Unit)
@@ -902,7 +904,8 @@ internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.type
  * A folder replaces only an empty folder, and only where the OS allows it: one moved onto anything else is
  * [FileError.NotADirectory] naming [target] with what is there, [FileType.Symlink] for a link, whatever it leads to.
  * A [target] with a trailing separator names a folder, so a file or a link moved to it, where no folder is, is
- * [FileError.WriteFailed] with the cause [SystemCause.NotFound], as `rename` refuses it with `ENOTDIR`.
+ * [FileError.WriteFailed] with the cause [SystemCause.NotFound], as `rename` refuses it with `ENOTDIR`. So is a link to
+ * a folder moved as `link/`, and a folder moved onto one named so.
  * Nothing at this path is [FileError.NotFound], answered before any folder is created; every other failure is
  * [FileError.WriteFailed] naming [target], since the source is evidently there, except on Windows native, where a
  * link to a folder at [target] that a failed move removed and could not make again is [FileError.RestoreFailed] naming
@@ -916,7 +919,9 @@ internal fun isFolderAt(path: Path): Boolean = path.metadata().getOrNull()?.type
 public fun Path.moveTo(target: Path): EmptyResult<FileError> {
     refusedForRemoval()?.let { return it }
     target.refusedForRemoval()?.let { return it }
-    val sourceIsLink = isSymlink(this)
+    val sourceThroughLink = namesFolderThroughLink()
+    val targetThroughLink = target.namesFolderThroughLink()
+    val sourceIsLink = !sourceThroughLink && isSymlink(this)
     // A link moves as itself, never as the folder it may point at, and one whose target is missing is still there.
     val source = if (sourceIsLink) {
         null
@@ -927,8 +932,11 @@ public fun Path.moveTo(target: Path): EmptyResult<FileError> {
         }
     }
     val moving = if (source == null) FileType.Symlink else typeOf(source)
-    val there = if (isSymlink(target)) FileType.Symlink else target.fileType().getOrNull()
+    val there = if (!targetThroughLink && isSymlink(target)) FileType.Symlink else target.fileType().getOrNull()
     moveRefusal(moving, there, target)?.let { return Err(it) }
+    if (sourceThroughLink || targetThroughLink) {
+        return Err(FileError.WriteFailed(target, SystemCause.NotFound, null))
+    }
     val created = target.folderOrNull()?.let { makeFolders(it) }
     if (created is Result.Error) return created
     if (sourceIsLink) return moveLink(this, target)?.let { Err(writeFailed(target, it)) } ?: Ok(Unit)
@@ -997,9 +1005,13 @@ internal fun Path.deleteRecursivelyWith(hold: (Path) -> HeldFolder): EmptyResult
 /** Whether this path ends in a separator after the name of a link to a folder, so a lookup of it enters that folder. */
 private fun Path.namesFolderThroughLink(): Boolean {
     if (!hasTrailingSeparator) return false
-    val link = nameOrNull()?.let(::withName) ?: return false
+    val link = withoutTrailingSeparator()
     return isSymlink(link) && isFolderAt(link)
 }
+
+/** This path without the separator it ends in, and a root, which has no name, as it is. */
+private fun Path.withoutTrailingSeparator(): Path =
+    if (hasTrailingSeparator) nameOrNull()?.let(::withName) ?: this else this
 
 /** `Ok` when [failure] at this path means it is gone, otherwise why it could not be reached. */
 private fun Path.okIfGone(failure: Exception): EmptyResult<FileError> =

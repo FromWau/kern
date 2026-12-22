@@ -136,7 +136,6 @@ class PathsTest {
     // As rmdir(2) refuses a link to a folder named with a trailing separator (ENOTDIR): the link is no folder itself.
     @Test
     fun `a delete of a link to a folder with a trailing separator is refused and leaves the link`() {
-        if (hostFlavour == Flavour.Windows) return
         (dir / "real").createDirectories().assertSuccess()
         val link = dir / "link"
         link.createSymlink(Path("real")).assertSuccess()
@@ -299,7 +298,6 @@ class PathsTest {
 
     @Test
     fun `a folder moved onto a link to a folder with a trailing separator is refused and both stay`() {
-        if (hostFlavour == Flavour.Windows) return
         val folder = dir / "folder"
         folder.createDirectories().assertSuccess()
         (dir / "real").createDirectories().assertSuccess()
@@ -316,7 +314,6 @@ class PathsTest {
 
     @Test
     fun `a link to a folder moved with a trailing separator is refused and stays`() {
-        if (hostFlavour == Flavour.Windows) return
         (dir / "real").createDirectories().assertSuccess()
         val link = dir / "link"
         link.createSymlink(Path("real")).assertSuccess()
@@ -324,6 +321,30 @@ class PathsTest {
 
         assertEquals(Err(FileError.WriteFailed(target, SystemCause.NotFound, null)), slashed(link).moveTo(target))
         assertEquals(setOf(dir / "real", link), fileCalls.list(dir).toSet())
+        assertEquals(Ok(true), link.isSymlink())
+    }
+
+    @Test
+    fun `a link to a folder moved with a trailing separator below a missing folder makes no folder`() {
+        (dir / "real").createDirectories().assertSuccess()
+        val link = dir / "link"
+        link.createSymlink(Path("real")).assertSuccess()
+        val target = dir / "missing" / "x"
+
+        assertEquals(Err(FileError.WriteFailed(target, SystemCause.NotFound, null)), slashed(link).moveTo(target))
+        assertEquals(setOf(dir / "real", link), fileCalls.list(dir).toSet())
+    }
+
+    @Test
+    fun `a file moved onto a link to a folder with a trailing separator is NotRegularFile and both stay`() {
+        val file = (dir / "a.txt").writeRaw("text")
+        (dir / "real").createDirectories().assertSuccess()
+        val link = dir / "link"
+        link.createSymlink(Path("real")).assertSuccess()
+
+        val refused = Err(FileError.NotRegularFile(slashed(link), FileType.Directory))
+        assertEquals(refused, file.moveTo(slashed(link)))
+        assertEquals("text", file.readRaw())
         assertEquals(Ok(true), link.isSymlink())
     }
 
