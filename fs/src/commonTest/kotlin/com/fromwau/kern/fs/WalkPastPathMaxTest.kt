@@ -1,8 +1,10 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
@@ -97,10 +99,15 @@ class WalkPastPathMaxTest {
     }
 
     @Test
-    fun `the real path of a short link to a folder past PATH_MAX is refused as too long`() {
+    fun `the real path of a short link to a folder past PATH_MAX is told on Windows and else refused as too long`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val upperThere = dir.realPath().assertSuccess() / "upper"
 
-        assertEquals(SystemCause.NameTooLong, linkPastPathMax().realPath().assertError<FileError.Inaccessible>().cause)
+        val real = linkPastPathMax().realPath()
+
+        // Windows takes a path of up to 32,767 units, and its real path is spelled without the `\\?\` it is asked by.
+        if (testHostOs == HostOs.Windows) return assertEquals(Ok(chain(chain(upperThere) / "lower")), real)
+        assertEquals(SystemCause.NameTooLong, real.assertError<FileError.Inaccessible>().cause)
     }
 
     @Test
