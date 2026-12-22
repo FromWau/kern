@@ -14,8 +14,6 @@ import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicReference
 import java.nio.file.Path as JavaPath
 
-private const val OPEN_ATTEMPTS = 4
-
 internal actual fun openAppendFile(
     path: Path,
     permissions: Int?,
@@ -28,9 +26,10 @@ internal fun openAppendFile(
     permissions: Int?,
     newMode: Int = NEW_FILE_MODE,
     procFolder: JavaPath = Paths.get(PROC_DESCRIPTORS),
+    steps: OpenSteps = OpenSteps(),
     onOpened: () -> Unit,
 ): Result<AppendFile, FileError> = try {
-    Ok(openAppendChannel(path, path, followLinks = true, permissions, newMode, procFolder, onOpened))
+    Ok(openAppendChannel(path, path, followLinks = true, permissions, newMode, procFolder, steps, onOpened))
 } catch (e: Exception) {
     Err(writeFailed(path, e))
 }
@@ -46,11 +45,15 @@ internal fun openAppendChannel(
     permissions: Int?,
     newMode: Int,
     procFolder: JavaPath = Paths.get(PROC_DESCRIPTORS),
+    steps: OpenSteps = OpenSteps(),
     onOpened: () -> Unit = {},
 ): AppendFile {
     repeat(OPEN_ATTEMPTS) {
-        (val out = channel, val reach, val key) =
-            openReached(at, followLinks, permissions, newMode, OpenedFor.Appending)
+        (val out = channel, val reach, val key) = try {
+            openReached(at, followLinks, permissions, newMode, OpenedFor.Appending, steps)
+        } catch (_: ReplacedMeanwhile) {
+            return@repeat
+        }
         val named = try {
             onOpened()
             keyAt(at, followLinks)

@@ -165,6 +165,29 @@ class AppendingJvmTest {
     }
 
     @Test
+    fun `another user's log rotated between its look and its open is opened again`() {
+        file.writeRaw("old\n")
+        var rotate = true
+        val steps = OpenSteps(
+            onHeld = {
+                if (rotate) {
+                    rotate = false
+                    fileCalls.move(file, rotated)
+                    file.writeRaw("")
+                }
+            },
+            isMine = { false },
+        )
+
+        val opened = openAppendFile(file, permissions = null, steps = steps, onOpened = {}).assertSuccess()
+        opened.append("new\n".encodeToByteArray()).assertSuccess()
+        opened.close()
+
+        assertEquals("new\n", file.readRaw())
+        assertEquals("old\n", rotated.readRaw())
+    }
+
+    @Test
     fun `a file deleted while it is being opened leaks no handle`() {
         assumeTrue(hasProc(), "no /proc/self/fd to read open files in")
         File(file.toString()).writeText("")

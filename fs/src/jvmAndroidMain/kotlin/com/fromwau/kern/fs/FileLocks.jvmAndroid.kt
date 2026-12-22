@@ -23,9 +23,13 @@ internal fun tryOsLock(
     permissions: Int?,
     newMode: Int,
     followLinks: Boolean,
+    steps: OpenSteps = OpenSteps(),
 ): OsLock {
     (val opened = channel, val reach, val key) = try {
-        openReached(lockFile, followLinks, permissions, newMode, OpenedFor.Locking)
+        openLockFile(lockFile, permissions, newMode, followLinks, steps)
+    } catch (_: ReplacedMeanwhile) {
+        // Other claimants keep deleting it and making it again.
+        return OsLock.Busy(holderPid = null)
     } catch (e: Exception) {
         return OsLock.NotOpened(e)
     }
@@ -54,6 +58,24 @@ internal fun tryOsLock(
         return outcome
     }
     return OsLock.Held(key) { opened.close() }
+}
+
+/** [lockFile] opened to be locked, again while it is replaced; throws [ReplacedMeanwhile] when that keeps happening. */
+private fun openLockFile(
+    lockFile: Path,
+    permissions: Int?,
+    newMode: Int,
+    followLinks: Boolean,
+    steps: OpenSteps,
+): Reached {
+    repeat(OPEN_ATTEMPTS) {
+        try {
+            return openReached(lockFile, followLinks, permissions, newMode, OpenedFor.Locking, steps)
+        } catch (_: ReplacedMeanwhile) {
+            // Looked at anew.
+        }
+    }
+    throw ReplacedMeanwhile(lockFile)
 }
 
 public actual fun fileKeyOrNull(path: Path): FileKey? = fileKeyOrNull(path, followLinks = true)

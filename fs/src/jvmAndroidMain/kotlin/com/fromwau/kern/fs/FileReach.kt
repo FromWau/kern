@@ -123,7 +123,7 @@ internal data class Reached(
  * Opens the file at [path], made when missing, and gives it [permissions] when there are any, since the umask can
  * narrow a new file's mode and one already there has its own. The file is held first and the channel opened through the
  * hold, so both are of one file whatever [path] names by then. A new file asks for [permissions], or else
- * [newMode]. Throws why it could not be opened or its mode not be set, nothing left open.
+ * [newMode]. Throws why it could not be opened or its mode not be set, nothing left open, or [ReplacedMeanwhile].
  */
 internal fun openReached(
     path: Path,
@@ -236,9 +236,9 @@ private fun linkRefusal(path: Path): Exception {
         is FileHold.Refused -> asked.failure(path, followLinks = false)
         is FileHold.Held -> {
             asked.descriptor.close()
-            replacedMeanwhile(path)
+            ReplacedMeanwhile(path)
         }
-        FileHold.NotText -> replacedMeanwhile(path)
+        FileHold.NotText -> ReplacedMeanwhile(path)
     }
 }
 
@@ -261,10 +261,10 @@ private fun askAsCreating(
     val flags = access.bit or OpenFlag.CREAT.bit or OpenFlag.NONBLOCK.bit or noFollow
     when (val asked = holdFile(path, flags, mode)) {
         is FileHold.Held -> asked.descriptor.use {
-            if (keyAt(it.link) != PathKey.Found(key)) throw replacedMeanwhile(path)
+            if (keyAt(it.link) != PathKey.Found(key)) throw ReplacedMeanwhile(path)
         }
         is FileHold.Refused -> throw asked.failure(path, followLinks)
-        FileHold.NotText -> throw replacedMeanwhile(path)
+        FileHold.NotText -> throw ReplacedMeanwhile(path)
     }
 }
 
@@ -283,8 +283,12 @@ private fun FileHold.Refused.failure(
     }
 }
 
-private fun replacedMeanwhile(path: Path) =
+/** Another file took the name [path] between two looks at it, as a rotated log's does: an open may be tried again. */
+internal class ReplacedMeanwhile(path: Path) :
     FileSystemException(path.toNio().toString(), null, "replaced while it was being opened")
+
+/** How often an open is tried in all while its file is replaced each time. */
+internal const val OPEN_ATTEMPTS = 4
 
 /** Removes the file made at [path] while it is still the one [key] tells. */
 private fun removeQuietly(

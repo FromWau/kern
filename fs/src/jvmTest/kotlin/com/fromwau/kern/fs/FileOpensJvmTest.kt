@@ -15,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlinx.io.buffered
 import kotlinx.io.writeString
@@ -98,6 +99,32 @@ class FileOpensJvmTest {
                 assertEquals("old", away.readRaw(), "$use, $left")
             }
         }
+    }
+
+    @Test
+    fun `another user's lock file replaced between its look and its open is opened again`() {
+        val file = dir / "run.lock"
+        file.writeRaw("")
+        var replacements = 0
+        fun lockReplacedAtMost(times: Int): OsLock {
+            replacements = 0
+            val steps = OpenSteps(
+                onHeld = {
+                    if (replacements < times) {
+                        fileCalls.move(file, dir / "away-$times-${replacements++}")
+                        file.writeRaw("")
+                    }
+                },
+                isMine = { false },
+            )
+            return tryOsLock(file, permissions = null, NEW_FILE_MODE, followLinks = false, steps)
+        }
+
+        val once = assertIs<OsLock.Held>(lockReplacedAtMost(1))
+        assertEquals(file.fileKey(), once.key)
+        once.release()
+
+        assertEquals(null, assertIs<OsLock.Busy>(lockReplacedAtMost(Int.MAX_VALUE)).holderPid)
     }
 
     @Test
