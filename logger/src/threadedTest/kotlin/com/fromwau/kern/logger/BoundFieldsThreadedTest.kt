@@ -155,8 +155,9 @@ class BoundFieldsThreadedTest {
         log.i { "after" }
         val _ = logger.awaitFlushed()
 
-        assertEquals(setOf<Any?>(FIELDS_SKIPPED), sink.received.take(1_000).mapTo(mutableSetOf()) { it.fields["fields"] })
-        assertEquals(listOf<Any?>("ada", "ada"), sink.received.drop(1_000).map { it.fields["user"] })
+        val received = sink.received
+        assertEquals(listOf<Any?>(FIELDS_SKIPPED), received.take(1_000).map { it.fields["fields"] }.distinct())
+        assertEquals(listOf<Any?>("ada", "ada"), received.drop(1_000).map { it.fields["user"] })
         assertEquals(1, reports.size, "$reports")
     }
 }

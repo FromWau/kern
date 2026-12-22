@@ -74,11 +74,14 @@ class LogCallBenchmark {
 
     private lateinit var logger: Logger
     private lateinit var log: TaggedLogger
+    private lateinit var withFields: TaggedLogger
 
     @Setup
     fun setUp() {
         logger = loggerWith(sink)
         log = logger.tag("bench")
+        val context = ThreadLocal.withInitial { mapOf("request" to "r1", "user" to "ada") }
+        withFields = log.fields { context.get() }
     }
 
     @TearDown
@@ -94,6 +97,14 @@ class LogCallBenchmark {
     @Benchmark
     @Threads(16)
     fun logCallSixteenThreads() = log.i("count" to 412, "ms" to 1200L, "cached" to true) { "scan complete" }
+
+    /** Two fields read from a thread's own map, as those of an MDC are. */
+    @Benchmark
+    fun logCallWithFields() = withFields.i("count" to 412) { "scan complete" }
+
+    @Benchmark
+    @Threads(16)
+    fun logCallWithFieldsSixteenThreads() = withFields.i("count" to 412) { "scan complete" }
 
     /** An entry below every sink's level: returns before the message is built. */
     @Benchmark

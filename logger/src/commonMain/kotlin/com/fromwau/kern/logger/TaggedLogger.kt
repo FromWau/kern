@@ -211,9 +211,9 @@ public class TaggedLogger internal constructor(
      *   one thread at a time. Read values that are already there; do not wait in it for another thread or coroutine,
      *   nor for a lock a thread may hold while it logs. The entry copies the map. A throw from this block is caught and
      *   logged with its stack trace, once for each class of throw; the logger never throws. Each entry is still logged,
-     *   with `<fields threw ...>` under the key `fields` and every other field. An entry logged while this block is running already does not run
-     *   it again, and has `<fields skipped, ...>` there: at once on the thread that runs it, and on another one when it
-     *   has not returned after about 100 ms.
+     *   with `<fields threw ...>` under the key `fields` and every other field. An entry logged while this block is
+     *   running already does not run it again, and has `<fields skipped, ...>` there: at once on the thread that runs
+     *   it, and on another one when it has not returned after about 100 ms.
      */
     public fun fields(fields: () -> Map<String, Any?>): TaggedLogger =
         TaggedLogger(tag, logger, bound?.plus(fields) ?: BoundFields(listOf(FieldsBlock(fields))))
