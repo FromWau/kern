@@ -1,8 +1,8 @@
 package com.fromwau.kern.host
 
 /**
- * Why kern cannot reach what it needs from the system in this runtime, such as its C library or its time zone database;
- * each answer says what would fix it.
+ * Why kern cannot reach what it needs from the system in this runtime, such as its C library; each answer says what
+ * would fix it.
  */
 public enum class NativeUnavailable {
     /** The JVM runs on a system other than Linux, where kern calls no C library from the JVM. Run it on Linux. */
@@ -54,23 +54,4 @@ public enum class NativeUnavailable {
      * calls no C library through `node:ffi`. Run Node on Linux or macOS.
      */
     NodeOnOtherSystem,
-
-    /**
-     * WASI has no time zone database kern can read: kern reads no TZif files on WASI, and WASI has no `Intl`. Build the
-     * code for JS or wasmJs, whose `Intl` holds the database, or name the zone by its offset, such as `+02:00`, or as
-     * `UTC`.
-     */
-    WasiWithoutTimeZones,
-
-    /**
-     * This JavaScript runtime has no `Intl` that answers a zone's offset, as a Node.js built without ICU
-     * (`--with-intl=none`) has none. Run an official Node.js build, which has full ICU, or a current browser.
-     */
-    NoIntlOffsets,
-
-    /**
-     * This Windows has no `icu.dll` that answers a zone's offsets; Windows 10 version 1903 and newer carry one. Update
-     * Windows, or name the zone by its offset, such as `+02:00`, or as `UTC`.
-     */
-    NoWindowsIcu,
 }

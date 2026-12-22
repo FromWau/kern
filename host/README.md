@@ -7,8 +7,7 @@ It is not meant for your code. Everything in it but two types is marked `@Intern
 compile without an opt-in, and it may change in any release. It is published only because the kern modules that use
 it are. The two your code does meet are `SystemCause`, why the system refused a call, carried by the errors of `fs`,
 `exec`, `socket`, `terminal` and others, and `NativeUnavailable`, why kern cannot call the system's C library from
-this JVM, make a call on the web (a browser, a lock call on WASI or Node.js, or WASI with no folder pre-opened), or
-reach a time zone database (WASI, a JavaScript runtime without `Intl` offsets, or a Windows without `icu.dll`).
+this JVM, or make a call on the web (a browser, a lock call on WASI or Node.js, or WASI with no folder pre-opened).
 
 **Targets:** the same as [`kern:env`](../env/README.md).
 
