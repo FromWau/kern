@@ -203,7 +203,7 @@ class Writer : Reader {
     ): Result<Written, FileError>
     fun copyFrom(
         source: WalkEntry.File,
-        name: OsString,
+        name: String,
         keepAttributes: Boolean = false,
         executable: Boolean = false,
         replaceLink: Boolean = false,

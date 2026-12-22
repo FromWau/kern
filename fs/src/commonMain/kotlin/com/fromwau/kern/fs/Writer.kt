@@ -373,6 +373,17 @@ public class Writer internal constructor(
      */
     public fun copyFrom(
         source: WalkEntry.File,
+        name: String,
+        keepAttributes: Boolean = false,
+        executable: Boolean = false,
+        replaceLink: Boolean = false,
+        modifiedAt: Instant? = null,
+    ): Result<Written, FileError> = refusedText(name, makes = true)
+        ?: copyFrom(source, OsString(name), keepAttributes, executable, replaceLink, modifiedAt)
+
+    /** [copyFrom] of a file a walk yielded to a name [list] gave, which may not be text. */
+    public fun copyFrom(
+        source: WalkEntry.File,
         name: OsString,
         keepAttributes: Boolean = false,
         executable: Boolean = false,
