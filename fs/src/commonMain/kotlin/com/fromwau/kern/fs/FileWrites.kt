@@ -194,6 +194,15 @@ internal fun Path.keptAttributes(): Result<KeptAttributes, FileError> = try {
     inaccessibleUnlessGone(e)
 }
 
+/** What a copy keeps of this open file, read at [path], from the open file itself. */
+internal fun FileSource.keptAttributes(path: Path): Result<KeptAttributes, FileError> = try {
+    val info = info()
+    // Windows tells no permissions of an open file.
+    Ok(KeptAttributes(info.permissions?.bits ?: permissionBits(path), info.modifiedAt))
+} catch (e: Exception) {
+    path.inaccessibleUnlessGone(e)
+}
+
 /** This file opened for reading, or with [streams] the FIFO or character device too, as [openFileSource] opens it. */
 internal fun Path.openSource(streams: Boolean = false): Result<FileSource, FileError.ReadFileError> {
     // Not left to the open: Node on Windows drops the separator, and would open the file.

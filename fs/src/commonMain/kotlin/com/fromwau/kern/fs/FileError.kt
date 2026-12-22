@@ -408,9 +408,10 @@ public sealed interface FileError : ResultError {
     }
 
     /**
-     * The folder a [Writer] was made for is no longer at [path], its real path: it was moved or deleted, or another
-     * folder or a link stands there now. Nothing was done, unless a write was under way: what it leaves is in the
-     * folder the root went to, as [Writer.writeStreamed] describes.
+     * The folder at [path] is not the one it was. For a [WalkEntry.File], the folder the walk saw it in was moved or is
+     * a link by now, and nothing was read. For a [Writer], the folder it was made for is no longer at [path], its real
+     * path: it was moved or deleted, or another folder or a link stands there now. Nothing was done, unless a write was
+     * under way: what it leaves is in the folder the root went to, as [Writer.writeStreamed] describes.
      */
     public data class FolderReplaced(override val path: Path) : FileError {
         override fun toString(): String = printed("FolderReplaced", "path" to path)

@@ -100,8 +100,13 @@ import kotlin.time.Duration
  *   say when a copy was made, nor does WASI, whose change time wasmtime fills with the birth time, so there the size
  *   and time alone decide. A throw from this block is not caught, and ends the mirror.
  * @param copy writes a file to the output `name` through `out`, which is [dst]. By default it is [Writer.copyFrom]
- *   with `keepAttributes`, so a hard link at the name is cut, never written through. A symlink there is removed
- *   before it is asked, as what stands in the way. A throw from this block is not caught, and ends the mirror.
+ *   of the walk's file with `keepAttributes`, so a hard link at the name is cut, never written through. A symlink
+ *   there is removed before it is asked, as what stands in the way. The files are copied after the whole source was
+ *   walked, and it may have changed: read `source` with [WalkEntry.File.openRead], [WalkEntry.File.readText] or
+ *   [WalkEntry.File.readBytes], or hand it to [Writer.copyFrom], as the default does. Those open the file where the
+ *   walk saw it and fail when its folder is gone or a link by now, which puts it in [MirrorReport.failures];
+ *   `source.path` would be followed to wherever it leads, outside this folder too. A throw from this block is not
+ *   caught, and ends the mirror.
  * @return what was done, as a [MirrorReport]; [FileError.NotADirectory] when this path is not a folder, since a walk
  *   of a file yields only that file and the removals would empty [dst]; [FileError.MirrorOverlap] when this folder is
  *   [dst]'s root or lies below it, by the [realPath] of this folder; [FileError.FolderReplaced] when [dst]'s root is
@@ -120,7 +125,7 @@ public fun Path.mirrorTo(
         existing.size == source.size && existing.modifiedAt == source.modifiedAt && !existing.mayHideEditOf(source)
     },
     copy: (source: WalkEntry.File, out: Writer, name: OsString) -> EmptyResult<FileError> = { source, out, name ->
-        out.copyFrom(source.path, name, keepAttributes = true).map { }
+        out.copyFrom(source, name, keepAttributes = true).map { }
     },
 ): Result<MirrorReport, FileError> {
     val rootType = when (val looked = fileType()) {

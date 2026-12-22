@@ -359,13 +359,45 @@ public class Writer internal constructor(
         refusedToMake(name)?.let { return it }
         val found = source.metadata().getOrElse { return Err(it) }
         if (found.type != FileType.Regular) return Err(FileError.NotRegularFile(source, source.typeOf(found)))
-        val kept = if (keepAttributes) source.keptAttributes().getOrElse { return Err(it) } else null
-        val opened: RawSource = source.openSource().getOrElse { return Err(it) }
-        return try {
-            write(name, inPlace = false, executable, replaceLink, kept, modifiedAt) { it.transferFrom(opened) }
-        } finally {
-            opened.closeQuietly()
-        }
+        val opened = source.openSource().getOrElse { return Err(it) }
+        return copyOpened(source, opened, name, keepAttributes, executable, replaceLink, modifiedAt)
+    }
+
+    /**
+     * [copyFrom] of a file a walk yielded, opened where the walk saw it as [WalkEntry.File.openRead] opens it, so a
+     * folder swapped for a link since is never copied through. Its content, time and permission bits are read from
+     * that one open file.
+     *
+     * @return what [copyFrom] answers; or what [WalkEntry.File.openRead] answers when [source] cannot be opened there,
+     *   before anything below the root is touched.
+     */
+    public fun copyFrom(
+        source: WalkEntry.File,
+        name: OsString,
+        keepAttributes: Boolean = false,
+        executable: Boolean = false,
+        replaceLink: Boolean = false,
+        modifiedAt: Instant? = null,
+    ): Result<Written, FileError> {
+        refusedToMake(name)?.let { return it }
+        val opened = source.openSource().getOrElse { return Err(it) }
+        return copyOpened(source.path, opened, name, keepAttributes, executable, replaceLink, modifiedAt)
+    }
+
+    /** Copies [opened], the file [source], to [name], and closes it. */
+    private fun copyOpened(
+        source: Path,
+        opened: FileSource,
+        name: OsString,
+        keepAttributes: Boolean,
+        executable: Boolean,
+        replaceLink: Boolean,
+        modifiedAt: Instant?,
+    ): Result<Written, FileError> = try {
+        val kept = if (keepAttributes) opened.keptAttributes(source).getOrElse { return Err(it) } else null
+        write(name, inPlace = false, executable, replaceLink, kept, modifiedAt) { it.transferFrom(opened) }
+    } finally {
+        opened.closeQuietly()
     }
 
     override fun readText(

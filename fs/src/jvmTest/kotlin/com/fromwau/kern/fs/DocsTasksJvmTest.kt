@@ -1169,7 +1169,7 @@ class DocsTasksJvmTest {
                     current
                 },
                 copy = { source, out, name ->
-                    out.copyFrom(source.path, name, modifiedAt = source.modifiedAt).map { written ->
+                    out.copyFrom(source, name, modifiedAt = source.modifiedAt).map { written ->
                         val copy = written.info
                         val stamps = Stamp(source.size, source.modifiedAt) to Stamp(copy.size, copy.modifiedAt)
                         copies[source.relative] = stamps
