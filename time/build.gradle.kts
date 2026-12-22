@@ -31,6 +31,9 @@ kotlin {
         // Linux and Apple read TZ and the C library's clock; Windows has its own calls.
         val posixMain = create("posixMain") {
             dependsOn(nativeMain.get())
+            dependencies {
+                implementation(project(":env"))
+            }
         }
         linuxMain.get().dependsOn(posixMain)
         whenPresent("appleMain") { dependsOn(posixMain) }

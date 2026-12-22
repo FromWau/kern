@@ -4,7 +4,10 @@ package com.fromwau.kern.time
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArrayOf
+import kotlinx.cinterop.free
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.nativeHeap
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKString
@@ -13,6 +16,7 @@ import platform.posix.F_OK
 import platform.posix.access
 import platform.posix.getenv
 import platform.posix.localtime
+import platform.posix.putenv
 import platform.posix.setenv
 import platform.posix.time_tVar
 import platform.posix.tzset
@@ -69,5 +73,26 @@ class CLibraryAgreementTest {
                 assertEquals(localtimeOffsetSeconds(now), offset.totalSeconds.toLong(), "TZ=$tz")
             }
         }
+    }
+
+    @Test
+    fun `a TZ that is no text or very long gives the offset of localtime`() {
+        // 0xFF is in no UTF-8 text.
+        val noText = "TZ=Asia/".encodeToByteArray() + byteArrayOf(0xFF.toByte(), 0)
+        val entry = nativeHeap.allocArrayOf(noText)
+        withTz(null) {
+            // Not setenv, which takes a Kotlin String: putenv keeps the bytes, in this memory, until TZ is set again.
+            check(putenv(entry) == 0)
+            assertOffsetOfLocaltime(unknownName = "Asia/\uFFFD")
+        }
+        nativeHeap.free(entry)
+
+        val long = "x/".repeat(50_000)
+        withTz(long) { assertOffsetOfLocaltime(unknownName = long) }
+    }
+
+    private fun assertOffsetOfLocaltime(unknownName: String) {
+        val offset = clockOffset(localtimeOffsetSeconds(Clock.System.now()).toInt())
+        assertEquals(offsetOnly(offset, unknownName), currentTimeZone())
     }
 }

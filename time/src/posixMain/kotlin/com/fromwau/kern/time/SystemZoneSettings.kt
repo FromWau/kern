@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.time
 
+import com.fromwau.kern.env.SystemVariables
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
@@ -17,7 +18,6 @@ import platform.posix.access
 import platform.posix.fclose
 import platform.posix.fopen
 import platform.posix.fread
-import platform.posix.getenv
 import platform.posix.localtime_r
 import platform.posix.readlink
 import platform.posix.time_tVar
@@ -27,9 +27,9 @@ import kotlin.time.Instant
 
 /** This process's own settings. */
 internal object SystemZoneSettings : PosixZoneSettings {
-    override val tz: String? get() = getenv("TZ")?.toKString()
+    override val tz: String? get() = SystemVariables.getOs("TZ")?.toString()
 
-    override val tzdir: String? get() = getenv("TZDIR")?.toKString()
+    override val tzdir: String? get() = SystemVariables.getOs("TZDIR")?.toString()
 
     override fun linkTarget(path: String): String? = memScoped {
         // The last byte stays 0, which readlink does not write.
