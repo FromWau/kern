@@ -89,14 +89,6 @@ class RenamesMingwTest {
         assertContentEquals(wslSymlinkData(), reparseDataOf(onto))
     }
 
-    /** The REPARSE_DATA_BUFFER of a WSL symlink, a name surrogate that is neither a symlink nor a junction. */
-    private fun wslSymlinkData(): ByteArray {
-        val tag = LX_SYMLINK_TAG.toInt()
-        val target = "folder".encodeToByteArray()
-        val header = listOf(tag, tag shr 8, tag shr 16, tag shr 24, 4 + target.size, 0, 0, 0)
-        return (header + listOf(2, 0, 0, 0)).map { it.toByte() }.toByteArray() + target
-    }
-
     /** A rename refused as access denied, as onto a link to a folder, then as a sharing violation after [before]. */
     private fun refusedTwice(before: () -> Unit = {}): (Path, Path) -> UInt? {
         var calls = 0
@@ -114,6 +106,5 @@ class RenamesMingwTest {
         val SHARING_VIOLATION: UInt = ERROR_SHARING_VIOLATION.convert()
         val ALREADY_EXISTS: UInt = ERROR_ALREADY_EXISTS.convert()
         val ACCESS_DENIED: UInt = ERROR_ACCESS_DENIED.convert()
-        const val LX_SYMLINK_TAG = 0xA000_001Du
     }
 }

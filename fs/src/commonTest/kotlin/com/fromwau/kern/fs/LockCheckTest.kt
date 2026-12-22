@@ -46,6 +46,17 @@ class LockCheckTest {
     }
 
     @Test
+    fun `a lock whose file was moved away for another at its path is LockLost`() {
+        if (!locksHere) return println(NO_LOCKS)
+        lockFile.tryLock().assertSuccess().use {
+            lockFile.moveTo(dir / "moved.lock").assertSuccess()
+            lockFile.writeRaw("")
+
+            assertEquals(Err(FileError.LockLost(lockFile)), it.check())
+        }
+    }
+
+    @Test
     fun `a closed lock is Ok whatever is at its path`() {
         if (!locksHere) return println(NO_LOCKS)
         val lock = lockFile.tryLock().assertSuccess()

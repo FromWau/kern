@@ -94,6 +94,13 @@ class NioPathsJvmTest {
     }
 
     @Test
+    fun `text beyond ASCII crosses to nio and back exactly`() {
+        assertTrue(Path(hostSpelling("a/größe")).crossesExactly())
+        // Only Windows' UTF-16 names hold half of a surrogate pair as text.
+        if (hostOs == HostOs.Windows) assertTrue(Path("a\\caf${Char(0xD800)}").crossesExactly())
+    }
+
+    @Test
     fun `a JDK before 20 on macOS hands every path in NFD`() {
         assertTrue(handsPathsInNfd(HostOs.Apple.MacOs, feature = 17, formD = null))
         assertTrue(handsPathsInNfd(HostOs.Apple.MacOs, feature = 19, formD = "false"))
