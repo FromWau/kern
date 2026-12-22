@@ -19,8 +19,23 @@ private fun openHeld(
     path: Path,
 ): HeldFolder = when (val opened = calls.openAt(folder, name, FOLDER_OPEN)) {
     is Opened.Fd -> FdHeldFolder(calls, opened.fd, path)
-    is Opened.Failed -> {
-        throw if (opened.errno.meansFolderMoved()) LevelMoved(path) else calls.failure(opened.errno, path)
+    is Opened.Failed -> throw calls.notHeld(opened.errno, path)
+}
+
+/** Why the folder at [path] is not held, from the [errno] its open left. */
+private fun FfmFiles.notHeld(
+    errno: Int,
+    path: Path,
+): Exception = if (errno.meansFolderMoved()) LevelMoved(path) else failure(errno, path)
+
+internal actual fun holdDescriptor(
+    at: Path,
+    about: Path,
+): HeldDescriptor {
+    val calls = FfmFiles.calls()
+    return when (val opened = calls.openAt(AT_FDCWD, at.encodedBytes(), PIN_OPEN)) {
+        is Opened.Fd -> HeldDescriptor(opened.fd) { calls.close(opened.fd) }
+        is Opened.Failed -> throw calls.notHeld(opened.errno, about)
     }
 }
 
@@ -69,8 +84,6 @@ internal actual fun pinFolder(path: Path): FolderPin {
             }
             FolderPin(key) { calls.close(opened.fd) }
         }
-        is Opened.Failed -> {
-            throw if (opened.errno.meansFolderMoved()) LevelMoved(path) else calls.failure(opened.errno, path)
-        }
+        is Opened.Failed -> throw calls.notHeld(opened.errno, path)
     }
 }

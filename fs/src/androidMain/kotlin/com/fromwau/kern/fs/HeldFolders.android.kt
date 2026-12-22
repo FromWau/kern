@@ -4,8 +4,8 @@ import android.system.ErrnoException
 import android.system.Os
 import com.fromwau.kern.path.Path
 
-// Android has no call that opens a name inside an open folder, so a folder is reached by its path.
-internal actual fun holdFolder(path: Path): HeldFolder = holdFolderByPath(path)
+internal actual fun holdFolder(path: Path): HeldFolder =
+    if (procFoldersHere) ProcLevel(holdDescriptor(path, about = path), path) else holdFolderByPath(path)
 
 internal actual fun pinFolder(path: Path): FolderPin = byOsOrNio(
     path,
