@@ -298,6 +298,23 @@ class PathsTest {
     }
 
     @Test
+    fun `a folder moved onto a link to a folder with a trailing separator is refused and both stay`() {
+        if (hostFlavour == Flavour.Windows) return
+        val folder = dir / "folder"
+        folder.createDirectories().assertSuccess()
+        (dir / "real").createDirectories().assertSuccess()
+        val link = dir / "link"
+        link.createSymlink(Path("real")).assertSuccess()
+
+        assertEquals(
+            Err(FileError.WriteFailed(slashed(link), SystemCause.NotFound, null)),
+            folder.moveTo(slashed(link)),
+        )
+        assertEquals(setOf(folder, dir / "real", link), fileCalls.list(dir).toSet())
+        assertEquals(Ok(true), link.isSymlink())
+    }
+
+    @Test
     fun `a link to a folder moved with a trailing separator is refused and stays`() {
         if (hostFlavour == Flavour.Windows) return
         (dir / "real").createDirectories().assertSuccess()
