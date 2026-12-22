@@ -29,6 +29,8 @@ import kotlin.time.Instant
 internal object SystemZoneSettings : PosixZoneSettings {
     override val tz: String? get() = getenv("TZ")?.toKString()
 
+    override val tzdir: String? get() = getenv("TZDIR")?.toKString()
+
     override fun linkTarget(path: String): String? = memScoped {
         // The last byte stays 0, which readlink does not write.
         val target = allocArray<ByteVar>(MAX_PATH_BYTES + 1)

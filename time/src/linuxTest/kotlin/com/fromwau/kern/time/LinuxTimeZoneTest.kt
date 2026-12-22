@@ -1,11 +1,15 @@
 package com.fromwau.kern.time
 
 import com.fromwau.kern.result.getOrNull
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.UtcOffset
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.toLocalDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class LinuxTimeZoneTest {
@@ -19,6 +23,7 @@ class LinuxTimeZoneTest {
         private val links: Map<String, String> = emptyMap(),
         private val files: Map<String, String> = emptyMap(),
         private val offset: (Instant) -> UtcOffset = { clock },
+        override val tzdir: String? = null,
     ) : PosixZoneSettings {
         override fun linkTarget(path: String): String? = links[path]
 
@@ -147,12 +152,17 @@ class LinuxTimeZoneTest {
     private fun linkedTo(
         linked: String,
         clockZone: String,
+    ): Settings = linkedTo(linked, zone(clockZone)::offsetAt)
+
+    private fun linkedTo(
+        linked: String,
+        offset: (Instant) -> UtcOffset,
     ): Settings {
         val file = "/usr/share/zoneinfo/$linked"
         return Settings(
             links = mapOf(LOCALTIME to file),
             files = mapOf(LOCALTIME to "TZif2", file to "TZif2"),
-            offset = zone(clockZone)::offsetAt,
+            offset = offset,
         )
     }
 
@@ -181,7 +191,6 @@ class LinuxTimeZoneTest {
             "Europe/London" to "Africa/Lagos",
             "America/New_York" to "America/Puerto_Rico",
             "Europe/Athens" to "Asia/Jerusalem",
-            "Africa/Lagos" to "Africa/Casablanca",
         ).forEach { (val named = first, val running = second) ->
             val copied = Settings(
                 files = mapOf(LOCALTIME to "TZif2", TIMEZONE to "$named\n"),
@@ -197,8 +206,123 @@ class LinuxTimeZoneTest {
     }
 
     @Test
+    fun `a clock that parts for four weeks a year is told from a zone that never does in any month`() {
+        val plusOne = UtcOffset(hours = 1)
+        val fourWeeksBack = { at: Instant ->
+            val start = LocalDate(at.toLocalDateTime(TimeZone.UTC).year, 2, 10).atStartOfDayIn(TimeZone.UTC)
+            if (at >= start && at < start + 28.days) UtcOffset.ZERO else plusOne
+        }
+
+        List(12) { april + (it * 30).days }.forEach { now ->
+            val settings = linkedTo("Africa/Lagos", fourWeeksBack)
+            assertEquals(offsetOnly(fourWeeksBack(now)), settings.linuxTimeZone(now), "at $now")
+        }
+    }
+
+    @Test
+    fun `a zone whose older data parts from the table only next winter is known`() {
+        val spring = Instant.parse("2027-05-01T12:00:00Z")
+        val vienna = zone("Europe/Vienna")
+        val olderData = { at: Instant ->
+            if (at < Instant.parse("2027-10-01T00:00:00Z")) vienna.offsetAt(at) else UtcOffset(hours = 2)
+        }
+
+        assertEquals(known("Europe/Vienna"), linkedTo("Europe/Vienna", olderData).linuxTimeZone(spring))
+    }
+
+    @Test
+    fun `a zone whose clock agreed in one of the last five whole years is known`() {
+        val spring = Instant.parse("2027-05-01T12:00:00Z")
+        val vienna = zone("Europe/Vienna")
+        fun agreeingIn(year: Int) = { at: Instant ->
+            val offset = vienna.offsetAt(at)
+            val agrees = at == spring || at.toLocalDateTime(TimeZone.UTC).year == year
+            if (agrees) offset else UtcOffset(seconds = offset.totalSeconds + 3600)
+        }
+
+        (2022..2026).forEach { year ->
+            val settings = linkedTo("Europe/Vienna", agreeingIn(year))
+            assertEquals(known("Europe/Vienna"), settings.linuxTimeZone(spring), "$year")
+        }
+        assertEquals(
+            offsetOnly(UtcOffset(hours = 2)),
+            linkedTo("Europe/Vienna", agreeingIn(2021)).linuxTimeZone(spring),
+        )
+    }
+
+    @Test
+    fun `a zone whose older data is wrong right now gives the offset of the clock`() {
+        val vienna = zone("Europe/Vienna")
+        val olderData = { at: Instant ->
+            if (at < Instant.parse("2026-01-01T00:00:00Z")) vienna.offsetAt(at) else UtcOffset(hours = 3)
+        }
+
+        assertEquals(offsetOnly(UtcOffset(hours = 3)), linkedTo("Europe/Vienna", olderData).linuxTimeZone(winter))
+    }
+
+    @Test
+    fun `a zone of another name that agrees right now but in no year gives the offset of the clock`() {
+        val december = Instant.parse("2026-12-22T12:00:00Z")
+        val july = Instant.parse("2026-07-15T12:00:00Z")
+
+        assertEquals(offsetOnly(UtcOffset(hours = 1)), linkedTo("Etc/UTC", "Europe/Vienna").linuxTimeZone(december))
+        assertEquals(offsetOnly(UtcOffset.ZERO), linkedTo("Europe/London", "Etc/UTC").linuxTimeZone(december))
+        assertEquals(offsetOnly(UtcOffset(hours = 1)), linkedTo("Europe/London", "Africa/Lagos").linuxTimeZone(july))
+    }
+
+    @Test
+    fun `Vancouver on the clock of Los Angeles is known in a summer after they parted`() {
+        // Accepted: such a clock looks just like Vancouver's own on a host with data from before Vancouver gave up
+        // changing its clocks, and dropping the zone of every such host is worse than this rare wrong name.
+        val july = Instant.parse("2027-07-15T12:00:00Z")
+
+        assertEquals(
+            known("America/Vancouver"),
+            linkedTo("America/Vancouver", "America/Los_Angeles").linuxTimeZone(july),
+        )
+    }
+
+    @Test
+    fun `a clock with leap seconds follows its zone`() {
+        val vienna = zone("Europe/Vienna")
+
+        listOf(27.seconds, -27.seconds).forEach { shift ->
+            val settings = Settings(
+                tz = "right/Europe/Vienna",
+                files = mapOf("/usr/share/zoneinfo/right/Europe/Vienna" to "TZif2"),
+                offset = { vienna.offsetAt(it + shift) },
+            )
+            assertEquals(known("Europe/Vienna"), settings.linuxTimeZone(winter), "$shift")
+        }
+    }
+
+    @Test
+    fun `TZDIR is the folder of the zones TZ names`() {
+        val tokyoClock = zone("Asia/Tokyo")::offsetAt
+        fun settings(
+            tz: String,
+            tzdir: String?,
+        ) = Settings(tz = tz, tzdir = tzdir, files = mapOf("/opt/zones/Etc/UTC" to "TZif2"), offset = tokyoClock)
+
+        assertEquals(offsetOnly(UtcOffset(hours = 9)), settings("Etc/UTC", "/opt/zones").linuxTimeZone(winter))
+        assertEquals(offsetOnly(UtcOffset(hours = 9)), settings("Etc/UTC", "/opt/zones/").linuxTimeZone(winter))
+        assertEquals(known("Asia/Tokyo"), settings("/opt/zones/Asia/Tokyo", "/opt/zones").linuxTimeZone(winter))
+        // Without TZDIR the file is looked for in the usual folder, where it is missing.
+        listOf(null, "").forEach { assertEquals(known("Etc/UTC"), settings("Etc/UTC", it).linuxTimeZone(winter)) }
+    }
+
+    @Test
+    fun `repeated slashes in TZ do not hide the zone`() {
+        listOf("Europe//Vienna", ":Europe//Vienna", "posix//Europe/Vienna").forEach {
+            assertTz(known("Europe/Vienna"), it)
+        }
+    }
+
+    @Test
     fun `the rule UTC0 is UTC`() {
-        listOf("UTC0", "UTC+0", "UTC-0", ":UTC0").forEach { assertTz(CurrentZone.Known(TimeZone.UTC), it) }
+        listOf("UTC0", "UTC+0", "UTC-0", ":UTC0", "UTC00", "UTC0:00", "UTC+00:00:00").forEach {
+            assertTz(CurrentZone.Known(TimeZone.UTC), it)
+        }
     }
 
     @Test

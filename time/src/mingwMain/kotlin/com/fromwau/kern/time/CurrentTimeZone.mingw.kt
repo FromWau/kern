@@ -14,11 +14,18 @@ import platform.windows.GetDynamicTimeZoneInformation
 import platform.windows.TIME_ZONE_ID_DAYLIGHT
 import platform.windows.TIME_ZONE_ID_INVALID
 import platform.windows.TIME_ZONE_ID_STANDARD
+import kotlin.time.Clock
 import kotlin.time.Instant
 
-internal actual fun systemTimeZone(now: Instant): CurrentZone {
-    val setting = readWindowsSetting() ?: return offsetOnly(UtcOffset.ZERO)
-    return setting.timeZone(ianaName = ianaNameOrNull(), now = now)
+// Windows tells its offset only for the moment it is asked, so the time is taken with it and not before.
+internal actual fun systemTimeZone(now: Instant): CurrentZone = knownOnSecondReading {
+    readWindowsSetting()?.timeZone(ianaName = ianaNameOrNull(), now = Clock.System.now()) ?: offsetOnly(UtcOffset.ZERO)
+}
+
+/** What [read] answers, asked once more if that is no known zone: the clocks may change between its two readings. */
+internal fun knownOnSecondReading(read: () -> CurrentZone): CurrentZone {
+    val first = read()
+    return if (first is CurrentZone.Known) first else read()
 }
 
 /** Windows' own zone setting: its key's name, the clock's offset now, and whether the user switched off summer time. */

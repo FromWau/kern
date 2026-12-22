@@ -37,6 +37,20 @@ class WindowsTimeZoneTest {
     }
 
     @Test
+    fun `a change between two readings of the clock does not hide the zone`() {
+        val answers = ArrayDeque(listOf(offsetOnly(UtcOffset(hours = 2)), known("Europe/Berlin")))
+        assertEquals(known("Europe/Berlin"), knownOnSecondReading { answers.removeFirst() })
+
+        var readings = 0
+        val offset = knownOnSecondReading {
+            readings++
+            offsetOnly(UtcOffset(hours = 3))
+        }
+        assertEquals(offsetOnly(UtcOffset(hours = 3)), offset)
+        assertEquals(2, readings)
+    }
+
+    @Test
     fun `summer time switched off leaves only the offset of a zone that has it`() {
         val berlin = setting("W. Europe Standard Time", hours = 1, summerTimeOff = true)
         val tokyo = setting("Tokyo Standard Time", hours = 9, summerTimeOff = true)
