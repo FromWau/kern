@@ -261,22 +261,39 @@ class PlantedLinksTest {
         assertEquals("kept", victim.readRaw())
     }
 
+    /** [owners], but as if there had been no link yet at the first look. */
+    private fun noLinkAtFirst(owners: LinkOwners): LinkOwners = object : LinkOwners by owners {
+        private var looks = 0
+
+        override fun linkAt(path: Path): OwnedLink? = if (looks++ == 0) null else owners.linkAt(path)
+    }
+
     @Test
     fun `an open that met a link put there meanwhile looks at it again`() {
         val owners = systemLinkOwners ?: return println("kern leaves following a link to this platform")
         val target = (victims / "target").writeRaw("old ")
         val link = links.make(dir / "app.log", Path("mine/target"))
 
-        // As if there had been no link yet at the first look.
-        fun late(): LinkOwners = object : LinkOwners by owners {
-            var looks = 0
-
-            override fun linkAt(path: Path): OwnedLink? = if (looks++ == 0) null else owners.linkAt(path)
-        }
-
-        link.appendAs(late()).assertSuccess().use { it.append("new".encodeToByteArray()).assertSuccess() }
+        link.appendAs(noLinkAtFirst(owners)).assertSuccess().use { it.append("new".encodeToByteArray()).assertSuccess() }
         assertEquals("old new", target.readRaw())
-        if (lockUnsupportedHere(dir) == null) link.lockAs(late()).assertSuccess().close()
+        if (lockUnsupportedHere(dir) == null) link.lockAs(noLinkAtFirst(owners)).assertSuccess().close()
+    }
+
+    @Test
+    fun `an open that met a planted link put there meanwhile is refused`() {
+        if (systemLinkOwners == null) return println("kern leaves following a link to this platform")
+        val victim = (victims / "victim").writeRaw("kept")
+        val link = links.make(dir / "app.log", Path("mine/victim"))
+
+        assertEquals(
+            SystemCause.Denied,
+            link.appendAs(noLinkAtFirst(MadeUpOwners())).assertError<FileError.Inaccessible>().cause,
+        )
+        if (lockUnsupportedHere(dir) == null) {
+            val refused = link.lockAs(noLinkAtFirst(MadeUpOwners())).assertError<FileError.LockFailed>()
+            assertEquals(SystemCause.Denied, refused.cause)
+        }
+        assertEquals("kept", victim.readRaw())
     }
 
     @Test
