@@ -18,6 +18,15 @@ internal actual fun openFileSource(
     streams: Boolean,
 ): FileSource {
     val fd = openNodeFile(path, nodeFs.constants.O_RDONLY, followLinks = followLinks, streams = streams)
+    return nodeFileSource(fd, path) { closeNodeFile(fd, path) }
+}
+
+/** The file open as [fd] on [path] read from where it is, [close] closing it. */
+internal fun nodeFileSource(
+    fd: Int,
+    path: Path,
+    close: () -> Unit,
+): FileSource {
     val buffer = allocateNodeBuffer(READ_CHUNK_BYTES)
     return ChunkedSource(
         READ_CHUNK_BYTES,
@@ -27,7 +36,7 @@ internal actual fun openFileSource(
             count
         },
         readInfo = { fileInfoOf(fd, path) },
-        onClose = { closeNodeFile(fd, path) },
+        onClose = close,
     )
 }
 
