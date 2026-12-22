@@ -165,3 +165,7 @@ class then has the new name as its tag, such as `j.a`. To keep the names your `t
 ```
 -keepnames class com.example.db.**
 ```
+
+## License
+
+[Apache-2.0](../LICENSE).
