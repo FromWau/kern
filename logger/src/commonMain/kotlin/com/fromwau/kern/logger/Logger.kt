@@ -516,6 +516,10 @@ public class Logger {
      * [SuspendingSink]: it starts that sink's send, and reports what is not sent as it returns as still queued. When
      * the stack is nearly full, it leaves every sink to its worker and reports what is queued.
      *
+     * On Node.js on Linux and macOS, Node may still hold console lines for a pipe when this returns, and a call to
+     * `process.exit()` then loses them. This cannot wait for that and counts them as written: call [awaitFlushed]
+     * before such an exit, or let `main` return instead.
+     *
      * ```kotlin
      * when (val flushed = Log.flush()) {
      *     Ok(Flushed.FullyWritten) -> Unit
@@ -543,13 +547,18 @@ public class Logger {
      * written what was queued before this call, for up to [timeout]. The timeout runs in real time, even under
      * `runTest`'s virtual clock.
      *
+     * On Node.js it then also waits, within the same [timeout], until Node has written the console lines of these
+     * sinks. Those it still holds as the time runs out are reported as [Pending.TimedOut], and may yet be written.
+     * Those it could not write, as to a pipe whose reader is gone, are reported as lost.
+     *
      * @return what [flush] returns: [Flushed.FullyWritten], [Flushed.StillQueued], or [FlushError.Lost].
      */
     public suspend fun awaitFlushed(timeout: Duration = 5.seconds): Result<Flushed, FlushError> {
         endHold()
         val deadline = TimeSource.Monotonic.markNow() + timeout
         val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
-        return flushResult(drain.sinks, drain.await(scope, waiter, deadline))
+        val undrained = drain.await(scope, waiter, deadline)
+        return flushResult(drain.sinks, undrained, awaitNode(drain.sinks, deadline))
     }
 
     /**
@@ -573,6 +582,10 @@ public class Logger {
      * dropped once [timeout] has passed. [awaitClosed] waits for it. The same goes for what any sink still has when the
      * stack is nearly full.
      *
+     * On Node.js on Linux and macOS, Node may still hold console lines for a pipe when this returns, and a call to
+     * `process.exit()` then loses them. This cannot wait for that and counts them as written: end with [awaitClosed],
+     * or let `main` return instead of calling `process.exit()`.
+     *
      * @return `Ok` only when every sink wrote everything queued before the call, never lost an entry since it was
      *   added, and closed cleanly, so this result alone can set an exit status. Otherwise [CloseError] with each
      *   other sink's errors by name. First [SinkError.TimedOut] when the time ran out, or else the error the sink's
@@ -591,6 +604,11 @@ public class Logger {
      * [close] without blocking a thread, on every platform: ends a hold, if any, suspends until every sink's queue
      * has drained, for up to [timeout] of real time, and closes each sink.
      *
+     * On Node.js it then also waits, within the same [timeout], until Node has written the console lines of these
+     * sinks, so that `process.exit()` loses none after an `Ok`. Those it still holds as the time runs out are reported
+     * as [SinkError.TimedOut], and may yet be written. Those it could not write, as to a pipe whose reader is gone, are
+     * reported as [SinkError.Lost].
+     *
      * In a cancelled coroutine it throws at once, with the close asked for but not waited for. To close in a `finally`,
      * keep it from that:
      *
@@ -604,7 +622,9 @@ public class Logger {
     public suspend fun awaitClosed(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
         endHold()
         val waited = waitedOn()
-        return closeResultOf(closingOf(waited, InstalledSink.sinksCallingHere(), timeout).await(waiter), waited)
+        val closing = closingOf(waited, InstalledSink.sinksCallingHere(), timeout)
+        val ends = closing.await(waiter)
+        return closeResultOf(ends, waited, awaitNode(waited.draining, closing.deadline))
     }
 
     private fun closingOf(waited: Waited, callingHere: List<InstalledSink>, timeout: Duration) =
@@ -612,13 +632,21 @@ public class Logger {
 
     /**
      * What a close that ended with [ends] returns, with what it found of the sinks removed before it in [waited]. What
-     * it reports as lost the next flush does not, so only the thread returning the result calls this.
+     * it reports as lost the next flush does not, so only the thread returning the result calls this. [heldByNode] says
+     * how many lines of a sink Node.js still holds, which count as not yet written.
      */
-    internal fun closeResultOf(ends: List<CloseEnd>, waited: Waited? = null): EmptyResult<CloseError> {
+    internal fun closeResultOf(
+        ends: List<CloseEnd>,
+        waited: Waited? = null,
+        heldByNode: Map<InstalledSink, Int> = emptyMap(),
+    ): EmptyResult<CloseError> {
         // Under the lock that moves a finished sink's loss into keptLosses, so it is found in one place.
         val errors = lock.withLock {
             keptLosses -= (waited?.keptLosses.orEmpty() + ends.flatMap { it.sink.keptLosses }).toSet()
-            ends.map { end -> Named(end.sink.name, end.sink.closeErrors(end)) }
+            ends.map { end ->
+                val held = heldByNode[end.sink]?.let(SinkError::TimedOut)
+                Named(end.sink.name, listOfNotNull(held) + end.sink.closeErrors(end))
+            }
         }
         return closeResult(errors + waited?.removedErrors.orEmpty())
     }
@@ -1036,7 +1064,8 @@ public class Logger {
     /** Lets go of each removed sink done draining, keeping what it reports under its name. */
     private fun pruneRetiring() {
         val pruned = retiring.removeAll { sink ->
-            sink.isDone.also { done ->
+            // One whose lines Node.js holds stays, for the next flush or close to wait for.
+            (sink.isDone && sink.heldByNode == 0).also { done ->
                 if (done) keepErrors(sink)
                 if (sink.state.value == SinkState.Done.Abandoned && !sink.callsReturned.isCompleted) stalled += sink
             }
@@ -1111,6 +1140,7 @@ public class Logger {
     private fun flushResult(
         sinks: List<InstalledSink>,
         undrained: Map<InstalledSink, Pending>,
+        heldByNode: Map<InstalledSink, Int> = emptyMap(),
     ): Result<Flushed, FlushError> {
         // Under the lock that moves a finished sink's loss into keptLosses, so each loss is taken once.
         val lost = lock.withLock {
@@ -1119,7 +1149,11 @@ public class Logger {
             keptLosses.clear()
             sumByName(taken).filterValues { it > 0 }
         }
-        val stillQueued = pendingByName(sinks.mapNotNull { sink -> undrained[sink]?.let { Named(sink.name, it) } })
+        val stillQueued = pendingByName(
+            sinks.flatMap { sink ->
+                listOfNotNull(undrained[sink], heldByNode[sink]?.let(Pending::TimedOut)).map { Named(sink.name, it) }
+            },
+        )
         return when {
             lost.isNotEmpty() -> Err(FlushError.Lost(lost, stillQueued))
             stillQueued.isEmpty() -> Ok(Flushed.FullyWritten)

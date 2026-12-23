@@ -6,6 +6,8 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.terminal.Stream
+import com.fromwau.kern.terminal.WriteError
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableJob
@@ -128,6 +130,9 @@ public class InstalledSink internal constructor(
     // A gap entry whose write failed, written again as this same object: a sink can know it only by identity, so one
     // that put part of it in already leaves that part out. Entries dropped since go into a later gap entry.
     private var failedGapEntry: GapEntry? = null
+    // The gap entry being written, for a sink that gives it to Node.js, and what Node.js took of all entries so far.
+    private var gapBeingWritten: GapEntry? = null
+    private val nodeLines = mutableMapOf<Stream, NodeLines>()
     private val throwReports = mutableMapOf<ThrowSource, MutableSet<String>>()
 
     private val batches = sink as? BatchSink
@@ -743,6 +748,55 @@ public class InstalledSink internal constructor(
         owner.reportFirstDrop(name, "sink \"$name\" lost ${entries(lost.count)} it had taken")
     }
 
+    /** How many lines of this sink Node.js has taken but not written yet: none on any other platform. */
+    internal val heldByNode: Int
+        get() = nodeLines.values.sumOf { it.held }
+
+    internal fun beginNodeWaits(): List<NodeLines.Wait> = nodeLines.values.map { it.beginWait() }
+
+    /**
+     * To call from the write that gave the line of [entry] to Node.js for [stream]. [ask] has Node.js call back once
+     * it wrote that line, or with why it could not, and returns false where it cannot be asked.
+     */
+    internal fun givenToNode(
+        entry: LogEntry,
+        stream: Stream,
+        ask: (answer: (WriteError?) -> Unit) -> Boolean,
+    ) {
+        val lines = nodeLines.getOrPut(stream) { NodeLines() }
+        val gapEntry = gapBeingWritten
+        lines.take()
+        val isAsked = ask { error ->
+            // Node.js would end the program with what this throws.
+            try {
+                try {
+                    if (error != null) lostByNode(entry, gapEntry, SinkError.Dropped(error))
+                } finally {
+                    lines.answer()
+                }
+                if (isDone && heldByNode == 0) owner.pruneDone()
+            } catch (_: Throwable) {
+                owner.isMendDue = true
+            }
+        }
+        if (!isAsked) lines.answer()
+    }
+
+    /** Counts [entry] as lost, though its write went well. A warning about dropped entries is written again instead. */
+    private fun lostByNode(entry: LogEntry, gapEntry: GapEntry?, error: SinkError) {
+        if (gapEntry == null) countLost(1)
+        lock.withLock { gap = gapEntry?.gap?.plus(gap) ?: gap.plus(entry) }
+        publishedHealth.update {
+            it.copy(
+                dropped = if (gapEntry == null) it.dropped + 1 else it.dropped,
+                failures = it.failures + 1,
+                lastError = error,
+            )
+        }
+        if (isDone) owner.keepLateLoss(this)
+        owner.reportFirstDrop(name, "sink \"$name\" lost lines it had taken: ${printed(error)}")
+    }
+
     /** Reports what [what] threw while this sink rendered an entry, unless this sink reported the same before. */
     internal fun renderingThrew(what: String, thrown: Throwable) {
         reportThrowOnce(ThrowSource.RENDERING, "sink \"$name\" could not render $what", thrown, key = what)
@@ -1291,7 +1345,7 @@ public class InstalledSink internal constructor(
         val left = batch.retryAt?.let { -it.elapsedNow() } ?: return
         val limit = drainingDeadline()?.let { minOf(left, -it.elapsedNow()) } ?: left
         worker.sleep(bed) {
-            withinBackoff(limit) {
+            withinLimit(limit) {
                 while (wakes.load() == batch.wakesBefore && worker.isAsleepOn(bed)) bed.take()
             }
         }
@@ -1491,7 +1545,7 @@ public class InstalledSink internal constructor(
             gapError = error
             batch.isWritten = error == null
         } else {
-            gapError = gapEntry?.let { writeOne(it.entry) }
+            gapError = gapEntry?.let { writeGapEntry(it) }
             val isAbandoned = gapEntry != null && gapError == null && !goOnWith(call, SinkCall.Step.WRITE)
             val mayWrite = gapError == null && !isAbandoned
             error = if (mayWrite) writeOne(batch.entries.single()) else gapError
@@ -1627,6 +1681,15 @@ public class InstalledSink internal constructor(
     }
 
     private fun writeOne(entry: LogEntry): SinkError? = writing { sink.write(entry, publishedConfig.value) }
+
+    private fun writeGapEntry(gapEntry: GapEntry): SinkError? {
+        gapBeingWritten = gapEntry
+        try {
+            return writeOne(gapEntry.entry)
+        } finally {
+            gapBeingWritten = null
+        }
+    }
 
     private inline fun writing(write: () -> EmptyResult<SinkError>): SinkError? = try {
         closedSinceWrite = false
@@ -1906,13 +1969,13 @@ public class InstalledSink internal constructor(
         if (suspending != null) return null
         takeFailedGapEntry()?.let { failed ->
             val _ = goOnWith(call, SinkCall.Step.WRITE)
-            val error = writeOne(failed.entry)
+            val error = writeGapEntry(failed)
             gapWritten(failed, error)
             if (error != null) return error
         }
         val pending = takeGapEntry() ?: return null
         val _ = goOnWith(call, SinkCall.Step.WRITE)
-        return writeOne(pending.entry).also { gapWritten(pending, it) }
+        return writeGapEntry(pending).also { gapWritten(pending, it) }
     }
 
     private fun takeFailedGapEntry(): GapEntry? = lock.withLock { failedGapEntry.also { failedGapEntry = null } }

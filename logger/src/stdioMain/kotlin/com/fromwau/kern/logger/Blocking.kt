@@ -9,6 +9,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal actual fun sinkDispatcher(): CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
 
 // The threads of the dispatcher keep no process running.
-internal actual suspend fun withinBackoff(limit: Duration, wait: suspend () -> Unit) {
+internal actual suspend fun withinLimit(limit: Duration, wait: suspend () -> Unit) {
     val _ = withTimeoutOrNull(limit) { wait() }
 }

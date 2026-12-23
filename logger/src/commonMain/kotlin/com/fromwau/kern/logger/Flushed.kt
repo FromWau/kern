@@ -30,7 +30,8 @@ public sealed interface Pending {
 
     /**
      * The sink was still writing when the time ran out. Called from inside the sink's own write, a flush cannot wait
-     * for that sink and reports what it has queued.
+     * for that sink and reports what it has queued. On Node.js, [Logger.awaitFlushed] also counts console lines that
+     * Node has taken but not written yet.
      */
     public data class TimedOut(override val count: Int) : Pending
 }

@@ -21,7 +21,7 @@ internal actual fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: (
     error("no thread waits here")
 
 // Not withTimeoutOrNull, whose timer keeps Node.js running and cannot be reached.
-internal actual suspend fun withinBackoff(limit: Duration, wait: suspend () -> Unit): Unit = coroutineScope {
+internal actual suspend fun withinLimit(limit: Duration, wait: suspend () -> Unit): Unit = coroutineScope {
     val waiting = launch { wait() }
     // A longer time than a timer takes would end at once.
     val millis = (limit + 999_999.nanoseconds).inWholeMilliseconds.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()

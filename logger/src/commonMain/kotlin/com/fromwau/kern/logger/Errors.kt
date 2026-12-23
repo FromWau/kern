@@ -29,6 +29,9 @@ public sealed interface SinkError : ResultError {
      * nothing is left in the queue but the sink's own close did not return in time, or could not start because an
      * earlier call into the same sink still hangs. It then prints as a sentence saying so.
      *
+     * On Node.js, [Logger.awaitClosed] also counts console lines that Node has taken but not written yet. Like a write
+     * still running they are not dropped, and may yet land.
+     *
      * Called from inside the sink's own write, a close cannot wait for that sink. It reports what is queued, drops
      * nothing and leaves the sink open.
      */
