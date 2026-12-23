@@ -5,7 +5,9 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -16,6 +18,9 @@ import kotlinx.coroutines.joinAll
 
 // Worked out at each use, as an initializer would first run after a failure, and a full heap can break it for good.
 private inline val FAILED_PAUSE: Duration get() = 10.milliseconds
+
+/** How long after a run was to look at the waits it counts as ended, which a busy machine seldom makes it. */
+private inline val OVERDUE: Duration get() = 1.seconds
 
 /**
  * Ends the waits of every coroutine in a flush or close of one logger at their limits, on one thread that runs only
@@ -42,12 +47,19 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
     /** Guarded by [lock], but for the thread's own look at [isWoken]. */
     private class Run {
         var thread: ParkableThread? = null
-        var parksUntil: TimeMark? = null
+
+        /** When it looks at the waits next: at once as it starts or is woken, and at the limit it parks until. */
+        var looksAt: TimeMark = TimeSource.Monotonic.markNow()
 
         @Volatile
         var isWoken: Boolean = false
 
+        /** Whether it is so late that its thread must have ended, as one can on a full heap without a word. */
+        val isOverdue: Boolean
+            get() = looksAt.elapsedNow() > OVERDUE
+
         fun wake() {
+            if (!isWoken) looksAt = TimeSource.Monotonic.markNow()
             isWoken = true
             thread?.unpark()
         }
@@ -99,8 +111,9 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
             val _ = waits.add(wait)
             val current = run
             if (current != null) {
-                if (current.parksUntil?.let { wait.limit.isBefore(it) } == true) current.wake()
-                return
+                if (wait.limit.isBefore(current.looksAt)) current.wake()
+                // One that is only late ends itself once it finds another in its place.
+                if (!current.isOverdue) return
             }
             Run().also { run = it }
         }
@@ -132,18 +145,23 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
     /** Ends what is due and parks until the next limit; false once nobody waits. */
     private fun serveOnce(run: Run): Boolean {
         val thread = currentParkableThread()
-        // One whose start was given up may still get here.
+        // One whose start was given up, or that another replaced, may still get here.
         val due = lock.withLock { if (this.run === run) waits.filter { it.limit.hasPassedNow() } else return false }
         due.forEach { end(it) }
         val until = lock.withLock {
             // Only now, so one that a failure kept from ending is found again.
             due.forEach { val _ = waits.remove(it) }
+            if (this.run !== run) return false
+            val next = waits.minByOrNull { -it.limit.elapsedNow() }?.limit
+            if (next == null) {
+                this.run = null
+                return false
+            }
             run.thread = thread
             run.isWoken = false
-            run.parksUntil = waits.minByOrNull { -it.limit.elapsedNow() }?.limit
-            if (waits.isEmpty()) this.run = null
-            run.parksUntil
-        } ?: return false
+            run.looksAt = next
+            next
+        }
         parkUntil(thread, until) { run.isWoken }
         return true
     }

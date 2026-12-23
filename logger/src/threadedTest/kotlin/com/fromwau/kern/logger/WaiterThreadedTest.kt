@@ -19,22 +19,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class WaiterThreadedTest {
     private val starts = atomic(0)
     private val isRefusing = atomic(false)
+    private val isLosing = atomic(false)
 
-    /** Counts what is run on it, and throws instead while [isRefusing]. */
+    /** Counts what is run on it. Throws instead while [isRefusing], and forgets it while [isLosing]. */
     private inner class Counting : CoroutineDispatcher() {
         private val behind = sinkDispatcher()
 
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             starts.incrementAndGet()
             if (isRefusing.value) error("no thread")
+            if (isLosing.value) return
             behind.dispatch(context, block)
         }
     }
@@ -114,5 +118,23 @@ class WaiterThreadedTest {
         assertTrue(measureTime { waiter.awaitEnded(never, inTime(50.milliseconds)) } < 5.seconds)
         release.open()
         blocking.join()
+    }
+
+    @Test
+    fun `a thread that a full heap ended is replaced at the next wait and ends the ones before it`() = test {
+        isLosing.value = true
+        val stranded = launch { waiter.awaitEnded(never, inTime(50.milliseconds)) }
+        eventually { waiter.waiting == 1 && starts.value == 1 }
+        isLosing.value = false
+        delay(1.5.seconds)
+
+        val inTime = withTimeoutOrNull(5.seconds) {
+            waiter.awaitEnded(never, inTime(50.milliseconds))
+            stranded.join()
+        }
+
+        stranded.cancel()
+        assertEquals(Unit, inTime, "a wait went on past its limit")
+        eventually { !waiter.isRunning }
     }
 }
