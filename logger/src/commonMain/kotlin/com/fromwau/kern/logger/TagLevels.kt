@@ -28,26 +28,50 @@ internal class TagLevels(private val configs: List<SinkConfig>) {
         },
     )
 
+    private val byConfig = configs.map { LevelsByTag(it) }
+
     // Copied for each tag added, so a log call reads it without a lock.
     private val remembered = AtomicReference(emptyMap<String, SinkLevels>())
 
     fun of(tag: String): SinkLevels {
         val known = remembered.load()
         known[tag]?.let { return it }
-        val levels = SinkLevels(IntArray(configs.size) { configs[it].levelOf(tag).severity })
+        val levels = SinkLevels(IntArray(configs.size) { severityOf(it, tag) })
         // Another thread adding a tag right now wins, and this one is worked out again at its next entry.
         if (known.size < MAX_REMEMBERED_TAGS) {
             val _ = remembered.compareAndSet(known, known + (tag to levels))
         }
         return levels
     }
+
+    /** The least severe level the sink at [index] takes for [tag]. Makes no object, as the heap may be full. */
+    fun severityOf(index: Int, tag: String): Int = byConfig[index].severityOf(tag)
+}
+
+/** The levels of [config], laid out to be looked up without making an object. */
+private class LevelsByTag(private val config: SinkConfig) {
+    private val tags = config.tags.keys.toTypedArray()
+    private val severities = IntArray(tags.size) { config.tags.getValue(tags[it]).severity }
+
+    /** The level of the longest tag that covers [tag], or else the one for every tag. */
+    fun severityOf(tag: String): Int {
+        var severity = config.level.severity
+        var longest = -1
+        var index = 0
+        while (index < tags.size) {
+            val covering = tags[index]
+            if (covering.length > longest && tag.isCoveredBy(covering)) {
+                severity = severities[index]
+                longest = covering.length
+            }
+            index++
+        }
+        return severity
+    }
 }
 
 /** These settings with a copy of their tags, which nothing changes any more. */
 internal fun SinkConfig.withOwnTags(): SinkConfig = copy(tags = tags.toMap())
-
-private fun SinkConfig.levelOf(tag: String): LogLevel =
-    tags.entries.filter { tag.isCoveredBy(it.key) }.maxByOrNull { it.key.length }?.value ?: level
 
 /** Whether this tag is empty or has nothing before, between or after its dots, as `net.` does. */
 internal fun String.hasEmptyPart(): Boolean = split('.').any { it.isEmpty() }

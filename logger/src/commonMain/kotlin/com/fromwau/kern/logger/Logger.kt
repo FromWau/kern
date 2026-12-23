@@ -653,9 +653,8 @@ public class Logger {
     ): Boolean =
         level != LogLevel.OFF && (isHolding || level.severity >= delivery.levelsOf(tag).lowest)
 
-    // Apart from the building, whose size would keep the JVM from inlining the check into a call no sink takes: HotSpot
-    // inlines no method above 325 bytes of bytecode, and this has 318. After a change here run the benchmark
-    // filteredCall of :logger-benchmark.
+    // Apart from the rest, whose size would keep the JVM from inlining this check into a call no sink takes. After a
+    // change here run the benchmark filteredCall of :logger-benchmark.
     private fun logEntry(
         tag: String,
         level: LogLevel,
@@ -667,32 +666,48 @@ public class Logger {
         at: Instant?,
         message: () -> String,
     ) {
-        if (level == LogLevel.OFF) return
+        if (level == LogLevel.OFF || !isHolding && level.severity < delivery.lowest) return
+        logOrCount(tag, level, throwable, error, fields, copyFields, bound, at, message)
+    }
+
+    /** Logs an entry that some sink may take, and counts it as lost for each sink that a failure keeps it from. */
+    private fun logOrCount(
+        tag: String,
+        level: LogLevel,
+        throwable: Throwable?,
+        error: ResultError?,
+        fields: Map<String, Any?>,
+        copyFields: Boolean,
+        bound: BoundFields?,
+        at: Instant?,
+        message: () -> String,
+    ) {
         // Every sink's, until it is known.
         var severity = Int.MAX_VALUE
+        var checked: Delivery? = null
+        var levels: SinkLevels? = null
         var sent: Sent? = null
         var time = at
         try {
             severity = level.severity
             if (!isHolding) {
-                val current = delivery
-                if (severity < current.lowest) return
-                failAt?.invoke(Step.CHECKING)
-                val levels = current.levelsOf(tag)
+                checked = delivery
+                levels = checked.levelsOf(tag)
                 if (severity < levels.lowest) return
-                sent = Sent(current, levels)
+                failAt?.invoke(Step.CHECKING)
             }
             time = timeOf(at)
-            if (sent == null) sent = Sent()
+            sent = Sent()
             buildAndSend(tag, level, throwable, error, fields, copyFields, bound, time, sent, message)
         } catch (e: Throwable) {
-            // The stack or heap is full, which must not end the app: what is not queued is counted, without a call.
-            val list = sent?.list ?: delivery
-            val levels = sent?.levels ?: list.allLevels
+            // The stack or heap is full, which must not end the app. What is not queued is counted for the sinks of the
+            // config in force, unless the call had begun to send to those of another.
+            val begun = sent?.list
+            val list = begun ?: delivery
+            val known = if (begun != null) sent.levels else if (list === checked) levels else null
             var index = sent?.next ?: 0
-            // Written out, as an inline function would make this too large for that inlining.
             while (index < list.taking.size) {
-                if (severity >= levels.severities[index]) list.taking[index].countFailed(time, e)
+                if (severity >= list.leastSevereOf(index, tag, known)) list.taking[index].countFailed(time, e)
                 index++
             }
         }
@@ -1161,7 +1176,7 @@ internal class Delivery(
     /** Null when no sink has a level for a tag, which spares each log call the look at its tag. */
     private val byTag = if (configs.any { it.tags.isNotEmpty() }) TagLevels(configs) else null
 
-    /** The least severe level each sink takes for any tag, for a call that failed before it looked at its tag. */
+    /** The least severe level each sink takes for any tag, for a failed call with no room to look at its tag. */
     @JvmField
     val allLevels: SinkLevels = byTag?.leastSevere ?: levels
 
@@ -1193,6 +1208,24 @@ internal class Delivery(
 
     /** The least severe level each sink takes for [tag]. */
     fun levelsOf(tag: String): SinkLevels = byTag?.of(tag) ?: levels
+
+    /**
+     * The least severe level the sink at [index] takes for [tag], from [known], the levels for that tag, if it is not
+     * null. For a failed call: it makes no object and never throws.
+     */
+    // Inline, since a full stack would fail a call to it.
+    @Suppress("NOTHING_TO_INLINE")
+    inline fun leastSevereOf(index: Int, tag: String, known: SinkLevels?): Int {
+        if (known != null) return known.severities[index]
+        return try {
+            severityOf(index, tag)
+        } catch (_: Throwable) {
+            allLevels.severities[index]
+        }
+    }
+
+    /** The least severe level the sink at [index] takes for [tag]. Makes no object. */
+    fun severityOf(index: Int, tag: String): Int = byTag?.severityOf(index, tag) ?: levels.severities[index]
 
     /** Runs [block] for every sink whose level in [levels] takes [severity], with its place in [taking]. */
     inline fun forEachTaking(
@@ -1236,15 +1269,16 @@ internal class Delivery(
  * How far a log call got in offering its entry to the sinks of [list], in their order. An object of its own, since on
  * the JVM a full heap can end the methods that offer it, and all they know with them, once a queue has the entry.
  */
-internal class Sent(
+internal class Sent {
     // Fields, as a full stack has no room for a call.
+    /** Null until the call begins to offer. */
     @JvmField
-    var list: Delivery? = null,
+    var list: Delivery? = null
 
     /** The least severe level each sink of [list] takes for the entry's tag. */
     @JvmField
-    var levels: SinkLevels? = null,
-) {
+    var levels: SinkLevels? = null
+
     /** The first sink that may still lack the entry. Its queue moves this on. */
     @JvmField
     var next: Int = 0

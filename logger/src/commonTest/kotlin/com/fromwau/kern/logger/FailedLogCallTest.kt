@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
 import kotlin.coroutines.CoroutineContext
@@ -122,21 +123,38 @@ class FailedLogCallTest {
     }
 
     @Test
-    fun `a log call that failed before it looked up its tag counts for no sink that takes its level for no tag`() =
+    fun `a log call that fails before it began to send counts for the sinks that take its level for its tag`() =
         runTest {
-            val byTag = logger.addOrFail(
-                Recorder("by tag"),
-                SinkConfig(LogLevel.ERROR, tags = mapOf("app" to LogLevel.DEBUG)),
-            )
-            val errors = logger.addOrFail(Recorder("errors"), SinkConfig(LogLevel.ERROR))
+            val byTag = SinkConfig(LogLevel.ERROR, tags = mapOf("app" to LogLevel.DEBUG))
+            val byOther = SinkConfig(LogLevel.ERROR, tags = mapOf("other" to LogLevel.DEBUG))
+            val _ = logger.addOrFail(Recorder("by tag"), byTag)
+            val other = logger.addOrFail(Recorder("by another tag"), byOther)
             failOnceAt(Logger.Step.CHECKING)
 
             log.i { "fails" }
 
             assertEquals<Any?>(Err(FlushError.Lost(mapOf("by tag" to 1L), emptyMap())), logger.awaitFlushed())
-            assertEquals(1, byTag.health.value.dropped)
-            assertEquals(0, errors.health.value.dropped)
+            assertEquals(0, other.health.value.dropped)
         }
+
+    @Test
+    fun `a failed log call counts for the sinks of the config in force once its message is built`() = runTest {
+        val _ = logger.addOrFail(Recorder("before"))
+        failOnceAt(Logger.Step.BUILDING)
+
+        log.i {
+            val after = ConfiguredSink(Recorder("after"), allLevels)
+            val byOther = SinkConfig(LogLevel.ERROR, tags = mapOf("other" to LogLevel.DEBUG))
+            val other = ConfiguredSink(Recorder("by another tag"), byOther)
+            val byTag = SinkConfig(LogLevel.ERROR, tags = mapOf("app" to LogLevel.INFO, "app.part" to LogLevel.OFF))
+            val named = ConfiguredSink(Recorder("by tag"), byTag)
+            logger.configure { LoggerConfig(listOf(after, other, named)) }.assertSuccess()
+            "fails"
+        }
+
+        val lost = FlushError.Lost(mapOf("after" to 1L, "by tag" to 1L), emptyMap())
+        assertEquals<Any?>(Err(lost), logger.awaitFlushed())
+    }
 
     @Test
     fun `a worker that fails between calls into its sink loses what it held and goes on`() = runTest {
