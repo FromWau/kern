@@ -48,6 +48,42 @@ It flushes rather than closes, since on the JVM the other threads go on. Install
 runs first. With a `SentrySink`, use
 [the handler that only flushes](../../logger-sentry/README.md#breadcrumbs-and-your-own-events).
 
+## A command line tool
+
+A terminal may stop reading, as after Ctrl-S, and `Log.close()` would then wait its whole five seconds for the console.
+So close the log file first, with the time it needs, and then everything else briefly:
+
+```kotlin
+val console = StderrSink(drop = DropPolicy.Wait(1.seconds))
+val file = FileSink(Path(arg), onFailure = SinkFailure.Drop(), drop = DropPolicy.Wait(10.seconds))
+
+fun closeLogs(): Boolean {
+    val closed = Log.sinks.value.single { it.sink === file }.close(5.seconds)
+    val failed = Log.close(300.milliseconds).errorOrNull()?.errors.orEmpty()
+    if (closed.isError() && console.name !in failed) System.err.println("the log file is not complete: $closed")
+    return !closed.isError()
+}
+
+fun main() {
+    Log.configure { LoggerConfig(listOf(ConfiguredSink(console), ConfiguredSink(file))) }
+        .onError { error ->
+            System.err.println("bad log settings: $error")
+            exitProcess(2)
+        }
+    val status = run()
+    exitProcess(if (closeLogs()) status else maxOf(status, 1))
+}
+```
+
+- It prints only while the console still takes lines, since [a print of your own](#closing) to a stuck one waits for
+  ever.
+- For Ctrl-C and `kill`, call `closeLogs()` in the handler of
+  [`kern:process`](../../process/README.md#stopping-a-server) too.
+- On native Linux, `yourtool | head -1` ends your program at its next line to that pipe, before it gets to close
+  anything, and the file loses what was still queued. Call `kern:process`'s
+  [`handleWriteSignals()`](../../process/README.md#writes-to-a-closed-pipe) first thing in `main`. The console sink then
+  fails instead, and the file gets every line.
+
 ## Closing
 
 `close(timeout)` waits up to `timeout`, five seconds by default, for every sink's queue. Then it closes each sink.

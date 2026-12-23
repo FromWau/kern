@@ -71,6 +71,8 @@ removal of the sink send everything queued at once. One call runs at a time, so 
 that takes longer than `timeout` is cancelled and fails with `SinkError.Dropped(SendTimedOut(timeout))`. The server may
 have taken the entries all the same, so under `Retry` it can get them twice.
 
+- A call that goes on past its `timeout` all the same, as code in `withContext(NonCancellable)` does, counts by what it
+  returns in the end. After a late `Ok` its entries count as written.
 - Code that blocks its thread cannot be cancelled. It holds up this sink, as [a write that hangs](#a-write-that-hangs)
   does, but no close past its own timeout.
 - A removed sink is let go of once one call has run for five seconds, or a second longer than `timeout` if that is more.

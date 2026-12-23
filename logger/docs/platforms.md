@@ -1,6 +1,6 @@
 # Platform notes
 
-Colour, the console, time zones and Android: what differs from one platform to the next.
+Colour, the console, time zones, Android and iOS: what differs from one platform to the next.
 
 Part of [`logger`](../README.md).
 
@@ -43,6 +43,26 @@ in the handler, and log from ordinary code that looks at it.
 **Android.** Logcat stamps its own time and level, so `PlatformSink` gives it the message, fields and error, and ignores
 `Timestamp`. `WTF` is logged at `ASSERT`, without calling `Log.wtf`, which can end the process. Add a
 [`FileSink`](../../logger-file/README.md) to get JSON on Android.
+
+**iOS.** `PlatformSink` writes to the unified log, which Xcode and Console.app show. An entry has your app's bundle
+identifier as its subsystem and the tag as its category. The system stamps the time itself, so `Timestamp` changes
+nothing.
+
+| `LogLevel`         | in the unified log |
+|--------------------|--------------------|
+| `VERBOSE`, `DEBUG` | debug              |
+| `INFO`             | info               |
+| `WARN`             | default            |
+| `ERROR`            | error              |
+| `WTF`              | fault              |
+
+- The text is marked public, so a release build shows it too instead of `<private>`. Mask
+  [personal data](../README.md#changing-or-skipping-entries) yourself.
+- `StdoutSink` and `StderrSink` do not exist there, so common code that names one does not compile for iOS.
+- [`FileSink`](../../logger-file/README.md), [`SentrySink`](../../logger-sentry/README.md) and sinks of your own do.
+
+A macOS app logs the same way. A macOS command line tool has standard output as its `PlatformSink`, and both console
+sinks.
 
 **Logs that keep entries apart.** Logcat, and the unified log in an Apple app, store each entry on its own with its tag
 and level. So `PlatformSink` hands them the text as it was logged, with nothing indented or escaped. Everywhere else,

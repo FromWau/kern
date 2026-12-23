@@ -92,7 +92,8 @@ val line = LogFormat { entry ->
 
 - Logback adds the stack trace by itself. Here nothing you leave out is written, so keep `throwable` and `error`.
 - Keep `escapeControls()` too. It stops a line break in a message or an exception from starting a line that looks like
-  another entry.
+  another entry. It also writes each backslash as two, so `C:\logs` is logged as `C:\\logs`: change the searches and
+  alerts that look for a backslash.
 
 It runs on the sink's worker, so it cannot ask for the thread that logged. Add that as a field where you need it:
 

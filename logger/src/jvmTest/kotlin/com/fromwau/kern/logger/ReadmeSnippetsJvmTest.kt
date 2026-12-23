@@ -26,6 +26,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
+/** A program that logs to standard error, flushes and then prints to it itself. */
+internal object FlushFirstProgram {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(StderrSink()))) }.assertSuccess()
+        val log = Log.tag("tool")
+        repeat(500) { log.w("file" to it) { "skipped" } }
+
+        Log.flush(1.seconds).onError { error -> System.err.println("log entries lost: $error") }
+        System.err.println("done, with 500 files skipped")
+    }
+}
+
 // The README's snippets, kept here so they compile against the real API and do what the README says.
 class ReadmeSnippetsJvmTest {
     private val printed = mutableListOf<String>()
@@ -431,5 +444,17 @@ class ReadmeSnippetsJvmTest {
         Log.close().assertSuccess()
 
         assertEquals("worker-1", sink.entries.single().fields["thread"])
+    }
+
+    @Test
+    fun `text written to standard error after a flush comes after the lines logged before it`() {
+        val output = outputsOf(listOf(listOf(FlushFirstProgram::class.java.name)), heap = "64m", limit = 30.seconds)
+            .single()
+            .orEmpty()
+            .lines()
+            .filter { "skipped" in it }
+
+        assertEquals(501, output.size)
+        assertEquals("done, with 500 files skipped", output.last())
     }
 }

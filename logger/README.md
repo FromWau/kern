@@ -5,7 +5,8 @@
 `logger` is a Kotlin Multiplatform logger that never throws and never makes your code wait for a sink. A log call
 queues the entry and returns, so a slow disk or a failing network holds up only that one destination.
 
-**Targets:** JVM, Android, linuxX64, js, wasmJs.
+**Targets:** JVM, Android, linuxX64, js, wasmJs. A release also has iosArm64, iosSimulatorArm64, macosArm64, linuxArm64
+and mingwX64.
 
 ```kotlin
 implementation("com.fromwau.kern:logger:$kernVersion")
@@ -85,6 +86,20 @@ class Scanner(private val log: TaggedLogger = Log.tag("Scanner")) {
 }
 ```
 
+A library, or a class with several tags, takes a `Logger` instead. It then logs to the app's `Log` unless it is given
+another:
+
+```kotlin
+class Walker(logger: Logger = Log) {
+    private val walk = logger.tag("walker.walk")
+    private val read = logger.tag("walker.read")
+}
+```
+
+In a library, leave `Log.configure` to the app. Until the app calls it, `Log` writes `INFO` and above to
+[the platform's log](#sinks). On the JVM and Linux that is standard output, so an `INFO` line of your library ends up in
+the data of `app | sort`. Log what only helps you at `DEBUG`.
+
 The levels, least severe first, are `VERBOSE`, `DEBUG`, `INFO`, `WARN`, `ERROR` and `WTF`. `OFF` is a sink level that
 takes nothing. An entry logged at `OFF` is discarded.
 
@@ -116,7 +131,8 @@ A log call never suspends and never throws, from any thread. It never waits for 
 sink [`DropPolicy.Wait`](docs/failures.md#waiting-for-room). It may wait briefly for a lock while it queues the entry,
 and while a hold is on. With [`fields { }`](docs/fields.md) it can also wait up to 100 ms for a block that runs on
 another thread. One that finds the stack or the memory full returns too, and an entry it could not queue
-[counts as dropped](docs/failures.md#a-full-memory-or-stack).
+[counts as dropped](docs/full-memory.md). What the logger cannot catch is what fails before it is called: on a full
+heap, making the message block or a field for the call can throw an `OutOfMemoryError` at you.
 
 ### Fields
 
@@ -221,8 +237,9 @@ Every destination is a `LogSink`, the built-in ones included. `Log` and every ne
 
 | platform                         | `PlatformSink` writes to                                                   |
 |----------------------------------|----------------------------------------------------------------------------|
-| JVM, Linux                       | standard output, as text coloured for its level                            |
+| JVM, Linux, Windows              | standard output, as text coloured for its level                            |
 | Android                          | logcat, at the matching priority                                           |
+| iOS, macOS                       | the unified log, at the matching level; standard output in a macOS command line tool |
 | js, wasmJs                       | `console.debug`, `info`, `warn` or `error`, as text without colour         |
 
 The sinks live in the logger's config. Each one sits in a `ConfiguredSink` with its `SinkConfig`. A `SinkConfig` holds
@@ -259,6 +276,18 @@ Log.configure { config ->
     config.copy(sinks = config.sinks.filterNot { it.sink is PlatformSink } + ConfiguredSink(StderrSink()))
 }.onError { error -> System.err.println("no log output: $error") }
 ```
+
+A log line is written a moment after its log call. So flush before other code writes to standard error, or its text can
+come before the lines you logged earlier:
+
+```kotlin
+log.w("file" to name) { "skipped" }
+Log.flush(1.seconds).onError { error -> System.err.println("log entries lost: $error") }
+System.err.println("done, with 1 file skipped")
+```
+
+A tool that works through a lot of data can log faster than a terminal or a pipe takes it, and then loses lines. Have
+its log calls [wait for the sink](#more-entries-than-a-sink-can-write).
 
 For a log file at a path the user typed on the command line, choose `SinkFailure.Drop()`. Here is why:
 
@@ -345,13 +374,42 @@ Log.configure { it.copy(sinks = it.sinks + redacted) }
 - When the function throws, the entry is not sent, so nothing you meant to remove gets out. It counts as dropped, and
   the throw is written with its stack trace to standard error and to the other sinks, once for each kind of exception.
   So keep what you remove out of the exception's own text.
-- An exception carries text of its own, and so does a typed error. To keep personal data out, change
-  `entry.throwable` and `entry.error` too.
 - It runs on the sink's worker, once per entry, so it may block and your log call does not wait for it. An entry it logs
   goes to the other sinks alone.
 - The sink's `level` and `tags` decide first, by the level and tag the entry was logged with.
 
 [Managing sinks](docs/sinks.md#a-function-for-a-sinks-entries) has the details.
+
+**Masking personal data.** It can be in every part of an entry: an exception carries text of its own, and so does a
+typed error. This function hides e-mail addresses in all of them:
+
+```kotlin
+private val email = Regex("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+")
+
+private fun String.masked(): String = replace(email, "<email>")
+
+private fun masked(entry: LogEntry): LogEntry {
+    val trace = entry.throwable?.let { "\n" + it.stackTraceToString() }.orEmpty()
+    return entry.copy(
+        message = (entry.message + trace).masked(),
+        fields = entry.fields.mapValues { (val value) ->
+            if (value == null || value is Number || value is Boolean) value else value.toString().masked()
+        },
+        throwable = null,
+        error = when (val error = entry.error) {
+            is LoginError.Locked -> error.copy(user = error.user.masked())
+            else -> error
+        },
+    )
+}
+
+val uploads = ConfiguredSink(remote, transform = ::masked)
+```
+
+- The stack trace moves into the message as masked text, since the text of an exception cannot be changed.
+- The error keeps its class, so a tool that groups by it, such as Sentry, still does. Add a case for each error of
+  yours that can hold personal data.
+- A tag is not masked here, so put nothing personal in one.
 
 ### Changing levels
 
@@ -404,6 +462,9 @@ Log.tag("network").d { "up" }           // not logged, by the sink's level
 - A tag covers itself and the names below it, split at dots. So `net` covers `net.http`, but not `network`.
 - Of several tags that cover a name the longest counts. A name none covers goes by `level`.
 - A tag's level may be less severe than `level` or more. `OFF` takes nothing from that tag.
+- Pass `tags` by name. The second parameter of `SinkConfig` is `timestamp`, so `SinkConfig(LogLevel.OFF, mapOf(...))`
+  does not compile.
+- A tag that no logger uses is not reported, so a misspelt one has no effect and nothing says so.
 - Tags are compared as written, case included. `configure` refuses a tag that is empty or has an empty part, such as
   `net.` or `a..b`, with `ConfigError.Invalid`. The default for all other tags is `level`.
 - A logger may have such a tag. Then the names before its empty part count: `Log.tag("net.")` goes by `net`, and
@@ -425,6 +486,21 @@ never sees the failure. Each sink chooses what a failed write leads to:
 | `SinkFailure.Retry(backoff)`   | tried again after `backoff` until it is written    | `FileSink`           |
 
 `backoff` is one second by default.
+
+### More entries than a sink can write
+
+Up to 10,000 entries wait for a sink. In a longer burst the least severe of them are dropped, so that logging never
+slows your app down. They are counted, and `flush` and `close` report them as lost.
+
+A service or a batch tool that must keep every line sets `DropPolicy.Wait`, for its file and for its console:
+
+```kotlin
+val file = FileSink(Path("service.log"), drop = DropPolicy.Wait(10.seconds))
+val console = StderrSink(drop = DropPolicy.Wait(1.seconds))
+```
+
+A log call then waits while the queue is full, for at most the time you give.
+[Waiting for room](docs/failures.md#waiting-for-room) says when a call does not wait.
 
 [Failures](docs/failures.md) covers full queues, dropped entries, a sink's health and each `SinkError`.
 
@@ -486,7 +562,8 @@ In the `CloseError` from `sink.close()`, the error is `ClosedAlready` once the s
 
 Stop the threads that log before you close, or their last entries may be lost. The logger installs no hook, so a
 program ended by `kill`, or by an exception that another thread does not catch, needs one of yours.
-[Flushing and closing](docs/shutdown.md#before-you-close) shows both, and says what each call waits for and how it
+[Flushing and closing](docs/shutdown.md#before-you-close) shows both, has
+[a recipe for command line tools](docs/shutdown.md#a-command-line-tool), and says what each call waits for and how it
 counts what was lost.
 
 ### Tests
@@ -586,8 +663,9 @@ Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)
 | [Managing sinks](docs/sinks.md) | what `configure` changes, finding a sink, a function for its entries, a removed sink draining, built-in sinks |
 | [Writing a sink](docs/your-own-sink.md) | a write that hangs, a sink that suspends, one that holds something open, one that logs |
 | [Failures](docs/failures.md) | dropped entries, a sink's health, each `SinkError`, the line on standard error |
-| [Flushing and closing](docs/shutdown.md) | a shutdown hook and a crash hook, what `close` and `flush` wait for, report and count |
-| [Platform notes](docs/platforms.md) | colour, the console, time zones, Android |
+| [A full memory or stack](docs/full-memory.md) | what a program that runs out of either can lose, and two habits against it |
+| [Flushing and closing](docs/shutdown.md) | a shutdown hook, a crash hook and a command line tool, what `close` and `flush` wait for, report and count |
+| [Platform notes](docs/platforms.md) | colour, the console, time zones, Android, iOS |
 | [Coming from Logback](docs/coming-from-logback.md) | what takes the place of appenders, levels, patterns and the `MDC`, and what kern does not have |
 
 ## License
