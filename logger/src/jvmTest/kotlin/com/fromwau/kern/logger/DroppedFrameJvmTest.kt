@@ -11,7 +11,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +29,7 @@ internal object DroppedLoggerFrameProgram {
     private const val SHARED_THREADS = 64
 
     private const val SHARED = "shared"
+    private const val ENDS = "ends"
 
     private class Counting : LogSink {
         override val name = "counting"
@@ -42,13 +42,18 @@ internal object DroppedLoggerFrameProgram {
         @Volatile
         var shared = 0
 
+        /** Whether the line whose call or write was ended came through. */
+        @Volatile
+        var hasEnds = false
+
         @Volatile
         var last: LogEntry? = null
 
         override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {
-            if (place == "write") DroppedFrames.trap(entry)
+            if (place == EndedAt.WRITE.name) DroppedFrames.trap(entry)
             written++
             if (entry.message == SHARED) shared++
+            if (entry.message == ENDS) hasEnds = true
             last = entry
             return done
         }
@@ -83,11 +88,7 @@ internal object DroppedLoggerFrameProgram {
         val step = Logger.Step.entries.firstOrNull { it.name == place }
         if (step != null) logger.failAt = { if (it === step) DroppedFrames.trap(it) }
         val installed = logger.sinks.value.single()
-        val fields = mapOf("a" to 1)
-        val log = logger.tag("app").fields {
-            if (place == "fields") DroppedFrames.trap(fields)
-            putAll(fields)
-        }
+        val log = logger.tag("app")
         repeat(3) {
             repeat(200_000) {
                 log.i { "warm" }
@@ -98,7 +99,8 @@ internal object DroppedLoggerFrameProgram {
             Thread.sleep(300)
         }
         val _ = logger.flush(10.seconds)
-        val _ = DroppedFrames.endOne { log.i { "ends" } }
+        val lostBefore = installed.lostInAll
+        val _ = DroppedFrames.endOne { log.i { ENDS } }
 
         val wrong = mutableListOf<String>()
         if (!DroppedFrames.hasEnded) return println(NOTHING_ENDED).also { exitProcess(0) }
@@ -107,10 +109,12 @@ internal object DroppedLoggerFrameProgram {
         if (!runBlocking { becomesTrue(5.seconds) { sink.written > before } }) wrong += "not written by itself"
         val flushed = logger.flush(5.seconds)
         if (flushed != Ok(Flushed.FullyWritten) && sink.last?.message != "after") wrong += "flush: $flushed"
+        val _ = installed.health.value
+        val lost = installed.lostInAll - lostBefore
+        if (lost != (if (sink.hasEnds) 0L else 1L)) wrong += "written: ${sink.hasEnds}, yet $lost lost"
         log.i { "last" }
         val _ = logger.flush(5.seconds)
         if (sink.last?.message != "last") wrong += "last line not written"
-        if (sink.last?.fields != fields) wrong += "fields: ${sink.last?.fields}"
         if (linesFromSharedThreads(log, sink, logger) != SHARED_THREADS) wrong += "a thread no longer logs to the sink"
         logger.configure { LoggerConfig(emptyList()) }.assertSuccess()
         if (!runBlocking { becomesTrue(8.seconds) { logger.draining.value.isEmpty() } }) wrong += "never drained"
@@ -119,13 +123,28 @@ internal object DroppedLoggerFrameProgram {
     }
 }
 
+/**
+ * Where a method that ends leaves something undone that the logger has to repair, so a run fails without that repair.
+ *
+ * @property endsOnEveryJdk whether one ends there on JDK 17 too, whose JIT seldom leaves anything out elsewhere.
+ */
+private enum class EndedAt(val endsOnEveryJdk: Boolean) {
+    OFFERING(endsOnEveryJdk = false),
+    QUEUED(endsOnEveryJdk = false),
+    WAKING(endsOnEveryJdk = true),
+    WOKEN(endsOnEveryJdk = true),
+    WRITE(endsOnEveryJdk = true),
+}
+
 class DroppedFrameJvmTest {
-    // Where the JIT left nothing out, no method ends, which says nothing about the logger.
-    private fun assertGoesOn(places: List<String>) {
-        val programs = places.map { listOf(DroppedLoggerFrameProgram::class.java.name, it) }
+    private val leavesOutMore = Runtime.version().feature() >= 21
+
+    /** Runs a program twice for each of [places], in one of which at least a method must have ended. */
+    private fun assertGoesOn(vararg places: EndedAt) {
+        val runs = places.flatMap { listOf(it, it) }
 
         val outputs = outputsOf(
-            programs,
+            runs.map { listOf(DroppedLoggerFrameProgram::class.java.name, it.name) },
             heap = "64m",
             limit = 90.seconds,
             withStandardError = false,
@@ -133,14 +152,16 @@ class DroppedFrameJvmTest {
         ).map { it?.trim() }
 
         assertEquals(emptyList(), outputs.filterNot { it == FINE || it == NOTHING_ENDED })
-        assertTrue(FINE in outputs, "no method ended at any of $places")
+        val ended = runs.filterIndexed { index, _ -> outputs[index] == FINE }.toSet()
+        val untested = places.filter { (leavesOutMore || it.endsOnEveryJdk) && it !in ended }
+        assertEquals(emptyList(), untested, "no method ended there, so nothing was tested")
     }
 
     @Test
     fun `the logger goes on after a full heap ended a log call without its finally`() =
-        assertGoesOn(listOf("fields", "OFFERING", "QUEUED", "LEAVING", "WAKING", "WOKEN"))
+        assertGoesOn(EndedAt.OFFERING, EndedAt.QUEUED, EndedAt.WAKING, EndedAt.WOKEN)
 
     @Test
     fun `the logger goes on after a full heap ended a write of its worker without its finally`() =
-        assertGoesOn(listOf("write", "write", "WROTE", "TAKEN"))
+        assertGoesOn(EndedAt.WRITE)
 }
