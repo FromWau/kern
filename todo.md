@@ -115,11 +115,11 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   timeout, then `TimedOut`. `flush` and `close` stay, with the limit documented. Being built.
 - **W3: A** (2026-12-23). `SinkError.Rejected(error)`: the lines of that call are dropped and counted, under `Retry` too,
   and the next go out at once. Not built yet; after W2.
+- **W4: A** (2026-12-23). No new API; `sinks.md` shows `installed.close(Duration.ZERO)` before the removal. Done.
 
 Still open:
 
-- W4 withdrawn
-  consent; W5 `DropPolicy.Wait` on an interrupted thread; W6 the app words the logger's own failures; W7 the thread's
+- W5 `DropPolicy.Wait` on an interrupted thread; W6 the app words the logger's own failures; W7 the thread's
   name on SLF4J lines; W8 growing backoff; W9 colour for a format of your own; W10 `log.child("walk")`.
 - Settled, no question: the burst loss of `FileSink` (L4, L5 and the `Wait` recipe in the README), `fields { }` on one
   thread at a time (the fixed form), U+202E (L8).
