@@ -82,8 +82,8 @@ class StallWatchTest {
     private suspend fun assertHangingCallWakesWatch() {
         isHanging.value = true
         isHoldingWorkers.value = false
-        held.value.forEach { it.behind.dispatch(EmptyCoroutineContext, it.block) }
-        held.value = emptyList()
+        // Taken first, since the watch is held here as soon as one of them runs.
+        held.getAndSet(emptyList()).forEach { it.behind.dispatch(EmptyCoroutineContext, it.block) }
 
         eventually { remote.sent.size > 1 }
         eventually { held.value.any { it.isOfWatch } }
