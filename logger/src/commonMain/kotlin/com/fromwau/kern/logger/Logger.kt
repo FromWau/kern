@@ -1118,6 +1118,8 @@ internal var beforeLogIsMade: (() -> Unit)? = null
  */
 private fun makeLog(): Logger {
     makeRoomForLog()
+    // Where that had another thread make it, this one may have no stack left to make its own.
+    madeLog?.let { return it }
     beforeLogIsMade?.invoke()
     val made = Logger()
     return LogLock.lock.withLock { madeLog ?: made.also { madeLog = it } }
