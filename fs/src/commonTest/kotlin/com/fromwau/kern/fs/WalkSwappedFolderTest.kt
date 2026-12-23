@@ -49,27 +49,23 @@ class WalkSwappedFolderTest {
     }
 
     @Test
-    fun `a folder absent while it is resolved again and a link after has nothing looked up through the link`() {
+    fun `a folder whose real path is not told for a moment has its entries walked all the same`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val tree = SwappedTree(dir)
         val a = tree.root / "a"
-        for (symlinks in Symlinks.entries) {
+        for (symlinks in Symlinks.entries) for (failing in 1..2) {
             var resolved = 0
             val lookups = object : ByPath() {
-                override fun realOrNull(path: Path): Path? {
-                    if (path != a || ++resolved != 2) return SystemLookups.realOrNull(path)
-                    return tree.whileAbsent { SystemLookups.realOrNull(path) }
-                }
-
-                override fun ownInfo(path: Path): Result<FileInfo, FileError.LookupError> {
-                    if (path.startsWith(a) && path != a) tree.swapForLink()
-                    return SystemLookups.ownInfo(path)
-                }
+                override fun realOrNull(path: Path): Path? =
+                    if (path == a && ++resolved == failing) null else SystemLookups.realOrNull(path)
             }
 
-            assertEquals(emptyList(), tree.outsideSeen(symlinks, lookups), "$symlinks")
-            assertTrue(resolved >= 2, "$symlinks: the folder was never absent")
-            tree.swapBack()
+            val seen = tree.root.walkTopDownWith(lookups, symlinks).assertSuccess()
+                .map { it.assertSuccess() }
+                .toList()
+
+            assertTrue(resolved >= failing, "$symlinks: every real path was told")
+            assertTrue(seen.any { it is WalkEntry.File && it.path == a / "f" }, "$symlinks, $failing: $seen")
         }
     }
 

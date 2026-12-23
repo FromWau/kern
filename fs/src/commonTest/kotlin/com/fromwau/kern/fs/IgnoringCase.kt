@@ -26,13 +26,21 @@ internal class IgnoringCase(
     private class Folder(private val folder: OpenFolder) : OpenFolder by folder {
         /** The name there is for [name], or [name] itself where there is none. */
         private fun listed(name: OsString): OsString {
+            // Most names are there as they are, and listing the folder for each makes a test slow.
+            if (isThere(name)) return name
             val text = name.toString()
             val names = try {
                 folder.open(Path("."), followLast = true, toList = true).use { it.list() }
             } catch (_: Exception) {
                 return name
             }
-            return names.firstOrNull { it == name } ?: names.firstOrNull { it.toString().equals(text, true) } ?: name
+            return names.firstOrNull { it.toString().equals(text, true) } ?: name
+        }
+
+        private fun isThere(name: OsString): Boolean = try {
+            folder.statusOrNull(name) != null
+        } catch (_: Exception) {
+            false
         }
 
         override fun statusOf(name: OsString): EntryStatus = folder.statusOf(listed(name))

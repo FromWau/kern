@@ -114,27 +114,54 @@ class WalkMountsLinuxTest {
         assertEquals(listOf(Path("a"), Path("a", "b"), c, c / "f"), walked)
     }
 
+    private fun inFolderIgnoringCase(inner: String) = inNamespace(
+        inner,
+        "mkdir \"\$1/m\" && { mount -t tmpfs -o casefold t \"\$1/m\" && mkdir \"\$1/m/d\" && " +
+            "chattr +F \"\$1/m/d\" || rm -rf \"\$1/m/d\"; }",
+    )
+
+    /** The folder that ignores case, or null in the outer test's process and where there is none. */
+    private fun folderIgnoringCase(): Path? {
+        val folder = (mounts() ?: return null) / "m" / "d"
+        if (folder.exists()) return folder
+        println("skipped: this kernel has no tmpfs that ignores case")
+        return null
+    }
+
     @Test
     fun `a link that spells a folder in another case leads to that folder where the folder ignores case`() =
-        inNamespace(
-            "walks a folder that ignores case",
-            "mkdir \"\$1/m\" && { mount -t tmpfs -o casefold t \"\$1/m\" && mkdir \"\$1/m/d\" && " +
-                "chattr +F \"\$1/m/d\" || rm -rf \"\$1/m/d\"; }",
-        )
+        inFolderIgnoringCase("walks a folder that ignores case")
 
     @Test
     fun `walks a folder that ignores case`() {
-        val at = mounts() ?: return
-        val folder = at / "m" / "d"
-        if (!folder.exists()) return println("skipped: this kernel has no tmpfs that ignores case")
+        val folder = folderIgnoringCase() ?: return
         assertCaseTellsNoFoldersApart(folder)
         assertCaseLeadsNoLinkOut(folder)
         assertCaseListsAFolderOnceForAllLinks(folder)
-        assertNoSpellingHidesWhatIsExcluded(folder, all = true)
         assertDotlessIsAnotherName(folder)
         assertOnlyADoubtfulLinkFails(folder)
-        assertKeysBySpellingHideNothingExcluded(folder)
         assertCaseHidesNoExcludedFile(folder)
         assertAChangeOfCaseHidesNoExcludedFile(folder)
+        assertUnlistableWayHidesNothingExcluded(folder)
+        assertUnlistableWayLetsNoLinkIn(folder)
+        assertUntoldSpellingFails(folder)
+    }
+
+    @Test
+    fun `no spelling hides what is excluded where the folder ignores case`() =
+        inFolderIgnoringCase("walks a folder that ignores case by every spelling")
+
+    @Test
+    fun `walks a folder that ignores case by every spelling`() {
+        assertNoSpellingHidesWhatIsExcluded(folderIgnoringCase() ?: return, all = true)
+    }
+
+    @Test
+    fun `a key for each spelling hides nothing excluded where the folder ignores case`() =
+        inFolderIgnoringCase("walks a folder that ignores case with a key for each spelling")
+
+    @Test
+    fun `walks a folder that ignores case with a key for each spelling`() {
+        assertKeysBySpellingHideNothingExcluded(folderIgnoringCase() ?: return)
     }
 }

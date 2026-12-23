@@ -49,12 +49,6 @@ internal class SwappedTree(private val dir: Path) {
         isLink = false
     }
 
-    /** Runs [block] with nothing at `a`. */
-    fun <T> whileAbsent(block: () -> T): T {
-        fileCalls.move(a, aside)
-        return block().also { fileCalls.move(aside, a) }
-    }
-
     /**
      * What a walk in [symlinks] mode through [lookups] tells or reads of `out`, which is nothing where it stays in the
      * tree.
