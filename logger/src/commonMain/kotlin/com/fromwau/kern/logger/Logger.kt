@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -353,11 +354,24 @@ public class Logger {
         orMendLater {
             previous.retire()
             val _ = endingLists.removeAll { it.hasEnded }
+            if (!previous.hasEnded) endLater(previous)
         }
         orMendLater { publishDraining() }
         orMendLater { forgetReports() }
         if (isMendDue) mend()
         Ok(Unit)
+    }
+
+    /**
+     * Ends the retired [list] after [retireTimeout] whatever its count says. A call is in it for a few steps only, but
+     * on the JVM a full heap can end one without its `finally`, and the count then never gets to zero.
+     */
+    private fun endLater(list: Delivery) {
+        val _ = scope.launchTask(sinkDispatcher()) {
+            delay(retireTimeout)
+            list.isCountOff = true
+            list.endIfRetired()
+        }
     }
 
     /**
@@ -1110,7 +1124,7 @@ private class Delivery(
     private val senders = AtomicInt(0)
     private val isRetired = AtomicBoolean(false)
 
-    /** Whether a log call failed without leaving, so [senders] never gets to zero. A field, as [Logger.isMendDue] is. */
+    /** Whether a log call ended without leaving, so [senders] never gets to zero. A field, as [Logger.isMendDue] is. */
     @Volatile
     @JvmField
     var isCountOff: Boolean = false
