@@ -102,6 +102,10 @@ fails.
 | `failingSince` | when the current run of failures began; null once a write succeeds again      |
 | `lastError`    | the most recent `SinkError`, kept after the sink recovers                     |
 
+While the logger cannot start what writes to a sink, as where no thread can be had, `failingSince` is set too and
+`lastError` is a `Dropped` with a `Thrown` that says why. The entries wait, and once it runs both go back to what they
+were.
+
 An entry counts as `dropped` when one of these loses it:
 
 - a full queue,
