@@ -111,10 +111,7 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
 - Settled, no question: the burst loss of `FileSink` (L4, L5 and the `Wait` recipe in the README), `fields { }` on one
   thread at a time (the fixed form), U+202E (L8).
 - To build without asking:
-  - `flush()` and `close()` on JS and Wasm start a `SuspendingSink`'s send before they return, as the docs and L10 say.
-  - `configure` refuses a `SuspendingSink` wrapped with `by`; today it answers `Ok` and every entry is lost.
   - `shutdown.md`, "On JS and Wasm": correct the sentence on a full pipe on Node, with W2.
-  - `logger-file/README.md` names `DropPolicy.Wait` and links the recipe.
 
 ### After that
 
