@@ -59,8 +59,8 @@ may list and that no other program changes meanwhile. What you exclude is left o
 `exclude` itself spells its name: in another case, with an accent composed otherwise or by a short name such as
 `PROGRA~1`, wherever the folder takes that spelling for it. Two things are not covered:
 
-- Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,
-  a link that spells that name in another way is left out all the same.
+- Another hard link of an excluded file is not excluded. A link that spells its name in another way can fail, and in a
+  folder you may not list so can one by its exact name, if that goes beyond ASCII.
 - In a folder that heeds case, `exclude` by a short name without a `~` leaves nothing out. NTFS on Linux heeds case, and
   a short name there can be set by hand to one without a `~`.
 
