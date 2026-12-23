@@ -5,6 +5,8 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
+import java.io.FileDescriptor
+import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.system.exitProcess
 import kotlin.test.Test
@@ -54,6 +56,9 @@ internal object LoggerLoadingProgram {
         if (!isTrue) print("$what did not work, ")
     }
 
+    /** Prints [MADE] without what a println loads. */
+    private fun sayMade() = FileOutputStream(FileDescriptor.out).write("$MADE\n".toByteArray())
+
     @JvmStatic
     fun main(args: Array<String>) {
         // Uses once what only this program needs, so that none of it is loaded after the mark.
@@ -74,7 +79,9 @@ internal object LoggerLoadingProgram {
         runBlocking { delay(1.milliseconds) }
 
         val logger = if (args.single() == "Log") Log else Logger()
-        println(MADE)
+        sayMade()
+        // As the JDK does with what nothing caught, on a heap that may be full.
+        System.err.println("a line of the program's own")
         val log = logger.tag("app")
         log.i { "to the platform's sink" }
         val _ = logger.configure { LoggerConfig(listOf(plain, retrying, suspending).map(::ConfiguredSink)) }
