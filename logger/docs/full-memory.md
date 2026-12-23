@@ -18,8 +18,12 @@ and end the program with `Log.close()`.
   to you as any other call does, and then nothing is counted.
 - On the JVM a full heap can also end a method halfway once the JIT has compiled it, without its `catch` and `finally`.
   When that hits a log call, the call can, in rare cases, throw an `OutOfMemoryError` at you, whether its entry was
-  queued or not. One entry can be counted as lost though it was written, or not be counted at all, and an entry under
-  `DropPolicy.Wait` can be passed by the next of its thread. No lock of the logger stays taken, and the logger goes on.
+  queued or not. That one entry may then be neither written nor counted, and an entry under `DropPolicy.Wait` can be
+  passed by the next of its thread. No lock of the logger stays taken, and the logger goes on: retries, `flush` and
+  `close` work as before. A `flush` or `close` that was waiting when its thread ended may return later than its timeout,
+  at the next one.
+- On the JVM and Android a removed sink takes the entries of log calls under way for five seconds at most. A call that
+  stands still longer than that before its entry is queued loses it to the removed sink, and that is counted.
 - An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
   without any of them loses it.
 - A `configure` that throws has changed nothing. One that returns `Ok` is in force, even where the memory was too full
