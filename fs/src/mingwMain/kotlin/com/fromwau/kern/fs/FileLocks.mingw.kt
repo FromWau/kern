@@ -84,3 +84,13 @@ public actual fun fileKeyOrNull(path: Path): FileKey? {
     CloseHandle(handle)
     return key
 }
+
+@OptIn(ExperimentalForeignApi::class)
+internal actual fun fileKeyAt(path: Path): FileKey? {
+    val handle = openExisting(path, access = 0u) ?: throw windowsFailure(lastWindowsError(), path)
+    try {
+        return handle.fileKey() ?: throw windowsFailure(lastWindowsError(), path)
+    } finally {
+        CloseHandle(handle)
+    }
+}

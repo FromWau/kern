@@ -18,10 +18,13 @@ open class WalkPastPathMaxTest {
     /** What the walks look things up by, or null to skip them. */
     internal open val lookups: WalkLookups? = SystemLookups
 
-    /** [lookups] where a name in a folder past the limit is taken in any case, or null where none can be. */
-    internal open fun ignoringCase(): WalkLookups? = when {
-        ignoresCaseIn(dir) -> lookups
-        foldersHeldOpen -> IgnoringCase(SystemLookups)
+    /**
+     * [lookups] where a name in a folder past the limit is taken in any case, and a real path has each name as listed
+     * with [tellsListedNames], else as asked for; null where there are none such.
+     */
+    internal open fun ignoringCase(tellsListedNames: Boolean): WalkLookups? = when {
+        ignoresCaseIn(dir) -> lookups?.takeIf { it.tellsListedNames == tellsListedNames }
+        foldersHeldOpen -> IgnoringCase(SystemLookups, tellsListedNames)
         else -> null
     }
 
@@ -158,9 +161,16 @@ open class WalkPastPathMaxTest {
     }
 
     @Test
-    fun `in a folder past PATH_MAX a link that spells what is excluded in another case is excluded`() {
+    fun `in a folder past PATH_MAX a link that spells what is excluded in another case is excluded`() =
+        assertOtherCaseExcluded(tellsListedNames = false)
+
+    @Test
+    fun `where real paths are as listed a link past PATH_MAX that spells what is excluded otherwise is excluded`() =
+        assertOtherCaseExcluded(tellsListedNames = true)
+
+    private fun assertOtherCaseExcluded(tellsListedNames: Boolean) {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
-        val lookups = ignoringCase() ?: return println("skipped: no name is taken in another case here")
+        val lookups = ignoringCase(tellsListedNames) ?: return println("skipped: no name is taken in another case here")
         createDirectoriesRaw(dir / "short" / "Kept")
         (dir / "short" / "Other").writeRaw("other")
         val deep = linkPastPathMax { deepest ->

@@ -99,7 +99,8 @@ internal val pastLimitHere: WalkLookups? =
 class WalkPastPathMaxByPathTest : WalkPastPathMaxTest() {
     override val lookups: WalkLookups? = pastLimitHere?.let(::ByPathLookups)
 
-    override fun ignoringCase(): WalkLookups? = pastLimitHere?.let { ByPathLookups(IgnoringCase(it)) }
+    override fun ignoringCase(tellsListedNames: Boolean): WalkLookups? =
+        pastLimitHere?.let { ByPathLookups(IgnoringCase(it, tellsListedNames)) }
 }
 
 class WalkPastLimitTest {
@@ -221,6 +222,86 @@ class WalkPastLimitTest {
         val seen = root.steps(ByPathLookups(other), exclude = setOf(upper))
         assertEquals(mapOf<Path, Any?>(Path("deep") to SystemCause.NameTooLong), seen)
         assertEquals(WalkSkip.Excluded, root.steps(ByPathLookups(past), exclude = setOf(upper))[Path("deep")])
+    }
+
+    @Test
+    fun `what a folder held open saw is opened as it saw it where its path leads nowhere`() {
+        val past = pastLimitHere ?: return println(NO_FOLDER_HELD)
+        val root = rootWithDeepLink()
+        createDirectoriesRaw(dir / "short" / "Kept")
+        (dir / "short" / "Kept" / "in").writeRaw("in Kept")
+        (dir / "short" / "Other").writeRaw("other")
+        // Looked at after the link too long to follow, so in the root held open, which takes a name in any case.
+        links.make(root / "toFile", Path("..", "short", "OTHER"))
+        links.make(root / "toFolder", Path("..", "short", "KEPT"))
+
+        // Something is excluded, so the walk asks where the file is that a link leads to.
+        createDirectoriesRaw(dir / "excluded")
+
+        for (tellsListedNames in listOf(false, true)) {
+            val lookups = ByPathLookups(IgnoringCase(past, tellsListedNames))
+            val read = root.walkTopDownWith(lookups, Symlinks.Anywhere, setOf(dir / "excluded")).assertSuccess()
+                .mapNotNull { it.getOrNull() as? WalkEntry.File }
+                .associate { it.relative to it.readText().getOrNull() }
+
+            assertEquals("other", read[Path("toFile")])
+            assertEquals("in Kept", read[Path("toFolder", "in")])
+        }
+    }
+
+    @Test
+    fun `a link too long to follow only at its turn is entered by the folder held open that followed it`() {
+        val past = pastLimitHere ?: return println(NO_FOLDER_HELD)
+        val root = dir / "root"
+        createDirectoriesRaw(root)
+        createDirectoriesRaw(dir / "out")
+        (dir / "out" / "f").writeRaw("f")
+        val link = links.make(root / "l", Path("..", "out"))
+        val lookups = TooLongAtItsTurn(ByPathLookups(past), link)
+
+        val seen = root.steps(lookups)
+
+        assertEquals(mapOf(Path("l") to WalkEntry.Folder::class, Path("l", "f") to WalkEntry.File::class), seen)
+        assertEquals(2, lookups.followed)
+        assertEquals(false, lookups.listed, "the link was listed by its path")
+    }
+
+    /** [system], which refuses to follow [link] the second time it is asked to, as too long, but not after. */
+    private class TooLongAtItsTurn(
+        private val system: WalkLookups,
+        private val link: Path,
+    ) : WalkLookups by system {
+        var followed = 0
+            private set
+
+        /** Whether [link] was listed by its path. */
+        var listed = false
+            private set
+
+        private var refuses = false
+
+        override fun resolvedFrom(
+            folder: RealFolder,
+            link: Path,
+        ): Resolved? {
+            if (link != this.link || ++followed != 2) return system.resolvedFrom(folder, link)
+            refuses = true
+            return null
+        }
+
+        override fun realOrNull(path: Path): Path? =
+            if (refuses && path == link) null else system.realOrNull(path)
+
+        override fun info(path: Path): Result<FileInfo, FileError.LookupError> {
+            if (!refuses || path != link) return system.info(path)
+            refuses = false
+            return Err(FileError.Inaccessible(path, SystemCause.NameTooLong, null))
+        }
+
+        override fun list(path: Path): Result<List<Path>, FileError> {
+            if (path == link) listed = true
+            return system.list(path)
+        }
     }
 
     @Test

@@ -26,8 +26,10 @@ internal actual fun fileIdentity(path: Path): FileIdentity? = try {
 }
 
 @InternalKernApi
+internal actual fun fileKeyAt(path: Path): FileKey? = statAt(path, follow = true).fileKey()
+
 public actual fun fileKeyOrNull(path: Path): FileKey? = try {
-    statAt(path, follow = true).fileKey()
+    fileKeyAt(path)
 } catch (_: OsCallFailure) {
     null
 }

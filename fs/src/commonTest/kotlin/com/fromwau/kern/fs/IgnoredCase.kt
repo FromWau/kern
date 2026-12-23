@@ -5,8 +5,10 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.map
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -180,7 +182,7 @@ private val FOLDED_NAMES = listOf(
 
 /** The file system's lookups by path, but none that tells a file by its key, which is [key] for each. */
 private class ByPathWithoutKeys(private val key: FileKey? = null) : ByPath() {
-    override fun ownKeyOrNull(path: Path): FileKey? = key
+    override fun ownKey(path: Path) = Ok(key)
 }
 
 /** The keys of a file system that numbers what is there anew by each spelling, as sshfs does. */
@@ -193,14 +195,14 @@ private class KeysBySpelling {
 private class ByPathKeyedBySpelling : ByPath() {
     private val keys = KeysBySpelling()
 
-    override fun ownKeyOrNull(path: Path): FileKey? = SystemLookups.ownKeyOrNull(path)?.let { keys.of(path) }
+    override fun ownKey(path: Path) = SystemLookups.ownKey(path).map { key -> key?.let { keys.of(path) } }
 }
 
 /** The held folders of such a file system, each at the spelling it was opened by. */
 private class HeldKeyedBySpelling : WalkLookups by SystemLookups {
     private val keys = KeysBySpelling()
 
-    override fun ownKeyOrNull(path: Path): FileKey? = SystemLookups.ownKeyOrNull(path)?.let { keys.of(path) }
+    override fun ownKey(path: Path) = SystemLookups.ownKey(path).map { key -> key?.let { keys.of(path) } }
 
     override fun openFolder(
         path: Path,
@@ -390,14 +392,14 @@ internal fun assertOnlyADoubtfulLinkFails(dir: Path) {
             return Err(FileError.Inaccessible(path, SystemCause.Denied, null))
         }
 
-        override fun ownKeyOrNull(path: Path): FileKey? = keyOf(path)
+        override fun ownKey(path: Path) = Ok(keyOf(path))
     }
     try {
         val excluded = "to-secret ${WalkSkip.Excluded}"
         val hard = if (hardLinks) listOf("to-hARD failed") else emptyList()
         // Any name beyond ASCII may be a spelling of the excluded file, whatever its key.
         val keyed = listOf("to-OTHER read") + hard + listOf(excluded, "to-Ünlü failed")
-        assertEquals(keyed, walked(Unlistable(SystemLookups::ownKeyOrNull)))
+        assertEquals(keyed, walked(Unlistable(SystemLookups::keyOrNull)))
         val keyless = listOf("to-OTHER read") + hard + listOf("to-secret failed", "to-Ünlü failed")
         for (key in listOf(null, FileKey(1, 0))) assertEquals(keyless, walked(Unlistable { key }), "key $key")
     } finally {

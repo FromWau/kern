@@ -115,7 +115,7 @@ internal object TwoNames : WalkLookups by SystemLookups {
 
     override fun ownInfo(path: Path) = SystemLookups.ownInfo(path.plain())
 
-    override fun ownKeyOrNull(path: Path): FileKey? = SystemLookups.ownKeyOrNull(path.plain())
+    override fun ownKey(path: Path) = SystemLookups.ownKey(path.plain())
 
     override fun openFolder(
         path: Path,

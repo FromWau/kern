@@ -91,8 +91,8 @@ import kotlin.time.Instant
  * @return the entries; [FileError.NotFound] or [FileError.Inaccessible] when the root cannot be looked up or listed,
  *   [FileError.UnlistableName] when it holds a name this runtime cannot list, as on wasmtime,
  *   [FileError.NotRegularFile] when it is a FIFO, device or socket, [FileError.NotADirectory] when a folder root was
- *   swapped for a file before it could be listed, or what [realPath] answers for a folder in [exclude] that is there
- *   but cannot be resolved.
+ *   swapped for a file before it could be listed, or what [realPath] answers for a path in [exclude] that is there
+ *   but cannot be resolved, or whose folder fails to be listed for its spelling there, other than for permission.
  */
 public fun Path.walkTopDown(
     symlinks: Symlinks = Symlinks.Inside,
@@ -146,20 +146,21 @@ private fun Set<Path>.realPaths(
     linksByPlace: Boolean,
 ): Result<Set<Path>, FileError> {
     val places = mutableSetOf<Path>()
-    val asGiven = mutableMapOf<WalkLookups, MutableSet<Path>>()
-    val spelling = ListedSpelling(lookups) { lookups.realOrNull(root) ?: root }
+    val asGiven = mutableMapOf<WalkLookups, MutableMap<Path, Path>>()
+    val spelling = ListedSpelling(lookups, tellsAll = true) { lookups.realOrUntold(root) ?: root }
     for (path in this) {
         val direct = lookups.excludedPlaces(path, spelling, linksByPlace)
         val past = if (direct.isTooLong()) lookups.pastLimitFor(path) else null
         when (val resolved = past?.excludedPlaces(path, spelling, linksByPlace) ?: direct) {
             is Result.Success -> {
                 places += resolved.value.places
-                asGiven.getOrPut(past ?: lookups) { mutableSetOf() } += resolved.value.asGiven
+                resolved.value.asGiven.associateWithTo(asGiven.getOrPut(past ?: lookups) { mutableMapOf() }) { path }
             }
-            is Result.Error -> if (resolved.error !is FileError.NotFound) return resolved
+            is Result.Error -> if (resolved.error !is FileError.NotFound) return Err(resolved.error.about(path))
         }
     }
-    return Ok(places + asGiven.flatMap { (val by = key, val given = value) -> by.spellingsOf(given) })
+    for ((val by = key, val given = value) in asGiven) places += by.spellingsOf(given).getOrElse { return Err(it) }
+    return Ok(places)
 }
 
 /** Where [path], to be left out of a walk, is; with [linksByPlace] a symlink there is not followed. */
@@ -226,8 +227,11 @@ internal interface WalkLookups {
         link: Path,
     ): Resolved? = null
 
-    /** What tells what is at [path] itself from any other file, or null for a link or where that cannot be told. */
-    fun ownKeyOrNull(path: Path): FileKey? = null
+    /**
+     * What tells what is at [path] itself from any other file: null for a link, for nothing, or where the system has no
+     * such key. A lookup that failed is never read as none, which would tell an excluded file from itself.
+     */
+    fun ownKey(path: Path): Result<FileKey?, FileError.LookupError> = Ok(null)
 
     /** The real path of [path], as [Path.realPath] answers it. */
     fun realPath(path: Path): Result<Path, FileError.LookupError>
@@ -295,8 +299,15 @@ internal object SystemLookups : WalkLookups {
         toList: Boolean,
     ): OpenFolder? = com.fromwau.kern.fs.openFolder(path, followLast, toList)
 
-    // A link's key is that of what it leads to on some systems.
-    override fun ownKeyOrNull(path: Path): FileKey? = if (isLink(path) == Ok(false)) fileKeyOrNull(path) else null
+    override fun ownKey(path: Path): Result<FileKey?, FileError.LookupError> {
+        // A link's key is that of what it leads to on some systems.
+        if (isLink(path).getOrElse { return Err(it) }) return Ok(null)
+        return try {
+            Ok(fileKeyAt(path))
+        } catch (e: Exception) {
+            if (e.ioCause() == SystemCause.NotFound) Ok(null) else Err(path.lookupFailure(e))
+        }
+    }
 
     override fun realPath(path: Path): Result<Path, FileError.LookupError> = path.realPath()
 

@@ -35,7 +35,8 @@ class WalkPastPathMaxThroughFfiTest : WalkPastPathMaxTest() {
 
     override val lookups: WalkLookups? = past?.let { ByPathLookups(it, pathMax) }
 
-    override fun ignoringCase(): WalkLookups? = past?.let { ByPathLookups(IgnoringCase(it), pathMax) }
+    override fun ignoringCase(tellsListedNames: Boolean): WalkLookups? =
+        past?.let { ByPathLookups(IgnoringCase(it, tellsListedNames), pathMax) }
 
     @AfterTest
     fun cleanUpProbe() {
@@ -225,6 +226,7 @@ private fun fakeDarwin(
     """(() => {
         const wide = arch === 'x64' ? '\u0024INODE64' : '';
         const PATH_MAX = 1024, LINUX_PATH_MAX = 4096, EIO = 5, ENAMETOOLONG = 36;
+        const { O_DIRECTORY, O_NOFOLLOW } = fs.constants;
         const bigint = { bigint: true }, bytes = { encoding: 'buffer' };
         const open = new Set(), streams = new Map();
         let errno = 0;
@@ -274,12 +276,12 @@ private fun fakeDarwin(
         const functions = {
             openat: (folder, path, flags) => answer(() => {
                 if (scenario === 'throws') throw refused(EIO);
-                const known = [[0x4, 0x800], [0x100, 0x20000], [0x100000, 0x10000], [0x1000000, 0x80000],
+                const known = [[0x4, 0x800], [0x100, O_NOFOLLOW], [0x100000, O_DIRECTORY], [0x1000000, 0x80000],
                     [0x40000000, 0x200000]];
                 let own = 0, left = flags;
                 for (const [darwin, linux] of known) if (flags & darwin) { own |= linux; left &= ~darwin }
                 if (left !== 0) throw new Error('flags unknown to macOS: ' + left.toString(16));
-                if (scenario === 'follows links') own &= ~0x20000;
+                if (scenario === 'follows links') own &= ~O_NOFOLLOW;
                 const fd = fs.openSync(at(folder, path, !(flags & 0x100)), own);
                 open.add(fd);
                 return fd;
