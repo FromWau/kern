@@ -331,6 +331,25 @@ class FileRollingTest {
     }
 
     @Test
+    fun `a new log another user is making as this sink rolls is waited for without a report`() {
+        var opens = 0
+        val sink = sink(lines = 1) { path ->
+            if (opens++ != 1) return@sink path.openAppend()
+            path.openAppend().assertSuccess().close()
+            Err(failed)
+        }
+        sink.log(1).assertSuccess()
+
+        sink.log(2).assertSuccess()
+        time += FILE_CHECK_INTERVAL
+        sink.log(3).assertSuccess()
+        sink.close().assertSuccess()
+
+        assertEquals(listOf(listOf(3), listOf(1, 2)), messages())
+        assertEquals(emptyList(), reports)
+    }
+
+    @Test
     fun `a moved file that is deleted before a new one can be opened loses no line of the last look`() {
         var fails = false
         val sink = sink(lines = 1) { path -> if (fails) Err(failed) else path.openAppend() }

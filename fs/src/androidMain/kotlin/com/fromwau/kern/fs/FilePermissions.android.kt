@@ -48,6 +48,19 @@ internal actual fun groupOf(path: Path): Int = byOsOrNio(
     nio = ::nioGroupOf,
 )
 
+internal actual fun accessListOf(path: Path): AccessList? {
+    val text = path.toStringOrNull() ?: return unreadAccessList
+    return try {
+        accessListOf(Os.getxattr(text, ACCESS_LIST_ATTRIBUTE))
+    } catch (e: ErrnoException) {
+        if (e.errno == OsConstants.ENODATA || e.errno == OsConstants.ENOTSUP || e.errno == OsConstants.EOPNOTSUPP) {
+            null
+        } else {
+            unreadAccessList
+        }
+    }
+}
+
 internal actual fun setGroupOf(
     path: Path,
     group: Int,

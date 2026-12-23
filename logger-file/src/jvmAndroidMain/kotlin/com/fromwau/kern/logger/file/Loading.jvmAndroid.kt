@@ -1,0 +1,193 @@
+package com.fromwau.kern.logger.file
+
+import com.fromwau.kern.fs.AppendFile
+import com.fromwau.kern.fs.AppendState
+import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.FileInfo
+import com.fromwau.kern.fs.FileLock
+import com.fromwau.kern.fs.fileKeyOrNull
+import com.fromwau.kern.fs.info
+import com.fromwau.kern.fs.list
+import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.fs.tryLock
+import com.fromwau.kern.fs.tryLockOwnerOnly
+import com.fromwau.kern.fs.writer
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.logger.LogEntry
+import com.fromwau.kern.logger.LogFormat
+import com.fromwau.kern.logger.LogLevel
+import com.fromwau.kern.logger.SinkConfig
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.result.getOrNull
+import com.fromwau.kern.result.map
+import com.fromwau.kern.result.onSuccess
+import java.nio.file.Files
+import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+
+/**
+ * The name of this process, a file of the process's own that Linux always has and that no name can be made beside or
+ * below. It is opened and locked here, never written.
+ */
+private const val OWN_FOLDER = "/proc/self"
+private const val OWN_FILE = "comm"
+
+/** On JDK 27, loading keeps 1.7 MB of the heap. The rest is for what it lets go of, and for other threads meanwhile. */
+private const val LOADING_HEAP = 8 * 1024 * 1024
+
+private const val LOADING_STACK = 1024 * 1024L
+
+private const val LOADING_MILLIS = 5_000L
+
+@Volatile
+private var loading: LoadingThread? = null
+
+// A field, or the compiler could leave out an array that nothing reads.
+@Volatile
+private var heapRoom: ByteArray? = null
+
+internal actual fun loadFileSink() {
+    if (Thread.currentThread() is LoadingThread) return
+    try {
+        loadingThread().join(LOADING_MILLIS)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+    } catch (_: OutOfMemoryError) {
+        // No room to load anything now, so the next sink made tries again.
+    }
+}
+
+@Synchronized
+private fun loadingThread(): LoadingThread = loading?.takeUnless { it.hasFailed } ?: run {
+    heapRoom = ByteArray(LOADING_HEAP)
+    heapRoom = null
+    LoadingThread().also {
+        it.start()
+        loading = it
+    }
+}
+
+// A thread of its own, so a small stack or a file system that does not answer costs the caller no more than the wait.
+private class LoadingThread : Thread(null, null, "kern-logger-file-loading", LOADING_STACK) {
+    @Volatile
+    var hasFailed = false
+        private set
+
+    init {
+        isDaemon = true
+    }
+
+    override fun run() {
+        try {
+            rehearse()
+        } catch (_: Throwable) {
+            hasFailed = true
+        }
+    }
+}
+
+/** Writes, rolls, reopens and fails with sinks of its own, whose files are [OWN_FILE] and names that cannot be made. */
+private fun rehearse() {
+    val own = Path("$OWN_FOLDER/$OWN_FILE")
+    // An open makes a file that is missing, so there is none without this one.
+    if (own.info().getOrNull() == null) return
+    // What a move and a missing log need, as nothing is moved here.
+    val _ = StandardCopyOption.ATOMIC_MOVE
+    val _ = HostOs.Other
+    val _ = own.list()
+    val _ = Files.readAllBytes(Paths.get("$OWN_FOLDER/$OWN_FILE"))
+    val _ = fileKeyOrNull(Path("$OWN_FOLDER/log"))
+    val _ = Path("$OWN_FOLDER/log").openAppend()
+    use(FileSink(own, rolling = EVERY_LINE), listOf(own::tryLock, own::tryLockOwnerOnly))
+    use(FileSink(own / "log"))
+    val writer = Path(OWN_FOLDER).writer(create = false).getOrNull() ?: return
+    writer.use {
+        val locks = listOf({ it.tryLock(OWN_FILE) }, { it.tryLockOwnerOnly(OWN_FILE) })
+        use(FileSink(it, OWN_FILE, LogFormat.JSON, rolling = EVERY_LINE), locks)
+        use(FileSink(it, "$OWN_FILE/log"))
+    }
+}
+
+private val EVERY_LINE = Rolling(maxBytes = 1, keep = 1)
+
+private fun use(
+    sink: FileSink,
+    locks: List<() -> Result<FileLock, FileError>> = emptyList(),
+) {
+    val open = sink.openFile
+    val time = TestTimeSource()
+    var state = AppendState.Same
+    var refusal: FileError? = null
+    sink.timeSource = time
+    sink.report = {}
+    sink.openFile = { path, privately -> open(path, privately).map { UnwrittenFile(it, { state }, { refusal }) } }
+    sink.rollCalls = UnmovedLog(sink.rollCalls, locks)
+    val entries = listOf(LogEntry(Clock.System.now(), "kern.logger", LogLevel.INFO, "loading"))
+    val _ = sink.writeBatch(entries, SinkConfig())
+    state = AppendState.Deleted
+    time += 1.seconds
+    val _ = sink.writeBatch(entries, SinkConfig())
+    refusal = FileError.Closed(sink.path)
+    val _ = sink.writeBatch(entries, SinkConfig())
+    refusal = null
+    val _ = sink.writeBatch(entries, SinkConfig())
+    val _ = sink.close()
+}
+
+/** [file], whose [append] writes nothing and fails with [refusal], and whose state is [shown] once it was looked up. */
+private class UnwrittenFile(
+    private val file: AppendFile,
+    private val shown: () -> AppendState,
+    private val refusal: () -> FileError?,
+) : AppendFile by file {
+    override fun append(bytes: ByteArray): EmptyResult<FileError> =
+        refusal()?.let { Err(it) } ?: file.append(ByteArray(0))
+
+    override fun state(): Result<AppendState, FileError> = file.state().map { shown() }
+
+    // Linux has nothing to force to disk here and refuses to.
+    override fun finish(): EmptyResult<FileError> {
+        val _ = file.finish()
+        return Ok(Unit)
+    }
+}
+
+/** A log that is never empty, looked up as [calls] does, and that no roll moves. */
+private class UnmovedLog(
+    private val calls: RollCalls,
+    private val locks: List<() -> Result<FileLock, FileError>>,
+) : RollCalls by calls {
+    private var isMoved = false
+
+    override fun info(number: Int): Result<FileInfo, FileError> = calls.info(number).flatMap { found ->
+        if (!isMoved || number != 0) return@flatMap Ok(found.copy(size = 1))
+        isMoved = false
+        Err(FileError.NotFound(Path(OWN_FILE)))
+    }
+
+    override fun files(): Result<NumberedFiles, FileError> = calls.files().map { Files(it) }
+
+    private inner class Files(private val files: NumberedFiles) : NumberedFiles by files {
+        override fun move(
+            from: Int,
+            to: Int,
+        ): EmptyResult<FileError> {
+            isMoved = true
+            return Ok(Unit)
+        }
+
+        override fun tryLock(): Result<FileLock, FileError> {
+            (val shared = first, val ownerOnly = second) = locks[0] to locks[1]
+            ownerOnly().onSuccess { it.close() }
+            return shared()
+        }
+    }
+}

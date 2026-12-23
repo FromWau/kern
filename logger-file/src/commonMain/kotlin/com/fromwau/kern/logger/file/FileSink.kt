@@ -4,11 +4,13 @@ import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.AppendState
 import com.fromwau.kern.fs.FileAccess
 import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.Writer
 import com.fromwau.kern.fs.access
 import com.fromwau.kern.fs.giveAccess
 import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.fs.openAppendPrivately
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.BatchSink
 import com.fromwau.kern.logger.CheckedSink
 import com.fromwau.kern.logger.DropPolicy
@@ -109,6 +111,10 @@ public class FileSink(
     override val drop: DropPolicy = DropPolicy.LeastSevere,
     public val rolling: Rolling? = null,
 ) : BatchSink, CheckedSink {
+    init {
+        loadFileSink()
+    }
+
     /**
      * Appends each entry to the file [name] below [writer]'s root, through [writer], as the way for an app's own log in
      * one of its folders: the folders on the way keep to the writer's root, and a symlink planted at [name] is
@@ -153,6 +159,7 @@ public class FileSink(
     internal var openFile: (path: Path, privately: Boolean) -> Result<AppendFile, FileError> =
         { path, privately -> if (privately) path.openAppendPrivately() else path.openAppend() }
     internal var rollCalls: RollCalls = PathRollCalls(path)
+    internal var report: (String) -> Unit = ::reportBySink
 
     // A private writer keeps every file to its owner, whatever someone did to the last one.
     private var carriesAccess = true
@@ -167,8 +174,9 @@ public class FileSink(
     private val render = lineRenderer(format)
     private var file: AppendFile? = null
 
-    // Set whenever a file is opened, and read only while one is.
-    private lateinit var nextCheck: TimeMark
+    // Until when the path is trusted to name the open file. Null has it looked up before the next write, as when a
+    // full heap stopped an open halfway.
+    private var nextCheck: TimeMark? = null
 
     // How large the open file is, kept only for rolling: looked up with each check of the path, and counted in between.
     private var size = 0L
@@ -182,6 +190,9 @@ public class FileSink(
 
     // Since when another sink holds the lock a roll takes. A roll needs it for far less than a second.
     private var busySince: TimeMark? = null
+
+    // Since when the log that follows the open file is there but does not let this user in.
+    private var deniedSince: TimeMark? = null
 
     // Set once the open file was moved to its number but no new one could be opened, so it is still the one written.
     private var rolledAway = false
@@ -431,11 +442,27 @@ public class FileSink(
     /** Opens a new file at [path] in place of [handle], which was moved to its number and is written on until then. */
     private fun openNext(handle: AppendFile): Result<AppendFile, FileError> {
         noteAccess(handle)
-        val next = openPath().getOrElse { return putOff(handle, it) }
+        val next = openPath().getOrElse { error ->
+            if (!isBeingMade(error)) return putOff(handle, error)
+            nextRoll = timeSource.markNow() + FILE_CHECK_INTERVAL
+            return Ok(handle)
+        }
         val failure = closeHandle()
         hold(next)
         rollFailing = false
         return if (failure == null) Ok(next) else Err(failure)
+    }
+
+    /**
+     * Whether [error] says that the log at the path is still being made, so that the moved file is written on to. A
+     * process of another user opens it to this one only once it is there. For a second at most: a log that stays closed
+     * to this user is an error like any other.
+     */
+    private fun isBeingMade(error: FileError): Boolean {
+        val isDenied = error is FileError.WriteFailed && error.cause == SystemCause.Denied
+        if (!isDenied || rollCalls.info(number = 0) is Result.Error) return false
+        val since = deniedSince ?: timeSource.markNow().also { deniedSince = it }
+        return since.elapsedNow() < ROLL_RETRY_INTERVAL
     }
 
     /** Leaves the roll that failed with [error] for later and writes on to [handle]. */
@@ -444,7 +471,7 @@ public class FileSink(
         error: FileError,
     ): Result<AppendFile, FileError> {
         nextRoll = timeSource.markNow() + ROLL_RETRY_INTERVAL
-        if (!rollFailing) reportBySink("could not roll its file, so it writes on to it and tries again later: $error")
+        if (!rollFailing) report("could not roll its file, so it writes on to it and tries again later: $error")
         rollFailing = true
         return Ok(handle)
     }
@@ -463,7 +490,9 @@ public class FileSink(
 
     /** Who could reach the log before this sink: a stop in the middle of a roll leaves it at number 1. */
     private fun accessBefore(): FileAccess? {
-        val rolled = if (limit != null) rollCalls.info(number = 1).getOrNull() else null
+        val there = if (limit != null) rollCalls.info(number = 1).getOrNull() else null
+        // Anything but a file there is no log that was rolled.
+        val rolled = there?.takeIf { it.type == FileType.Regular }
         // Its file tells the group too, but may not be this user's to open.
         return rolled?.permissions?.let { rollCalls.openRolled().getOrNull()?.use { it.access() } ?: FileAccess(it) }
     }
@@ -474,9 +503,11 @@ public class FileSink(
 
     private fun hold(opened: AppendFile) {
         file = opened
+        nextCheck = null
         noteAccess(opened)
         nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
         busySince = null
+        deniedSince = null
         size = 0
         measure()
     }
@@ -586,7 +617,7 @@ public class FileSink(
         file?.let { open ->
             val opensNext = rolledAway && mayRoll()
             // The rest of a cut line may go only into the file it began in, so that is checked every time.
-            if (cut == null && !opensNext && nextCheck.hasNotPassedNow()) return Ok(open)
+            if (cut == null && !opensNext && nextCheck?.hasNotPassedNow() == true) return Ok(open)
             val looked = open.state()
             val state = looked.getOrNull()
             // Once deleted, the moved file is left as any other deleted one, or what is written to it is lost.
@@ -603,6 +634,7 @@ public class FileSink(
                 nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
                 return Ok(open)
             }
+            if (state == AppendState.Moved) return follow(open)
             if (cut != null) forgetRest()
             settleKept(state)
             closeHandle()?.let { return Err(it) }
@@ -611,6 +643,21 @@ public class FileSink(
         val opened = openPath()
         if (opened is Result.Success) hold(opened.value)
         return opened
+    }
+
+    /** Opens the log that follows [moved], which was moved away, or answers [moved] while that is being made. */
+    private fun follow(moved: AppendFile): Result<AppendFile, FileError> {
+        noteAccess(moved)
+        val opened = openPath()
+        settleKept(AppendState.Moved)
+        if (opened is Result.Error && isBeingMade(opened.error)) {
+            nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
+            return Ok(moved)
+        }
+        if (cut != null) forgetRest()
+        val failure = closeHandle()
+        if (opened is Result.Success) hold(opened.value)
+        return if (failure == null) opened else Err(failure)
     }
 
     // A lookup that fails cannot tell whether the file was moved, so it is kept and asked again next time.

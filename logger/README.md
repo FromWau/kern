@@ -140,6 +140,9 @@ log.i("count" to files.size, "ms" to elapsed.inWholeMilliseconds, "cached" to tr
 | an array, a collection or a map                   | its contents: `"[1, 2]"` | `ids=[1, 2]` |
 | anything else                                     | its `toString()`         | the same     |
 
+On JS a whole number is written without its fraction, `1.0` as `1`, `-0.0` as `0` and `1.0E21` as `1e+21`, since
+Kotlin/JS has one number type for them all.
+
 A value is turned into text when the sink writes the entry, on that sink's worker, so pass values that will not change,
 such as a copy of a list rather than the list itself.
 

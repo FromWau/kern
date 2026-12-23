@@ -235,9 +235,10 @@ a class that first loads without room can stay broken until the process ends. Wh
   very first use. Each use of it then throws.
 - `LogFormat`, and with it every logger, when code names it on a full stack before the program has made any logger.
 - A class of a sink, of your message block, of a library or of the JDK that first loads just then, which the logger
-  cannot mend. A sink that needs it, a `FileSink` too, fails on every entry and says so in `health.lastError`. Where
-  that class is of `kotlin.time`, entries on the JVM and Android carry the year 1970, and on JS nothing can be logged
-  any more.
+  cannot mend. A sink that needs it fails on every entry and says so in `health.lastError`. Where that class is of
+  `kotlin.time`, entries on the JVM and Android carry the year 1970, and on JS nothing can be logged any more.
+- A `FileSink` too, but only one made without 8 MB of free memory, or on a system without `/proc`. Any other has all it
+  needs loaded by the time it is made. For the first of a program that takes a few tenths of a second.
 - The thread of the coroutine library that ends every `delay` and `withTimeout` of a program on the JVM or Android.
   `flush`, `close`, `awaitFlushed` and `awaitClosed` still return by their timeout. A failed write under `Retry`, and a
   `SuspendingSink` that waits for more entries, then go on only at the next `flush` or `close`. A `send` that hangs is

@@ -9,3 +9,7 @@ internal actual fun copyAttributes(
     from: Path,
     to: Path,
 ): Boolean = true
+
+// Apple's lists do not change what the mode says of the group. One that denies someone is not seen: the call that reads
+// it is in no binding of Kotlin/Native's.
+internal actual fun accessListOf(descriptor: Int): AccessList? = null

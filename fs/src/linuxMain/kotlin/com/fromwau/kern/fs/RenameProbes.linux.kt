@@ -9,13 +9,16 @@ import com.fromwau.kern.path.cPath
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.set
+import platform.linux.SYS_fgetxattr
 import platform.linux.SYS_getxattr
 import platform.linux.SYS_listxattr
 import platform.linux.SYS_removexattr
 import platform.linux.SYS_setxattr
+import platform.posix.ENODATA
 import platform.posix.ENOTSUP
 import platform.posix.errno
 import platform.posix.syscall
@@ -59,4 +62,12 @@ private class XattrStore(private val path: Path) : AttributeStore {
 
     override fun remove(name: OsString): Boolean =
         memScoped { syscall(SYS_removexattr.toLong(), cPath(path), cName(name)) == 0L }
+}
+
+internal actual fun accessListOf(descriptor: Int): AccessList? = memScoped {
+    val size = syscall(SYS_fgetxattr.toLong(), descriptor.toLong(), ACCESS_LIST_ATTRIBUTE.cstr, 0L, 0L)
+    if (size < 0L) return@memScoped if (errno == ENODATA || errno == ENOTSUP) null else unreadAccessList
+    val value = allocArray<ByteVar>(size.coerceAtLeast(1L))
+    val read = syscall(SYS_fgetxattr.toLong(), descriptor.toLong(), ACCESS_LIST_ATTRIBUTE.cstr, value, size)
+    if (read < 0L) unreadAccessList else accessListOf(value.readBytes(read.toInt()))
 }

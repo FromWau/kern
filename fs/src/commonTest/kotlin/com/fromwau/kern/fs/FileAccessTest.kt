@@ -86,12 +86,15 @@ class FileAccessTest {
         (dir / "new").delete().assertSuccess()
     }
 
-    /** A file of group 1, which can be given only the group [mayHave]. */
-    private class Fake(private val mayHave: Int?) : AccessedFile {
+    /** A file of group 1 with the access control list [list], which can be given only the group [mayHave]. */
+    private class Fake(
+        private val mayHave: Int?,
+        private val list: AccessList? = null,
+    ) : AccessedFile {
         var group = 1
         var bits = OWNER_READ_WRITE
 
-        override fun readAccess() = FileAccess(Permissions(bits), group)
+        override fun readAccess() = FileAccess(Permissions(bits), group, list)
 
         override fun changeGroup(group: Int): Boolean = (group == mayHave).also { if (it) this.group = group }
 
@@ -118,6 +121,41 @@ class FileAccessTest {
                 assertEquals(Permissions(old) to group, Permissions(taken.bits) to taken.group)
             }
         }
+    }
+
+    @Test
+    fun `a list that cannot be read or made out lets only the owner in`() {
+        val bytes = accessListBytes(group = 0b100, user = 0b100, mask = 0b100)
+        for (unknown in listOf(byteArrayOf(), bytes.copyOf(bytes.size - 1), bytes.copyOf().also { it[0] = 3 })) {
+            val access = FileAccess(Permissions(0b110_100_100), group = 1, accessListOf(unknown))
+            val taken = Fake(mayHave = null).apply { takeAccess(access) }
+
+            assertEquals(Permissions(OWNER_READ_WRITE), Permissions(taken.bits))
+        }
+    }
+
+    @Test
+    fun `a user the old list kept out does not get in through a group named in the list of the folder`() {
+        val staff = AccessList.Named(isGroup = true, id = 7)
+        val bob = AccessList.Named(isGroup = false, id = 8)
+        val old = AccessList(group = 0, named = mapOf(staff to 0b100, bob to 0))
+        val taken = Fake(mayHave = null, AccessList(group = 0, named = mapOf(staff to 0b100)))
+
+        taken.takeAccess(FileAccess(Permissions(0b110_100_000), group = 1, old))
+
+        assertEquals(Permissions(OWNER_READ_WRITE), Permissions(taken.bits))
+    }
+
+    @Test
+    fun `a list gives its own group what the mask lets it`() {
+        val access = FileAccess(
+            Permissions(0b110_100_000),
+            group = 1,
+            accessListOf(accessListBytes(group = 0b110, user = 0b111, mask = 0b100)),
+        )
+        val taken = Fake(mayHave = null).apply { takeAccess(access) }
+
+        assertEquals(Permissions(0b110_100_000), Permissions(taken.bits))
     }
 
     @Test

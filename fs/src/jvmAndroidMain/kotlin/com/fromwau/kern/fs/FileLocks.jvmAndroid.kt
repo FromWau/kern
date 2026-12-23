@@ -46,12 +46,14 @@ internal fun tryOsLock(
     }
     // Before the lock is taken, which closing any other descriptor of the file would drop.
     reach.close()
+    // Made ahead: on a full heap it could not be made once the lock is taken.
+    val held = OsLock.Held(key) { opened.close() }
     val outcome = try {
         when {
             // Deleted again while it was opened by its name, so another claimant is at work on it.
             key == null -> OsLock.Busy(holderPid = null)
             // A null tryLock means another process holds it. java.nio exposes no F_GETLK, so it cannot be named.
-            opened.tryLock() != null -> null
+            opened.tryLock() != null -> held
             else -> OsLock.Busy(holderPid = null)
         }
     } catch (_: OverlappingFileLockException) {
@@ -59,16 +61,19 @@ internal fun tryOsLock(
         OsLock.Busy(holderPid = currentProcessIdOrNull())
     } catch (e: Exception) {
         OsLock.Failed(e)
+    } catch (e: Error) {
+        // Such as a full heap once the lock is taken, which no one but this could let go.
+        opened.close()
+        throw e
     }
-    if (outcome != null) {
+    if (outcome !== held) {
         try {
             opened.close()
         } catch (_: Exception) {
             // No lock was taken, so a close that fails leaves nothing held.
         }
-        return outcome
     }
-    return OsLock.Held(key) { opened.close() }
+    return outcome
 }
 
 /** [lockFile] opened to be locked, again while it is replaced; throws [ReplacedMeanwhile] when that keeps happening. */

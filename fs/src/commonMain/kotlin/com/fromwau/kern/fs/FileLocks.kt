@@ -325,7 +325,26 @@ internal fun Path.attemptLock(
     shown: (FileError) -> FileError = { it },
     osLock: () -> OsLock,
 ): Result<FileLock, FileError> {
-    if (!tryEnterGate(gate)) return Err(FileError.LockBusy(this, currentProcessIdOrNull(), waited = Duration.ZERO))
+    val entered = enterGate(gate)
+        ?: return Err(FileError.LockBusy(this, currentProcessIdOrNull(), waited = Duration.ZERO))
+    var held: OsLock.Held? = null
+    try {
+        return attemptInGate(entered, unopened, shown) { osLock().also { held = it as? OsLock.Held } }
+    } catch (e: Throwable) {
+        // Such as a full heap: no one was handed the lock, so no one else could let it go.
+        held?.releaseQuietly()
+        entered.leave()
+        throw e
+    }
+}
+
+/** [attemptLock] once this process's gate is [entered]. */
+private fun Path.attemptInGate(
+    entered: HeldGate,
+    unopened: (lockFile: Path, failure: Exception) -> FileError,
+    shown: (FileError) -> FileError,
+    osLock: () -> OsLock,
+): Result<FileLock, FileError> {
     repeat(LOCK_FILE_SWAPS) {
         val os = try {
             osLock()
@@ -339,7 +358,7 @@ internal fun Path.attemptLock(
                         try {
                             os.release()
                         } finally {
-                            leaveGate(gate)
+                            entered.leave()
                         }
                     },
                 )
@@ -347,14 +366,14 @@ internal fun Path.attemptLock(
             os.releaseQuietly()
             return@repeat
         }
-        leaveGate(gate)
+        entered.leave()
         return when (os) {
             is OsLock.Busy -> Err(FileError.LockBusy(this, os.holderPid, waited = Duration.ZERO))
             is OsLock.NotOpened -> Err(unopened(this, os.failure))
             is OsLock.Failed -> Err(lockFailed(this, os.failure))
         }
     }
-    leaveGate(gate)
+    entered.leave()
     return Err(FileError.LockBusy(this, holderPid = null, waited = Duration.ZERO))
 }
 
@@ -499,18 +518,27 @@ private fun Path.gateName(): Path = try {
  * lock table, so the held paths are one set swapped atomically.
  */
 @OptIn(ExperimentalAtomicApi::class)
-private val heldLockFiles = AtomicReference<Set<Path>>(emptySet())
+private val heldGates = AtomicReference<List<HeldGate>>(emptyList())
 
+/** One lock file this process is inside, until it [leaves][leave]. */
 @OptIn(ExperimentalAtomicApi::class)
-private fun tryEnterGate(gate: Path): Boolean {
-    while (true) {
-        val held = heldLockFiles.load()
-        if (gate in held) return false
-        if (heldLockFiles.compareAndSet(held, held + gate)) return true
-    }
+private class HeldGate(val lockFile: Path) {
+    private val left = AtomicBoolean(false)
+
+    val isHeld: Boolean get() = !left.load()
+
+    /** Takes no memory, so a lock is let go on a full heap too; the next to enter any gate drops this one. */
+    fun leave() = left.store(true)
 }
 
+/** Enters the gate of the lock file [gate], or answers null while something in this process is inside. */
 @OptIn(ExperimentalAtomicApi::class)
-private fun leaveGate(gate: Path) {
-    heldLockFiles.update { it - gate }
+private fun enterGate(gate: Path): HeldGate? {
+    val entered = HeldGate(gate)
+    while (true) {
+        val known = heldGates.load()
+        val held = known.filter { it.isHeld }
+        if (held.any { it.lockFile == gate }) return null
+        if (heldGates.compareAndSet(known, held + entered)) return entered
+    }
 }

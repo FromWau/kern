@@ -10,7 +10,18 @@ kotlin {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
     }
 
+    // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf
+    // under it. Re-applying it before the custom sets below keeps both.
+    applyDefaultHierarchyTemplate()
+
     sourceSets {
+        // JVM and Android load a class at its first use, which a full heap can break for good.
+        val jvmAndroidMain = create("jvmAndroidMain") {
+            dependsOn(commonMain.get())
+        }
+        jvmMain.get().dependsOn(jvmAndroidMain)
+        androidMain.get().dependsOn(jvmAndroidMain)
+
         commonMain.dependencies {
             // Lines written as UTF-8 as every kern module writes text.
             implementation(project(":text"))

@@ -40,6 +40,9 @@ internal expect fun holdFile(
 /** The number of the group of what [path] reaches, following symlinks; throws when it cannot be read. */
 internal expect fun groupOf(path: Path): Int
 
+/** The Linux access control list of what [path] reaches, following symlinks, or null for none. */
+internal expect fun accessListOf(path: Path): AccessList?
+
 /** Hands what [path] reaches, following symlinks, to [group], throwing why it could not. */
 internal expect fun setGroupOf(
     path: Path,
@@ -77,6 +80,8 @@ internal class FileReach(
     fun setPermissions(bits: Int) = named { setFilePermissions(it, bits) }
 
     fun group(): Int = named { groupOf(it) }
+
+    fun accessList(): AccessList? = named { accessListOf(it) }
 
     fun setGroup(group: Int) = named { setGroupOf(it, group) }
 

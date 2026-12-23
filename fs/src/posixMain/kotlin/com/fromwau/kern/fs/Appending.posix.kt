@@ -82,6 +82,9 @@ private fun openForAppending(
     }
 }
 
+/** The Linux access control list of the file open as [descriptor], or null for none. */
+internal expect fun accessListOf(descriptor: Int): AccessList?
+
 private class DescriptorAppendFile(
     override val path: Path,
     private val descriptor: Int,
@@ -92,7 +95,8 @@ private class DescriptorAppendFile(
     override fun readAccess(): FileAccess? = memScoped {
         val info = alloc<stat>()
         if (closed || fstat(descriptor, info.ptr) != 0) return@memScoped null
-        FileAccess(Permissions(info.st_mode.toInt() and PERMISSION_BITS), info.st_gid.toInt())
+        val permissions = Permissions(info.st_mode.toInt() and PERMISSION_BITS)
+        FileAccess(permissions, info.st_gid.toInt(), accessListOf(descriptor))
     }
 
     override fun changeGroup(group: Int): Boolean =

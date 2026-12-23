@@ -145,6 +145,8 @@ SLF4J writes notes of its own to standard error:
 | `No SLF4J providers were found.`                   | This module is not on the runtime classpath, and SLF4J drops every line. Add it to the module that builds your app. |
 | `Class path contains multiple SLF4J providers.`    | Another one, such as `logback-classic` or `slf4j-simple`, is there too. SLF4J takes the first it finds, which may be either. Exclude the other. |
 | `A number (3) of logging calls during the initialization phase have been intercepted and are now being replayed.` | Several threads used SLF4J first at the same moment. These entries arrive with the time they were logged, but without the `MDC`. Nothing to do. |
+| `Temporary mdcAdapter given by SubstituteServiceProvider.` | A thread used the `MDC` while another was starting SLF4J. What it put there may be missing from its first entries. Nothing to do. |
+| `Attempting to load provider "..." specified via "slf4j.provider" system property` | You named the provider with `-Dslf4j.provider`, and SLF4J takes that one. Nothing to do. |
 
 To find who brings the other provider, run `./gradlew dependencies --configuration runtimeClasspath`. Then exclude it:
 
