@@ -15,7 +15,7 @@ import com.fromwau.kern.result.map
 internal class PathThenHeldReach(
     private val root: Path,
     private val lookups: WalkLookups,
-    private val excluded: Set<Path>,
+    private val excluded: LeftOut,
 ) : WalkReach {
     private val byPath = PathReach(root, lookups, excluded)
 
@@ -59,9 +59,6 @@ internal class PathThenHeldReach(
     private fun FolderOpening.either(walked: Path): FolderOpening =
         if (this is FolderOpening.Open) FolderOpening.Open(EitherFolder(walked, folder)) else this
 
-    // Only what was seen by its path comes back here: what a held folder saw is asked of the held walk.
-    override fun asListed(place: Path): Result<Path, FileError.LookupError> = byPath.asListed(place)
-
     override fun openFile(file: SeenFile): Result<FileSource, FileError> {
         val opened = byPath.openFile(file)
         return if (opened.isTooLong()) held?.openFile(file) ?: opened else opened
@@ -80,7 +77,7 @@ internal class PathThenHeldReach(
         val reach = HeldReach(root, past, excluded)
         val place = reach.root().getOrElse { return null }.use { it.place }
         val sameRoot = rootPlace.let { it == null || it.inOneForm() == place.inOneForm() }
-        return reach.takeIf { sameRoot && excluded.all { past.tellsAs(it) } }
+        return reach.takeIf { sameRoot && excluded.places.all { past.tellsAs(it) } }
     }
 
     /** A folder walked as [walked], held open once a lookup in it [byPath] is refused as too long. */

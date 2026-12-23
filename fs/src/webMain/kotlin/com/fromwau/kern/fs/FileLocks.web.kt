@@ -151,10 +151,10 @@ private fun tryLock(
     }
 }
 
-@InternalKernApi
 internal actual fun fileKeyAt(path: Path): FileKey? =
     nodeCall(path) { nodeFs.statSync(path.toNodeBuffer(), bigintStats).fileKey() }
 
+@InternalKernApi
 public actual fun fileKeyOrNull(path: Path): FileKey? =
     if (unsupportedHere(path) != null) {
         null

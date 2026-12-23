@@ -48,8 +48,18 @@ class WalkExcludedNamesTest {
         for (symlinks in Symlinks.entries) {
             lists = 0
             assertEquals(setOf(Path("big/open")), filesWithout(excluded, symlinks), "$symlinks")
-            assertEquals(2, lists, "one for the excluded files and one to walk it, $symlinks")
+            assertEquals(if (heedsCase()) 1 else 2, lists, "one for the excluded files and one to walk it, $symlinks")
         }
+    }
+
+    @Test
+    fun `a folder that heeds case is listed once more for all the excluded names with a tilde`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        val excluded = List(20) { (big / "Notes$it~").writeRaw("x") }.toSet()
+        (big / "open").writeRaw("x")
+
+        assertEquals(setOf(Path("big/open")), filesWithout(excluded))
+        assertEquals(2, lists, "one for the excluded files and one to walk it")
     }
 
     @Test
@@ -64,18 +74,20 @@ class WalkExcludedNamesTest {
 
         val expected = List(20) { listOf(Path("to$it"), Path("big/secret$it")) }.flatten().toSet()
         assertEquals(expected, filesWithout(excluded.toSet()))
-        assertEquals(3, lists, "one for the excluded files, one for the links and one to walk it")
+        assertEquals(2, lists, "one for the links and one to walk it")
     }
 
     @Test
-    fun `a link to a hard link of an excluded file with a name of its own lists nothing`() {
+    fun `a link to a hard link of an excluded file with a name of its own is read`() {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val secret = (big / "Secret").writeRaw("x")
         if (!(big / "copy").hardLinkedTo(secret)) return println("skipped: no hard links here")
         links.make(dir / "to", Path("big/copy"))
 
         assertEquals(setOf(Path("to"), Path("big/copy")), filesWithout(setOf(secret)))
-        assertEquals(2, lists, "one for the excluded file and one to walk it")
+        // Only the listing tells `copy` from a short name of the excluded file, which has its inode too.
+        val listed = if (heedsCase()) 2 else 3
+        assertEquals(listed, lists, "one for the excluded file if case is ignored, one for the link and one to walk it")
     }
 
     @Test
@@ -86,7 +98,8 @@ class WalkExcludedNamesTest {
         for (name in listOf("a", "b")) links.make(dir / name, Path("big/café"))
 
         assertEquals(setOf(Path("a"), Path("b"), Path("big/café")), filesWithout(setOf(secret)))
-        assertEquals(3, lists, "one for the excluded file, one for the links and one to walk it")
+        val listed = if (heedsCase()) 2 else 3
+        assertEquals(listed, lists, "one for the excluded file, one for the links and one to walk it")
     }
 
     /** Whether a name in another case is another name here, as a folder that cannot be listed has to show. */
@@ -140,18 +153,28 @@ class WalkExcludedNamesTest {
         // Of another size, since where case is ignored `café` is doubtful if it looks like the excluded file.
         for (name in listOf("open", "café")) (big / name).writeRaw("open")
         val other = big / "secret"
-        if (!other.exists()) other.writeRaw("x")
+        if (heedsCase()) other.writeRaw("x")
         for (name in listOf("open", "café", "secret")) links.make(dir / "to $name", Path("big/$name"))
         mayList = false
 
-        val walked = dir.walkTopDownWith(lookups, exclude = setOf(secret)).assertSuccess().toList()
+        // Linux repeats a name as asked, macOS tells it as listed.
+        val asListed = object : WalkLookups by lookups {
+            override val tellsListedNames: Boolean get() = true
+        }
+        for (system in listOf(lookups, asListed)) {
+            val walked = dir.walkTopDownWith(system, exclude = setOf(secret)).assertSuccess().toList()
 
-        val files = walked.mapNotNull { ((it as? Result.Success)?.value as? WalkEntry.File)?.relative }
-        // Linux repeats a name as asked, so in a folder that ignores case nothing tells `café` from the excluded file.
-        val isTold = heedsCase() || lookups.tellsListedNames
-        val doubtful = if (isTold) listOf("to secret") else listOf("to café", "to secret")
-        assertEquals(setOf("to café", "to open") - doubtful, files.map { "$it" }.toSet())
-        val failed = walked.mapNotNull { (it as? Result.Error)?.error?.path }
-        assertEquals(doubtful.map { dir / it }.toSet() + big, failed.toSet())
+            val files = walked.mapNotNull { ((it as? Result.Success)?.value as? WalkEntry.File)?.relative }
+            val skipped = walked.mapNotNull { (it as? Result.Success)?.value as? WalkEntry.Skipped }
+            val failed = walked.mapNotNull { (it as? Result.Error)?.error?.path }
+            // One inode for `CAFÉ` and `café` is no proof where names are as asked: a client can fold case by itself.
+            val doubtful = if (heedsCase() || system.tellsListedNames) emptySet() else setOf("to café")
+            val left = if (heedsCase()) emptySet() else setOf("to secret")
+            val what = "listed names told: ${system.tellsListedNames}"
+            assertEquals(setOf("to café", "to open", "to secret") - doubtful - left, files.map { "$it" }.toSet(), what)
+            val why = skipped.associate { "${it.relative}" to it.why }
+            assertEquals(left.associateWith { WalkSkip.Excluded }, why, what)
+            assertEquals(doubtful.map { dir / it }.toSet() + big, failed.toSet(), what)
+        }
     }
 }

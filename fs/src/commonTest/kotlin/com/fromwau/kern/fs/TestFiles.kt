@@ -21,6 +21,7 @@ import com.fromwau.kern.result.map
 import kotlin.test.assertEquals
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import kotlinx.io.IOException
 import kotlinx.io.buffered
 import kotlinx.io.readString
 import kotlinx.io.writeString
@@ -77,14 +78,20 @@ internal fun Path.deleteTree() {
     check(held.isEmpty()) { "still held open: $held" }
 }
 
+// A folder that is a reparse point of a kind Windows has no filter for can be deleted, but not listed. Where a listing
+// fails for another reason, the delete of the folder that is not empty tells.
+private fun listedOrEmpty(folder: Path): Collection<Path> = try {
+    fileCalls.list(folder)
+} catch (_: IOException) {
+    emptyList()
+}
+
 private fun Path.deleteTreeOnly() {
-    if (isSymlink(this)) {
-        // A lookup follows links, so a dangling one would read as nothing there and be left behind.
+    val type = ownFileTypeAt(this)
+    if (type == FileType.Symlink) {
         deleteLink(this)?.let { throw it }
     } else {
-        if (followedFoundOrNull(this)?.type == FileType.Directory) {
-            fileCalls.list(this).forEach { it.deleteTreeOnly() }
-        }
+        if (type == FileType.Directory) listedOrEmpty(this).forEach { it.deleteTreeOnly() }
         fileCalls.delete(this, mustExist = false)
     }
     if (parentOrNull() == runDir && fileCalls.list(runDir).isEmpty()) {
@@ -298,14 +305,35 @@ internal val hostPathMaxBytes: Int
     get() = if (testHostOs is HostOs.Apple) 1024 else 4096
 
 /**
- * How many folders named [name] fit below [from] with room for a few more short names, so each path a test hands the
- * system stays under [pathMax] while two such chains joined pass it.
+ * How many folders named [name] below [from] are enough for two such chains joined to pass [pathMax] a folder or two
+ * before their end, each path a test hands the system staying under it with room for a few more short names.
  */
 internal fun foldersUnderPathMax(
     from: Path,
     name: String,
     pathMax: Int = hostPathMaxBytes,
-): Int = (pathMax - from.toString().encodeToByteArray().size - 64) / (name.encodeToByteArray().size + 1)
+): Int {
+    val left = pathMax - from.toString().encodeToByteArray().size
+    val step = name.encodeToByteArray().size + 1
+    return minOf(left / (2 * step) + 2, (left - 64) / step)
+}
+
+/**
+ * Makes [from] and [levels] folders named [name] below it, one in the other, and answers the last. None is looked up
+ * first, as [createDirectoriesRaw] does: on Windows a lookup of a missing one goes through every name on its way.
+ */
+@IgnorableReturnValue
+internal fun makeChain(
+    from: Path,
+    name: String,
+    levels: Int,
+): Path {
+    val folders = generateSequence(from) { it / name }.take(levels + 1).toList()
+    for (folder in folders) {
+        val _ = makeFolder(folder, 0b111_101_101)
+    }
+    return folders.last()
+}
 
 /** Why a test that needs a removed root's file key kept from a new folder checks nothing under WASI. */
 internal const val NO_ROOT_HELD_UNDER_WASI =

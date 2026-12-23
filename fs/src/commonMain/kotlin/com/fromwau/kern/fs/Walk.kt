@@ -91,8 +91,9 @@ import kotlin.time.Instant
  * @return the entries; [FileError.NotFound] or [FileError.Inaccessible] when the root cannot be looked up or listed,
  *   [FileError.UnlistableName] when it holds a name this runtime cannot list, as on wasmtime,
  *   [FileError.NotRegularFile] when it is a FIFO, device or socket, [FileError.NotADirectory] when a folder root was
- *   swapped for a file before it could be listed, or what [realPath] answers for a path in [exclude] that is there
- *   but cannot be resolved, or whose folder fails to be listed for its spelling there, other than for permission.
+ *   swapped for a file before it could be listed, or, for a path in [exclude], why it could not be
+ *   resolved or its folder not listed. A path nothing is at is no error. Nor is a folder this user may not list, unless
+ *   the path may spell the root there in another way and nothing tells.
  */
 public fun Path.walkTopDown(
     symlinks: Symlinks = Symlinks.Inside,
@@ -115,7 +116,9 @@ internal fun Path.walkTopDownWith(
         is Result.Success -> looked.value
         is Result.Error -> return looked
     }
-    val excluded = when (val resolved = exclude.realPaths(this, through, linksByPlace = !symlinks.followsLinks())) {
+    // A root that is a file is walked whatever is excluded.
+    val folder = if (found.type == FileType.Directory) this else folderOrDot()
+    val excluded = when (val resolved = exclude.realPaths(folder, through, linksByPlace = !symlinks.followsLinks())) {
         is Result.Success -> resolved.value
         is Result.Error -> return resolved
     }
@@ -136,54 +139,56 @@ internal fun Path.walkTopDownWith(
 }
 
 /**
- * The real path of each of these that something is at, or the first error resolving one gave otherwise. With
- * [linksByPlace], a symlink stands for its own place, the real path of its folder joined with its name. [root] is that
- * of the walk they are left out of.
+ * The real path of each of these that something is at, one for each file and folder, as [ListedSpelling] has it, or the
+ * first error resolving one gave otherwise. With [linksByPlace], a symlink stands for its own place, the real path of
+ * its folder joined with its name. [root] is that of the walk they are left out of.
  */
 private fun Set<Path>.realPaths(
     root: Path,
     lookups: WalkLookups,
     linksByPlace: Boolean,
-): Result<Set<Path>, FileError> {
+): Result<LeftOut, FileError> {
     val places = mutableSetOf<Path>()
-    val asGiven = mutableMapOf<WalkLookups, MutableMap<Path, Path>>()
-    val spelling = ListedSpelling(lookups, tellsAll = true) { lookups.realOrUntold(root) ?: root }
+    val spelling = ListedSpelling(tellsAll = true)
+    var rootPlace: Path? = null
+    val folders by lazy(LazyThreadSafetyMode.NONE) {
+        val from = lookups.foldersFrom(root)
+        rootPlace = from.rootPlace?.also(spelling::knows)
+        from.folders
+    }
     for (path in this) {
-        val direct = lookups.excludedPlaces(path, spelling, linksByPlace)
+        val direct = lookups.excludedPlace(path, spelling, linksByPlace) { folders }
         val past = if (direct.isTooLong()) lookups.pastLimitFor(path) else null
-        when (val resolved = past?.excludedPlaces(path, spelling, linksByPlace) ?: direct) {
-            is Result.Success -> {
-                places += resolved.value.places
-                resolved.value.asGiven.associateWithTo(asGiven.getOrPut(past ?: lookups) { mutableMapOf() }) { path }
-            }
+        val resolved = past?.excludedPlace(path, spelling, linksByPlace) {
+            FoldersHeld(past, Places(past::openFolder))
+        } ?: direct
+        when (resolved) {
+            is Result.Success -> places += resolved.value
             is Result.Error -> if (resolved.error !is FileError.NotFound) return Err(resolved.error.about(path))
         }
     }
-    for ((val by = key, val given = value) in asGiven) places += by.spellingsOf(given).getOrElse { return Err(it) }
-    return Ok(places)
+    return Ok(LeftOut(places, rootPlace))
 }
 
 /** Where [path], to be left out of a walk, is; with [linksByPlace] a symlink there is not followed. */
-private fun WalkLookups.excludedPlaces(
+private fun WalkLookups.excludedPlace(
     path: Path,
     spelling: ListedSpelling,
     linksByPlace: Boolean,
-): Result<PlacesFound, FileError.LookupError> {
+    folders: () -> FoldersAsked,
+): Result<Path, FileError.LookupError> {
     // Refused first, so a native lookup never reads a path holding a NUL as the shorter one before it.
     val byPlace = if (linksByPlace && path.refusedPath() == null) isLink(path) else Ok(false)
     if (byPlace is Result.Error) return byPlace
-    return if (byPlace == Ok(true)) ownPlaces(path, spelling) else placesOf(path, spelling)
-}
-
-/** Where the symlink [link] itself is: each real path of the folder it is in, joined with its name. */
-private fun WalkLookups.ownPlaces(
-    link: Path,
-    spelling: ListedSpelling,
-): Result<PlacesFound, FileError.LookupError> =
-    placesOf(link.folderOrDot(), spelling).map { above ->
-        val own = above.places.mapTo(mutableSetOf()) { it.entry(link.nameOrEmpty()) }
-        PlacesFound(own, asGiven = own)
+    if (byPlace != Ok(true)) return placeOf(path, spelling, folders)
+    return placeOf(path.folderOrDot(), spelling, folders).flatMap { above ->
+        try {
+            spelling.of(above.entry(path.nameOrEmpty()), folders())
+        } catch (e: NameUntold) {
+            Err(e.error)
+        }
     }
+}
 
 /** Whether a walk in this mode follows a link, rather than passing it over or yielding it as one. */
 private fun Symlinks.followsLinks(): Boolean = this == Symlinks.Inside || this == Symlinks.Anywhere
@@ -375,11 +380,12 @@ internal class PastLimitLookups(private val opener: FolderOpener) : WalkLookups 
  */
 private class WalkRules(
     val symlinks: Symlinks,
-    exclude: Set<Path>,
+    exclude: LeftOut,
     val enter: (WalkEntry.Folder) -> Boolean,
     val lookups: WalkLookups,
 ) {
-    val excluded: Set<Path> = exclude.mapTo(mutableSetOf()) { it.inOneForm() }
+    val leftOut = LeftOut(exclude.places.mapTo(mutableSetOf()) { it.inOneForm() }, exclude.rootPlace)
+    val excluded: Set<Path> get() = leftOut.places
 
     /** Why the walk does not enter [folder], which is at [place], or null when it does. */
     fun refusal(
@@ -569,9 +575,9 @@ private fun walkFrom(
         val entries = callTime
         callTime = null
         val reach = if (listed.held) {
-            HeldReach(root, rules.lookups, rules.excluded)
+            HeldReach(root, rules.lookups, rules.leftOut)
         } else {
-            PathThenHeldReach(root, rules.lookups, rules.excluded)
+            PathThenHeldReach(root, rules.lookups, rules.leftOut)
         }
         Walk(root, rules, reach).steps(entries).iterator()
     }
@@ -750,9 +756,7 @@ private class Walk(
             Followed.Changed -> return WalkStep.Skip(WalkSkip.Changed)
         }
         val isFolder = led.info.type == FileType.Directory
-        val landed = led.place?.let { place ->
-            if (staysIn(place)) reachedBy.asListed(place).getOrElse { return it.failedFollowStep() } else place
-        }
+        val landed = led.place
         // Where a link leads decides whether it stays in, is excluded or was walked already, so one is not followed
         // where that cannot be told.
         if (landed == null && (byPlace || isFolder)) return checkNotNull(led.unplaced).failedFollowStep()

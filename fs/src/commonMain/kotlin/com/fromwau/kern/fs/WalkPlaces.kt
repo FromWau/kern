@@ -45,6 +45,9 @@ internal open class Places(protected val opener: FolderOpener) {
         return place
     }
 
+    /** These places where the walk spells the one of its root as [place]. */
+    open fun withRootAt(place: Path): Places = this
+
     /** Whether [folder] is what is at [place]. Both are open while they are compared, so its number stays its own. */
     fun leadsTo(
         place: Path,
@@ -60,34 +63,38 @@ internal open class Places(protected val opener: FolderOpener) {
 /**
  * The [Places] of a walk whose root is at [rootPlace] but cannot be reached there: one in another mount namespace, as
  * below `/proc/<pid>/root`, or below a folder this user may not search. It is opened as [root], as the caller gave it,
- * and what is below it from there.
+ * and what is below it from there. The system may tell the root's place by another spelling, [systemPlace].
  */
 private class PlacesBelowRoot(
     opener: FolderOpener,
     private val root: Path,
     private val rootPlace: Path,
+    private val systemPlace: Path = rootPlace,
 ) : Places(opener) {
     /** Places outside the root where a link led and this process finds something else, or nothing. */
     private val unreachable = mutableSetOf<Path>()
+
+    override fun withRootAt(place: Path): Places = PlacesBelowRoot(opener, root, rootPlace = place, systemPlace)
 
     override fun open(
         place: Path,
         toList: Boolean,
     ): OpenFolder {
-        if (!place.startsWith(rootPlace)) {
+        val top = listOf(rootPlace, systemPlace).firstOrNull { place.startsWith(it) }
+        if (top == null) {
             if (unreachable.any { place.startsWith(it) }) {
                 throw OsCallFailure(SystemCause.Other, place, "this path leads to something else here")
             }
             return opener.openAt(place, toList)
         }
-        val names = place.steps().drop(rootPlace.steps().size)
-        val top = opener(root, true, toList && names.isEmpty()) ?: error(NONE_HELD)
-        val now = top.closedOnFailure { top.placeOrNull() }
-        if (now != null && now != rootPlace) {
-            top.close()
+        val names = place.steps().drop(top.steps().size)
+        val opened = opener(root, true, toList && names.isEmpty()) ?: error(NONE_HELD)
+        val now = opened.closedOnFailure { opened.placeOrNull() }
+        if (now != null && now != systemPlace) {
+            opened.close()
             throw FolderMoved(root)
         }
-        return top.descend(names, toList)
+        return opened.descend(names, toList)
     }
 
     override fun of(
@@ -96,7 +103,7 @@ private class PlacesBelowRoot(
     ): Path {
         val place = super.of(folder, resolved)
         // The same path can be another folder's here, so it counts only where it leads back.
-        if (!place.startsWith(rootPlace)) {
+        if (!place.startsWith(systemPlace)) {
             if (!leadsTo(place, folder)) unreachable += place
         } else if (open(place, toList = false).use { it.status().key } != folder.status().key) {
             throw FolderMoved(place)

@@ -327,8 +327,8 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
   to a folder this process cannot reach by its path is a failure under `Anywhere`.
 - `mirrorTo` from such a root answers `NotFound` where this process has nothing at the root's path there.
 - **Folders reached by path.** On Windows, on Node.js outside Linux and on WASI the walk asks where each folder is
-  before and after it lists it. A folder swapped for a link and back between two of those questions can still show
-  names and sizes from outside the root.
+  before and after it lists it, and looks at its entries after that. A folder swapped for a link after the last
+  question, or swapped and back between the two, can still show names and sizes from outside the root.
 - `File.openRead()`, `readText()` and `readBytes()` open a file where the walk saw it, in its folder and through no
   link. A folder that is a link by now is `FolderReplaced`, and a link now at the name is `NotRegularFile`. A file gone,
   or one whose folder was moved or removed, is `NotFound`. Another file or folder there by now is read in its place.
@@ -377,7 +377,12 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
 - Each `exclude` entry is resolved with `realPath()` once, when you call `walkTopDown`.
 - An `exclude` entry that nothing is at excludes nothing. One that cannot be resolved for another reason is the outer
   error. So is one whose folder fails to be listed, as with too many files open, since the walk could then miss how its
-  name is spelled there. A folder you may not list is no error.
+  name is spelled there.
+- A folder you may not list is no error by itself. An entry that spells the root in another way than you passed it still
+  counts for the root where the two have one inode. Where nothing tells whether they are one, the call fails.
+- Under WASI, one name that is not UTF-8 makes a folder fail to be listed. An `exclude` entry in it whose own name goes
+  beyond ASCII is then the outer error.
+- [Known limits](known-limits.md) says when `exclude` can miss something.
 - The root itself is always walked.
 - A folder in `exclude`, or below one, is `Skipped(Excluded)`. It is never read, and `enter` is not asked about it.
 - A file in `exclude` is `Skipped(Excluded)` too, so you can leave a source file named like a leftover out of a

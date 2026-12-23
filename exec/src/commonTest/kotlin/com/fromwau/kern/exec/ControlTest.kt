@@ -72,6 +72,8 @@ class ControlTest {
         val codes = listOf(Signal.Interrupt, Signal.Hangup, Signal.Quit, Signal.Number(10)).map { signal ->
             // No core file for SIGQUIT.
             withChild(sh("ulimit -c 0; exec sleep 30")) { child ->
+                // Until then bash runs, which ignores SIGQUIT.
+                assertTrue(eventually(2.seconds) { sleepsIn(child.pid).isNotEmpty() }, "the sleep did not start")
                 assertEquals(Ok(Unit), child.stop(signal))
                 child.eventsWithin(2.seconds).filterIsInstance<ChildEvent.Exited>().single().code
             }

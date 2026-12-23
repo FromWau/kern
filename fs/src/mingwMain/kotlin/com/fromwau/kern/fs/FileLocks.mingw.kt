@@ -9,7 +9,10 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.sizeOf
 import platform.posix.memset
+import platform.windows.ERROR_INVALID_FUNCTION
+import platform.windows.ERROR_INVALID_PARAMETER
 import platform.windows.ERROR_LOCK_VIOLATION
+import platform.windows.ERROR_NOT_SUPPORTED
 import platform.windows.GENERIC_READ
 import platform.windows.GENERIC_WRITE
 import platform.windows.LOCKFILE_EXCLUSIVE_LOCK
@@ -85,11 +88,18 @@ public actual fun fileKeyOrNull(path: Path): FileKey? {
     return key
 }
 
+/** What Windows answers for a file system that numbers no files. */
+@OptIn(ExperimentalForeignApi::class)
+private val NO_FILE_ID = listOf(ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER)
+    .map { it.convert<UInt>() }
+
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun fileKeyAt(path: Path): FileKey? {
     val handle = openExisting(path, access = 0u) ?: throw windowsFailure(lastWindowsError(), path)
     try {
-        return handle.fileKey() ?: throw windowsFailure(lastWindowsError(), path)
+        val key = handle.fileKey()
+        val error = lastWindowsError()
+        return if (key != null || error in NO_FILE_ID) key else throw windowsFailure(error, path)
     } finally {
         CloseHandle(handle)
     }

@@ -89,7 +89,7 @@ class FolderWakerJvmTest {
             val waker = openFolderWaker(mapOf(dir to setOf(OsString("app.toml")))) as? FolderWaker ?: return@runBlocking
             waker.use {
                 dir.chmod(0b111_000_000).assertSuccess()
-                assertEquals(Wake.Look, withTimeout(10.seconds) { it.next(WatchWaits) })
+                assertEquals(Wake.Look, it.nextNews())
             }
         } finally {
             SystemFileSystem.delete(dir.io)
@@ -103,7 +103,7 @@ class FolderWakerJvmTest {
             val waker = openFolderWaker(mapOf(dir to setOf(OsString("app.toml")))) as? FolderWaker ?: return@runBlocking
             waker.use {
                 (dir / "app.toml").writeText("a = 1").assertSuccess()
-                assertEquals(Wake.Changed, withTimeout(10.seconds) { it.next(WatchWaits) })
+                assertEquals(Wake.Changed, it.nextNews())
             }
         } finally {
             dir.deleteRecursively().assertSuccess()
@@ -121,7 +121,7 @@ class FolderWakerJvmTest {
                 val waker = watch as? FolderWaker ?: return@runBlocking
                 waker.use {
                     (dir / "größe.toml").writeText("a = 1").assertSuccess()
-                    assertEquals(Wake.Changed, withTimeout(10.seconds) { it.next(WatchWaits) })
+                    assertEquals(Wake.Changed, it.nextNews())
                 }
             } finally {
                 dir.parentOrNull()?.deleteRecursively()?.assertSuccess()

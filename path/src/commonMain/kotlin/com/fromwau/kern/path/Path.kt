@@ -1,6 +1,7 @@
 package com.fromwau.kern.path
 
 import com.fromwau.kern.text.InternalKernApi
+import kotlin.concurrent.Volatile
 
 /**
  * A path as the system holds it, kept exactly as written, split into [components] by Rust's `std::path` rules for
@@ -10,7 +11,9 @@ public class Path internal constructor(
     internal val units: ByteArray,
     @InternalKernApi public val flavour: Flavour,
 ) : Comparable<Path> {
-    private val parsedPath by lazy(LazyThreadSafetyMode.PUBLICATION) { parse(units, flavour) }
+    // No `lazy`, which makes a property reference at each read on JS. A racing thread only parses it again.
+    @Volatile
+    private var parsedPath: ParsedPath? = null
 
     // Zero until computed, as `java.lang.String` caches its hash: a racing thread only computes it again.
     private var hash = 0
@@ -150,7 +153,7 @@ public class Path internal constructor(
         else -> compareComponents(parsed().components, other.parsed().components)
     }
 
-    internal fun parsed(): ParsedPath = parsedPath
+    internal fun parsed(): ParsedPath = parsedPath ?: parse(units, flavour).also { parsedPath = it }
 }
 
 /** The path spelled by [text], kept as written; each lone surrogate is kept, NUL included. */

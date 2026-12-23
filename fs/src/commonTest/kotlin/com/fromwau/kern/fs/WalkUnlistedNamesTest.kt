@@ -102,12 +102,11 @@ class WalkUnlistedNamesTest {
         assertRead(NAMES - "日本" + "secret", "日本", MadeUp(inOtherCase = { it }, tellsListedNames = true))
 
     @Test
-    fun `a name with a key of its own that looks like the excluded file is not read`() =
-        assertHeldRead(
-            NAMES - "Secret" - "Café",
-            "Secret",
-            MadeUp(inOtherCase = { it }, tellsListedNames = true, twin = "Café"),
-        )
+    fun `a name with a key of its own that looks like the excluded file is read only if it cannot be its name`() {
+        fun looksLikeSecret(twin: String) = MadeUp(inOtherCase = { it }, tellsListedNames = true, twin = twin)
+        assertHeldRead(NAMES - "Secret" - "日本", "Secret", looksLikeSecret("日本"))
+        assertHeldRead(NAMES - "Secret", "Secret", looksLikeSecret("Café"))
+    }
 
     @Test
     fun `a name with its accent composed otherwise that looks like the excluded file is not read`() {
@@ -300,4 +299,4 @@ class WalkUnlistedNamesTest {
     }
 }
 
-private fun String.asciiLowercase(): String = map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
+internal fun String.asciiLowercase(): String = map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
