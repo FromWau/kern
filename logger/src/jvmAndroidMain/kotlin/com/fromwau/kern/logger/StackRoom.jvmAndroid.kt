@@ -5,8 +5,13 @@ import com.fromwau.kern.result.Ok
 /** At 700, making the first logger from a stack that had just overflowed still broke its classes for good. */
 private const val FIRST_LOGGER_DEPTH = 1000
 
-/** The first entry and the first throw load fewer classes: they take 30 KB on the JVM, and this is 50 KB or more. */
+/** The first entry loads fewer classes: it takes 30 KB on the JVM, and this is 50 KB or more. */
 private const val FIRST_ENTRY_DEPTH = 500
+
+/** At 500, the first stack trace printed could still break a class of the JDK's for good. */
+private const val FIRST_THROW_DEPTH = 1000
+
+private const val RENDERING_DEPTH = 1500
 
 /** Room to start a thread. */
 private const val THREAD_DEPTH = 100
@@ -18,39 +23,31 @@ private const val LOADING_MILLIS = 5_000L
 
 internal actual val overflowThrows: Boolean get() = true
 
-private var hasMadeLogger = false
-private var hasLogged = false
-private var hasReportedThrow = false
-
 @Volatile
 private var loading: LoadingThread? = null
 
-internal actual fun requireRoomForFirstLogger() {
-    if (hasMadeLogger || isLoading()) return
-    loadIfShortOf(FIRST_LOGGER_DEPTH)
-    hasMadeLogger = true
+internal actual fun makeRoomForLog(): Unit = loadIfShortOf(FIRST_LOGGER_DEPTH, needsLog = true)
+
+internal actual fun makeRoomForLogger() {
+    loadIfShortOf(FIRST_LOGGER_DEPTH, needsLog = false)
+    // No logger loads it on Android, and no check can come before it once your code names a format.
+    val _ = LogFormat.Companion
 }
 
-internal actual fun requireRoomForFirstEntry() {
-    if (hasLogged || isLoading()) return
-    loadIfShortOf(FIRST_ENTRY_DEPTH)
-    hasLogged = true
-}
+internal actual fun makeRoomForEntry(): Unit = loadIfShortOf(FIRST_ENTRY_DEPTH, needsLog = false)
 
-internal actual fun requireRoomForFirstThrow() {
-    if (hasReportedThrow || isLoading()) return
-    loadIfShortOf(FIRST_ENTRY_DEPTH)
-    hasReportedThrow = true
-}
+internal actual fun makeRoomForThrow(): Unit = loadIfShortOf(FIRST_THROW_DEPTH, needsLog = false)
 
-/** The loading thread has the room, and must not say so for others before it is done. */
-private fun isLoading() = Thread.currentThread() is LoadingThread
+internal actual fun makeRoomForRendering(): Unit = loadIfShortOf(RENDERING_DEPTH, needsLog = false)
 
 /**
  * Where the stack has fewer than [depth] levels left, has a thread with a stack of its own load everything and waits for
  * it. Throws when that thread cannot start or does not finish, as when it needs a class this thread is initializing.
  */
-private fun loadIfShortOf(depth: Int) {
+private fun loadIfShortOf(
+    depth: Int,
+    needsLog: Boolean,
+) {
     try {
         requireStackRoom(depth)
     } catch (e: StackOverflowError) {
@@ -59,7 +56,7 @@ private fun loadIfShortOf(depth: Int) {
             it.start()
             loading = it
         }
-        if (!thread.finishes()) throw e
+        if (!thread.finishes(needsLog)) throw e
     }
 }
 
@@ -67,8 +64,14 @@ private fun loadIfShortOf(depth: Int) {
 private class LoadingThread : Thread(null, null, "kern-logger-loading", LOADING_STACK) {
     private val giveUpAt = System.nanoTime() + LOADING_MILLIS * 1_000_000
 
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private val monitor = Object()
+
     @Volatile
-    private var isDone = false
+    private var hasLoadedLogger = false
+
+    @Volatile
+    private var hasLoadedLog = false
 
     @Volatile
     var hasFailed = false
@@ -80,36 +83,48 @@ private class LoadingThread : Thread(null, null, "kern-logger-loading", LOADING_
 
     override fun run() {
         try {
-            useEverythingOnce()
-            isDone = true
+            useLoggerOnce()
+            tell { hasLoadedLogger = true }
+            // Last, as a thread that waits for the above may be making it.
+            val _ = GlobalLog.logger
+            tell { hasLoadedLog = true }
         } catch (_: Throwable) {
-            hasFailed = true
+            tell { hasFailed = true }
         }
     }
 
-    /** Waits until everything is loaded, or until [LOADING_MILLIS] after this was made, however many calls wait. */
-    fun finishes(): Boolean {
+    private inline fun tell(change: () -> Unit) = synchronized(monitor) {
+        change()
+        monitor.notifyAll()
+    }
+
+    /** Waits for the logger, or for [Log] too, until [LOADING_MILLIS] after this was made, however many calls wait. */
+    fun finishes(needsLog: Boolean): Boolean {
         var interrupted = false
-        while (!isDone && !hasFailed) {
-            val left = (giveUpAt - System.nanoTime()) / 1_000_000
-            if (left <= 0) break
-            try {
-                join(left)
-            } catch (_: InterruptedException) {
-                interrupted = true
+        synchronized(monitor) {
+            while (!hasLoaded(needsLog) && !hasFailed) {
+                val left = (giveUpAt - System.nanoTime()) / 1_000_000
+                if (left <= 0) break
+                try {
+                    monitor.wait(left)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
             }
         }
         if (interrupted) currentThread().interrupt()
-        return isDone
+        return hasLoaded(needsLog)
     }
+
+    private fun hasLoaded(needsLog: Boolean) = if (needsLog) hasLoadedLog else hasLoadedLogger
 }
 
-/** Makes [Log], then logs a throwing message to a logger nobody sees. */
-private fun useEverythingOnce() {
-    val _ = GlobalLog.logger
+/** Logs a throwing message to a logger nobody sees, and renders it. */
+private fun useLoggerOnce() {
     val unseen = Logger()
     unseen.report = {}
     val _ = unseen.configure { LoggerConfig(listOf(ConfiguredSink(LogSink("unseen") { _, _ -> Ok(Unit) }))) }
     unseen.tag("unseen").e { error("unseen") }
     val _ = unseen.close()
+    renderSample()
 }

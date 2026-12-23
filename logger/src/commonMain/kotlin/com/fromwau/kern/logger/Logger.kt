@@ -71,7 +71,7 @@ private const val MAX_KEPT_ERRORS = 16
  */
 public class Logger {
     init {
-        requireRoomForFirstLogger()
+        if (!hasMadeLogger) makeRoomForLogger()
     }
 
     // Test seams, set right after construction. Kept out of the constructor, which a user's mistyped call lists.
@@ -213,6 +213,7 @@ public class Logger {
 
     init {
         val _ = configure { LoggerConfig() }
+        hasMadeLogger = true
     }
 
     /**
@@ -566,7 +567,7 @@ public class Logger {
 
     /** [at] or now. Throws while the first entry can load nowhere, before anything of it does. */
     private fun timeOf(at: Instant?): Instant {
-        requireRoomForFirstEntry()
+        if (!hasLogged) makeRoomForEntry()
         return at ?: now()
     }
 
@@ -587,7 +588,7 @@ public class Logger {
         val text = try {
             message()
         } catch (e: Throwable) {
-            reports += throwReport("the message of an entry tagged \"$tag\" threw", e)
+            reports += entryThrew("message", tag, e)
             keepInterrupt(e)
             "<message threw ${e.className}>"
         }
@@ -595,14 +596,14 @@ public class Logger {
             // Copied since another thread may change the map, which can also make the copy throw.
             if (copyFields) fields.toMap() else fields
         } catch (e: Throwable) {
-            reports += throwReport("the fields of an entry tagged \"$tag\" threw", e)
+            reports += entryThrew("fields", tag, e)
             keepInterrupt(e)
             fieldsThrew(e)
         }
         val kept = bound?.with(
             own,
             FieldsWait(fieldsWait, beforeFieldsWait),
-            onThrow = { e -> reports += throwReport("the fields of an entry tagged \"$tag\" threw", e) },
+            onThrow = { e -> reports += entryThrew("fields", tag, e) },
             onSkip = {
                 reportFailure(
                     "an entry tagged \"$tag\" lacks the fields of a fields block that another thread was still " +
@@ -623,6 +624,9 @@ public class Logger {
         } catch (_: Throwable) {
             // The queue it waited for counts the entry.
         }
+        // A held entry has not been through the queues yet.
+        if (!hasLogged && !isHolding) hasLogged = true
+        if (!hasReportedThrow && reports.isNotEmpty()) hasReportedThrow = true
     }
 
     /**
@@ -643,9 +647,16 @@ public class Logger {
         holdOrOffer(throwReport(message, thrown), from, waits = null)?.await()
     }
 
+    /** [throwReport] for the [part] of an entry that threw [thrown]. */
+    private fun entryThrew(part: String, tag: String, thrown: Throwable): LogEntry {
+        // Before the text is built, as the JVM can break for good at the first string template too.
+        if (!hasReportedThrow) makeRoomForThrow()
+        return throwReport("the $part of an entry tagged \"$tag\" threw", thrown)
+    }
+
     /** Reports [message] with [thrown]'s stack trace to standard error, and returns the entry that says so. */
     private fun throwReport(message: String, thrown: Throwable): LogEntry {
-        requireRoomForFirstThrow()
+        if (!hasReportedThrow) makeRoomForThrow()
         reportFailure("$message\n${thrown.stackTraceOrPlaceholder()}")
         return internalEntry(LogLevel.ERROR, message, throwable = thrown)
     }
@@ -1137,13 +1148,17 @@ private class Delivery(
 /** The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure]. */
 public val Log: Logger
     get() {
-        requireRoomForFirstLogger()
+        if (!hasMadeLog) makeRoomForLog()
         return GlobalLog.logger
     }
 
 // Not in a property of this file, whose initializer would run before the check above.
 internal object GlobalLog {
     val logger = Logger()
+
+    init {
+        hasMadeLog = true
+    }
 }
 
 internal val SinkFailure.backoff: Duration
