@@ -214,6 +214,10 @@ use `Log` once as your program starts, such as to configure it, and end the prog
   in the very same moment may count as one.
 - Only a call that cannot even begin, for want of stack or of memory for its own arguments, throws that error to you as
   any other call does, and then nothing is counted.
+- On the JVM a full heap can also end a method halfway once the JIT has compiled it, without its `catch` and `finally`.
+  When that hits a log call, the call can throw an `OutOfMemoryError` at you though its entry was queued, one entry can
+  be counted twice or not at all, and an entry under `DropPolicy.Wait` can be passed by the next of its thread. No lock
+  of the logger stays taken, and the logger goes on.
 - An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
   without any of them loses it.
 - A `configure` that throws has changed nothing. One that returns `Ok` is in force, even where the memory was too full

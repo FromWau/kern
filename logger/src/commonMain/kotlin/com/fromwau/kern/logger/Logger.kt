@@ -12,8 +12,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.job
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -355,7 +355,7 @@ public class Logger {
         orMendLater {
             previous.retire()
             val _ = endingLists.removeAll { it.hasEnded }
-            if (!previous.hasEnded) endLater(previous)
+            if (hasThreads && !previous.hasEnded) endLater(previous)
         }
         orMendLater { publishDraining() }
         orMendLater { forgetReports() }
