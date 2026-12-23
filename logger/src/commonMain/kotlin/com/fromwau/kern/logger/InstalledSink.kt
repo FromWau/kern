@@ -288,8 +288,8 @@ public class InstalledSink internal constructor(
 
     /**
      * Whether the sink is in its logger's config, removed and still writing what it had queued, closed for good, or
-     * abandoned because, once removed, one call into it ran for five seconds or more. To wait until a sink you removed is
-     * done:
+     * abandoned because, once removed, one call into it ran for five seconds or more. To wait until a sink you removed
+     * is done:
      *
      * ```kotlin
      * old.state.first { it is SinkState.Done }
