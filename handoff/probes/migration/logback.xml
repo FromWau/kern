@@ -1,0 +1,20 @@
+<configuration scan="true" scanPeriod="30 seconds">
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder><pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} [%X{requestId}] - %msg%n%ex</pattern></encoder>
+  </appender>
+  <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+    <file>logs/orders.log</file>
+    <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+      <fileNamePattern>logs/orders.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+      <maxFileSize>10MB</maxFileSize><maxHistory>14</maxHistory><totalSizeCap>1GB</totalSizeCap>
+    </rollingPolicy>
+    <encoder><pattern>%d %-5level [%thread] %logger [%X{requestId} %X{user}] - %msg%n%ex</pattern></encoder>
+  </appender>
+  <appender name="AUDIT" class="ch.qos.logback.core.FileAppender">
+    <file>logs/audit.log</file><encoder><pattern>%d %msg%n</pattern></encoder>
+  </appender>
+  <appender name="ASYNC" class="ch.qos.logback.classic.AsyncAppender"><appender-ref ref="FILE"/></appender>
+  <logger name="audit" level="INFO" additivity="false"><appender-ref ref="AUDIT"/></logger>
+  <logger name="LegacyOrders" level="DEBUG"/>
+  <root level="INFO"><appender-ref ref="CONSOLE"/><appender-ref ref="ASYNC"/></root>
+</configuration>

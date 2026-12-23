@@ -9,8 +9,9 @@ is closed; none is skipped.
 
 ## Handoff: `logger` (work in progress, 2026-12-23)
 
-For an agent that starts here with nothing but this repository. Where this file names `ledger.md`, that is a local log
-of the first machine and not in the repository.
+For an agent that starts here with nothing but this repository.
+The folder `handoff/` holds what else helps: the ledger (`ledger.md` in this file means `handoff/ledger.md`), the QA and
+review reports, and the probes. See its README.
 
 ### Where things stand
 
