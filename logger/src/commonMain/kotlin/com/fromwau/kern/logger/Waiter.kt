@@ -6,6 +6,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -181,11 +182,11 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
         }
         due.forEach { end(it) }
         val until = lock.withLock {
-            // Only now, so one that a failure kept from ending is found again.
-            due.forEach { val _ = waits.remove(it) }
+            // Only what has ended: a full heap can also end the thread that was to resume a caller.
+            due.forEach { if (it.over.isCompleted) waits.remove(it) }
             if (this.run !== run) return false
             if (nearest.hasPassed()) nearest = waits.minByOrNull { -it.limit.elapsedNow() }?.limit
-            val next = nearest
+            val next = if (nearest.hasPassed()) TimeSource.Monotonic.markNow() + FAILED_PAUSE else nearest
             if (next == null) {
                 this.run = null
                 return false

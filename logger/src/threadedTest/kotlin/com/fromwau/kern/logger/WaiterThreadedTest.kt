@@ -179,6 +179,21 @@ class WaiterThreadedTest {
         }
     }
 
+    @Test
+    fun `a caller resumed on a thread of its own is resumed again where a full heap ended that thread`() = test {
+        val wait = launch(Dispatchers.Unconfined) { waiter.awaitEnded(never, inTime(300.milliseconds)) }
+        eventually { waiter.isRunning && starts.value == 2 }
+        isLosing.value = true
+        eventually { starts.value > 2 }
+        isLosing.value = false
+
+        val inTime = withTimeoutOrNull(5.seconds) { wait.join() }
+
+        wait.cancel()
+        assertEquals(Unit, inTime, "the wait went on past its limit")
+        eventually { !waiter.isRunning && waiter.waiting == 0 }
+    }
+
     /** Has [next] begin at once while the thread of [stranded] is no more, and checks that both end at their limits. */
     private suspend fun assertServed(stranded: Job, next: Duration) {
         val inTime = withTimeoutOrNull(5.seconds) {
