@@ -295,7 +295,6 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     @Test
     fun `a listed name with a tilde is left out as itself where its folder heeds case`() {
         if (!canHold) return println(NO_FOLDER_HELD)
-        if (ignoresCaseIn(dir)) return println("skipped: names differing in case are one file here")
         val listed = (root / "Longna~1").writeRaw("Root/Longna~1")
         val all = below("Root/") + "Root/Longna~1"
         for (keyed in listOf(hasKeys, false)) {
@@ -356,11 +355,11 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     @Test
     fun `whether case counts is told of each folder by itself`() {
         if (!canHold) return println(NO_FOLDER_HELD)
-        if (ignoresCaseIn(dir)) return println("skipped: names differing in case are one file here")
         val rootHeeds = system(heeding = setOf(root))
         assertReads(below("Root/") - "Root/more/Cafe", setOf(above / "ROOT" / "more" / "cAFE"), rootHeeds)
         assertReads(below("Root/"), setOf(above / "ROOT" / "MORE" / "Cafe"), rootHeeds)
 
+        if (ignoresCaseIn(dir)) return println("skipped: names differing in case are one file here")
         (root / "in" / "cafe").writeRaw("Root/in/cafe")
         val all = below("Root/") + "Root/in/cafe"
         val inHeeds = system(heeding = setOf(root / "in"))
