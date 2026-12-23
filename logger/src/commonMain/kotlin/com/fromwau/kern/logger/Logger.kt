@@ -304,7 +304,7 @@ public class Logger {
             when (plan) {
                 is Kept -> plan.installed
                 is Settings -> reclaimed(plan.sink)
-                    ?: plan.install(next.sinks[index], this, scope, predecessorOf(plan.sink)).also { it.start() }
+                    ?: plan.install(next.sinks[index], this, scope, predecessorOf(plan.sink)).also { it.worker.start() }
             }
         }
         installed.forEachIndexed { index, sink -> sink.applyConfig(next.sinks[index]) }
@@ -807,7 +807,7 @@ public class Logger {
                 }
                 (publishedSinks.value + retiring).forEach { sink ->
                     try {
-                        sink.mendWorker()
+                        sink.worker.mend()
                     } catch (_: Throwable) {
                         // Left due, and the other sinks still get theirs.
                     }
