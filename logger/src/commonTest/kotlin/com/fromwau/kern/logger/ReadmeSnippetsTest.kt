@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.ResultError
@@ -12,6 +13,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.runTest
 
 private val email = Regex("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+")
@@ -39,6 +41,8 @@ private sealed interface LoginError : ResultError {
 
 private object UploadError {
     data object Refused : ResultError
+
+    data class Status(val code: Int) : ResultError
 }
 
 // Snippets of the README and the pages that behave alike on every target.
@@ -158,5 +162,99 @@ class ReadmeSnippetsTest {
         assertEquals(emptyList(), written)
         val errors = closed.errorOrNull()?.errors.orEmpty()
         assertEquals(SinkError.Lost(3), errors["remote"]?.last())
+    }
+
+    /** Stands in for an HTTP client whose server is busy at the first call and refuses every body with "bad" in it. */
+    private class StatusClient {
+        val bodies = mutableListOf<List<String>>()
+        val stored = mutableListOf<String>()
+
+        fun post(messages: List<String>): Int {
+            bodies += messages
+            return when {
+                bodies.size == 1 -> 503
+                "bad" in messages -> 400
+                else -> 200.also { stored += messages }
+            }
+        }
+    }
+
+    @Test
+    fun `a server that refuses a batch for good loses that batch and gets the next`() = runTest {
+        val client = StatusClient()
+        val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+            when (val status = client.post(entries.map { it.message })) {
+                in 200..299 -> Ok(Unit)
+                400, 413 -> Err(SinkError.Rejected(UploadError.Status(status)))
+                else -> Err(SinkError.Dropped(UploadError.Status(status)))
+            }
+        }
+        val installed = Log.addOrFail(remote)
+        val log = Log.tag("App")
+        val banners = mutableListOf<String>()
+        fun showBanner(text: String) {
+            banners += text
+        }
+
+        fun show(health: SinkHealth) {
+            when (val error = health.lastError) {
+                is SinkError.Dropped -> showBanner("Logging failed: ${error.error}")
+                is SinkError.Rejected -> showBanner("A log entry was refused: ${error.error}")
+                is SinkError.TimedOut, is SinkError.Lost, SinkError.ClosedAlready, null -> Unit
+            }
+        }
+
+        log.i { "bad" }
+        // Busy, so the entry waits to be tried again.
+        assertTrue(Log.awaitFlushed() is Ok)
+        show(installed.health.value)
+        assertEquals(Err(FlushError.Lost(mapOf("remote" to 1L), emptyMap())), Log.awaitFlushed())
+        show(installed.health.value)
+        log.i { "good" }
+        assertEquals(installed.closeFailed(SinkError.Lost(1)), Log.awaitClosed())
+
+        assertEquals(listOf(listOf("bad"), listOf("bad")), client.bodies.take(2))
+        assertEquals("good", client.stored.last())
+        assertEquals(
+            listOf("Logging failed: Status(code=503)", "A log entry was refused: Status(code=400)"),
+            banners,
+        )
+    }
+
+    @Test
+    fun `a sink that sends a refused batch one by one loses only the bad entry and tells the other sinks`() = runTest {
+        val client = StatusClient()
+        suspend fun post(entries: List<LogEntry>): EmptyResult<SinkError> =
+            when (val status = client.post(entries.map { it.message })) {
+                in 200..299 -> Ok(Unit)
+                400, 413 -> Err(SinkError.Rejected(UploadError.Status(status)))
+                else -> Err(SinkError.Dropped(UploadError.Status(status)))
+            }
+        val log = Log.tag("App")
+        val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+            val batch = post(entries)
+            if (batch.errorOrNull() !is SinkError.Rejected || entries.size == 1) return@SuspendingSink batch
+            entries.forEach { entry ->
+                when (val error = post(listOf(entry)).errorOrNull()) {
+                    null -> Unit
+                    is SinkError.Rejected -> log.w(error.error) { "the server refused a log entry" }
+                    else -> return@SuspendingSink Err(error)
+                }
+            }
+            Ok(Unit)
+        }
+        val local = Recorder("local")
+        val _ = Log.addOrFail(remote)
+        val _ = Log.addOrFail(local)
+
+        listOf("good 1", "bad", "good 2").forEach { log.i { it } }
+        // Busy, so the entries wait to be tried again.
+        assertTrue(Log.awaitFlushed() is Ok)
+        Log.awaitClosed().assertSuccess()
+        val _ = Log.awaitFlushed()
+
+        assertEquals(listOf("good 1", "good 2"), client.stored)
+        assertEquals(1, local.messages.count { it == "the server refused a log entry" })
+        assertEquals(UploadError.Status(400), local.entries.last().error)
     }
 }

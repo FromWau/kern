@@ -78,6 +78,8 @@ have taken the entries all the same, so under `Retry` it can get them twice.
 - A removed sink is let go of once one call has run for five seconds, or a second longer than `timeout` if that is more.
   So a call that can be cancelled is cancelled first.
 
+A server that refuses a batch for good needs [`Rejected`](#what-a-server-refuses), or `Retry` sends it for ever.
+
 **Do not wrap it** in a sink of your own, as `class Tagging(inner: LogSink) : LogSink by inner` does. Such a sink cannot
 suspend, so `configure` refuses it with `ConfigError.Invalid`. It cannot see through a wrapper that calls `write` itself
 without `by`: there every write fails. To change the entries, give the `ConfiguredSink`
@@ -89,12 +91,66 @@ without `by`: there every write fails. To change the entries, give the `Configur
 and return once it first suspends, so a request it makes before that is on its way.
 
 - While a call is under way already, they start no second one.
-- When the sink has dropped entries and a full batch is waiting, the call they start brings only the logger's warning
-  about that. The entries follow in the next calls, while the program runs.
+- When the sink has dropped entries and a full batch is waiting, or it has rejected a call before, the call they start
+  brings only the logger's warning about that. The entries follow in the next calls, while the program runs.
 - They report the entries not sent by then as not written: `flush` as `StillQueued`, `close` as `TimedOut`. A call that
   ends without suspending counts as it ended, and the next one follows it at once.
 - Those entries still go out while the page or program lives, after a `close` only until its timeout is over.
 - `Log.awaitFlushed()` and `Log.awaitClosed()` wait for them.
+
+## What a server refuses
+
+Under `Retry` a failed call is tried again until it succeeds. An entry the server will never accept would then hold up
+every entry behind it. So say which failure it is:
+
+- `SinkError.Rejected(reason)` when the server will never take these entries, such as for a 400 or a 413. They are lost
+  and counted, and the next ones go out at once.
+- `SinkError.Dropped(reason)` when it may take them later, such as after a timeout, a 429 or a 503. `onFailure` decides,
+  so `Retry` tries them again.
+
+```kotlin
+val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+    when (val status = client.post(entries.map { it.message })) {
+        in 200..299 -> Ok(Unit)
+        400, 413 -> Err(SinkError.Rejected(UploadError.Status(status)))   // never: go on with the next
+        else -> Err(SinkError.Dropped(UploadError.Status(status)))        // maybe later: try again
+    }
+}
+```
+
+Return `Rejected` only for what is wrong with the entries. A 401 for an expired token is no such case: with `Rejected`
+every entry until the next login would be lost.
+
+**It holds for the whole call.** One bad entry in a batch of 256 costs all 256. To lose only the bad one, send a refused
+batch again one by one. Here `post` is the `when` above in a function of its own:
+
+```kotlin
+val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+    val batch = post(entries)
+    if (batch.errorOrNull() !is SinkError.Rejected || entries.size == 1) return@SuspendingSink batch
+    entries.forEach { entry ->
+        when (val error = post(listOf(entry)).errorOrNull()) {
+            null -> Unit
+            is SinkError.Rejected -> log.w(error.error) { "the server refused a log entry" }
+            else -> return@SuspendingSink Err(error)
+        }
+    }
+    Ok(Unit)
+}
+```
+
+- The result counts for all entries of the call, so this returns `Ok` once the good ones are sent. The bad one is then
+  not in `dropped` or `Lost`. The `log.w` tells your other sinks about it, and never this one.
+- When the connection fails halfway, the whole batch is tried again. The server then gets some entries twice, as it can
+  after a timeout.
+- All of it is one call, so it has to fit into the sink's `timeout`. Where that is too short, or where every loss must
+  be counted, use `batch = 1`: each entry is then a call of its own.
+
+The logger's warning about dropped entries reaches your sink as an entry too. From the first rejection on it comes in a
+call of its own, so a server that refuses it costs you no entry.
+
+A `LogSink` that takes one entry at a time returns `Rejected` from `write` in the same way. From `close()` it is a
+failed close like any other error.
 
 ## A sink that holds something open
 

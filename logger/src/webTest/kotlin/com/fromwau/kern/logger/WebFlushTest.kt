@@ -4,6 +4,7 @@ import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
@@ -92,6 +93,51 @@ class WebFlushTest {
         assertEquals(calls, remote.sent.size)
         assertEquals(Err(FlushError.Lost(mapOf("remote" to 1L), emptyMap())), logger.flush())
         assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.close())
+    }
+
+    private data object BadRequest : ResultError
+
+    @Test
+    fun `an entry rejected as flush or close tries it once more is lost and the next is written`() {
+        val attempts = mutableMapOf<String, Int>()
+        val sink = Recorder(
+            "server",
+            SinkFailure.Retry(1.minutes),
+            failWith = { _, entry ->
+                val attempt = attempts.getOrElse(entry.message) { 0 } + 1
+                attempts[entry.message] = attempt
+                when {
+                    !entry.message.startsWith("bad") -> null
+                    attempt == 1 -> refused
+                    else -> SinkError.Rejected(BadRequest)
+                }
+            },
+        )
+        val installed = logger.addOrFail(sink)
+
+        listOf("bad 1", "good 1").forEach { log.i { it } }
+        assertEquals(Err(FlushError.Lost(mapOf("server" to 1L), emptyMap())), logger.flush())
+        listOf("bad 2", "good 2").forEach { log.i { it } }
+        assertEquals(installed.closeFailed(SinkError.Lost(2)), logger.close())
+
+        assertEquals(listOf("good 1", "good 2"), sink.messages.filter { it.startsWith("good") })
+        assertEquals(mapOf("bad 1" to 2, "bad 2" to 2), attempts.filterKeys { it.startsWith("bad") })
+    }
+
+    @Test
+    fun `flush goes on behind a call of a suspending sink that is rejected without waiting`() {
+        val remote = SendRecorder(
+            "server",
+            SinkFailure.Retry(1.minutes),
+            batch = 1,
+            onSend = { _, entries -> SinkError.Rejected(BadRequest).takeIf { entries.any { it.message == "bad" } } },
+        )
+        val _ = logger.addOrFail(remote.sink)
+
+        listOf("bad", "good").forEach { log.i { it } }
+
+        assertEquals(Err(FlushError.Lost(mapOf("server" to 1L), emptyMap())), logger.flush())
+        assertEquals("good", remote.landed.last())
     }
 
     @Test

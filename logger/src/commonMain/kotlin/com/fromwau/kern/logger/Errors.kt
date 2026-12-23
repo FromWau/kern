@@ -3,8 +3,8 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.ResultError
 
 /**
- * Why a sink did not take an entry, or did not close in time. A sink of your own reports its failures as [Dropped],
- * carrying its own typed reason.
+ * Why a sink did not take an entry, or did not close in time. A sink of your own reports its failures as [Dropped], or
+ * as [Rejected] where trying again cannot help, each carrying its own typed reason.
  */
 public sealed interface SinkError : ResultError {
     /**
@@ -13,6 +13,17 @@ public sealed interface SinkError : ResultError {
      * close threw.
      */
     public data class Dropped(val error: ResultError) : SinkError
+
+    /**
+     * The sink will never accept the entries of this call, for the reason in [error], so do not try them again: a
+     * server that answers 400 or 413, for example. For one that may accept them later, such as after a timeout, a 429
+     * or a 503, return [Dropped].
+     *
+     * The entries are lost and counted in [SinkHealth.dropped], under [SinkFailure.Retry] too, and the next ones go out
+     * at once, without a backoff. It holds for the whole call: of a [SuspendingSink] every entry it was given is lost.
+     * To lose only the bad one, send a refused batch again one by one before you return.
+     */
+    public data class Rejected(val error: ResultError) : SinkError
 
     /**
      * The sink was closed and cannot take the entry. No built-in sink returns it, since each reopens what it needs on
