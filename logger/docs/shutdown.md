@@ -88,9 +88,7 @@ order:
   included. All but the running write are dropped. That write may yet land, and the sink is closed once it returns.
   When the process gave the logger no thread in time to drop them, they stay queued and may yet be written too.
   `TimedOut(0)` means that nothing is left in the queue, but the sink's own `close()` did not return in time, and it
-  prints that. Entries lost before are in `Lost`. It also comes for a sink you added back while an earlier call into
-  the same object still hangs: its `close()` cannot run before that call returns. Remove it again and it is let go of
-  like a sink that hangs itself.
+  prints that. Entries lost before are in `Lost`.
 - The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
   file was deleted. Another is an error when the warning for entries the sink dropped could not be written.
 - `Lost(count)` when `count` entries were lost under that name since it was first added, a sink removed and added back
@@ -189,15 +187,16 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 - Once `timeout` has passed no further entry of yours is written. `Duration.ZERO` writes none. Only the warning that
   says how many entries the sink dropped is still written before its `close()`.
 - The sinks' own code runs on the calling thread there, so a `write` or `close()` that never returns cannot be cut off.
+- Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 - A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be written that way. Both calls have it send at
   once and report its entries as not written. After `close` it goes on sending in the background until `timeout` is
   over. Then what is left is dropped and counted: the next flush reports it, and every later close as `Lost`. So a
   server that never answers keeps Node running no longer than that and the one call still under way.
-- A Node.js program that ends without a `close` can lose what a sink failed to write. The backoff of a `Retry` sink
-  does not keep the program running, so one with a dead server still ends, and with it go the failed entries and those
-  queued behind them, without a report. Entries a `SuspendingSink` still gathers and a send under way do keep it
-  running. End your main with `Log.awaitClosed()` or `Log.close()` to have the sinks try again for up to `timeout`.
-- Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
+
+End a Node.js program with `Log.awaitClosed()` or `Log.close()`, which have the sinks try again for up to `timeout`.
+Without either, it can lose what a sink failed to write: the backoff of a `Retry` sink does not keep the program running,
+so the failed entries and those queued behind them go with it, without a report. Entries a `SuspendingSink` still gathers
+and a send under way do keep it running.
 
 ## On an interrupted thread
 
@@ -217,3 +216,5 @@ or wait for its own threads.
 - Called from inside a sink's own write, `flush()` and `close()` do not wait for that sink. They report it as pending at
   once, and `close()` leaves it open.
 - A sink removed with `configure` from inside its own write is removed at once. It is closed once that write returns.
+- A sink you added back while an earlier call into the same object still hangs is reported as `TimedOut`: its `close()`
+  cannot run before that call returns. Remove it again and it is let go of like a sink that hangs itself.

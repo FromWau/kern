@@ -83,8 +83,9 @@ To change the entries, give the `ConfiguredSink` [a function](../README.md#chang
 **When the client logs** through a dispatcher of its own, see [A sink that logs](#a-sink-that-logs).
 
 **On JS and Wasm** `Log.flush()` and `Log.close()` cannot wait for a call that suspends. They start it, and report the
-sink's entries as not written: `flush` as `StillQueued`, `close` as `TimedOut`. Nothing is dropped, and the entries
-still go out while the page or program lives. `Log.awaitFlushed()` and `Log.awaitClosed()` wait for them.
+sink's entries as not written: `flush` as `StillQueued`, `close` as `TimedOut`. The entries still go out while the page
+or program lives, after a `close` only until its timeout is over. `Log.awaitFlushed()` and `Log.awaitClosed()` wait for
+them.
 
 ## A sink that holds something open
 
