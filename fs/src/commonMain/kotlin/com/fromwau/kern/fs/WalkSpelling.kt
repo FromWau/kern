@@ -521,8 +521,11 @@ private class SpelledNames {
         if (spellings == SpellingsAre.Untold || spellings == SpellingsAre.OneFile && !oneKeyTells) return false
         // A client can fold ASCII case itself and still number a spelling anew that only its server takes for the same,
         // as SMB may. One that heeds case can take both forms of an accent for one name and number each, as sshfs over
-        // APFS may. Either is one file with one size and one set of times, but while it is written.
-        val alike = beyondCase(name).filter { spellings == SpellingsAre.OneFile || it.mayDifferInAccent(name) }
+        // APFS may. Either is one file with one size and one set of times, but while it is written. So are two folders
+        // made at one time, so only names that can be one are compared.
+        val alike = beyondCase(name).filter {
+            it.mayReadAs(name) && (spellings == SpellingsAre.OneFile || it.mayDifferInAccent(name))
+        }
         if (alike.isEmpty()) return true
         val there = statusOf(name) ?: return false
         return alike.none { statusOf(it)?.info?.looksLike(there.info) == true }
@@ -564,6 +567,22 @@ private fun OsString.spellingsShown(statusOf: (OsString) -> EntryStatus?): Spell
     val key = (statusOf(this) ?: return null).key
     val otherKey = (statusOf(other) ?: return SpellingsAre.OtherFiles).key
     return SpellingsAre.OneFile.takeIf { key == otherKey && key.tellsFiles() }
+}
+
+/**
+ * Whether some file system may take this for [other]: what either has in ASCII before and after all that is not has to
+ * agree but for case. What is between can be read in many ways, as `ß` for `ss`, and a short name says nothing.
+ */
+private fun OsString.mayReadAs(other: OsString): Boolean {
+    if (isShortened() || other.isShortened()) return true
+    val one = toString()
+    val two = other.toString()
+    fun agree(ends: (String) -> String): Boolean {
+        val length = minOf(ends(one).length, ends(two).length)
+        return ends(one).take(length).equals(ends(two).take(length), ignoreCase = true)
+    }
+    return agree { text -> text.takeWhile { it.code < 0x80 } } &&
+        agree { text -> text.reversed().takeWhile { it.code < 0x80 } }
 }
 
 /** Whether this may be [other] with an accent composed otherwise. Neither form of an accent is in ASCII. */
