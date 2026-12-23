@@ -278,16 +278,35 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     }
 
     @Test
-    fun `whatever is spelled in whatever case nothing excluded is read and all else is`() = assertReadsWhatIsLeft(1)
+    fun `links followed inside read nothing excluded by any spelling`() =
+        assertReadsWhatIsLeft(1, listOf(Symlinks.Inside), mayListAbove = true)
 
     @Test
-    fun `whatever is spelled in another case nothing excluded is read and all else is`() = assertReadsWhatIsLeft(2)
+    fun `links followed inside read nothing excluded by any spelling below an unlistable folder`() =
+        assertReadsWhatIsLeft(2, listOf(Symlinks.Inside), mayListAbove = false)
 
     @Test
-    fun `however a name is spelled nothing excluded is read and all else is`() = assertReadsWhatIsLeft(3)
+    fun `links followed anywhere read nothing excluded by any spelling`() =
+        assertReadsWhatIsLeft(3, listOf(Symlinks.Anywhere), mayListAbove = true)
+
+    @Test
+    fun `links followed anywhere read nothing excluded by any spelling below an unlistable folder`() =
+        assertReadsWhatIsLeft(4, listOf(Symlinks.Anywhere), mayListAbove = false)
+
+    @Test
+    fun `a walk that follows no link reads nothing excluded by any spelling`() =
+        assertReadsWhatIsLeft(5, listOf(Symlinks.AsLinks, Symlinks.NoLinks), mayListAbove = true)
+
+    @Test
+    fun `a walk that follows no link reads nothing excluded by any spelling below an unlistable folder`() =
+        assertReadsWhatIsLeft(6, listOf(Symlinks.AsLinks, Symlinks.NoLinks), mayListAbove = false)
 
     /** That walks of a tree whose links, root and excluded paths [seed] spells read each file that is not excluded. */
-    private fun assertReadsWhatIsLeft(seed: Int) {
+    private fun assertReadsWhatIsLeft(
+        seed: Int,
+        modes: List<Symlinks>,
+        mayListAbove: Boolean,
+    ) {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         if (!hasKeys) return println(NO_KEYS)
         if (!canHold) return println(NO_FOLDER_HELD)
@@ -305,13 +324,13 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
             val way = if (random.nextBoolean()) Path("..") else above
             links.make(root / "l$at", way / respelled(target))
         }
+        val unlistable = if (mayListAbove) emptySet() else setOf(above)
         val aliases = SHORT_NAMES.entries.associate { it.value to it.key }
         repeat(WALKS) {
-            val unlistable = if (random.nextInt(3) == 0) setOf(above) else emptySet()
             val excluded = List(random.nextInt(1, 4)) { targets.random(random) }
             val exclude = excluded.map { above / respelled(it) }.toSet()
             val from = above / respelled("Root")
-            val symlinks = Symlinks.entries.random(random)
+            val symlinks = modes.random(random)
             val reached = if (symlinks == Symlinks.Anywhere) linked + "Root" else listOf("Root")
             val expected = FILES.filter { it.isIn(reached) && !it.isIn(excluded) }.toSet()
 
@@ -324,7 +343,7 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
 
     private companion object {
         const val LINKS = 10
-        const val WALKS = 8
+        const val WALKS = 6
         const val NO_KEYS = "skipped: files have no key here"
         val FILES = listOf(
             "Root/in/Cafe", "Root/in/Open", "Root/in/Zoë", "Root/in/é", "Root/more/Cafe", "Root/Long name/F",
