@@ -82,9 +82,10 @@ Its `state` is a `StateFlow<SinkState>`:
   the sink gets a new handle.
 - `Closed` once it is closed for good. Its `close()` then returns `ClosedAlready`. Adding the sink back gives it a new
   handle.
-- `Abandoned` when, once it was removed, one call into it, a `write` or its `close()`, had run for five seconds without
-  returning. That call may have started before or after the removal. The entries in that call and those still queued
-  count as lost. No flush or close waits for the sink again. Its `close()` and adding it back behave as after `Closed`.
+- `Abandoned` when, once it was removed, one call into it, a `write` or its `close()`, had run for five seconds or more
+  without returning. That call may have started before or after the removal. The entries in that call and those still
+  queued count as lost. No flush or close waits for the sink again. Its `close()` and adding it back behave as after
+  `Closed`.
 
 `Closed` and `Abandoned` are both `SinkState.Done`, so `old.state.first { it is SinkState.Done }` waits until a removed
 sink is done either way.
@@ -108,9 +109,9 @@ Three flows list the sinks:
 - `Log.abandoned` lists the `Abandoned` sinks, oldest abandonment first. A sink leaves it once its stuck call has
   returned and its `close()` has run.
 
-Only a removed sink with one call that has run for five seconds reaches `Log.abandoned`. It joins `Log.abandoned` before
-it leaves `Log.draining`, so a panel never loses it. For a moment it may show in both. That order has a price: a
-collector of one of the two that blocks its thread also holds up the collectors of the other.
+Only a removed sink with one call that has run for five seconds or more reaches `Log.abandoned`. It joins
+`Log.abandoned` before it leaves `Log.draining`, so a panel never loses it. For a moment it may show in both. That order
+has a price: a collector of one of the two that blocks its thread also holds up the collectors of the other.
 
 To show every sink in a panel:
 

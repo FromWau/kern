@@ -77,9 +77,9 @@ What `close` waits for:
 - never lost an entry since it was added,
 - closed cleanly.
 
-So its result alone can decide an exit status. Dropping an entry is a failure, whatever dropped it: a full queue, a
-`Drop` write, a line a `FileSink` could not write again, or an earlier close that ran out of time. A sink you removed
-with `configure` counts too, after it was closed, when it dropped entries or its close failed.
+So its result alone can decide an exit status. Dropping an entry is a failure,
+[whatever dropped it](failures.md#watching-a-sinks-health), an earlier close that ran out of time included. A sink you
+removed with `configure` counts too, after it was closed, when it dropped entries or its close failed.
 
 Otherwise `close` returns `CloseError`. Its `errors` map the name of each sink that failed to its `SinkError`s, in this
 order:

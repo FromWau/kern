@@ -13,8 +13,9 @@ The logger never interrupts a write. While the sink is configured, it never time
 holds up that sink's queue. Every flush or close waits for it until its own timeout.
 
 A sink you removed with `configure` gets five seconds per call: a `write`, its `close()`, or one run of
-[the function for its entries](sinks.md#a-function-for-a-sinks-entries). Once one call has run for five seconds
-without returning, the sink is `Abandoned`. That holds whether the call started before or after the removal. Then:
+[the function for its entries](sinks.md#a-function-for-a-sinks-entries). A [`SuspendingSink`](#a-sink-that-suspends)
+with a longer `timeout` gets more. Once one call has run that long without returning, the sink is `Abandoned`. That
+holds whether the call started before or after the removal. Then:
 
 - The entries in that call and those still queued count as lost under its name.
 - No flush or close waits for it from then on. A flush or close already waiting stops waiting for it at that moment.

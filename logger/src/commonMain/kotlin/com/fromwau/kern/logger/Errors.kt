@@ -43,10 +43,9 @@ public sealed interface SinkError : ResultError {
 
     /**
      * A close found that [count] entries were lost under the sink's name since it was first added, a sink removed and
-     * added back included: a full queue, a [SinkFailure.Drop] failure or its backoff, or lines a `FileSink` could not
-     * write again. Every close reports the whole count, a loss a flush already reported included, so the last close
-     * alone tells whether anything was lost. Entries a timed-out close drops are counted in its [TimedOut], and in
-     * [Lost] from the next close on.
+     * added back included, for any reason [SinkHealth.dropped] counts. Every close reports the whole count, a loss a
+     * flush already reported included, so the last close alone tells whether anything was lost. Entries a timed-out
+     * close drops are counted in its [TimedOut], and in [Lost] from the next close on.
      */
     public data class Lost(val count: Long) : SinkError
 }
@@ -77,10 +76,10 @@ public sealed interface FlushError : ResultError {
     /**
      * Entries were lost since the last flush or close.
      *
-     * @param lost how many entries were lost under each name since the last flush or close: a full queue, a
-     *   [SinkFailure.Drop] failure or its backoff, or lines a `FileSink` could not write again. Only the names that
-     *   lost something are listed; a sink removed by [Logger.configure] adds into the entry of its name. A flush
-     *   reports each loss once, so the next flush returns `Ok` unless more were lost.
+     * @param lost how many entries were lost under each name since the last flush or close, for any reason
+     *   [SinkHealth.dropped] counts. Only the names that lost something are listed; a sink removed by
+     *   [Logger.configure] adds into the entry of its name. A flush reports each loss once, so the next flush returns
+     *   `Ok` unless more were lost.
      * @param stillQueued the sinks that still hold entries queued before the flush, by name, as [Flushed.StillQueued]
      *   lists them; empty when every sink wrote everything.
      */
