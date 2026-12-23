@@ -1,0 +1,172 @@
+package com.fromwau.kern.logger
+
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.test.support.eventually
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.test.runTest
+
+/** One sink that a configure, flush or close fails at, as on a full heap or stack, keeps no other from its turn. */
+class FailingTurnTest {
+    private val steps =
+        listOf(Logger.Step.MENDING, Logger.Step.REPLACING, Logger.Step.WAKING, Logger.Step.WOKEN)
+    private val made = mutableListOf<Logger>()
+
+    @AfterTest
+    fun cleanup() = made.forEach {
+        it.failAt = null
+        it.workerDispatcher = { sinkDispatcher() }
+        it.removeAll()
+    }
+
+    private fun newLogger() = testLogger().also { made += it }
+
+    /** Has this logger fail the [turn]th time from now on that it gets to [step]. */
+    private fun Logger.failAtTurn(step: Logger.Step, turn: Int) {
+        val turns = atomic(0)
+        failAt = { if (it == step && turns.incrementAndGet() == turn) error("full") }
+    }
+
+    private suspend fun Logger.addIdle(count: Int): List<InstalledSink> {
+        val recorders = List(count) { Recorder("sink $it") }
+        val installed = recorders.map { addOrFail(it) }
+        tag("app").i { "one" }
+        eventually { recorders.all { it.messages == listOf("one") } && installed.all { it.isAsleep } }
+        return installed
+    }
+
+    @Test
+    fun `every removed sink is closed though the logger fails at one of them`() = runTest {
+        for (step in steps) {
+            for (turn in 1..4) {
+                val logger = newLogger()
+                val removed = logger.addIdle(count = 3)
+                logger.failAtTurn(step, turn)
+
+                logger.configure { LoggerConfig(emptyList()) }.assertSuccess()
+
+                eventually { removed.all { it.state.value == SinkState.Done.Closed } }
+            }
+        }
+    }
+
+    @Test
+    fun `every removed sink is closed though a task for one of them cannot start`() = runTest {
+        for (turn in 1..6) {
+            val logger = newLogger()
+            val removed = logger.addIdle(count = 3)
+            val turns = atomic(0)
+            logger.workerDispatcher = { if (turns.incrementAndGet() == turn) error("full") else sinkDispatcher() }
+
+            logger.configure { LoggerConfig(emptyList()) }.assertSuccess()
+
+            eventually { removed.all { it.state.value == SinkState.Done.Closed } }
+        }
+    }
+
+    @Test
+    fun `sinks removed while nothing can be woken are closed by the next flush`() = runTest {
+        val logger = newLogger()
+        val removed = logger.addIdle(count = 3)
+        logger.workerDispatcher = { error("full") }
+        logger.failAt = { if (it == Logger.Step.WAKING) error("full") }
+        logger.configure { LoggerConfig(emptyList()) }.assertSuccess()
+        logger.workerDispatcher = { sinkDispatcher() }
+        logger.failAt = null
+
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+
+        eventually { removed.all { it.state.value == SinkState.Done.Closed } }
+    }
+
+    @Test
+    fun `an added sink whose worker cannot start takes the next entry`() = runTest {
+        for (turn in 1..2) {
+            val logger = newLogger()
+            val turns = atomic(0)
+            logger.workerDispatcher = { if (turns.incrementAndGet() == turn) error("full") else sinkDispatcher() }
+            val recorders = List(2) { Recorder("sink $it") }
+
+            logger.configure { LoggerConfig(recorders.map { ConfiguredSink(it, allLevels) }) }.assertSuccess()
+            logger.tag("app").i { "one" }
+
+            eventually { recorders.all { it.messages == listOf("one") } }
+        }
+    }
+
+    @Test
+    fun `a configure that fails before its config is in force changes nothing`() = runTest {
+        for (turn in 1..2) {
+            val logger = newLogger()
+            val failing = Recorder("failing", SinkFailure.Retry(10.minutes), failWith = { _, _ -> refused })
+            val draining = logger.addOrFail(failing)
+            logger.tag("app").i { "one" }
+            eventually { draining.health.value.failures == 1L && draining.isAsleep }
+            val kept = Recorder("kept")
+            logger.replaceWith(kept)
+            assertEquals<SinkState>(SinkState.Draining, draining.state.value)
+            val before = logger.config.value
+            val sinksBefore = logger.sinks.value
+            logger.failAtTurn(Logger.Step.CONFIGURING, turn)
+
+            val quiet = SinkConfig(LogLevel.ERROR)
+            val sinks = listOf(ConfiguredSink(kept, quiet), ConfiguredSink(failing), ConfiguredSink(Recorder("new")))
+            assertFailsWith<IllegalStateException> { val _ = logger.configure { LoggerConfig(sinks) } }
+
+            assertEquals(before, logger.config.value)
+            assertEquals(sinksBefore, logger.sinks.value)
+            assertEquals(allLevels, sinksBefore.single().config.value)
+            logger.tag("app").i { "two" }
+            eventually { "two" in kept.messages }
+            assertEquals(listOf(draining), logger.draining.value)
+            eventually { draining.state.value == SinkState.Done.Closed }
+            logger.removeOrFail(kept)
+            eventually { sinksBefore.single().state.value == SinkState.Done.Closed }
+        }
+    }
+
+    @Test
+    fun `a close closes every sink though the logger fails at one of them`() = runTest {
+        for (step in steps + Logger.Step.CLOSING) {
+            for (turn in 1..3) {
+                val logger = newLogger()
+                val recorders = List(3) { Recorder("sink $it") }
+                recorders.forEach { val _ = logger.addOrFail(it) }
+                logger.tag("app").i { "one" }
+                eventually { recorders.all { it.messages == listOf("one") } }
+                logger.failAtTurn(step, turn)
+
+                val failed = logger.close(200.milliseconds).errorOrNull()?.errors.orEmpty()
+
+                val closed = recorders.count { it.closes > 0 }
+                assertEquals(true, closed >= 2, "$step $turn closed $closed, $failed")
+                assertEquals(true, failed.size <= 1, "$step $turn: $failed")
+            }
+        }
+    }
+
+    @Test
+    fun `a flush writes every other sink though the logger fails as it writes one`() = runTest {
+        for (turn in 1..3) {
+            val logger = newLogger()
+            val recorders = List(3) { Recorder("sink $it") }
+            recorders.forEach { val _ = logger.addOrFail(it) }
+            logger.failAtTurn(Logger.Step.WRITING, turn)
+            logger.tag("app").i { "one" }
+
+            val _ = logger.flush()
+            logger.tag("app").i { "two" }
+            val _ = logger.flush()
+
+            assertEquals(2, recorders.count { "one" in it.messages }, "$turn")
+            eventually { recorders.all { "two" in it.messages } }
+        }
+    }
+}

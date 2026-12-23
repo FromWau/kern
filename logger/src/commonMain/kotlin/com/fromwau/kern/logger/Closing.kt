@@ -3,7 +3,6 @@ package com.fromwau.kern.logger
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -38,15 +37,27 @@ internal class Closing(
     private val deadline: TimeMark = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
     private val waits = sinks.filter { it !in callingHere }.associateWith { it.beginWait() }
 
+    /** What [close] returns, or null where it throws, as on a full heap: that sink stays open, and the others close. */
+    private inline fun <T> orNull(close: () -> T): T? = try {
+        close()
+    } catch (_: Throwable) {
+        null
+    }
+
     /** Blocks until the sinks are closed; where a thread cannot wait, closes them on this one. */
     fun block(): List<CloseEnd> {
         if (!hasThreads) {
             return sinks.map { sink ->
-                waits[sink]?.let { sink.closeHere(it, deadline, once(sink), callingHere) } ?: leftOpen(sink)
+                val wait = waits[sink]
+                if (wait == null) {
+                    leftOpen(sink)
+                } else {
+                    orNull { sink.closeHere(wait, deadline, once(sink), callingHere) } ?: sink.cutOff(wait)
+                }
             }
         }
         val closes = start()
-        parkUntilEnded(closes, outerLimit(deadline))
+        parkUntilEnded(closes.filterNotNull(), outerLimit(deadline))
         return ends(closes)
     }
 
@@ -54,17 +65,16 @@ internal class Closing(
     suspend fun await(waiter: Waiter): List<CloseEnd> {
         // Before any suspension, so a caller cancelled at once has still asked for the close.
         val closes = start()
-        waiter.awaitEnded(closes, outerLimit(deadline))
+        waiter.awaitEnded(closes.filterNotNull(), outerLimit(deadline))
         return ends(closes)
     }
 
-    private fun start(): List<Deferred<CloseEnd>> = sinks.map { sink ->
-        waits[sink]?.let { sink.startClosing(it, deadline, once(sink), callingHere) }
-            ?: CompletableDeferred(leftOpen(sink))
+    private fun start(): List<Deferred<CloseEnd>?> = sinks.map { sink ->
+        waits[sink]?.let { orNull { sink.startClosing(it, deadline, once(sink), callingHere) } }
     }
 
-    private fun ends(closes: List<Deferred<CloseEnd>>): List<CloseEnd> =
-        sinks.mapIndexed { i, sink -> closes[i].resultOrNull() ?: waits[sink]?.let(sink::cutOff) ?: leftOpen(sink) }
+    private fun ends(closes: List<Deferred<CloseEnd>?>): List<CloseEnd> =
+        sinks.mapIndexed { i, sink -> closes[i]?.resultOrNull() ?: waits[sink]?.let(sink::cutOff) ?: leftOpen(sink) }
 
     /** The end of a close from inside a call into [sink], which goes on after it. */
     private fun leftOpen(sink: InstalledSink) = CloseEnd(sink, SinkError.TimedOut(sink.queued))

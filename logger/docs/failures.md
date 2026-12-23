@@ -211,6 +211,8 @@ use `Log` once as your program starts, such as to configure it, and end the prog
   any other call does, and then nothing is counted.
 - An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
   without any of them loses it.
+- A `configure` that throws has changed nothing. One that returns `Ok` is in force, even where the memory was too full
+  to start or close one of its sinks: the next log call, `flush` or `close` does that.
 - A sink whose worker fails on a full memory goes on by itself within a moment of there being room again, or at the next
   log call, `flush` or `close`. The entries the worker had taken are lost and counted. `flush`, `close` and `health` do
   not throw what broke there. An entry in a send that was cut off this way counts as lost, though it may have arrived.

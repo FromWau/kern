@@ -170,9 +170,11 @@ public class InstalledSink internal constructor(
     @Volatile
     private var unreportedFailure: Throwable? = null
 
+    private val work = Work()
+
     /** The coroutine that calls the sink. A field, as a full stack may fail a call to a getter. */
     @JvmField
-    internal val worker: SinkWorker = SinkWorker(owner, scope, Work())
+    internal val worker: SinkWorker = SinkWorker(owner, scope, work)
 
     private val taskFailures = scope.coroutineContext[CoroutineExceptionHandler] as? TaskFailures
 
@@ -296,10 +298,17 @@ public class InstalledSink internal constructor(
 
     override fun toString(): String = "InstalledSink(name=$name, state=${state.value}, queued=$queued)"
 
-    /** Has the worker, or a new one if it sleeps, try at once what waits for a retry. */
+    /**
+     * Has the worker, or a new one if it sleeps, try at once what waits for a retry. Never throws, as a caller has more
+     * to do than this: where it fails, the worker is mended by the next call.
+     */
     private fun hurry() {
         wakes += 1
-        worker.mend()
+        try {
+            worker.mend()
+        } catch (_: Throwable) {
+            // Left due.
+        }
     }
 
     /** What the worker does for this sink. */
@@ -402,20 +411,27 @@ public class InstalledSink internal constructor(
      * the sink's own timeout for a call is.
      */
     internal fun retire(timeout: Duration) {
+        try {
+            goOnRetiring(timeout)
+        } finally {
+            hurry()
+        }
+    }
+
+    /** Does what [retire] did not get to if it failed, for a sink that is removed. */
+    internal fun goOnRetiring(timeout: Duration) {
         lifeLock.withLock {
-            // Only a configured sink is removed, and a configured sink is Active.
             val running = life as? Life.Running ?: return
-            val removal = ++removals
-            val deadline = TimeSource.Monotonic.markNow() + timeout
-            moveTo(Life.Running.Draining(removal, deadline, call = running.call))
-            stallWatch?.cancel()
+            val draining = running as? Life.Running.Draining
+                ?: Life.Running.Draining(++removals, TimeSource.Monotonic.markNow() + timeout, running.call)
+                    .also { moveTo(it) }
+            if (stallWatch != null) return
             // On a view of its own: one that abandons its sink may wait for a configure, and holds up no other.
             val callLimit = if (suspending == null) timeout else maxOf(timeout, suspending.timeout + CANCEL_GRACE)
             val starts = Mailbox<Unit>()
             callStarts = starts
-            stallWatch = scope.launchTask(owner.workerDispatcher()) { watchCalls(callLimit, removal, starts) }
+            stallWatch = scope.launchTask(owner.workerDispatcher()) { watchCalls(callLimit, draining.removal, starts) }
         }
-        hurry()
     }
 
     /** Says [list], which log calls send through, holds this sink from now on, until [listEnded]. */
@@ -678,12 +694,9 @@ public class InstalledSink internal constructor(
         val wait = lock.withLock {
             Wait(this, queue.newest, writesBegun.load(), droppedByClose).also { urgentUpTo = it.target }
         }
-        // A worker asleep behind entries may have been woken in vain, which no call can tell.
-        try {
-            if (queued > 0) hurry() else wakeUp()
-        } catch (_: Throwable) {
-            // Left due for the next call. This one waits for its timeout, and says what is queued.
-        }
+        // A worker asleep behind entries may have been woken in vain, which no call can tell. Where this fails, the
+        // call waits for its timeout and says what is queued.
+        if (queued > 0) hurry() else wakeUp()
         return wait
     }
 
@@ -726,12 +739,20 @@ public class InstalledSink internal constructor(
         val isBusy = suspending != null || predecessor?.isCompleted == false
         while (!isSettled(wait.target)) {
             if (isBusy || deadline.hasPassedNow()) return Pending.TimedOut(queued)
-            val batch = nextBatch() ?: break
-            if (tryToWrite(batch)) continue
-            retryWaiting = null
-            if (!tryToWrite(batch)) {
-                val failure = publishedHealth.value.lastError
-                return if (failure == null) Pending.TimedOut(queued) else Pending.GaveUp(queued, failure)
+            try {
+                val batch = nextBatch() ?: break
+                if (tryToWrite(batch)) continue
+                retryWaiting = null
+                if (!tryToWrite(batch)) {
+                    val failure = publishedHealth.value.lastError
+                    return if (failure == null) Pending.TimedOut(queued) else Pending.GaveUp(queued, failure)
+                }
+            } catch (e: Throwable) {
+                // As the worker does, or the batch would count as being written for good.
+                val lost = work.recover()
+                work.reportFailure(e, lost)
+                // Without an entry less it could fail so until the deadline.
+                if (lost == 0) return Pending.TimedOut(queued)
             }
         }
         foldOverflow()
@@ -748,8 +769,9 @@ public class InstalledSink internal constructor(
         deadline: TimeMark,
         once: Boolean,
         callers: List<InstalledSink>,
-    ): Deferred<CloseEnd> =
-        scope.async(sinkDispatcher()) {
+    ): Deferred<CloseEnd> {
+        owner.failAt?.invoke(Logger.Step.CLOSING)
+        return scope.async(sinkDispatcher()) {
             val drained = awaitDrained(wait, deadline, retryFailureEndsWait = false) == null
             // Without the limits below, which another sink's write could use up on the one thread there is.
             if (!hasThreads && suspending == null) return@async closeHere(wait, deadline, once, callers)
@@ -766,6 +788,7 @@ public class InstalledSink internal constructor(
             givenUp?.report?.let { report -> withTimeoutOrNull(-limit.elapsedNow()) { report.join() } }
             endOf(wait, request.outcome.value)
         }
+    }
 
     /**
      * [startClosing] where a thread cannot wait: writes and closes on this one. For a suspending sink that is left to
@@ -984,9 +1007,14 @@ public class InstalledSink internal constructor(
         taken.forEach { giveUpInSink(it) }
     }
 
+    /** Has the worker look at once at what changed. Never throws, as [hurry] does not. */
     private fun wakeUp() {
         wakes += 1
-        worker.signal()
+        try {
+            worker.signal()
+        } catch (_: Throwable) {
+            // Left due.
+        }
     }
 
     /** Writes [batch], again after each backoff under [SinkFailure.Retry], until it is written, lost or taken over. */
