@@ -168,26 +168,6 @@ class PrivateWriterModesTest {
     }
 
     @Test
-    fun `openAppendOwnerOnly makes or narrows a file to 600 below a shared writer and puts a new one for a link`() {
-        val writer = (home / "logs").writer().assertSuccess()
-        val victim = (home / "victim").writeRaw("kept")
-        writer.writeText("old", "before ").assertSuccess()
-        (writer.root / "link").createSymlink(victim).assertSuccess()
-
-        for (name in listOf("old", "new", "link")) {
-            writer.openAppendOwnerOnly(name).assertSuccess().use { file ->
-                file.append("line".encodeToByteArray()).assertSuccess()
-            }
-            (writer.root / name).assertPermissions(OWNER_READ_WRITE)
-        }
-
-        val written = listOf("old", "new", "link").map { (writer.root / it).readRaw() }
-        assertEquals(listOf("before line", "line", "line"), written)
-        assertEquals("kept", victim.readRaw())
-        writer.close()
-    }
-
-    @Test
     fun `tryLockOwnerOnly makes or narrows a lock file to 600 by a path and below a shared writer`() {
         if (!locksHere) return println(NO_LOCKS)
         val writer = (home / "logs").writer().assertSuccess()

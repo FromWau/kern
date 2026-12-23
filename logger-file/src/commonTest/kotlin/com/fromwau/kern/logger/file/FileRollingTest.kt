@@ -33,7 +33,9 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.map
+import com.fromwau.kern.result.onSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -559,6 +561,20 @@ class FileRollingTest {
 
         assertEquals(listOf(listOf(3, 4)), messages())
         assertEquals(emptyList(), reports)
+    }
+
+    @Test
+    fun `the lock is held until the new file is made`() {
+        val taken = mutableListOf<Result<*, FileError>>()
+        val sink = sink(lines = 1) { path ->
+            taken += (dir / ".app.log.lock").tryLock().onSuccess { it.close() }
+            path.openAppend()
+        }
+
+        sink.log(1, 2).assertSuccess()
+        sink.close().assertSuccess()
+
+        assertEquals(listOf(false, true), taken.map { it.errorOrNull() is FileError.LockBusy })
     }
 
     @Test

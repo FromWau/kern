@@ -41,6 +41,23 @@ public actual fun setFilePermissions(
     )
 }
 
+internal actual fun groupOf(path: Path): Int = byOsOrNio(
+    path,
+    followLast = true,
+    os = { text -> osCall(path) { Os.stat(text).st_gid } },
+    nio = ::nioGroupOf,
+)
+
+internal actual fun setGroupOf(
+    path: Path,
+    group: Int,
+): Unit = byOsOrNio(
+    path,
+    followLast = true,
+    os = { text -> osCall(path) { Os.chown(text, -1, group) } },
+    nio = { nioSetGroupOf(it, group) },
+)
+
 internal actual fun copyGroup(
     from: Path,
     to: Path,

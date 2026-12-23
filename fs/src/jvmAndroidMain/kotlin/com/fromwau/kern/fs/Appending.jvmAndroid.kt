@@ -79,9 +79,26 @@ private class ChannelAppendFile(
     private val reach: FileReach,
     private val opened: FileKey?,
     private val procFolder: JavaPath,
-) : AppendFile {
+) : AppendFile, AccessedFile {
     @Volatile
     private var closed = false
+
+    override fun readAccess(): FileAccess? = ofOpenFile {
+        reach.permissionBits()?.let { FileAccess(Permissions(it), reach.group()) }
+    }
+
+    override fun changeGroup(group: Int): Boolean = ofOpenFile { reach.setGroup(group) } != null
+
+    override fun changePermissions(bits: Int) {
+        val _ = ofOpenFile { reach.setPermissions(bits) }
+    }
+
+    /** What [call] answers of the open file; null once it is closed, or when the call fails. */
+    private inline fun <T> ofOpenFile(call: () -> T): T? = try {
+        if (closed) null else call()
+    } catch (_: Exception) {
+        null
+    }
 
     // A write from a direct buffer is one system write; one from a heap array may be copied out in pieces.
     private var direct: ByteBuffer = ByteBuffer.allocateDirect(0)

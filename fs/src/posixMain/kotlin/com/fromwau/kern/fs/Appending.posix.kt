@@ -25,6 +25,7 @@ import platform.posix.O_RDWR
 import platform.posix.O_WRONLY
 import platform.posix.STDERR_FILENO
 import platform.posix.close
+import platform.posix.fchown
 import platform.posix.fcntl
 import platform.posix.fstat
 import platform.posix.fsync
@@ -85,8 +86,22 @@ private class DescriptorAppendFile(
     override val path: Path,
     private val descriptor: Int,
     private val opened: FileKey,
-) : AppendFile {
+) : AppendFile, AccessedFile {
     private var closed = false
+
+    override fun readAccess(): FileAccess? = memScoped {
+        val info = alloc<stat>()
+        if (closed || fstat(descriptor, info.ptr) != 0) return@memScoped null
+        FileAccess(Permissions(info.st_mode.toInt() and PERMISSION_BITS), info.st_gid.toInt())
+    }
+
+    override fun changeGroup(group: Int): Boolean =
+        !closed && retryingInterrupted { fchown(descriptor, UNCHANGED_OWNER, group.toUInt()) } == 0
+
+    override fun changePermissions(bits: Int) {
+        if (closed) return
+        val _ = setDescriptorPermissionBits(descriptor, bits)
+    }
 
     override fun append(bytes: ByteArray): EmptyResult<FileError> {
         if (closed) return Err(FileError.Closed(path))
@@ -140,6 +155,9 @@ private class DescriptorAppendFile(
         close(descriptor)
     }
 }
+
+/** The id `fchown` takes as "leave this one as it is", -1 as an unsigned 32-bit id. */
+private const val UNCHANGED_OWNER = UInt.MAX_VALUE
 
 internal fun stat.key(): FileKey = FileKey(deviceId(), st_ino.convert<Long>())
 

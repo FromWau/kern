@@ -196,9 +196,6 @@ open and tries again every second.
 **A log that is a mount point of its own never rolls**, such as one file bound into a container, since no mount point
 can be renamed. Bind the folder instead.
 
-**A log only you may read stays so.** When `app.log` gives its group and everyone else no right, such as `600`, each new
-file is `600` too. Any other mode, such as `640`, is not carried over: the new file gets the mode of any new log.
-
 **A crash in the middle of a roll loses no file.** A file is only ever moved to a free number, but for the oldest one.
 The next roll goes on where the last one stopped.
 
@@ -210,9 +207,11 @@ The next roll goes on where the last one stopped.
 - Whoever can open it can hold the lock and so stop every roll. The sink makes it `600`, unless the group or others may
   write `app.log`.
 - In a folder others may write to, they can also stop the rolls with a file of their own at that name.
-- Of several users who share a log, only the owner of the lock file rolls it. The others write on, as long as the new
-  file lets them: that takes a umask such as `002` in each process.
+- Of several users who share a log, only the owner of the lock file rolls it. The others write on, as each new
+  file [has the mode of the last](#rotation-and-deletion).
 - Give each of them the same `rolling`.
+- A process that starts in the middle of a roll can, in rare cases, leave the new log and all after it at `600` where
+  the old one was open to a group. It is never more open than the old one. `chgrp` and `chmod` it once, and it stays so.
 - Each looks at the file every ~100 ms, so a file can pass `maxBytes` by what the others write in that time.
 
 What is at a number already:
@@ -225,6 +224,16 @@ What is at a number already:
 
 **Rotation needs no hook.** When logrotate moves the file away, or someone deletes it, the sink notices on its next
 write. It then starts a new file at the path.
+
+**The new file has the mode and the group of the old one**, also when the sink itself rolls the log. A log that is `600`
+or `640` stays so. Until the new file has them, only your user can open it.
+
+- If your user may not give it the old group, that group loses its rights, and your own group gets none that everyone
+  did not have.
+- A file already at the path, such as one logrotate's `create` made, keeps the mode it has.
+- Below a `privateWriter()` every file is `600`.
+- The very first log gets the mode your umask gives, and at most `644` below a `Writer`.
+- An access control list is not carried over.
 
 - It looks at the path at most once every ~100 ms, so a write within 100 ms of the last look appends to the file it
   has open.

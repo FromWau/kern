@@ -12,6 +12,7 @@ import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.mapError
 import com.fromwau.kern.result.onError
+import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -52,6 +53,14 @@ public fun Path.openAppend(
     reopen: Reopen = Reopen.Never,
     ownerOnly: Boolean = false,
 ): Result<AppendFile, FileError> = openAppend(reopen, TimeSource.Monotonic, ownerOnly)
+
+/**
+ * [openAppend], but a file it makes is `600`, whatever the umask. One already there keeps its mode. For a kern module
+ * that decides with [giveAccess] who else may reach the file.
+ */
+@InternalKernApi
+public fun Path.openAppendPrivately(): Result<AppendFile, FileError> =
+    openOnce(ownerOnly = false, systemLinkOwners, newMode = OWNER_READ_WRITE)
 
 /** [openAppend], timing [Reopen.WhenMoved.checkEvery] by [time]; [owners] says whose link one at this path is. */
 internal fun Path.openAppend(
@@ -114,10 +123,14 @@ internal inline fun Path.refusedAsFile(isADirectory: (SystemCause) -> FileError)
     return if (refused is FileError.NotFound) isADirectory(SystemCause.IsADirectory) else refused
 }
 
-/** [openAppend] without reopening: the file now at this path, held open, made `600` first with [ownerOnly]. */
+/**
+ * [openAppend] without reopening: the file now at this path, held open, made `600` first with [ownerOnly]. Without, one
+ * it makes asks for [newMode].
+ */
 private fun Path.openOnce(
     ownerOnly: Boolean,
     owners: LinkOwners?,
+    newMode: Int = NEW_FILE_MODE,
 ): Result<AppendFile, FileError> {
     refusedPath()?.let { return it }
     if (endsInDotName()) return Err(folderWriteError(namedEntry()))
@@ -133,7 +146,7 @@ private fun Path.openOnce(
             is Result.Error -> if (found.error !is FileError.NotFound) return found
         }
         if (isMissingAndSwitchedFrom(target, owners).getOrElse { return Err(it) }) return@repeat
-        val opened = openAppendFile(this, target, ownerOnlyFileMode(ownerOnly))
+        val opened = openAppendFile(this, target, ownerOnlyFileMode(ownerOnly), newMode)
         if (opened is Result.Success) {
             val isSwitched = isSwitchedFrom(target, owners).getOrElse {
                 opened.value.close()
@@ -354,7 +367,7 @@ internal class ReopeningAppendFile(
 
 /** [file], opened by a stage's writer, its errors naming each path in the stage as [shown] names it once placed. */
 internal class ShownAppendFile(
-    private val file: AppendFile,
+    internal val file: AppendFile,
     private val shown: (FileError) -> FileError,
 ) : AppendFile by file {
     override fun append(bytes: ByteArray): EmptyResult<FileError> = file.append(bytes).mapError(shown)

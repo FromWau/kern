@@ -141,6 +141,7 @@ internal fun nioCreateFolder(
 
 // The unix view's mode, unlike the posix view's permissions, holds the setuid, setgid and sticky bits too.
 private const val UNIX_MODE = "unix:mode"
+private const val UNIX_GROUP = "unix:gid"
 
 internal fun nioPermissionBits(path: JavaPath): Int = Files.getAttribute(path, UNIX_MODE) as Int and PERMISSION_BITS
 
@@ -154,13 +155,22 @@ internal fun nioSetPermissions(
 // Files.isExecutable asks access(2) where there are posix permissions.
 internal fun nioMayExecute(path: JavaPath): Boolean = Files.isExecutable(path)
 
+internal fun nioGroupOf(path: JavaPath): Int = Files.getAttribute(path, UNIX_GROUP) as Int
+
+internal fun nioSetGroupOf(
+    path: JavaPath,
+    group: Int,
+) {
+    Files.setAttribute(path, UNIX_GROUP, group)
+}
+
 /** Gives [to] the group [from] has, answering whether it could. */
 internal fun nioCopyGroup(
     from: JavaPath,
     to: JavaPath,
 ): Boolean = try {
-    val group = Files.getAttribute(from, "unix:gid")
-    if (Files.getAttribute(to, "unix:gid") != group) Files.setAttribute(to, "unix:gid", group)
+    val group = nioGroupOf(from)
+    if (nioGroupOf(to) != group) nioSetGroupOf(to, group)
     true
 } catch (_: Exception) {
     false

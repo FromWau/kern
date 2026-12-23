@@ -1,14 +1,15 @@
 package com.fromwau.kern.logger.file
 
+import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileInfo
 import com.fromwau.kern.fs.FileLock
 import com.fromwau.kern.fs.FileType
-import com.fromwau.kern.fs.Permissions
 import com.fromwau.kern.fs.Writer
 import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.moveTo
+import com.fromwau.kern.fs.openAppendPrivately
 import com.fromwau.kern.fs.realPath
 import com.fromwau.kern.fs.tryLock
 import com.fromwau.kern.fs.tryLockOwnerOnly
@@ -56,6 +57,9 @@ internal interface RollCalls {
     /** What is at the log, number 0, or at the file [number] beside it. */
     fun info(number: Int): Result<FileInfo, FileError>
 
+    /** Opens the file at number 1, which is there and is not written. */
+    fun openRolled(): Result<AppendFile, FileError>
+
     /** The log and its numbered files where they are now, for one roll. */
     fun files(): Result<NumberedFiles, FileError>
 }
@@ -81,6 +85,8 @@ internal interface NumberedFiles {
 /** [RollCalls] on the log at [path]. The numbered files lie beside the file a link there leads to. */
 internal class PathRollCalls(private val path: Path) : RollCalls {
     override fun info(number: Int): Result<FileInfo, FileError> = path.numbered(number).info()
+
+    override fun openRolled(): Result<AppendFile, FileError> = path.numbered(1).openAppendPrivately()
 
     override fun files(): Result<NumberedFiles, FileError> = path.realPath().map { PathFiles(it) }
 
@@ -112,6 +118,8 @@ internal class WriterRollCalls(
             // A link counts as nothing there, since the writer replaces it by a new file.
             if (found.type == FileType.Symlink) Err(FileError.NotFound(path(number))) else Ok(found)
         }
+
+    override fun openRolled(): Result<AppendFile, FileError> = writer.openAppendPrivately(nameOf(1))
 
     override fun files(): Result<NumberedFiles, FileError> = Ok(this)
 
@@ -155,9 +163,6 @@ internal fun NumberedFiles.shift(keep: Int): EmptyResult<FileError> {
     return Ok(Unit)
 }
 
-/** Whether the group and everyone else have no right to the file at all. */
-internal val Permissions.isOwnerOnly: Boolean get() = bits and OTHERS_BITS == 0
-
 /**
  * Whether only the owner may open the lock of this log: whoever can open it can hold it, and so stop every roll. The
  * lock of a log that others may write keeps the mode it has, as they may roll too.
@@ -176,5 +181,3 @@ private fun Result<FileType, FileError>.orNullIfMissing(): Result<FileType?, Fil
 private fun numberSuffix(number: Int) = ".$number"
 
 private const val LOCK_SUFFIX = ".lock"
-
-private const val OTHERS_BITS = 0b000_111_111

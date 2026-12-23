@@ -2,9 +2,13 @@ package com.fromwau.kern.logger.file
 
 import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.AppendState
+import com.fromwau.kern.fs.FileAccess
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.Writer
+import com.fromwau.kern.fs.access
+import com.fromwau.kern.fs.giveAccess
 import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.fs.openAppendPrivately
 import com.fromwau.kern.logger.BatchSink
 import com.fromwau.kern.logger.CheckedSink
 import com.fromwau.kern.logger.DropPolicy
@@ -64,7 +68,8 @@ internal val ROLL_RETRY_INTERVAL: Duration = 1.seconds
  * you stop retrying to [givenUp], or the sink remembers them until it is let go of.
  *
  * When logrotate moves the file away or someone deletes it, the sink notices on its next write, looking at most once
- * every ~100 ms, and starts a new file at [path]. Lines written to a moved file before then stay in it. Lines written
+ * every ~100 ms, and starts a new file at [path], unless there is one, with the permissions and group of the file it
+ * had open. Below a private [Writer] it is `600`. Lines written to a moved file before then stay in it. Lines written
  * to a deleted file in the ~100 ms before the deletion was noticed, up to [capacity] of them, are written again at
  * the start of the new file; any beyond that are counted as dropped. Lines written before that window went with the
  * deleted file: they are neither written again nor counted as dropped.
@@ -72,7 +77,7 @@ internal val ROLL_RETRY_INTERVAL: Duration = 1.seconds
  * With [rolling], the sink moves a full file away itself, as [Rolling] describes. Use that or logrotate, not both. A
  * roll that fails, such as in a folder you may not write to, loses nothing: the sink writes on to the file it has
  * open, says so once on standard error and tries again every second. A numbered file may be read, moved or deleted at
- * any time. A log that only its owner had any right to, such as `600`, is followed by a file made `600`.
+ * any time.
  *
  * On the JVM this needs Linux: elsewhere every write fails with [FileError.Unsupported].
  *
@@ -136,17 +141,21 @@ public class FileSink(
         rolling: Rolling? = null,
     ) : this(writer.root / name, format, sinkName, onFailure, capacity, drop, rolling) {
         // The sink notices a moved or deleted file itself, so each reopen is one more plain open through the writer.
-        openFile = { _, ownerOnly ->
-            if (ownerOnly) writer.openAppendOwnerOnly(name) else writer.openAppend(name, replaceLink = true)
+        carriesAccess = !writer.isPrivate
+        openFile = { _, privately ->
+            if (privately) writer.openAppendPrivately(name) else writer.openAppend(name, replaceLink = true)
         }
         rollCalls = WriterRollCalls(writer, name)
     }
 
     // Test seams, set before the sink is configured. Kept out of the constructor, which a user's mistyped call lists.
     internal var timeSource: TimeSource = TimeSource.Monotonic
-    internal var openFile: (path: Path, ownerOnly: Boolean) -> Result<AppendFile, FileError> =
-        { path, ownerOnly -> path.openAppend(ownerOnly = ownerOnly) }
+    internal var openFile: (path: Path, privately: Boolean) -> Result<AppendFile, FileError> =
+        { path, privately -> if (privately) path.openAppendPrivately() else path.openAppend() }
     internal var rollCalls: RollCalls = PathRollCalls(path)
+
+    // A private writer keeps every file to its owner, whatever someone did to the last one.
+    private var carriesAccess = true
 
     @InternalKernApi
     override val settingsProblem: String? get() = rolling?.problem
@@ -164,9 +173,8 @@ public class FileSink(
     // How large the open file is, kept only for rolling: looked up with each check of the path, and counted in between.
     private var size = 0L
 
-    // Whether only its owner had any right to the log when it was last looked up, which goes for the next file too;
-    // null before the first look.
-    private var ownerOnly: Boolean? = null
+    // Who could reach the file opened last, which goes for the next one too.
+    private var access: FileAccess? = null
 
     // Set by a roll that did not happen, which waits until then.
     private var nextRoll: TimeMark? = null
@@ -407,10 +415,11 @@ public class FileSink(
             measure()
             if (!isFullFor(next)) return Ok(handle)
             files.shift(keep).onError { return putOff(handle, it) }
+            rolledAway = true
+            settleKept(AppendState.Moved)
+            // Still locked, so no other process moves the new file on before it has the access of the old one.
+            return openNext(handle)
         }
-        rolledAway = true
-        settleKept(AppendState.Moved)
-        return openNext(handle)
     }
 
     /** The file to write now that the path no longer names the open one. */
@@ -421,6 +430,7 @@ public class FileSink(
 
     /** Opens a new file at [path] in place of [handle], which was moved to its number and is written on until then. */
     private fun openNext(handle: AppendFile): Result<AppendFile, FileError> {
+        noteAccess(handle)
         val next = openPath().getOrElse { return putOff(handle, it) }
         val failure = closeHandle()
         hold(next)
@@ -440,41 +450,40 @@ public class FileSink(
     }
 
     /**
-     * Opens the file at [path]. With [rolling], a new one in place of a log only its owner had rights to is made so
-     * too. One already there keeps the mode that whoever made it chose.
+     * Opens the file at [path]. A new one in place of another is reached by those who could reach that one, and until
+     * then by its owner alone. One already there keeps the mode that whoever made it chose.
      */
     private fun openPath(): Result<AppendFile, FileError> {
-        if (limit == null) return openFile(path, false)
-        val isForOwner = when (val there = rollCalls.info(number = 0)) {
-            // Asked for although it is so already, since another process may move the file before it is opened here.
-            is Result.Success -> there.value.ownedByMe == true && there.value.permissions?.isOwnerOnly == true
-            is Result.Error -> there.error is FileError.NotFound && (ownerOnly ?: wasOwnerOnly())
-        }
-        return openFile(path, isForOwner)
+        val isNew = rollCalls.info(number = 0).errorOrNull() is FileError.NotFound
+        val given = if (isNew) access ?: accessBefore() else null
+        // Also a file that is there, since another process may move it before it is opened here.
+        return openFile(path, !isNew || given != null)
+            .onSuccess { if (given != null && carriesAccess) it.giveAccess(given) }
     }
 
-    /** What [ownerOnly] was before this sink: a stop in the middle of a roll leaves the log at number 1. */
-    private fun wasOwnerOnly(): Boolean =
-        rollCalls.info(number = 1).getOrNull()?.permissions?.isOwnerOnly == true
+    /** Who could reach the log before this sink: a stop in the middle of a roll leaves it at number 1. */
+    private fun accessBefore(): FileAccess? {
+        val rolled = if (limit != null) rollCalls.info(number = 1).getOrNull() else null
+        // Its file tells the group too, but may not be this user's to open.
+        return rolled?.permissions?.let { rollCalls.openRolled().getOrNull()?.use { it.access() } ?: FileAccess(it) }
+    }
+
+    private fun noteAccess(opened: AppendFile?) {
+        opened?.access()?.let { access = it }
+    }
 
     private fun hold(opened: AppendFile) {
         file = opened
+        noteAccess(opened)
         nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
         busySince = null
         size = 0
         measure()
     }
 
-    /**
-     * Looks up how large the open file is and who may read it; one that cannot be looked up counts on from what is
-     * known.
-     */
+    /** Looks up how large the open file is; one that cannot be looked up counts on from what is known. */
     private fun measure() {
-        if (limit == null) return
-        rollCalls.info(number = 0).onSuccess { found ->
-            size = found.size
-            ownerOnly = found.permissions?.isOwnerOnly == true
-        }
+        if (limit != null) rollCalls.info(number = 0).onSuccess { size = it.size }
     }
 
     /** Appends [newLines] to [handle] in one write, after what [pieces] says must come first. */
@@ -690,6 +699,7 @@ public class FileSink(
 
     /** Finishes the open file, so a failure only its sync or close reports is seen: returns it, or null. */
     private fun closeHandle(): FileError? {
+        noteAccess(file)
         val failure = file?.finish()?.errorOrNull()
         file = null
         rolledAway = false

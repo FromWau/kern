@@ -16,6 +16,13 @@ public actual fun setFilePermissions(
     nioSetPermissions(path.toNio(), bits)
 }
 
+internal actual fun groupOf(path: Path): Int = nioGroupOf(path.toNio())
+
+internal actual fun setGroupOf(
+    path: Path,
+    group: Int,
+): Unit = nioSetGroupOf(path.toNio(), group)
+
 internal actual fun copyGroup(
     from: Path,
     to: Path,

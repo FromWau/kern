@@ -599,12 +599,12 @@ public class Writer internal constructor(
     }
 
     /**
-     * [openAppend] with `replaceLink` of a file for its owner alone, `600`, also below a shared writer: made so, or one
-     * already there narrowed to it. For a kern module that keeps a file's privacy as it replaces it.
+     * [openAppend] with `replaceLink`, but a file it makes is `600`, also below a shared writer. One already there is
+     * opened as [openAppend] opens it. For a kern module that decides with [giveAccess] who else may reach the file.
      */
     @InternalKernApi
-    public fun openAppendOwnerOnly(name: String): Result<AppendFile, FileError> =
-        refusedText(name) ?: openAppendOnce(OsString(name), replaceLink = true, ownerOnly = true)
+    public fun openAppendPrivately(name: String): Result<AppendFile, FileError> =
+        refusedText(name) ?: openAppendOnce(OsString(name), replaceLink = true, newMode = OWNER_READ_WRITE)
 
     /** [file] as this writer's errors name its paths, as [shown] names them. */
     private fun shownAppend(file: AppendFile): AppendFile =
@@ -613,11 +613,11 @@ public class Writer internal constructor(
     private fun openAppendOnce(
         name: OsString,
         replaceLink: Boolean,
-        ownerOnly: Boolean = isPrivate,
+        newMode: Int = SHARED_FILE_MODE,
     ): Result<AppendFile, FileError> = named(name) { session ->
         val spot = session.fileToOpen(name, replaceLink).getOrElse { return@named Err(it) }
         spot.level
-            .openAppend(spot.name, ownerOnlyFileMode(ownerOnly), SHARED_FILE_MODE)
+            .openAppend(spot.name, ownerOnlyFileMode(isPrivate), newMode)
             .map(::shownAppend)
     }
 

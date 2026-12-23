@@ -1,0 +1,130 @@
+package com.fromwau.kern.fs
+
+import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertSuccess
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Files made in place of another one, and who may reach them. */
+class FileAccessTest {
+    private val dir = newTempDir()
+    private val file = dir / "app.log"
+
+    @AfterTest
+    fun cleanUp() {
+        dir.deleteTree()
+    }
+
+    /** Opens the name with [openAppendPrivately], by its path and below a shared writer. */
+    private fun eachWay(test: (open: (String) -> Result<AppendFile, FileError>) -> Unit) {
+        test { (dir / it).openAppendPrivately() }
+        dir.writer().assertSuccess().use { writer -> test(writer::openAppendPrivately) }
+    }
+
+    @Test
+    fun `openAppendPrivately makes a file 600 and leaves one already there its mode`() = eachWay { open ->
+        val old = (dir / "old").writeRaw("before ")
+        val mode = old.permissions().assertSuccess()
+
+        for (name in listOf("old", "new")) {
+            open(name).assertSuccess().use { it.append("line".encodeToByteArray()).assertSuccess() }
+        }
+
+        assertEquals(mode, old.permissions().assertSuccess())
+        assertEquals("before line", old.readRaw())
+        (dir / "new").assertPermissions(OWNER_READ_WRITE)
+        (dir / "new").delete().assertSuccess()
+    }
+
+    @Test
+    fun `below a writer openAppendPrivately puts a new file of 600 for a link`() {
+        val victim = (dir / "victim").writeRaw("kept")
+        file.createSymlink(victim).assertSuccess()
+
+        dir.writer().assertSuccess().use { it.openAppendPrivately("app.log").assertSuccess().close() }
+
+        file.assertPermissions(OWNER_READ_WRITE)
+        assertEquals("kept", victim.readRaw())
+    }
+
+    @Test
+    fun `a new file is given the access of one that is moved or deleted by now`() = eachWay { open ->
+        for (isDeleted in listOf(false, true)) {
+            val old = (dir / "old").writeRaw("before")
+            val kept = old.openAppend().assertSuccess()
+            if (kept.access() == null) return@eachWay println("skipped: no permissions of an open file here")
+            old.chmod(0b110_100_000).assertSuccess()
+            if (isDeleted) old.delete().assertSuccess() else old.moveTo(dir / "taken").assertSuccess()
+
+            open("new").assertSuccess().use { made ->
+                made.giveAccess(checkNotNull(kept.access()))
+                (dir / "new").assertPermissions(0b110_100_000)
+            }
+
+            kept.close()
+            assertEquals(null, kept.access())
+            (dir / "new").delete().assertSuccess()
+        }
+    }
+
+    @Test
+    fun `access goes to the open file and not through a link put at its path`() = eachWay { open ->
+        val victim = (dir / "victim").writeRaw("theirs")
+        victim.chmod(OWNER_READ_WRITE).assertSuccess()
+        val made = open("new").assertSuccess()
+        if (made.access() == null) return@eachWay made.close()
+        (dir / "new").moveTo(dir / "moved").assertSuccess()
+        (dir / "new").createSymlink(victim).assertSuccess()
+
+        made.giveAccess(FileAccess(Permissions(0b110_100_100), made.access()?.group))
+
+        victim.assertPermissions(OWNER_READ_WRITE)
+        (dir / "moved").assertPermissions(0b110_100_100)
+        made.close()
+        (dir / "new").delete().assertSuccess()
+    }
+
+    /** A file of group 1, which can be given only the group [mayHave]. */
+    private class Fake(private val mayHave: Int?) : AccessedFile {
+        var group = 1
+        var bits = OWNER_READ_WRITE
+
+        override fun readAccess() = FileAccess(Permissions(bits), group)
+
+        override fun changeGroup(group: Int): Boolean = (group == mayHave).also { if (it) this.group = group }
+
+        override fun changePermissions(bits: Int) {
+            this.bits = bits
+        }
+    }
+
+    @Test
+    fun `without the group of the old file no one gets a right that group or everyone else did not have`() {
+        val narrowed = mapOf(
+            0b110_100_000 to 0b110_000_000,
+            0b110_110_100 to 0b110_100_100,
+            0b110_000_100 to 0b110_000_000,
+            0b110_100_100 to 0b110_100_100,
+        )
+        for ((val old = key, val expected = value) in narrowed) {
+            for (group in listOf(null, 2)) {
+                val refused = Fake(mayHave = null).apply { takeAccess(FileAccess(Permissions(old), group)) }
+                assertEquals(Permissions(expected), Permissions(refused.bits), "${Permissions(old)} of $group")
+            }
+            for (group in listOf(1, 2)) {
+                val taken = Fake(mayHave = 2).apply { takeAccess(FileAccess(Permissions(old), group)) }
+                assertEquals(Permissions(old) to group, Permissions(taken.bits) to taken.group)
+            }
+        }
+    }
+
+    @Test
+    fun `setuid setgid and sticky are left out and the owner may always write`() {
+        val taken = Fake(mayHave = null).apply { takeAccess(FileAccess(Permissions(0b111_100_100_000), 1)) }
+
+        assertEquals(Permissions(0b110_100_000), Permissions(taken.bits))
+    }
+}
