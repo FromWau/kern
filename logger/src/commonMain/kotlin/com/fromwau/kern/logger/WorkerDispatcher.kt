@@ -6,7 +6,6 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
-import kotlinx.coroutines.channels.Channel
 
 /** A dispatcher of a coroutine that the coroutine library may stop for good, which [TaskFailures] tells it. */
 internal abstract class StoppableDispatcher : CoroutineDispatcher() {
@@ -21,7 +20,7 @@ internal abstract class StoppableDispatcher : CoroutineDispatcher() {
  */
 internal class WorkerDispatcher(
     private val behind: CoroutineDispatcher,
-    val bed: Channel<Unit>,
+    val bed: Mailbox<Unit>,
     private val onStopped: () -> Unit,
 ) : StoppableDispatcher() {
     /** Set by the worker as it ends, after which [onStopped] runs no more. */

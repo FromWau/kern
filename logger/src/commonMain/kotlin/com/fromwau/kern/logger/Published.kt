@@ -10,7 +10,6 @@ import kotlin.concurrent.atomics.update
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.FlowCollector
@@ -42,7 +41,7 @@ internal class Published<T>(
 
     // What each collector is shown and has not collected yet, the newest alone. One of its own for each, so that one
     // whose dispatcher throws as it is resumed does not touch the others.
-    private val collectors = AtomicReference<List<Channel<Version<T>>>>(emptyList())
+    private val collectors = AtomicReference<List<Mailbox<Version<T>>>>(emptyList())
     private val showing: Showing = behind?.showing ?: Showing(scope)
 
     init {
@@ -67,13 +66,14 @@ internal class Published<T>(
     }
 
     override suspend fun collect(collector: FlowCollector<T>): Nothing {
-        val shown = Channel<Version<T>>(Channel.CONFLATED)
+        val shown = Mailbox<Version<T>>()
         // Listed first, so a change is either in what is read here or shown later.
         collectors.update { it + shown }
         try {
             var last = newest.load()
             collector.emit(last.value)
-            for (version in shown) {
+            while (true) {
+                val version = shown.take()
                 // Receiving a value already there does not look for a cancellation.
                 currentCoroutineContext().ensureActive()
                 if (version.number <= last.number) continue
@@ -115,9 +115,9 @@ internal class Published<T>(
         }
     }
 
-    private fun Channel<Version<T>>.show(version: Version<T>) {
+    private fun Mailbox<Version<T>>.show(version: Version<T>) {
         try {
-            val _ = trySend(version)
+            put(version)
         } catch (_: Throwable) {
             // The dispatcher of a collector would not resume it, which loses that collector alone.
         }

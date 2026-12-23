@@ -15,7 +15,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -149,7 +148,7 @@ public class InstalledSink internal constructor(
     private var newestFailedWrite = 0L
 
     // Signalled as a removed sink starts a call, so its stall watch need not poll.
-    private val callStarts = Channel<Unit>(Channel.CONFLATED)
+    private val callStarts = Mailbox<Unit>()
 
     /** Completes once this handle makes no further call into [sink], so a new handle for it may start. */
     internal val callsReturned: CompletableJob = Job()
@@ -161,8 +160,8 @@ public class InstalledSink internal constructor(
     // fails as it wakes a worker may leave it asleep for good, so mendWorker puts a new worker in a sleeping one's
     // place. Whoever takes it out of asleepOn, the worker waking or mendWorker, goes on alone.
     @Volatile
-    private var wake = Channel<Unit>(Channel.CONFLATED)
-    private val asleepOn = AtomicReference<Channel<Unit>?>(null)
+    private var wake = Mailbox<Unit>()
+    private val asleepOn = AtomicReference<Mailbox<Unit>?>(null)
 
     // What the worker failed with and has not recovered from, for whichever worker goes on.
     @Volatile
@@ -328,7 +327,7 @@ public class InstalledSink internal constructor(
 
     private fun replaceWorker() {
         owner.failAt?.invoke(Logger.Step.MENDING)
-        val next = Channel<Unit>(Channel.CONFLATED)
+        val next = Mailbox<Unit>()
         // Both fields in one step, or two calls at once could leave wake with a worker that asleepOn no longer has.
         val old = lifeLock.withLock {
             asleepOn.load()?.takeIf { asleepOn.compareAndSet(it, next) }?.also {
@@ -342,14 +341,14 @@ public class InstalledSink internal constructor(
             // The old worker's wait for more entries would otherwise keep a program on Node running until it is over.
             try {
                 requireStackRoom()
-                val _ = old.trySend(Unit)
+                old.put(Unit)
             } catch (_: Throwable) {
                 // It then ends by itself, once its wait is over.
             }
             throw e
         }
         // Ends the old worker, if it can still wake.
-        val _ = old.trySend(Unit)
+        old.put(Unit)
     }
 
     /** Has the worker, or a new one if it sleeps, try at once what waits for a retry. */
@@ -359,7 +358,7 @@ public class InstalledSink internal constructor(
     }
 
     /** Starts a worker that counts as asleep on [bed] until it runs, so one whose start fails is replaced as well. */
-    private fun launchWorker(bed: Channel<Unit>) {
+    private fun launchWorker(bed: Mailbox<Unit>) {
         val worker = WorkerDispatcher(owner.workerDispatcher(), bed) { replaceStopped(bed) }
         val _ = scope.launchWithRoom(worker) {
             try {
@@ -379,7 +378,7 @@ public class InstalledSink internal constructor(
     }
 
     /** Every round of the worker that sleeps on [bed], those after a failure included. */
-    private suspend inline fun workUntilDone(bed: Channel<Unit>) {
+    private suspend inline fun workUntilDone(bed: Mailbox<Unit>) {
         while (true) {
             try {
                 // In here too, as recovering can fail the same way.
@@ -395,7 +394,7 @@ public class InstalledSink internal constructor(
     }
 
     /** Has another worker take the place of the one that sleeps on [bed] when nothing resumes that one any more. */
-    private fun replaceStopped(bed: Channel<Unit>) {
+    private fun replaceStopped(bed: Mailbox<Unit>) {
         // In this order: whoever took this worker's place set wake before its own worker left asleepOn null.
         val isAsleep = asleepOn.load() != null
         if (wake !== bed) return
@@ -417,7 +416,7 @@ public class InstalledSink internal constructor(
      * Waits until the sink's handle before this one, abandoned in a call that may still be running, makes no more.
      * False when this one was abandoned meanwhile, with nothing to close as it never called the sink.
      */
-    private suspend fun awaitPredecessor(bed: Channel<Unit>): Boolean {
+    private suspend fun awaitPredecessor(bed: Mailbox<Unit>): Boolean {
         if (predecessor == null || predecessor.isCompleted) return true
         val call = SinkCall(batch = null, SinkCall.Step.WAIT, owner.callClock)
         val _ = beginCall(call)
@@ -429,7 +428,7 @@ public class InstalledSink internal constructor(
     }
 
     /** One round of the worker that sleeps on [bed]; true once it is done for good. */
-    private suspend fun workOnce(bed: Channel<Unit>): Boolean {
+    private suspend fun workOnce(bed: Mailbox<Unit>): Boolean {
         // Both first, as the worker that waited for the retry may have been replaced.
         lock.withLock { retryWaiting }?.let { awaitRetry(it, bed) }
         giveUpTakenFromRetry()
@@ -451,7 +450,7 @@ public class InstalledSink internal constructor(
             unreportedFailure?.let(::reportWorkerFailure)
             // Such as what a send started and did not wait for.
             taskFailures?.reportKept(scope)
-            sleep(bed) { bed.receive() }
+            sleep(bed) { bed.take() }
         }
         return false
     }
@@ -464,18 +463,18 @@ public class InstalledSink internal constructor(
     }
 
     /** Runs [untilWoken], which waits for [bed] to be signalled, unless [mendWorker] replaces this worker meanwhile. */
-    private suspend inline fun sleep(bed: Channel<Unit>, untilWoken: () -> Unit) {
+    private suspend inline fun sleep(bed: Mailbox<Unit>, untilWoken: () -> Unit) {
         asleepOn.store(bed)
         untilWoken()
         wokenFrom(bed)
     }
 
-    private fun wokenFrom(bed: Channel<Unit>) {
+    private fun wokenFrom(bed: Mailbox<Unit>) {
         if (!asleepOn.compareAndSet(bed, null)) throw replaced
     }
 
     /** Ends the worker that sleeps on [bed] if another took its place. Called after every wait that is no [sleep]. */
-    private fun requirePlace(bed: Channel<Unit>) {
+    private fun requirePlace(bed: Mailbox<Unit>) {
         // It still counts as asleep where it failed in its sleep.
         if (asleepOn.load() != null) wokenFrom(bed)
         if (wake !== bed) throw replaced
@@ -487,7 +486,7 @@ public class InstalledSink internal constructor(
     private class StoppedHalfway : IllegalStateException("the worker stopped halfway, as on a full heap")
 
     /** Has the worker go on after [thrown], such as a heap found full between calls into the sink. */
-    private suspend fun goOnAfter(thrown: Throwable, bed: Channel<Unit>) {
+    private suspend fun goOnAfter(thrown: Throwable, bed: Mailbox<Unit>) {
         // So the next call puts another worker in its place, and none waits for the end of the pause.
         owner.isMendDue = true
         try {
@@ -502,7 +501,7 @@ public class InstalledSink internal constructor(
      * Waits out [FAILED_WORKER_PAUSE], unless another worker takes the place of the one on [bed]. Without a delay where
      * a thread can wait: a full heap may have ended the one thread that ends every delay, for good.
      */
-    private suspend fun pauseOn(bed: Channel<Unit>) {
+    private suspend fun pauseOn(bed: Mailbox<Unit>) {
         if (!hasThreads) return delay(FAILED_WORKER_PAUSE)
         val end = TimeSource.Monotonic.markNow() + FAILED_WORKER_PAUSE
         parkUntil(currentParkableThread(), end) { asleepOn.load() !== bed }
@@ -1102,7 +1101,7 @@ public class InstalledSink internal constructor(
      * a flush, a close or the sink's removal wants them sent. False when none waits: one that comes after that look is
      * then for the next round to gather, not to be sent alone.
      */
-    private suspend fun gather(sink: SuspendingSink, bed: Channel<Unit>): Boolean {
+    private suspend fun gather(sink: SuspendingSink, bed: Mailbox<Unit>): Boolean {
         if (!sink.gather.isPositive()) return true
         if (retryWaiting == null && queue.isIdle()) {
             gatherEnd = null
@@ -1111,7 +1110,7 @@ public class InstalledSink internal constructor(
         val end = gatherEnd ?: (TimeSource.Monotonic.markNow() + sink.gather).also { gatherEnd = it }
         while (isGathering(sink) && end.hasNotPassedNow()) {
             sleep(bed) {
-                val _ = withTimeoutOrNull(-end.elapsedNow()) { bed.receive() }
+                val _ = withTimeoutOrNull(-end.elapsedNow()) { bed.take() }
             }
         }
         gatherEnd = null
@@ -1143,7 +1142,7 @@ public class InstalledSink internal constructor(
         try {
             owner.failAt?.invoke(Logger.Step.WAKING)
             requireStackRoom()
-            val _ = wake.trySend(Unit)
+            wake.put(Unit)
             owner.failAt?.invoke(Logger.Step.WOKEN)
         } catch (e: Throwable) {
             owner.isMendDue = true
@@ -1152,7 +1151,7 @@ public class InstalledSink internal constructor(
     }
 
     /** Writes [batch], again after each backoff under [SinkFailure.Retry], until it is written, lost or taken over. */
-    private suspend fun deliver(batch: Batch, bed: Channel<Unit>) {
+    private suspend fun deliver(batch: Batch, bed: Mailbox<Unit>) {
         while (true) {
             val isSettled = if (suspending == null) {
                 tryToWrite(batch)
@@ -1289,7 +1288,7 @@ public class InstalledSink internal constructor(
      * Waits until [batch] is to be tried again, or less once a flush, a close or the sink's removal came since its
      * write began, or until the retire deadline.
      */
-    private suspend fun awaitRetry(batch: Batch, bed: Channel<Unit>) {
+    private suspend fun awaitRetry(batch: Batch, bed: Mailbox<Unit>) {
         // delay(ZERO) returns without suspending, which would spin past a cancelled worker.
         if (!onFailure.backoff.isPositive()) {
             yield()
@@ -1299,7 +1298,7 @@ public class InstalledSink internal constructor(
         val limit = drainingDeadline()?.let { minOf(left, -it.elapsedNow()) } ?: left
         sleep(bed) {
             withinBackoff(limit) {
-                while (wakes.load() == batch.wakesBefore && asleepOn.load() === bed) bed.receive()
+                while (wakes.load() == batch.wakesBefore && asleepOn.load() === bed) bed.take()
             }
         }
     }
@@ -1348,7 +1347,7 @@ public class InstalledSink internal constructor(
             running is Life.Running.Draining
         }
         if (draining) {
-            val _ = callStarts.trySend(Unit)
+            callStarts.put(Unit)
         }
         return true
     }
@@ -1375,7 +1374,7 @@ public class InstalledSink internal constructor(
             if (draining?.removal != removal) return
             val call = draining.call
             if (call == null) {
-                callStarts.receive()
+                callStarts.take()
                 continue
             }
             val left = lifeLock.withLock { timeout - call.started.elapsedNow() }
