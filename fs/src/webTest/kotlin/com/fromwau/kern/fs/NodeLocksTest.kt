@@ -27,7 +27,7 @@ class NodeLocksTest {
 
     @AfterTest
     fun cleanUp() {
-        holder?.kill("SIGKILL")
+        val _ = holder?.kill("SIGKILL")
         pythonLocks.free()
         nodeRemoveTree(dir.toString())
     }
@@ -41,7 +41,7 @@ class NodeLocksTest {
 
         assertEquals(Err(FileError.LockBusy(lockFile, holderPid = null, waited = Duration.ZERO)), lockFile.tryLock())
 
-        started.kill("SIGKILL")
+        assertTrue(started.kill("SIGKILL"))
         lockFile.tryLockAfterHolderEnds().close()
     }
 

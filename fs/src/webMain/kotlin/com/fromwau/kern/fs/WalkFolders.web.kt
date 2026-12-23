@@ -1,9 +1,12 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toNodeBuffer
+import kotlin.js.ExperimentalWasmJsInterop
 
 // Node opens no name in an open folder, but Linux leads /proc/self/fd to one.
 internal actual fun openFolder(
