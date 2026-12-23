@@ -299,4 +299,4 @@ class WalkUnlistedNamesTest {
     }
 }
 
-private fun String.asciiLowercase(): String = map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
+internal fun String.asciiLowercase(): String = map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")

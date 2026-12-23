@@ -15,7 +15,9 @@ import com.fromwau.kern.result.map
  * that ignores case: a folder held open is named by the spelling anything on its way was last looked up by, and a real
  * path repeats the one it is asked by. Only where [holds] is a folder held open. Those at [unlistable] may not be
  * listed, and those at [heeding] heed case. Each of [aliases] is another name for the one it leads to, which its folder
- * does not list, and neither does one list what is [hidden]. The tree must not change, since it is looked at once.
+ * does not list, and neither does one list what is [hidden]. With [numberedAs] a file has one key for all names that
+ * gives the same and another for any other, as where a client makes up its
+ * own numbers. The tree must not change, since it is looked at once.
  */
 internal class NamedByLastLookup(
     top: Path,
@@ -24,6 +26,7 @@ internal class NamedByLastLookup(
     private val aliases: Map<String, String> = emptyMap(),
     private val hidden: Set<String> = emptySet(),
     private val hasKeys: Boolean = true,
+    private val numberedAs: ((String) -> String)? = null,
     heeding: Set<Path> = emptySet(),
 ) : WalkLookups by SystemLookups {
     private val realTop = top.realPath().assertSuccess()
@@ -120,6 +123,17 @@ internal class NamedByLastLookup(
         }
     }
 
+    private val numbers = mutableMapOf<Pair<FileKey, String>, Long>()
+
+    /** [key] as what is looked up by [name] has it. */
+    private fun numbered(
+        key: FileKey,
+        name: OsString,
+    ): FileKey {
+        val same = numberedAs?.invoke("$name") ?: return key
+        return FileKey(key.device, numbers.getOrPut(key to same) { numbers.size + 1L })
+    }
+
     private fun refuse(at: Path) {
         if (at in refused) throw OsCallFailure(SystemCause.Denied, at, "listing it is refused")
     }
@@ -133,7 +147,12 @@ internal class NamedByLastLookup(
     override fun ownInfo(path: Path) = SystemLookups.ownInfo(found(path, followLast = false).at)
 
     override fun ownKey(path: Path): Result<FileKey?, FileError.LookupError> =
-        if (hasKeys) SystemLookups.ownKey(found(path, followLast = false).at) else Ok(null)
+        if (!hasKeys) {
+            Ok(null)
+        } else {
+            SystemLookups.ownKey(found(path, followLast = false).at)
+                .map { key -> key?.let { numbered(it, path.nameOrEmpty()) } }
+        }
 
     override fun linkTarget(path: Path): Path = SystemLookups.linkTarget(found(path, followLast = false).at)
 
@@ -186,12 +205,20 @@ internal class NamedByLastLookup(
         private fun name(name: OsString): OsString =
             found(Path("").entry(name), followLast = false, found).at.nameOrEmpty()
 
-        private fun keyed(status: EntryStatus): EntryStatus =
-            if (hasKeys) status else EntryStatus(status.info, FileKey(device = 0, inode = 0))
+        private fun keyed(
+            status: EntryStatus,
+            name: OsString,
+        ): EntryStatus {
+            val key = if (hasKeys) numbered(status.key, name) else FileKey(device = 0, inode = 0)
+            return EntryStatus(status.info, key)
+        }
+
+        override fun status(): EntryStatus =
+            if (numberedAs == null) folder.status() else keyed(folder.status(), found.asked.nameOrEmpty())
 
         override fun list(): List<OsString> = shown(folder.list())
 
-        override fun statusOf(name: OsString): EntryStatus = keyed(folder.statusOf(name(name)))
+        override fun statusOf(name: OsString): EntryStatus = keyed(folder.statusOf(name(name)), name)
 
         override fun infoThrough(name: OsString): FileInfo =
             SystemLookups.info(found(Path("").entry(name), followLast = true, found).at).assertSuccess()

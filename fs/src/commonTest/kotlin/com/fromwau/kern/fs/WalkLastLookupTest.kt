@@ -42,7 +42,8 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
         hidden: Set<String> = emptySet(),
         hasKeys: Boolean = true,
         heeding: Set<Path> = emptySet(),
-    ): WalkLookups = NamedByLastLookup(dir, holds, unlistable, aliases, hidden, hasKeys, heeding)
+        numberedAs: ((String) -> String)? = null,
+    ): WalkLookups = NamedByLastLookup(dir, holds, unlistable, aliases, hidden, hasKeys, numberedAs, heeding)
 
     private val canHold = foldersHeldOpen || !holds
 
@@ -163,6 +164,29 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
             for (name in listOf("LONGNA~1", "Long name")) {
                 val read = read(lookups, Symlinks.Inside, setOf(above / path / name), from = above / from)
                 assertEquals(Ok(left), read, "$from without $path/$name")
+            }
+        }
+    }
+
+    @Test
+    fun `where only ASCII case keeps a key another name for what is excluded fails in a folder that is not listed`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!hasKeys) return println(NO_KEYS)
+        val names = mapOf(
+            "Übungsblatt" to "ÜBUNGS~1",
+            "Café bar one" to "CAFÉBA~1",
+            "Übungsblatt.text" to "ÜBUNGS~1.TEX",
+            "Übung" to "ÜBUNG.",
+            "Ähre" to "Ähre. ",
+        )
+        for ((val name = key, val other = value) in names) {
+            createDirectoriesRaw(above / name)
+            (above / name / "F").writeRaw(name)
+            for ((val from = first, val excluded = second) in listOf(name to other, other to name)) {
+                val lookups = system(setOf(above), mapOf(other to name), numberedAs = { it.asciiLowercase() })
+                val exclude = above / excluded / "F"
+                val failed = read(lookups, Symlinks.Inside, setOf(exclude), from = above / from)
+                assertEquals(exclude, failed.assertError<FileError.Inaccessible>().path, "$from without $exclude")
             }
         }
     }

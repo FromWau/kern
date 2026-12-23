@@ -571,12 +571,13 @@ private fun OsString.spellingsShown(statusOf: (OsString) -> EntryStatus?): Spell
 
 /**
  * Whether some file system may take this for [other]: what either has in ASCII before and after all that is not has to
- * agree but for case. What is between can be read in many ways, as `ß` for `ss`, and a short name says nothing.
+ * agree but for case. What is between can be read in many ways, as `ß` for `ss`, a dot or a space at the end is dropped
+ * by some, and a short name says nothing.
  */
 private fun OsString.mayReadAs(other: OsString): Boolean {
-    if (isShortened() || other.isShortened()) return true
-    val one = toString()
-    val two = other.toString()
+    val one = toString().trimEnd('.', ' ')
+    val two = other.toString().trimEnd('.', ' ')
+    if ('~' in one || '~' in two) return true
     fun agree(ends: (String) -> String): Boolean {
         val length = minOf(ends(one).length, ends(two).length)
         return ends(one).take(length).equals(ends(two).take(length), ignoreCase = true)
