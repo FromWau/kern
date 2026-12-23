@@ -180,4 +180,41 @@ class WorkerRacesThreadedTest {
         val warning = "dropped 3 entries this sink did not take"
         assertEquals(listOf("one", warning, "closed"), calls.value.map { it.substringBefore(", logged") })
     }
+
+    @Test
+    fun `a mend reaches a worker that found nothing to do and does not sleep yet`() = runTest {
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink)
+        val takes = atomic(0)
+        val reports = atomic(0)
+        val replaced = atomic(0)
+        val isWakeFailing = atomic(false)
+        // A failure the worker could not report is reported again right before it next sleeps, which holds it there.
+        logger.failAt = { step ->
+            when (step) {
+                Logger.Step.TAKEN -> if (takes.incrementAndGet() == 1) error("full")
+                Logger.Step.REPORTING -> when (reports.incrementAndGet()) {
+                    1 -> error("full")
+                    2 -> hold()
+                }
+                Logger.Step.WAKING -> if (isWakeFailing.value) error("full")
+                Logger.Step.REPLACING -> replaced.incrementAndGet()
+                else -> Unit
+            }
+        }
+        log.i { "lost" }
+        eventually { reached.value }
+        val replacedBefore = replaced.value
+        isWakeFailing.value = true
+        log.i { "one" }
+        isWakeFailing.value = false
+
+        logger.mend()
+        assertEquals(1, installed.queued)
+        release.open()
+
+        // Behind the warning about the lost one.
+        eventually { sink.messages.lastOrNull() == "one" }
+        assertEquals(replacedBefore, replaced.value)
+    }
 }
