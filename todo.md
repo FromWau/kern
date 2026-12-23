@@ -112,7 +112,8 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
 Each question with examples, evidence and sources is in `handoff/logger-decisions.md`, W2 to W10. Answers so far:
 
 - **W2: A** (2026-12-23). On Node `awaitFlushed` and `awaitClosed` wait until Node has handed the lines over, up to their
-  timeout, then `TimedOut`. `flush` and `close` stay, with the limit documented. Being built.
+  timeout, then `TimedOut`. `flush` and `close` stay, with the limit documented. Built
+  (`2a45132a`), not reviewed yet. A line Node fails to write is lost even under `Retry`, as its write had returned `Ok`.
 - **W3: A** (2026-12-23). `SinkError.Rejected(error)`: the lines of that call are dropped and counted, under `Retry` too,
   and the next go out at once. Not built yet; after W2.
 - **W4: A** (2026-12-23). No new API; `sinks.md` shows `installed.close(Duration.ZERO)` before the removal. Done.
