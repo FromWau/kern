@@ -370,13 +370,7 @@ public class InstalledSink internal constructor(
             val _ = lifeLock.withLock { (life as? Life.Running)?.let { moveTo(it.withCall(null)) } }
             val lost = lock.withLock {
                 retryWaiting = null
-                val batch = queue.unsettledBatch
-                if (batch?.isWritten == true) {
-                    settle(batch)
-                    null
-                } else {
-                    batch?.also { loseAll(it) }
-                }
+                settleOrLose()
             }
             return lost?.size ?: 0
         }
@@ -1336,7 +1330,7 @@ public class InstalledSink internal constructor(
             val taken = lock.withLock {
                 retryWaiting?.let { takenFromRetry += it }
                 retryWaiting = null
-                queue.unsettledBatch?.also { loseAll(it) }
+                settleOrLose()
             }
             val lost = (taken?.size ?: 0) + queue.end()
             signalProgress()
@@ -1665,6 +1659,14 @@ public class InstalledSink internal constructor(
     private fun countLost(count: Long) {
         lostSinceReport += count
         lostSinceAdded += count
+    }
+
+    /** Guarded by [lock]: ends what the worker took last, whose sink is called no more for it. Returns it if lost. */
+    private fun settleOrLose(): Batch? {
+        val batch = queue.unsettledBatch ?: return null
+        if (!batch.isWritten) return batch.also { loseAll(it) }
+        settle(batch)
+        return null
     }
 
     private fun settle(batch: Batch) {
