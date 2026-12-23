@@ -35,7 +35,7 @@ open class WalkPastPathMaxTest {
     private val upper = dir / "upper"
     private val lower = dir / "lower"
     private val links = TestLinks()
-    private val name = "d".repeat(200)
+    private val name = "d".repeat(LONGEST_NAME_BYTES)
     private val levels = foldersUnderPathMax(upper, name, pathMax)
 
     /** Where [lower] is moved to, below [upper]'s own folders, so its real path passes PATH_MAX. */
@@ -58,8 +58,8 @@ open class WalkPastPathMaxTest {
         link: Path = root / "deep",
         fill: (deepest: Path) -> Unit = {},
     ): Path {
-        createDirectoriesRaw(chain(upper))
-        val deepest = chain(lower)
+        makeChain(upper, name, levels)
+        val deepest = makeChain(lower, name, levels)
         createDirectoriesRaw(deepest / "inner")
         (deepest / "f").writeRaw("f")
         (deepest / "inner" / "g").writeRaw("g")
@@ -294,9 +294,8 @@ open class WalkPastPathMaxTest {
     fun `a folder whose real path passes PATH_MAX below a root that has one is walked`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         if (lookups == null) return println(NO_PAST_LIMIT)
-        createDirectoriesRaw(chain(upper))
-        createDirectoriesRaw(chain(lower))
-        (chain(lower) / "f").writeRaw("f")
+        makeChain(upper, name, levels)
+        (makeChain(lower, name, levels) / "f").writeRaw("f")
         fileCalls.move(lower, lowerMoved)
         // Every path walked is short of the limit by the names before this link.
         val short = links.make(dir / "s", chain(upper))
