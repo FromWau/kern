@@ -578,7 +578,7 @@ public class Logger {
      *
      * With no time, such as `close(Duration.ZERO)`, it drops what is queued before it returns and starts no write of
      * it. Only a write already under way goes on, and the warning that says how many a sink dropped may still be
-     * written.
+     * written. On JS and Wasm it starts one send of a [SuspendingSink] all the same, unless one is under way.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries

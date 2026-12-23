@@ -404,6 +404,8 @@ class WorkerRacesThreadedTest {
 
     @Test
     fun `a removed sink closed with no time writes nothing it had left`() = runTest {
+        // Or the removal gives up on the sink before the close can.
+        logger.retireTimeout = 1.minutes
         // The removal ends the wait after the first call, and nothing but a close that after the second.
         val sink = Recorder(
             onFailure = SinkFailure.Retry(10.minutes),

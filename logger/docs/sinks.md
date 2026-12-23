@@ -74,6 +74,8 @@ Log.configure { it.copy(sinks = it.sinks.filterNot { each -> each.sink === remot
 
 - No write of a queued entry begins any more. A write or send already under way goes on.
 - The dropped entries count as lost, so later closes report them.
+- An entry logged between the two calls still goes out, and so does one whose log call is waiting for room under
+  `DropPolicy.Wait`. When not even those may leave, ask inside the sink.
 - The logger's own warning about them may still go out. It holds how many were dropped and when they were logged, and
   nothing of what they said.
 - On JS and Wasm this still starts one send of a `SuspendingSink`, unless one is under way. Use
