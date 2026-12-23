@@ -82,8 +82,16 @@ internal sealed interface Offered {
         /** Whether the wait ended without room, and the entry is not in line any more. */
         var isOutOfLine: Boolean = false
 
-        fun goOn(outcome: Outcome) {
+        /** Whether the entry left the line and is neither queued nor counted as dropped, as that failed. */
+        val isLost: Boolean
+            get() = isOutOfLine && outcome == null
+
+        fun endWith(outcome: Outcome) {
             this.outcome = outcome
+        }
+
+        fun goOn(outcome: Outcome) {
+            endWith(outcome)
             thread.unpark()
         }
     }
@@ -171,16 +179,14 @@ internal class EntryQueue(
      * Queues [entry], or drops one as [drop] says when the queue is full. Never blocks: under [DropPolicy.Wait] it may
      * return [Offered.Waiting], for [awaitRoom]. An entry [behindOwn], with an earlier one of the same log call in
      * line, always gets in line behind it; any other may get in line only where this thread and the caller's [mayWait]
-     * allow it.
+     * allow it. [sent] moves on once the entry is queued, in line or counted as dropped.
      */
-    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true): Offered {
+    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true, sent: Sent? = null): Offered {
         val node = Node(entry)
         return lock.withLock {
-            if (isEnded) return dropAtEnd(entry)
-            if (waiting < capacity) return add(node)
-            val getsInLine = behindOwn || !isStuck && mayWait && callerMayWait()
-            if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(node)
-            Offered.Waiting(node, currentParkableThread(), drop.max, takes).also { callers.addLast(it) }
+            val offered = place(node, behindOwn, mayWait)
+            if (sent != null) sent.next++
+            offered
         }
     }
 
@@ -323,6 +329,14 @@ internal class EntryQueue(
 
     // Everything below runs under lock.
 
+    private fun place(node: Node, behindOwn: Boolean, mayWait: Boolean): Offered {
+        if (isEnded) return dropAtEnd(node.entry)
+        if (waiting < capacity) return add(node)
+        val getsInLine = behindOwn || !isStuck && mayWait && callerMayWait()
+        if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(node)
+        return Offered.Waiting(node, currentParkableThread(), drop.max, takes).also { callers.addLast(it) }
+    }
+
     /**
      * Ends the wait of whoever got in line before [caller], whose time is over: all may wait equally long, so theirs is
      * over too. One still in line may be of a log call that a full heap ended, which nobody else ends.
@@ -340,7 +354,7 @@ internal class EntryQueue(
     private fun outOfLine(caller: Offered.Waiting): Offered.Outcome {
         callers.remove(caller)
         caller.isOutOfLine = true
-        return replaceWith(caller.node)
+        return replaceWith(caller.node).also { caller.endWith(it) }
     }
 
     private fun add(node: Node): Offered.Outcome {

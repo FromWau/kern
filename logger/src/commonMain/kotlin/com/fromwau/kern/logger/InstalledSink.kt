@@ -545,9 +545,14 @@ public class InstalledSink internal constructor(
      * room under [DropPolicy.Wait], unless not [mayWait], joins those the log call already has in [waits]. Returns
      * them, null for none.
      */
-    internal fun offer(entry: LogEntry, waits: WaitsForRoom?, mayWait: Boolean): WaitsForRoom? {
+    internal fun offer(
+        entry: LogEntry,
+        waits: WaitsForRoom?,
+        mayWait: Boolean,
+        sent: Sent? = null,
+    ): WaitsForRoom? {
         owner.failAt?.invoke(Logger.Step.OFFERING)
-        val offered = queue.offer(entry, behindOwn = waits != null && waits.isWaitingFor(this), mayWait)
+        val offered = queue.offer(entry, behindOwn = waits != null && waits.isWaitingFor(this), mayWait, sent)
         // Asked here rather than in the catch, which would have to load the class first, on what may be a full heap.
         val caller = offered as? Offered.Waiting
         // The queue has the entry from here on, so a failure costs no more than what mend repairs.
@@ -571,7 +576,7 @@ public class InstalledSink internal constructor(
         val outcome = try {
             queue.leaveLine(caller) ?: return
         } catch (e: Throwable) {
-            if (caller.isOutOfLine) countFailed(caller.time, e)
+            if (caller.isLost) countFailed(caller.time, e)
             return
         }
         try {
@@ -591,7 +596,7 @@ public class InstalledSink internal constructor(
         val outcome = try {
             queue.awaitRoom(caller, start)
         } catch (e: Throwable) {
-            if (caller.isOutOfLine) countFailed(caller.time, e) else leaveLine(caller)
+            if (caller.isLost) countFailed(caller.time, e) else leaveLine(caller)
             return
         }
         offeredWith(outcome)
