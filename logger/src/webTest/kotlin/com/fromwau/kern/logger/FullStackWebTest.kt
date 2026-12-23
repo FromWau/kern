@@ -40,6 +40,12 @@ class FullStackWebTest {
     @Test
     fun `a message that first throws on a full stack leaves the logger working`() = inChild(First.THROW)
 
+    @Test
+    fun `a first flush on a full stack loses nothing and leaves the logger working`() = inChild(First.FLUSH)
+
+    @Test
+    fun `a first close on a full stack loses nothing and leaves the logger working`() = inChild(First.CLOSE)
+
     /** [run] returns whether all of it got done, as a log call returns without a word of what it lost. */
     private enum class First(
         val before: () -> Unit = {},
@@ -67,6 +73,10 @@ class FullStackWebTest {
                 hasReportedThrow
             },
         ),
+        FLUSH(before = { Log.tag("app").i { "plain" } }, run = { Log.flush() == Ok(Flushed.FullyWritten) }),
+
+        // Which is Ok only when no entry was ever lost.
+        CLOSE(before = { Log.tag("app").i { "plain" } }, run = { Log.close() == Ok(Unit) }),
     }
 
     private fun inChild(first: First) {
