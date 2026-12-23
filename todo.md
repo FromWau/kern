@@ -447,6 +447,30 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
   it proves the bundled table loads from an APK. Passed once on 2026-12-22.
 - WASI on wasmtime on Windows: the job is green, so none of the 31 failures listed above is left; tidy that list.
 
+### Carried over from the first machine's `todo.md` (2026-12-23)
+
+Its numbers, as the ledger and older commits use them. Closed or replaced since: 83, 90, 120, 143, 162, 165, 171, 172, 173
+and 174; 172 (f), wasmtime on Windows opening files without `FILE_SHARE_DELETE`, is under "WASI on wasmtime" above.
+
+- **176, every Kotlin target tested in CI.** Owner (2026-12-16): "all targets that kotlin offers we support. and need to
+  be tested via CI". A target Kotlin deprecates is dropped in that upgrade.
+  - Decided, Q1 A: an Apple device target counts as tested when CI links it and its simulator twin runs.
+  - To decide, one at a time. Q2: js and wasmJs in one environment each (Node.js, as now), also in Chromium through
+    Kotlin's experimental Playwright DSL (recommended), or in every engine and d8. Q3: which modules stay narrow on purpose.
+    Q4: Android host tests or the emulator. Q5: `iosX64`, which no module builds and which needs an Intel macOS runner
+    (`macos-26-intel`, `macos-15-intel`). Q6: the gaps without a stated reason.
+  - Gaps counted on 2026-12-16, before the logger work, so count again first: `iosX64` nowhere; d8 nowhere; browser test
+    tasks off; Android only compiled in 22 modules; tvOS and watchOS missing in 11 modules with Apple code; `process`
+    without Apple; the logger family without WASI; logger-sentry's Apple tests not linked; fs-coroutines, logger-file and
+    permissions without web; exec and socket Linux only; ffm JVM only.
+- **169, env's Android JNI to FFM** once Android offers `java.lang.foreign` (owner: FFI is preferred over JNI). The native
+  calls sit behind `NativeEnviron`, so one file changes. Not in `android.jar` up to API 37.2; look again at each new API
+  level (`unzip -l android.jar | grep java/lang/foreign/`).
+- **170, a Gradle 11 deprecation:** kotlinx-benchmark 0.5.0 and 0.6.0-rc2 call `Configuration.setVisible`. kern is on
+  0.6.0 now: run `logger-benchmark` with `--warning-mode all`, and close this if the warning is gone.
+- **175, named destructuring (D2):** done but for two lambdas in fs's tests, `HeldLevelContract.kt:58` and
+  `WalkLookupsTest.kt:1109`.
+
 ### `process`: ending after a stop signal can wait for the app's own C output (by reading, not reproduced)
 
 `kern_process_end` in `process/src/nativeInterop/cinterop/signals.def` calls `fflush(0)` before `_exit` or the death by
