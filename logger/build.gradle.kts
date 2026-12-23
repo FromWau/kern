@@ -32,7 +32,7 @@ kotlin {
     // run with a limit above the 20 seconds of such a process. Every other test keeps the 2 seconds.
     js {
         nodejs {
-            val startingNode = listOf("FullStack", "NodeChild", "ProgramEnd").map { "*.${it}WebTest.*" }
+            val startingNode = listOf("FullStack", "NodeChild", "NodePipe", "ProgramEnd").map { "*.${it}WebTest.*" }
             testRuns.getByName("test").filter { startingNode.forEach(::excludeTestsMatching) }
             testRuns.create("childProcess") {
                 filter { startingNode.forEach(::includeTestsMatching) }

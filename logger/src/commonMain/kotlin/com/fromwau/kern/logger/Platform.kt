@@ -34,10 +34,10 @@ internal expect val hasThreads: Boolean
 internal expect fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: () -> Boolean)
 
 /**
- * Runs [wait] for at most [limit], the backoff before a retry. On Node.js that time keeps no program running: a sink
- * that fails for ever would otherwise keep one from ever ending.
+ * Runs [wait] for at most [limit]. On Node.js that time keeps no program running: the backoff of a sink that fails for
+ * ever would otherwise keep one from ever ending.
  */
-internal expect suspend fun withinBackoff(limit: Duration, wait: suspend () -> Unit)
+internal expect suspend fun withinLimit(limit: Duration, wait: suspend () -> Unit)
 
 /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
 internal expect var currentWriter: InstalledSink?

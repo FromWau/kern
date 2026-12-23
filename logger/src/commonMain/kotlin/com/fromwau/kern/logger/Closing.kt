@@ -34,7 +34,7 @@ internal class Closing(
     timeout: Duration,
     private val once: (InstalledSink) -> Boolean,
 ) {
-    private val deadline: TimeMark = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
+    val deadline: TimeMark = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
     private val waits = sinks.filter { it !in callingHere }.associateWith { it.beginWait() }
 
     /** What [close] returns, or null where it throws, as on a full heap: that sink stays open, and the others close. */

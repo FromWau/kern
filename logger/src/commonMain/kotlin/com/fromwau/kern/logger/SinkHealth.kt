@@ -7,8 +7,9 @@ import kotlin.time.Instant
  * changes only when something is dropped, fails or recovers, so collecting it costs nothing while all is well.
  *
  * @param dropped entries the sink never got: lost to a full queue, to a [SinkFailure.Drop] failure or its backoff, to
- *   a [ConfiguredSink.transform] that threw, to a full stack or memory, to a close or a removal that gave up on them, or
- *   lines a `FileSink` could not put back after its file was deleted.
+ *   a [ConfiguredSink.transform] that threw, to a full stack or memory, to a close or a removal that gave up on them,
+ *   lines a `FileSink` could not put back after its file was deleted, or console lines Node.js took but could not
+ *   write.
  * @param failures writes that failed, retries included, and closes that failed.
  * @param failingSince the first failure of the current streak, or null once a write succeeds again. Also set while the
  *   logger cannot start what writes to the sink, as where no thread can be had.

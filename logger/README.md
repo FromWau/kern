@@ -558,6 +558,9 @@ fun main() {
 | `Log.awaitClosed()`  | every queue, suspending, then closes   | `Unit`, or `CloseError(errors)` by sink name       |
 | `sink.close()`       | that queue, blocking, then closes it   | `Unit`, or `CloseError` with that sink alone       |
 
+On Node.js end with `Log.awaitClosed()` when your program calls `process.exit()`. `Log.close()` cannot wait there until
+Node has written the console lines it took, and [an exit loses them](docs/shutdown.md#console-lines-on-nodejs).
+
 In the `CloseError` from `sink.close()`, the error is `ClosedAlready` once the sink was removed and closed.
 
 Stop the threads that log before you close, or their last entries may be lost. The logger installs no hook, so a

@@ -116,7 +116,9 @@ An entry counts as `dropped` when one of these loses it:
 - a log call that found [the stack or the memory full](full-memory.md) before it queued the entry,
 - a sink's worker that failed between two calls into the sink, for want of memory for example, which costs it the
   entries it had just taken,
-- a `FileSink` that could not write a line of a deleted log file again.
+- a `FileSink` that could not write a line of a deleted log file again,
+- Node.js, when it [took a console line and then could not write it](shutdown.md#console-lines-on-nodejs). `onFailure`
+  does not apply to that line, so `Retry` does not send it again.
 
 `health` belongs to one `InstalledSink` and starts at zero for a new one, so a reload that builds its sinks anew
 starts a fresh count. A flush and a close sum every sink of a name, removed ones included, as
