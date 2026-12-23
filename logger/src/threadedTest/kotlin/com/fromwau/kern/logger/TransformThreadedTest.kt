@@ -25,11 +25,6 @@ class TransformThreadedTest {
         logger.removeAll()
     }
 
-    private fun add(sink: LogSink, transform: (LogEntry) -> LogEntry?): InstalledSink {
-        logger.configure { it.copy(sinks = it.sinks + ConfiguredSink(sink, allLevels, transform)) }.assertSuccess()
-        return logger.sinks.value.single { it.sink === sink }
-    }
-
     private fun hang(entry: LogEntry): LogEntry {
         began.value = true
         release.await(20.seconds)
@@ -39,7 +34,7 @@ class TransformThreadedTest {
     @Test
     fun `a close returns by its timeout while a transform hangs`() = runTest {
         val sink = Recorder("hangs")
-        val _ = add(sink, ::hang)
+        val _ = logger.addOrFail(sink, transform = ::hang)
         log.i { "secret" }
         eventually { began.value }
 
@@ -52,7 +47,7 @@ class TransformThreadedTest {
     @Test
     fun `a removed sink let go of in its transform never gets the entry`() = runTest {
         val sink = Recorder("hangs")
-        val installed = add(sink, ::hang)
+        val installed = logger.addOrFail(sink, transform = ::hang)
         log.i { "secret" }
         eventually { began.value }
         logger.removeOrFail(sink)
@@ -68,7 +63,7 @@ class TransformThreadedTest {
     @Test
     fun `a removed sink writes its whole queue however long its transform takes for all of it`() = runTest {
         val sink = BatchRecorder()
-        val installed = add(sink) { entry ->
+        val installed = logger.addOrFail(sink) { entry ->
             began.value = true
             release.await(60.milliseconds)
             entry
@@ -111,7 +106,7 @@ class TransformThreadedTest {
                 release.await(20.seconds)
             }
         })
-        val _ = add(sink) { entry -> entry.takeIf { it.message != "2" } }
+        val _ = logger.addOrFail(sink) { entry -> entry.takeIf { it.message != "2" } }
         log.i { "first" }
         eventually { began.value }
 

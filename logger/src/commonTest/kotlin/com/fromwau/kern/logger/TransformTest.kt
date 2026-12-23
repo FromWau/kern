@@ -15,16 +15,11 @@ class TransformTest {
     private val logger = testLogger(reports)
     private val log = logger.tag("app")
 
-    private fun add(sink: LogSink, transform: (LogEntry) -> LogEntry?): InstalledSink {
-        logger.configure { it.copy(sinks = it.sinks + ConfiguredSink(sink, allLevels, transform)) }.assertSuccess()
-        return logger.sinks.value.single { it.sink === sink }
-    }
-
     @Test
     fun `a transform changes entries for its sink alone`() = runTest {
         val changed = Recorder("changed")
         val plain = Recorder("plain")
-        val _ = add(changed) { it.copy(message = it.message.uppercase()) }
+        val _ = logger.addOrFail(changed) { it.copy(message = it.message.uppercase()) }
         val _ = logger.addOrFail(plain)
 
         log.i { "one" }
@@ -38,7 +33,7 @@ class TransformTest {
     @Test
     fun `an entry skipped by a transform is no loss and never reaches the sink`() = runTest {
         val sink = Recorder()
-        val installed = add(sink) { entry -> entry.takeIf { it.message != "secret" } }
+        val installed = logger.addOrFail(sink) { entry -> entry.takeIf { it.message != "secret" } }
 
         log.i { "secret" }
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
@@ -55,7 +50,7 @@ class TransformTest {
     fun `an entry whose transform throws is not sent but counted and reported once`() = runTest {
         val sink = Recorder("strict")
         val other = Recorder("other")
-        val installed = add(sink) { if (it.message.startsWith("bad")) error("no rule for it") else it }
+        val installed = logger.addOrFail(sink) { if (it.message.startsWith("bad")) error("no rule for it") else it }
         val _ = logger.addOrFail(other)
 
         log.i { "bad one" }
@@ -84,7 +79,7 @@ class TransformTest {
             failWith = { attempt, _ -> refused.takeIf { attempt < 3 } },
             onWrite = { seen += it },
         )
-        val _ = add(sink) { it.copy(message = "${it.message} ${++calls}") }
+        val _ = logger.addOrFail(sink) { it.copy(message = "${it.message} ${++calls}") }
 
         log.i { "entry" }
         // One flush per failed write: a write failing under Retry ends the flush that waited for it.
@@ -98,7 +93,7 @@ class TransformTest {
     @Test
     fun `a failed batch loses only the entries the transform left in it`() = runTest {
         val sink = BatchRecorder(onFailure = SinkFailure.Drop(Duration.ZERO), failWith = { _, _ -> refused })
-        val installed = add(sink) { entry ->
+        val installed = logger.addOrFail(sink) { entry ->
             when (entry.message) {
                 "2" -> null
                 "3" -> error("no rule for it")
@@ -119,7 +114,7 @@ class TransformTest {
     fun `an entry a transform logs goes to the other sinks alone`() = runTest {
         val sink = Recorder("own")
         val other = Recorder("other")
-        val _ = add(sink) { entry -> entry.also { log.i { "about ${it.message}" } } }
+        val _ = logger.addOrFail(sink) { entry -> entry.also { log.i { "about ${it.message}" } } }
         val _ = logger.addOrFail(other)
 
         log.i { "entry" }
@@ -132,7 +127,7 @@ class TransformTest {
     @Test
     fun `a new level keeps the transform and a new transform replaces it`() = runTest {
         val sink = Recorder()
-        val installed = add(sink) { it.copy(message = "first ${it.message}") }
+        val installed = logger.addOrFail(sink) { it.copy(message = "first ${it.message}") }
 
         logger.configureOrFail(sink) { it.copy(level = LogLevel.DEBUG) }
         log.d { "a" }
@@ -157,7 +152,7 @@ class TransformTest {
             onFailure = SinkFailure.Drop(Duration.ZERO),
             failWith = { attempt, _ -> refused.takeIf { attempt == 1 } },
         )
-        val _ = add(sink) { entry -> entry.also { seen += it.message } }
+        val _ = logger.addOrFail(sink) { entry -> entry.also { seen += it.message } }
 
         log.i { "lost" }
         val _ = logger.awaitFlushed()

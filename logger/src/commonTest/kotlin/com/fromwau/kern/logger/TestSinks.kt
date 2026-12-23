@@ -150,9 +150,13 @@ internal fun Logger.removeAll() {
     val _ = configure { LoggerConfig(emptyList()) }
 }
 
-/** Adds [sink] with [config] at the end of the configured list and returns its handle. */
-internal fun Logger.addOrFail(sink: LogSink, config: SinkConfig = allLevels): InstalledSink {
-    configure { it.copy(sinks = it.sinks + ConfiguredSink(sink, config)) }.assertSuccess()
+/** Adds [sink] with [config] and [transform] at the end of the configured list and returns its handle. */
+internal fun Logger.addOrFail(
+    sink: LogSink,
+    config: SinkConfig = allLevels,
+    transform: ((LogEntry) -> LogEntry?)? = null,
+): InstalledSink {
+    configure { it.copy(sinks = it.sinks + ConfiguredSink(sink, config, transform)) }.assertSuccess()
     return sinks.value.single { it.sink === sink }
 }
 
