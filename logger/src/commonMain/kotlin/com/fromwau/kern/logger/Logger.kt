@@ -10,12 +10,12 @@ import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.getOrElse
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.job
-import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
@@ -72,6 +72,10 @@ private const val MAX_KEPT_ERRORS = 16
 public class Logger {
     init {
         if (!hasMadeLogger) makeRoomForLogger()
+        // Loads what parks a thread: a flush after a full heap could not wait with what first loaded on that heap.
+        if (hasThreads) {
+            val _ = currentParkableThread()
+        }
     }
 
     // Test seams, set right after construction. Kept out of the constructor, which a user's mistyped call lists.
@@ -100,6 +104,9 @@ public class Logger {
     /** Runs at each [Step], so a test can throw there what a full stack or heap would. */
     internal var failAt: ((Step) -> Unit)? = null
 
+    /** Runs in a worker at [Step.TAKEN] and [Step.SENT], so a test can have its coroutine never go on. */
+    internal var stopWorkerAt: (suspend (Step) -> Unit)? = null
+
     internal enum class Step {
         CHECKING,
         BUILDING,
@@ -110,10 +117,14 @@ public class Logger {
         WOKEN,
         LEAVING,
         TAKEN,
+        SENT,
+        WARNING,
         WRITING,
         FAILED,
         LOOKED,
+        FAILING,
         RECOVERING,
+        REPORTING,
         REPLACING,
         SIGNALLING,
     }
@@ -405,12 +416,7 @@ public class Logger {
         endHold()
         val deadline = TimeSource.Monotonic.markNow() + timeout
         val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
-        // Off the caller's dispatcher, so the timeout runs in real time even under a test's virtual clock, and off
-        // Dispatchers.Default, whose threads an app can hold past any timeout.
-        val undrained = withContext(sinkDispatcher()) {
-            drain.await(deadline)
-        }
-        return flushResult(drain.sinks, undrained)
+        return flushResult(drain.sinks, drain.await(scope, deadline))
     }
 
     /**
@@ -467,7 +473,7 @@ public class Logger {
     }
 
     private fun closingOf(waited: Waited, callingHere: List<InstalledSink>, timeout: Duration) =
-        Closing(waited.draining, callingHere, timeout, once = { it in waited.retiring })
+        Closing(waited.draining, callingHere, timeout, scope, once = { it in waited.retiring })
 
     /**
      * What a close that ended with [ends] returns, with what it found of the sinks removed before it in [waited]. What
@@ -973,20 +979,33 @@ public class Logger {
     ) {
         private val waits = sinks.filter { it !in callingHere }.map { it.beginWait() }
 
-        /** Waits for every sink's worker until [deadline]; returns why each sink whose queue did not drain did not. */
-        suspend fun await(deadline: TimeMark): Map<InstalledSink, Pending> =
-            undrained { it.sink.awaitDrained(it, deadline, retryFailureEndsWait = true) }
+        /**
+         * Waits for every sink's worker until [deadline], on threads of [scope]; returns why each sink whose queue did
+         * not drain did not.
+         */
+        suspend fun await(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink, Pending> {
+            val drains = start(scope, deadline)
+            scope.awaitEnded(drains.values.toList(), outerLimit(deadline))
+            return undrained(drains)
+        }
 
-        /** [await] blocking this thread, with the waiting done on threads of [scope]. */
+        /** [await] blocking this thread. */
         fun block(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink, Pending> {
-            val drains = waits.filterNot { it.isOver }.associateWith { wait ->
+            val drains = start(scope, deadline)
+            if (drains.isNotEmpty()) parkUntilEnded(drains.values.toList(), outerLimit(deadline))
+            return undrained(drains)
+        }
+
+        private fun start(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink.Wait, Deferred<Drained>> =
+            waits.filterNot { it.isOver }.associateWith { wait ->
                 scope.async(sinkDispatcher()) {
                     val pending = wait.sink.awaitDrained(wait, deadline, retryFailureEndsWait = true)
                     if (pending == null) Drained.Yes else Drained.No(pending)
                 }
             }
-            if (drains.isNotEmpty()) parkUntilEnded(drains.values.toList(), outerLimit(deadline))
-            return undrained { wait ->
+
+        private fun undrained(drains: Map<InstalledSink.Wait, Deferred<Drained>>): Map<InstalledSink, Pending> =
+            undrained { wait ->
                 drains[wait]?.let { drain ->
                     when (val drained = drain.resultOrNull()) {
                         Drained.Yes -> null
@@ -996,9 +1015,8 @@ public class Logger {
                     }
                 }
             }
-        }
 
-        /** [await] where a thread cannot wait: writes each queue on this one. */
+        /** [block] where a thread cannot wait: writes each queue on this one. */
         fun writeHere(deadline: TimeMark): Map<InstalledSink, Pending> =
             undrained { it.sink.writeHere(it, deadline) }
 
@@ -1147,18 +1165,31 @@ private class Delivery(
 
 /** The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure]. */
 public val Log: Logger
-    get() {
-        if (!hasMadeLog) makeRoomForLog()
-        return GlobalLog.logger
-    }
+    get() = madeLog ?: makeLog()
 
-// Not in a property of this file, whose initializer would run before the check above.
-internal object GlobalLog {
-    val logger = Logger()
+// Neither has an initializer: one that failed on a full stack or heap would break this file for good, and Log with it.
+@Volatile
+private var madeLog: Logger? = null
 
-    init {
-        hasMadeLog = true
-    }
+/** Runs as [Log] is made, so a test can fail that or hold it up. */
+@Volatile
+internal var beforeLogIsMade: (() -> Unit)? = null
+
+/**
+ * Makes [Log], outside any initializer, so that after a try that failed the next use makes another. No lock is held
+ * meanwhile: of several threads that make one, the first to finish wins, and the others' is never used.
+ */
+private fun makeLog(): Logger {
+    if (!hasMadeLog) makeRoomForLog()
+    beforeLogIsMade?.invoke()
+    val made = Logger()
+    val log = LogLock.lock.withLock { madeLog ?: made.also { madeLog = it } }
+    hasMadeLog = true
+    return log
+}
+
+private object LogLock {
+    val lock = Lock()
 }
 
 internal val SinkFailure.backoff: Duration

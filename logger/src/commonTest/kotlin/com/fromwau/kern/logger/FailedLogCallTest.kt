@@ -8,16 +8,18 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 
 /** A stack or heap that runs out inside a call costs that call, never the sink. */
@@ -31,6 +33,7 @@ class FailedLogCallTest {
     @AfterTest
     fun cleanup() {
         logger.failAt = null
+        logger.stopWorkerAt = null
         logger.removeAll()
     }
 
@@ -307,7 +310,7 @@ class FailedLogCallTest {
     fun `a log call replaces a worker whose successor a flush could not start`() = runTest {
         assertLeavesOneWorker {
             isBreakDue.value = true
-            val _ = assertFails { it.beginWait() }
+            val _ = it.beginWait()
         }
     }
 
@@ -361,8 +364,8 @@ class FailedLogCallTest {
         logger.failAt = { step ->
             if (step in due.value) {
                 due.value -= step
-                // The next dispatch is the one that ends the pause.
-                if (step == Logger.Step.RECOVERING) isBreakDue.value = true
+                // The next dispatch is the one that ends the pause, where the worker's thread does not wait it out.
+                if (step == Logger.Step.RECOVERING && !hasThreads) isBreakDue.value = true
                 throw RanOut()
             }
         }
@@ -373,6 +376,186 @@ class FailedLogCallTest {
 
         eventually { "after" in sink.messages }
         assertEquals(1, installed.health.value.dropped)
+    }
+
+    /** Has the worker's coroutine stop for good with an entry taken, as one does that finds the heap full twice. */
+    private suspend fun stopWorkerOf(sink: LogSink, at: Logger.Step = Logger.Step.TAKEN): InstalledSink {
+        val isDue = atomic(true)
+        val hasStopped = atomic(false)
+        logger.stopWorkerAt = { step ->
+            if (step == at && isDue.compareAndSet(expect = true, update = false)) {
+                hasStopped.value = true
+                awaitCancellation()
+            }
+        }
+        val installed = logger.addOrFail(sink)
+        log.i { "lost" }
+        eventually { hasStopped.value }
+        return installed
+    }
+
+    @Test
+    fun `a worker whose coroutine stopped halfway is replaced at once`() = runTest {
+        val sink = Recorder()
+
+        val installed = stopWorkerOf(sink)
+
+        eventually { installed.health.value.dropped == 1L && installed.isAsleep }
+        assertEquals(0, installed.queued)
+        log.i { "after" }
+        eventually { "after" in sink.messages }
+    }
+
+    @Test
+    fun `a worker that fails once more while it handles a failure is replaced`() = runTest {
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink)
+        val due = atomic(setOf(Logger.Step.WRITING, Logger.Step.FAILING))
+        logger.failAt = { step ->
+            if (step in due.value) {
+                due.value -= step
+                throw RanOut()
+            }
+        }
+
+        log.i { "lost" }
+        eventually { due.value.isEmpty() }
+        log.i { "after" }
+
+        eventually { "after" in sink.messages }
+        assertEquals(1, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a log call replaces a stopped worker that could not be replaced at once`() = runTest {
+        val sink = Recorder()
+        failOnceAt(Logger.Step.REPLACING)
+        val installed = stopWorkerOf(sink)
+        eventually { logger.isMendDue }
+
+        log.i { "after" }
+
+        eventually { "after" in sink.messages }
+        assertEquals(1, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a flush replaces a worker whose coroutine stopped halfway`() = runTest {
+        val sink = Recorder()
+        val installed = stopWorkerOf(sink)
+
+        assertEquals(Err(FlushError.Lost(mapOf(sink.name to 1L), emptyMap())), logger.awaitFlushed())
+
+        assertEquals(1, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a log call replaces a worker whose coroutine stopped as its send returned`() = runTest {
+        val sent = atomic(emptyList<String>())
+        val sink = SuspendingSink("sending", gather = Duration.ZERO) { entries, _ ->
+            sent.value += entries.map { it.message }
+            Ok(Unit)
+        }
+        val _ = stopWorkerOf(sink, at = Logger.Step.SENT)
+
+        log.i { "after" }
+
+        eventually { "after" in sent.value }
+    }
+
+    @Test
+    fun `a warning about dropped entries that cannot be made costs no other entry`() = runTest {
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink)
+        val isFailing = atomic(true)
+        logger.failAt = { step ->
+            if (isFailing.value && (step == Logger.Step.OFFERING || step == Logger.Step.WARNING)) throw RanOut()
+        }
+        log.i { "lost" }
+        logger.failAt = { if (isFailing.value && it == Logger.Step.WARNING) throw RanOut() }
+        log.i { "after" }
+        eventually { "after" in sink.messages }
+        assertEquals(1, installed.health.value.dropped)
+
+        isFailing.value = false
+        log.i { "later" }
+
+        eventually { sink.messages.any { "dropped 1 entry" in it } }
+    }
+
+    @Test
+    fun `a send that takes its time is not taken for a worker that stopped`() = runTest {
+        val isOpen = CompletableDeferred<Unit>()
+        val sending = atomic(0)
+        val sent = atomic(emptyList<List<String>>())
+        val sink = SuspendingSink("slow", batch = 1) { entries, _ ->
+            assertEquals(1, sending.incrementAndGet(), "two workers send at once")
+            isOpen.await()
+            sent.value += listOf(entries.map { it.message })
+            sending.decrementAndGet()
+            Ok(Unit)
+        }
+        val _ = logger.addOrFail(sink)
+        log.i { "first" }
+        eventually { sending.value == 1 }
+        realDelay(20.milliseconds)
+        assertFalse(logger.isMendDue)
+
+        logger.isMendDue = true
+        log.i { "second" }
+        assertEquals(1, (logger.awaitFlushed(20.milliseconds) as Ok).let { sending.value })
+        isOpen.complete(Unit)
+
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(listOf(listOf("first"), listOf("second")), sent.value)
+    }
+
+    @Test
+    fun `a retry without a pause is not taken for a worker that stopped`() = runTest {
+        val left = atomic(50)
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(backoff = Duration.ZERO),
+            failWith = { _, _ -> if (left.getAndDecrement() > 0) refused else null },
+        )
+        val installed = logger.addOrFail(sink)
+
+        log.i { "retried" }
+
+        eventually { sink.messages == listOf("retried") }
+        assertFalse(logger.isMendDue)
+        assertEquals(0, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a flush and the health return though what log calls lost cannot be reported`() = runTest {
+        val installed = logger.addOrFail(Recorder())
+        logger.failAt = { if (it == Logger.Step.OFFERING || it == Logger.Step.REPORTING) throw RanOut() }
+
+        log.i { "lost" }
+        assertEquals(1, installed.health.value.dropped)
+        log.i { "lost too" }
+
+        assertEquals(Err(FlushError.Lost(mapOf(installed.name to 2L), emptyMap())), logger.awaitFlushed())
+    }
+
+    @Test
+    fun `a worker goes on after a failure it could not report`() = runTest {
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink)
+        val isDue = atomic(true)
+        logger.failAt = { step ->
+            if (step == Logger.Step.WRITING && isDue.compareAndSet(expect = true, update = false)) throw RanOut()
+            if (step == Logger.Step.REPORTING) throw RanOut()
+        }
+
+        log.i { "lost" }
+        eventually { installed.health.value.dropped == 1L }
+        log.i { "after" }
+
+        eventually { "after" in sink.messages }
+        logger.failAt = null
+        log.i { "idle again" }
+        eventually { reports.any { "RanOut" in it } }
     }
 
     @Test
