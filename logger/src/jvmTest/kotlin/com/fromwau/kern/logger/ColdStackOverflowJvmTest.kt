@@ -3,7 +3,6 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
-import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.net.URL
 import java.net.URLClassLoader
@@ -450,32 +449,11 @@ class ColdStackOverflowJvmTest {
     private fun lastLinesOf(programs: List<List<String>>): Map<List<String>, String> =
         programs.chunked(PROCESSES).flatMap { some -> some.zip(lastLinesOfSome(some)) }.toMap()
 
-    private fun lastLinesOfSome(programs: List<List<String>>): List<String> {
-        val children = programs.map { program ->
-            val output = File.createTempFile("kern-logger", ".txt")
-            val arguments = program.drop(1).toTypedArray()
-            // Standard error may get a stack trace at every level, millions of lines.
-            val child = ProcessBuilder(javaCommand(program.first(), *arguments, jvmArgs = listOf("-Xmx256m")))
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .redirectOutput(output)
-                .start()
-            child to output
+    // Standard error may get a stack trace at every level, millions of lines.
+    private fun lastLinesOfSome(programs: List<List<String>>): List<String> =
+        outputsOf(programs, heap = "256m", limit = 60.seconds, withStandardError = false).map { output ->
+            output?.trimEnd()?.lines()?.last() ?: DID_NOT_END
         }
-        return try {
-            children.map { (val child = first, val output = second) ->
-                if (child.waitFor(60, TimeUnit.SECONDS)) {
-                    output.useLines { it.lastOrNull() } ?: "nothing, exit ${child.exitValue()}"
-                } else {
-                    "the program did not end"
-                }
-            }
-        } finally {
-            children.forEach { (val child = first, val output = second) ->
-                val _ = child.destroyForcibly()
-                val _ = output.delete()
-            }
-        }
-    }
 
     private companion object {
         const val PROCESSES = 4
