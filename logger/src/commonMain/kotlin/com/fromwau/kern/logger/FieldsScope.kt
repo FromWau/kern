@@ -12,7 +12,7 @@ package com.fromwau.kern.logger
  * ```
  *
  * A key added twice keeps its last value. For a [Pair] in the block, such as a field of an entry the block itself logs,
- * write `Pair("cached", true)`, since [to] adds a field here.
+ * write `Pair("cached", true)`, since [to] adds a field here, inside a `listOf` too.
  */
 public class FieldsScope internal constructor() {
     internal val added = mutableMapOf<String, Any?>()

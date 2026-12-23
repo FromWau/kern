@@ -34,7 +34,10 @@ A removed sink takes no further entries. It writes what it had queued and is the
 `configure` returns at once.
 
 - A removed sink that keeps failing under `Retry` gives up after five seconds. It counts what it had left as dropped.
-  One that writes again within that time writes its whole queue.
+  One that writes again within that time writes its whole queue, as long as no write fails after the five seconds.
+- On the JVM and Android a removed sink takes the entries of log calls under way for five seconds at most. A call that
+  stands still for longer before its entry is queued, such as on a thread that a debugger holds, loses it to that sink.
+  It is counted as lost.
 - A removed sink is abandoned when one call into it, a `write` or its `close()`, runs for five seconds without
   returning, or longer for a [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) with a longer `timeout`.
   [A write that hangs](your-own-sink.md#a-write-that-hangs) explains this.

@@ -25,8 +25,8 @@ The fields are read once, when you call `fields`. No code of yours runs for an e
 because of them. As with the fields of a log call, a value is turned into text when a sink writes the entry, so pass
 values that will not change.
 
-Calls add up: `log.fields("a" to 1).fields("b" to 2)` adds both. On a key in both, the later `fields` wins. The fields of
-the log call itself win over all.
+Calls add up: `log.fields("a" to 1).fields("b" to 2)` adds both. On a key in both, the later `fields` wins. The fields
+of the log call itself win over all.
 
 ## Values that change
 
@@ -43,6 +43,8 @@ val log = Log.tag("Checkout").fields {
 - `"user" to value` adds a field, and `putAll` adds all of a map.
 - **`to` makes no `Pair` here**, so `mapOf("user" to value)` does not compile in the block. Write the fields one by
   one, or `Pair("user", value)` where you need one, as in `log.d(Pair("cached", true)) { "read" }`.
+- The compiler does not catch every such pair: `"items" to listOf("a" to 1)` compiles. It adds a field `a=1`, and
+  `items` is a list that holds only `Unit`. Write `listOf(Pair("a", 1))`.
 - The key must be a `String`. With any other, a `String?` included, `to` is the standard library's and adds nothing.
 - **Only what you add counts.** The block's last value is ignored, so `fields { session.labels }` adds nothing. Write
   `fields { putAll(session.labels) }`.

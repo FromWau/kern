@@ -252,7 +252,9 @@ public class Logger {
      * ```
      *
      * Every entry logged before the change goes to the old list's sinks by their old levels, and every entry after it
-     * to the new list's sinks by their new ones.
+     * to the new list's sinks by their new ones. On the JVM and Android a removed sink waits five seconds at most for
+     * a log call under way: one that stands still for longer, as on a thread that a debugger holds, loses its entry to
+     * that sink, which counts it as lost.
      *
      * A sink in both lists, the same object, keeps its [InstalledSink], with its queue and health, and takes the
      * settings its [ConfiguredSink] has now. An added sink starts taking entries. A removed sink takes no further

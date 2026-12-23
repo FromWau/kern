@@ -237,9 +237,9 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
   and the one call still under way.
 
 End a Node.js program with `Log.awaitClosed()` or `Log.close()`, which have the sinks try again for up to `timeout`.
-Without either, it can lose what a sink failed to write: the backoff of a `Retry` sink does not keep the program running,
-so the failed entries and those queued behind them go with it, without a report. Entries a `SuspendingSink` still gathers
-and a send under way do keep it running.
+Without either, it can lose what a sink failed to write: the backoff of a `Retry` sink does not keep the program
+running, so the failed entries and those queued behind them go with it, without a report. Entries a `SuspendingSink`
+still gathers and a send under way do keep it running.
 
 ## On an interrupted thread
 
