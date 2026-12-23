@@ -611,7 +611,7 @@ public class Logger {
         val writer = currentWriter
         var waits: WaitsForRoom? = null
         reports.forEach { waits = holdOrOffer(it, writer, waits) }
-        waits = holdOrOffer(LogEntry(time, tag, level, text, kept.withoutNullKey(), throwable, error), writer, waits)
+        waits = holdOrOffer(LogEntry(time, tag, level, text, kept.withTextKeys(), throwable, error), writer, waits)
         try {
             waits?.await()
         } catch (_: Throwable) {

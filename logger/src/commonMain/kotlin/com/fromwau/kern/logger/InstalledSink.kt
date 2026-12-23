@@ -59,10 +59,13 @@ internal const val MAX_BATCH = 256
 internal val CLOSE_GRACE: Duration = 250.milliseconds
 
 /**
- * How many different throws one sink reports from rendering and givenUp, and one [FieldsBlock] from its runs; past that
+ * How many different throws one sink reports from each [ThrowSource], and one [FieldsBlock] from its runs; past that
  * they only flood the others.
  */
 internal const val MAX_THROW_REPORTS = 64
+
+/** What of a sink threw, each with reports of its own, so that no other's many throws keep one unsaid. */
+private enum class ThrowSource { WORKER, RENDERING, TRANSFORM, TRANSFORMED_FIELDS, GIVEN_UP }
 
 private val SIGNAL_PAUSE: Duration = 1.milliseconds
 
@@ -120,7 +123,7 @@ public class InstalledSink internal constructor(
     // A gap entry whose write failed, written again as this same object: a sink can know it only by identity, so one
     // that put part of it in already leaves that part out. Entries dropped since go into a later gap entry.
     private var failedGapEntry: GapEntry? = null
-    private val throwReports = mutableSetOf<String>()
+    private val throwReports = mutableMapOf<ThrowSource, MutableSet<String>>()
 
     private val batches = sink as? BatchSink
     private val suspending = sink as? SuspendingSink
@@ -409,7 +412,7 @@ public class InstalledSink internal constructor(
             queue.unsettledBatch?.also { loseAll(it) }
         }
         val loss = if (lost == null) "" else ", which lost ${entries(lost.size.toLong())}"
-        reportThrowOnce("worker", "sink \"$name\" goes on after its worker failed$loss", thrown)
+        reportThrowOnce(ThrowSource.WORKER, "sink \"$name\" goes on after its worker failed$loss", thrown)
     }
 
     /** Closes the sink after the call it was let go of in has returned, unless that call was its close. */
@@ -676,12 +679,20 @@ public class InstalledSink internal constructor(
 
     /** Reports what [what] threw while this sink rendered an entry, unless this sink reported the same before. */
     internal fun renderingThrew(what: String, thrown: Throwable) {
-        reportThrowOnce("render $what", "sink \"$name\" could not render $what", thrown)
+        reportThrowOnce(ThrowSource.RENDERING, "sink \"$name\" could not render $what", thrown, key = what)
     }
 
-    /** Reports [thrown] with its stack trace, unless this sink reported a throw of its class under [key] before. */
-    private fun reportThrowOnce(key: String, message: String, thrown: Throwable) {
-        val first = lock.withLock { throwReports.size < MAX_THROW_REPORTS && throwReports.add("$key ${thrown::class}") }
+    /** Reports [thrown] with its stack trace, unless one of its class from [source] and [key] was reported before. */
+    private fun reportThrowOnce(
+        source: ThrowSource,
+        message: String,
+        thrown: Throwable,
+        key: String = "",
+    ) {
+        val first = lock.withLock {
+            val reported = throwReports.getOrPut(source) { mutableSetOf() }
+            reported.size < MAX_THROW_REPORTS && reported.add("$key ${thrown::class}")
+        }
         if (first) owner.reportThrow(message, thrown, from = this)
     }
 
@@ -1093,10 +1104,10 @@ public class InstalledSink internal constructor(
             batch.entries.mapNotNull { entry ->
                 if (!goOnWith(call, SinkCall.Step.TRANSFORM)) return false
                 try {
-                    change(entry)
+                    change(entry)?.takeIf { it.level != LogLevel.OFF }?.let { withTextKeys(it) }
                 } catch (e: Throwable) {
                     lost += entry
-                    reportThrowOnce("transform", "sink \"$name\" drops entries its transform throws on", e)
+                    reportThrowOnce(ThrowSource.TRANSFORM, "sink \"$name\" drops entries its transform throws on", e)
                     null
                 }
             }
@@ -1112,6 +1123,16 @@ public class InstalledSink internal constructor(
             batch.transformedTo(changed)
             true
         }
+    }
+
+    private fun withTextKeys(entry: LogEntry): LogEntry {
+        val fields = try {
+            entry.fields.withTextKeys()
+        } catch (e: Throwable) {
+            reportThrowOnce(ThrowSource.TRANSFORMED_FIELDS, "sink \"$name\" cannot read its transform's fields", e)
+            fieldsThrew(e)
+        }
+        return if (fields === entry.fields) entry else entry.copy(fields = fields)
     }
 
     /** Waits out [backoff], or less once a flush or close has started waiting since [seen] or the retire deadline. */
@@ -1139,7 +1160,7 @@ public class InstalledSink internal constructor(
                 sink.givenUp(entries)
             } catch (e: Throwable) {
                 // Once per class: givenUp follows every failed batch, so a sink throwing there would flood the report.
-                reportThrowOnce("givenUp", "sink \"$name\" threw from givenUp", e)
+                reportThrowOnce(ThrowSource.GIVEN_UP, "sink \"$name\" threw from givenUp", e)
             }
         }
     }
