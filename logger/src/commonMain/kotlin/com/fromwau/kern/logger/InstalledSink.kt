@@ -36,7 +36,6 @@ import kotlin.concurrent.atomics.plusAssign
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.jvm.JvmField
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -689,7 +688,7 @@ public class InstalledSink internal constructor(
                 foldedWithoutRoom = withoutRoom
                 return
             }
-            val now = Clock.System.now()
+            val now = now()
             val failed = Gap(count, failedSince ?: now, now).plus(gap)
             failedSince = null
             failedCalls -= calls
@@ -1520,7 +1519,7 @@ public class InstalledSink internal constructor(
         publishedHealth.update {
             it.copy(
                 failures = it.failures + 1,
-                failingSince = it.failingSince ?: Clock.System.now(),
+                failingSince = it.failingSince ?: now(),
                 lastError = error,
             )
         }
