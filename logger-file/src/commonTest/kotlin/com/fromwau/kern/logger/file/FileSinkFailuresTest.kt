@@ -80,15 +80,6 @@ class FileSinkFailuresTest {
         }
     }
 
-    /** Moves [from] to [to]; false, after saying so, where an open file cannot be moved, as on the JVM on Windows. */
-    private fun moved(from: Path, to: Path): Boolean = try {
-        SystemFileSystem.atomicMove(from.io, to.io)
-        true
-    } catch (_: Exception) {
-        println("skipped on this platform: an open log file cannot be moved")
-        false
-    }
-
     @Test
     fun `a batch retried after a write cut short inside its second line puts each line in the file once`() {
         val written = lineBytes(dir, batch[0]) + 5
@@ -136,14 +127,13 @@ class FileSinkFailuresTest {
         val rotated = Path(dir, "app.log.1")
 
         val _ = cutShort.sink.writeBatch(batch, SinkConfig())
-        if (!moved(file, rotated)) return
+        SystemFileSystem.atomicMove(file.io, rotated.io)
         cutShort.lookupFails = false
         val retried = cutShort.sink.writeBatch(batch, SinkConfig())
         val _ = cutShort.sink.close()
 
         assertEquals(Ok(Unit), retried)
-        // The JVM on macOS takes the move for a delete and writes the kept first line again.
-        assertEquals(listOf("second", "third"), file.messages().filter { it != "first" })
+        assertEquals(listOf("second", "third"), file.messages())
     }
 
     @Test
@@ -255,7 +245,7 @@ class FileSinkFailuresTest {
         val rotated = Path(dir, "app.log.1")
 
         val _ = sink.writeBatch(batch, SinkConfig())
-        if (!moved(file, rotated)) return
+        SystemFileSystem.atomicMove(file.io, rotated.io)
         val retried = sink.writeBatch(batch, SinkConfig())
         val _ = sink.close()
 
@@ -270,7 +260,7 @@ class FileSinkFailuresTest {
         val rotated = Path(dir, "app.log.1")
 
         val _ = sink.writeBatch(batch, SinkConfig())
-        if (!moved(file, rotated)) return
+        SystemFileSystem.atomicMove(file.io, rotated.io)
         val closed = sink.close()
 
         assertEquals(Ok(Unit), closed)
@@ -296,7 +286,10 @@ class FileSinkFailuresTest {
 
                     // The close looks once, then logrotate moves the file before anything else happens.
                     override fun state(): Result<AppendState, FileError> = opened.state().also {
-                        if (closing && !movedAway) movedAway = moved(file, rotated)
+                        if (closing && !movedAway) {
+                            SystemFileSystem.atomicMove(file.io, rotated.io)
+                            movedAway = true
+                        }
                     }
                 }
             }
@@ -305,7 +298,6 @@ class FileSinkFailuresTest {
         val _ = sink.writeBatch(batch, SinkConfig())
         closing = true
         val closed = sink.close()
-        if (!movedAway) return
 
         assertEquals(Ok(Unit), closed)
         assertFalse(SystemFileSystem.exists(file.io), "a new file was started at the path")
