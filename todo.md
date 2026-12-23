@@ -90,6 +90,11 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
 - **Two rare ones from the third review, by reading:** on JS and Wasm `runningClose` stays set where making the answer of
   a close fails twice, so later closes of that sink say `TimedOut` (clear it in `closeHere` when `recover` throws). A
   failed log call from inside a sink's own write also counts as lost for that sink.
+- **Minors of the fifth review** (`handoff/reports/review-2026-12-23-fifth.md`), none loses an entry: a flush reports the
+  larger of two loss counts but takes both, so it can say too few (`takeLost`; `health` and closes count all); a flush can
+  name the same entries as lost and as still queued when a close drops them meanwhile; a `BatchSink` whose rejected call a
+  close cuts off gets no `givenUp`; a `SuspendingSink`'s entry can count twice where the memory runs out right after a
+  close counted it; on Node, lines are counted as lost after the app called `process.stdout.end()`.
 
 ### How the owner works
 
@@ -120,9 +125,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     the whole call. Give sinks a public way to report such a loss? `reportDroppedBySink` exists, internal.
   - **W3c:** `SentrySink` where `sendsHere` is false fails every write for good, so with `Retry` its queue waits for ever.
     Return `Rejected` there?
-- **W4: A** (2026-12-23). No new API; `sinks.md` shows `installed.close(Duration.ZERO)` before the removal. **Not
-  true yet:** that close wakes the sink, which tries once or twice more, so a line can still go out (seen on the JVM, and
-  red in CI on linuxX64). Being fixed: a close with no time writes nothing, as `shutdown.md` says for JS.
+- **W4: A** (2026-12-23). No new API; `sinks.md` shows `installed.close(Duration.ZERO)` before the removal. Such a close
+  first tried to send once or twice more; since `b7493cc8` it writes nothing that was queued. Done.
 
 Still open:
 
