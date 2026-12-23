@@ -181,7 +181,7 @@ val file = FileSink(state, "app.log", rolling = Rolling(maxBytes = 10_000_000, k
 - `Log.configure` refuses a `maxBytes` or a `keep` below 1 as `ConfigError.Invalid`.
 - After you lower `keep`, the files with a higher number stay. Delete them yourself.
 - Any file at `app.log.1` to `app.log.5` counts as an old log, whoever put it there.
-- Each roll renames up to `keep` files, so it takes longer the more you keep: about 1.7 ms at 100 on the JVM.
+- Each roll renames up to `keep` files, so the time it takes grows with `keep`.
 
 **Use `rolling` or logrotate, not both.** They use the same names, and logrotate does not know the sink's lock, so one
 could replace a file the other just moved.
