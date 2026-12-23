@@ -36,7 +36,8 @@ class SinksAndThreadsTest {
             Ok(Unit)
         }
         val other = TestSink()
-        Log.configure { LoggerConfig(listOf(ConfiguredSink(sending), ConfiguredSink(other))) }.assertSuccess()
+        // First, so it has the order before the sending sink can write it and log its own line.
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(other), ConfiguredSink(sending))) }.assertSuccess()
 
         log.info("order")
 
