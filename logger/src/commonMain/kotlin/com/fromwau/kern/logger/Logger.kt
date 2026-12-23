@@ -1159,15 +1159,7 @@ private class Delivery(
         // Re-read after isRetired: a sender may have entered since the exit that hit zero, and its exit ends the list.
         if (senders.load() != 0 && !isCountOff) return
         if (hasEnded) return
-        var failure: Throwable? = null
-        sinks.forEach { sink ->
-            try {
-                sink.listEnded(this)
-            } catch (e: Throwable) {
-                failure = e
-            }
-        }
-        failure?.let { throw it }
+        sinks.forEach { it.listEnded(this) }
         hasEnded = true
     }
 }

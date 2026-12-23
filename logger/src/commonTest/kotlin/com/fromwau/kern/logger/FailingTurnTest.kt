@@ -8,6 +8,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.atomicfu.atomic
@@ -148,6 +149,27 @@ class FailingTurnTest {
                 val closed = recorders.count { it.closes > 0 }
                 assertEquals(true, closed >= 2, "$step $turn closed $closed, $failed")
                 assertEquals(true, failed.size <= 1, "$step $turn: $failed")
+            }
+        }
+    }
+
+    @Test
+    fun `a flush with entries queued returns though the logger fails to hurry one sink`() = runTest {
+        for (step in listOf(Logger.Step.MENDING, Logger.Step.REPLACING)) {
+            for (turn in 1..3) {
+                val logger = newLogger()
+                val sinks = List(3) {
+                    Recorder("sink $it", SinkFailure.Retry(10.minutes), failWith = { _, _ -> refused })
+                }
+                val installed = sinks.map { logger.addOrFail(it) }
+                logger.tag("app").i { "one" }
+                eventually { installed.all { it.health.value.failures == 1L && it.isAsleep } }
+                logger.failAtTurn(step, turn)
+
+                val _ = logger.awaitFlushed(200.milliseconds)
+
+                assertEquals(listOf(1, 1, 1), installed.map { it.queued })
+                assertTrue(sinks.count { it.attempts > 1 } >= 2, "$step, $turn: ${sinks.map { it.attempts }}")
             }
         }
     }
