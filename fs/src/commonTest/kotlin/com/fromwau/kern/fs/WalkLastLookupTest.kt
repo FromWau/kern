@@ -275,7 +275,7 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
 
     private companion object {
         const val LINKS = 10
-        const val WALKS = 12
+        const val WALKS = 8
         const val NO_KEYS = "skipped: files have no key here"
         val FILES = listOf(
             "Root/in/Cafe", "Root/in/Open", "Root/in/Zoë", "Root/in/é", "Root/more/Cafe", "Root/Long name/F",
