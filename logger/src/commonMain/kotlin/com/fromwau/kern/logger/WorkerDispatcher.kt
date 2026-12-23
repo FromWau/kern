@@ -28,10 +28,11 @@ internal class WorkerDispatcher(
     @Volatile
     var hasEnded = false
 
-    /** The worker's own scope around the sink's send, and the one in it that times it. */
+    /** The worker's own scope around the sink's send. */
     @Volatile
     var sending: Job? = null
 
+    /** The scope in [sending] that ends the send after the sink's timeout. */
     @Volatile
     var timing: Job? = null
 
@@ -59,7 +60,7 @@ internal class WorkerDispatcher(
         if (!hasEnded && isWorker(context)) onStopped()
     }
 
-    /** Not so for a coroutine the sink started: the worker may go on without it. */
+    /** Whether [context] is the worker's own, and not of a coroutine the sink started, which it may go on without. */
     private fun isWorker(context: CoroutineContext): Boolean {
         if (context[ContinuationInterceptor] === this) return true
         val job = context[Job] ?: return false

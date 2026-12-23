@@ -14,8 +14,8 @@ internal class Drain(
     private val waits = sinks.filter { it !in callingHere }.map { it.beginWait() }
 
     /**
-     * Waits for every sink's worker until [deadline], on threads of [scope]; returns why each sink whose queue did
-     * not drain did not.
+     * Waits for every sink's worker until [deadline], on threads of [scope], with [waiter] to end the wait in time.
+     * Returns why each sink whose queue did not drain did not.
      */
     suspend fun await(scope: CoroutineScope, waiter: Waiter, deadline: TimeMark): Map<InstalledSink, Pending> {
         val drains = start(scope, deadline)
