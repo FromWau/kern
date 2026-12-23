@@ -211,7 +211,9 @@ The next roll goes on where the last one stopped.
   file [has the mode of the last](#rotation-and-deletion).
 - Give each of them the same `rolling`.
 - A process that starts in the middle of a roll can, in rare cases, leave the new log and all after it at `600` where
-  the old one was open to a group. It is never more open than the old one. `chgrp` and `chmod` it once, and it stays so.
+  the old one was open to others. So can one that starts after a crash in the middle of one, if `app.log.1` belongs to
+  another user and it may not write there. It is never more open than the old one. `chgrp` and `chmod` it once, and it
+  stays so.
 - Each looks at the file every ~100 ms, so a file can pass `maxBytes` by what the others write in that time.
 
 What is at a number already:
@@ -251,10 +253,12 @@ or `640` stays so. Until the new file has them, only your user can open it.
   new one that `app` can no longer open.
 - A process of another user that shares the log writes on to the moved file for that moment. Where the new file stays
   closed to it for a second of logging, its writes fail with `WriteFailed` and `SystemCause.Denied`. For a process that
-  logs less than every 100 ms, that is ten writes.
+  logs less often than every 100 ms, that is ten writes. After a deletion it does not wait, so those writes fail at
+  once until the new file has its mode.
 - An access control list is not carried over, and on Linux and Android no one gains a right by that. The group and
   everyone else get only what each user and group named in the list had as well. With a list the new file has from its
-  folder (`setfacl -d`), those named in it get no more than they had before.
+  folder (`setfacl -d`), those named in it get no more than they had before. Where that list names someone who could not
+  read the old log, its group loses that right too, so a `640` log becomes `600`.
 - On macOS and iOS, someone whom only a list kept out of the old file can open the new one, if its mode lets them.
 
 This logrotate entry needs no `postrotate` script:
@@ -300,6 +304,10 @@ Writing them again can fail, as any write can. That is a failure of the sink lik
 `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in an executable jar's manifest.
 Without it the JDK prints a warning on the first use. On a JDK told to deny it, every write fails with
 `FileError.Unsupported`.
+
+**The first `FileSink` of a JVM process takes 0.3 to 0.4 s**, and up to 1 s on a single processor. It loads all that any
+`FileSink` needs, so that a full heap cannot break it later. Make it at the start of your app, not when the first line
+is due.
 
 **A file size limit ends a native process.** Under `ulimit -f` or systemd's `LimitFSIZE=`, the write that crosses
 the limit ends the process with `SIGXFSZ`. Ignore `SIGXFSZ` at the start of `main` to avoid that, with
