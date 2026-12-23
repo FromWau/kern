@@ -167,6 +167,14 @@ public class InstalledSink internal constructor(
     @Volatile
     private var workerFailure: Throwable? = null
 
+    // A failure of the worker that could not be reported either, for when it next has nothing to do.
+    @Volatile
+    private var unreportedFailure: Throwable? = null
+
+    // Made ahead, as a full heap has no room for one just when it is needed.
+    private val replaced = Replaced()
+    private val stoppedHalfway = StoppedHalfway()
+
     // Guarded by lock: a close giving up on the queue drops the entry waiting for a retry, and one whose write was
     // running then once it fails, counting each here. What it took from its retry the worker still tells the sink of.
     private var abandoning = 0
@@ -227,7 +235,7 @@ public class InstalledSink internal constructor(
      */
     public val health: StateFlow<SinkHealth>
         get() {
-            foldOverflow()
+            foldForCaller()
             return publishedHealth
         }
 
@@ -321,12 +329,13 @@ public class InstalledSink internal constructor(
 
     /** Starts a worker that counts as asleep on [bed] until it runs, so one whose start fails is replaced as well. */
     private fun launchWorker(bed: Channel<Unit>) {
-        val _ = scope.launchWithRoom(owner.workerDispatcher()) {
+        val worker = WorkerDispatcher(owner.workerDispatcher(), bed)
+        val _ = scope.launchWithRoom(worker) {
             var isReplaced = false
             try {
                 wokenFrom(bed)
                 // The sink's handle before this one was abandoned in a call that may still be running.
-                predecessor?.join()
+                worker.suspended { predecessor?.join() }
                 while (true) {
                     try {
                         // In here too, as recovering can fail the same way.
@@ -334,7 +343,7 @@ public class InstalledSink internal constructor(
                         if (workOnce(bed)) break
                     } catch (e: Throwable) {
                         currentCoroutineContext().ensureActive()
-                        if (e is Replaced) throw e
+                        requirePlace(bed)
                         workerFailure = e
                     }
                 }
@@ -342,8 +351,61 @@ public class InstalledSink internal constructor(
                 isReplaced = true
                 throw e
             } finally {
-                if (!isReplaced) endWork()
+                if (!isReplaced) {
+                    worker.hasEnded = true
+                    endWork()
+                }
             }
+        }
+    }
+
+    /**
+     * [behind] for the worker that sleeps on [bed], noticing when its coroutine stops halfway. On a full heap the
+     * coroutine library fails to hand on what a coroutine threw, and then resumes it no more: none of its catch or
+     * finally blocks run, and it would count as running for ever.
+     */
+    private inner class WorkerDispatcher(
+        private val behind: CoroutineDispatcher,
+        private val bed: Channel<Unit>,
+    ) : CoroutineDispatcher() {
+        @Volatile
+        var hasEnded = false
+
+        // Whether the worker waits for something else than its bed, such as a send.
+        @Volatile
+        private var isSuspended = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            behind.dispatch(
+                context,
+                Runnable {
+                    try {
+                        block.run()
+                    } finally {
+                        lookAfterWorker()
+                    }
+                },
+            )
+        }
+
+        /** Runs [block], which may suspend the worker without its being asleep. */
+        suspend inline fun suspended(block: suspend () -> Unit) {
+            isSuspended = true
+            try {
+                block()
+            } finally {
+                isSuspended = false
+            }
+        }
+
+        /** Counts a worker as asleep that is neither that nor suspended nor done, so that mendWorker replaces it. */
+        private fun lookAfterWorker() {
+            if (hasEnded || isSuspended) return
+            // In this order: whoever took this worker's place set wake before its own worker left asleepOn null.
+            if (asleepOn.load() != null || wake !== bed) return
+            if (workerFailure == null) workerFailure = stoppedHalfway
+            owner.isMendDue = true
+            asleepOn.store(bed)
         }
     }
 
@@ -360,12 +422,14 @@ public class InstalledSink internal constructor(
         val batch = if (suspending == null || gather(suspending, bed)) nextBatch() else null
         if (batch != null) {
             owner.failAt?.invoke(Logger.Step.TAKEN)
+            owner.stopWorkerAt?.invoke()
             deliver(batch, bed)
         } else if (isDrainedAndRetired()) {
             if (suspending != null) sendGap(suspending)
             // Added back while that close ran: the next entry reopens what the sink needs.
             if (closeForGood()) return true
         } else {
+            unreportedFailure?.let(::reportWorkerFailure)
             sleep(bed) { bed.receive() }
         }
         return false
@@ -386,23 +450,40 @@ public class InstalledSink internal constructor(
     }
 
     private fun wokenFrom(bed: Channel<Unit>) {
-        if (!asleepOn.compareAndSet(bed, null)) throw Replaced()
+        if (!asleepOn.compareAndSet(bed, null)) throw replaced
+    }
+
+    /** Ends the worker that sleeps on [bed] if another took its place, though it failed before it could see that. */
+    private fun requirePlace(bed: Channel<Unit>) {
+        if (asleepOn.load() != null) wokenFrom(bed)
+        if (wake !== bed) throw replaced
     }
 
     /** Ends a worker whose place another has taken. */
     private class Replaced : CancellationException("replaced by another worker")
 
+    private class StoppedHalfway : IllegalStateException("the worker stopped halfway, as on a full heap")
+
     /** Has the worker go on after [thrown], such as a heap found full between calls into the sink. */
     private suspend fun goOnAfter(thrown: Throwable, bed: Channel<Unit>) {
-        // A full heap may end the thread that ends the pause: the next call then puts another worker in its place.
+        // So the next call puts another worker in its place, and none waits for the end of the pause.
         owner.isMendDue = true
         try {
             recoverFrom(thrown)
-            workerFailure = null
         } finally {
             // What fails each time, the recovery included, must not keep a processor busy.
-            sleep(bed) { delay(FAILED_WORKER_PAUSE) }
+            sleep(bed) { pauseOn(bed) }
         }
+    }
+
+    /**
+     * Waits out [FAILED_WORKER_PAUSE], unless another worker takes the place of the one on [bed]. Without a delay where
+     * a thread can wait: a full heap may have ended the one thread that ends every delay, for good.
+     */
+    private suspend fun pauseOn(bed: Channel<Unit>) {
+        if (!hasThreads) return delay(FAILED_WORKER_PAUSE)
+        val end = TimeSource.Monotonic.markNow() + FAILED_WORKER_PAUSE
+        parkUntil(currentParkableThread(), end) { asleepOn.load() !== bed }
     }
 
     private fun recoverFrom(thrown: Throwable) {
@@ -412,8 +493,20 @@ public class InstalledSink internal constructor(
             retryWaiting = null
             queue.unsettledBatch?.also { loseAll(it) }
         }
-        val loss = if (lost == null) "" else ", which lost ${entries(lost.size.toLong())}"
-        reportThrowOnce(ThrowSource.WORKER, "sink \"$name\" goes on after its worker failed$loss", thrown)
+        // Before the report, which may fail each time while the sink can write again.
+        workerFailure = null
+        reportWorkerFailure(thrown, lost?.size ?: 0)
+    }
+
+    private fun reportWorkerFailure(thrown: Throwable, lost: Int = 0) {
+        unreportedFailure = null
+        try {
+            owner.failAt?.invoke(Logger.Step.REPORTING)
+            val loss = if (lost == 0) "" else ", which lost ${entries(lost.toLong())}"
+            reportThrowOnce(ThrowSource.WORKER, "sink \"$name\" goes on after its worker failed$loss", thrown)
+        } catch (_: Throwable) {
+            unreportedFailure = thrown
+        }
     }
 
     /** Closes the sink after the call it was let go of in has returned, unless that call was its close. */
@@ -617,6 +710,7 @@ public class InstalledSink internal constructor(
             count
         }
         if (isDone) owner.keepLateLoss(this)
+        owner.failAt?.invoke(Logger.Step.REPORTING)
         val _ = owner.reportFirstDropLater(name) {
             "sink \"$name\" lost ${entries(count)} whose log call failed: $thrown"
         }
@@ -699,12 +793,16 @@ public class InstalledSink internal constructor(
 
     /** What a flush or close waits for, taken as it starts; it also cuts a Retry backoff short. */
     internal fun beginWait(): Wait {
-        foldOverflow()
+        foldForCaller()
         val wait = lock.withLock {
             Wait(this, queue.newest, writesBegun.load(), droppedByClose).also { urgentUpTo = it.target }
         }
         // A worker asleep behind entries may have been woken in vain, which no call can tell.
-        if (queued > 0) mendWorker() else wakeUp()
+        try {
+            if (queued > 0) mendWorker() else wakeUp()
+        } catch (_: Throwable) {
+            // Left due for the next call. This one waits for its timeout, and says what is queued.
+        }
         return wait
     }
 
@@ -728,7 +826,7 @@ public class InstalledSink internal constructor(
             }
         }
         if (isSettled(wait.target)) return null
-        foldOverflow()
+        foldForCaller()
         val hasFailed = failureEndsWait && newestFailedWrite > wait.writesBegun
         val failure = if (hasFailed) publishedHealth.value.lastError else null
         return if (failure != null) Pending.GaveUp(queued, failure) else Pending.TimedOut(queued)
@@ -1139,7 +1237,7 @@ public class InstalledSink internal constructor(
     /** Waits out [backoff], or less once a flush or close has started waiting since [seen] or the retire deadline. */
     private suspend fun awaitRetry(backoff: Duration, seen: Long, bed: Channel<Unit>) {
         // delay(ZERO) returns without suspending, which would spin past a cancelled worker.
-        if (!backoff.isPositive()) return yield()
+        if (!backoff.isPositive()) return workerDispatcher().suspended { yield() }
         val limit = drainingDeadline()?.let { minOf(backoff, -it.elapsedNow()) } ?: backoff
         sleep(bed) {
             val _ = withTimeoutOrNull(limit) {
@@ -1362,11 +1460,13 @@ public class InstalledSink internal constructor(
 
     private suspend fun send(sink: SuspendingSink, entries: List<LogEntry>): SinkError? = try {
         closedSinceWrite = false
-        val worker = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
+        val worker = workerDispatcher()
         // Kept here, as withTimeoutOrNull returns null for a call that ends by itself once the time is over.
         var sent: EmptyResult<SinkError>? = null
-        withContext(CallingSink(worker)) {
-            withTimeoutOrNull(sink.timeout) { sent = sink.send(entries, publishedConfig.value) }
+        worker.suspended {
+            withContext(CallingSink(worker)) {
+                withTimeoutOrNull(sink.timeout) { sent = sink.send(entries, publishedConfig.value) }
+            }
         }
         when (val result = sent) {
             null -> SinkError.Dropped(SendTimedOut(sink.timeout))
@@ -1376,6 +1476,10 @@ public class InstalledSink internal constructor(
         // A CancellationException included: nothing cancels the worker, so it is the sink's own.
         callingSink { threw(e) }
     }
+
+    /** The dispatcher of the worker this is called from. */
+    private suspend fun workerDispatcher() =
+        currentCoroutineContext()[ContinuationInterceptor] as WorkerDispatcher
 
     /**
      * [worker] with [callingSink] around each piece it runs of a call that suspends. In between, other code runs on
@@ -1435,6 +1539,15 @@ public class InstalledSink internal constructor(
             publishedHealth.update { it.copy(dropped = it.dropped + dropped.count) }
         }
         owner.stillDropping(name)
+    }
+
+    /** [foldOverflow] for a caller of the app's, which must not get what fails here: the next one then moves it. */
+    private fun foldForCaller() {
+        try {
+            foldOverflow()
+        } catch (_: Throwable) {
+            owner.isMendDue = true
+        }
     }
 
     /** Takes the pending gap, what a full queue dropped included, leaving none. */

@@ -1,15 +1,18 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.eventually
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 
@@ -55,5 +58,33 @@ class ReplacedWorkerThreadedTest {
 
         eventually { "after" in sink.messages }
         assertEquals(listOf("retried", "after"), sink.messages)
+    }
+
+    @Test
+    fun `a worker goes on after a failure though no delay ends any more`() = runTest {
+        val isDeaf = atomic(false)
+        logger.workerDispatcher = {
+            val behind = sinkDispatcher()
+            object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    if (!isDeaf.value) behind.dispatch(context, block)
+                }
+            }
+        }
+        val sink = Recorder()
+        val _ = logger.addOrFail(sink)
+        val isFirst = atomic(true)
+        logger.failAt = { step ->
+            if (step == Logger.Step.WRITING && isFirst.compareAndSet(expect = true, update = false)) {
+                // Queued before the failure, so no call after it puts another worker in place.
+                log.i { "after" }
+                isDeaf.value = true
+                error("no room")
+            }
+        }
+
+        log.i { "lost" }
+
+        eventually { "after" in sink.messages }
     }
 }

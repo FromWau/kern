@@ -100,6 +100,9 @@ public class Logger {
     /** Runs at each [Step], so a test can throw there what a full stack or heap would. */
     internal var failAt: ((Step) -> Unit)? = null
 
+    /** Runs in a worker that took a batch, so a test can have its coroutine never go on. */
+    internal var stopWorkerAt: (suspend () -> Unit)? = null
+
     internal enum class Step {
         CHECKING,
         BUILDING,
@@ -112,6 +115,7 @@ public class Logger {
         TAKEN,
         WRITING,
         RECOVERING,
+        REPORTING,
         REPLACING,
         SIGNALLING,
     }
