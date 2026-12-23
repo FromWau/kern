@@ -207,8 +207,8 @@ class FailingTurnTest {
                 val failed = logger.close(200.milliseconds).errorOrNull()?.errors.orEmpty()
 
                 val closed = recorders.count { it.closes > 0 }
-                assertEquals(true, closed >= 2, "$step $turn closed $closed, $failed")
-                assertEquals(true, failed.size <= 1, "$step $turn: $failed")
+                assertTrue(closed >= 2, "$step $turn closed $closed, $failed")
+                assertTrue(failed.size <= 1, "$step $turn: $failed")
             }
         }
     }
