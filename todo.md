@@ -26,7 +26,7 @@ review reports, and the probes. See its README.
 | Hang on a full heap (JVM, Android) | fixed, 0 hangs in 637 repeat runs; full gate and review missing |
 | Same weakness in other places | the worst are fixed, six are left, found by reading only (list below) |
 | Order of lines under `Wait` on a full heap | much better: 29 of 200 runs wrong before the last commit, 6 of 200 after |
-| Fields on every line, two forms | decided, **no code yet** |
+| Fields on every line, two forms | built (2026-12-23), docs in `logger/docs/fields.md` |
 | Decisions from the QA round | none asked yet but the fields (list below) |
 | Docs from the QA round | not started (list below) |
 | macOS CI | 5 of 9 jobs green on `301bd790`, the other 4 never got a machine |
@@ -83,30 +83,6 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
 - **Counts:** 39 of 200 runs counted 1 or 2 lines too many as lost, never too few; see the entry at the end of this file.
 - `logger/docs/failures.md` says an `OutOfMemoryError` can reach the app out of a log call. The 637 runs never showed
   it: check the sentence.
-
-### Fields on every line (decided by the owner, to build test-first)
-
-Today: `TaggedLogger.fields(fields: () -> Map<String, Any?>)`, run for every line, one thread at a time, up to 100 ms of
-waiting, then the line goes out without them. Agreed:
-
-```kotlin
-val worker = Log.tag("Worker").fields("job" to id, "worker" to 1)   // stored once, nothing runs per line, no waiting
-
-val checkout = Log.tag("Checkout").fields {                         // run for every line
-    "user" to session.user
-    if (session.isTest) "test" to true
-    putAll(mdcValues())
-}
-```
-
-- The block's receiver is a scope of kern's own with a member `infix fun String.to(value: Any?)` and `putAll(map)`. A plain
-  `MutableMap` receiver loses `"a" to b` with only a warning (tried). `mapOf("a" to 1)` does not compile inside the
-  block; the docs should say what to write instead.
-- The block that returns a map goes. All other rules of the block stay: 100 ms, a throw is logged once per class, the
-  line is always logged. Calls add up, the later call wins, fields given with the entry win over all.
-- To decide while building: whether a run that throws halfway adds none of its fields. Pin it in a test.
-- To change with it: `BoundFields*Test` and the other tests that use `.fields`, `logger-benchmark`, `CallFields.kt` in
-  `logger-slf4j`, `logger/docs/fields.md`, `coming-from-logback.md`, the README.
 
 ### How the owner works
 
