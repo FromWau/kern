@@ -717,4 +717,49 @@ class FailedLogCallTest {
         eventually { other.messages == listOf("entry") }
         assertEquals(1, failing.health.value.dropped)
     }
+
+    @Test
+    fun `lines are still retried after a close that failed as it gave up on the queue`() = runTest {
+        val tried = atomic(emptySet<String>())
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(10.milliseconds),
+            failWith = { _, entry ->
+                val isFirst = entry.message !in tried.value
+                tried.value += entry.message
+                refused.takeIf { isFirst || entry.message == "given up" }
+            },
+        )
+        val installed = logger.addOrFail(sink)
+        log.i { "given up" }
+        eventually { installed.health.value.failures > 0 }
+        installed.afterAbandonWake = { throw RanOut() }
+        val _ = logger.awaitClosed(50.milliseconds)
+        installed.afterAbandonWake = {}
+        val later = List(3) { "later $it" }
+
+        later.forEach { log.i { it } }
+
+        eventually { sink.messages.filter { it in later } == later }
+        assertEquals(1, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a line that waits for its retry is written after a close that could not count it as dropped`() = runTest {
+        val isRefusing = atomic(true)
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(1.minutes),
+            failWith = { _, _ -> refused.takeIf { isRefusing.value } },
+        )
+        val installed = logger.addOrFail(sink)
+        log.i { "kept" }
+        eventually { installed.health.value.failures > 0 }
+        failOnceAt(Logger.Step.COUNTING)
+
+        val _ = logger.awaitClosed(50.milliseconds)
+        isRefusing.value = false
+
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(listOf("kept"), sink.messages)
+        assertEquals(0, installed.health.value.dropped)
+    }
 }

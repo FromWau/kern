@@ -103,7 +103,7 @@ public class InstalledSink internal constructor(
     // Which lock guards what. Where both are held, lifeLock is taken first.
     // - lifeLock: life, every read of it included, with publishedState, removals, openLists, callStarts and stallWatch.
     // - lock: gap and failedGapEntry, throwReports, closeRequest, runningClose and finalOutcome, what closes gave up on
-    //   and dropped (abandoning to takenFromRetry), and foldedWithoutRoom.
+    //   and dropped (abandons to takenFromRetry), and foldedWithoutRoom.
     // The worker looks at closeRequest, retryWaiting and takenFromRetry without it too, and again under it before it
     // acts on what it saw. The queue and the worker have locks of their own.
     private val lifeLock = Lock()
@@ -186,7 +186,6 @@ public class InstalledSink internal constructor(
 
     // A close giving up on the queue drops the entry waiting for a retry, and one whose write was running then once it
     // fails, counting each here. What it took from its retry the worker still tells the sink of.
-    private var abandoning = 0
     private var abandons = 0L
     private var droppedByClose = 0L
 
@@ -957,9 +956,9 @@ public class InstalledSink internal constructor(
     }
 
     /**
-     * Drops every entry still queued, and those the worker is retrying or whose write fails before [settleOrGiveUp]
-     * returns. A write still running then is left to land or be retried. Null when [wait] was cut off before: its
-     * caller has its result, and what is queued may still be written.
+     * Drops every entry still queued and those the worker is retrying, and waits in [settleOrGiveUp] for a write under
+     * way. One still running after that is left to land, or is dropped once it fails. Null when [wait] was cut off
+     * before: its caller has its result, and what is queued may still be written.
      */
     private inline fun giveUpQueue(wait: Wait, settleOrGiveUp: (target: Long) -> Unit): GivenUp? {
         // Counted in the step that takes them out, so a close finding the queue empty finds them in droppedByClose.
@@ -969,23 +968,20 @@ public class InstalledSink internal constructor(
             target = queue.newest
             val before = droppedByClose
             queue.drain { countDropped(it, byClose = true) }
-            abandoning++
             wait.giveUp = GiveUp(target, ++abandons)
             retryWaiting?.let { batch ->
+                // Counted first, so where that fails it still waits for its retry.
+                countDropped(batch.entries, byClose = true)
                 retryWaiting = null
+                queue.settle(batch)
                 takenFromRetry += batch
-                loseAll(batch, byClose = true)
             }
             before
         }
         signalProgress()
         wakeUp()
         afterAbandonWake()
-        try {
-            if (!isSettled(target)) settleOrGiveUp(target)
-        } finally {
-            lock.withLock { abandoning -= 1 }
-        }
+        if (!isSettled(target)) settleOrGiveUp(target)
         var dropped = 0L
         var running = 0
         lock.withLock {
@@ -1005,8 +1001,8 @@ public class InstalledSink internal constructor(
     private class GivenUp(val isWriteRunning: Boolean, val report: Job?)
 
     /**
-     * Waits for a retry, unless a close is giving up on the queue or gave up while this write ran: then the entries
-     * that just failed are its drop, dropped and settled here.
+     * Waits for a retry, unless a close gave up on the queue while this write ran: then the entries that just failed
+     * are its drop, dropped and settled here.
      */
     private fun beginRetryWait(batch: Batch): Boolean = lock.withLock {
         if (closeGaveUpSince(batch.abandonsBefore)) {
@@ -1019,8 +1015,11 @@ public class InstalledSink internal constructor(
         }
     }
 
-    /** Guarded by [lock]: whether a close is giving up on the queue, or gave up since [abandonsBefore]. */
-    private fun closeGaveUpSince(abandonsBefore: Long): Boolean = abandoning > 0 || abandons != abandonsBefore
+    /**
+     * Guarded by [lock]: whether a close gave up on the queue since [abandonsBefore]. Told by a count that only grows:
+     * a mark that such a close had to take back would stay for good where a full heap ends it halfway.
+     */
+    private fun closeGaveUpSince(abandonsBefore: Long): Boolean = abandons != abandonsBefore
 
     /**
      * Ends the retry wait of [batch]: false when a close dropped it meanwhile or [writeHere] took it over. Otherwise it
@@ -1671,6 +1670,7 @@ public class InstalledSink internal constructor(
      */
     private fun countDropped(entries: List<LogEntry>, byClose: Boolean, isReported: Boolean = false) {
         if (entries.isEmpty()) return
+        owner.failAt?.invoke(Logger.Step.COUNTING)
         // What may fail for want of memory comes first, so counting again after that counts nothing twice.
         val grown = entries.fold(gap) { gap, entry -> gap.plus(entry) }
         publishedHealth.update { it.copy(dropped = it.dropped + entries.size) }
