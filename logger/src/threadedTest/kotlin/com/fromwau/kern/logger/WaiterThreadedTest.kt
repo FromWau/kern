@@ -14,6 +14,7 @@ import kotlin.time.TimeSource
 import kotlin.time.measureTime
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
@@ -43,21 +44,19 @@ class WaiterThreadedTest {
 
     private fun inTime(limit: Duration) = TimeSource.Monotonic.markNow() + limit
 
-    private fun test(body: suspend () -> Unit) = runTest { withContext(Dispatchers.Default) { body() } }
+    private fun test(body: suspend CoroutineScope.() -> Unit) = runTest { withContext(Dispatchers.Default) { body() } }
 
     @Test
     fun `one thread ends every wait at its own limit and then itself`() = test {
-        withContext(Dispatchers.Default) {
-            val waits = List(200) { index ->
-                launch {
-                    val limit = (100 + index % 10 * 20).milliseconds
-                    val took = measureTime { waiter.awaitEnded(never, inTime(limit)) }
-                    assertTrue(took >= limit, "$took of $limit")
-                }
+        val waits = List(200) { index ->
+            launch {
+                val limit = (100 + index % 10 * 20).milliseconds
+                val took = measureTime { waiter.awaitEnded(never, inTime(limit)) }
+                assertTrue(took >= limit, "$took of $limit")
             }
-            eventually { waiter.waiting == 200 }
-            waits.joinAll()
         }
+        eventually { waiter.waiting == 200 }
+        waits.joinAll()
         eventually { !waiter.isRunning }
         assertEquals(1, starts.value)
         waiter.awaitEnded(never, inTime(1.milliseconds))
@@ -66,35 +65,29 @@ class WaiterThreadedTest {
 
     @Test
     fun `a shorter wait is not held up by a longer one before it`() = test {
-        withContext(Dispatchers.Default) {
-            val long = launch { waiter.awaitEnded(never, inTime(1.minutes)) }
-            eventually { waiter.waiting == 1 }
-            assertTrue(measureTime { waiter.awaitEnded(never, inTime(50.milliseconds)) } < 5.seconds)
-            long.cancelAndJoin()
-        }
+        val long = launch { waiter.awaitEnded(never, inTime(1.minutes)) }
+        eventually { waiter.waiting == 1 }
+        assertTrue(measureTime { waiter.awaitEnded(never, inTime(50.milliseconds)) } < 5.seconds)
+        long.cancelAndJoin()
     }
 
     @Test
     fun `a cancel ends a wait at once and the thread with the last of them`() = test {
-        withContext(Dispatchers.Default) {
-            val wait = launch { waiter.awaitEnded(never, inTime(1.minutes)) }
-            eventually { waiter.waiting == 1 }
-            assertTrue(measureTime { wait.cancelAndJoin() } < 5.seconds)
-        }
+        val wait = launch { waiter.awaitEnded(never, inTime(1.minutes)) }
+        eventually { waiter.waiting == 1 }
+        assertTrue(measureTime { wait.cancelAndJoin() } < 5.seconds)
         eventually { !waiter.isRunning && waiter.waiting == 0 }
     }
 
     @Test
     fun `a wait ends with the last of its jobs`() = test {
-        withContext(Dispatchers.Default) {
-            val jobs = List(2) { Job() }
-            val wait = launch { waiter.awaitEnded(jobs, inTime(1.minutes)) }
-            eventually { waiter.waiting == 1 }
-            assertTrue(jobs[0].complete())
-            assertTrue(wait.isActive)
-            assertTrue(jobs[1].complete())
-            eventually { wait.isCompleted }
-        }
+        val jobs = List(2) { Job() }
+        val wait = launch { waiter.awaitEnded(jobs, inTime(1.minutes)) }
+        eventually { waiter.waiting == 1 }
+        assertTrue(jobs[0].complete())
+        assertTrue(wait.isActive)
+        assertTrue(jobs[1].complete())
+        eventually { wait.isCompleted }
         eventually { !waiter.isRunning }
     }
 
@@ -110,18 +103,16 @@ class WaiterThreadedTest {
 
     @Test
     fun `a caller that blocks where it is resumed holds up no other`() = test {
-        withContext(Dispatchers.Default) {
-            val release = Gate()
-            val isBlocking = atomic(false)
-            val blocking = launch(Dispatchers.Unconfined) {
-                waiter.awaitEnded(never, inTime(50.milliseconds))
-                isBlocking.value = true
-                release.await(20.seconds)
-            }
-            eventually { isBlocking.value }
-            assertTrue(measureTime { waiter.awaitEnded(never, inTime(50.milliseconds)) } < 5.seconds)
-            release.open()
-            blocking.join()
+        val release = Gate()
+        val isBlocking = atomic(false)
+        val blocking = launch(Dispatchers.Unconfined) {
+            waiter.awaitEnded(never, inTime(50.milliseconds))
+            isBlocking.value = true
+            release.await(20.seconds)
         }
+        eventually { isBlocking.value }
+        assertTrue(measureTime { waiter.awaitEnded(never, inTime(50.milliseconds)) } < 5.seconds)
+        release.open()
+        blocking.join()
     }
 }

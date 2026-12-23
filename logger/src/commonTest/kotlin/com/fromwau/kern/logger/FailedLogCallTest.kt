@@ -18,7 +18,6 @@ import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -404,15 +403,6 @@ class FailedLogCallTest {
 
         eventually { "after" in sink.messages }
         assertEquals(1, installed.health.value.dropped)
-    }
-
-    /**
-     * Says that the worker's coroutine this runs in stopped for good, as the coroutine library does where it finds the
-     * heap full while it handles a failure.
-     */
-    private suspend fun sayStopped() {
-        val context = currentCoroutineContext()
-        context[CoroutineExceptionHandler]!!.handleException(context, RanOut())
     }
 
     /** Has the worker's coroutine stop for good with an entry taken. */

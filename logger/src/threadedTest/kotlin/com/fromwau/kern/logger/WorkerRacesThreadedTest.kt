@@ -170,8 +170,7 @@ class WorkerRacesThreadedTest {
         logger.failAt = { if (it == Logger.Step.LOOKED && !reached.value) hold() }
         logger.mend()
         eventually { reached.value }
-        val now = now()
-        installed.droppedBySink(Gap(3, now, now))
+        installed.lose(3)
 
         val closed = async(Dispatchers.Default) { installed.close() }
         eventually { installed.isCloseAsked }

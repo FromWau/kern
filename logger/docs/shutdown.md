@@ -190,9 +190,9 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 - A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be written that way. Both calls have it send at
   once and report its entries as not written. After `close` it goes on sending in the background until `timeout` is
-  over. Then nothing queued before is sent any more, the warning about the drop included: that goes out with the next
-  entry. What is left is dropped and counted: the next flush reports it, and every later close as `Lost`. So a
-  server that never answers keeps Node running no longer than that and the one call still under way.
+  over. Then what is left is dropped and counted: the next flush reports it, and every later close as `Lost`. The
+  warning about it goes out with the next entry. So a server that never answers keeps Node running no longer than that
+  and the one call still under way.
 
 End a Node.js program with `Log.awaitClosed()` or `Log.close()`, which have the sinks try again for up to `timeout`.
 Without either, it can lose what a sink failed to write: the backoff of a `Retry` sink does not keep the program running,

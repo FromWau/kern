@@ -11,11 +11,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -32,6 +30,9 @@ class LateWarningTest {
         logger.removeAll()
     }
 
+    /** Waits until its worker sleeps, with nothing queued and no close to make. */
+    private suspend fun InstalledSink.awaitIdle() = eventually { queued == 0 && !isCloseAsked && isAsleep }
+
     @Test
     fun `a warning is not sent once the time of the close is over and goes with the next entry`() = runTest {
         var isHanging = true
@@ -45,7 +46,7 @@ class LateWarningTest {
 
         assertEquals(installed.closeFailed(SinkError.TimedOut(1)), logger.awaitClosed(100.milliseconds))
 
-        eventually { installed.queued == 0 && !installed.isCloseAsked && installed.isAsleep }
+        installed.awaitIdle()
         realDelay(50.milliseconds)
         assertEquals(listOf(listOf("one")), remote.sentMessages)
         isHanging = false
@@ -76,8 +77,7 @@ class LateWarningTest {
     fun `a full batch whose warning took the time of the close is dropped and not sent`() = runTest {
         val remote = SendRecorder(batch = 1, onSend = { _, _ -> null.also { delay(250.milliseconds) } })
         val installed = logger.addOrFail(remote.sink)
-        val now = now()
-        installed.droppedBySink(Gap(3, now, now))
+        installed.lose(3)
         log.i { "one" }
 
         assertEquals(
@@ -85,7 +85,7 @@ class LateWarningTest {
             logger.awaitClosed(100.milliseconds),
         )
 
-        eventually { installed.queued == 0 && !installed.isCloseAsked && installed.isAsleep }
+        installed.awaitIdle()
         realDelay(50.milliseconds)
         assertEquals(listOf("dropped 3 entries"), remote.landed.map { it.substringBefore(" this sink") })
         assertEquals(4, installed.health.value.dropped)
@@ -103,9 +103,7 @@ class LateWarningTest {
             if (call == 1) {
                 delay(250.milliseconds)
                 beforeStop()
-                val context = currentCoroutineContext()
-                // An Error, as the library reports a coroutine that cannot go on.
-                context[CoroutineExceptionHandler]!!.handleException(context, Error("stopped"))
+                sayStopped()
                 withContext(NonCancellable) { mayReturn.await() }
                 hasReturned.value = true
             }
@@ -117,15 +115,10 @@ class LateWarningTest {
         val warnings: List<String>
             get() = remote.sentMessages.flatten().map { it.substringBefore(" this sink") }
 
-        fun lose(count: Long) {
-            val now = now()
-            installed.droppedBySink(Gap(count, now, now))
-        }
-
         /** Waits for the new worker to be done, then lets the old one come back. */
         suspend fun goOn() {
             eventually { reports.any { "after its worker failed" in it } }
-            eventually { installed.queued == 0 && !installed.isCloseAsked && installed.isAsleep }
+            installed.awaitIdle()
             mayReturn.complete(Unit)
             eventually { hasReturned.value }
             realDelay(50.milliseconds)
@@ -138,8 +131,8 @@ class LateWarningTest {
     @Test
     fun `neither a worker replaced after the time of the close nor the new one sends another warning`() = runTest {
         val sink = Outlived()
-        sink.beforeStop = { sink.lose(2) }
-        sink.lose(3)
+        sink.beforeStop = { sink.installed.lose(2) }
+        sink.installed.lose(3)
 
         val _ = logger.awaitClosed(100.milliseconds)
         sink.goOn()
@@ -154,7 +147,7 @@ class LateWarningTest {
     @Test
     fun `a full batch whose worker is replaced after the time of the close is counted once and not sent`() = runTest {
         val sink = Outlived()
-        sink.lose(3)
+        sink.installed.lose(3)
         log.i { "one" }
 
         val _ = logger.awaitClosed(100.milliseconds)

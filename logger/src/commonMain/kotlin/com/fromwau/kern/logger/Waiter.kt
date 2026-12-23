@@ -182,6 +182,4 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
             // Its caller's dispatcher refused it, which no other may wait for.
         }
     }
-
-    private fun TimeMark.isBefore(other: TimeMark): Boolean = elapsedNow() > other.elapsedNow()
 }

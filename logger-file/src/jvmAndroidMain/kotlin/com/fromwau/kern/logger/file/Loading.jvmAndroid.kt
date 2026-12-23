@@ -106,21 +106,27 @@ private fun rehearse() {
     val _ = Files.readAllBytes(Paths.get("$OWN_FOLDER/$OWN_FILE"))
     val _ = fileKeyOrNull(Path("$OWN_FOLDER/log"))
     val _ = Path("$OWN_FOLDER/log").openAppend()
-    use(FileSink(own, rolling = EVERY_LINE), listOf(own::tryLock, own::tryLockOwnerOnly))
-    use(FileSink(own / "log"))
+    exercise(FileSink(own, rolling = EVERY_LINE)) {
+        own.tryLockOwnerOnly().onSuccess { it.close() }
+        own.tryLock()
+    }
+    exercise(FileSink(own / "log"))
     val writer = Path(OWN_FOLDER).writer(create = false).getOrNull() ?: return
     writer.use {
-        val locks = listOf({ it.tryLock(OWN_FILE) }, { it.tryLockOwnerOnly(OWN_FILE) })
-        use(FileSink(it, OWN_FILE, LogFormat.JSON, rolling = EVERY_LINE), locks)
-        use(FileSink(it, "$OWN_FILE/log"))
+        exercise(FileSink(it, OWN_FILE, LogFormat.JSON, rolling = EVERY_LINE)) {
+            it.tryLockOwnerOnly(OWN_FILE).onSuccess { lock -> lock.close() }
+            it.tryLock(OWN_FILE)
+        }
+        exercise(FileSink(it, "$OWN_FILE/log"))
     }
 }
 
 private val EVERY_LINE = Rolling(maxBytes = 1, keep = 1)
 
-private fun use(
+/** Has [sink] write, roll with the lock [tryLock] gets, reopen, fail, recover and close. */
+private fun exercise(
     sink: FileSink,
-    locks: List<() -> Result<FileLock, FileError>> = emptyList(),
+    tryLock: () -> Result<FileLock, FileError> = { Err(FileError.NotFound(sink.path)) },
 ) {
     val open = sink.openFile
     val time = TestTimeSource()
@@ -129,7 +135,7 @@ private fun use(
     sink.timeSource = time
     sink.report = {}
     sink.openFile = { path, privately -> open(path, privately).map { UnwrittenFile(it, { state }, { refusal }) } }
-    sink.rollCalls = UnmovedLog(sink.rollCalls, locks)
+    sink.rollCalls = UnmovedLog(sink.rollCalls, tryLock)
     val entries = listOf(LogEntry(Clock.System.now(), "kern.logger", LogLevel.INFO, "loading"))
     val _ = sink.writeBatch(entries, SinkConfig())
     state = AppendState.Deleted
@@ -160,10 +166,10 @@ private class UnwrittenFile(
     }
 }
 
-/** A log that is never empty, looked up as [calls] does, and that no roll moves. */
+/** A log that is never empty, looked up as [calls] does and locked by [lock], and that no roll moves. */
 private class UnmovedLog(
     private val calls: RollCalls,
-    private val locks: List<() -> Result<FileLock, FileError>>,
+    private val lock: () -> Result<FileLock, FileError>,
 ) : RollCalls by calls {
     private var isMoved = false
 
@@ -184,10 +190,6 @@ private class UnmovedLog(
             return Ok(Unit)
         }
 
-        override fun tryLock(): Result<FileLock, FileError> {
-            (val shared = first, val ownerOnly = second) = locks[0] to locks[1]
-            ownerOnly().onSuccess { it.close() }
-            return shared()
-        }
+        override fun tryLock(): Result<FileLock, FileError> = lock()
     }
 }

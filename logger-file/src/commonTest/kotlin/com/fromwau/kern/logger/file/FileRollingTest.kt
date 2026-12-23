@@ -2,6 +2,7 @@ package com.fromwau.kern.logger.file
 
 import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.FileLock
 import com.fromwau.kern.fs.WriteMode
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
@@ -41,6 +42,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TestTimeSource
 import kotlin.time.TimeSource
 
@@ -526,6 +528,46 @@ class FileRollingTest {
 
         assertEquals(listOf(listOf(4), listOf(1, 2, 3)), messages())
         assertEquals(emptyList(), reports)
+    }
+
+    @Test
+    fun `a lock found held again after a quiet spell is waited for without a report`() {
+        val sink = sink(lines = 1)
+        sink.log(1).assertSuccess()
+        lock.tryLock().assertSuccess().use { sink.log(2).assertSuccess() }
+        time += 1.minutes
+        lock.tryLock().assertSuccess().use { sink.log(3).assertSuccess() }
+
+        time += FILE_CHECK_INTERVAL
+        sink.log(4).assertSuccess()
+        sink.close().assertSuccess()
+
+        assertEquals(listOf(listOf(4), listOf(1, 2, 3)), messages())
+        assertEquals(emptyList(), reports)
+    }
+
+    @Test
+    fun `a lock that could not be taken for another reason leaves the wait for a held one whole`() {
+        var refused = true
+        val sink = sink(lines = 1)
+        val real = sink.rollCalls
+        sink.rollCalls = object : RollCalls by real {
+            override fun files(): Result<NumberedFiles, FileError> = real.files().map { files ->
+                object : NumberedFiles by files {
+                    override fun tryLock(): Result<FileLock, FileError> = if (refused) Err(failed) else files.tryLock()
+                }
+            }
+        }
+        sink.log(1, 2).assertSuccess()
+        refused = false
+        time += ROLL_RETRY_INTERVAL
+        lock.tryLock().assertSuccess().use { sink.log(3).assertSuccess() }
+
+        time += FILE_CHECK_INTERVAL
+        sink.log(4).assertSuccess()
+        sink.close().assertSuccess()
+
+        assertEquals(listOf(listOf(4), listOf(1, 2, 3)), messages())
     }
 
     @Test

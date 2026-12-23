@@ -9,7 +9,6 @@ import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableJob
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -475,8 +474,9 @@ public class InstalledSink internal constructor(
         if (!asleepOn.compareAndSet(bed, null)) throw replaced
     }
 
-    /** Ends the worker that sleeps on [bed] if another took its place, though it failed before it could see that. */
+    /** Ends the worker that sleeps on [bed] if another took its place. Called after every wait that is no [sleep]. */
     private fun requirePlace(bed: Channel<Unit>) {
+        // It still counts as asleep where it failed in its sleep.
         if (asleepOn.load() != null) wokenFrom(bed)
         if (wake !== bed) throw replaced
     }
@@ -517,8 +517,12 @@ public class InstalledSink internal constructor(
         val lost = lock.withLock {
             retryWaiting = null
             val batch = queue.unsettledBatch
-            if (batch?.isWritten == true) settle(batch)
-            queue.unsettledBatch?.also { loseAll(it) }
+            if (batch?.isWritten == true) {
+                settle(batch)
+                null
+            } else {
+                batch?.also { loseAll(it) }
+            }
         }
         workerFailure = null
         reportWorkerFailure(thrown, lost?.size ?: 0)
@@ -1192,8 +1196,9 @@ public class InstalledSink internal constructor(
         }
         owner.failAt?.invoke(Logger.Step.WRITING)
         val error = attempt(call)
-        if (error == null) batch.isWritten = true
-        if (error != null && !isAbandoned) {
+        if (error == null) {
+            batch.isWritten = true
+        } else if (!isAbandoned) {
             callingSink { failed(error, isWrite = true) }
         }
         if (!endCall(call)) {
@@ -1553,7 +1558,7 @@ public class InstalledSink internal constructor(
             }
             null
         } catch (e: Throwable) {
-            // A CancellationException included: only a worker that lost its place is cancelled, so it is the sink's own.
+            // A CancellationException too: only a worker that lost its place is cancelled, so it is the sink's own.
             e
         }
         requirePlace(worker.bed)
@@ -1755,7 +1760,7 @@ public class InstalledSink internal constructor(
             val pending = closeRequest ?: CloseRequest(once, emptySet(), deadline).also { closeRequest = it }
             pending.once = pending.once && once
             pending.callers += callers
-            if (deadline.elapsedNow() < pending.deadline.elapsedNow()) pending.deadline = deadline
+            if (pending.deadline.isBefore(deadline)) pending.deadline = deadline
             pending
         }
         hurry()
@@ -1764,11 +1769,11 @@ public class InstalledSink internal constructor(
 
     /** [closeIfRequested] on the worker, which first sends the pending warning of a sink that suspends. */
     private suspend fun closeAsAsked() {
-        val asked = lock.withLock { closeRequest?.deadline }
+        val deadline = lock.withLock { closeRequest?.deadline }
         owner.failAt?.invoke(Logger.Step.LOOKED)
         // One asked for since then waits for the next round, so none is made without that warning.
-        if (asked == null) return
-        warnUntil = asked
+        if (deadline == null) return
+        warnUntil = deadline
         if (suspending != null) sendGap(suspending)
         closeIfRequested()
     }

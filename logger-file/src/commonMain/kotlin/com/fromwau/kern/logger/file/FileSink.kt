@@ -46,7 +46,10 @@ import kotlinx.atomicfu.locks.withLock
 /** How long a [FileSink] trusts that its path still names the file it has open. */
 internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
 
-/** How long a [FileSink] writes on after a roll that failed before it tries again. */
+/**
+ * How long a [FileSink] writes on after a roll that failed before it tries again, and how long it waits for another
+ * process before that counts as failed.
+ */
 internal val ROLL_RETRY_INTERVAL: Duration = 1.seconds
 
 /**
@@ -188,11 +191,11 @@ public class FileSink(
     private var nextRoll: TimeMark? = null
     private var rollFailing = false
 
-    // Since when another sink holds the lock a roll takes. A roll needs it for far less than a second.
-    private var busySince: TimeMark? = null
+    // For another process that holds the lock a roll takes, which a roll needs for far less than a second.
+    private val rollOfOther = Patience()
 
-    // Since when the log that follows the open file is there but does not let this user in.
-    private var deniedSince: TimeMark? = null
+    // For a process of another user that made the log which follows the open file and has not let this user in yet.
+    private val newLogOfOther = Patience()
 
     // Set once the open file was moved to its number but no new one could be opened, so it is still the one written.
     private var rolledAway = false
@@ -412,13 +415,10 @@ public class FileSink(
             return if (error is FileError.NotFound) lookAgain() else putOff(handle, error)
         }
         val lock = files.tryLock().getOrElse { error ->
-            val since = busySince ?: timeSource.markNow().also { busySince = it }
-            if (error !is FileError.LockBusy || since.elapsedNow() >= ROLL_RETRY_INTERVAL) return putOff(handle, error)
-            // Another process rolls the log right now, which the next look at the path shows.
-            nextRoll = timeSource.markNow() + FILE_CHECK_INTERVAL
-            return Ok(handle)
+            val isBusy = error is FileError.LockBusy && rollOfOther.lasts()
+            return if (isBusy) waitForOther(handle) else putOff(handle, error)
         }
-        busySince = null
+        rollOfOther.end()
         lock.use {
             val state = handle.state().getOrElse { return putOff(handle, it) }
             if (state != AppendState.Same) return lookAgain()
@@ -443,9 +443,7 @@ public class FileSink(
     private fun openNext(handle: AppendFile): Result<AppendFile, FileError> {
         noteAccess(handle)
         val next = openPath().getOrElse { error ->
-            if (!isBeingMade(error)) return putOff(handle, error)
-            nextRoll = timeSource.markNow() + FILE_CHECK_INTERVAL
-            return Ok(handle)
+            return if (isBeingMade(error)) waitForOther(handle) else putOff(handle, error)
         }
         val failure = closeHandle()
         hold(next)
@@ -454,15 +452,19 @@ public class FileSink(
     }
 
     /**
-     * Whether [error] says that the log at the path is still being made, so that the moved file is written on to. A
-     * process of another user opens it to this one only once it is there. For a second at most: a log that stays closed
-     * to this user is an error like any other.
+     * Whether [error] says that the log at the path is still being made, so that the moved file is written on to: a
+     * process of another user opens it to this one only once it is there. A log that stays closed to this user is an
+     * error like any other.
      */
     private fun isBeingMade(error: FileError): Boolean {
         val isDenied = error is FileError.WriteFailed && error.cause == SystemCause.Denied
-        if (!isDenied || rollCalls.info(number = 0) is Result.Error) return false
-        val since = deniedSince ?: timeSource.markNow().also { deniedSince = it }
-        return since.elapsedNow() < ROLL_RETRY_INTERVAL
+        return isDenied && rollCalls.info(number = 0) is Result.Success && newLogOfOther.lasts()
+    }
+
+    /** Writes on to [handle] while another process is at work on the log, until the next look at the path. */
+    private fun waitForOther(handle: AppendFile): Result<AppendFile, FileError> {
+        nextRoll = timeSource.markNow() + FILE_CHECK_INTERVAL
+        return Ok(handle)
     }
 
     /** Leaves the roll that failed with [error] for later and writes on to [handle]. */
@@ -490,9 +492,9 @@ public class FileSink(
 
     /** Who could reach the log before this sink: a stop in the middle of a roll leaves it at number 1. */
     private fun accessBefore(): FileAccess? {
-        val there = if (limit != null) rollCalls.info(number = 1).getOrNull() else null
+        if (limit == null) return null
         // Anything but a file there is no log that was rolled.
-        val rolled = there?.takeIf { it.type == FileType.Regular }
+        val rolled = rollCalls.info(number = 1).getOrNull()?.takeIf { it.type == FileType.Regular }
         // Its file tells the group too, but may not be this user's to open.
         return rolled?.permissions?.let { rollCalls.openRolled().getOrNull()?.use { it.access() } ?: FileAccess(it) }
     }
@@ -505,11 +507,16 @@ public class FileSink(
         file = opened
         nextCheck = null
         noteAccess(opened)
-        nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
-        busySince = null
-        deniedSince = null
+        trustPath()
+        rollOfOther.end()
+        newLogOfOther.end()
         size = 0
         measure()
+    }
+
+    /** Takes the path to name the open file until the next look at it. */
+    private fun trustPath() {
+        nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
     }
 
     /** Looks up how large the open file is; one that cannot be looked up counts on from what is known. */
@@ -623,7 +630,7 @@ public class FileSink(
             // Once deleted, the moved file is left as any other deleted one, or what is written to it is lost.
             if (rolledAway && state != AppendState.Deleted) {
                 settleKept(AppendState.Moved)
-                nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
+                trustPath()
                 return if (opensNext && cut == null) openNext(open) else Ok(open)
             }
             if (looked.keepsFile()) {
@@ -631,7 +638,7 @@ public class FileSink(
                     settleKept(state)
                     measure()
                 }
-                nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
+                trustPath()
                 return Ok(open)
             }
             if (state == AppendState.Moved) return follow(open)
@@ -651,7 +658,7 @@ public class FileSink(
         val opened = openPath()
         settleKept(AppendState.Moved)
         if (opened is Result.Error && isBeingMade(opened.error)) {
-            nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
+            trustPath()
             return Ok(moved)
         }
         if (cut != null) forgetRest()
@@ -755,6 +762,27 @@ public class FileSink(
         return failure
     }
 
+    /**
+     * How long something another process does is waited for: [ROLL_RETRY_INTERVAL] of looking at it. A quiet spell
+     * between two looks counts as one [FILE_CHECK_INTERVAL], since what is met after it may be new. It counts at all so
+     * that a sink that seldom writes gives up too.
+     */
+    private inner class Patience {
+        private var lastLook: TimeMark? = null
+        private var waited = Duration.ZERO
+
+        fun lasts(): Boolean {
+            lastLook?.let { waited += minOf(it.elapsedNow(), FILE_CHECK_INTERVAL) }
+            lastLook = timeSource.markNow()
+            return waited < ROLL_RETRY_INTERVAL
+        }
+
+        fun end() {
+            lastLook = null
+            waited = Duration.ZERO
+        }
+    }
+
     private class Line(val bytes: ByteArray, val at: Instant, val entry: LogEntry)
 
     /** [entry] told apart by identity, since two entries logged alike are equal yet each is its own line. */
@@ -770,7 +798,7 @@ public class FileSink(
         }
     }
 
-    /** What a part of one write is: the rest of a cut line or a line break, a kept line written again, or a new line. */
+    /** What a part of a write is: the rest of a cut line or a line break, a kept line written again, or a new line. */
     private enum class Kind { Rest, Rewrite, New }
 
     private class Piece(val bytes: ByteArray, val line: Line?, val kind: Kind)

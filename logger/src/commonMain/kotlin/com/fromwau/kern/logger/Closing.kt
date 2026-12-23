@@ -76,6 +76,8 @@ internal class Closing(
  */
 internal fun outerLimit(deadline: TimeMark): TimeMark = deadline + CLOSE_GRACE * 2
 
+internal fun TimeMark.isBefore(other: TimeMark): Boolean = elapsedNow() > other.elapsedNow()
+
 /**
  * Blocks this thread until every one of [jobs] has ended, or until [limit]. It parks rather than call runBlocking,
  * which inside another runBlocking runs that one's coroutines, and with them code of the app's that may never return.
