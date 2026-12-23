@@ -25,15 +25,14 @@ internal expect val overflowThrows: Boolean
 
 // Each is set once the work it stands for is done, not before: another thread that reads it needs no room any more.
 // Without an initializer, as this file is the first thing a full stack meets.
-internal var hasMadeLog = false
 internal var hasMadeLogger = false
 internal var hasLogged = false
 internal var hasReportedThrow = false
 internal var hasRendered = false
 
 /**
- * Called before [Log] loads, until [hasMadeLog]. On the JVM, Android, JS and Wasm a class or file whose initializer
- * once ran out of stack can never be used again, so without room this loads it elsewhere or throws.
+ * Called before [Log] is made. On the JVM, Android, JS and Wasm a class or file whose initializer once ran out of stack
+ * can never be used again, so without room this loads it elsewhere or throws.
  */
 internal expect fun makeRoomForLog()
 
