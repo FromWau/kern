@@ -1106,7 +1106,7 @@ class WalkLookupsTest {
 
     /** The lookups of a system that ignores case: each link leads by the path that [spelled] has for it. */
     private fun ignoringCase(spelled: Map<Path, Path>) = object : WalkLookups by lookups {
-        private val listed = spelled.entries.associate { (link, path) ->
+        private val listed = spelled.entries.associate { (val link = key, val path = value) ->
             path to SystemLookups.realPath(link).assertSuccess()
         }
 

@@ -55,7 +55,7 @@ abstract class HeldLevelContract {
         dir.deleteTree()
     }
 
-    private fun Path.described(): Map<String, List<Any?>> = tree().mapValues { (name, content) ->
+    private fun Path.described(): Map<String, List<Any?>> = tree().mapValues { (val name = key, val content = value) ->
         val info = ownFileInfoAt(this / name)
         listOf(content, info.permissions, info.modifiedAt)
     }
