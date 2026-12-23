@@ -10,7 +10,6 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Paths
-import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicReference
 import java.nio.file.Path as JavaPath
 
