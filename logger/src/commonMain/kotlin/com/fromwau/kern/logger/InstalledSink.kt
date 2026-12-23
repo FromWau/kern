@@ -147,8 +147,10 @@ public class InstalledSink internal constructor(
     @Volatile
     private var newestFailedWrite = 0L
 
-    // Signalled as a removed sink starts a call, so its stall watch need not poll.
-    private val callStarts = Mailbox<Unit>()
+    // Signalled as a removed sink starts a call, so its stall watch need not poll. A new one for each watch, as the one
+    // before may still be leaving its own.
+    @Volatile
+    private var callStarts = Mailbox<Unit>()
 
     /** Completes once this handle makes no further call into [sink], so a new handle for it may start. */
     internal val callsReturned: CompletableJob = Job()
@@ -562,7 +564,9 @@ public class InstalledSink internal constructor(
             stallWatch?.cancel()
             // On a view of its own: one that abandons its sink may wait for a configure, and holds up no other.
             val callLimit = if (suspending == null) timeout else maxOf(timeout, suspending.timeout + CANCEL_GRACE)
-            stallWatch = scope.launchTask(owner.workerDispatcher()) { watchCalls(callLimit, removal) }
+            val starts = Mailbox<Unit>()
+            callStarts = starts
+            stallWatch = scope.launchTask(owner.workerDispatcher()) { watchCalls(callLimit, removal, starts) }
         }
         hurry()
     }
@@ -1367,14 +1371,18 @@ public class InstalledSink internal constructor(
         true
     }
 
-    /** Abandons the [removal]th removal once one call has run for [timeout] without returning. */
-    private suspend fun watchCalls(timeout: Duration, removal: Long) {
+    /** Abandons the [removal]th removal once a call, whose start [starts] tells, has run for [timeout]. */
+    private suspend fun watchCalls(
+        timeout: Duration,
+        removal: Long,
+        starts: Mailbox<Unit>,
+    ) {
         while (true) {
             val draining = currentLife as? Life.Running.Draining
             if (draining?.removal != removal) return
             val call = draining.call
             if (call == null) {
-                callStarts.take()
+                starts.take()
                 continue
             }
             val left = lifeLock.withLock { timeout - call.started.elapsedNow() }

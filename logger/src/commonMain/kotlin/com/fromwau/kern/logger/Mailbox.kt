@@ -5,6 +5,7 @@ package com.fromwau.kern.logger
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 
@@ -21,19 +22,35 @@ internal class Mailbox<T : Any> {
         waiting.exchange(null)?.resume(Unit)
     }
 
-    /** Waits for a letter, and leaves it here if the wait fails or is cancelled. */
+    /**
+     * Waits for a letter, and leaves it here if the wait fails or is cancelled. Only one waits at a time: a second
+     * fails with an IllegalStateException, and one that is cancelled gives up its place and takes nobody else's.
+     */
     suspend fun take(): T {
         while (true) {
             newest.exchange(null)?.let { return it }
+            var own: CancellableContinuation<Unit>? = null
             try {
                 suspendCancellableCoroutine { continuation ->
-                    waiting.store(continuation)
-                    // One put since the look above may have found nobody waiting.
-                    if (newest.load() != null) waiting.exchange(null)?.resume(Unit)
+                    own = continuation
+                    if (!takePlace(continuation)) {
+                        continuation.resumeWithException(IllegalStateException("another coroutine waits here already"))
+                    } else if (newest.load() != null) {
+                        // One put since the look above may have found nobody waiting.
+                        waiting.exchange(null)?.resume(Unit)
+                    }
                 }
             } finally {
-                waiting.store(null)
+                own?.let { val _ = waiting.compareAndSet(it, null) }
             }
+        }
+    }
+
+    private fun takePlace(continuation: CancellableContinuation<Unit>): Boolean {
+        while (true) {
+            val current = waiting.load()
+            if (current != null && current.isActive) return false
+            if (waiting.compareAndSet(current, continuation)) return true
         }
     }
 }
