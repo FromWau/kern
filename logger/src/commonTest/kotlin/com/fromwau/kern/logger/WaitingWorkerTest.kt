@@ -12,6 +12,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.update
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,8 +20,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -64,7 +67,7 @@ class WaitingWorkerTest {
 
     private fun assertLeftAlone(installed: InstalledSink) {
         assertEquals(0, installed.health.value.dropped)
-        assertEquals(emptyList(), reports.filter { "worker" in it })
+        assertEquals(emptyList(), reports.filter { "worker failed" in it })
         assertFalse(logger.isMendDue)
     }
 
@@ -119,6 +122,70 @@ class WaitingWorkerTest {
         }
 
         eventually { reports.any { "on its own" in it } }
+    }
+
+    /** Times out the first of 20 sends as it runs [hang], and checks that it is tried again and the rest go as usual. */
+    private suspend fun assertRetriesTimedOut(hang: suspend () -> Unit) {
+        val sending = atomic(0)
+        val mostAtOnce = atomic(0)
+        val remote = SendRecorder(
+            onFailure = SinkFailure.Retry(10.milliseconds),
+            batch = 1,
+            gather = Duration.ZERO,
+            timeout = 60.milliseconds,
+        ) { call, _ ->
+            val now = sending.incrementAndGet()
+            mostAtOnce.update { maxOf(it, now) }
+            try {
+                if (call == 1) hang()
+            } finally {
+                sending.decrementAndGet()
+            }
+            null
+        }
+        val installed = logger.addOrFail(remote.sink)
+
+        repeat(20) { log.i { "$it" } }
+
+        eventually { installed.queued == 0 }
+        assertEquals(List(20) { "$it" }, remote.landed)
+        assertEquals(listOf("0", "0", "1"), remote.sentMessages.flatten().take(3))
+        assertEquals(1, mostAtOnce.value, "sends at once")
+        assertEquals(1, installed.health.value.failures)
+        assertLeftAlone(installed)
+        eventually { reports.any { "of the cancel handler" in it } }
+    }
+
+    @Test
+    fun `a send whose cancel handler throws`() = runTest {
+        assertRetriesTimedOut {
+            suspendCancellableCoroutine<Unit> { waiting ->
+                waiting.invokeOnCancellation { error("of the cancel handler") }
+            }
+        }
+    }
+
+    @Test
+    fun `a send whose cancel handler throws an Error and that then cleans up`() = runTest {
+        assertRetriesTimedOut {
+            try {
+                suspendCancellableCoroutine<Unit> { waiting ->
+                    waiting.invokeOnCancellation { throw AssertionError("of the cancel handler") }
+                }
+            } finally {
+                withContext(NonCancellable) { delay(400.milliseconds) }
+            }
+        }
+    }
+
+    @Test
+    fun `a send whose completion handler throws`() = runTest {
+        assertSendsAll {
+            val _ = currentCoroutineContext().job.invokeOnCompletion { error("of the completion handler") }
+            delay(3.milliseconds)
+        }
+
+        eventually { reports.any { "of the completion handler" in it } }
     }
 
     @Test

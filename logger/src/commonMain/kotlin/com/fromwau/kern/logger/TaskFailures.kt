@@ -26,7 +26,8 @@ internal class TaskFailures(
 
     override fun handleException(context: CoroutineContext, exception: Throwable) {
         kept.store(exception)
-        (context[ContinuationInterceptor] as? StoppableDispatcher)?.stopped(context)
+        // The library's own Error, for a coroutine it cannot go on with: what a handler throws comes in an Exception.
+        if (exception is Error) (context[ContinuationInterceptor] as? StoppableDispatcher)?.stopped(context)
     }
 
     /** Reports what was kept in a task of [scope] of its own, so a report that blocks or throws holds up no other. */
