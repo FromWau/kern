@@ -27,7 +27,7 @@ review reports, and the probes. See its README.
 | Same weakness in other places | the worst are fixed, six are left, found by reading only (list below) |
 | Order of lines under `Wait` on a full heap | much better: 29 of 200 runs wrong before the last commit, 6 of 200 after |
 | Fields on every line, two forms | built (2026-12-23), docs in `logger/docs/fields.md` |
-| Decisions from the QA round | none asked yet but the fields (list below) |
+| Decisions from the QA round | nine questions drafted (list below) |
 | Docs from the QA round | written (2026-12-23); what breaks for good is in `logger/docs/full-memory.md` |
 | macOS CI | 5 of 9 jobs green on `301bd790`, the other 4 never got a machine |
 
@@ -102,20 +102,18 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
 
 ### To decide, one at a time
 
-- **Node.js, a pipe nobody reads:** `terminal` writes with `writeSync` and retries a full pipe for ever, so the whole
-  event loop stands still and `close(timeout)` cannot end the program. Plain `console.log` goes on, and
-  `process.exit()` ends it (tried on Node 22.24). Idea: the console sinks leave the line in the queue and try again
-  later, `terminal` itself keeps waiting. Not reproduced through kern yet.
-- `fields { }` runs on one thread at a time; the fixed form may settle most of it.
-- A failure that will never pass under `Retry` (`SinkError.Rejected(reason)`).
-- Dropping what is queued when a sink is removed, for withdrawn consent.
-- `flush()` on JS starting a `SuspendingSink`'s send before it returns.
-- The thread's name on SLF4J lines.
-- `FileSink(path)` loses 58 % (native) to 87 % (JVM) of a burst of 100,000 lines from 8 threads by default: wait by
-  default, or a README recipe with `DropPolicy.Wait(10.seconds)`.
-- The app words the logger's own failures: `LoggerConfig(sinks, onReport = ...)` or `FileSink.open(path): Result`.
-- Smaller wishes: growing backoff, `configure` refusing a wrapped `SuspendingSink`, `Wait` on an interrupted thread,
-  short coloured lines, `log.child("walk")`, escaped bidi controls (U+202E).
+Each question with examples, evidence and sources is in `handoff/logger-decisions.md`, W2 to W10. Answers so far: none.
+
+- W2 Node.js, `awaitClosed` says `Ok` while Node still holds lines; W3 a batch the server never accepts; W4 withdrawn
+  consent; W5 `DropPolicy.Wait` on an interrupted thread; W6 the app words the logger's own failures; W7 the thread's
+  name on SLF4J lines; W8 growing backoff; W9 colour for a format of your own; W10 `log.child("walk")`.
+- Settled, no question: the burst loss of `FileSink` (L4, L5 and the `Wait` recipe in the README), `fields { }` on one
+  thread at a time (the fixed form), U+202E (L8).
+- To build without asking:
+  - `flush()` and `close()` on JS and Wasm start a `SuspendingSink`'s send before they return, as the docs and L10 say.
+  - `configure` refuses a `SuspendingSink` wrapped with `by`; today it answers `Ok` and every entry is lost.
+  - `shutdown.md`, "On JS and Wasm": correct the sentence on a full pipe on Node, with W2.
+  - `logger-file/README.md` names `DropPolicy.Wait` and links the recipe.
 
 ### After that
 
