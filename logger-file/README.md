@@ -202,7 +202,7 @@ The next roll goes on where the last one stopped.
 **Several processes may roll one log.** Only one does it at a time.
 
 - They agree by a lock on `.app.log.lock`, a small file beside the log. Where it cannot be locked, or another holds it
-  for more than a second, the roll fails as above.
+  for more than a second of logging, the roll fails as above.
 - Do not delete that file. Two processes could then roll at once and lose a file.
 - Whoever can open it can hold the lock and so stop every roll. The sink makes it `600`, unless the group or others may
   write `app.log`.
@@ -250,7 +250,8 @@ or `640` stays so. Until the new file has them, only your user can open it.
 - The new file belongs to the user who writes. So a process of root's that writes a `600` log of the user `app` makes a
   new one that `app` can no longer open.
 - A process of another user that shares the log writes on to the moved file for that moment. Where the new file stays
-  closed to it for a second, its writes fail with `WriteFailed` and `SystemCause.Denied`.
+  closed to it for a second of logging, its writes fail with `WriteFailed` and `SystemCause.Denied`. For a process that
+  logs less than every 100 ms, that is ten writes.
 - An access control list is not carried over, and on Linux and Android no one gains a right by that. The group and
   everyone else get only what each user and group named in the list had as well. With a list the new file has from its
   folder (`setfacl -d`), those named in it get no more than they had before.

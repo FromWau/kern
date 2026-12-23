@@ -415,7 +415,7 @@ public class FileSink(
             return if (error is FileError.NotFound) lookAgain() else putOff(handle, error)
         }
         val lock = files.tryLock().getOrElse { error ->
-            val isBusy = rollOfOther.lasts() && error is FileError.LockBusy
+            val isBusy = error is FileError.LockBusy && rollOfOther.lasts()
             return if (isBusy) waitForOther(handle) else putOff(handle, error)
         }
         rollOfOther.end()
@@ -762,17 +762,24 @@ public class FileSink(
         return failure
     }
 
-    /** How long something another process does is waited for: [ROLL_RETRY_INTERVAL] from the first time it was met. */
+    /**
+     * How long something another process does is waited for: [ROLL_RETRY_INTERVAL] of looking at it. A quiet spell
+     * between two looks counts as one [FILE_CHECK_INTERVAL], since what is met after it may be new. It counts at all so
+     * that a sink that seldom writes gives up too.
+     */
     private inner class Patience {
-        private var since: TimeMark? = null
+        private var lastLook: TimeMark? = null
+        private var waited = Duration.ZERO
 
         fun lasts(): Boolean {
-            val start = since ?: timeSource.markNow().also { since = it }
-            return start.elapsedNow() < ROLL_RETRY_INTERVAL
+            lastLook?.let { waited += minOf(it.elapsedNow(), FILE_CHECK_INTERVAL) }
+            lastLook = timeSource.markNow()
+            return waited < ROLL_RETRY_INTERVAL
         }
 
         fun end() {
-            since = null
+            lastLook = null
+            waited = Duration.ZERO
         }
     }
 
