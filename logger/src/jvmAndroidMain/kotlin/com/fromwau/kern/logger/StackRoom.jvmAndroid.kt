@@ -16,8 +16,11 @@ private const val RENDERING_DEPTH = 1500
 /** Room to start a thread. */
 private const val THREAD_DEPTH = 100
 
-/** Measured on JDK 17 and 25, what [useLoggerOnce] loads keeps 1.2 MB of the heap. */
-private const val LOADING_HEAP = 2 * 1024 * 1024
+/**
+ * On JDK 17 and 25, what [useLoggerOnce] loads keeps 1.2 MB of the heap. With 2 MB here, threads that went on filling the
+ * heap meanwhile still broke a class for good in one run of ten, with 4 MB in one of a hundred.
+ */
+private const val LOADING_HEAP = 4 * 1024 * 1024
 
 private const val LOADING_STACK = 1024 * 1024L
 

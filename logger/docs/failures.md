@@ -205,10 +205,10 @@ one per burst. The count is in `health`, and in the warning above.
   - The coroutine library can also lose a `send` that is under way. In rare cases its sink then stays silent, with its
     entries in `queued`, until the program ends or you remove the sink and add a new one.
 - On Kotlin/Native a full memory ends the process, in the logger as anywhere.
-- On the JVM and Android the first use of a logger, of `Log`, of a built-in sink or of a format also needs 2 MB of free
+- On the JVM and Android the first use of a logger, of `Log`, of a built-in sink or of a format also needs 4 MB of free
   memory for a moment. Without it the first use of `Log` throws an `OutOfMemoryError`, the first entry is counted as
-  lost, and a later use works. An app whose other threads keep filling the memory during that very first use can still
-  lose `Log` for good. Using `Log` once as the program starts avoids that.
+  lost, and a later use works. An app whose other threads keep filling the memory during that very first use can, in
+  rare cases, still lose `Log` for good: each use of it then throws. Using `Log` once as the program starts avoids that.
 - A class that first loads on a full stack can stay broken until the process ends, so the first use of a logger, of
   `Log`, of a built-in sink or of a format looks for room first. On the JVM and Android, where the stack is small or
   nearly full, a thread of the logger's loads everything and the call waits for it, at most 5 seconds. With less than
