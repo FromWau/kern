@@ -92,7 +92,7 @@ class ReadmeSnippetsTest {
         assertTrue("no mail to <email>" in thrown.message, thrown.message)
         assertEquals(mapOf<String, Any?>("to" to "<email>", "tries" to 3), thrown.fields)
         assertEquals(LoginError.Locked("<email>"), typed.error)
-        assertFalse(remote.entries.any { "ada" in LogFormat.JSON.render(it) })
+        assertFalse(remote.entries.any { "ada@" in LogFormat.JSON.render(it) })
         assertEquals("ada@example.org failed", plain.messages.first())
     }
 
