@@ -23,8 +23,8 @@ review reports, and the probes. See its README.
 
 | Part | State |
 |---|---|
-| Hang on a full heap (JVM, Android) | fixed, 0 hangs in 637 repeat runs; full gate and review missing |
-| Same weakness in other places | the worst are fixed, six are left, found by reading only (list below) |
+| Hang on a full heap (JVM, Android) | fixed and reviewed once; the review's findings are fixed (2026-12-23), a second review and the full gate are under way |
+| Same weakness in other places | the worst are fixed, the rest found by reading only (list below) |
 | Order of lines under `Wait` on a full heap | much better: 29 of 200 runs wrong before the last commit, 6 of 200 after |
 | Fields on every line, two forms | built (2026-12-23), docs in `logger/docs/fields.md` |
 | Decisions from the QA round | nine questions drafted (list below) |
@@ -73,16 +73,17 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
   6,299, 64 threads 47,364 and 25,201, a filtered call 1.1 both. A short spin before the monitor did not help. The
   monitor stays: not hanging comes before speed. The commits after df36cb85 are not measured.
 - **Still open, by reading, none reproduced.** A skipped `finally` could leave these stuck:
-  - `Waiter.serve`: `run` stays set, so `awaitFlushed` or `awaitClosed` could wait past its limit. Look at this first.
-    Idea: replace a run whose park time is long past.
   - the worker (`launchOn`, `Piece.run`) counts as running for good. Idea: a completion handler on its job.
   - the marks of `fields { }` (that block is skipped for good), `isSignalling` (a flush hears of drops late),
     `Published.asked` (collectors see no more changes), `mend` (a repair is left undone).
 - **Order under `Wait`:** 6 of 200 runs still had a line out of order. Guess, not proven: new calls pass the line on
   purpose while the worker is stuck. So the subject of c9667a09 ("never passes") says too much.
-- **Counts:** 39 of 200 runs counted 1 or 2 lines too many as lost, never too few; see the entry at the end of this file.
-  With compiler flags that forced the frame of `Logger.logEntry` to end (2026-12-23), 1 of 8 JVMs lost a line that was
-  not counted, and the call threw; 0 of 21 without the flags.
+- **Counts:** a line that was written and also counted as lost is fixed: with `Wait` 6 of 64 runs before, 0 of 64 after.
+  With `LeastSevere` the wrong count (1 run in 5 on the first machine) never showed on this one, before or after.
+- **A line neither written nor counted**, and the call throws: only with compiler flags that force the frame of
+  `Logger.logEntry` to end, 6 of 24 JVMs, 0 of 24 without. Left: its `catch` is gone with the frame.
+- **`Logger.logEntry` has 318 bytes of bytecode.** Above 325 HotSpot no longer inlines it, and a filtered call gets 2.5
+  times slower.
 
 ### How the owner works
 
@@ -424,10 +425,3 @@ signal. If the app itself has a `printf` blocked on a pipe nobody reads, or text
 waits, so the process does not end after the first signal. A second signal ends it, since the handler then skips the
 flush. kern's own output no longer causes this. A fix has to choose between losing the app's buffered text and waiting
 for it. Reproduce it first.
-
-### `logger`: on a full heap `flush` can count one line too many as lost
-
-About 1 run in 5 with `LeastSevere` and 1 in 18 with `Wait` (JVM, 128 MB heap filled again and again) reports one line,
-once two, more lost than were. Never one too few. Ruled out by tracing: recovery counting the line written last, a line
-written twice, a line written after it was counted, the logger's own report lines. Not traced: log calls that fail
-before their entry is queued; the probe itself may be off.
