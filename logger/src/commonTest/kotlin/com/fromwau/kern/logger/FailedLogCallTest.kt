@@ -18,9 +18,17 @@ import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 
 /** A stack or heap that runs out inside a call costs that call, never the sink. */
 class FailedLogCallTest {
@@ -279,6 +287,26 @@ class FailedLogCallTest {
         assertRepairs { assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed()) }
     }
 
+    /** Has a flush fail at [step] as it replaces a worker whose wake was lost, and checks that a log call does it. */
+    private suspend fun assertStaysDueAfter(step: Logger.Step) {
+        isLosing.value = true
+        assertRepairs { installed ->
+            failOnceAt(step)
+            val _ = installed.beginWait()
+            log.i { "after" }
+        }
+    }
+
+    @Test
+    fun `a log call replaces a worker that a flush failed to before it took its place`() = runTest {
+        assertStaysDueAfter(Logger.Step.MENDING)
+    }
+
+    @Test
+    fun `a log call replaces a worker that a flush failed to having taken its place`() = runTest {
+        assertStaysDueAfter(Logger.Step.REPLACING)
+    }
+
     /** Has a worker sleep in a long backoff, and checks that no worker is left over once [replace] and a log call ran. */
     private suspend fun assertLeavesOneWorker(replace: (InstalledSink) -> Unit) {
         logger.workerDispatcher = { Breaking(sinkDispatcher()) }
@@ -378,12 +406,22 @@ class FailedLogCallTest {
         assertEquals(1, installed.health.value.dropped)
     }
 
-    /** Has the worker's coroutine stop for good with an entry taken, as one does that finds the heap full twice. */
+    /**
+     * Says that the worker's coroutine this runs in stopped for good, as the coroutine library does where it finds the
+     * heap full while it handles a failure.
+     */
+    private suspend fun sayStopped() {
+        val context = currentCoroutineContext()
+        context[CoroutineExceptionHandler]!!.handleException(context, RanOut())
+    }
+
+    /** Has the worker's coroutine stop for good with an entry taken. */
     private suspend fun stopWorkerOf(sink: LogSink, at: Logger.Step = Logger.Step.TAKEN): InstalledSink {
         val isDue = atomic(true)
         val hasStopped = atomic(false)
         logger.stopWorkerAt = { step ->
             if (step == at && isDue.compareAndSet(expect = true, update = false)) {
+                sayStopped()
                 hasStopped.value = true
                 awaitCancellation()
             }
@@ -456,11 +494,90 @@ class FailedLogCallTest {
             sent.value += entries.map { it.message }
             Ok(Unit)
         }
-        val _ = stopWorkerOf(sink, at = Logger.Step.SENT)
+        val installed = stopWorkerOf(sink, at = Logger.Step.SENT)
 
         log.i { "after" }
 
-        eventually { "after" in sent.value }
+        eventually { sent.value == listOf("lost", "after") }
+        assertEquals(0, installed.health.value.dropped, "an entry that was sent counts as lost")
+    }
+
+    @Test
+    fun `a worker that comes back once another took its place touches nothing any more`() = runTest {
+        val isOpen = CompletableDeferred<Unit>()
+        val hasReturned = atomic(false)
+        val remote = SendRecorder(
+            onFailure = SinkFailure.Retry(10.milliseconds),
+            batch = 1,
+            gather = Duration.ZERO,
+        ) { call, _ ->
+            if (call == 1) {
+                sayStopped()
+                withContext(NonCancellable) { isOpen.await() }
+                hasReturned.value = true
+            }
+            null
+        }
+        val installed = logger.addOrFail(remote.sink)
+        log.i { "cut off" }
+        log.i { "second" }
+        eventually { "second" in remote.landed && installed.queued == 0 && installed.isAsleep }
+
+        isOpen.complete(Unit)
+        eventually { hasReturned.value }
+        log.i { "third" }
+
+        eventually { "third" in remote.landed && installed.queued == 0 }
+        val messages = remote.sentMessages.flatten().filter { "dropped 1 entry" !in it }
+        assertEquals(listOf("cut off", "second", "third"), messages)
+        assertEquals(1, installed.health.value.dropped)
+        assertEquals(0, installed.health.value.failures)
+        assertEquals(1, reports.count { "after its worker failed" in it })
+    }
+
+    @Test
+    fun `a worker whose send could not be resumed is replaced`() = runTest {
+        logger.workerDispatcher = { Breaking(sinkDispatcher()) }
+        val isOpen = CompletableDeferred<Unit>()
+        val remote = SendRecorder(batch = 1, gather = Duration.ZERO) { call, _ ->
+            if (call == 1) isOpen.await()
+            null
+        }
+        val installed = logger.addOrFail(remote.sink)
+        log.i { "cut off" }
+        eventually { remote.sent.size == 1 && running.value == 0 }
+        failOnceAt(Logger.Step.RESUMING)
+        try {
+            isOpen.complete(Unit)
+        } catch (_: Throwable) {
+            // What the resume failed with, wrapped by the coroutine library.
+        }
+
+        eventually { installed.health.value.dropped == 1L && installed.isAsleep }
+        log.i { "after" }
+
+        eventually { "after" in remote.landed }
+        assertFalse("cut off" in remote.landed)
+    }
+
+    @Test
+    fun `what a send started ends once the worker stopped in it is replaced`() = runTest {
+        val started = atomic<Job?>(null)
+        val remote = SendRecorder(batch = 1, gather = Duration.ZERO) { call, _ ->
+            if (call == 1) {
+                started.value = CoroutineScope(currentCoroutineContext()).launch(Dispatchers.Default) {
+                    awaitCancellation()
+                }
+                sayStopped()
+                awaitCancellation()
+            }
+            null
+        }
+        val _ = logger.addOrFail(remote.sink)
+
+        log.i { "cut off" }
+
+        eventually { started.value?.isCompleted == true }
     }
 
     @Test

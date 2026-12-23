@@ -213,7 +213,9 @@ use `Log` once as your program starts, such as to configure it, and end the prog
   without any of them loses it.
 - A sink whose worker fails on a full memory goes on by itself within a moment of there being room again, or at the next
   log call, `flush` or `close`. The entries the worker had taken are lost and counted. `flush`, `close` and `health` do
-  not throw what broke there.
+  not throw what broke there. An entry in a send that was cut off this way counts as lost, though it may have arrived.
+- A `SuspendingSink` whose `send` the full memory stopped halfway inside your code or a library may never go on, as the
+  logger cannot tell it from one that takes its time. Its entries stay queued, and `flush` and `close` say so.
 - On Kotlin/Native a full memory or a full stack ends the process, in the logger as anywhere. Give a thread that logs
   128 KB of stack or more.
 

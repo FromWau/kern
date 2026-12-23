@@ -2,6 +2,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -30,11 +31,37 @@ internal object MakingLogProgram {
     }
 }
 
+/** A program whose first use of [Log] is on a stack so short that another thread makes it, and only that one can. */
+internal object ShortStackLogProgram {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val makers = CopyOnWriteArrayList<String>()
+        beforeLogIsMade = {
+            makers += Thread.currentThread().name
+            if (Thread.currentThread().name == "short") throw StackOverflowError("for a test")
+        }
+        var result = "Log was not used"
+        // The JVM raises this to the smallest stack it has.
+        val short = Thread(null, { result = runCatching { Log }.fold({ "one Log" }, { "threw $it" }) }, "short", 16_000)
+        short.start()
+        short.join(20_000)
+        println("$result, made on $makers")
+        exitProcess(0)
+    }
+}
+
 class MakingLogJvmTest {
     @Test
     fun `Log can be made after a try that failed, and two threads that make it get the same`() {
         val ended = runToEnd(javaCommand(MakingLogProgram::class), timeout = 20.seconds)
 
         assertEquals("one Log", ended.output.lines().last { it.isNotBlank() })
+    }
+
+    @Test
+    fun `a thread short of stack gets the Log that another made for it`() {
+        val ended = runToEnd(javaCommand(ShortStackLogProgram::class), timeout = 20.seconds)
+
+        assertEquals("one Log, made on [kern-logger-loading]", ended.output.lines().last { it.isNotBlank() })
     }
 }

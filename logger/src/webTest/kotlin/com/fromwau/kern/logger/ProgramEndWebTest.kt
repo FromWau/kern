@@ -5,7 +5,6 @@ import com.fromwau.kern.result.Ok
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeSource
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
@@ -63,8 +62,8 @@ class ProgramEndWebTest {
     @Test
     fun `a program ends only after what gathers and a send that runs`() {
         val printed = printedBy("gathering") {
-            val sink = SuspendingSink("slow", retry, batch = 2, gather = 200.milliseconds) { entries, _ ->
-                delay(200.milliseconds)
+            val sink = SuspendingSink("slow", retry, batch = 2, gather = 50.milliseconds) { entries, _ ->
+                delay(100.milliseconds)
                 println("write ${entries.joinToString { it.message }}")
                 Ok(Unit)
             }
@@ -77,14 +76,16 @@ class ProgramEndWebTest {
     @Test
     fun `a sink is tried again while a timer of the program runs`() {
         val printed = printedBy("busy") {
-            val start = TimeSource.Monotonic.markNow()
+            var attempts = 0
+            var written = 0
             val sink = LogSink("back", onFailure = retry) { entry, _ ->
-                if (start.elapsedNow() < 250.milliseconds) return@LogSink Err(refused)
+                if (++attempts < 3) return@LogSink Err(refused)
                 println("write ${entry.message}")
+                written++
                 Ok(Unit)
             }
             logTo(sink, "one", "two")
-            val _ = GlobalScope.launch { delay(1500.milliseconds) }
+            val _ = GlobalScope.launch { while (written < 2) delay(20.milliseconds) }
         } ?: return
         assertEquals(listOf("write one", "write two"), printed)
     }

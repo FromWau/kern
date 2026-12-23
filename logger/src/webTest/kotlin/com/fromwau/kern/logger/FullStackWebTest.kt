@@ -55,7 +55,7 @@ class FullStackWebTest {
 
     private fun useOnFullStack(first: First) {
         first.before()
-        var depth = DEEPEST
+        var depth = justTooDeep()
         while (depth > 0 && !returns { val _ = atDepth(depth, first.run) }) depth -= STEP
         var last = ""
         val sink = LogSink("last") { entry, _ ->
@@ -72,6 +72,21 @@ class FullStackWebTest {
         assertContains(LogFormat.JSON.render(sample), "sample")
     }
 
+    /**
+     * A depth just too deep for the stack, found in coarse steps, as each try that overflows takes milliseconds. The
+     * shallow calls first have the engine compile [atDepth], after which more levels fit: done halfway through the fine
+     * steps, that would skip the depths where only a part of loading fits.
+     */
+    private fun justTooDeep(): Int {
+        repeat(WARM_UP) { val _ = atDepth(COARSE_STEP) {} }
+        var depth = DEEPEST
+        while (depth > 0 && !fits(depth)) depth -= COARSE_STEP
+        while (fits(depth)) depth += COARSE_STEP
+        return depth
+    }
+
+    private fun fits(depth: Int): Boolean = returns { val _ = atDepth(depth) {} }
+
     private fun atDepth(
         depth: Int,
         block: () -> Unit,
@@ -85,6 +100,8 @@ class FullStackWebTest {
 
     private companion object {
         const val DEEPEST = 20_000
+        const val COARSE_STEP = 500
+        const val WARM_UP = 5_000
 
         // Less than loading takes, so one step stops halfway through it.
         const val STEP = 50

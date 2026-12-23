@@ -33,6 +33,10 @@ internal class Batch(
     /** The sink's wakes before the write that failed: one since then ends the wait for its retry. */
     var wakesBefore: Long = 0
 
+    /** Whether the sink has said that it wrote them, so a worker that fails before it settles them loses none. */
+    @Volatile
+    var isWritten: Boolean = false
+
     val size: Int
         get() = entries.size
 
