@@ -109,9 +109,14 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
 
 ### To decide, one at a time
 
-Each question with examples, evidence and sources is in `handoff/logger-decisions.md`, W2 to W10. Answers so far: none.
+Each question with examples, evidence and sources is in `handoff/logger-decisions.md`, W2 to W10. Answers so far:
 
-- W2 Node.js, `awaitClosed` says `Ok` while Node still holds lines; W3 a batch the server never accepts; W4 withdrawn
+- **W2: A** (2026-12-23). On Node `awaitFlushed` and `awaitClosed` wait until Node has handed the lines over, up to their
+  timeout, then `TimedOut`. `flush` and `close` stay, with the limit documented. Being built.
+
+Still open:
+
+- W3 a batch the server never accepts; W4 withdrawn
   consent; W5 `DropPolicy.Wait` on an interrupted thread; W6 the app words the logger's own failures; W7 the thread's
   name on SLF4J lines; W8 growing backoff; W9 colour for a format of your own; W10 `log.child("walk")`.
 - Settled, no question: the burst loss of `FileSink` (L4, L5 and the `Wait` recipe in the README), `fields { }` on one
