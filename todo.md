@@ -23,7 +23,7 @@ review reports, and the probes. See its README.
 
 | Part | State |
 |---|---|
-| Hang on a full heap (JVM, Android) | fixed and reviewed once; the findings of two reviews are fixed (2026-12-23), a third review is under way |
+| Hang on a full heap (JVM, Android) | fixed and reviewed once; reviewed three times (2026-12-23), the third found nothing big; full gate green |
 | Same weakness in other places | the worst are fixed, the rest found by reading only (list below) |
 | Order of lines under `Wait` on a full heap | much better: 29 of 200 runs wrong before the last commit, 6 of 200 after |
 | Fields on every line, two forms | built (2026-12-23), docs in `logger/docs/fields.md` |
@@ -87,6 +87,9 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
 - **`awaitFlushed` and `awaitClosed` with no byte of heap free** can still lose the coroutine that calls them, by
   exclusion inside the coroutine library; `full-memory.md` says so. `flush` and `close` are not affected.
 - **`Published.ask`** can set `isRoundLost` late, which only delays an update (by reading).
+- **Two rare ones from the third review, by reading:** on JS and Wasm `runningClose` stays set where making the answer of
+  a close fails twice, so later closes of that sink say `TimedOut` (clear it in `closeHere` when `recover` throws). A
+  failed log call from inside a sink's own write also counts as lost for that sink.
 
 ### How the owner works
 
