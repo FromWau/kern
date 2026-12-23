@@ -118,6 +118,7 @@ public class Logger {
         SENT,
         WARNING,
         WRITING,
+        WROTE,
         FAILED,
         LOOKED,
         FAILING,

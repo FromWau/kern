@@ -1114,11 +1114,7 @@ public class InstalledSink internal constructor(
         }
         owner.failAt?.invoke(Logger.Step.WRITING)
         val error = attempt(call)
-        if (error == null) {
-            batch.isWritten = true
-        } else if (!isAbandoned) {
-            callingSink { failed(error, isWrite = true) }
-        }
+        if (error != null && !isAbandoned) callingSink { failed(error, isWrite = true) }
         if (!endCall(call)) {
             giveUpInSink(batch)
             return true
@@ -1414,11 +1410,15 @@ public class InstalledSink internal constructor(
         if (batches != null) {
             error = writeBatch(batches, if (gapEntry == null) batch.entries else listOf(gapEntry.entry) + batch.entries)
             gapError = error
+            batch.isWritten = error == null
         } else {
             gapError = gapEntry?.let { writeOne(it.entry) }
             val isAbandoned = gapEntry != null && gapError == null && !goOnWith(call, SinkCall.Step.WRITE)
-            error = if (gapError != null || isAbandoned) gapError else writeOne(batch.entries.single())
+            val mayWrite = gapError == null && !isAbandoned
+            error = if (mayWrite) writeOne(batch.entries.single()) else gapError
+            batch.isWritten = mayWrite && error == null
         }
+        owner.failAt?.invoke(Logger.Step.WROTE)
         if (gapEntry != null) gapWritten(gapEntry, gapError)
         error
     }
