@@ -4,6 +4,7 @@ import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.AppendState
 import com.fromwau.kern.fs.FileAccess
 import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.Writer
 import com.fromwau.kern.fs.access
 import com.fromwau.kern.fs.giveAccess
@@ -489,7 +490,9 @@ public class FileSink(
 
     /** Who could reach the log before this sink: a stop in the middle of a roll leaves it at number 1. */
     private fun accessBefore(): FileAccess? {
-        val rolled = if (limit != null) rollCalls.info(number = 1).getOrNull() else null
+        val there = if (limit != null) rollCalls.info(number = 1).getOrNull() else null
+        // Anything but a file there is no log that was rolled.
+        val rolled = there?.takeIf { it.type == FileType.Regular }
         // Its file tells the group too, but may not be this user's to open.
         return rolled?.permissions?.let { rollCalls.openRolled().getOrNull()?.use { it.access() } ?: FileAccess(it) }
     }

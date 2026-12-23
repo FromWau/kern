@@ -3,6 +3,7 @@ package com.fromwau.kern.logger.file
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileInfo
 import com.fromwau.kern.fs.Writer
+import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.delete
 import com.fromwau.kern.fs.deleteRecursively
@@ -240,6 +241,26 @@ abstract class FileRollingPermissionsContract {
             assertEquals(mode, mode(file))
             assertEquals(listOf("before", "hello"), rolled(1).messages())
         }
+    }
+
+    @Test
+    fun `a folder where the rolled log would be does not decide the mode of the first log`() {
+        if (!hasModes) return
+        sink().run {
+            log()
+            close().assertSuccess()
+        }
+        val usual = mode(file)
+        file.delete().assertSuccess()
+        rolled(1).createDirectories().assertSuccess()
+        rolled(1).chmod(0b111_000_000).assertSuccess()
+
+        sink().run {
+            log()
+            close().assertSuccess()
+        }
+
+        assertEquals(usual, mode(file))
     }
 
     @Test
