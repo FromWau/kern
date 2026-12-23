@@ -14,10 +14,14 @@ internal const val DID_NOT_END = "the program did not end"
  */
 internal const val SHORT_STACK = 100_000L
 
+private const val MOST_OF_ERRORS = 500
+
+private data class Child(val process: Process, val output: File, val errors: File)
+
 /**
  * Runs [programs], each a main class and its arguments, side by side in JVMs of their own with [jvmArgs] and at most
  * [heap] of memory. Returns what each printed, in the same order and with `\n` as its line break, or null for one that
- * had to be ended after [limit].
+ * had to be ended after [limit]. One that printed nothing gives its exit code and the start of its standard error.
  */
 internal fun outputsOf(
     programs: List<List<String>>,
@@ -28,25 +32,29 @@ internal fun outputsOf(
 ): List<String?> {
     val children = programs.map { program ->
         val output = File.createTempFile("kern-logger", ".txt")
+        val errors = File.createTempFile("kern-logger", ".err")
         val arguments = program.drop(1).toTypedArray()
         val builder = ProcessBuilder(javaCommand(program.first(), *arguments, jvmArgs = jvmArgs + "-Xmx$heap"))
             .redirectOutput(output)
         val _ = if (withStandardError) {
             builder.redirectErrorStream(true)
         } else {
-            builder.redirectError(ProcessBuilder.Redirect.DISCARD)
+            builder.redirectError(errors)
         }
-        builder.start() to output
+        Child(builder.start(), output, errors)
     }
     return try {
-        children.map { (val child = first, val output = second) ->
-            if (!child.waitFor(limit.inWholeMilliseconds, TimeUnit.MILLISECONDS)) return@map null
-            output.readText().replace(System.lineSeparator(), "\n").ifBlank { "nothing, exit ${child.exitValue()}" }
+        children.map { (val process, val output, val errors) ->
+            if (!process.waitFor(limit.inWholeMilliseconds, TimeUnit.MILLISECONDS)) return@map null
+            output.readText().replace(System.lineSeparator(), "\n").ifBlank {
+                "nothing, exit ${process.exitValue()}: ${errors.readText().trim().take(MOST_OF_ERRORS)}"
+            }
         }
     } finally {
-        children.forEach { (val child = first, val output = second) ->
-            val _ = child.destroyForcibly()
+        children.forEach { (val process, val output, val errors) ->
+            val _ = process.destroyForcibly()
             val _ = output.delete()
+            val _ = errors.delete()
         }
     }
 }

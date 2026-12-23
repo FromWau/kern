@@ -20,6 +20,8 @@ import kotlinx.coroutines.runBlocking
 private const val FINE = "fine"
 private const val NOTHING_ENDED = "nothing ended"
 
+private const val MOST_ROUNDS = 10
+
 /**
  * Ends one method of a logger that is in full use as [DroppedFrames] does, at the place the first argument names,
  * and prints what then no longer works.
@@ -90,10 +92,11 @@ internal object DroppedLoggerFrameProgram {
         val installed = logger.sinks.value.single()
         val log = logger.tag("app")
         repeat(3) {
+            repeat(200_000) { log.i { "warm" } }
+            // Waking the worker has to be compiled as well, which takes this many wakes where few cores are free.
             repeat(200_000) {
+                while (!installed.isAsleep) Thread.onSpinWait()
                 log.i { "warm" }
-                // So that waking the worker is compiled as well.
-                if (it % 10 == 0) while (!installed.isAsleep) Thread.onSpinWait()
             }
             // The JIT compiles beside this.
             Thread.sleep(300)
@@ -139,8 +142,22 @@ private enum class EndedAt(val endsOnEveryJdk: Boolean) {
 class DroppedFrameJvmTest {
     private val leavesOutMore = Runtime.version().feature() >= 21
 
-    /** Runs a program twice for each of [places], in one of which at least a method must have ended. */
+    /**
+     * Runs two programs for each of [places], and two more for each where no method ended: on a busy machine the JIT
+     * leaves nothing out at a place in many of them, and such a run says nothing about the logger.
+     */
     private fun assertGoesOn(vararg places: EndedAt) {
+        var untested = places.toList()
+        repeat(MOST_ROUNDS) {
+            if (untested.isEmpty()) return
+            val ended = endedIn(untested)
+            untested = untested.filter { (leavesOutMore || it.endsOnEveryJdk) && it !in ended }
+        }
+        assertEquals(emptyList(), untested, "no method ended there, so nothing was tested")
+    }
+
+    /** Those of [places] where a method ended in one of two programs, none of which may find anything wrong. */
+    private fun endedIn(places: List<EndedAt>): Set<EndedAt> {
         val runs = places.flatMap { listOf(it, it) }
 
         val outputs = outputsOf(
@@ -152,9 +169,7 @@ class DroppedFrameJvmTest {
         ).map { it?.trim() }
 
         assertEquals(emptyList(), outputs.filterNot { it == FINE || it == NOTHING_ENDED })
-        val ended = runs.filterIndexed { index, _ -> outputs[index] == FINE }.toSet()
-        val untested = places.filter { (leavesOutMore || it.endsOnEveryJdk) && it !in ended }
-        assertEquals(emptyList(), untested, "no method ended there, so nothing was tested")
+        return runs.filterIndexed { index, _ -> outputs[index] == FINE }.toSet()
     }
 
     @Test
