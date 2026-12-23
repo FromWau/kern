@@ -9,8 +9,8 @@ internal const val DID_NOT_END = "the program did not end"
 
 /**
  * A stack for a thread on which the first use of a logger has room to have another thread load it, and too little to
- * load it there. Windows gives it 128 KB, of which the JVM keeps 48 to itself. Elsewhere the JVM raises it to about
- * 136 KB on x64 and keeps 96.
+ * load it there. On x64, Windows gives it 128 KB, of which the JVM keeps up to 48 to itself. Elsewhere the JVM raises
+ * it to about 136 KB there and keeps 96.
  */
 internal const val SHORT_STACK = 100_000L
 

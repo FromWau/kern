@@ -483,7 +483,8 @@ class ColdStackOverflowJvmTest {
 
         val SMALL_STACKS = listOf(SHORT_STACK, 180_000L, 300_000L)
 
-        // Windows gives a thread 64 KB for it, of which the JVM keeps 48 to itself. Elsewhere the JVM raises it.
+        // Windows gives a thread 64 KB for it, less than the first use needs beside what the JVM keeps to itself.
+        // Elsewhere the JVM raises it, and the first use works.
         const val TINY_STACK = 16_000
     }
 }

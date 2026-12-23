@@ -229,15 +229,20 @@ a class that first loads without room can stay broken until the process ends. Wh
   breaks none of it. The call waits for that, as a rule two or three tenths of a second and at most 5 seconds.
 - If that makes your app start too slowly, touch `Log` once on a background thread as the app starts. Your main thread
   then waits only if it logs before that is done.
-- Where the stack is small or nearly full there, it throws a `StackOverflowError` with less than about 15 KB left, or
-  while the caller holds a lock that the loading needs. On Windows a thread made with a stack of 64 KB or less may have
-  no more than that from its start, as the JVM keeps 48 KB of it to itself. Give a thread that may log first 128 KB.
+- Where the stack is small or nearly full there, it throws a `StackOverflowError` with less than about 25 KB left, or
+  while the caller holds a lock that the loading needs. Making a `Logger` of your own throws it with less than about
+  45 KB left, and not only the first time.
+- The JVM keeps part of each thread's stack to itself, so give a thread that may be the first to use `Log`, or that
+  makes a `Logger`, a stack of 256 KB or more. On Windows a thread made with 64 KB or less always throws when it is the
+  first to use `Log`. Once another thread has used `Log`, it can log.
 - On JS and Wasm it throws when less than about a tenth of the stack is left.
 
 **What can break for good,** until the process ends:
 
 - `Log` itself on the JVM and Android, in rare cases, when hardly more than those 8 MB are free at its very first use or
   other threads keep filling the memory during it. Each use of it then throws.
+- Any class of a jar that the JVM first opens on a full stack, whether the logger or your own code needs it: the JDK may
+  not look into that jar again. When it is one the logger needs, each use of `Log` throws.
 - `LogFormat`, and with it every logger, when code names it on a full stack before the program has made any logger.
 - A class of `kotlin.time` that your program first used on a full stack or memory before it made any logger. On the JVM
   and Android entries then carry the year 1970, or no logger can be made and each use of `Log` throws. On JS, where a
