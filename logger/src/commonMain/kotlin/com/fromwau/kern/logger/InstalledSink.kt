@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -69,7 +70,7 @@ internal enum class ThrowSource { WORKER, RENDERING, TRANSFORM, TRANSFORMED_FIEL
 
 private val SIGNAL_PAUSE: Duration = 1.milliseconds
 
-private val FAILED_WORKER_PAUSE: Duration = 100.milliseconds
+private val FAILURE_PAUSE: Duration = 100.milliseconds
 
 /**
  * How much longer than its own timeout a call of a removed [SuspendingSink] may run: its cancelling must come first, on
@@ -495,18 +496,18 @@ public class InstalledSink internal constructor(
             recoverFrom(thrown)
         } finally {
             // What fails each time, the recovery included, must not keep a processor busy.
-            sleep(bed) { pauseOn(bed) }
+            sleep(bed) { pauseAfterFailure { asleepOn.load() !== bed } }
         }
     }
 
     /**
-     * Waits out [FAILED_WORKER_PAUSE], unless another worker takes the place of the one on [bed]. Without a delay where
-     * a thread can wait: a full heap may have ended the one thread that ends every delay, for good.
+     * Waits out [FAILURE_PAUSE], or until [isOver]. Without a delay where a thread can wait: a full heap may have ended
+     * the one thread that ends every delay, for good.
      */
-    private suspend fun pauseOn(bed: Mailbox<Unit>) {
-        if (!hasThreads) return delay(FAILED_WORKER_PAUSE)
-        val end = TimeSource.Monotonic.markNow() + FAILED_WORKER_PAUSE
-        parkUntil(currentParkableThread(), end) { asleepOn.load() !== bed }
+    private suspend fun pauseAfterFailure(isOver: () -> Boolean) {
+        if (!hasThreads) return delay(FAILURE_PAUSE)
+        val end = TimeSource.Monotonic.markNow() + FAILURE_PAUSE
+        parkUntil(currentParkableThread(), end, isOver)
     }
 
     private fun recoverFrom(thrown: Throwable) {
@@ -1377,16 +1378,29 @@ public class InstalledSink internal constructor(
         removal: Long,
         starts: Mailbox<Unit>,
     ) {
+        val job = currentCoroutineContext().job
+        var hasFailed = false
         while (true) {
-            val draining = currentLife as? Life.Running.Draining
-            if (draining?.removal != removal) return
-            val call = draining.call
-            if (call == null) {
-                starts.take()
-                continue
+            try {
+                if (hasFailed) pauseAfterFailure { !job.isActive }
+                hasFailed = false
+                val draining = currentLife as? Life.Running.Draining
+                if (draining?.removal != removal) return
+                val call = draining.call
+                if (call == null) {
+                    owner.failAt?.invoke(Logger.Step.WATCHING)
+                    starts.take()
+                    continue
+                }
+                val left = lifeLock.withLock { timeout - call.started.elapsedNow() }
+                if (left.isPositive()) delay(left) else if (abandonIfRunning(call, timeout, removal)) return
+            } catch (e: Throwable) {
+                job.ensureActive()
+                // It broke while letting go of the sink, and there is nothing left to watch.
+                if ((currentLife as? Life.Running.Draining)?.removal != removal) throw e
+                // As on a full heap. A sink nobody watches would hold up each flush once a call hangs.
+                hasFailed = true
             }
-            val left = lifeLock.withLock { timeout - call.started.elapsedNow() }
-            if (left.isPositive()) delay(left) else if (abandonIfRunning(call, timeout, removal)) return
         }
     }
 

@@ -127,6 +127,7 @@ public class Logger {
         RESUMING,
         REPLACING,
         SIGNALLING,
+        WATCHING,
     }
 
     /** Runs in a log call after it joined the list in force, before it offers, so a test can change the list then. */

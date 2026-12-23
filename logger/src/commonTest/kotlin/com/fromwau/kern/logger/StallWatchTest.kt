@@ -7,9 +7,12 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.update
 import kotlinx.coroutines.CompletableDeferred
@@ -24,6 +27,7 @@ class StallWatchTest {
 
     @AfterTest
     fun cleanup() {
+        logger.failAt = null
         val _ = isOpen.complete(Unit)
         isHoldingWorkers.value = false
         isHoldingWatches.value = false
@@ -53,31 +57,29 @@ class StallWatchTest {
         return piece.block
     }
 
-    @Test
-    fun `a call into a sink removed twice wakes the watch of the last removal`() = runTest {
+    private val isHanging = atomic(false)
+    private val remote = SendRecorder(
+        onFailure = SinkFailure.Retry(10.minutes),
+        batch = 1,
+        gather = Duration.ZERO,
+    ) { _, _ ->
+        if (isHanging.value) isOpen.await()
+        if (isHanging.value) null else refused
+    }
+
+    /** Adds [remote] with an entry that waits for its retry, and holds every piece from then on. */
+    private suspend fun addRetrying(): InstalledSink {
         logger.workerDispatcher = { Holding(sinkDispatcher()) }
-        val isHanging = atomic(false)
-        val remote = SendRecorder(
-            onFailure = SinkFailure.Retry(10.minutes),
-            batch = 1,
-            gather = Duration.ZERO,
-        ) { _, _ ->
-            if (isHanging.value) isOpen.await()
-            if (isHanging.value) null else refused
-        }
         val installed = logger.addOrFail(remote.sink)
         logger.tag("app").i { "retried" }
         eventually { installed.isAsleep && installed.health.value.failures == 1L }
-
         isHoldingWorkers.value = true
         isHoldingWatches.value = true
-        logger.removeOrFail(remote.sink)
-        runHeldWatch()
-        assertSame(installed, logger.addOrFail(remote.sink))
-        val lateEndOfFirst = takeHeldWatch()
-        logger.removeOrFail(remote.sink)
-        runHeldWatch()
-        lateEndOfFirst.run()
+        return installed
+    }
+
+    /** Has the worker of the removed [remote] send again, in a call that hangs, and waits for the watch to wake. */
+    private suspend fun assertHangingCallWakesWatch() {
         isHanging.value = true
         isHoldingWorkers.value = false
         held.value.forEach { it.behind.dispatch(EmptyCoroutineContext, it.block) }
@@ -85,5 +87,36 @@ class StallWatchTest {
 
         eventually { remote.sent.size > 1 }
         eventually { held.value.any { it.isOfWatch } }
+    }
+
+    @Test
+    fun `a call into a sink removed twice wakes the watch of the last removal`() = runTest {
+        val installed = addRetrying()
+        logger.removeOrFail(remote.sink)
+        runHeldWatch()
+        assertSame(installed, logger.addOrFail(remote.sink))
+        val lateEndOfFirst = takeHeldWatch()
+        logger.removeOrFail(remote.sink)
+        runHeldWatch()
+        lateEndOfFirst.run()
+
+        assertHangingCallWakesWatch()
+    }
+
+    @Test
+    fun `a watch whose wait failed looks again and is woken by the next call`() = runTest {
+        val _ = addRetrying()
+        val looks = atomic(0)
+        logger.failAt = { if (it == Logger.Step.WATCHING && looks.incrementAndGet() == 1) error("full") }
+        logger.removeOrFail(remote.sink)
+        val removed = TimeSource.Monotonic.markNow()
+        eventually {
+            if (held.value.any { it.isOfWatch }) runHeldWatch()
+            looks.value == 2
+        }
+        // Less than the pause, as a timer may fire a little early. Without one the watch would spin on a full heap.
+        assertTrue(removed.elapsedNow() > 50.milliseconds)
+
+        assertHangingCallWakesWatch()
     }
 }
