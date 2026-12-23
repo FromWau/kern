@@ -60,6 +60,8 @@ nothing.
   [personal data](../README.md#changing-or-skipping-entries) yourself.
 - `StdoutSink` and `StderrSink` do not exist there, so common code that names one does not compile for iOS.
 - [`FileSink`](../../logger-file/README.md), [`SentrySink`](../../logger-sentry/README.md) and sinks of your own do.
+  `SentrySink` sends from there once your app
+  [links Sentry's Apple framework](../../logger-sentry/README.md#where-it-sends).
 
 A macOS app logs the same way. A macOS command line tool has standard output as its `PlatformSink`, and both console
 sinks.

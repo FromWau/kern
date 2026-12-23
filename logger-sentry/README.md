@@ -35,8 +35,8 @@ fun main() {
 
 `onError` comes from [`kern:result`](../result/README.md#consuming-one).
 
-**Targets:** JVM, Android, linuxX64, js, wasmJs. Sentry only sends from Android and the JVM. See
-[where it sends](#where-it-sends).
+**Targets:** JVM, Android, linuxX64, js, wasmJs. A release also has iosArm64, iosSimulatorArm64, macosArm64, linuxArm64
+and mingwX64. Sentry only sends from Android, the JVM, iOS and macOS. See [where it sends](#where-it-sends).
 
 The rest of this page covers where Sentry sends, the three destinations, grouping into issues, consent and
 testing.
@@ -64,8 +64,12 @@ dependencies {
 
 ## Where it sends
 
-Sentry's SDK sends from Android and the JVM. On Linux it does nothing.
+Sentry's SDK sends from Android, the JVM, iOS and macOS. On Linux and Windows native, js and wasmJs it does nothing.
 `SentrySink.sendsHere` says whether it sends on this target.
+
+On iOS and macOS the SDK calls Sentry's Apple framework, which your app must link. kern does not bring it:
+[Sentry's guide](https://docs.sentry.io/platforms/kotlin-multiplatform/) says how to add it. kern compiles this module
+for Apple but runs none of its tests there.
 
 Add the sink only while Sentry runs, as [consent](#consent) shows. Then nothing fails.
 
