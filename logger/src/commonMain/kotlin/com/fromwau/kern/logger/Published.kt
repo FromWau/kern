@@ -74,7 +74,7 @@ internal class Published<T>(
             collector.emit(last.value)
             while (true) {
                 val version = shown.take()
-                // Receiving a value already there does not look for a cancellation.
+                // Taking a value already there does not look for a cancellation.
                 currentCoroutineContext().ensureActive()
                 if (version.number <= last.number) continue
                 val isNew = version.value != last.value

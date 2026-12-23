@@ -46,7 +46,7 @@ internal fun useEverythingOnce() {
     val _ = unseen.close(1.seconds)
     val _ = unseen.configure { LoggerConfig(emptyList()) }
     runBlocking { val _ = withTimeoutOrNull(1.seconds) { unseen.draining.first { it.isEmpty() } } }
-    // What a full queue, a transform that throws and a second logger need.
+    // What a full queue, a transform that throws and the making of Log need.
     val _ = listOf(Offered.Outcome.Dropped, Offered.Outcome.DroppedFirst, Offered.Outcome.DroppedAtEnd)
     val _ = ThrowSource.TRANSFORM
     val _ = LogLock.lock
