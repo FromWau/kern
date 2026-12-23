@@ -109,19 +109,27 @@ internal class ListedSpelling(
         val listed = listing?.listedAs(name, this, heedsCase, byEach = matters)
         if (listing != null && listed != null) {
             val listedBefore = before?.alikeFirst(name)?.firstOrNull {
-                val itsName = listing.listedAs(it, this, heedsCase, byEach = comparesAll && it == same)
-                itsName == listed && statusOrNull(it) != null
+                val byEach = comparesAll && it == same || mustTell && it !in listing && it.mayBeBeyondCase(listed)
+                listing.listedAs(it, this, heedsCase, byEach) == listed && statusOrNull(it) != null
             }
+            // The root is spelled before anything is known to be left out, so its name may be one that nothing told.
+            val isUntoldBefore = mustTell && listedBefore == null && before?.alikeFirst(name).orEmpty().any {
+                it !in listing && it.mayBeBeyondCase(listed) && statusOrNull(it) != null &&
+                    listing.namesWithKeyOf(it, ::keyOrNull).isEmpty()
+            }
+            if (isUntoldBefore) throw untold(at.entry(name))
             return listedBefore ?: listed
         }
 
         val among = nameAmong(name, same, before, listing)
         if (!matters) return among ?: name
         if (among == null || tellsAll && among == name && isListedOtherwise(name, listing)) {
-            throw NameUntold(FileError.Inaccessible(at.entry(name), SystemCause.Other, null))
+            throw untold(at.entry(name))
         }
         return among
     }
+
+    private fun untold(path: Path) = NameUntold(FileError.Inaccessible(path, SystemCause.Other, null))
 
     /** Whether [name] is not there. Where it cannot be looked up, the listing may still tell. */
     private fun FolderAsked.isMissing(name: OsString): Boolean = try {
@@ -585,6 +593,10 @@ private fun OsString.mayReadAs(other: OsString): Boolean {
     return agree { text -> text.takeWhile { it.code < 0x80 } } &&
         agree { text -> text.reversed().takeWhile { it.code < 0x80 } }
 }
+
+/** Whether some file system may take this for [other] by more than the case of ASCII letters. */
+private fun OsString.mayBeBeyondCase(other: OsString): Boolean =
+    !(differsOnlyInCase() && other.differsOnlyInCase()) && mayReadAs(other)
 
 /** Whether this may be [other] with an accent composed otherwise. Neither form of an accent is in ASCII. */
 private fun OsString.mayDifferInAccent(other: OsString): Boolean =

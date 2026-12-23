@@ -192,6 +192,40 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     }
 
     @Test
+    fun `a root that is not listed as spelled reads nothing excluded where each spelling has a key`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!hasKeys) return println(NO_KEYS)
+        val folder = above / "übung"
+        createDirectoriesRaw(folder)
+        val file = (folder / "F").writeRaw("übung/F")
+        val short = "ÜBUN~1"
+
+        fun system() = system(aliases = mapOf(short to "übung"), numberedAs = { it })
+        fun without(
+            exclude: Path,
+            from: String,
+        ) = read(system(), Symlinks.Inside, setOf(exclude), from = above / from)
+
+        // The size and the times tell a name in another case, and nothing a short one.
+        assertEquals(Ok(emptySet()), without(file, from = "ÜBUNG"))
+        assertEquals(Ok(emptySet()), without(above / "ÜBUNG" / "F", from = "übung"))
+        assertEquals(file, without(file, from = short).assertError<FileError.Inaccessible>().path)
+        val byShort = above / short / "F"
+        assertEquals(byShort, without(byShort, from = "übung").assertError<FileError.Inaccessible>().path)
+        for (from in listOf("ÜBUNG", "übung")) {
+            assertEquals(Ok(setOf("übung/F")), without(above / "Beside" / "in", from), "nothing excluded is $from")
+        }
+
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        links.make(folder / "toF", Path("..", "übung", "F"))
+        for (from in listOf("ÜBUNG", short)) {
+            val steps = (above / from).walkTopDownWith(system(), Symlinks.Anywhere, setOf(above / from / "F"))
+            val read = steps.assertSuccess().mapNotNull { (it as? Result.Success)?.value as? WalkEntry.File }
+            assertEquals(emptyList(), read.map { it.relative }.toList(), "a link beside $from")
+        }
+    }
+
+    @Test
     fun `a listed name with a tilde is left out as itself where its folder heeds case`() {
         if (!canHold) return println(NO_FOLDER_HELD)
         if (ignoresCaseIn(dir)) return println("skipped: names differing in case are one file here")

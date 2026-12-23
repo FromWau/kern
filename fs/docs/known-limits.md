@@ -62,6 +62,9 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   an excluded one there has an ASCII letter, or where the folder ignores case. On macOS and iOS native it is read in a
   folder that ignores case, unless it has no inode of its own, or the size and the times of an excluded file there whose
   name could be the same one: what both have in ASCII at the start and at the end agrees but for case.
+- The call also fails where the name the root was given by is not listed, no listed entry has its inode, and an
+  `exclude` or a folder above one could be the same: by a short name, or beyond ASCII where the size and the times do
+  not tell.
 - In a folder above the root that you may search but not list, and that ignores case, the call fails on an `exclude`
   whose name could in that way be the one on the path to the root, if both folders have one size and one set of times.
   Two folders made right after each other mostly have the same times on Linux and Android.
