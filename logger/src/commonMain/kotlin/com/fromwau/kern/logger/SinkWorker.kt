@@ -15,7 +15,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 
-private val FAILURE_PAUSE: Duration = 100.milliseconds
+// Worked out at each use, as an initializer would first run after a failure, and a full heap can break it for good.
+private inline val FAILURE_PAUSE: Duration get() = 100.milliseconds
 
 /**
  * What a [SinkWorker] needs of its sink. All of it runs in the worker that sleeps on the given bed, which waits only in

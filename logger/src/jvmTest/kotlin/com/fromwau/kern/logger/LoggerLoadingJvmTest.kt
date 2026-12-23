@@ -7,6 +7,7 @@ import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
 import java.io.FileDescriptor
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.system.exitProcess
 import kotlin.test.Test
@@ -74,7 +75,7 @@ internal object LoggerLoadingProgram {
             delay(5.seconds)
             Ok(Unit)
         }
-        check("nothing", written.get() == 0)
+        check("nothing", written.get() == 0 && Logger.Step.entries.isNotEmpty())
         Thread.sleep(1)
         runBlocking { delay(1.milliseconds) }
 
@@ -97,6 +98,15 @@ internal object LoggerLoadingProgram {
         isRefusing = false
         val _ = logger.flush(5.seconds)
         logger.mend()
+        // As a full heap does, which is what fails a worker.
+        val isDue = AtomicBoolean(true)
+        logger.failAt = { step ->
+            if (step == Logger.Step.TAKEN && isDue.compareAndSet(true, false)) throw IllegalStateException("for a test")
+        }
+        log.i { "lost with its worker" }
+        val _ = logger.flush(5.seconds)
+        logger.failAt = null
+        check("a worker that fails", !isDue.get())
         val _ = logger.configure { config -> config.copy(sinks = config.sinks.drop(1)) }
         val _ = runBlocking { logger.awaitFlushed(5.seconds) }
         val _ = logger.close(5.seconds)
