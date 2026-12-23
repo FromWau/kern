@@ -134,14 +134,16 @@ public sealed interface SinkFailure {
      * The entry is lost to this sink and counted in [SinkHealth.dropped], and so is every entry that reaches the
      * worker during the next [backoff], one second by default, without calling the sink. The next entry written is
      * preceded by a warning saying how many were dropped, at most one such warning a second; a close writes one still
-     * pending.
+     * pending. Made without a [backoff] before the first logger, it loads what a logger needs, as a [PlatformSink]
+     * does.
      */
     public data class Drop(val backoff: Duration = defaultBackoff()) : SinkFailure
 
     /**
      * The entry stays first in line and the worker tries it again after [backoff], one second by default, by itself,
      * until it is written; later entries wait behind it, and past [LogSink.capacity] give way by [LogSink.drop]. A
-     * flush or close cuts the backoff short. For a destination where every entry matters, such as a log file.
+     * flush or close cuts the backoff short. For a destination where every entry matters, such as a log file. Made
+     * without a [backoff] before the first logger, it loads what a logger needs, as a [PlatformSink] does.
      */
     public data class Retry(val backoff: Duration = defaultBackoff()) : SinkFailure
 }
