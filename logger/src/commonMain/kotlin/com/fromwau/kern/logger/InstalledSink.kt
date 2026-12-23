@@ -166,6 +166,9 @@ public class InstalledSink internal constructor(
     private var wake = Mailbox<Unit>()
     private val asleepOn = AtomicReference<Mailbox<Unit>?>(null)
 
+    // Held by whoever puts a new worker in the place of one, with nothing else locked under it.
+    private val placeLock = Lock()
+
     // What the worker failed with and has not recovered from, for whichever worker goes on.
     @Volatile
     private var workerFailure: Throwable? = null
@@ -195,7 +198,7 @@ public class InstalledSink internal constructor(
     private var retryWaiting: Batch? = null
     private val takenFromRetry = mutableListOf<Batch>()
 
-    // Guards life, every read of it included, the open lists, the stall watch and a worker's replacement.
+    // Guards life, every read of it included, the open lists and the stall watch.
     private val lifeLock = Lock()
     private var life: Life = Life.Running.Active(call = null)
     private var removals = 0L
@@ -332,7 +335,7 @@ public class InstalledSink internal constructor(
         owner.failAt?.invoke(Logger.Step.MENDING)
         val next = Mailbox<Unit>()
         // Both fields in one step, or two calls at once could leave wake with a worker that asleepOn no longer has.
-        val old = lifeLock.withLock {
+        val old = placeLock.withLock {
             asleepOn.load()?.takeIf { asleepOn.compareAndSet(it, next) }?.also {
                 owner.failAt?.invoke(Logger.Step.REPLACING)
                 wake = next
