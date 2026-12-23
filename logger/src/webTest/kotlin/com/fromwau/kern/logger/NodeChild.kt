@@ -13,16 +13,24 @@ internal val childOf: String
 
 /**
  * Runs only the tests of [testClass] in a Node.js process of its own, where [childOf] is [name], for at most 20
- * seconds. Returns what it printed, or why it did not end well.
+ * seconds, with a stack of [stackKilobytes], or the usual one for null. Returns what it printed, or why it did not
+ * end well.
  */
-internal fun runInChild(name: String, testClass: String): ChildResult {
+internal fun runInChild(
+    name: String,
+    testClass: String,
+    stackKilobytes: Int? = null,
+): ChildResult {
     // The exit code, a line break and the output, as one text passes to Kotlin/JS and Kotlin/Wasm alike.
-    val result = spawn(CHILD, name, testClass)
+    val result = spawn(CHILD, name, testClass, stackKilobytes?.let { "--stack-size=$it" }.orEmpty())
     return ChildResult(result.substringBefore('\n').toIntOrNull(), result.substringAfter('\n'))
 }
 
 /** [exitCode] is null for a process that had to be ended. */
-internal data class ChildResult(val exitCode: Int?, val output: String)
+internal data class ChildResult(val exitCode: Int?, val output: String) {
+    /** The runner of Kotlin/Wasm exits with 0 after a failed test too, and only prints that it failed. */
+    val hasFailed: Boolean get() = exitCode != 0 || "testFailed" in output
+}
 
 private fun variable(name: String): String = js("(globalThis.process.env[name] || '')")
 
@@ -31,13 +39,14 @@ private fun spawn(
     variable: String,
     name: String,
     test: String,
+    nodeOption: String,
 ): String = js(
     """(() => {
         const process = globalThis.process;
         const runner = process.argv.length > 1
             ? [...process.argv.slice(1), '--include', '*.' + test + '.*']
             : ['../../node_modules/mocha/bin/mocha.js', 'kotlin/kern-logger-test.js', '--grep', test];
-        const args = [...process.execArgv, ...runner];
+        const args = [...process.execArgv, ...(nodeOption ? [nodeOption] : []), ...runner];
         const options = { env: { ...process.env, [variable]: name }, timeout: 20000, encoding: 'utf8' };
         const child = process.getBuiltinModule('child_process').spawnSync(process.execPath, args, options);
         return child.status + '\n' + child.stdout + child.stderr;

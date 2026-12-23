@@ -17,23 +17,29 @@ import kotlinx.coroutines.runBlocking
  * of the coroutine library that ends them. It waits for a sink whose write hangs.
  */
 internal object DeadDelayProgram {
+    /**
+     * To be called before any coroutine: the library only starts a thread while it knows of none, and only a thread it
+     * started makes it forget the one it has. So a dead one that comes first stays for good, while a live one goes on
+     * ending delays, whatever stands in its place.
+     */
     private fun endEveryDelay() {
         val dead = thread {}
         dead.join()
         val executor = Class.forName("kotlinx.coroutines.DefaultExecutor")
         val field = executor.getDeclaredField("_thread")
         field.isAccessible = true
+        check(field.get(null) == null) { "a delay came first" }
         field.set(null, dead)
     }
 
     @JvmStatic
     fun main(args: Array<String>) {
+        endEveryDelay()
         val hanging = SuspendingSink("hanging") { _, _ ->
             CompletableDeferred<Unit>().await()
             Ok(Unit)
         }
         Log.configure { LoggerConfig(listOf(ConfiguredSink(hanging))) }.assertSuccess()
-        endEveryDelay()
         val waiter = thread(isDaemon = true) { runBlocking(sinkDispatcher()) { delay(1.milliseconds) } }
         waiter.join(500)
         check(waiter.isAlive) { "delays still end" }

@@ -132,17 +132,18 @@ public enum class Timestamp {
 public sealed interface SinkFailure {
     /**
      * The entry is lost to this sink and counted in [SinkHealth.dropped], and so is every entry that reaches the
-     * worker during the next [backoff], without calling the sink. The next entry written is preceded by a warning
-     * saying how many were dropped, at most one such warning a second; a close writes one still pending.
+     * worker during the next [backoff], one second by default, without calling the sink. The next entry written is
+     * preceded by a warning saying how many were dropped, at most one such warning a second; a close writes one still
+     * pending.
      */
-    public data class Drop(val backoff: Duration = 1.seconds) : SinkFailure
+    public data class Drop(val backoff: Duration = defaultBackoff()) : SinkFailure
 
     /**
-     * The entry stays first in line and the worker tries it again after [backoff], by itself, until it is
-     * written; later entries wait behind it, and past [LogSink.capacity] give way by [LogSink.drop]. A flush or
-     * close cuts the backoff short. For a destination where every entry matters, such as a log file.
+     * The entry stays first in line and the worker tries it again after [backoff], one second by default, by itself,
+     * until it is written; later entries wait behind it, and past [LogSink.capacity] give way by [LogSink.drop]. A
+     * flush or close cuts the backoff short. For a destination where every entry matters, such as a log file.
      */
-    public data class Retry(val backoff: Duration = 1.seconds) : SinkFailure
+    public data class Retry(val backoff: Duration = defaultBackoff()) : SinkFailure
 }
 
 /**
@@ -182,4 +183,10 @@ public sealed interface DropPolicy {
      * @param max finite and not negative, or [Logger.configure] refuses the sink.
      */
     public data class Wait(val max: Duration) : DropPolicy
+}
+
+/** One second. As the default of every sink, it is what a sink made on a full stack loads first. */
+private fun defaultBackoff(): Duration {
+    if (!hasMadeLogger) makeRoomForLogger()
+    return 1.seconds
 }
