@@ -12,7 +12,11 @@ import kotlin.js.js
  */
 private const val LOADING_LEVELS = 1000
 
-internal actual val overflowThrows: Boolean get() = true
+// Two of these levels take what one of the other does on JS.
+internal actual fun isRoomChecked(depth: Int): Boolean {
+    requireLevels(2 * depth)
+    return true
+}
 
 internal actual fun makeRoomForLog(): Unit = requireLevels(LOADING_LEVELS)
 
@@ -25,8 +29,23 @@ internal actual fun makeRoomForThrow(): Unit = requireLevels(LOADING_LEVELS)
 internal actual fun makeRoomForRendering(): Unit = requireLevels(LOADING_LEVELS)
 
 /**
- * Fails here unless the stack has room for [count] calls. They are JavaScript on Wasm too: one takes 88 bytes, or 64
- * once compiled, while a level of [requireStackRoom] on Wasm shrinks to a fraction, until 1500 of them were too few.
+ * Fails here unless the stack has room for [count] calls. They are JavaScript on Wasm too: one takes 64 to 106 bytes,
+ * by the version of Node.js and whether it is compiled yet, while a level in Kotlin/Wasm shrinks to a fraction as it is
+ * compiled, until 1500 of them were too few.
  */
-internal fun requireLevels(count: Int): Unit =
-    js("{ const level = (left) => left === 0 ? 0 : 1 + level(left - 1); level(count); }")
+internal fun requireLevels(count: Int) {
+    // Not the engine's error, which Kotlin/Wasm cannot catch.
+    if (!hasLevels(count)) throw IllegalStateException("the stack is nearly full")
+}
+
+private fun hasLevels(count: Int): Boolean = js(
+    """(() => {
+        const level = (left) => left === 0 ? 0 : 1 + level(left - 1);
+        try {
+            level(count);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    })()""",
+)

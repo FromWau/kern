@@ -22,7 +22,7 @@ private const val LOADING_STACK = 1024 * 1024L
 /** Loading takes a quarter of a second in a new JVM. */
 private const val LOADING_MILLIS = 5_000L
 
-internal actual val overflowThrows: Boolean get() = true
+internal actual fun isRoomChecked(depth: Int): Boolean = false
 
 @Volatile
 private var loading: LoadingThread? = null

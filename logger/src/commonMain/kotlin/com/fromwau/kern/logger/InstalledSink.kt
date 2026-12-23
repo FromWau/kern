@@ -731,9 +731,13 @@ public class InstalledSink internal constructor(
      * Writes everything [wait] covers on the calling thread, which cannot wait for the worker, until [deadline]; null
      * once it is written or dropped, or why not. A write failing under [SinkFailure.Retry] is tried once more at once;
      * failing again it ends this, and its entries wait for the worker's next retry. A suspending sink is left to its
-     * worker, which [beginWait] woke.
+     * worker, which [beginWait] woke, and so is any other when the caller's stack is nearly full.
      */
-    internal fun writeHere(wait: Wait, deadline: TimeMark): Pending? {
+    internal fun writeHere(wait: Wait, deadline: TimeMark): Pending? =
+        if (isSettled(wait.target) || hasRoomToWrite()) writeUnchecked(wait, deadline) else Pending.TimedOut(queued)
+
+    /** [writeHere] once there is room, as a second look a call deeper could find too little and lose the queue. */
+    private fun writeUnchecked(wait: Wait, deadline: TimeMark): Pending? {
         // TODO: relies on Kotlin/JS and Kotlin/Wasm running on one thread, so nothing else writes at the same moment;
         //  check it again when Kotlin/Wasm gets threads that share objects.
         // The sink's handle before this one may still be calling it.
@@ -775,7 +779,9 @@ public class InstalledSink internal constructor(
         return scope.async(sinkDispatcher()) {
             val drained = awaitDrained(wait, deadline, retryFailureEndsWait = false) == null
             // Without the limits below, which another sink's write could use up on the one thread there is.
-            if (!hasThreads && suspending == null) return@async closeHere(wait, deadline, once, callers)
+            if (!hasThreads && suspending == null) {
+                return@async closeHere(wait, deadline, once, callers, isOnCallersStack = false)
+            }
             if (!drained) beforeGivingUp()
             val givenUp = if (drained) null else giveUpQueue(wait) { target -> awaitSettled(target, deadline) }
             beforeCloseCall()
@@ -791,24 +797,35 @@ public class InstalledSink internal constructor(
         }
     }
 
+    /** Whether what a sink's first write or close loads fits on the caller's stack, which the worker's always does. */
+    private fun hasRoomToWrite(): Boolean = try {
+        makeRoomForRendering()
+        true
+    } catch (_: Throwable) {
+        false
+    }
+
     /**
      * [startClosing] where a thread cannot wait: writes and closes on this one. For a suspending sink that is left to
      * [startClosing] itself, behind the caller's back: what it has not sent is reported as pending, goes out while the
      * program runs, and is dropped at [deadline], since a sink that goes on failing would keep Node running for ever.
+     * Any other sink is left to it too when the caller's stack is nearly full.
      */
     internal fun closeHere(
         wait: Wait,
         deadline: TimeMark,
         once: Boolean,
         callers: List<InstalledSink>,
+        isOnCallersStack: Boolean = true,
     ): CloseEnd {
-        if (suspending != null) {
+        if (suspending != null || isOnCallersStack && !hasRoomToWrite()) {
+            requireStackRoom()
             // A wait of its own, as cutting off this one says that nobody gives up on anything any more.
             val rest = Wait(this, wait.target, wait.writesBegun, wait.closeDrops)
             val _ = startClosing(rest, deadline, once, callers)
-            return if (queued == 0) CloseEnd(this, failure = null) else cutOff(wait)
+            return if (suspending != null && queued == 0) CloseEnd(this, failure = null) else cutOff(wait)
         }
-        val drained = isSettled(wait.target) || writeHere(wait, deadline) == null
+        val drained = isSettled(wait.target) || writeUnchecked(wait, deadline) == null
         if (!drained) {
             val _ = giveUpQueue(wait) {}
         }

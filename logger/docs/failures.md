@@ -220,8 +220,9 @@ use `Log` once as your program starts, such as to configure it, and end the prog
 - On Kotlin/Native a full memory or a full stack ends the process, in the logger as anywhere. Give a thread that logs
   128 KB of stack or more.
 
-**The first use** of a logger, of `Log`, of a built-in sink or of a format looks for room before it loads anything, since
-a class that first loads without room can stay broken until the process ends. Where there is too little, the first use of
+**The first use** of a logger, of `Log`, of a built-in sink, of a format or of `SinkFailure.Drop()` or `Retry()` without
+a backoff looks for room before it loads anything, since a class that first loads without room can stay broken until the
+process ends. Where there is too little, the first use of
 `Log` throws, the first entry is counted as lost, and a later use works:
 
 - On the JVM and Android it needs 8 MB of free memory for a moment, or it throws an `OutOfMemoryError`. A thread of the
@@ -235,7 +236,11 @@ a class that first loads without room can stay broken until the process ends. Wh
 - The JVM keeps part of each thread's stack to itself, so give a thread that may be the first to use `Log`, or that
   makes a `Logger`, a stack of 256 KB or more. On Windows a thread made with 64 KB or less always throws when it is the
   first to use `Log`. Once another thread has used `Log`, it can log.
-- On JS and Wasm it throws when less than about a tenth of the stack is left.
+- On JS and Wasm it throws with less than about 100 KB of stack left, a tenth of what Node.js gives. `flush` and `close`
+  write on your stack there. With less left than that, they leave the queue to the sinks' own workers, which write it
+  once your code returns, and report it as pending.
+- On Wasm no Kotlin code can catch the engine's own error for a full stack. With less than about 60 KB left, a first log
+  call, `flush` or `close` can throw it at you, and then nothing is counted.
 
 **What can break for good,** until the process ends:
 

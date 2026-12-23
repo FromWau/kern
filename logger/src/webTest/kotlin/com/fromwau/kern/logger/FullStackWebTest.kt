@@ -40,19 +40,28 @@ class FullStackWebTest {
     @Test
     fun `a message that first throws on a full stack leaves the logger working`() = inChild(First.THROW)
 
+    @Test
+    fun `a first flush on a full stack loses nothing and leaves the logger working`() = inChild(First.FLUSH)
+
+    @Test
+    fun `a first close on a full stack loses nothing and leaves the logger working`() = inChild(First.CLOSE)
+
     /** [run] returns whether all of it got done, as a log call returns without a word of what it lost. */
     private enum class First(
         val before: () -> Unit = {},
+        /** Whether it may throw at the app where the stack has too little room, as making or rendering may. */
+        val mayThrow: Boolean = false,
         val run: () -> Boolean,
     ) {
-        LOG(run = ::logs),
-        LOG_AFTER_ANOTHER_LOGGER(before = ::useAnotherLogger, run = ::logs),
-        SINK(run = { PlatformSink().name.isNotEmpty() }),
+        LOG(mayThrow = true, run = ::logs),
+        LOG_AFTER_ANOTHER_LOGGER(before = ::useAnotherLogger, mayThrow = true, run = ::logs),
+        SINK(mayThrow = true, run = { PlatformSink().name.isNotEmpty() }),
         LINE(
             before = {
                 useAnotherLogger()
                 val _ = sample
             },
+            mayThrow = true,
             run = { listOf(LogFormat.JSON, LogFormat.TEXT).all { "count" in it.render(sample) } },
         ),
         ENTRY(before = { val _ = Log }, run = ::logs),
@@ -67,6 +76,10 @@ class FullStackWebTest {
                 hasReportedThrow
             },
         ),
+        FLUSH(before = { Log.tag("app").i { "plain" } }, run = { Log.flush() == Ok(Flushed.FullyWritten) }),
+
+        // Which is Ok only when no entry was ever lost.
+        CLOSE(before = { Log.tag("app").i { "plain" } }, run = { Log.close() == Ok(Unit) }),
     }
 
     private fun inChild(first: First) {
@@ -90,18 +103,21 @@ class FullStackWebTest {
         first.before()
         var isDone = false
         var hadRoom = false
+        var threwAtApp = false
         var depth = deepest { requireLevels(TOO_LITTLE) }
         while (depth > 0 && !isDone) {
             val _ = returns {
                 val _ = atDepth(depth) {
                     // Caught at that depth too, as an error's way through thousands of calls takes most of the time.
                     hadRoom = returns { requireLevels(ENOUGH) }
-                    val _ = returns { isDone = first.run() }
+                    val shouldReturn = !first.mayThrow && returns { requireLevels(ENOUGH_TO_RETURN) }
+                    if (!returns { isDone = first.run() } && shouldReturn) threwAtApp = true
                 }
             }
             depth -= STEP
         }
         assertTrue(isDone, "a stack too full once must not break it for good")
+        assertFalse(threwAtApp, "a call that found too little room threw at the app")
         assertTrue(hadRoom, "it began with less room than loading can take")
         var last = ""
         val sink = LogSink("last") { entry, _ ->
@@ -160,6 +176,9 @@ class FullStackWebTest {
 
         // More than a first entry or throw took to get done without a check of its own.
         const val ENOUGH = 850
+
+        // On Wasm the engine's error reaches the app with less than 600, as no Kotlin code can catch it there.
+        const val ENOUGH_TO_RETURN = 700
 
         // Made once, as a stack trace taken this deep takes milliseconds.
         val deep = IllegalStateException("deep")

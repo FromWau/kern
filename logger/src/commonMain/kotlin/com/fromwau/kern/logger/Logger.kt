@@ -448,7 +448,8 @@ public class Logger {
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once. A [SuspendingSink] it can only
-     * have send at once, and reports what that sink holds as still queued.
+     * have send at once, and reports what that sink holds as still queued. So it does with every sink when the stack is
+     * nearly full.
      *
      * ```kotlin
      * when (val flushed = Log.flush()) {
@@ -504,7 +505,7 @@ public class Logger {
      * of that sink still queued are dropped. The sinks' own code runs on your thread there, so a sink's close that
      * never returns cannot be cut off. A [SuspendingSink] it can only have send at once: what that sink holds is
      * reported as [SinkError.TimedOut], still goes out while the program runs, and is dropped once [timeout] has
-     * passed. [awaitClosed] waits for it.
+     * passed. [awaitClosed] waits for it. The same goes for every sink when the stack is nearly full.
      *
      * @return `Ok` only when every sink wrote everything queued before the call, never lost an entry since it was
      *   added, and closed cleanly, so this result alone can set an exit status. Otherwise [CloseError] with each
