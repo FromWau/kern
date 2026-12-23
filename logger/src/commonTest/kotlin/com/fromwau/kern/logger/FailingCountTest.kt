@@ -1,8 +1,10 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.test.support.eventually
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.test.runTest
 
@@ -40,5 +42,42 @@ class FailingCountTest {
             assertLost(0, installed)
             logger.removeOrFail(sink)
         }
+    }
+
+    @Test
+    fun `health counts a failed log call though the logger fails as it counts it`() = runTest {
+        val installed = logger.addOrFail(Recorder())
+        failOnceAt(Logger.Step.OFFERING)
+        log.i { "lost" }
+        failOnceAt(Logger.Step.FOLDING)
+
+        val _ = logger.awaitFlushed()
+
+        eventually { installed.health.value.dropped >= 1 }
+        assertLost(1, installed)
+    }
+
+    @Test
+    fun `health counts what a full queue dropped though the logger fails as it counts it`() = runTest {
+        val open = atomic(false)
+        val installed = logger.addOrFail(
+            Recorder(
+                onFailure = SinkFailure.Retry(backoff = 2.milliseconds),
+                capacity = 2,
+                failWith = { _, _ -> refused.takeUnless { open.value } },
+            ),
+        )
+        val isDue = atomic(true)
+        installed.afterOverflowTaken = {
+            if (isDue.compareAndSet(expect = true, update = false)) error("full")
+        }
+
+        repeat(10) { log.i { "entry $it" } }
+        val _ = installed.health.value
+        open.value = true
+        val _ = logger.awaitFlushed()
+
+        assertEquals(true, installed.lostInAll > 0, "nothing was dropped")
+        assertLost(installed.lostInAll, installed)
     }
 }

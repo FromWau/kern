@@ -613,7 +613,11 @@ public class InstalledSink internal constructor(
 
     /** Whether [foldOverflow] has something to move, read without a lock since every write asks. */
     private val hasUnfolded: Boolean
-        get() = queue.hasDropped || hasFailedCalls
+        get() = queue.hasDropped || hasFailedCalls || notInHealth != 0L
+
+    /** How many of the entries counted as dropped [SinkHealth.dropped] does not show yet. Written under [lock]. */
+    @Volatile
+    private var notInHealth = 0L
 
     private val hasFailedCalls: Boolean
         get() = failedCalls.load() != 0L || failedWithoutRoom != foldedWithoutRoom
@@ -638,7 +642,8 @@ public class InstalledSink internal constructor(
             foldedWithoutRoom = withoutRoom
             countLost(count)
             gap = failed
-            publishedHealth.update { it.copy(dropped = it.dropped + count) }
+            notInHealth += count
+            showDropped()
             count
         }
         if (isDone) owner.keepLateLoss(this)
@@ -1571,12 +1576,25 @@ public class InstalledSink internal constructor(
         foldFailed()
         // Whole under the lock: a reader finding the count already taken waits until health shows it.
         lock.withLock {
-            val dropped = queue.takeDropped() ?: return
+            val before = gap
+            val grown = queue.takeDropped(before)
+            if (grown != null) {
+                gap = grown
+                notInHealth += grown.count - (before?.count ?: 0)
+            }
+            if (notInHealth == 0L) return
             afterOverflowTaken()
-            gap = dropped.plus(gap)
-            publishedHealth.update { it.copy(dropped = it.dropped + dropped.count) }
+            showDropped()
         }
         owner.stillDropping(name)
+    }
+
+    /** Guarded by [lock]: adds [notInHealth] to [SinkHealth.dropped]. Where that fails, the next fold does. */
+    private fun showDropped() {
+        owner.failAt?.invoke(Logger.Step.FOLDING)
+        val count = notInHealth
+        publishedHealth.update { it.copy(dropped = it.dropped + count) }
+        notInHealth = 0
     }
 
     /** [foldOverflow] for a caller of the app's, which must not get what fails here: the next one then moves it. */

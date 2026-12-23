@@ -134,8 +134,12 @@ internal class EntryQueue(
     private var isStuck = false
 
     private var droppedCount = 0L
-    private var droppedFrom = Instant.DISTANT_FUTURE
-    private var droppedTo = Instant.DISTANT_PAST
+
+    // Kept, as each read of the constants makes a new one, which a full heap fails.
+    private val distantFuture = Instant.DISTANT_FUTURE
+    private val distantPast = Instant.DISTANT_PAST
+    private var droppedFrom = distantFuture
+    private var droppedTo = distantPast
 
     /** Whether [takeDropped] has something to take, read without the lock since every write asks. */
     @Volatile
@@ -294,15 +298,15 @@ internal class EntryQueue(
         dropped
     }
 
-    /** What was dropped since the last call, null for nothing. */
-    fun takeDropped(): Gap? {
+    /** What was dropped since the last call, with [before]; null for nothing. Takes nothing where it throws. */
+    fun takeDropped(before: Gap? = null): Gap? {
         if (!hasDropped) return null
         return lock.withLock {
             if (droppedCount == 0L) return null
-            val dropped = Gap(droppedCount, droppedFrom, droppedTo)
+            val dropped = Gap(droppedCount, droppedFrom, droppedTo).plus(before)
             droppedCount = 0
-            droppedFrom = Instant.DISTANT_FUTURE
-            droppedTo = Instant.DISTANT_PAST
+            droppedFrom = distantFuture
+            droppedTo = distantPast
             hasDropped = false
             dropped
         }

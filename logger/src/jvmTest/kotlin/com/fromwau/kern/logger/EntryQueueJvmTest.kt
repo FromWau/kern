@@ -5,6 +5,7 @@ import java.lang.management.ManagementFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
@@ -25,6 +26,29 @@ class EntryQueueJvmTest {
         assertEquals("queued", batch?.entries?.single()?.message)
         assertEquals(if (hasCaller) 2 else 1, queue.size - 1)
         return allocated
+    }
+
+    private fun bytesOf(block: () -> Any?): Long {
+        val before = threads.currentThreadAllocatedBytes
+        val result = block()
+        val allocated = threads.currentThreadAllocatedBytes - before
+        assertNotNull(result)
+        return allocated
+    }
+
+    private fun bytesToTakeDropped(): Long {
+        val queue = EntryQueue(capacity = 1, DropPolicy.Newest, onDropped = {})
+        repeat(2) { val _ = queue.offer(entry("same")) }
+        return bytesOf { queue.takeDropped() }
+    }
+
+    // On a full heap it could fail once the count was gone, which health then never showed.
+    @Test
+    fun `taking what was dropped allocates nothing but the gap`() {
+        val at = Instant.fromEpochSeconds(1)
+        repeat(5) { val _ = bytesOf { Gap(1, at, at) } + bytesToTakeDropped() }
+
+        assertEquals(bytesOf { Gap(1, at, at) }, bytesToTakeDropped())
     }
 
     // On a full heap it could fail there, with room free and the call still in line, so its thread's next went first.
