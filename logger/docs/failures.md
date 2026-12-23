@@ -204,9 +204,10 @@ use `Log` once as your program starts, such as to configure it, and end the prog
 **What a log call or a sink loses:**
 
 - An entry the call could not queue counts as dropped for every sink that would have taken it, and one line on standard
-  error says why. A call that fails before it looks at its tag also counts for a sink that takes its level for other
-  tags only. The count needs no memory. Where the stack has no room even to count exactly, calls on several threads that
-  fail in the very same moment may count as one.
+  error says why. That line can be missing where there is no room to print it either, so go by what `flush`, `close` and
+  `health` say. A call that fails before it looks at its tag also counts for a sink that takes its level for other tags
+  only. The count needs no memory. Where the stack has no room even to count exactly, calls on several threads that fail
+  in the very same moment may count as one.
 - Only a call that cannot even begin, for want of stack or of memory for its own arguments, throws that error to you as
   any other call does, and then nothing is counted.
 - An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
