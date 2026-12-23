@@ -1044,7 +1044,7 @@ public class InstalledSink internal constructor(
             return true
         }
 
-        val call = SinkCall(batch, writeStep)
+        val call = SinkCall(batch, writeStep, owner.callClock)
         if (!beginCall(call)) return true
         if (!batch.isTransformed && !transform(batch, call)) return true
         if (batch.size == 0) {
@@ -1199,8 +1199,7 @@ public class InstalledSink internal constructor(
     /** Gives [call] its whole time again for its next [step]; false once the stall watch has abandoned it. */
     private fun goOnWith(call: SinkCall, step: SinkCall.Step): Boolean = lifeLock.withLock {
         if ((life as? Life.Running)?.call !== call) return false
-        call.step = step
-        call.started = TimeSource.Monotonic.markNow()
+        call.goOnWith(step)
         true
     }
 
@@ -1300,7 +1299,7 @@ public class InstalledSink internal constructor(
 
     /** Closes the sink, asked for from inside calls into [callers], or finds it abandoned in that close. */
     private fun callClose(once: Boolean, callers: Set<InstalledSink> = emptySet()): CloseOutcome {
-        val call = SinkCall(batch = null, SinkCall.Step.CLOSE)
+        val call = SinkCall(batch = null, SinkCall.Step.CLOSE, owner.callClock)
         if (!beginCall(call)) return CloseOutcome.Abandoned
         val closed = closeSink(once, callers, call)
         return if (endCall(call)) CloseOutcome.Closed(closed) else CloseOutcome.Abandoned
@@ -1351,7 +1350,7 @@ public class InstalledSink internal constructor(
     }
 
     private suspend fun sendGapEntry(sink: SuspendingSink, gapEntry: GapEntry): Boolean {
-        val call = SinkCall(batch = null, SinkCall.Step.SEND)
+        val call = SinkCall(batch = null, SinkCall.Step.SEND, owner.callClock)
         if (!beginCall(call)) return false
         val error = send(sink, listOf(gapEntry.entry))
         if (!endCall(call)) return false

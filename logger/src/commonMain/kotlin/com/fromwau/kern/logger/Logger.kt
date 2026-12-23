@@ -81,6 +81,10 @@ public class Logger {
     @Volatile
     internal var retireTimeout: Duration = 5.seconds
 
+    /** Times each call into a removed sink, so a test can have one take long without a machine that stalls counting. */
+    @Volatile
+    internal var callClock: TimeSource = TimeSource.Monotonic
+
     /** Makes the dispatcher of each sink's worker and stall watch, so a test can give it one that fails. */
     internal var workerDispatcher: () -> CoroutineDispatcher = ::sinkDispatcher
 

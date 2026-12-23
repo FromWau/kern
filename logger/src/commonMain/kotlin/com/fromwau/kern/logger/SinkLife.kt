@@ -10,8 +10,18 @@ import kotlin.time.TimeSource
  * for a close or a warning on its own. It may take several calls into the sink, each a [step] with a time of its own:
  * both are guarded by the sink's lifeLock.
  */
-internal class SinkCall(val batch: Batch?, var step: Step) {
-    var started: TimeMark = TimeSource.Monotonic.markNow()
+internal class SinkCall(
+    val batch: Batch?,
+    var step: Step,
+    private val clock: TimeSource,
+) {
+    var started: TimeMark = clock.markNow()
+        private set
+
+    fun goOnWith(next: Step) {
+        step = next
+        started = clock.markNow()
+    }
 
     enum class Step(val text: String) {
         TRANSFORM("transform"),
