@@ -3,7 +3,6 @@
 package com.fromwau.kern.logger.test
 
 import com.fromwau.kern.logger.BatchSink
-import com.fromwau.kern.logger.CheckedSink
 import com.fromwau.kern.logger.DropPolicy
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogSink
@@ -89,6 +88,9 @@ public sealed class RecordingSink : LogSink {
 
     override fun close(): EmptyResult<SinkError> = delegate.close()
 
+    @InternalKernApi
+    override fun refusalOf(configured: LogSink): String? = delegate.refusalOf(configured)
+
     /** Runs [call] and records each of [entries] with its result, or with its throw as [reportedAs], which goes on. */
     internal inline fun record(
         entries: List<LogEntry>,
@@ -131,18 +133,9 @@ public fun RecordingSink(delegate: LogSink): RecordingSink = when (delegate) {
     else -> EntryRecordingSink(delegate)
 }
 
-/** What `configure` refuses this sink for, which a sink that wraps it is refused for too. */
-private val LogSink.problem: String? get() = (this as? CheckedSink)?.settingsProblem
+private class EntryRecordingSink(override val delegate: LogSink) : RecordingSink()
 
-private class EntryRecordingSink(override val delegate: LogSink) : RecordingSink(), CheckedSink {
-    override val settingsProblem: String?
-        get() = delegate.problem
-}
-
-private class BatchRecordingSink(override val delegate: BatchSink) : RecordingSink(), BatchSink, CheckedSink {
-    override val settingsProblem: String?
-        get() = delegate.problem
-
+private class BatchRecordingSink(override val delegate: BatchSink) : RecordingSink(), BatchSink {
     override fun writeBatch(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError> =
         record(entries.toList(), config) { delegate.writeBatch(entries, config) }
 
@@ -159,8 +152,7 @@ private class SuspendingRecordingSink(override val delegate: SuspendingSink) : R
     override val timeout: Duration
         get() = delegate.timeout
 
-    override val settingsProblem: String?
-        get() = delegate.settingsProblem
+    override fun refusalOf(configured: LogSink): String? = super<RecordingSink>.refusalOf(configured)
 
     // Both supertypes have one, and the logger calls neither for a sink that suspends.
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> =

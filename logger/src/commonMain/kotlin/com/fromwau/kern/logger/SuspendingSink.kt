@@ -9,7 +9,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /** A [LogSink] whose worker calls the suspending [send] in place of [write], as [SuspendingSink] the function says. */
 @InternalKernApi
-public interface SuspendingSink : CheckedSink {
+public interface SuspendingSink : LogSink {
     /** The most entries one [send] is given. */
     public val batch: Int
 
@@ -19,15 +19,16 @@ public interface SuspendingSink : CheckedSink {
     /** How long one [send] may take before it is cancelled. */
     public val timeout: Duration
 
-    override val settingsProblem: String?
-        get() = when {
-            batch < 1 -> "a batch must be at least 1 entry, was $batch"
-            gather.isNegative() || gather.isInfinite() ->
-                "the time to gather a batch must be finite and not negative, was $gather"
-            !timeout.isPositive() || timeout.isInfinite() ->
-                "the timeout of a call must be finite and positive, was $timeout"
-            else -> null
-        }
+    override fun refusalOf(configured: LogSink): String? = when {
+        configured !is SuspendingSink ->
+            "it wraps a SuspendingSink, whose entries would all be lost: give its ConfiguredSink a transform instead"
+        batch < 1 -> "a batch must be at least 1 entry, was $batch"
+        gather.isNegative() || gather.isInfinite() ->
+            "the time to gather a batch must be finite and not negative, was $gather"
+        !timeout.isPositive() || timeout.isInfinite() ->
+            "the timeout of a call must be finite and positive, was $timeout"
+        else -> null
+    }
 
     /** Sends [entries] in order. An error fails them all: the sink's [onFailure] retries or drops them together. */
     public suspend fun send(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError>
@@ -54,8 +55,8 @@ public interface SuspendingSink : CheckedSink {
  * under way already, and return once it first suspends. Both report what is not sent by then as not yet written, and
  * it still goes out while the program runs. [Logger.awaitFlushed] and [Logger.awaitClosed] wait for it there too.
  *
- * Do not wrap it in a [LogSink] of your own: the logger then no longer sees that it suspends, and every write fails. To
- * change its entries, give its [ConfiguredSink] a function.
+ * Do not wrap it in a [LogSink] of your own, which cannot suspend: [Logger.configure] refuses one made with `by`, and
+ * in any other every write fails. To change its entries, give its [ConfiguredSink] a function.
  *
  * @param name names the sink in [Logger.sinks], in errors and in health; unique within a logger's config.
  * @param onFailure what happens to the entries of a call that fails: dropped by default.

@@ -332,6 +332,49 @@ class SuspendingSinkTest {
         assertEquals(emptyList(), logger.sinks.value)
     }
 
+    /** A sink of an app's own around [inner], which it changes nothing of but its name. */
+    private class Wrapping(inner: LogSink, override val name: String = "wrapping") : LogSink by inner
+
+    @Test
+    fun `configure refuses a wrapper that hides that its sink suspends`() {
+        val kept = logger.addOrFail(Recorder("kept"))
+        val sink = SendRecorder().sink
+
+        for (wrapper in listOf(Wrapping(sink), Wrapping(Wrapping(sink, "inside")))) {
+            val refused = logger.configure { it.copy(sinks = it.sinks + ConfiguredSink(wrapper)) }.errorOrNull()
+
+            assertEquals("wrapping", assertIs<ConfigError.Invalid>(refused).name)
+            assertEquals(listOf(kept), logger.sinks.value)
+        }
+    }
+
+    @Test
+    fun `a wrapper that suspends itself is given what its sink would be`() = runTest {
+        val remote = SendRecorder()
+        val wrapper = object : SuspendingSink by remote.sink as SuspendingSink {}
+        val _ = logger.addOrFail(wrapper)
+
+        (1..2).forEach { log.i { "$it" } }
+
+        assertEquals(Ok(Unit), logger.awaitClosed())
+        assertEquals(listOf(listOf("1", "2")), remote.sentMessages)
+    }
+
+    @Test
+    fun `a wrapper around a sink that does not suspend writes through it`() = runTest {
+        val plain = Recorder("plain")
+        val batching = BatchRecorder("batching")
+        val _ = logger.addOrFail(Wrapping(plain, "around plain"))
+        val _ = logger.addOrFail(Wrapping(batching, "around batching"))
+
+        (1..2).forEach { log.i { "$it" } }
+
+        assertEquals(Ok(Unit), logger.awaitClosed())
+        assertEquals(listOf("1", "2"), plain.messages)
+        assertEquals(listOf("1", "2"), batching.batches.flatten().map { it.message })
+        assertEquals(listOf(1, 1), listOf(plain.closes, batching.closes))
+    }
+
     @Test
     fun `a write from outside a logger fails without a throw`() {
         val written = SendRecorder().sink.write(internalEntry(LogLevel.INFO, "entry"), SinkConfig())

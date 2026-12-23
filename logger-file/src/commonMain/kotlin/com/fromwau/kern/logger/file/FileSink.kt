@@ -12,10 +12,10 @@ import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.fs.openAppendPrivately
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.BatchSink
-import com.fromwau.kern.logger.CheckedSink
 import com.fromwau.kern.logger.DropPolicy
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogFormat
+import com.fromwau.kern.logger.LogSink
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
@@ -113,7 +113,7 @@ public class FileSink(
     override val capacity: Int = 10_000,
     override val drop: DropPolicy = DropPolicy.LeastSevere,
     public val rolling: Rolling? = null,
-) : BatchSink, CheckedSink {
+) : BatchSink {
     init {
         loadFileSink()
     }
@@ -168,7 +168,7 @@ public class FileSink(
     private var carriesAccess = true
 
     @InternalKernApi
-    override val settingsProblem: String? get() = rolling?.problem
+    override fun refusalOf(configured: LogSink): String? = rolling?.problem
 
     private val limit: Rolling? = rolling?.takeIf { it.problem == null }
 

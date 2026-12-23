@@ -2,6 +2,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -66,6 +67,14 @@ public interface LogSink {
      * and logged with its stack trace; the logger never throws.
      */
     public fun close(): EmptyResult<SinkError> = Ok(Unit)
+
+    /**
+     * Why [Logger.configure] must refuse [configured], which is this sink or one that wraps it: the reason of a
+     * [ConfigError.Invalid], or null for none. A wrapper made with `by` passes this on, so a sink of kern's can tell
+     * that it is wrapped.
+     */
+    @InternalKernApi
+    public fun refusalOf(configured: LogSink): String? = null
 }
 
 /**

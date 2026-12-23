@@ -40,13 +40,6 @@ public fun reportBySink(met: String) {
     reportUnowned("$INTERNAL_TAG: a sink $met")
 }
 
-/** A sink with settings of its own, which [Logger.configure] checks together with its capacity and its failures. */
-@InternalKernApi
-public interface CheckedSink : LogSink {
-    /** What is impossible about them, the reason of a [ConfigError.Invalid]; null for nothing. */
-    public val settingsProblem: String?
-}
-
 // Null for standard error rather than that function, so that this file needs no initializer: a sink made on a full
 // stack comes here first.
 @Volatile

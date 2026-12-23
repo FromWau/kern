@@ -1,7 +1,6 @@
 package com.fromwau.kern.logger.test
 
 import com.fromwau.kern.logger.BatchSink
-import com.fromwau.kern.logger.CheckedSink
 import com.fromwau.kern.logger.ConfigError
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.DropPolicy
@@ -45,6 +44,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -87,19 +87,25 @@ class RecordingSinkTest {
     @OptIn(InternalKernApi::class)
     @Test
     fun `configure refuses a wrapped sink for the settings it refuses the sink itself for`() {
-        class Checked(override val settingsProblem: String?) : CheckedSink {
+        class Checked(private val problem: String?) : LogSink {
             override val name = "checked"
+
+            override fun refusalOf(configured: LogSink) = problem
 
             override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
         }
 
-        class CheckedBatches(override val settingsProblem: String?) : CheckedSink, BatchSink by Batches()
+        class CheckedBatches(private val problem: String?) : BatchSink by Batches() {
+            override fun refusalOf(configured: LogSink) = problem
+        }
 
-        class CheckedSending(override val settingsProblem: String?) : SuspendingSink {
+        class CheckedSending(private val problem: String?) : SuspendingSink {
             override val name = "sending"
             override val batch = 1
             override val gather = Duration.ZERO
             override val timeout = 1.seconds
+
+            override fun refusalOf(configured: LogSink) = problem
 
             override suspend fun send(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
         }
@@ -113,6 +119,19 @@ class RecordingSinkTest {
                 )
             }
             val _ = logger.addOrFail(RecordingSink(RecordingSink(sinkWith(null))))
+        }
+    }
+
+    @Test
+    fun `configure refuses a wrapper that hides that its sink suspends inside and around a recording sink`() {
+        val remote = SuspendingSink("remote") { _, _ -> Ok(Unit) }
+        val inside = RecordingSink(object : LogSink by remote {})
+        val around = object : LogSink by RecordingSink(remote) {}
+
+        for (sink in listOf(inside, around)) {
+            val refused = logger.configure { it.copy(sinks = listOf(ConfiguredSink(sink))) }
+
+            assertEquals("remote", assertIs<ConfigError.Invalid>(assertIs<Err<ConfigError>>(refused).error).name)
         }
     }
 
