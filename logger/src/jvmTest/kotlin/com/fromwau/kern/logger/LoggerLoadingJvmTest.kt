@@ -127,8 +127,10 @@ class LoggerLoadingJvmTest {
         // A class with an initializer, or one made for an invokedynamic call: a full heap can break both for good.
         val breakable = Regex("""Initializing '([^']+)' \(0x|^(\S*\$\$\S*) source:""", RegexOption.MULTILINE)
         val logged = listOf("-Xlog:class+init=info:stdout:none", "-Xlog:class+load=info:stdout:none")
-        for (kind in listOf("Log", "Logger")) {
-            val output = runToEnd(javaCommand(LoggerLoadingProgram::class, kind, jvmArgs = logged)).output
+        // On Linux, finding out about colours reads a file, which hides what is not loaded elsewhere.
+        val runs = listOf("Log" to logged, "Logger" to logged, "Log" to logged + "-Dos.name=Mac OS X")
+        for ((val kind = first, val jvmArgs = second) in runs) {
+            val output = runToEnd(javaCommand(LoggerLoadingProgram::class, kind, jvmArgs = jvmArgs)).output
 
             assertContains(output, "ended")
             assertFalse("did not work" in output, output.lines().firstOrNull { "did not work" in it })
@@ -140,7 +142,13 @@ class LoggerLoadingJvmTest {
             // The first are the program's own. The JDK makes the others of a method handle it called often enough, and
             // does without where that fails.
             val ignored = listOf("com/fromwau/kern/logger/LoggerLoadingProgram", "java/lang/invoke/LambdaForm")
-            assertEquals(emptyList(), late.filterNot { name -> ignored.any(name::startsWith) }.toList(), kind)
+            val broken = late.filterNot { name -> ignored.any(name::startsWith) }.toList()
+            // What the JVM logged up to the first of them tells what loads it.
+            val upToFirst = broken.firstOrNull()?.let { name ->
+                val lines = output.substringAfter(MADE).lines()
+                lines.take(lines.indexOfFirst { name in it } + 1).takeLast(12)
+            }
+            assertEquals(emptyList(), broken, "$kind, ${jvmArgs.last()}: $upToFirst")
         }
     }
 }

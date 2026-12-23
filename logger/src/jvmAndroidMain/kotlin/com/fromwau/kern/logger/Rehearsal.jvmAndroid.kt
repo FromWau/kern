@@ -7,6 +7,8 @@ import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.terminal.Stream
 import com.fromwau.kern.terminal.defaultTerminal
 import com.fromwau.kern.terminal.withAnsi
+import java.io.FileDescriptor
+import java.io.SyncFailedException
 import java.nio.CharBuffer
 import java.nio.charset.Charset
 import kotlin.time.Duration
@@ -59,6 +61,11 @@ internal fun useEverythingOnce() {
     LogLevel.entries.forEach { val _ = colorize("", it) }
     // What println needs, which the JDK also uses to print an uncaught failure, such as one of a full heap.
     val _ = Charset.defaultCharset().newEncoder().encode(CharBuffer.wrap("unseen".toCharArray()))
+    // The class each write of JDK 25's own System.out goes through. This file is none, so nothing is written.
+    try {
+        FileDescriptor().sync()
+    } catch (_: SyncFailedException) {
+    }
 }
 
 /** A sink that writes nothing, and fails while [isRefusing]. */
