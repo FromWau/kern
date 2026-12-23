@@ -1,10 +1,7 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.text.InternalKernApi
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.Volatile
 import kotlin.time.Instant
 
 /**
@@ -28,7 +25,7 @@ public fun reportDroppedBySink(count: Long, from: Instant, to: Instant) {
 public fun reportRenderingThrew(what: String, thrown: Throwable) {
     val writer = currentWriter
     if (writer != null) return writer.renderingThrew(what, thrown)
-    unownedRenderingReport.load()("$INTERNAL_TAG: could not render $what\n${thrown.stackTraceOrPlaceholder()}")
+    reportUnowned("$INTERNAL_TAG: could not render $what\n${thrown.stackTraceOrPlaceholder()}")
 }
 
 /**
@@ -40,7 +37,7 @@ public fun reportRenderingThrew(what: String, thrown: Throwable) {
 public fun reportBySink(met: String) {
     val writer = currentWriter
     if (writer != null) return writer.owner.reportFailure("sink \"${writer.name}\" $met")
-    unownedRenderingReport.load()("$INTERNAL_TAG: a sink $met")
+    reportUnowned("$INTERNAL_TAG: a sink $met")
 }
 
 /** A sink with settings of its own, which [Logger.configure] checks together with its capacity and its failures. */
@@ -50,7 +47,12 @@ public interface CheckedSink : LogSink {
     public val settingsProblem: String?
 }
 
-private val unownedRenderingReport = AtomicReference<(String) -> Unit>(::reportToStandardErrorOrDrop)
+// Null for standard error rather than that function, so that this file needs no initializer: a sink made on a full
+// stack comes here first.
+@Volatile
+private var unownedReport: ((String) -> Unit)? = null
+
+private fun reportUnowned(message: String) = unownedReport?.invoke(message) ?: reportToStandardErrorOrDrop(message)
 
 /**
  * For kern's own tests: runs [block] with what [reportRenderingThrew] and [reportBySink] write outside a sink's write
@@ -58,11 +60,12 @@ private val unownedRenderingReport = AtomicReference<(String) -> Unit>(::reportT
  */
 @InternalKernApi
 public fun <T> withRenderingReportsTo(report: (String) -> Unit, block: () -> T): T {
-    val previous = unownedRenderingReport.exchange(report)
+    val previous = unownedReport
+    unownedReport = report
     try {
         return block()
     } finally {
-        unownedRenderingReport.store(previous)
+        unownedReport = previous
     }
 }
 
@@ -74,6 +77,7 @@ public fun <T> withRenderingReportsTo(report: (String) -> Unit, block: () -> T):
  */
 @InternalKernApi
 public fun lineRenderer(format: LogFormat): (entry: LogEntry, timestamp: Timestamp) -> String {
+    if (!hasMadeLogger) makeRoomForLogger()
     val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
     return { entry, timestamp -> entry.orReducedLine { render(format, localClock, timestamp) } }
 }

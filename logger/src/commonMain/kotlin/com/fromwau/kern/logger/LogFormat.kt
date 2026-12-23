@@ -36,7 +36,12 @@ public fun interface LogFormat {
          * control character, and in a tag, a field or an error every line break and tab too, is written as
          * [com.fromwau.kern.terminal.escapeControls] writes it, so a backslash comes out as two.
          */
-        public val TEXT: LogFormat = TextFormat
+        public val TEXT: LogFormat
+            get() {
+                // Not a value, which would load on the stack of whoever first names a format.
+                if (!hasMadeLogger) makeRoomForLogger()
+                return TextFormat
+            }
 
         /**
          * One JSON object per line: `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace`, `error`.
@@ -45,7 +50,11 @@ public fun interface LogFormat {
          * 1,000 characters of the message, and in `error` what threw. Every control character is escaped as JSON does,
          * and so are U+007F to U+009F, U+2028 and U+2029, so no line steers a terminal.
          */
-        public val JSON: LogFormat = JsonFormat
+        public val JSON: LogFormat
+            get() {
+                if (!hasMadeLogger) makeRoomForLogger()
+                return JsonFormat
+            }
     }
 }
 

@@ -13,7 +13,8 @@ private const val DEPTH = 200
  */
 internal fun requireStackRoom(depth: Int = DEPTH) {
     if (!overflowThrows) return
-    val _ = use(depth, Unit, Unit, Unit, Unit, Unit, Unit, Unit, Unit, Unit, Unit, Unit, Unit)
+    // Not Unit, whose own initializer would then be the first to run out of stack.
+    val _ = use(depth, "", "", "", "", "", "", "", "", "", "", "", "")
 }
 
 /**
@@ -22,17 +23,64 @@ internal fun requireStackRoom(depth: Int = DEPTH) {
  */
 internal expect val overflowThrows: Boolean
 
+// Each is set once the work it stands for is done, not before: another thread that reads it needs no room any more.
+// Without an initializer, as this file is the first thing a full stack meets.
+internal var hasMadeLog = false
+internal var hasMadeLogger = false
+internal var hasLogged = false
+internal var hasReportedThrow = false
+internal var hasRendered = false
+
 /**
- * Called before anything of the first logger loads. On the JVM, Android, JS and Wasm a class or file whose initializer
+ * Called before [Log] loads, until [hasMadeLog]. On the JVM, Android, JS and Wasm a class or file whose initializer
  * once ran out of stack can never be used again, so without room this loads it elsewhere or throws.
  */
-internal expect fun requireRoomForFirstLogger()
+internal expect fun makeRoomForLog()
 
-/** As [requireRoomForFirstLogger], for what the first entry loads after that. */
-internal expect fun requireRoomForFirstEntry()
+/**
+ * As [makeRoomForLog], for what any logger loads and what a sink or a format made before it does, until
+ * [hasMadeLogger]. Runs within the making of [Log] too.
+ */
+internal expect fun makeRoomForLogger()
 
-/** As [requireRoomForFirstEntry], for the first report of a throw. */
-internal expect fun requireRoomForFirstThrow()
+/** As [makeRoomForLog], for what an entry loads, until [hasLogged]. */
+internal expect fun makeRoomForEntry()
+
+/** As [makeRoomForLog], for what the report of a throw loads, until [hasReportedThrow]. */
+internal expect fun makeRoomForThrow()
+
+/** As [makeRoomForLog], for what [renderSample] loads, until [hasRendered]. */
+internal expect fun makeRoomForRendering()
+
+/**
+ * Renders an entry with something in every place, so that no part of a later one is the first of its kind on a stack
+ * that may be full. For your own calls: a sink renders on its worker, which has room.
+ */
+internal fun renderSample() {
+    makeRoomForRendering()
+    // The thread that loads for a stack without room did it.
+    if (hasRendered) return
+    val sample = internalEntry(
+        LogLevel.INFO,
+        "sample",
+        fields = mapOf(
+            "text" to "a",
+            "number" to 1,
+            "decimal" to 1.5,
+            "flag" to true,
+            "none" to null,
+            "list" to listOf(1),
+        ),
+        throwable = IllegalStateException(),
+    ).copy(error = SinkError.ClosedAlready)
+    try {
+        val _ = sample.toTextLine(systemLocalClock())
+        val _ = sample.toJsonLine()
+    } catch (_: Throwable) {
+        // The line your code asked for says what is wrong, and a logger that never renders needs none of this.
+    }
+    hasRendered = true
+}
 
 /** Launches [block] on a thread of the logger's, from a call whose stack may be nearly full. */
 internal fun CoroutineScope.launchWithRoom(
