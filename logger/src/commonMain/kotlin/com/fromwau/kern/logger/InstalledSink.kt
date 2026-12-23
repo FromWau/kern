@@ -100,6 +100,15 @@ public class InstalledSink internal constructor(
     private var transform = configured.transform
     private val publishedHealth = Published(SinkHealth(), scope)
 
+    // Which lock guards what. Where both are held, lifeLock is taken first.
+    // - lifeLock: life, every read of it included, with publishedState, removals, openLists, callStarts and stallWatch.
+    // - lock: gap and failedGapEntry, throwReports, closeRequest, runningClose and finalOutcome, what closes gave up on
+    //   and dropped (abandoning to takenFromRetry), and foldedWithoutRoom.
+    // The worker looks at closeRequest, retryWaiting and takenFromRetry without it too, and again under it before it
+    // acts on what it saw. The queue and the worker have locks of their own.
+    private val lifeLock = Lock()
+    private val lock = Lock()
+
     // Every entry it accepts is settled once, written or dropped, so flush waits on that instead of a queue size.
     // progress is bumped only while someone waits, so settling an entry costs little otherwise.
     private val queue = EntryQueue(capacity, drop, onDropped = {
@@ -113,9 +122,7 @@ public class InstalledSink internal constructor(
     @Volatile
     private var isSignalling = false
 
-    // Guards the gap, which a close dropping entries, the worker and a fold of what overflowed all move, and the
-    // throws reported.
-    private val lock = Lock()
+    // Moved by a close that drops entries, by the worker and by a fold of what overflowed.
     private var gap: Gap? = null
 
     // A gap entry whose write failed, written again as this same object: a sink can know it only by identity, so one
@@ -131,8 +138,7 @@ public class InstalledSink internal constructor(
     @Volatile
     private var urgentUpTo = 0L
 
-    // The close the worker has not made yet, and what it answers once it calls the sink no more. Guarded by lock, but
-    // for the worker's look at whether there is one, so a write with none takes no lock.
+    // The close the worker has not made yet, and what it answers once it calls the sink no more.
     @Volatile
     private var closeRequest: CloseRequest? = null
     private var runningClose: CloseRequest? = null
@@ -170,7 +176,7 @@ public class InstalledSink internal constructor(
 
     private val taskFailures = scope.coroutineContext[CoroutineExceptionHandler] as? TaskFailures
 
-    // Guarded by lock: a close giving up on the queue drops the entry waiting for a retry, and one whose write was
+    // A close giving up on the queue drops the entry waiting for a retry, and one whose write was
     // running then once it fails, counting each here. What it took from its retry the worker still tells the sink of.
     private var abandoning = 0
     private var abandons = 0L
@@ -181,8 +187,6 @@ public class InstalledSink internal constructor(
     private var retryWaiting: Batch? = null
     private val takenFromRetry = mutableListOf<Batch>()
 
-    // Guards life, every read of it included, the open lists and the stall watch.
-    private val lifeLock = Lock()
     private var life: Life = Life.Running.Active(call = null)
     private var removals = 0L
 

@@ -17,33 +17,51 @@ import kotlinx.coroutines.isActive
 
 private val FAILURE_PAUSE: Duration = 100.milliseconds
 
-/** What the worker of a sink calls of it. The bed says which worker calls, for [SinkWorker.sleep] and the like. */
+/**
+ * What a [SinkWorker] needs of its sink. All of it runs in the worker that sleeps on the given bed, which waits only in
+ * [SinkWorker.sleep], or calls [SinkWorker.requirePlace] after any other wait.
+ */
 internal interface SinkWork {
+    /** Waits until the sink may be called; false when it never may, and the worker is to end. */
     suspend fun begin(bed: Mailbox<Unit>): Boolean
 
+    /** Does what is due, or sleeps where nothing is; true once the worker is done for good. */
     suspend fun doRound(bed: Mailbox<Unit>): Boolean
 
+    /** Ends what a failed round left undone, the entries it had taken included. Returns how many that lost. */
     fun recover(): Int
 
+    /** Says that the worker goes on after [thrown], which lost [lost] entries. */
     fun reportFailure(thrown: Throwable, lost: Int)
 
+    /** Runs once the worker has ended for good, and no other follows. */
     fun end()
 }
 
-/** The worker of one sink. */
+/**
+ * The coroutine that makes the calls into one sink, and whichever takes its place: a full heap or stack can stop it
+ * anywhere, or fail the call that was to wake it.
+ *
+ * Each worker sleeps on a [Mailbox] of its own, its bed, by which it is known here. It is
+ * - **asleep** while [asleepOn] and [wake] both hold its bed, from before it first runs;
+ * - **running** while [wake] holds its bed and [asleepOn] is null. Only this one acts for the sink;
+ * - **replaced** once [wake] holds another bed. It ends as it next wakes or calls [requirePlace], with no effect.
+ *
+ * One asleep may be replaced at any time, by [mend], as it is in the middle of nothing: whoever takes its bed out of
+ * [asleepOn], itself or its successor, goes on alone. One that runs is replaced only on evidence that nothing resumes
+ * it any more, which its [WorkerDispatcher] finds in its own jobs and not in those the sink started. Where that is
+ * unclear it counts as running: the sink then stays silent, where two workers would call it at once.
+ */
 internal class SinkWorker(
     private val owner: Logger,
     private val scope: CoroutineScope,
     private val work: SinkWork,
 ) {
-    // What the worker sleeps on, one for each worker, and the one it sleeps on now, null while it runs. A call that
-    // fails as it wakes a worker may leave it asleep for good, so mend puts a new worker in a sleeping one's
-    // place. Whoever takes it out of asleepOn, the worker waking or mend, goes on alone.
     @Volatile
     private var wake = Mailbox<Unit>()
     private val asleepOn = AtomicReference<Mailbox<Unit>?>(null)
 
-    // Held by whoever puts a new worker in the place of one, with nothing else locked under it.
+    // Guards the change of both to a successor's bed. Nothing else is locked under it.
     private val placeLock = Lock()
 
     // What the worker failed with and has not recovered from, for whichever worker goes on.
@@ -54,7 +72,6 @@ internal class SinkWorker(
     private val replaced = Replaced()
     private val stoppedHalfway = StoppedHalfway()
 
-    /** Whether the worker sleeps, or is yet to run. */
     val isAsleep: Boolean
         get() = asleepOn.load() != null
 
@@ -108,6 +125,7 @@ internal class SinkWorker(
         old.put(Unit)
     }
 
+    /** Wakes the worker. Where this throws, a new one is due in its place at the next log call. */
     fun signal() {
         try {
             owner.failAt?.invoke(Logger.Step.WAKING)
