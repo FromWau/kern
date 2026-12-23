@@ -26,7 +26,7 @@ class BoundFieldsTest {
     @Test
     fun `a logger with fields adds them to every entry before the ones of the call`() = runTest {
         val _ = logger.addOrFail(sink)
-        val log = logger.tag("Checkout").fields { mapOf("request" to "r1") }
+        val log = logger.tag("Checkout").fields { "request" to "r1" }
         val failed: Result<Unit, Refused> = Err(Refused)
 
         log.i { "started" }
@@ -46,11 +46,138 @@ class BoundFieldsTest {
         )
     }
 
+    /** The fields of the one entry [log] logs, passing [own] with it. */
+    private suspend fun fieldsOf(
+        log: TaggedLogger,
+        vararg own: Pair<String, Any?>,
+    ): List<Pair<String, Any?>> {
+        log.i(*own) { "entry" }
+        val _ = logger.awaitFlushed()
+        return sink.received.last { it.message == "entry" }.fields.toList()
+    }
+
+    @Test
+    fun `fixed fields are on every entry before the ones of the call`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val log = logger.tag("Worker").fields("job" to 7, "worker" to null)
+
+        assertEquals(listOf("job" to 7, "worker" to null), fieldsOf(log))
+        assertEquals(listOf("job" to 7, "worker" to 1, "step" to 2), fieldsOf(log, "worker" to 1, "step" to 2))
+    }
+
+    @Test
+    fun `fixed fields are stored once and every entry without others has that one map`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val log = logger.tag("Worker").fields("job" to 7).fields().fields("worker" to 1)
+
+        repeat(2) { log.i { "entry" } }
+        val _ = logger.awaitFlushed()
+
+        assertEquals(mapOf<String, Any?>("job" to 7, "worker" to 1), sink.received.first().fields)
+        assertSame(sink.received.first().fields, sink.received.last().fields)
+    }
+
+    @Test
+    fun `a sink cannot change the fixed fields of the entries after it`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val _ = fieldsOf(logger.tag("Worker").fields("job" to 7))
+
+        @Suppress("UNCHECKED_CAST")
+        val fields = sink.received.single().fields as MutableMap<String, Any?>
+        assertFailsWith<UnsupportedOperationException> { fields["job"] = 8 }
+    }
+
+    @Test
+    fun `fixed fields and blocks add up in any order and the later call wins`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val app = logger.tag("app")
+
+        assertEquals(
+            listOf("a" to "block", "b" to "fixed", "c" to "block"),
+            fieldsOf(app.fields("a" to "fixed", "b" to "fixed").fields {
+                "a" to "block"
+                "c" to "block"
+            }),
+        )
+        assertEquals(
+            listOf("a" to "fixed", "b" to "block", "c" to "last", "d" to "call"),
+            fieldsOf(
+                app.fields {
+                    "a" to "block"
+                    "b" to "block"
+                    "c" to "block"
+                }.fields("a" to "fixed", "c" to "fixed", "d" to "fixed").fields { "c" to "last" },
+                "d" to "call",
+            ),
+        )
+    }
+
+    @Test
+    fun `a key added twice in one call keeps its first place and its last value`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val expected = listOf<Pair<String, Any?>>("a" to 3, "b" to 2)
+
+        assertEquals(expected, fieldsOf(logger.tag("app").fields("a" to 1, "b" to 2, "a" to 3)))
+        assertEquals(
+            expected,
+            fieldsOf(
+                logger.tag("app").fields {
+                    "a" to 1
+                    putAll(mapOf(Pair("a", 2), Pair("b", 2)))
+                    "a" to 3
+                },
+            ),
+        )
+    }
+
+    @Test
+    fun `an empty fields call adds nothing and keeps the fields before it`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val app = logger.tag("app")
+
+        assertEquals(emptyList(), fieldsOf(app.fields()))
+        assertEquals(emptyList(), fieldsOf(app.fields { }))
+        assertEquals(emptyList(), fieldsOf(app.fields { putAll(emptyMap()) }))
+        assertEquals(listOf<Pair<String, Any?>>("job" to 7), fieldsOf(app.fields("job" to 7).fields().fields { }))
+    }
+
+    @Test
+    fun `a block that throws halfway adds none of its fields and hides none before it`() = runTest {
+        val _ = logger.addOrFail(sink)
+        val log = logger.tag("app").fields("user" to "nobody").fields {
+            "user" to "ada"
+            putAll(mapOf(Pair("cart", 3)))
+            error("no request")
+        }
+
+        assertEquals(
+            listOf("user" to "nobody", "fields" to "<fields threw IllegalStateException>", "order" to 7),
+            fieldsOf(log, "order" to 7),
+        )
+    }
+
+    @Test
+    fun `a scope kept after its block ended changes no entry`() = runTest {
+        val _ = logger.addOrFail(sink)
+        lateinit var kept: FieldsScope
+        val log = logger.tag("app").fields {
+            kept = this
+            "user" to "ada"
+        }
+
+        logger.holdUntilConfigured()
+        log.i { "entry" }
+        kept.putAll(mapOf("late" to true))
+        val _ = logger.awaitFlushed()
+
+        assertEquals(mapOf<String, Any?>("user" to "ada"), sink.received.single().fields)
+    }
+
     @Test
     fun `the logger that fields was called on stays without them`() = runTest {
         val _ = logger.addOrFail(sink)
         val log = logger.tag("Checkout")
-        val _ = log.fields { mapOf("request" to "r1") }
+        val _ = log.fields { "request" to "r1" }
 
         log.i { "plain" }
         val _ = logger.awaitFlushed()
@@ -62,8 +189,8 @@ class BoundFieldsTest {
     fun `nested fields add up and the inner one wins and the call wins over both`() = runTest {
         val _ = logger.addOrFail(sink)
         val log = logger.tag("Checkout")
-            .fields { mapOf("a" to "outer", "b" to "outer", "c" to "outer") }
-            .fields { mapOf("b" to "inner", "c" to "inner") }
+            .fields { putAll(mapOf(Pair("a", "outer"), Pair("b", "outer"), Pair("c", "outer"))) }
+            .fields { putAll(mapOf(Pair("b", "inner"), Pair("c", "inner"))) }
 
         log.i("c" to "call") { "paid" }
         val _ = logger.awaitFlushed()
@@ -77,7 +204,7 @@ class BoundFieldsTest {
         val _ = logger.addOrFail(sink, SinkConfig(LogLevel.INFO))
         val _ = logger.addOrFail(second, SinkConfig(LogLevel.INFO))
         var runs = 0
-        val log = logger.tag("Checkout").fields { mapOf("run" to ++runs) }
+        val log = logger.tag("Checkout").fields { "run" to ++runs }
 
         log.d { "filtered" }
         log.i { "first" }
@@ -93,7 +220,7 @@ class BoundFieldsTest {
     fun `a held entry takes its fields when it is logged`() = runTest {
         val _ = logger.addOrFail(sink)
         var request = "r1"
-        val log = logger.tag("Checkout").fields { mapOf("request" to request) }
+        val log = logger.tag("Checkout").fields { "request" to request }
 
         logger.holdUntilConfigured()
         log.i { "held" }
@@ -104,10 +231,10 @@ class BoundFieldsTest {
     }
 
     @Test
-    fun `an entry keeps its fields when the block changes the map it returned`() = runTest {
+    fun `an entry keeps its fields when the map its block added changes later`() = runTest {
         val _ = logger.addOrFail(sink)
         val context = mutableMapOf<String, Any?>()
-        val log = logger.tag("Checkout").fields { context.also { it["step"] = it.size } }
+        val log = logger.tag("Checkout").fields { putAll(context.also { it["step"] = it.size }) }
 
         logger.holdUntilConfigured()
         log.i { "first" }
@@ -122,7 +249,7 @@ class BoundFieldsTest {
         val _ = logger.addOrFail(sink)
         val thrown = IllegalStateException("no request")
         val log = logger.tag("Checkout")
-            .fields { mapOf("host" to "a") }
+            .fields { "host" to "a" }
             .fields { throw thrown }
 
         log.i("order" to 7) { "paid" }
@@ -145,7 +272,7 @@ class BoundFieldsTest {
         val _ = logger.addOrFail(sink)
         val broken = unreadableFields { throw IllegalStateException("changed meanwhile") }
 
-        logger.tag("Checkout").fields { broken }.i("order" to 7) { "paid" }
+        logger.tag("Checkout").fields { putAll(broken) }.i("order" to 7) { "paid" }
         val _ = logger.awaitFlushed()
 
         assertEquals(7, sink.received.single { it.tag == "Checkout" }.fields["order"])
@@ -156,9 +283,9 @@ class BoundFieldsTest {
     fun `an entry a fields block logs through its own logger says that its fields were skipped`() = runTest {
         val _ = logger.addOrFail(sink)
         lateinit var log: TaggedLogger
-        log = logger.tag("Checkout").fields { mapOf("host" to "a") }.fields {
-            log.d("cached" to true) { "reading the request" }
-            mapOf("request" to "r1")
+        log = logger.tag("Checkout").fields { "host" to "a" }.fields {
+            log.d(Pair("cached", true)) { "reading the request" }
+            "request" to "r1"
         }
 
         log.i { "first" }
@@ -185,11 +312,11 @@ class BoundFieldsTest {
         lateinit var checkout: TaggedLogger
         val session = logger.tag("Session").fields {
             checkout.d { "from the session" }
-            mapOf("session" to "s1")
+            "session" to "s1"
         }
         checkout = logger.tag("Checkout").fields {
             session.d { "from the checkout" }
-            mapOf("request" to "r1")
+            "request" to "r1"
         }
 
         checkout.i { "paid" }
@@ -212,7 +339,7 @@ class BoundFieldsTest {
         fun logWithNew(message: String) {
             logger.tag("app").fields {
                 if (++runs < 100) logWithNew("nested")
-                mapOf("run" to true)
+                "run" to true
             }.i { message }
         }
 
@@ -231,7 +358,7 @@ class BoundFieldsTest {
         val log = logger.tag("app").fields {
             if (runs++ % 2 == 0) error("no request") else throw NoSuchElementException("no user")
         }
-        val derived = log.fields { emptyMap() }
+        val derived = log.fields { }
 
         repeat(50) {
             log.i { "entry" }
@@ -288,7 +415,7 @@ class BoundFieldsTest {
         var runs = 0
         val log = logger.tag("Checkout").fields {
             check(++runs > 1) { "not yet" }
-            mapOf("run" to runs)
+            "run" to runs
         }
 
         log.i { "first" }
@@ -300,7 +427,7 @@ class BoundFieldsTest {
 
     @Test
     fun `a run that is over but was left on its thread does not keep the block from running`() {
-        val block = FieldsBlock { mapOf("host" to "a") }
+        val block = FieldsBlock { "host" to "a" }
         fieldsRun = FieldsRun(block, outer = null).also { it.isOver = true }
 
         val fields = try {

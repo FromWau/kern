@@ -126,7 +126,8 @@ internal object LoggerLoadingProgram {
         val _ = logger.close(1.milliseconds)
         writeMillis = 0
         logger.holdUntilConfigured()
-        log.fields { mapOf("held" to true) }.i { "held" }
+        log.fields { "held" to true }.i { "held" }
+        log.fields("job" to 7).i { "held" }
         log.fields { error("for a test") }.i { "held" }
         // One more than fits.
         repeat(1_024) { log.v { "held" } }

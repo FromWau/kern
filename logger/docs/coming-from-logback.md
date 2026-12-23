@@ -97,7 +97,7 @@ val line = LogFormat { entry ->
 It runs on the sink's worker, so it cannot ask for the thread that logged. Add that as a field where you need it:
 
 ```kotlin
-val log = Log.tag("Checkout").fields { mapOf("thread" to Thread.currentThread().name) }
+val log = Log.tag("Checkout").fields { "thread" to Thread.currentThread().name }
 ```
 
 ## What kern does not have

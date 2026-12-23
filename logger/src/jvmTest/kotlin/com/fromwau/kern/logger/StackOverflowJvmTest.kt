@@ -114,7 +114,7 @@ class StackOverflowJvmTest {
             capacity = 10_000,
             DropPolicy.LeastSevere,
             config = SinkConfig(LogLevel.ERROR, tags = mapOf("app" to LogLevel.DEBUG)),
-            bind = { log -> log.fields { mapOf("user" to "ada") } },
+            bind = { log -> log.fields { "user" to "ada" } },
         )
 
     @Test

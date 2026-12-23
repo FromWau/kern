@@ -153,16 +153,24 @@ such as a copy of a list rather than the list itself.
 - A key passed twice keeps its last value.
 - A null key, which a Java map can hold, is written as `null`.
 
-To add the same fields to every entry, such as a request id, make a logger with `fields { }`:
+To add the same fields to every entry, such as a request id, make a logger with `fields`:
 
 ```kotlin
-val log = Log.tag("Checkout").fields { mapOf("request" to request.id) }
+val log = Log.tag("Checkout").fields("request" to request.id)
 
 log.i("order" to 7) { "paid" }   // request=r1 order=7
 ```
 
-The block runs once for each entry that a sink takes, on the thread that logs. The call's own fields win. The logger
-adds no other fields: it keeps no hidden context such as SLF4J's `MDC`.
+For values that change, pass a block. It runs once for each entry that a sink takes, on the thread that logs:
+
+```kotlin
+val log = Log.tag("Checkout").fields {
+    "user" to session.user
+    if (session.isTest) "test" to true
+}
+```
+
+The call's own fields win. The logger adds no other fields: it keeps no hidden context such as SLF4J's `MDC`.
 [Fields on every entry](docs/fields.md) covers nesting, context parameters and SLF4J's `MDC`.
 
 ### Exceptions and errors
@@ -574,7 +582,7 @@ Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)
 
 | page | what it covers |
 |---|---|
-| [Fields on every entry](docs/fields.md) | `fields { }`, the fields of a request, SLF4J's `MDC` |
+| [Fields on every entry](docs/fields.md) | `fields`, the fields of a request, SLF4J's `MDC` |
 | [Managing sinks](docs/sinks.md) | what `configure` changes, finding a sink, a function for its entries, a removed sink draining, built-in sinks |
 | [Writing a sink](docs/your-own-sink.md) | a write that hangs, a sink that suspends, one that holds something open, one that logs |
 | [Failures](docs/failures.md) | dropped entries, a sink's health, each `SinkError`, the line on standard error |

@@ -50,7 +50,7 @@ class EntryRenderingTest {
         val calls: List<() -> Unit> = listOf(
             { logger.log("app", LogLevel.INFO, fields = withNullKey()) { "entry" } },
             { logger.log("app", LogLevel.INFO, fields = withNullKey("a" to 1)) { "entry" } },
-            { log.fields { withNullKey("a" to 1) }.i { "entry" } },
+            { log.fields { putAll(withNullKey(Pair("a", 1))) }.i { "entry" } },
         )
         calls.forEach { call ->
             assertContains(linesOf(LogFormat.TEXT, call).single(), " null=v")

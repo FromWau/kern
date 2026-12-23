@@ -55,7 +55,7 @@ class ReadmeSnippetsJvmTest {
         Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
         val request = Request(id = "r1", user = "ada")
 
-        val log = Log.tag("Checkout").fields { mapOf("request" to request.id) }
+        val log = Log.tag("Checkout").fields("request" to request.id)
 
         log.i("order" to 7) { "paid" }
         Log.close().assertSuccess()
@@ -63,11 +63,39 @@ class ReadmeSnippetsJvmTest {
         assertEquals(listOf<Pair<String, Any?>>("request" to "r1", "order" to 7), sink.entries.single().fields.toList())
     }
 
+    @Test
+    fun `a fields block reads the session anew for every entry`() {
+        val sink = Recorder()
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        val session = Session(user = "ada", isTest = true, labels = mapOf("plan" to "free"))
+        val log = Log.tag("Checkout").fields {
+            "user" to session.user
+            if (session.isTest) "test" to true
+            putAll(session.labels)
+        }
+
+        log.i { "paid" }
+        session.user = "bob"
+        session.isTest = false
+        log.i { "paid" }
+        Log.close().assertSuccess()
+
+        assertEquals(
+            listOf<Map<String, Any?>>(
+                mapOf("user" to "ada", "test" to true, "plan" to "free"),
+                mapOf("user" to "bob", "plan" to "free"),
+            ),
+            sink.entries.map { it.fields },
+        )
+    }
+
+    private class Session(var user: String, var isTest: Boolean, val labels: Map<String, String>)
+
     private class Request(val id: String, val user: String)
 
     context(request: Request)
     private fun TaggedLogger.ofRequest(): TaggedLogger =
-        fields { mapOf("request" to request.id, "user" to request.user) }
+        fields("request" to request.id, "user" to request.user)
 
     context(request: Request)
     private fun pay(order: Int) {
@@ -99,7 +127,7 @@ class ReadmeSnippetsJvmTest {
     fun `fields read from the MDC are those of the thread that logs`() {
         val sink = Recorder()
         Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
-        val log = Log.tag("Checkout").fields { MDC.getCopyOfContextMap().orEmpty() }
+        val log = Log.tag("Checkout").fields { putAll(MDC.getCopyOfContextMap().orEmpty()) }
 
         thread {
             MDC.values.set(mapOf("request" to "r1"))
@@ -397,7 +425,7 @@ class ReadmeSnippetsJvmTest {
     fun `a field holds the name of the thread that logs`() {
         val sink = Recorder()
         Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
-        val log = Log.tag("Checkout").fields { mapOf("thread" to Thread.currentThread().name) }
+        val log = Log.tag("Checkout").fields { "thread" to Thread.currentThread().name }
 
         thread(name = "worker-1") { log.i { "paid" } }.join()
         Log.close().assertSuccess()

@@ -75,13 +75,15 @@ class LogCallBenchmark {
     private lateinit var logger: Logger
     private lateinit var log: TaggedLogger
     private lateinit var withFields: TaggedLogger
+    private lateinit var withFixedFields: TaggedLogger
 
     @Setup
     fun setUp() {
         logger = loggerWith(sink)
         log = logger.tag("bench")
         val context = ThreadLocal.withInitial { mapOf("request" to "r1", "user" to "ada") }
-        withFields = log.fields { context.get() }
+        withFields = log.fields { putAll(context.get()) }
+        withFixedFields = log.fields("request" to "r1", "user" to "ada")
     }
 
     @TearDown
@@ -101,6 +103,19 @@ class LogCallBenchmark {
     /** Two fields read from a thread's own map, as those of an MDC are. */
     @Benchmark
     fun logCallWithFields() = withFields.i("count" to 412) { "scan complete" }
+
+    /** To compare with [logCallWithoutFields]. */
+    @Benchmark
+    fun logCallWithFixedFields() = withFixedFields.i { "scan complete" }
+
+    @Benchmark
+    fun logCallWithFixedAndOwnFields() = withFixedFields.i("count" to 412) { "scan complete" }
+
+    @Benchmark
+    fun logCallWithoutFields() = log.i { "scan complete" }
+
+    @Benchmark
+    fun logCallWithOwnField() = log.i("count" to 412) { "scan complete" }
 
     @Benchmark
     @Threads(16)

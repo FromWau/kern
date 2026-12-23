@@ -53,9 +53,9 @@ class BoundFieldsThreadedTest {
         val slow = logger.tag("slow").fields {
             entered.open()
             release.await()
-            mapOf("from" to "slow")
+            "from" to "slow"
         }
-        val quick = logger.tag("quick").fields { mapOf("from" to "quick") }
+        val quick = logger.tag("quick").fields { "from" to "quick" }
 
         val slowCall = async(Dispatchers.Default) { slow.i { "slow" } }
         entered.await()
@@ -88,7 +88,7 @@ class BoundFieldsThreadedTest {
                     "ada"
                 }
             }
-            mapOf("user" to user)
+            "user" to user
         }
 
         assertTrue(returns { log.i("order" to 7) { "paid" } }, "the log call hangs after ${runs.value} runs")
@@ -112,11 +112,11 @@ class BoundFieldsThreadedTest {
         lateinit var first: TaggedLogger
         val second = logger.tag("second").fields {
             runBlocking { withContext(Dispatchers.IO) { first.i { "from second" } } }
-            mapOf("second" to true)
+            "second" to true
         }
         first = logger.tag("first").fields {
             runBlocking { withContext(Dispatchers.IO) { second.i { "from first" } } }
-            mapOf("first" to true)
+            "first" to true
         }
 
         assertTrue(returns { first.i { "start" } }, "the log call hangs")
@@ -139,7 +139,7 @@ class BoundFieldsThreadedTest {
         // A thread of a busy machine may stand still for longer than a call waits by default.
         logger.fieldsWait = 1.hours
         val next = atomic(0)
-        val log = logger.tag("app").fields { mapOf("run" to next.incrementAndGet()) }
+        val log = logger.tag("app").fields { "run" to next.incrementAndGet() }
 
         withContext(Dispatchers.IO) {
             repeat(32) { launch { repeat(2_000) { log.i { "entry" } } } }
@@ -167,7 +167,7 @@ class BoundFieldsThreadedTest {
         // Longer than the calls get to return, so the end of the run must wake them.
         logger.fieldsWait = 1.hours
         val block = HeldBlock()
-        val log = logger.tag("app").fields(block::read)
+        val log = logger.tag("app").fields(block::addTo)
 
         val held = block.hold { log.i { "held" } }
         val waiting = List(2) { callThatWaits(log, "waiting") }
@@ -192,9 +192,9 @@ class BoundFieldsThreadedTest {
             if (isFirst.compareAndSet(expect = true, update = false)) {
                 entered.open()
                 release.await()
-                mapOf("user" to "ada")
+                "user" to "ada"
             } else {
-                runBlocking { withContext(pool) { mapOf("user" to "ada") } }
+                "user" to runBlocking { withContext(pool) { "ada" } }
             }
         }
         val allWait = Gate()
@@ -221,11 +221,10 @@ class BoundFieldsThreadedTest {
         val log = logger.tag("app").fields {
             val now = inside.incrementAndGet()
             most.update { maxOf(it, now) }
-            val _ = block.read()
+            block.addTo(this)
             // Gives another thread the time to come in as well.
             runBlocking { delay(20.milliseconds) }
             val _ = inside.decrementAndGet()
-            emptyMap()
         }
 
         val held = block.hold { log.i { "held" } }
@@ -240,8 +239,8 @@ class BoundFieldsThreadedTest {
     @Test
     fun `a call that gave up on one fields block does not wait for the next and does not blame it`() = runTest {
         val blocks = List(2) { HeldBlock() }
-        val hanging = FieldsBlock(blocks.first()::read)
-        val healthy = FieldsBlock(blocks.last()::read)
+        val hanging = FieldsBlock(blocks.first()::addTo)
+        val healthy = FieldsBlock(blocks.last()::addTo)
         val held = listOf(hanging, healthy).zip(blocks) { bound, block ->
             block.hold { val _ = BoundFields(listOf(bound)).with(emptyMap(), noWait(), onThrow = {}, onSkip = {}) }
         }
@@ -274,7 +273,7 @@ class BoundFieldsThreadedTest {
 
     @Test
     fun `a call does not wait for a run that a call gave up on more than a second before`() {
-        val run = FieldsRun(FieldsBlock { emptyMap() }, outer = null)
+        val run = FieldsRun(FieldsBlock { }, outer = null)
 
         assertTrue(waitsFor(run), "waits for a run that no call gave up on")
         assertNotNull(run.givenUpAt)
@@ -288,7 +287,7 @@ class BoundFieldsThreadedTest {
 
     @Test
     fun `a call does not wait for a run that a thousand threads wait for`() {
-        val run = FieldsRun(FieldsBlock { emptyMap() }, outer = null)
+        val run = FieldsRun(FieldsBlock { }, outer = null)
         val thread = currentParkableThread()
 
         run.waiting.store(List(999) { thread })
@@ -299,7 +298,7 @@ class BoundFieldsThreadedTest {
 
     @Test
     fun `a call that waits for one run of its fields block after the other gives up when its time is up`() {
-        val runs = List(50) { FieldsRun(FieldsBlock { emptyMap() }, outer = null) }
+        val runs = List(50) { FieldsRun(FieldsBlock { }, outer = null) }
         val wait = FieldsWait(500.milliseconds, onWait = null)
         // Each run ends long before the limit, and all of them long after it.
         val _ = background.launch {
@@ -318,7 +317,7 @@ class BoundFieldsThreadedTest {
         val sink = TestSink()
         val _ = logger.addOrFail(sink)
         val block = HeldBlock()
-        val log = logger.tag("app").fields(block::read)
+        val log = logger.tag("app").fields(block::addTo)
 
         val held = block.hold { log.i { "held" } }
         repeat(2) { log.i("order" to 7) { "skipped" } }
@@ -340,7 +339,7 @@ class BoundFieldsThreadedTest {
 
     @Test
     fun `a run of a fields block that never ends keeps no thread that gave up on it`() {
-        val run = FieldsRun(FieldsBlock { emptyMap() }, outer = null)
+        val run = FieldsRun(FieldsBlock { }, outer = null)
 
         repeat(3) { assertFalse(FieldsWait(1.milliseconds, onWait = null).untilOver(run, onTimeUp = {})) }
 
@@ -353,12 +352,12 @@ class BoundFieldsThreadedTest {
         private val entered = Gate()
         private val isFirst = atomic(true)
 
-        fun read(): Map<String, Any?> {
+        fun addTo(scope: FieldsScope) {
             if (isFirst.compareAndSet(expect = true, update = false)) {
                 entered.open()
                 release.await(20.seconds)
             }
-            return mapOf("user" to "ada")
+            with(scope) { "user" to "ada" }
         }
 
         /** Runs [call] on a thread of its own, and returns once it is inside the block. */

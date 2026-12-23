@@ -30,13 +30,30 @@ private inline val HANGS_AFTER: Duration get() = 1.seconds
 /** How many threads may wait for one run. Each adds itself to a list it copies, so many more cost seconds. */
 private const val MAX_WAITING = 1_000
 
-/** The blocks given to [TaggedLogger.fields], the first call's first. */
-internal class BoundFields(private val blocks: List<FieldsBlock>) {
-    operator fun plus(block: () -> Map<String, Any?>): BoundFields = BoundFields(blocks + FieldsBlock(block))
+/** What one or more calls of [TaggedLogger.fields] add. */
+internal sealed interface FieldsPart
+
+/** Fields that are the same for every entry. Entries share [values], so it must be a map nobody can write to. */
+internal class FixedFields(val values: Map<String, Any?>) : FieldsPart
+
+/** What the calls of [TaggedLogger.fields] add, the first call's first. */
+internal class BoundFields(private val parts: List<FieldsPart>) {
+    operator fun plus(block: FieldsBlock): BoundFields = BoundFields(parts + block)
+
+    operator fun plus(fields: Map<String, Any?>): BoundFields {
+        val last = parts.lastOrNull() as? FixedFields
+        val fixed = FixedFields(
+            buildMap {
+                if (last != null) putAll(last.values)
+                putAll(fields)
+            },
+        )
+        return BoundFields((if (last == null) parts else parts.dropLast(1)) + fixed)
+    }
 
     /**
-     * What each block returns for one entry, and then [own], a later value of a key replacing an earlier one. A block
-     * that throws or is skipped leaves a placeholder. [onThrow] is told the first throw of each class from a block, and
+     * What each part adds to one entry, and then [own], a later value of a key replacing an earlier one. A block that
+     * throws or is skipped leaves a placeholder. [onThrow] is told the first throw of each class from a block, and
      * [onSkip] the first time a block is skipped because [wait] was over before its runs on other threads were.
      */
     inline fun with(
@@ -45,8 +62,17 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
         onThrow: (Throwable) -> Unit,
         onSkip: () -> Unit,
     ): Map<String, Any?> {
+        val onlyPart = parts.singleOrNull()
+        if (onlyPart is FixedFields && own.isEmpty()) return onlyPart.values
         val all = mutableMapOf<String, Any?>()
-        for (block in blocks) {
+        for (part in parts) {
+            val block = when (part) {
+                is FixedFields -> {
+                    all.putAll(part.values)
+                    continue
+                }
+                is FieldsBlock -> part
+            }
             try {
                 if (!block.addTo(all, wait, onSkip)) all += skippedFields()
             } catch (e: Throwable) {
@@ -74,12 +100,12 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
  * would go on. So a call waits for the run under way, which a block that only reads ends at once, and skips the block
  * when it does not get its turn in time.
  */
-internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
+internal class FieldsBlock(private val read: FieldsScope.() -> Unit) : FieldsPart {
     private val lastRun = AtomicReference<FieldsRun?>(null)
     private val wasSkipped = AtomicBoolean(false)
     private val reports = AtomicReference<Map<KClass<*>, ThrowReport>>(emptyMap())
 
-    /** Adds what the block returns to [all]; false when it is skipped. */
+    /** Adds the fields of the block to [all], none when it throws; false when it is skipped. */
     inline fun addTo(
         all: MutableMap<String, Any?>,
         wait: FieldsWait,
@@ -97,7 +123,9 @@ internal class FieldsBlock(private val read: () -> Map<String, Any?>) {
                 if (!isFree) return false
             } while (!lastRun.compareAndSet(last, run))
             fieldsRun = run
-            all.putAll(read())
+            val scope = FieldsScope()
+            scope.read()
+            all.putAll(scope.added)
         } finally {
             run.isOver = true
             fieldsRun = outer

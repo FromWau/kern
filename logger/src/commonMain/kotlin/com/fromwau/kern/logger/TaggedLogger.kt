@@ -197,27 +197,50 @@ public class TaggedLogger internal constructor(
         log(LogLevel.WTF, error = error, fields = fields.asFields(), message = message)
 
     /**
-     * This logger with the fields [fields] returns added to each entry, such as the id of the request at hand:
+     * This logger with [fields] added to each entry, such as the id of the request at hand:
      *
      * ```kotlin
-     * val log = Log.tag("Checkout").fields { mapOf("request" to request.id) }
+     * val log = Log.tag("Checkout").fields("request" to request.id)
      * log.i("order" to 7) { "paid" }   // request=r1 order=7
      * ```
      *
-     * Calls add up. On a key in several of them, the later call wins, and the fields passed with the entry win over all.
-     * This logger itself stays as it was.
+     * Calls add up, those with a block included. On a key in several of them, the later call wins, and the fields
+     * passed with the entry win over all. This logger itself stays as it was.
+     *
+     * @param fields read now, once. As with an entry's own, a value's `toString()` is taken when a sink writes an
+     *   entry, so pass values that will not change. For values to read anew for each entry, pass a block.
+     */
+    public fun fields(vararg fields: Pair<String, Any?>): TaggedLogger =
+        if (fields.isEmpty()) this else TaggedLogger(tag, logger, bound.orNone() + fields.asFields())
+
+    /**
+     * This logger with the fields that [fields] adds, read anew for each entry:
+     *
+     * ```kotlin
+     * val log = Log.tag("Checkout").fields {
+     *     "user" to session.user
+     *     if (session.isTest) "test" to true
+     *     putAll(session.labels)
+     * }
+     * ```
+     *
+     * Calls add up, those with fixed fields included. On a key in several of them, the later call wins, and the fields
+     * passed with the entry win over all. This logger itself stays as it was.
      *
      * @param fields run once for each entry some sink takes, or that a hold keeps, on the thread that logs it, and on
-     *   one thread at a time. Read values that are at hand; do not wait in it for another thread or coroutine, nor for
-     *   a lock a thread may hold while it logs, or it can cost fields and even hang the app. The entry copies the map.
-     *   A throw from this block is caught and logged with its stack trace, once for each class of throw for the life of
-     *   the block; the logger never throws. Each entry is still logged, with `<fields threw ...>` under the key
-     *   `fields` and every other field. An entry has `<fields skipped, ...>` there when it is logged by this block
-     *   itself, or when another thread was running it and the call's 100 ms were used up or waiting was of no use. An
-     *   entry logged by this block has 100 ms of its own, so the call around it can take several times that.
+     *   one thread at a time. Only what it adds to its [FieldsScope] counts, not its last value. Read values that are
+     *   at hand; do not wait in it for another thread or coroutine, nor for a lock a thread may hold while it logs, or
+     *   it can cost fields and even hang the app. A throw from this block is caught and logged with its stack trace,
+     *   once for each class of throw for the life of the block; the logger never throws. Each entry is still logged,
+     *   with `<fields threw ...>` under the key `fields` in place of all this block added, and every other field. An
+     *   entry has `<fields skipped, ...>` there when it is logged by this block itself, or when another thread was
+     *   running it and the call's 100 ms were used up or waiting was of no use. An entry logged by this block has
+     *   100 ms of its own, so the call around it can take several times that.
      */
-    public fun fields(fields: () -> Map<String, Any?>): TaggedLogger =
-        TaggedLogger(tag, logger, bound?.plus(fields) ?: BoundFields(listOf(FieldsBlock(fields))))
+    public fun fields(fields: FieldsScope.() -> Unit): TaggedLogger =
+        TaggedLogger(tag, logger, bound.orNone() + FieldsBlock(fields))
+
+    private fun BoundFields?.orNone(): BoundFields = this ?: BoundFields(emptyList())
 
     /**
      * Whether an entry logged at [level] right now would build its message: when some configured sink takes [level] for

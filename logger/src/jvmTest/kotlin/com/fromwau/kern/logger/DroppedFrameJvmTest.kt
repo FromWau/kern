@@ -86,7 +86,7 @@ internal object DroppedLoggerFrameProgram {
         val fields = mapOf("a" to 1)
         val log = logger.tag("app").fields {
             if (place == "fields") DroppedFrames.trap(fields)
-            fields
+            putAll(fields)
         }
         repeat(3) {
             repeat(200_000) {

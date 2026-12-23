@@ -82,7 +82,7 @@ class TakesTest {
     fun `asking runs no fields block`() {
         val _ = logger.addOrFail(TestSink())
         var runs = 0
-        val log = logger.tag("app").fields { mapOf("run" to ++runs) }
+        val log = logger.tag("app").fields { "run" to ++runs }
 
         assertTrue(log.takes(LogLevel.ERROR))
         assertEquals(0, runs)

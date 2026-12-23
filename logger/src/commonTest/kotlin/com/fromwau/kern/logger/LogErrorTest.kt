@@ -139,7 +139,7 @@ class LogErrorTest {
     @Test
     fun `the fields of the logger are in the entry and those of the call win`() = runTest {
         val _ = logger.addOrFail(sink)
-        val bound = log.fields { mapOf("request" to "r1", "id" to 0) }
+        val bound = log.fields("request" to "r1", "id" to 0)
 
         notFound.logError(bound, "id" to 3) { "lookup failed" }
         val _ = logger.awaitFlushed()

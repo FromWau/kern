@@ -24,7 +24,6 @@ class BoundFieldsJvmTest {
         val _ = logger.addOrFail(TestSink())
         val log = logger.tag("app").fields {
             Thread.sleep(10_000)
-            emptyMap()
         }
 
         Thread.currentThread().interrupt()
@@ -58,7 +57,7 @@ class BoundFieldsJvmTest {
     fun `a fields block runs again on every thread after the stack overflowed around it`() {
         val expected = mapOf<String, Any?>("user" to "ada")
         repeat(200) { round ->
-            val fields = BoundFields(emptyList()) + { expected }
+            val fields = BoundFields(listOf(FieldsBlock { putAll(expected) }))
             fun read(): Map<String, Any?> =
                 fields.with(emptyMap(), FieldsWait(ZERO, onWait = null), onThrow = {}, onSkip = {})
 
