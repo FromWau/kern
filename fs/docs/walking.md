@@ -337,7 +337,8 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
   the walk was made.
 - A `File` you make or `copy()` yourself is read by its `path`, whatever is there by then.
 - A folder whose real path is past `PATH_MAX`, reached by a shorter path through a link or as the working directory, is
-  walked like any other on Windows and where folders are held open, and `Inside` and `exclude` hold there too.
+  walked like any other on Windows and where folders are held open, for that folder alone on Node.js on macOS with
+  `node:ffi`, and `Inside` and `exclude` hold there too.
   Elsewhere it is the same `NameTooLong` failure and is not entered. [Known limits](known-limits.md) says more.
 - In a mirror, the folders above such an entry are still made in `dst`.
 - On Android 8 and 9 (API 26 to 28), a walk holds each folder through a descriptor that a program started with

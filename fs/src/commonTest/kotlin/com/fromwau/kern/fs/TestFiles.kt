@@ -299,12 +299,13 @@ internal val hostPathMaxBytes: Int
 
 /**
  * How many folders named [name] fit below [from] with room for a few more short names, so each path a test hands the
- * system stays under [hostPathMaxBytes] while two such chains joined pass it.
+ * system stays under [pathMax] while two such chains joined pass it.
  */
 internal fun foldersUnderPathMax(
     from: Path,
     name: String,
-): Int = (hostPathMaxBytes - from.toString().encodeToByteArray().size - 64) / (name.encodeToByteArray().size + 1)
+    pathMax: Int = hostPathMaxBytes,
+): Int = (pathMax - from.toString().encodeToByteArray().size - 64) / (name.encodeToByteArray().size + 1)
 
 /** Why a test that needs a removed root's file key kept from a new folder checks nothing under WASI. */
 internal const val NO_ROOT_HELD_UNDER_WASI =

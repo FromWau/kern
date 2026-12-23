@@ -109,7 +109,7 @@ internal object TwoNames : WalkLookups by SystemLookups {
     private fun Path.plain(): Path =
         if (startsWith(secondRoot)) steps().drop(1).fold(Path("/")) { path, name -> path.entry(name) } else this
 
-    override fun isLink(path: Path): Boolean = SystemLookups.isLink(path.plain())
+    override fun isLink(path: Path) = SystemLookups.isLink(path.plain())
 
     override fun info(path: Path) = SystemLookups.info(path.plain())
 

@@ -66,6 +66,12 @@ internal sealed interface FolderOpening {
 internal interface WalkFolder : AutoCloseable {
     val place: Path
 
+    /**
+     * How what was seen here last is reached: it lists where a link led, and opens the files and folders. Another one
+     * may spell a place otherwise, so what was seen here is never handed to another.
+     */
+    val reachedBy: WalkReach
+
     fun list(): Result<List<Path>, FileError>
 
     /** What is at [entry] itself. */
@@ -81,7 +87,7 @@ internal interface WalkFolder : AutoCloseable {
     ): Followed
 
     /** Whether [entry], seen as no link, may have been swapped for one before its place was told. */
-    fun becameLink(entry: Path): Boolean
+    fun becameLink(entry: Path): Result<Boolean, FileError.LookupError>
 }
 
 /** What following a link came to. */
@@ -117,13 +123,19 @@ internal fun listRoot(
     } catch (e: Exception) {
         return Err(root.rootFailure(e))
     }
-    if (held == null) return lookups.list(root).map { RootListing(it, held = false) }
-    return held.use {
-        try {
-            Ok(RootListing(it.entriesAs(root), held = true))
-        } catch (e: Exception) {
-            Err(listFailed(root, e))
-        }
+    if (held != null) return held.entriesOf(root).map { RootListing(it, held = true) }
+    val direct = lookups.list(root)
+    val past = if (direct.isTooLong()) lookups.pastLimitFor(root) else null
+    if (past != null) return listRoot(root, past).map { RootListing(it.entries, held = false) }
+    return direct.map { RootListing(it, held = false) }
+}
+
+/** The entries of this folder, the root of a walk given as [root], which is then closed. */
+private fun OpenFolder.entriesOf(root: Path): Result<List<Path>, FileError> = use {
+    try {
+        Ok(it.entriesAs(root))
+    } catch (e: Exception) {
+        Err(listFailed(root, e))
     }
 }
 
@@ -243,7 +255,7 @@ internal class HeldReach(
         walked: Path,
         folder: OpenFolder,
         place: Path,
-    ): WalkFolder = HeldWalkFolder(walked, folder, place, places, lookups)
+    ): WalkFolder = HeldWalkFolder(this, walked, folder, place, places, lookups)
 }
 
 /** Why opening this file, its folder reached, failed with [failure]. */
@@ -256,20 +268,25 @@ private fun SeenFile.openFailure(failure: Exception): FileError = when {
 
 /** Opens this file, the root of a walk, by its path, a link at its name followed only where the walk followed one. */
 internal fun SeenFile.openAsRoot(lookups: WalkLookups): Result<FileSource, FileError> =
-    openUnless { becameLink(lookups) }
+    openUnless(lookups) { becameLink(lookups) }
 
-/** That this file, seen as no link, is one by now, or null while it is as it was seen. */
-private fun SeenFile.becameLink(lookups: WalkLookups): FileError? =
-    if (!viaLink && lookups.isLink(path)) FileError.NotRegularFile(path, FileType.Symlink) else null
+/** That this file, seen as no link, is one by now, or cannot be asked, or null while it is as it was seen. */
+private fun SeenFile.becameLink(lookups: WalkLookups): FileError? {
+    if (viaLink || !lookups.isLink(path).getOrElse { return it }) return null
+    return FileError.NotRegularFile(path, FileType.Symlink)
+}
 
 /**
  * Opens this file by its path unless [moved] says why not. It is asked before the open and after it, so what is read is
  * what was there in between: on Windows the native and the Node.js open follow a link even where told not to.
  */
-private fun SeenFile.openUnless(moved: () -> FileError?): Result<FileSource, FileError> {
+private fun SeenFile.openUnless(
+    lookups: WalkLookups,
+    moved: () -> FileError?,
+): Result<FileSource, FileError> {
     moved()?.let { return Err(it) }
     val opened = try {
-        openFileSource(path, followLinks = viaLink)
+        lookups.openFile(path, followLinks = viaLink)
     } catch (e: Exception) {
         return Err(openFailure(e))
     }
@@ -279,7 +296,7 @@ private fun SeenFile.openUnless(moved: () -> FileError?): Result<FileSource, Fil
 }
 
 /** The open file [file], with the [folder] it was opened in, held for as long. */
-private class SourceInFolder(
+internal class SourceInFolder(
     private val file: FileSource,
     private val folder: OpenFolder,
 ) : FileSource by file {
@@ -288,6 +305,7 @@ private class SourceInFolder(
 
 /** The folder [folder], walked as [walked] and found at [place], every entry looked up in it by one name. */
 private class HeldWalkFolder(
+    override val reachedBy: HeldReach,
     private val walked: Path,
     private val folder: OpenFolder,
     override val place: Path,
@@ -335,12 +353,12 @@ private class HeldWalkFolder(
     }
 
     // Its place is the name it was seen at in this folder, which no swap since changes.
-    override fun becameLink(entry: Path): Boolean = false
+    override fun becameLink(entry: Path): Result<Boolean, FileError.LookupError> = Ok(false)
 
     override fun close() = folder.close()
 }
 
-private fun Path.lookupFailure(failure: Exception): FileError.LookupError =
+internal fun Path.lookupFailure(failure: Exception): FileError.LookupError =
     if (failure.ioCause() == SystemCause.NotFound) FileError.NotFound(this) else inaccessible(this, failure)
 
 /**
@@ -389,7 +407,8 @@ internal class PathReach(
     // Already spelled so where the link was followed, or else that failed.
     override fun asListed(place: Path): Result<Path, FileError.LookupError> = Ok(place)
 
-    override fun openFile(file: SeenFile): Result<FileSource, FileError> = file.openUnless { file.movedError() }
+    override fun openFile(file: SeenFile): Result<FileSource, FileError> =
+        file.openUnless(lookups) { file.movedError() }
 
     /** Why this file is not read any more, or null while it is where the walk may read it. */
     private fun SeenFile.movedError(): FileError? {
@@ -418,8 +437,9 @@ internal class PathReach(
                 is Result.Success -> FolderOpening.Skipped(WalkSkip.Changed)
             }
         }
-        val still = (!namesPlaces || now.isStill(place)) && (viaLink || !lookups.isLink(path))
-        return if (still) null else FolderOpening.Skipped(WalkSkip.Changed)
+        if (namesPlaces && !now.isStill(place)) return FolderOpening.Skipped(WalkSkip.Changed)
+        if (viaLink || !lookups.isLink(path).getOrElse { return FolderOpening.Failed(it) }) return null
+        return FolderOpening.Skipped(WalkSkip.Changed)
     }
 
     /** Whether this real path, asked for now, is [place], as this walk spells it. */
@@ -433,11 +453,12 @@ internal class PathReach(
         place: Path,
         listing: () -> Result<List<Path>, FileError>,
     ): WalkFolder =
-        PathWalkFolder(lookups, place, root, rootPlace, namesPlaces, excluded.isNotEmpty(), spelling, listing)
+        PathWalkFolder(this, lookups, place, root, rootPlace, namesPlaces, excluded.isNotEmpty(), spelling, listing)
 }
 
 /** The folder at [place], its entries looked at by their paths, the rest as [PathReach] has it. */
 private class PathWalkFolder(
+    override val reachedBy: PathReach,
     private val lookups: WalkLookups,
     override val place: Path,
     root: Path,
@@ -467,7 +488,7 @@ private class PathWalkFolder(
         val told = spelled ?: resolved?.path ?: lookups.realOrNull(entry)
         val led = resolved?.let { Ok(it.info) } ?: lookups.info(told ?: entry)
         // A link both before and after the lookup of what it leads to, or else what was read may be a file put there.
-        if (!lookups.isLink(entry)) return Followed.Changed
+        if (!lookups.isLink(entry).getOrElse { return Followed.Failed(it) }) return Followed.Changed
         val info = when (led) {
             is Result.Success -> led.value
             is Result.Error if led.error is FileError.NotFound -> return Followed.Dangling
@@ -498,7 +519,7 @@ private class PathWalkFolder(
         placeFiles: Boolean,
     ): Boolean = spellFiles || info.type == FileType.Directory || placeFiles && !path.isAtOrBelow(rootPlace)
 
-    override fun becameLink(entry: Path): Boolean = lookups.isLink(entry)
+    override fun becameLink(entry: Path): Result<Boolean, FileError.LookupError> = lookups.isLink(entry)
 
     override fun close() = Unit
 }
@@ -589,4 +610,6 @@ internal fun WalkLookups.spellingsOf(places: Set<Path>): Set<Path> {
     return spellings
 }
 
-private fun FileError.isTooLong(): Boolean = this is FileError.Inaccessible && cause == SystemCause.NameTooLong
+internal fun Result<*, FileError>.isTooLong(): Boolean = this is Result.Error && error.isTooLong()
+
+internal fun FileError.isTooLong(): Boolean = this is FileError.Inaccessible && cause == SystemCause.NameTooLong

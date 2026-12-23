@@ -197,7 +197,8 @@ class WalkUnlistedNamesTest {
         private fun nameOrNull(path: Path): OsString? =
             if (system.holds(path)) path.nameOrEmpty() else system.targetOrNull(path)
 
-        override fun isLink(path: Path): Boolean = !system.holds(path) && SystemLookups.isLink(path)
+        override fun isLink(path: Path): Result<Boolean, FileError.LookupError> =
+            if (system.holds(path)) Ok(false) else SystemLookups.isLink(path)
 
         override fun info(path: Path): Result<FileInfo, FileError.LookupError> =
             nameOrNull(path)?.let { system.infoOf(it, path) } ?: SystemLookups.info(path)

@@ -193,7 +193,12 @@ internal fun allocateNodeBuffer(size: Int): NodeBuffer = js("Buffer.allocUnsafe(
  * Buffer with a NUL after each, since no name holds a NUL, which costs one copy on Kotlin/Wasm instead of one per name.
  */
 internal fun NodeFs.folderNames(path: NodeBuffer): List<OsString> {
-    val joined = joinedFolderNames(this, path).toByteArray()
+    return joinedFolderNames(this, path).namesEndedByNul()
+}
+
+/** The names these bytes hold, a NUL after each. */
+internal fun NodeBuffer.namesEndedByNul(): List<OsString> {
+    val joined = toByteArray()
     val names = mutableListOf<OsString>()
     var start = 0
     for (end in joined.indices) {
