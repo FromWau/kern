@@ -1197,7 +1197,11 @@ public class InstalledSink internal constructor(
         if (!goOnWith(call, writeStep)) return false
         return lock.withLock {
             if (queue.unsettledBatch !== batch) return false
-            countDropped(lost, byClose = closeGaveUpSince(abandonsBefore), reportedAbandons > abandonsBefore)
+            countDropped(
+                lost,
+                byClose = closeGaveUpSince(abandonsBefore),
+                isReported = reportedAbandons > abandonsBefore,
+            )
             batch.transformedTo(changed)
             true
         }

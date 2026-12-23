@@ -1,11 +1,9 @@
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.terminal.escapeControls
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.takeWhole
 import com.fromwau.kern.text.wellFormed
-import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.UtcOffset
 import kotlinx.datetime.format
