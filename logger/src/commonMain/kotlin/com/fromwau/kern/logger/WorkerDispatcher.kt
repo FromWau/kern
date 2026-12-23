@@ -1,63 +1,68 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger
 
 import kotlin.concurrent.Volatile
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.channels.Channel
+
+/** A dispatcher of a coroutine that the coroutine library may stop for good, which [TaskFailures] tells it. */
+internal abstract class StoppableDispatcher : CoroutineDispatcher() {
+    /** Called once nothing resumes the coroutine of [context] any more. */
+    abstract fun stopped(context: CoroutineContext)
+}
 
 /**
- * [behind] for the one coroutine of a sink's worker. Runs [onNothingLeft] after each piece of it with none to follow
- * yet: the worker then sleeps, or has stopped halfway. On a full heap the coroutine library fails to hand on what a
- * coroutine threw, and then resumes it no more: none of its catch or finally blocks run.
+ * [behind] for the one coroutine of the worker that sleeps on [bed]. Runs [onStopped] where nothing resumes that
+ * coroutine any more and none of its catch or finally blocks run: on a full heap the coroutine library can fail to
+ * resume it, or to hand on what it threw. Without such a failure it counts as running, however long it waits.
  */
 internal class WorkerDispatcher(
     private val behind: CoroutineDispatcher,
-    private val onNothingLeft: () -> Unit,
-) : CoroutineDispatcher() {
-    /** Set by the worker as it ends, after which [onNothingLeft] runs no more. */
+    val bed: Channel<Unit>,
+    private val onStopped: () -> Unit,
+) : StoppableDispatcher() {
+    /** Set by the worker as it ends, after which [onStopped] runs no more. */
     @Volatile
     var hasEnded = false
 
-    // Whether the worker waits for something of others, such as the sink's own code.
+    /** The worker's own scope around the sink's send, and the one in it that times it. */
     @Volatile
-    private var isSuspended = false
+    var sending: Job? = null
 
-    // The one piece of the worker that is still to run, if any.
-    private val next = AtomicReference<Piece?>(null)
+    @Volatile
+    var timing: Job? = null
 
-    private inner class Piece(private val block: Runnable) : Runnable {
+    private inner class Piece(private val context: CoroutineContext, private val block: Runnable) : Runnable {
         override fun run() {
-            val _ = next.compareAndSet(this, null)
             try {
                 block.run()
-            } finally {
-                if (!hasEnded && !isSuspended && next.load() == null) onNothingLeft()
+            } catch (e: Throwable) {
+                stopped(context)
+                throw e
             }
         }
     }
 
     override fun dispatch(context: CoroutineContext, block: Runnable) {
-        val piece = Piece(block)
-        next.store(piece)
         try {
-            behind.dispatch(context, piece)
+            behind.dispatch(context, Piece(context, block))
         } catch (e: Throwable) {
-            val _ = next.compareAndSet(piece, null)
+            stopped(context)
             throw e
         }
     }
 
-    /** Runs [block], which may suspend the worker for as long as it likes without its having stopped. */
-    suspend inline fun suspended(block: suspend () -> Unit) {
-        isSuspended = true
-        try {
-            block()
-        } finally {
-            isSuspended = false
-        }
+    override fun stopped(context: CoroutineContext) {
+        if (!hasEnded && isWorker(context)) onStopped()
+    }
+
+    /** Not so for a coroutine the sink started: the worker may go on without it. */
+    private fun isWorker(context: CoroutineContext): Boolean {
+        if (context[ContinuationInterceptor] === this) return true
+        val job = context[Job] ?: return false
+        return job === sending || job === timing
     }
 }

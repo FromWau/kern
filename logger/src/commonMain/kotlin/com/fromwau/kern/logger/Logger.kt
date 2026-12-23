@@ -124,6 +124,7 @@ public class Logger {
         RECOVERING,
         REPORTING,
         MENDING,
+        RESUMING,
         REPLACING,
         SIGNALLING,
     }

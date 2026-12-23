@@ -5,6 +5,7 @@ package com.fromwau.kern.logger
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -23,10 +24,14 @@ internal class TaskFailures(
 ) : AbstractCoroutineContextElement(CoroutineExceptionHandler), CoroutineExceptionHandler {
     private val kept = AtomicReference<Throwable?>(null)
 
-    override fun handleException(context: CoroutineContext, exception: Throwable) = kept.store(exception)
+    override fun handleException(context: CoroutineContext, exception: Throwable) {
+        kept.store(exception)
+        (context[ContinuationInterceptor] as? StoppableDispatcher)?.stopped(context)
+    }
 
     /** Reports what was kept in a task of [scope] of its own, so a report that blocks or throws holds up no other. */
     fun reportKept(scope: CoroutineScope) {
+        if (kept.load() == null) return
         val failure = kept.exchange(null) ?: return
         try {
             val _ = scope.launch { report(failure) }
