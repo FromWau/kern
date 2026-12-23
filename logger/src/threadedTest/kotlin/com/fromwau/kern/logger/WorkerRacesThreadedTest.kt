@@ -1,0 +1,183 @@
+package com.fromwau.kern.logger
+
+import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+
+/** What a flush, a close, a mend or a removal does at one certain moment of a worker's round. */
+class WorkerRacesThreadedTest {
+    private val logger = testLogger()
+    private val log = logger.tag("app")
+    private val reached = atomic(false)
+    private val release = Gate()
+
+    @AfterTest
+    fun cleanup() {
+        release.open()
+        logger.failAt = null
+        logger.removeAll()
+    }
+
+    private fun hold() {
+        reached.value = true
+        release.await()
+    }
+
+    @Test
+    fun `a mend during a write does not cut the backoff after it short`() = runTest {
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(1.minutes),
+            failWith = { _, _ -> refused },
+            onWrite = { hold() },
+        )
+        val installed = logger.addOrFail(sink)
+        log.i { "one" }
+        eventually { reached.value }
+
+        logger.mend()
+        release.open()
+
+        eventually { installed.health.value.failures >= 1L && installed.isAsleep }
+        realDelay(50.milliseconds)
+        assertEquals(1, sink.attempts)
+    }
+
+    @Test
+    fun `a sink added back and removed while an earlier call into it hangs is let go of in time`() = runTest {
+        val sink = Recorder(onWrite = { hold() })
+        val first = logger.addOrFail(sink)
+        log.i { "hangs" }
+        eventually { reached.value }
+        logger.removeOrFail(sink)
+        assertEquals<SinkState>(SinkState.Done.Abandoned, first.state.first { it is SinkState.Done })
+        val second = logger.addOrFail(sink)
+        log.i { "waits" }
+
+        logger.removeOrFail(sink)
+
+        eventually(2.seconds) { second.state.value == SinkState.Done.Abandoned }
+        assertEquals(0, second.queued)
+        assertEquals(1, second.health.value.dropped)
+        val third = logger.addOrFail(sink)
+        log.i { "goes on" }
+        release.open()
+        eventually { sink.messages.lastOrNull() == "goes on" }
+        assertEquals(listOf("hangs", "goes on"), sink.messages.filter { "dropped" !in it })
+        assertEquals(0, third.health.value.dropped)
+        eventually { logger.abandoned.value.isEmpty() }
+        assertEquals(1, sink.closes, "closed by the first handle alone")
+    }
+
+    @Test
+    fun `a batch that waits for its retry is counted when its sink is let go of in a close`() = runTest {
+        val sink = BatchRecorder(
+            onFailure = SinkFailure.Retry(1.minutes),
+            failWith = { _, _ -> refused },
+            onClose = { hold() },
+        )
+        val installed = logger.addOrFail(sink)
+        val isRetryAwaited = atomic(false)
+        installed.beforeCloseCall = {
+            log.i { "waits" }
+            isRetryAwaited.value = null != runBlockingOrNull {
+                eventually { installed.health.value.failures == 1L && installed.isAsleep }
+            }
+        }
+        val closed = async(Dispatchers.Default) { installed.close(300.milliseconds) }
+        eventually { reached.value }
+        assertTrue(isRetryAwaited.value, "the batch was not waiting for its retry")
+        val _ = closed.await()
+
+        logger.removeOrFail(sink)
+
+        assertEquals<SinkState>(SinkState.Done.Abandoned, installed.state.first { it is SinkState.Done })
+        assertEquals(0, installed.queued)
+        assertEquals(1, installed.health.value.dropped)
+        assertEquals(Err(FlushError.Lost(mapOf("batches" to 1L), emptyMap())), logger.awaitFlushed())
+        assertEquals(Err(CloseError(mapOf("batches" to listOf(SinkError.Lost(1))))), logger.awaitClosed())
+        release.open()
+        eventually { installed.callsReturned.isCompleted }
+        assertEquals(1, sink.givenUp.count { batch -> batch.map { it.message } == listOf("waits") }, "${sink.givenUp}")
+    }
+
+    @Test
+    fun `a flush never sees a failed write before health has its error`() = runTest {
+        val firstWrite = Gate()
+        val secondWrite = Gate()
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(1.milliseconds),
+            failWith = { _, _ -> refused },
+            onWrite = { entry -> if (entry.message == "one") firstWrite.await() },
+        )
+        val installed = logger.addOrFail(sink)
+        val failures = atomic(0)
+        logger.failAt = { step ->
+            if (step == Logger.Step.FAILED && failures.incrementAndGet() == 1) {
+                hold()
+                secondWrite.open()
+            }
+        }
+        log.i { "one" }
+        eventually { sink.attempts == 1 }
+        val waiting = installed.beginWait()
+        val before = InstalledSink.Wait(installed, waiting.target, writesBegun = 0, closeDrops = 0)
+        firstWrite.open()
+        eventually { reached.value }
+
+        val deadline = TimeSource.Monotonic.markNow() + 5.seconds
+        val pending = async(Dispatchers.Default) {
+            installed.awaitDrained(before, deadline, retryFailureEndsWait = true)
+        }
+        realDelay(50.milliseconds)
+        release.open()
+
+        assertEquals(refused, assertIs<Pending.GaveUp>(pending.await()).error)
+    }
+
+    @Test
+    fun `a close asked for in the middle of a round sends the pending warning first and closes once`() = runTest {
+        val calls = atomic(emptyList<String>())
+        val remote = SendRecorder(onSend = { _, entries ->
+            calls.value += entries.map { it.message }
+            null
+        }).sink as SuspendingSink
+        val counting = object : SuspendingSink by remote {
+            override fun close(): EmptyResult<SinkError> {
+                calls.value += "closed"
+                return Ok(Unit)
+            }
+        }
+        val installed = logger.addOrFail(counting)
+        log.i { "one" }
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        eventually { installed.isAsleep }
+        logger.failAt = { if (it == Logger.Step.LOOKED && !reached.value) hold() }
+        logger.mend()
+        eventually { reached.value }
+        installed.lose(3)
+
+        val closed = async(Dispatchers.Default) { installed.close() }
+        eventually { installed.isCloseAsked }
+        release.open()
+        val _ = closed.await()
+
+        val warning = "dropped 3 entries this sink did not take"
+        assertEquals(listOf("one", warning, "closed"), calls.value.map { it.substringBefore(", logged") })
+    }
+}

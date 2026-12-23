@@ -51,11 +51,13 @@ Your compile classpath gets [`kern:result`](../result/README.md) and `kotlinx-co
 
 [`kern:terminal`](../terminal/README.md), [`kern:text`](../text/README.md), `atomicfu`, `kotlinx-datetime` and
 `kotlinx-serialization-json` come along at runtime only. Add `kern:terminal` yourself to match the `WriteError` a
-console sink fails with.
+console sink fails with, or to call `escapeControls()` in [a format of your own](#a-format-of-your-own).
 
 Two sinks live in modules of their own. The log file sink, `FileSink`, is in [`logger-file`](../logger-file/README.md).
-That page covers rotation, deletion, failures and the Windows notes. `SentrySink`, which sends entries to Sentry, is
+That page covers rolling, rotation, deletion and failures. `SentrySink`, which sends entries to Sentry, is
 in [`logger-sentry`](../logger-sentry/README.md).
+
+A library that logs through SLF4J reaches your sinks once you add [`logger-slf4j`](../logger-slf4j/README.md).
 
 ## Logging
 
@@ -72,6 +74,17 @@ log.e { "scan failed" }
 log.wtf { "index went negative" }
 ```
 
+`Log.tag` returns a `TaggedLogger`. Take one as a constructor parameter, so a test can hand in
+[a logger of its own](#tests):
+
+```kotlin
+class Scanner(private val log: TaggedLogger = Log.tag("Scanner")) {
+    fun scan() {
+        log.i("count" to 412) { "scan complete" }
+    }
+}
+```
+
 The levels, least severe first, are `VERBOSE`, `DEBUG`, `INFO`, `WARN`, `ERROR` and `WTF`. `OFF` is a sink level that
 takes nothing. An entry logged at `OFF` is discarded.
 
@@ -80,15 +93,30 @@ costs a level check. If the message block throws anything, an `Error` included, 
 `<message threw IllegalStateException>` in its place, and an exception the call passed stays the entry's, unchanged. The
 throw itself is reported as the next paragraph says.
 
+Ask `takes` before work that is dear to prepare and does not fit in the message block, such as reading the values for
+several fields:
+
+```kotlin
+if (log.takes(LogLevel.DEBUG)) {
+    val stats = index.collectStats()
+    log.d("terms" to stats.terms, "bytes" to stats.bytes) { "index read" }
+}
+```
+
+It is true when some sink takes the level for this tag. During a [hold](#holding-startup-entries) it is true for every
+level, since each entry is held. After `close()` it answers as before, since the sinks still take entries.
+
 The logger is the exception to kern's rule of letting what your code throws reach you: a logger should never crash an
-app, and should keep logging up to the crash. It catches loudly. A message block, a sink's `write` or `close`, a
-field's `toString()` or a throwable's `message` that throws is written with its stack trace to standard error and to
-every other sink, as an `ERROR` entry tagged `kern.logger`. `configure` is setup, not logging, and catches nothing.
+app, and should keep logging up to the crash. It catches loudly. A message block, a sink's `write` or `close`, the
+function of a `ConfiguredSink`, a `LogFormat` of yours, a field's `toString()` or a throwable's `message` that throws is
+written with its stack trace to standard error and to every other sink, as an `ERROR` entry tagged `kern.logger`.
+`configure` is setup, not logging, and catches nothing.
 
 A log call never suspends and never throws, from any thread. It never waits for a sink to write, unless you give that
 sink [`DropPolicy.Wait`](docs/failures.md#waiting-for-room). It may wait briefly for a lock while it queues the entry,
-and while a hold is on. One that finds the stack or the memory full returns too, and an entry it could not queue
-[counts as dropped](docs/failures.md#details).
+and while a hold is on. With [`fields { }`](docs/fields.md) it can also wait up to 100 ms for a block that runs on
+another thread. One that finds the stack or the memory full returns too, and an entry it could not queue
+[counts as dropped](docs/failures.md#a-full-memory-or-stack).
 
 ### Fields
 
@@ -112,6 +140,9 @@ log.i("count" to files.size, "ms" to elapsed.inWholeMilliseconds, "cached" to tr
 | an array, a collection or a map                   | its contents: `"[1, 2]"` | `ids=[1, 2]` |
 | anything else                                     | its `toString()`         | the same     |
 
+On JS a whole number is written without its fraction, `1.0` as `1`, `-0.0` as `0` and `1.0E21` as `1e+21`, since
+Kotlin/JS has one number type for them all.
+
 A value is turned into text when the sink writes the entry, on that sink's worker, so pass values that will not change,
 such as a copy of a list rather than the list itself.
 
@@ -120,6 +151,19 @@ such as a copy of a list rather than the list itself.
   and kind of throw for each sink. Each sink reports at most 64 of these, a throwable's stack trace that throws
   included. Past that it reports none, so one broken value logged in many shapes cannot flood the other sinks.
 - A key passed twice keeps its last value.
+- A null key, which a Java map can hold, is written as `null`.
+
+To add the same fields to every entry, such as a request id, make a logger with `fields { }`:
+
+```kotlin
+val log = Log.tag("Checkout").fields { mapOf("request" to request.id) }
+
+log.i("order" to 7) { "paid" }   // request=r1 order=7
+```
+
+The block runs once for each entry that a sink takes, on the thread that logs. The call's own fields win. The logger
+adds no other fields: it keeps no hidden context such as SLF4J's `MDC`.
+[Fields on every entry](docs/fields.md) covers nesting, context parameters and SLF4J's `MDC`.
 
 ### Exceptions and errors
 
@@ -132,10 +176,22 @@ log.w(DbError.NotFound(id)) { "no such user" }    // a ResultError, written as e
 `logError` logs a `Result`'s error, when it is one. It hands the result back unchanged:
 
 ```kotlin
-val user = repository.find(id).logError(log) { "lookup of $id failed" }
+val user = repository.find(id).logError(log, "id" to id) { "lookup failed" }
 ```
 
-It logs at `ERROR` unless you pass `level`. On a success it logs nothing and never builds the message.
+It logs at `ERROR` unless you pass a `level`, one for every error or a block that picks one by the error:
+
+```kotlin
+val cached = cache.find(id).logError(log, level = LogLevel.DEBUG) { "not cached" }
+
+val user = repository.find(id).logError(
+    log,
+    level = { error -> if (error is DbError.NotFound) LogLevel.INFO else LogLevel.ERROR },
+) { "lookup failed" }
+```
+
+`LogLevel.OFF` logs nothing. On a success it logs nothing either, and runs neither block. If the `level` block throws,
+the throw is reported as a message block's is, and the error is logged at `ERROR`.
 
 ### Forwarding entries from elsewhere
 
@@ -159,9 +215,10 @@ Every destination is a `LogSink`, the built-in ones included. `Log` and every ne
 |----------------------------------|----------------------------------------------------------------------------|
 | JVM, Linux                       | standard output, as text coloured for its level                            |
 | Android                          | logcat, at the matching priority                                           |
+| js, wasmJs                       | `console.debug`, `info`, `warn` or `error`, as text without colour         |
 
 The sinks live in the logger's config. Each one sits in a `ConfiguredSink` with its `SinkConfig`. A `SinkConfig` holds
-the least severe `level` the sink takes, `INFO` by default, and its `timestamp`.
+the least severe `level` the sink takes, `INFO` by default, its [`tags`](#a-level-per-tag) and its `timestamp`.
 
 Add a sink with `configure`. Here it is a `FileSink` from [`logger-file`](../logger-file/README.md):
 
@@ -241,7 +298,52 @@ standard error and to every other sink, so a bug in a sink shows up where you lo
 
 An entry your sink logs while writing goes to every other sink, never back to itself.
 
-[Writing a sink](docs/your-own-sink.md) covers a write that hangs and a sink that holds a connection open.
+[Writing a sink](docs/your-own-sink.md) covers a write that hangs, a sink that holds a connection open and
+[sinks that log themselves](docs/your-own-sink.md#a-sink-that-logs).
+
+### Sending entries over a network
+
+`SuspendingSink` takes a lambda that suspends, for an HTTP client such as Ktor's. It gets several entries in one call:
+
+```kotlin
+val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+    if (client.upload(entries.map { it.message })) Ok(Unit) else Err(SinkError.Dropped(UploadError.Refused))
+}
+Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(remote)) }
+    .onError { error -> log.w(error) { "no remote log" } }
+```
+
+An entry waits up to `gather`, one second by default, for more to go with it. A full `batch` of 256 goes at once, and so
+does everything queued on a flush or a close. A call that takes longer than `timeout`, ten seconds by default, is
+cancelled and counts as failed. On JS and Wasm end your program with `Log.awaitClosed()`, since `Log.close()` cannot
+wait for a call there.
+
+[A sink that suspends](docs/your-own-sink.md#a-sink-that-suspends) has every parameter and what to watch for.
+
+### Changing or skipping entries
+
+Give a `ConfiguredSink` a function to change what one sink gets, or to keep an entry from it. The other sinks still get
+the entry as it was logged:
+
+```kotlin
+val redacted = ConfiguredSink(file) { entry ->
+    if (entry.tag == "payment") null else entry.copy(fields = entry.fields - "email")
+}
+Log.configure { it.copy(sinks = it.sinks + redacted) }
+    .onError { error -> log.w(error) { "no log file" } }
+```
+
+- Return null to skip the entry for this sink. That is no loss: it is not counted as dropped.
+- When the function throws, the entry is not sent, so nothing you meant to remove gets out. It counts as dropped, and
+  the throw is written with its stack trace to standard error and to the other sinks, once for each kind of exception.
+  So keep what you remove out of the exception's own text.
+- An exception carries text of its own, and so does a typed error. To keep personal data out, change
+  `entry.throwable` and `entry.error` too.
+- It runs on the sink's worker, once per entry, so it may block and your log call does not wait for it. An entry it logs
+  goes to the other sinks alone.
+- The sink's `level` and `tags` decide first, by the level and tag the entry was logged with.
+
+[Managing sinks](docs/sinks.md#a-function-for-a-sinks-entries) has the details.
 
 ### Changing levels
 
@@ -266,6 +368,8 @@ fun setLogLevel(sink: LogSink, level: LogLevel): Result<Unit, ConfigError> = Log
 }
 ```
 
+Both keep the sink's `tags`, so a tag with a level of its own stays at it.
+
 A new `level` applies from the next entry logged, to every sink of the change at once, so no entry is taken by one
 sink's old level and another's new one. A new `timestamp` also applies to entries already queued.
 
@@ -274,6 +378,33 @@ Under load an entry waits in the sink's queue before it reaches the console, so 
 arrived, not when it was logged. Keep `Timestamp.On` where exact times matter.
 
 Read an `InstalledSink`'s `config` to show the current setting, or collect it to react to a change.
+
+### A level per tag
+
+`tags` gives a sink another level for some tags, to look into one part of an app or to quieten a noisy one:
+
+```kotlin
+val config = SinkConfig(level = LogLevel.INFO, tags = mapOf("net" to LogLevel.DEBUG, "net.http" to LogLevel.WARN))
+Log.configure { it.copy(sinks = listOf(ConfiguredSink(PlatformSink(), config))) }
+    .onError { error -> log.w(error) { "keeping the old levels" } }
+
+Log.tag("net.dns").d { "resolved" }     // logged, by "net"
+Log.tag("net.http").i { "GET /" }       // not logged, by "net.http"
+Log.tag("network").d { "up" }           // not logged, by the sink's level
+```
+
+- A tag covers itself and the names below it, split at dots. So `net` covers `net.http`, but not `network`.
+- Of several tags that cover a name the longest counts. A name none covers goes by `level`.
+- A tag's level may be less severe than `level` or more. `OFF` takes nothing from that tag.
+- Tags are compared as written, case included. `configure` refuses a tag that is empty or has an empty part, such as
+  `net.` or `a..b`, with `ConfigError.Invalid`. The default for all other tags is `level`.
+- A logger may have such a tag. Then the names before its empty part count: `Log.tag("net.")` goes by `net`, and
+  `Log.tag("")` by `level`.
+- Each sink has its own `tags`. A message is built when at least one sink takes the entry.
+- Like `level`, new `tags` apply from the next entry logged. `configure` copies the map.
+
+The logger's reports of its own failures have the tag `kern.logger`. The warning about entries a sink dropped reaches
+that sink whatever its `tags` say.
 
 ## Failures
 
@@ -345,7 +476,10 @@ fun main() {
 
 In the `CloseError` from `sink.close()`, the error is `ClosedAlready` once the sink was removed and closed.
 
-[Flushing and closing](docs/shutdown.md) says what each call waits for and how it counts what was lost.
+Stop the threads that log before you close, or their last entries may be lost. The logger installs no hook, so a
+program ended by `kill`, or by an exception that another thread does not catch, needs one of yours.
+[Flushing and closing](docs/shutdown.md#before-you-close) shows both, and says what each call waits for and how it
+counts what was lost.
 
 ### Tests
 
@@ -380,24 +514,73 @@ three suspend. A test that runs on threads instead of in `runTest` wraps them in
 
 A tag longer than 35 characters is cut.
 
+Only the first line of an entry starts at the margin. The further lines of its message and its stack trace are indented
+by four spaces:
+
+```kotlin
+log.w("name" to "a.txt\nb.txt", "dir" to "C:\\logs") { "skipped a file\nits name has a line break" }
+```
+
+```
+2026-08-11T14:34:56.789+02:00 WARN    Scanner - skipped a file
+    its name has a line break name=a.txt\nb.txt dir=C:\\logs
+```
+
+So text from outside, such as a file name or a request header, cannot pose as an entry of its own, nor recolour or clear
+the terminal that shows the log:
+
+- In the message and the stack trace, line breaks and tabs stay, and a Windows line break `\r\n` becomes `\n`. Every
+  other control character is escaped, such as `\033` for an escape.
+- In a tag, a field and an error, line breaks and tabs are escaped too.
+- A backslash is written as two, so `\n` in the log always stands for a line break.
+
+The rule is `kern:terminal`'s [`escapeControls()`](../terminal/docs/quoting.md).
+
 `LogFormat.JSON` is one object per line, whatever is in the message, so a shipper reads the file a line at a time. Its
 keys are `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace` and `error`. The last three are left out when
-the entry has none.
+the entry has none. Control characters are escaped, so no line steers a terminal either.
 
 Both timestamps are ISO 8601.
 
 - Text uses local time to the millisecond, with its offset from UTC, for reading alongside `journalctl`.
 - JSON uses UTC with nine fraction digits, so its stamps sort as text.
 
+### A format of your own
+
+`LogFormat { entry -> line }` builds any other line. `StdoutSink`, `StderrSink` and `FileSink` take it as their
+`format`. The example needs `implementation("com.fromwau.kern:terminal:$kernVersion")` in your build, since
+`escapeControls()` is in `kern:terminal`:
+
+```kotlin
+import com.fromwau.kern.terminal.escapeControls
+
+val short = LogFormat { entry -> "${entry.level} ${entry.message.escapeControls()}" }
+Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)))) }
+    .onError { error -> println("keeping the old format: $error") }
+```
+
+- Return the line without its line break. The sink adds that and changes nothing else.
+- Keep the call to [`escapeControls()`](../terminal/docs/quoting.md) for text you do not control. It is what stops a
+  line break in that text from starting a line that looks like another entry. Line breaks of your own are up to you.
+- The line holds only what you put in it. `entry.fields`, `entry.throwable` and `entry.error` are lost unless you write
+  them, as [Coming from Logback](docs/coming-from-logback.md#a-pattern-as-code) shows.
+- It is never coloured, and `SinkConfig.timestamp` does not change it.
+- When it throws, the sink writes that entry as `TEXT` instead. The throw is written with its stack trace to standard
+  error and to the other sinks, once per kind of throw for each sink.
+
+`render(entry)` gives the line of any format, so yours can build on a built-in one: `LogFormat.JSON.render(entry)`.
+
 ## Pages
 
 | page | what it covers |
 |---|---|
-| [Managing sinks](docs/sinks.md) | what `configure` changes, finding a sink, a removed sink draining, built-in sinks |
-| [Writing a sink](docs/your-own-sink.md) | a write that hangs, a sink that holds something open |
+| [Fields on every entry](docs/fields.md) | `fields { }`, the fields of a request, SLF4J's `MDC` |
+| [Managing sinks](docs/sinks.md) | what `configure` changes, finding a sink, a function for its entries, a removed sink draining, built-in sinks |
+| [Writing a sink](docs/your-own-sink.md) | a write that hangs, a sink that suspends, one that holds something open, one that logs |
 | [Failures](docs/failures.md) | dropped entries, a sink's health, each `SinkError`, the line on standard error |
-| [Flushing and closing](docs/shutdown.md) | what `close` and `flush` wait for, report and count |
+| [Flushing and closing](docs/shutdown.md) | a shutdown hook and a crash hook, what `close` and `flush` wait for, report and count |
 | [Platform notes](docs/platforms.md) | colour, the console, time zones, Android |
+| [Coming from Logback](docs/coming-from-logback.md) | what takes the place of appenders, levels, patterns and the `MDC`, and what kern does not have |
 
 ## License
 

@@ -41,6 +41,36 @@ public actual fun setFilePermissions(
     )
 }
 
+internal actual fun groupOf(path: Path): Int = byOsOrNio(
+    path,
+    followLast = true,
+    os = { text -> osCall(path) { Os.stat(text).st_gid } },
+    nio = ::nioGroupOf,
+)
+
+internal actual fun accessListOf(path: Path): AccessList? {
+    val text = path.toStringOrNull() ?: return unreadAccessList
+    return try {
+        accessListOf(Os.getxattr(text, ACCESS_LIST_ATTRIBUTE))
+    } catch (e: ErrnoException) {
+        if (e.errno == OsConstants.ENODATA || e.errno == OsConstants.ENOTSUP || e.errno == OsConstants.EOPNOTSUPP) {
+            null
+        } else {
+            unreadAccessList
+        }
+    }
+}
+
+internal actual fun setGroupOf(
+    path: Path,
+    group: Int,
+): Unit = byOsOrNio(
+    path,
+    followLast = true,
+    os = { text -> osCall(path) { Os.chown(text, -1, group) } },
+    nio = { nioSetGroupOf(it, group) },
+)
+
 internal actual fun copyGroup(
     from: Path,
     to: Path,

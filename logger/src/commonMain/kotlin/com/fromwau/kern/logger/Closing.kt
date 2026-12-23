@@ -7,9 +7,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * How a close of [sink] ended.
@@ -53,18 +50,11 @@ internal class Closing(
         return ends(closes)
     }
 
-    suspend fun await(): List<CloseEnd> {
+    /** [block] without blocking a thread, with [waiter] to end the wait in time. */
+    suspend fun await(waiter: Waiter): List<CloseEnd> {
         // Before any suspension, so a caller cancelled at once has still asked for the close.
         val closes = start()
-        // Off the caller's dispatcher, so the timeout runs in real time even under a test's virtual clock.
-        withContext(sinkDispatcher()) {
-            if (hasThreads) {
-                val _ = withTimeoutOrNull(-outerLimit(deadline).elapsedNow()) { closes.joinAll() }
-            } else {
-                // No sink can hang while this thread waits, only have used up the time of the others.
-                closes.joinAll()
-            }
-        }
+        waiter.awaitEnded(closes, outerLimit(deadline))
         return ends(closes)
     }
 
@@ -86,15 +76,22 @@ internal class Closing(
  */
 internal fun outerLimit(deadline: TimeMark): TimeMark = deadline + CLOSE_GRACE * 2
 
+internal fun TimeMark.isBefore(other: TimeMark): Boolean = elapsedNow() > other.elapsedNow()
+
 /**
  * Blocks this thread until every one of [jobs] has ended, or until [limit]. It parks rather than call runBlocking,
  * which inside another runBlocking runs that one's coroutines, and with them code of the app's that may never return.
+ * It stops waiting where this thread cannot wait for want of memory.
  */
 internal fun parkUntilEnded(jobs: List<Job>, limit: TimeMark) {
-    val thread = currentParkableThread()
-    val wakes = jobs.map { job -> job.invokeOnCompletion { thread.unpark() } }
-    parkUntil(thread, limit) { jobs.all { it.isCompleted } }
-    wakes.forEach { it.dispose() }
+    try {
+        val thread = currentParkableThread()
+        val wakes = jobs.map { job -> job.invokeOnCompletion { thread.unpark() } }
+        parkUntil(thread, limit) { jobs.all { it.isCompleted } }
+        wakes.forEach { it.dispose() }
+    } catch (_: Throwable) {
+        // The caller reports what is still queued, which beats what broke here reaching the app.
+    }
 }
 
 /** What this ended with, or null while it has not. */

@@ -67,12 +67,18 @@ class StackOverflowJvmTest {
         assertTrue(!deep.isAlive, "the overflowing thread hangs in round $round")
     }
 
-    private fun assertGoesOn(capacity: Int, drop: DropPolicy, beforehand: (Logger) -> Unit = {}) {
+    private fun assertGoesOn(
+        capacity: Int,
+        drop: DropPolicy,
+        config: SinkConfig = allLevels,
+        bind: (TaggedLogger) -> TaggedLogger = { it },
+        beforehand: (Logger) -> Unit = {},
+    ) {
         repeat(ROUNDS) { round ->
             val logger = testLogger()
             val sink = Recorder(capacity = capacity, drop = drop)
-            val installed = logger.addOrFail(sink)
-            val log = logger.tag("app")
+            val installed = logger.addOrFail(sink, config)
+            val log = bind(logger.tag("app"))
             beforehand(logger)
 
             overflow(round) { log.i { "deep" } }
@@ -101,6 +107,15 @@ class StackOverflowJvmTest {
     @Test
     fun `a sink goes on after the stack overflowed in a log call that waits for room`() =
         assertGoesOn(capacity = 4, DropPolicy.Wait(20.milliseconds))
+
+    @Test
+    fun `a sink goes on after the stack overflowed in a log call with bound fields and a level for its tag`() =
+        assertGoesOn(
+            capacity = 10_000,
+            DropPolicy.LeastSevere,
+            config = SinkConfig(LogLevel.ERROR, tags = mapOf("app" to LogLevel.DEBUG)),
+            bind = { log -> log.fields { mapOf("user" to "ada") } },
+        )
 
     @Test
     fun `a sink goes on after the stack overflowed during a hold`() =

@@ -96,7 +96,8 @@ class CheckoutTest {
 A `TestSink` takes every sink's defaults: a `capacity` of 10,000, `DropPolicy.LeastSevere` and `SinkFailure.Drop()`.
 
 Its level is the one its `ConfiguredSink` gives it. `ConfiguredSink(sink)` alone takes `INFO` and above, so pass
-`SinkConfig(LogLevel.VERBOSE)` to see every entry.
+`SinkConfig(LogLevel.VERBOSE)` to see every entry. A [level per tag](../logger/README.md#a-level-per-tag) works as for
+any sink.
 
 | member               | what it gives you                                                                       |
 |----------------------|-----------------------------------------------------------------------------------------|
@@ -179,8 +180,8 @@ drives it. Wrap your sink in a `RecordingSink` and add that to the logger instea
   returned.
 - The wrapper takes its name, `onFailure`, `capacity` and `drop` from your sink. Its `close()` closes yours, so the
   logger treats it as it treats your sink.
-- A batching sink such as `FileSink` still gets queued entries several at a time. Each entry of such a write is
-  recorded as a `SinkCall` of its own, with the write's result.
+- A batching sink such as `FileSink` or a `SuspendingSink` still gets queued entries several at a time. Each entry of
+  such a write is recorded as a `SinkCall` of its own, with the write's result.
 
 This test checks that an upload the server refuses once is tried again under `SinkFailure.Retry`. The `UploadSink`
 here takes a fake server and its `onFailure` as parameters, unlike the one in
@@ -210,9 +211,9 @@ fun `a refused upload is tried again`() = runTest {
 Each attempt is its own call, so a retried entry shows up once for every try. `awaitCall()`, `calls` and
 `received` work as `awaitEntry()`, `entries` and `received` do on a `TestSink`.
 
-A write that throws is recorded as `Err(SinkError.Dropped(Thrown(e)))`. That is how the logger reports a throw. The
-exception goes on to the logger, so your sink's failure shows in the logger's health exactly as it would without
-the wrapper.
+A write that throws is recorded as `Err(SinkError.Dropped(Thrown(e)))`, and a call of a `SuspendingSink` that took too
+long as `Err(SinkError.Dropped(SendTimedOut(timeout)))`. That is how the logger reports them. The exception goes on to
+the logger, so your sink's failure shows in the logger's health exactly as it would without the wrapper.
 
 ### Timings to wait for
 

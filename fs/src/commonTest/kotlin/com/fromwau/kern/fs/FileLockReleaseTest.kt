@@ -31,6 +31,27 @@ class FileLockReleaseTest {
     private class Boom : RuntimeException("the work failed")
 
     @Test
+    fun `an attempt that throws leaves the lock free for the next one`() {
+        if (!locksHere) return println(NO_LOCKS)
+        val gate = lockFile.lockGate().assertSuccess()
+        var releases = 0
+        // A full heap throws an Error at any step, here as the lock is asked for and once it is held.
+        val steps = listOf<() -> OsLock>(
+            { throw NoRoom() },
+            { OsLock.Held(FileKey(1, 1), deleted = { throw NoRoom() }) { releases++ } },
+        )
+
+        for (osLock in steps) {
+            val _ = assertFailsWith<NoRoom> { lockFile.attemptLock(gate, ::lockFailed, osLock = osLock) }
+            lockFile.tryLock().assertSuccess().close()
+        }
+
+        assertEquals(1, releases)
+    }
+
+    private class NoRoom : Error("no room on the heap")
+
+    @Test
     fun `closing a lock the OS will not release does not throw`() {
         if (!locksHere) return println(NO_LOCKS)
         lockThatWillNotRelease().close()

@@ -3,7 +3,13 @@ package com.fromwau.kern.logger.file
 import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileType
+import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.fs.permissions
+import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.fs.test.scratchDir
+import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.SinkConfig
@@ -13,7 +19,9 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
+import com.fromwau.kern.test.support.runToEnd
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
@@ -32,12 +40,12 @@ import kotlin.time.TestTimeSource
 import kotlin.time.measureTimedValue
 
 class FileSinkJvmTest {
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private val file = Path(dir, "app.log")
 
     @AfterTest
     fun cleanup() {
-        dir.deleteTree()
+        dir.deleteRecursively().assertSuccess()
     }
 
     @Test
@@ -118,6 +126,31 @@ class FileSinkJvmTest {
 
         assertEquals(listOf("kept"), rotated.messages())
         assertEquals(listOf("after"), file.messages())
+    }
+
+    @Test
+    fun `after a rotation the group cannot read a log that only a user named in its access control list could`() {
+        val time = TestTimeSource()
+        for (rolling in listOf(null, Rolling(maxBytes = 1, keep = 1))) {
+            file.writeText("before\n").assertSuccess()
+            file.chmod(0b110_000_000).assertSuccess()
+            assumeTrue(setsAccessList("u:nobody:r"), "setfacl is missing or $dir takes no access control list")
+            val sink = FileSink(file, rolling = rolling).also { it.timeSource = time }
+            sink.write(entry, SinkConfig()).assertSuccess()
+            if (rolling == null) file.moveTo(Path(dir, "taken")).assertSuccess()
+            time += FILE_CHECK_INTERVAL
+
+            sink.write(entry, SinkConfig()).assertSuccess()
+            sink.close().assertSuccess()
+
+            assertEquals("rw-------", file.permissions().assertSuccess().toString(), "$rolling")
+        }
+    }
+
+    private fun setsAccessList(entry: String): Boolean = try {
+        runToEnd(listOf("setfacl", "-m", entry, "$file")).code == 0
+    } catch (_: IOException) {
+        false
     }
 
     /** A sink whose first append fails, as a full disk would, leaving the torn-line check for the next write. */

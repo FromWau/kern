@@ -4,8 +4,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 
-/** Writes one line about the logger's own failure where an operator looks first: standard error. */
-internal expect fun reportToStandardError(message: String)
+/** Writes [text] and a line break where an operator looks first: standard error. */
+internal expect fun writeToStandardError(text: String)
+
+/** Writes [message] about the logger's own failure to standard error, as [failureLines] gives it. */
+internal fun reportToStandardError(message: String): Unit = writeToStandardError(failureLines(message))
 
 /** [reportToStandardError], with standard error failing losing this one line: there is nowhere left to report it. */
 internal fun reportToStandardErrorOrDrop(message: String) {
@@ -30,8 +33,17 @@ internal expect val hasThreads: Boolean
  */
 internal expect fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: () -> Boolean)
 
+/**
+ * Runs [wait] for at most [limit], the backoff before a retry. On Node.js that time keeps no program running: a sink
+ * that fails for ever would otherwise keep one from ever ending.
+ */
+internal expect suspend fun withinBackoff(limit: Duration, wait: suspend () -> Unit)
+
 /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
 internal expect var currentWriter: InstalledSink?
+
+/** The innermost run of a [TaggedLogger.fields] block on this thread; null outside of one. */
+internal expect var fieldsRun: FieldsRun?
 
 /** Whether the calling thread can wait: never on JS and Wasm, nor while it is interrupted on the JVM. */
 internal expect fun threadMayWait(): Boolean

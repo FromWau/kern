@@ -67,6 +67,6 @@ internal class ConsoleWriter(
 /** The [PlatformSink] writer where the program's own terminal is the platform's log: coloured text on stdout. */
 internal fun terminalWriter(): EntryWriter = ConsoleWriter(Stream.Out, LogFormat.TEXT, ColorMode.AUTO)
 
-internal actual fun reportToStandardError(message: String) {
-    streamLocks.getValue(Stream.Err).withLock { defaultTerminal().err("$message\n") }
+internal actual fun writeToStandardError(text: String) {
+    streamLocks.getValue(Stream.Err).withLock { defaultTerminal().err("$text\n") }
 }

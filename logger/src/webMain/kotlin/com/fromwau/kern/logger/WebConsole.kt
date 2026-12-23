@@ -28,6 +28,6 @@ internal actual fun platformWriter(): EntryWriter {
     }
 }
 
-internal actual fun reportToStandardError(message: String) {
-    JsConsole.error(message)
+internal actual fun writeToStandardError(text: String) {
+    JsConsole.error(text)
 }

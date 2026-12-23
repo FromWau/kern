@@ -17,7 +17,6 @@ import com.fromwau.kern.text.InternalKernApi
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.concurrent.atomics.update
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.io.IOException
@@ -172,6 +171,14 @@ public fun Path.tryLock(): Result<FileLock, FileError> =
     lockGate().flatMap { gate -> attemptLock(gate, unopened = ::lockFailed) { tryOsLock() } }
 
 /**
+ * [tryLock] on a lock file for its owner alone, `600`: made so, or one already there narrowed to it, so that no other
+ * user can hold the lock. For kern's modules that lock a file beside one of the user's.
+ */
+@InternalKernApi
+public fun Path.tryLockOwnerOnly(): Result<FileLock, FileError> =
+    lockGate().flatMap { gate -> attemptLock(gate, unopened = ::lockFailed) { tryOsLock(ownerOnly = true) } }
+
+/**
  * A lock [tryLock] took on [path]. Closing it releases the lock; closing it again does nothing. Closing never throws,
  * so it is safe in a `finally`: a release the OS refuses goes unreported.
  */
@@ -317,7 +324,26 @@ internal fun Path.attemptLock(
     shown: (FileError) -> FileError = { it },
     osLock: () -> OsLock,
 ): Result<FileLock, FileError> {
-    if (!tryEnterGate(gate)) return Err(FileError.LockBusy(this, currentProcessIdOrNull(), waited = Duration.ZERO))
+    val entered = enterGate(gate)
+        ?: return Err(FileError.LockBusy(this, currentProcessIdOrNull(), waited = Duration.ZERO))
+    var held: OsLock.Held? = null
+    try {
+        return attemptInGate(entered, unopened, shown) { osLock().also { held = it as? OsLock.Held } }
+    } catch (e: Throwable) {
+        // Such as a full heap: no one was handed the lock, so no one else could let it go.
+        held?.releaseQuietly()
+        entered.leave()
+        throw e
+    }
+}
+
+/** [attemptLock] once this process's gate is [entered]. */
+private fun Path.attemptInGate(
+    entered: HeldGate,
+    unopened: (lockFile: Path, failure: Exception) -> FileError,
+    shown: (FileError) -> FileError,
+    osLock: () -> OsLock,
+): Result<FileLock, FileError> {
     repeat(LOCK_FILE_SWAPS) {
         val os = try {
             osLock()
@@ -331,7 +357,7 @@ internal fun Path.attemptLock(
                         try {
                             os.release()
                         } finally {
-                            leaveGate(gate)
+                            entered.leave()
                         }
                     },
                 )
@@ -339,14 +365,14 @@ internal fun Path.attemptLock(
             os.releaseQuietly()
             return@repeat
         }
-        leaveGate(gate)
+        entered.leave()
         return when (os) {
             is OsLock.Busy -> Err(FileError.LockBusy(this, os.holderPid, waited = Duration.ZERO))
             is OsLock.NotOpened -> Err(unopened(this, os.failure))
             is OsLock.Failed -> Err(lockFailed(this, os.failure))
         }
     }
-    leaveGate(gate)
+    entered.leave()
     return Err(FileError.LockBusy(this, holderPid = null, waited = Duration.ZERO))
 }
 
@@ -403,14 +429,17 @@ internal sealed interface OsLock {
 
 /**
  * [tryOsLock] of this lock file where [openTarget] says it lands, looked at again when a link is put there meanwhile;
- * busy when that keeps happening, as other claimants are then at work on it.
+ * busy when that keeps happening, as other claimants are then at work on it. With [ownerOnly], the file is `600`.
  */
-internal fun Path.tryOsLock(owners: LinkOwners? = systemLinkOwners): OsLock {
+internal fun Path.tryOsLock(
+    owners: LinkOwners? = systemLinkOwners,
+    ownerOnly: Boolean = false,
+): OsLock {
     repeat(OPEN_ATTEMPTS) {
         val target = openTarget(owners).getOrElse { return OsLock.NotOpened(it.failure()) }
         if (isMissingAndSwitchedFrom(target, owners).getOrElse { return OsLock.NotOpened(it.failure()) }) return@repeat
         // One taken on a file a link led to before is let go by [attemptLock], which compares the two.
-        val lock = tryOsLock(this, target)
+        val lock = tryOsLock(this, target, ownerOnlyFileMode(ownerOnly))
         if (lock !is OsLock.NotOpened || target.followLinks) return lock
         val isSwitched = lock.failure.ioCause() == SystemCause.NotFound &&
             isSwitchedFrom(target, owners).getOrElse { return OsLock.NotOpened(it.failure()) }
@@ -482,24 +511,33 @@ private fun Path.gateName(): Path = try {
 }
 
 /**
- * The lock files this process is inside. An OS lock does not tell the threads of one process apart: fcntl
- * hands a process the lock it already holds, and a JVM channel refuses the second thread outright instead of
- * queueing it, so without this gate two holders in one process would both run. Nothing in common code holds a
- * lock table, so the held paths are one set swapped atomically.
+ * The lock files this process is inside, and those it left since it last entered one. An OS lock does not tell the
+ * threads of one process apart: fcntl hands a process the lock it already holds, and a JVM channel refuses the second
+ * thread outright instead of queueing it, so without this gate two holders in one process would both run. Nothing in
+ * common code holds a lock table, so the gates are one list swapped atomically.
  */
 @OptIn(ExperimentalAtomicApi::class)
-private val heldLockFiles = AtomicReference<Set<Path>>(emptySet())
+private val heldGates = AtomicReference<List<HeldGate>>(emptyList())
 
+/** One lock file this process is inside, until it [leaves][leave]. */
 @OptIn(ExperimentalAtomicApi::class)
-private fun tryEnterGate(gate: Path): Boolean {
-    while (true) {
-        val held = heldLockFiles.load()
-        if (gate in held) return false
-        if (heldLockFiles.compareAndSet(held, held + gate)) return true
-    }
+private class HeldGate(val lockFile: Path) {
+    private val left = AtomicBoolean(false)
+
+    val isHeld: Boolean get() = !left.load()
+
+    /** Takes no memory, so a lock is let go on a full heap too; the next to enter any gate drops this one. */
+    fun leave() = left.store(true)
 }
 
+/** Enters the gate of the lock file [gate], or answers null while something in this process is inside. */
 @OptIn(ExperimentalAtomicApi::class)
-private fun leaveGate(gate: Path) {
-    heldLockFiles.update { it - gate }
+private fun enterGate(gate: Path): HeldGate? {
+    val entered = HeldGate(gate)
+    while (true) {
+        val known = heldGates.load()
+        val held = known.filter { it.isHeld }
+        if (held.any { it.lockFile == gate }) return null
+        if (heldGates.compareAndSet(known, held + entered)) return entered
+    }
 }

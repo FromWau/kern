@@ -13,6 +13,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -337,6 +338,31 @@ class ForeignCodeThreadedTest {
         release.open()
         val _ = closing.await()
         assertEquals(installed.closeFailed(SinkError.Lost(2)), logger.awaitClosed())
+    }
+
+    @Test
+    fun `a close that gives up just as the worker took an entry drops that entry once its write fails`() = runTest {
+        val sink = Recorder("held", onFailure = SinkFailure.Retry(1.hours), failWith = { _, _ -> refused })
+        val installed = logger.addOrFail(sink)
+        val taken = Gate()
+        logger.failAt = { step ->
+            if (step == Logger.Step.TAKEN) {
+                taken.open()
+                release.await(20.seconds)
+            }
+        }
+        log.i { "taken" }
+        taken.await(20.seconds)
+        val gaveUp = Gate()
+        installed.beforeCloseCall = { gaveUp.open() }
+        val closing = app.async { installed.close(Duration.ZERO) }
+        gaveUp.await(20.seconds)
+
+        release.open()
+        val _ = closing.await()
+
+        eventually { installed.queued == 0 }
+        assertEquals(1, installed.health.value.dropped)
     }
 
     @Test

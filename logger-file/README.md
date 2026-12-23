@@ -3,7 +3,8 @@
 ## Quick start
 
 `FileSink` is the log file sink for [`kern:logger`](../logger/README.md). A log file stays when the app crashes, and
-logrotate can manage it. Every failure comes back as a typed `FileError` from [`kern:fs`](../fs/docs/types.md).
+logrotate can manage it, or the sink [rolls it by size](#rolling-by-size) itself. Every failure comes back as a typed
+`FileError` from [`kern:fs`](../fs/docs/types.md).
 
 **Targets:** JVM, Android, linuxX64.
 
@@ -27,7 +28,7 @@ fun main() {
 }
 ```
 
-The rest of this page covers the two ways to make a `FileSink`, how lines are written, failures and rotation.
+The rest of this page covers the two ways to make a `FileSink`, how lines are written, failures, rolling and rotation.
 
 ## Add to your build
 
@@ -47,6 +48,7 @@ dependencies {
   classpath.
 - The class is `com.fromwau.kern.logger.file.FileSink`.
 - Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
+- On the JVM, run your app with `--enable-native-access=ALL-UNNAMED`, as [Platform notes](#platform-notes) explains.
 
 ## The log file
 
@@ -55,8 +57,8 @@ is rotated or deleted.
 
 There are two ways to make a `FileSink`. Pick by who owns the folder.
 
-**Your app's own log.** `FileSink(writer, name, format, sinkName, onFailure, capacity, drop)` appends to the file
-`name` below the writer's root. Use it for your app's log in `dirs.state`.
+**Your app's own log.** `FileSink(writer, name, format, sinkName, onFailure, capacity, drop, rolling)` appends to the
+file `name` below the writer's root. Use it for your app's log in `dirs.state`.
 
 - The folders on the way keep to that root.
 - A symlink planted at `name` is replaced by a new file. It is never written through.
@@ -78,13 +80,13 @@ state.close()
 ```
 
 - The sink borrows the writer. Keep it open while the sink lives, and close it after the logger is closed.
-
 - `dirs` is an `AppDirs` from [`kern:dirs`](../dirs/README.md). It reaches your classpath through `kern:fs`.
 - `writer()` is kern:fs's [`Writer`](../fs/docs/writer.md).
 - `getOrElse` and `onError` come from [`kern:result`](../result/README.md#consuming-one), along with `onSuccess`
   and `isError()`.
 
-**A file the user picked.** `FileSink(path, format, name, onFailure, capacity, drop)` appends to the file at `path`.
+**A file the user picked.** `FileSink(path, format, name, onFailure, capacity, drop, rolling)` appends to the file at
+`path`.
 
 - You hand over a finished kern `Path`, and kern opens exactly that.
 - It never expands a `~` and never picks a folder of its own.
@@ -99,9 +101,11 @@ Only the file is required. The rest has defaults:
 | `onFailure` | `SinkFailure.Retry()`   |
 | `capacity`  | 10,000                  |
 | `drop`      | `DropPolicy.LeastSevere`     |
+| `rolling`   | `null`, one file that is never rolled |
 
 `format` is `LogFormat.TEXT` for a person. It is `LogFormat.JSON` for a log shipper, with one object per line. The
-logger's README describes [both](../logger/README.md#line-formats). A log file is never coloured.
+logger's README describes [both](../logger/README.md#line-formats), and how to pass
+[a format of your own](../logger/README.md#a-format-of-your-own). A log file is never coloured.
 
 ### How lines are written
 
@@ -109,6 +113,7 @@ logger's README describes [both](../logger/README.md#line-formats). A log file i
 - When several entries wait in the queue, as under a burst, they go out together. One write holds up to 256 lines.
   That lets the file keep up with a far heavier load.
 - Each write holds only whole lines.
+- In a text file, a line that starts at the margin starts an entry. The further lines of an entry are indented.
 - A crash keeps everything already written.
 - Two processes or two loggers writing to one local file never tear each other's lines. A network file system does
   not promise that, and neither does a write the system cuts short, as below.
@@ -142,6 +147,7 @@ shows [the recipe](../logger/README.md#console-sinks).
 | `Inaccessible(cause, exception)` | the path may not be looked up                                            |
 | `InvalidRelativePath`, `Escapes` | a `NameRefused`: a `name` a sink's `Writer` refuses, or a link out of it |
 | `FolderReplaced`                 | the folder of a sink's `Writer` was moved, deleted or replaced           |
+| `Unsupported`                    | the JVM is [not on Linux, or denies native access](#platform-notes)      |
 
 `cause` is a `SystemCause` such as `Denied` or `NoSpace`. It is typed only where the platform says so without its
 message being read. Otherwise it is `Other`, with the platform's own exception in `exception`.
@@ -149,7 +155,7 @@ message being read. Otherwise it is `Other`, with the platform's own exception i
 - A native build types a full disk as `NoSpace` and a refused open as `Denied`.
 - On the JVM a refused open is `Denied` too. A full disk is `Other`, since Java reports it with an exception whose
   type does not say why.
-- The [fs Types page](../fs/docs/types.md#iocause) has the details.
+- The [fs Types page](../fs/docs/types.md#systemcause) has the details.
 
 ```kotlin
 when (val error = installed.health.value.lastError) {
@@ -157,6 +163,64 @@ when (val error = installed.health.value.lastError) {
     else -> Unit
 }
 ```
+
+## Rolling by size
+
+Without logrotate, a log grows until the disk is full. `rolling` keeps it small:
+
+```kotlin
+val file = FileSink(state, "app.log", rolling = Rolling(maxBytes = 10_000_000, keep = 5))
+```
+
+- Before an entry that would take `app.log` past `maxBytes`, `app.log` becomes `app.log.1`, `app.log.1` becomes
+  `app.log.2`, and so on up to `app.log.5`. The old `app.log.5` is replaced. Then a new `app.log` starts.
+- So the log and its old files take about `maxBytes` times `keep + 1`, here 60 MB.
+- An entry larger than `maxBytes` is not cut. It gets a file of its own.
+- A file that is already too large when the sink starts is moved before the first entry.
+- It is off by default. There is no compression, and no rolling by day.
+- `Log.configure` refuses a `maxBytes` or a `keep` below 1 as `ConfigError.Invalid`.
+- After you lower `keep`, the files with a higher number stay. Delete them yourself.
+- Any file at `app.log.1` to `app.log.5` counts as an old log, whoever put it there.
+- Each roll renames up to `keep` files, so the time it takes grows with `keep`.
+
+**Use `rolling` or logrotate, not both.** They use the same names, and logrotate does not know the sink's lock, so one
+could replace a file the other just moved.
+
+**A roll that fails loses no line**, such as in a folder you may not write to. The sink writes on to the file it has
+open and tries again every second.
+
+- The first failed roll is told on standard error, with its `FileError`. The next one is told only after a roll worked.
+- No entry failed, so `health` does not change.
+- When the file was moved but no new one can be opened, the sink writes on to the moved file, `app.log.1`.
+
+**A log that is a mount point of its own never rolls**, such as one file bound into a container, since no mount point
+can be renamed. Bind the folder instead.
+
+**A crash in the middle of a roll loses no file.** A file is only ever moved to a free number, but for the oldest one.
+The next roll goes on where the last one stopped.
+
+**Several processes may roll one log.** Only one does it at a time.
+
+- They agree by a lock on `.app.log.lock`, a small file beside the log. Where it cannot be locked, or another holds it
+  for more than a second of logging, the roll fails as above.
+- Do not delete that file. Two processes could then roll at once and lose a file.
+- Whoever can open it can hold the lock and so stop every roll. The sink makes it `600`, unless the group or others may
+  write `app.log`.
+- In a folder others may write to, they can also stop the rolls with a file of their own at that name.
+- Of several users who share a log, only the owner of the lock file rolls it. The others write on, as each new
+  file [has the mode of the last](#rotation-and-deletion).
+- Give each of them the same `rolling`.
+- A process that starts in the middle of a roll can, in rare cases, leave the new log and all after it at `600` where
+  the old one was open to others. So can one that starts after a crash in the middle of one, if `app.log.1` belongs to
+  another user and it may not write there. It is never more open than the old one. `chgrp` and `chmod` it once, and it
+  stays so.
+- Each looks at the file every ~100 ms, so a file can pass `maxBytes` by what the others write in that time.
+
+What is at a number already:
+
+- A link is moved or replaced as a link. What it leads to is never written.
+- A folder, FIFO or device is left alone, and the roll fails with `NotRegularFile`.
+- For a `FileSink(path)` on a link, the numbered files lie beside the file the link leads to, and the link stays.
 
 ## Rotation and deletion
 
@@ -171,8 +235,45 @@ write. It then starts a new file at the path.
 - Before it lets go of a rotated file, and on close, the sink syncs it to disk and closes it. A failure either
   reports, as a network file system or a disk quota can, fails that write or that close with `WriteFailed`.
 - Lines written to a moved file before the move was noticed stay in it.
-- A `copytruncate` rotation works too, since every write appends at the file's current end.
+- A `copytruncate` rotation works too, since every write appends at the file's current end. But a line written after
+  logrotate copied the file and before it empties it is lost, and nothing counts it. Prefer a rotation that moves the
+  file, logrotate's default.
 - A rotation that leaves another hard link to the file is a move. Its lines stay in the linked file.
+
+**The new file has the mode and the group of the old one**, also when the sink itself rolls the log. A log that is `600`
+or `640` stays so. Until the new file has them, only your user can open it.
+
+- A file already at the path, such as one logrotate's `create` made, keeps the mode it has.
+- Below a `privateWriter()` every file is `600`.
+- The very first log gets the mode your umask gives, and at most `644` below a `Writer`. With `rolling`, a file at
+  `app.log.1` counts as the last one.
+- If your user may not give it the old group, that group loses its rights, and your own group gets none that everyone
+  did not have.
+- The new file belongs to the user who writes. So a process of root's that writes a `600` log of the user `app` makes a
+  new one that `app` can no longer open.
+- A process of another user that shares the log writes on to the moved file for that moment. Where the new file stays
+  closed to it for a second of logging, its writes fail with `WriteFailed` and `SystemCause.Denied`. For a process that
+  logs less often than every 100 ms, that is ten writes. After a deletion it does not wait, so those writes fail at
+  once until the new file has its mode.
+- An access control list is not carried over, and on Linux and Android no one gains a right by that. The group and
+  everyone else get only what each user and group named in the list had as well. With a list the new file has from its
+  folder (`setfacl -d`), those named in it get no more than they had before. Where that list names someone who could not
+  read the old log, its group loses that right too, so a `640` log becomes `600`.
+- On macOS and iOS, someone whom only a list kept out of the old file can open the new one, if its mode lets them.
+
+This logrotate entry needs no `postrotate` script:
+
+```
+/var/log/myapp/app.log {
+    size 10M
+    rotate 5
+    compress
+    delaycompress
+}
+```
+
+Keep `delaycompress` when you use `compress`. The sink may write to the moved file for ~100 ms more. Compressed at once,
+the file can miss those lines, or they end up in it and in the new file too.
 
 Calling `close()` on its `InstalledSink` releases the open file at any time. The next entry opens it again.
 
@@ -184,9 +285,8 @@ goes for up to the sink's `capacity` of them.
 Lines written before that window went with the deleted file. They are not written again and not counted as dropped,
 so a file deleted after a quiet spell starts with the next entry, and `flush` and `close` report no loss for it.
 
-A close of the sink in that window writes them at once. Native builds and the JVM on Linux and Android do this.
-The JVM on macOS cannot tell a deleted file from a moved one, so there the lines of that window are counted as
-dropped. Any line of that window not written again shows in `health.dropped` and in a warning line in the new file.
+A close of the sink in that window writes them at once. Any line of that window not written again shows in
+`health.dropped` and in a warning line in the new file.
 
 Writing them again can fail, as any write can. That is a failure of the sink like any other:
 
@@ -198,9 +298,16 @@ Writing them again can fail, as any write can. That is a failure of the sink lik
 
 ## Platform notes
 
-**Windows.** The JVM on Windows opens the file so that no other process can move or delete it while it is open.
-There a rotation succeeds only between a `close()` on its `InstalledSink` and the next entry, which opens the file
-again.
+**The JVM needs Linux.** A JVM on macOS or Windows fails every write with `FileError.Unsupported`.
+
+**The JVM's native access.** `kern:fs` calls the C library through the JDK's foreign function API. Run your app with
+`--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in an executable jar's manifest.
+Without it the JDK prints a warning on the first use. On a JDK told to deny it, every write fails with
+`FileError.Unsupported`.
+
+**The first `FileSink` of a JVM process takes 0.3 to 0.4 s**, and up to 1 s on a single processor. It loads all that any
+`FileSink` needs, so that a full heap cannot break it later. Make it at the start of your app, not when the first line
+is due.
 
 **A file size limit ends a native process.** Under `ulimit -f` or systemd's `LimitFSIZE=`, the write that crosses
 the limit ends the process with `SIGXFSZ`. Ignore `SIGXFSZ` at the start of `main` to avoid that, with

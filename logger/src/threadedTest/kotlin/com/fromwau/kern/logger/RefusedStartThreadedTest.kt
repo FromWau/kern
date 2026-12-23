@@ -94,4 +94,22 @@ class RefusedStartThreadedTest {
 
         eventually { reports.any { "a task of the logger failed" in it && "no thread" in it } }
     }
+
+    @Test
+    fun `a sink writes while the report of a task that could not start blocks`() = runTest {
+        refuseToStart()
+        val _ = assertFails { logger.addOrFail(sink) }
+        val isReporting = atomic(false)
+        logger.report = {
+            isReporting.value = true
+            release.await(20.seconds)
+        }
+        logger.workerDispatcher = ::sinkDispatcher
+        val _ = logger.addOrFail(sink)
+        eventually { isReporting.value }
+
+        logger.tag("app").i { "written" }
+
+        eventually { sink.messages == listOf("written") }
+    }
 }

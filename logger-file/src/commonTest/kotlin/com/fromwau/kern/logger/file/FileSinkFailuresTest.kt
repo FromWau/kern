@@ -3,7 +3,11 @@ package com.fromwau.kern.logger.file
 import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.AppendState
 import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.delete
+import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.Flushed
 import com.fromwau.kern.logger.SinkConfig
@@ -14,6 +18,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
 import com.fromwau.kern.test.support.becomesTrue
 import com.fromwau.kern.test.support.eventually
@@ -21,11 +26,14 @@ import com.fromwau.kern.test.support.io
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.Dispatchers
@@ -34,13 +42,15 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.SystemFileSystem
 
 class FileSinkFailuresTest {
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private val file = Path(dir, "app.log")
     private val batch = listOf("first", "second", "third").map { entry.copy(message = it) }
+    private val taken = Path(dir, "taken")
     private val noSpace = FileError.WriteFailed(file, SystemCause.NoSpace, null)
+    private val denied = FileError.WriteFailed(file, SystemCause.Denied, null)
 
     @AfterTest
-    fun cleanup() = dir.deleteTree()
+    fun cleanup() = dir.deleteRecursively().assertSuccess()
 
     /** A sink whose first append puts only the first [written] bytes in and answers [FileError.PartlyWritten]. */
     private fun cutShortOnce(written: Int): FileSink = CutShortOnce(written).sink
@@ -75,15 +85,6 @@ class FileSinkFailuresTest {
                 }
             }
         }
-    }
-
-    /** Moves [from] to [to]; false, after saying so, where an open file cannot be moved, as on the JVM on Windows. */
-    private fun moved(from: Path, to: Path): Boolean = try {
-        SystemFileSystem.atomicMove(from.io, to.io)
-        true
-    } catch (_: Exception) {
-        println("skipped on this platform: an open log file cannot be moved")
-        false
     }
 
     @Test
@@ -133,14 +134,13 @@ class FileSinkFailuresTest {
         val rotated = Path(dir, "app.log.1")
 
         val _ = cutShort.sink.writeBatch(batch, SinkConfig())
-        if (!moved(file, rotated)) return
+        SystemFileSystem.atomicMove(file.io, rotated.io)
         cutShort.lookupFails = false
         val retried = cutShort.sink.writeBatch(batch, SinkConfig())
         val _ = cutShort.sink.close()
 
         assertEquals(Ok(Unit), retried)
-        // The JVM on macOS takes the move for a delete and writes the kept first line again.
-        assertEquals(listOf("second", "third"), file.messages().filter { it != "first" })
+        assertEquals(listOf("second", "third"), file.messages())
     }
 
     @Test
@@ -252,7 +252,7 @@ class FileSinkFailuresTest {
         val rotated = Path(dir, "app.log.1")
 
         val _ = sink.writeBatch(batch, SinkConfig())
-        if (!moved(file, rotated)) return
+        SystemFileSystem.atomicMove(file.io, rotated.io)
         val retried = sink.writeBatch(batch, SinkConfig())
         val _ = sink.close()
 
@@ -267,7 +267,7 @@ class FileSinkFailuresTest {
         val rotated = Path(dir, "app.log.1")
 
         val _ = sink.writeBatch(batch, SinkConfig())
-        if (!moved(file, rotated)) return
+        SystemFileSystem.atomicMove(file.io, rotated.io)
         val closed = sink.close()
 
         assertEquals(Ok(Unit), closed)
@@ -293,7 +293,10 @@ class FileSinkFailuresTest {
 
                     // The close looks once, then logrotate moves the file before anything else happens.
                     override fun state(): Result<AppendState, FileError> = opened.state().also {
-                        if (closing && !movedAway) movedAway = moved(file, rotated)
+                        if (closing && !movedAway) {
+                            SystemFileSystem.atomicMove(file.io, rotated.io)
+                            movedAway = true
+                        }
                     }
                 }
             }
@@ -302,7 +305,6 @@ class FileSinkFailuresTest {
         val _ = sink.writeBatch(batch, SinkConfig())
         closing = true
         val closed = sink.close()
-        if (!movedAway) return
 
         assertEquals(Ok(Unit), closed)
         assertFalse(SystemFileSystem.exists(file.io), "a new file was started at the path")
@@ -380,6 +382,26 @@ class FileSinkFailuresTest {
     }
 
     @Test
+    fun `a clock that throws as the file is opened costs that write alone`() {
+        var throws = true
+        val clock = object : TimeSource {
+            override fun markNow(): TimeMark {
+                if (throws) throw IllegalStateException("no memory")
+                return TimeSource.Monotonic.markNow()
+            }
+        }
+        val sink = testFileSink(file, timeSource = clock)
+
+        val _ = assertFailsWith<IllegalStateException> { sink.write(entry.copy(message = "one"), SinkConfig()) }
+        throws = false
+        val next = sink.write(entry.copy(message = "two"), SinkConfig())
+        val _ = sink.close()
+
+        assertEquals(Ok(Unit), next)
+        assertEquals(listOf("two"), file.messages())
+    }
+
+    @Test
     fun `a close whose sync or close the system refuses fails with that error`() {
         val sink = testFileSink(file) { path -> path.openAppend().map { FinishRefused(it, noSpace) } }
 
@@ -387,6 +409,87 @@ class FileSinkFailuresTest {
         val closed = sink.close()
 
         assertEquals(Err(SinkError.Dropped(noSpace)), closed)
+    }
+
+    /** A sink whose log was moved while another user's process makes the new one, its opens [refused] until then. */
+    private fun movedSink(
+        time: TestTimeSource,
+        refused: () -> FileError?,
+    ): FileSink {
+        val sink = testFileSink(file, timeSource = time) { path -> refused()?.let { Err(it) } ?: path.openAppend() }
+        sink.write(entry.copy(message = "one"), SinkConfig()).assertSuccess()
+        file.moveTo(taken).assertSuccess()
+        file.openAppend().assertSuccess().close()
+        time += FILE_CHECK_INTERVAL
+        return sink
+    }
+
+    @Test
+    fun `a new log this user may not open yet leaves the lines in the moved one`() {
+        val time = TestTimeSource()
+        var opens = 0
+        val sink = movedSink(time) { if (opens++ in 1..2) denied else null }
+
+        for (message in listOf("two", "three", "four")) {
+            sink.write(entry.copy(message = message), SinkConfig()).assertSuccess()
+            // Not looked at again before the next look at the path is due.
+            sink.write(entry.copy(message = message), SinkConfig()).assertSuccess()
+            time += FILE_CHECK_INTERVAL
+        }
+        sink.close().assertSuccess()
+
+        assertEquals(listOf("one", "two", "two", "three", "three"), taken.messages())
+        assertEquals(listOf("four", "four"), file.messages())
+        assertEquals(4, opens)
+    }
+
+    @Test
+    fun `a new log this user may never open fails the writes with why however rarely one is logged`() {
+        for (pause in listOf(FILE_CHECK_INTERVAL, 1.minutes)) {
+            val time = TestTimeSource()
+            var opens = 0
+            val sink = movedSink(time) { if (opens++ > 0) denied else null }
+
+            val writes = List(12) {
+                sink.write(entry.copy(message = "two"), SinkConfig()).also { time += pause }
+            }
+            val _ = sink.close()
+
+            assertEquals(List(10) { Ok(Unit) } + List(2) { Err(SinkError.Dropped(denied)) }, writes, "$pause")
+            assertEquals(listOf("one") + List(10) { "two" }, taken.messages())
+            taken.delete().assertSuccess()
+            file.delete().assertSuccess()
+        }
+    }
+
+    @Test
+    fun `a new log this user may not open yet is waited for again after a quiet spell`() {
+        val time = TestTimeSource()
+        var opens = 0
+        val sink = movedSink(time) { if (opens++ in 1..2) denied else null }
+
+        sink.write(entry.copy(message = "two"), SinkConfig()).assertSuccess()
+        time += 1.minutes
+        sink.write(entry.copy(message = "three"), SinkConfig()).assertSuccess()
+        time += FILE_CHECK_INTERVAL
+        sink.write(entry.copy(message = "four"), SinkConfig()).assertSuccess()
+        sink.close().assertSuccess()
+
+        assertEquals(listOf("one", "two", "three"), taken.messages())
+        assertEquals(listOf("four"), file.messages())
+    }
+
+    @Test
+    fun `a new log that cannot be made for another reason fails the write at once`() {
+        val time = TestTimeSource()
+        var opens = 0
+        val sink = movedSink(time) { if (opens++ == 1) noSpace else null }
+
+        val writes = List(2) { sink.write(entry.copy(message = "two"), SinkConfig()) }
+        sink.close().assertSuccess()
+
+        assertEquals(listOf(Err(SinkError.Dropped(noSpace)), Ok(Unit)), writes)
+        assertEquals(listOf("two"), file.messages())
     }
 
     @Test

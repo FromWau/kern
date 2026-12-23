@@ -37,6 +37,18 @@ internal expect fun holdFile(
     mode: Int = 0,
 ): FileHold
 
+/** The number of the group of what [path] reaches, following symlinks; throws when it cannot be read. */
+internal expect fun groupOf(path: Path): Int
+
+/** The Linux access control list of what [path] reaches, following symlinks, or null for none. */
+internal expect fun accessListOf(path: Path): AccessList?
+
+/** Hands what [path] reaches, following symlinks, to [group], throwing why it could not. */
+internal expect fun setGroupOf(
+    path: Path,
+    group: Int,
+)
+
 /**
  * The mode, time and info of a file a channel has open, which java.nio gives a channel no call for. They go through
  * [held], so they stay that file's whatever its name leads to by now; where nothing is held they go by [path], the
@@ -66,6 +78,12 @@ internal class FileReach(
 
     @OptIn(InternalKernApi::class)
     fun setPermissions(bits: Int) = named { setFilePermissions(it, bits) }
+
+    fun group(): Int = named { groupOf(it) }
+
+    fun accessList(): AccessList? = named { accessListOf(it) }
+
+    fun setGroup(group: Int) = named { setGroupOf(it, group) }
 
     fun info(): FileInfo = named { fileInfoAt(it) }
 
