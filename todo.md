@@ -83,8 +83,6 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
 - **Counts:** 39 of 200 runs counted 1 or 2 lines too many as lost, never too few; see the entry at the end of this file.
   With compiler flags that forced the frame of `Logger.logEntry` to end (2026-12-23), 1 of 8 JVMs lost a line that was
   not counted, and the call threw; 0 of 21 without the flags.
-- `logger/docs/failures.md` says an `OutOfMemoryError` can reach the app out of a log call. The 637 runs never showed
-  it: check the sentence.
 
 ### How the owner works
 
