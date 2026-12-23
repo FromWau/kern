@@ -25,7 +25,9 @@ internal class ListedSpelling(
     private val spelledIn = NamesOnTheWay().also {
         (excluded.places + setOfNotNull(excluded.rootPlace)).forEach(it::add)
     }
-    private val listings = KeptListings()
+
+    /** Each folder listed so far, by its place, listed again once it changed. */
+    private val listings = mutableMapOf<Path, FolderNames>()
 
     /** Whether each name beside one already spelled is compared with it by key, or only a name that reads so. */
     private val comparesAll = tellsAll || excluded.places.isNotEmpty()
@@ -97,11 +99,11 @@ internal class ListedSpelling(
         }
         val isItselfInOneCase = when {
             before == null && !tellsAll || !comparesAll -> true
-            tellsAll -> !name.isShortened() && before?.holdsShortened != true
-            else -> same == null && !name.isShortened()
+            tellsAll -> !name.hasTilde() && before?.holdsShortName != true
+            else -> same == null && !name.hasTilde()
         }
         val other = name.inOtherCase()
-        if (isItselfInOneCase && other == name && name.differsOnlyInCase()) return name
+        if (isItselfInOneCase && other == name && name.isPlain()) return name
         val heedsCase = name.isAscii() && isMissing(other)
         if (heedsCase && (isItselfInOneCase || tellsAll && isMissing(name))) return name
 
@@ -118,7 +120,7 @@ internal class ListedSpelling(
             }
             // The root is spelled before anything is known to be left out, so its name may be one that nothing told.
             val isUntoldBefore = listedBefore == null && before?.alikeFirst(name).orEmpty().any {
-                mayBeListed(it) && listing.namesWithKeyOf(it, ::keyOrNull).isEmpty()
+                mayBeListed(it) && listing.allWithKeyOf(it, this).isEmpty()
             }
             if (isUntoldBefore) throw untold(at.entry(name))
             return listedBefore ?: listed
@@ -165,7 +167,7 @@ internal class ListedSpelling(
         val isAnother = if (listing == null) {
             before.areShownNotToBe(name, this, oneKeyTells = tellsAll || tellsListedNames)
         } else {
-            listing.holdsFileOf(name, ::keyOrNull) ||
+            listing.spellingsWithKeyOf(name, this).isNotEmpty() ||
                 !listing.mayHold(name, this) && !mayBeOneOf(name, before.alikeFirst(name).filter { it !in listing })
         }
         return name.takeIf { isAnother }
@@ -181,7 +183,7 @@ internal class ListedSpelling(
         listing: FolderNames?,
     ): Boolean = when {
         listing == null || statusOrNull(name) == null -> false
-        name.differsOnlyInCase() -> listing.namesWithKeyOf(name, ::keyOrNull).isNotEmpty()
+        name.isPlain() -> listing.allWithKeyOf(name, this).isNotEmpty()
         else -> listing.mayHold(name, this)
     }
 
@@ -192,7 +194,7 @@ internal class ListedSpelling(
     ): FolderNames? = try {
         // Asked before it is listed, so a change made meanwhile shows the next time.
         val now = folder.info()
-        listings.of(at, now) { FolderNames(now, folder.list()) }
+        listings[at]?.takeIf { it.isOf(now) } ?: FolderNames(now, folder.list()).also { listings[at] = it }
     } catch (e: NameUntold) {
         if (e.error.isLasting()) null else throw e
     }
@@ -378,30 +380,6 @@ internal fun FileError.about(path: Path): FileError.LookupError = when (this) {
 
 internal fun FileKey.tellsFiles(): Boolean = inode != 0L || inodeHigh != 0L
 
-/** The listings a walk keeps of the folders it has to tell names in, each made once while the folder is unchanged. */
-internal class KeptListings {
-    private val kept = mutableMapOf<Path, FolderNames>()
-
-    /** The names in [folder], which is [now], listed by [list] unless the kept ones are still of it. */
-    inline fun of(
-        folder: Path,
-        now: FileInfo,
-        list: () -> FolderNames,
-    ): FolderNames = keptOrNull(folder, now) ?: list().also { keep(folder, it) }
-
-    fun keptOrNull(
-        folder: Path,
-        now: FileInfo,
-    ): FolderNames? = kept[folder]?.takeIf { it.isOf(now) }
-
-    fun keep(
-        folder: Path,
-        names: FolderNames,
-    ) {
-        kept[folder] = names
-    }
-}
-
 /** The [names] a folder was listed to hold when it was [folder]. */
 internal class FolderNames(
     private val folder: FileInfo,
@@ -410,8 +388,8 @@ internal class FolderNames(
     private val byFold by lazy(LazyThreadSafetyMode.NONE) { names.groupBy { it.folded() } }
     private val beyondAscii by lazy(LazyThreadSafetyMode.NONE) { names.filterNot { it.isAscii() } }
 
-    /** What [listedName] answered, so many links by one spelling look at the other names once. */
-    private val listedNames = mutableMapOf<OsString, OsString?>()
+    /** What [spellingOf] answered, so many links by one spelling look at the other names once. */
+    private val spellings = mutableMapOf<OsString, OsString?>()
 
     /** Whether the folder, by now [now], still holds what it did, as far as its times tell. */
     fun isOf(now: FileInfo): Boolean = now.modifiedAt == folder.modifiedAt && now.changedAt == folder.changedAt
@@ -419,15 +397,9 @@ internal class FolderNames(
     operator fun contains(name: OsString): Boolean = name in names
 
     /**
-     * The one name listed for what is there as [name], or null where none is sure to be. A name beyond ASCII that is
-     * not listed is told by its file key, [keyOf], since file systems differ in what they take for one name.
+     * The one name listed for what is in [folder] as [name], or null where none is sure to be. Only with [byEach] is
+     * the key of every name asked for, or how a file reads where it has none.
      */
-    fun listedName(
-        name: OsString,
-        keyOf: (OsString) -> FileKey?,
-    ): OsString? = listedNames.getOrPut(name) { asciiName(name) ?: namesOfKey(name, keyOf).singleOrNull() }
-
-    /** The one name listed for what is in [folder] as [name], asking for the key of each only with [byEach]. */
     fun listedAs(
         name: OsString,
         folder: FolderAsked,
@@ -435,24 +407,33 @@ internal class FolderNames(
         byEach: Boolean,
     ): OsString? = when {
         name in names -> name
-        !heedsCase -> listedName(name, folder::keyOrNull) ?: if (byEach) shownName(name, folder) else null
-        byEach -> namesWithKeyOf(name, folder::keyOrNull).singleOrNull()
+        !heedsCase -> spellingOf(name, folder) ?: if (byEach) shownName(name, folder) else null
+        byEach -> allWithKeyOf(name, folder).singleOrNull()
         else -> null
     }
 
-    /** Whether what is there as [name] is sure to be listed, by that name or by one with its file key. */
-    fun holdsFileOf(
+    /** Every name listed that has the key of what is in [folder] as [name], which can be a short one the system made. */
+    fun allWithKeyOf(
         name: OsString,
-        keyOf: (OsString) -> FileKey?,
-    ): Boolean = name in names || namesOfKey(name, keyOf).isNotEmpty()
-
-    /** The names listed that have the key of what is there as [name], which can be a short one the system made. */
-    fun namesWithKeyOf(
-        name: OsString,
-        keyOf: (OsString) -> FileKey?,
+        folder: FolderAsked,
     ): List<OsString> {
-        val key = keyOf(name) ?: return emptyList()
-        return names.filter { keyOf(it) == key }
+        val key = folder.keyOrNull(name) ?: return emptyList()
+        return names.filter { folder.keyOrNull(it) == key }
+    }
+
+    /**
+     * The names listed with the key of what is in [folder] as [name] that may be spellings of it: those that differ
+     * only in case where there are any. File systems differ in what they take for one name beyond ASCII.
+     */
+    fun spellingsWithKeyOf(
+        name: OsString,
+        folder: FolderAsked,
+    ): List<OsString> {
+        val key = folder.keyOrNull(name) ?: return emptyList()
+        val inCase = byFold[name.folded()].orEmpty().filter { folder.keyOrNull(it) == key }
+        if (inCase.isNotEmpty()) return inCase
+        // Between two names in ASCII only case can differ.
+        return (if (name.isAscii()) beyondAscii else names).filter { folder.keyOrNull(it) == key }
     }
 
     /** What [mayHold] answered, so many links by one hidden name look at the listed ones once. */
@@ -465,38 +446,32 @@ internal class FolderNames(
     ): Boolean = mayHold.getOrPut(name) { folder.mayBeOneOf(name, names) }
 
     /**
-     * The one name listed for what is in [folder] as [name] where [listedName] tells none: the only one with its key,
+     * The one name listed that [name], which is not, is another spelling of: the only one that the case of ASCII
+     * letters tells from it, or that has its key.
+     */
+    private fun spellingOf(
+        name: OsString,
+        folder: FolderAsked,
+    ): OsString? = spellings.getOrPut(name) {
+        val inCase = byFold[name.folded()]?.singleOrNull()?.takeIf { name.isAscii() && it.isAscii() }
+        inCase ?: spellingsWithKeyOf(name, folder).singleOrNull()
+    }
+
+    /**
+     * The one name listed for what is in [folder] as [name] where [spellingOf] tells none: the only one with its key,
      * or the only one that differs in case where no key tells, the folder ignores case and both read as one file.
      */
-    fun shownName(
+    private fun shownName(
         name: OsString,
         folder: FolderAsked,
     ): OsString? {
-        namesWithKeyOf(name, folder::keyOrNull).let { same -> if (same.isNotEmpty()) return same.singleOrNull() }
+        allWithKeyOf(name, folder).let { same -> if (same.isNotEmpty()) return same.singleOrNull() }
         val inCase = byFold[name.folded()]?.singleOrNull() ?: return null
         val other = name.inOtherCase()
         val ignoresCase = other != name && folder.statusOrNull(other) != null
-        if (!ignoresCase || name.spellingsShown(folder::statusOrNull) != null) return null
+        if (!ignoresCase || folder.spellingsShown(name) != null) return null
         val there = folder.statusOrNull(name) ?: return null
         return inCase.takeIf { folder.statusOrNull(it)?.info?.looksLike(there.info) == true }
-    }
-
-    /** [name] where it is listed, or the one name that only the case of ASCII letters tells from it. */
-    private fun asciiName(name: OsString): OsString? {
-        if (name in names) return name
-        return byFold[name.folded()]?.singleOrNull()?.takeIf { name.isAscii() && it.isAscii() }
-    }
-
-    /** The names listed for the file at [name], those that differ from it only in case where there are any. */
-    private fun namesOfKey(
-        name: OsString,
-        keyOf: (OsString) -> FileKey?,
-    ): List<OsString> {
-        val key = keyOf(name) ?: return emptyList()
-        val inCase = byFold[name.folded()].orEmpty().filter { keyOf(it) == key }
-        if (inCase.isNotEmpty()) return inCase
-        // Between two names in ASCII only case can differ.
-        return (if (name.isAscii()) beyondAscii else names).filter { keyOf(it) == key }
     }
 }
 
@@ -507,20 +482,20 @@ private class SpelledNames {
     private val notPlain = mutableListOf<OsString>()
 
     /** Whether one of these may be a short name. */
-    var holdsShortened = false
+    var holdsShortName = false
         private set
 
     fun add(name: OsString) {
         if (!names.add(name)) return
         byFold.getOrPut(name.folded()) { mutableListOf() } += name
-        if (!name.differsOnlyInCase()) notPlain += name
-        if (name.isShortened()) holdsShortened = true
+        if (!name.isPlain()) notPlain += name
+        if (name.isAscii() && name.hasTilde()) holdsShortName = true
     }
 
     operator fun contains(name: OsString): Boolean = name in names
 
     /** Those of these that [name] may be a spelling of that differs in more than case. */
-    private fun beyondCase(name: OsString): Collection<OsString> = if (name.differsOnlyInCase()) notPlain else names
+    private fun beyondCase(name: OsString): Collection<OsString> = if (name.isPlain()) notPlain else names
 
     /** All of these, those that differ from [name] only in case first. */
     fun alikeFirst(name: OsString): Collection<OsString> = byFold[name.folded()].orEmpty() + names
@@ -544,8 +519,7 @@ private class SpelledNames {
         folder: FolderAsked,
         oneKeyTells: Boolean,
     ): Boolean {
-        val statusOf = folder::statusOrNull
-        val spellings = name.spellingsShown(statusOf) ?: shownByThese(folder.key(), statusOf)
+        val spellings = folder.spellingsShown(name) ?: shownByThese(folder)
         if (spellings == SpellingsAre.Untold || spellings == SpellingsAre.OneFile && !oneKeyTells) return false
         // A client can fold ASCII case itself and still number a spelling anew that only its server takes for the same,
         // as SMB may. One that heeds case can take both forms of an accent for one name and number each, as sshfs over
@@ -556,17 +530,15 @@ private class SpelledNames {
                 (spellings == SpellingsAre.OneFile || it.mayDifferInAccent(name) || it.hasTilde() || name.hasTilde())
         }
         if (alike.isEmpty()) return true
-        val there = statusOf(name) ?: return false
+        val there = folder.statusOrNull(name) ?: return false
         return !folder.isOrLooksLikeOneOf(name, there, alike)
     }
 
-    private fun shownByThese(
-        folder: FileKey?,
-        statusOf: (OsString) -> EntryStatus?,
-    ): SpellingsAre {
-        shown?.let { (val at = first, val spellings = second) -> if (at == folder) return spellings }
-        val spellings = names.firstNotNullOfOrNull { it.spellingsShown(statusOf) } ?: SpellingsAre.Untold
-        if (folder != null) shown = folder to spellings
+    private fun shownByThese(folder: FolderAsked): SpellingsAre {
+        val key = folder.key()
+        shown?.let { (val at = first, val spellings = second) -> if (at == key) return spellings }
+        val spellings = names.firstNotNullOfOrNull { folder.spellingsShown(it) } ?: SpellingsAre.Untold
+        if (key != null) shown = key to spellings
         return spellings
     }
 }
@@ -616,12 +588,12 @@ private enum class SpellingsAre {
     Untold,
 }
 
-/** What this name and its other ASCII case show, or null where it is not there, has no letter or tells neither. */
-private fun OsString.spellingsShown(statusOf: (OsString) -> EntryStatus?): SpellingsAre? {
-    val other = inOtherCase()
-    if (other == this) return null
-    val key = (statusOf(this) ?: return null).key
-    val otherKey = (statusOf(other) ?: return SpellingsAre.OtherFiles).key
+/** What [name] and its other ASCII case show here, or null where it is not there, has no letter or tells neither. */
+private fun FolderAsked.spellingsShown(name: OsString): SpellingsAre? {
+    val other = name.inOtherCase()
+    if (other == name) return null
+    val key = (statusOrNull(name) ?: return null).key
+    val otherKey = (statusOrNull(other) ?: return SpellingsAre.OtherFiles).key
     return SpellingsAre.OneFile.takeIf { key == otherKey && key.tellsFiles() }
 }
 
@@ -631,9 +603,9 @@ private fun OsString.spellingsShown(statusOf: (OsString) -> EntryStatus?): Spell
  * by some, and a short name says nothing.
  */
 private fun OsString.mayReadAs(other: OsString): Boolean {
+    if (hasTilde() || other.hasTilde()) return true
     val one = toString().trimEnd('.', ' ')
     val two = other.toString().trimEnd('.', ' ')
-    if (hasTilde() || other.hasTilde()) return true
     fun agree(ends: (String) -> String): Boolean {
         val length = minOf(ends(one).length, ends(two).length)
         return ends(one).take(length).equals(ends(two).take(length), ignoreCase = true)
@@ -642,12 +614,9 @@ private fun OsString.mayReadAs(other: OsString): Boolean {
         agree { text -> text.reversed().takeWhile { it.code < 0x80 } }
 }
 
-/** Whether this may be a short name, in ASCII or not. */
-private fun OsString.hasTilde(): Boolean = '~' in toString()
-
 /** Whether some file system may take this for [other] by more than the case of ASCII letters. */
 private fun OsString.mayBeBeyondCase(other: OsString): Boolean =
-    !(differsOnlyInCase() && other.differsOnlyInCase()) && mayReadAs(other)
+    !(isPlain() && other.isPlain()) && mayReadAs(other)
 
 /** Whether this may be [other] with an accent composed otherwise. Neither form of an accent is in ASCII. */
 private fun OsString.mayDifferInAccent(other: OsString): Boolean =
@@ -681,14 +650,10 @@ private const val CASE_BIT = 0x20
 
 internal fun OsString.isAscii(): Boolean = encodedBytes().all { it >= 0 }
 
-/**
- * Whether another plain name can differ from this one only in case: one in ASCII that is no short name of a longer one,
- * as `PROGRA~1` is on a file system that keeps such.
- */
-private fun OsString.differsOnlyInCase(): Boolean = encodedBytes().all { it >= 0 && it != SHORTENED }
+/** Whether this is in ASCII and without a `~`, so another plain name can be the same one only by its case. */
+private fun OsString.isPlain(): Boolean = isAscii() && !hasTilde()
 
-/** Whether this may be a short name of a longer one. */
-private fun OsString.isShortened(): Boolean = isAscii() && !differsOnlyInCase()
+/** Whether this may be a short name of a longer one, as `PROGRA~1` is on a file system that keeps such. */
+private fun OsString.hasTilde(): Boolean = TILDE in encodedBytes()
 
-/** The tilde before the number of a short name. */
-private const val SHORTENED = '~'.code.toByte()
+private const val TILDE = '~'.code.toByte()
