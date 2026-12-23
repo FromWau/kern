@@ -8,6 +8,8 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -131,6 +133,64 @@ class FailingTurnTest {
             logger.removeOrFail(kept)
             eventually { sinksBefore.single().state.value == SinkState.Done.Closed }
         }
+    }
+
+    @Test
+    fun `a line logged in a configure that then fails reaches the sinks that stay`() = runTest {
+        for (turn in 1..2) {
+            val logger = newLogger()
+            val stays = Recorder("stays")
+            val _ = logger.addOrFail(stays)
+            val turns = atomic(0)
+            logger.failAt = {
+                if (it == Logger.Step.CONFIGURING && turns.incrementAndGet() == turn) {
+                    logger.tag("app").i { "meanwhile" }
+                    error("full")
+                }
+            }
+
+            assertFailsWith<IllegalStateException> {
+                val _ = logger.configure { LoggerConfig(listOf(ConfiguredSink(Recorder("never")))) }
+            }
+
+            eventually { stays.messages == listOf("meanwhile") }
+        }
+    }
+
+    @Test
+    fun `a sink taken back stays though the logger fails right after`() = runTest {
+        val logger = newLogger()
+        val sink = Recorder("back", SinkFailure.Retry(10.minutes), failWith = { _, _ -> refused })
+        val installed = logger.addOrFail(sink)
+        logger.tag("app").i { "one" }
+        eventually { installed.health.value.failures == 1L && installed.isAsleep }
+        logger.removeOrFail(sink)
+        logger.failAtTurn(Logger.Step.TAKEN_BACK, turn = 1)
+
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        val _ = logger.awaitFlushed(50.milliseconds)
+
+        assertEquals(listOf(installed), logger.sinks.value)
+        assertEquals<SinkState>(SinkState.Active, installed.state.value)
+        assertEquals(emptyList(), logger.draining.value)
+    }
+
+    @Test
+    fun `health says that a worker could not start until one has`() = runTest {
+        val logger = newLogger()
+        logger.workerDispatcher = { error("no thread") }
+        val sink = Recorder("late")
+
+        val installed = logger.addOrFail(sink)
+        logger.tag("app").i { "one" }
+
+        val stuck = installed.health.value
+        assertIs<Thrown>(assertIs<SinkError.Dropped>(stuck.lastError).error)
+        assertNotNull(stuck.failingSince)
+        logger.workerDispatcher = { sinkDispatcher() }
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(listOf("one"), sink.messages)
+        assertEquals(SinkHealth(), installed.health.value)
     }
 
     @Test

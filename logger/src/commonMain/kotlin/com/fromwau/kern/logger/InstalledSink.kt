@@ -170,6 +170,10 @@ public class InstalledSink internal constructor(
     @Volatile
     private var unreportedFailure: Throwable? = null
 
+    // The health to go back to once a worker runs, null while none failed to start.
+    @Volatile
+    private var healthBeforeStop: SinkHealth? = null
+
     private val work = Work()
 
     /** The coroutine that calls the sink. A field, as a full stack may fail a call to a getter. */
@@ -375,6 +379,23 @@ public class InstalledSink internal constructor(
                 }
             }
             return lost?.size ?: 0
+        }
+
+        override fun startFailed(thrown: Throwable) {
+            try {
+                val error = SinkError.Dropped(Thrown(thrown))
+                val before = healthBeforeStop ?: publishedHealth.value
+                publishedHealth.update { it.copy(failingSince = it.failingSince ?: now(), lastError = error) }
+                healthBeforeStop = before
+            } catch (_: Throwable) {
+                // The mend that is due starts one all the same.
+            }
+        }
+
+        override fun started() {
+            val before = healthBeforeStop ?: return
+            publishedHealth.update { it.copy(failingSince = before.failingSince, lastError = before.lastError) }
+            healthBeforeStop = null
         }
 
         override fun reportFailure(thrown: Throwable, lost: Int) {

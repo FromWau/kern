@@ -130,6 +130,7 @@ public class Logger {
         WATCHING,
         CLOSING,
         CONFIGURING,
+        TAKEN_BACK,
     }
 
     /** Runs in a log call after it joined the list in force, before it offers, so a test can change the list then. */
@@ -306,8 +307,8 @@ public class Logger {
         requireStackRoom()
         val names = mutableSetOf<String>()
         planned.forEach { plan -> namesOf(plan).forEach { if (!names.add(it)) return Err(ConfigError.NameTaken(it)) } }
-        val before = publishedConfig.value
         val previous = delivery
+        val before = publishedConfig.value
         val installed: List<InstalledSink>
         val added: List<InstalledSink>
         var removed = emptyList<InstalledSink>()
@@ -328,18 +329,23 @@ public class Logger {
             failAt?.invoke(Step.CONFIGURING)
             endingLists += previous
             retiring += removed
-            delivery = following
-            publishedConfig.value = next
+            val config = publishedConfig.prepare(next)
+            val sinks = publishedSinks.prepare(installed)
             failAt?.invoke(Step.CONFIGURING)
-            publishedSinks.value = installed
+            // Nothing below fails, so no log call ever sends through a list that is then undone.
+            delivery = following
+            publishedConfig.publish(config)
+            publishedSinks.publish(sinks)
         } catch (e: Throwable) {
-            backTo(before, previous, following, removed)
+            undo(before, following, removed)
             throw e
         }
-        val _ = retiring.removeAll { it in installed }
-
         // The new config is in force, so nothing from here on may keep the rest from its turn, or reach the app, which
         // would take it for a config that was refused.
+        orMendLater {
+            failAt?.invoke(Step.TAKEN_BACK)
+            val _ = retiring.removeAll { it in installed }
+        }
         added.forEach { orMendLater { it.worker.start() } }
         removed.forEach { orMendLater { it.retire(retireTimeout) } }
         orMendLater {
@@ -353,18 +359,16 @@ public class Logger {
     }
 
     /**
-     * Undoes a change that failed before its config was in force: [before] and its list [previous] stay, and not
-     * [following]. The sinks to be [removed] stay too.
+     * Undoes what a change did before it failed: [before] is still in force, [following] never was, and the sinks to be
+     * [removed] stay.
      */
-    private fun backTo(
+    private fun undo(
         before: LoggerConfig,
-        previous: Delivery,
         following: Delivery?,
         removed: List<InstalledSink>,
     ) {
         // A sink taken back is still in retiring, where the mend removes it again.
         isMendDue = true
-        delivery = previous
         val _ = retiring.removeAll { it in removed }
         orMendLater {
             following?.let {
@@ -372,7 +376,6 @@ public class Logger {
                 it.retire()
             }
         }
-        orMendLater { publishedConfig.value = before }
         publishedSinks.value.forEachIndexed { index, sink -> orMendLater { sink.applyConfig(before.sinks[index]) } }
         mend()
     }
@@ -870,6 +873,8 @@ public class Logger {
                     orMendLater { list.endIfRetired() }
                     list.hasEnded
                 }
+                // Those taken back stay.
+                val _ = retiring.removeAll { it in publishedSinks.value }
                 retiring.forEach { sink -> orMendLater { sink.goOnRetiring(retireTimeout) } }
                 (publishedSinks.value + retiring).forEach { sink -> orMendLater { sink.worker.mend() } }
                 orMendLater { publishDraining() }
