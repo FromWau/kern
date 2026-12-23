@@ -29,6 +29,8 @@ internal object DroppedLoggerFrameProgram {
     /** All that `Dispatchers.IO` has. */
     private const val SHARED_THREADS = 64
 
+    private const val SHARED = "shared"
+
     private class Counting : LogSink {
         override val name = "counting"
         override val onFailure = SinkFailure.Drop(Duration.ZERO)
@@ -36,12 +38,17 @@ internal object DroppedLoggerFrameProgram {
         @Volatile
         var written = 0L
 
+        /** The lines of [linesFromSharedThreads], without the logger's own on what it dropped before. */
+        @Volatile
+        var shared = 0
+
         @Volatile
         var last: LogEntry? = null
 
         override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {
             if (place == "write") DroppedFrames.trap(entry)
             written++
+            if (entry.message == SHARED) shared++
             last = entry
             return done
         }
@@ -52,19 +59,18 @@ internal object DroppedLoggerFrameProgram {
 
     /** How many of the threads the worker shares with the app's own coroutines get a line to [sink]. */
     private fun linesFromSharedThreads(log: TaggedLogger, sink: Counting, logger: Logger): Int {
-        val before = sink.written
         val together = CountDownLatch(SHARED_THREADS)
         runBlocking {
             repeat(SHARED_THREADS) {
                 launch(Dispatchers.IO) {
                     together.countDown()
                     val _ = together.await(5, TimeUnit.SECONDS)
-                    log.i { "shared" }
+                    log.i { SHARED }
                 }
             }
         }
         val _ = logger.flush(5.seconds)
-        return (sink.written - before).toInt()
+        return sink.shared
     }
 
     @JvmStatic
