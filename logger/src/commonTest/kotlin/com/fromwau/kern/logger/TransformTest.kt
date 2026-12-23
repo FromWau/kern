@@ -198,7 +198,8 @@ class TransformTest {
         log.i { "entry" }
         logger.awaitFlushedWithReports()
 
-        assertEquals(mapOf<String, Any?>("fields" to "<fields threw IllegalStateException>"), sink.entries.single().fields)
+        val fields = sink.entries.single().fields
+        assertEquals(mapOf<String, Any?>("fields" to "<fields threw IllegalStateException>"), fields)
         assertEquals(1, reports.count { "broken" in it }, "$reports")
     }
 

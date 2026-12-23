@@ -90,8 +90,8 @@ class EntryRenderingTest {
             LogFormat.TEXT to
                 "1970-01-01T00:00:00Z INFO app - order\\npaid <the rest of the entry threw IllegalStateException>",
             LogFormat.JSON to
-                """{"timestamp":"1970-01-01T00:00:00.000000000Z","tag":"app","level":"INFO","message":"order\npaid",""" +
-                """"error":"<the rest of the entry threw IllegalStateException>"}""",
+                """{"timestamp":"1970-01-01T00:00:00.000000000Z","tag":"app","level":"INFO",""" +
+                """"message":"order\npaid","error":"<the rest of the entry threw IllegalStateException>"}""",
         )
         lines.forEach { (val format = key, val expected = value) ->
             var line = ""

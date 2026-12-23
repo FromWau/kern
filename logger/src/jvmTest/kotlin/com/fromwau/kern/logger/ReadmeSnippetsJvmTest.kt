@@ -378,7 +378,8 @@ class ReadmeSnippetsJvmTest {
         val line = LogFormat { entry ->
             val fields = entry.fields.entries.joinToString("") { (val key, val value) -> " $key=$value" }
             val error = entry.error?.let { " error=$it" }.orEmpty()
-            val first = "${entry.timestamp} [${entry.level}] ${entry.tag}: ${entry.message}$fields$error".escapeControls()
+            val start = "${entry.timestamp} [${entry.level}] ${entry.tag}"
+            val first = "$start: ${entry.message}$fields$error".escapeControls()
             val trace = entry.throwable?.stackTraceToString()?.trimEnd()?.escapeControls(keepLayout = true)
             if (trace == null) first else "$first\n${trace.prependIndent("    ")}"
         }

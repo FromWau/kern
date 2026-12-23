@@ -42,6 +42,9 @@ class JsonStackOverflowJvmTest {
 
         assertTrue(whole in lines, "$lines")
         assertTrue(lines.any { "could not be rendered" in it }, "$lines")
-        lines.forEach { assertEquals("WARN", Json.parseToJsonElement(it).jsonObject.getValue("level").jsonPrimitive.content) }
+        lines.forEach { line ->
+            val level = Json.parseToJsonElement(line).jsonObject.getValue("level")
+            assertEquals("WARN", level.jsonPrimitive.content)
+        }
     }
 }

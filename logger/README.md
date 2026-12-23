@@ -557,8 +557,8 @@ Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)
 ```
 
 - Return the line without its line break. The sink adds that and changes nothing else.
-- Keep the call to [`escapeControls()`](../terminal/docs/quoting.md) for text you do not control. It is what stops a line
-  break in that text from starting a line that looks like another entry. Line breaks of your own are up to you.
+- Keep the call to [`escapeControls()`](../terminal/docs/quoting.md) for text you do not control. It is what stops a
+  line break in that text from starting a line that looks like another entry. Line breaks of your own are up to you.
 - The line holds only what you put in it. `entry.fields`, `entry.throwable` and `entry.error` are lost unless you write
   them, as [Coming from Logback](docs/coming-from-logback.md#a-pattern-as-code) shows.
 - It is never coloured, and `SinkConfig.timestamp` does not change it.
