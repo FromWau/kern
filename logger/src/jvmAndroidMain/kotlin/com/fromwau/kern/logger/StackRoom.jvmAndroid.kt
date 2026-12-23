@@ -60,7 +60,7 @@ private fun loadIfShortOf(
         requireHeapRoom()
     } catch (e: StackOverflowError) {
         requireHeapRoom()
-        // No check for the little room this takes: this thread initializes no class here that an overflow could break.
+        // No check for the room this takes: this thread initializes no class here that an overflow could break.
         if (!loadingThread(needsLog).finishes(needsLog)) throw e
     }
 }
