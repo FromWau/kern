@@ -28,6 +28,19 @@ kotlin {
     kernLoggerTargets()
     kernThreadedTest()
 
+    // The tests that start Node.js processes of their own, which take over Mocha's 2 seconds on a busy machine, get a
+    // run with a limit above the 20 seconds of such a process. Every other test keeps the 2 seconds.
+    js {
+        nodejs {
+            val startingNode = listOf("*.FullStackWebTest.*", "*.ProgramEndWebTest.*")
+            testRuns.getByName("test").filter { startingNode.forEach(::excludeTestsMatching) }
+            testRuns.create("childProcess") {
+                filter { startingNode.forEach(::includeTestsMatching) }
+                executionTask.configure { useMocha { timeout = "30s" } }
+            }
+        }
+    }
+
     sourceSets {
         // Every target with standard streams, a file system and a thread that may block: all but the
         // browser-hosted JS and Wasm.
@@ -84,3 +97,6 @@ kotlin {
         }
     }
 }
+
+// A run added by hand is part of no other task, so CI would leave it out.
+tasks.named("jsTest") { dependsOn("jsNodeChildProcessTest") }
