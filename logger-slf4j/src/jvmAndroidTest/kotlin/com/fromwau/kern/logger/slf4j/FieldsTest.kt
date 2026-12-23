@@ -114,10 +114,10 @@ class FieldsTest {
     }
 
     @Test
-    fun `a marker names the markers it refers to`() {
+    fun `a marker with children is its own name`() {
         val parent = MarkerFactory.getDetachedMarker("LOGIN").apply { add(audit) }
 
-        assertEquals(mapOf<String, Any?>("marker" to "LOGIN [ AUDIT ]"), fieldsOf { log.info(parent, "login") })
+        assertEquals(mapOf<String, Any?>("marker" to "LOGIN"), fieldsOf { log.info(parent, "login") })
     }
 
     @Test
@@ -139,7 +139,7 @@ class FieldsTest {
     @Test
     fun `a marker that throws costs the entry its fields and no more`() {
         val broken = object : Marker by audit {
-            override fun toString(): String = error("broken")
+            override fun getName(): String = error("broken")
         }
         val sink = onlySink()
 

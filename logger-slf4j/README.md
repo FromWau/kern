@@ -69,7 +69,7 @@ log.atWarn().addMarker(MarkerFactory.getMarker("SLOW")).addKeyValue("ms", 1200).
 When two of them have the same key, a key-value pair wins over the marker, and the marker over the `MDC`.
 
 An argument whose `toString()` throws is written as `[FAILED toString()]`, and SLF4J prints the stack trace to standard
-error. A marker whose `toString()` throws costs the entry its fields: it has `fields=<fields threw ...>` instead, and
+error. A marker whose `getName()` throws costs the entry its fields: it has `fields=<fields threw ...>` instead, and
 the throw is reported [as the logger reports any](../logger/README.md#logging).
 
 A key-value pair is turned into text when a sink writes the entry, as [any field](../logger/README.md#fields) is.

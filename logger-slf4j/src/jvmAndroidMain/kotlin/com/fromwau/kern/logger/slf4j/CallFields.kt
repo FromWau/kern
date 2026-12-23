@@ -16,7 +16,7 @@ internal class CallFields(
     override val entries: Set<Map.Entry<String, Any?>> by lazy(LazyThreadSafetyMode.NONE) {
         buildMap {
             if (hasOwnMdc) putAll(mdcFields())
-            val names = markers.map { it.toString() }
+            val names = markers.map { it.name }
             if (names.isNotEmpty()) put("marker", names.singleOrNull() ?: names)
             pairs.forEach { put(it.key, it.value) }
         }.entries
