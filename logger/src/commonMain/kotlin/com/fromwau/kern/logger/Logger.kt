@@ -137,6 +137,7 @@ public class Logger {
         CLOSING,
         CONFIGURING,
         TAKEN_BACK,
+        HELD,
     }
 
     /** Runs in a log call after it joined the list in force, before it offers, so a test can change the list then. */
@@ -881,7 +882,7 @@ public class Logger {
         writer: InstalledSink?,
         waits: WaitsForRoom?,
         sent: Sent = Sent(),
-    ): WaitsForRoom? = if (isHolding && hold(entry, writer)) waits else offer(entry, writer, waits, sent)
+    ): WaitsForRoom? = if (isHolding && hold(entry, writer, sent)) waits else offer(entry, writer, waits, sent)
 
     /**
      * Offers [entry] to every sink that takes it except [writer], the sink whose write logged it. Returns the full
@@ -963,12 +964,14 @@ public class Logger {
     }
 
     /** Holds [entry] for every sink but [writer], unless the hold ended meanwhile. */
-    internal fun hold(entry: LogEntry, writer: InstalledSink?): Boolean {
+    internal fun hold(entry: LogEntry, writer: InstalledSink?, sent: Sent = Sent()): Boolean {
         // An ArrayDeque whose removeFirst runs out of stack keeps a null, which the replay would fail on.
         requireStackRoom()
         return lock.withLock {
             if (!isHolding) return false
             held.addLast(Held(entry, writer))
+            sent.next = Int.MAX_VALUE
+            failAt?.invoke(Step.HELD)
             if (held.size > MAX_HELD) {
                 held.removeFirst()
                 droppedFromThisHold++
@@ -1279,7 +1282,7 @@ internal class Sent {
     @JvmField
     var levels: SinkLevels? = null
 
-    /** The first sink that may still lack the entry. Its queue moves this on. */
+    /** The first sink that may still lack the entry, past all of them once it is held. Its queue moves this on. */
     @JvmField
     var next: Int = 0
 

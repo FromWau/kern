@@ -157,6 +157,20 @@ class FailedLogCallTest {
     }
 
     @Test
+    fun `a log call that fails once its entry is held counts for no sink and the entry is written`() = runTest {
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink)
+        logger.holdUntilConfigured()
+        failOnceAt(Logger.Step.HELD)
+
+        log.i { "held" }
+
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(listOf("held"), sink.messages)
+        assertEquals(0, installed.health.value.dropped)
+    }
+
+    @Test
     fun `a worker that fails between calls into its sink loses what it held and goes on`() = runTest {
         val sink = Recorder()
         val installed = logger.addOrFail(sink)
