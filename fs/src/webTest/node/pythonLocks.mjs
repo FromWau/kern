@@ -45,25 +45,47 @@ def answer(asked):
     held = file
     return 'taken'
 
+def read(path):
+    with open(path, encoding='utf-8') as file:
+        return file.read()
+
+def write(path, text):
+    with open(path, 'w', encoding='utf-8') as file:
+        file.write(text)
+
+# Windows refuses a file for the moment another process, such as a virus scanner, has it open.
+def patiently(call, *args):
+    for _ in range(200):
+        try:
+            return call(*args)
+        except PermissionError:
+            time.sleep(0.005)
+    return call(*args)
+
+def serve():
+    at = 0
+    while not ended.is_set():
+        ask = os.path.join(folder, 'ask%d' % at)
+        if not os.path.exists(ask):
+            time.sleep(0.005)
+            continue
+        asked = patiently(read, ask)
+        try:
+            told = answer(asked)
+        except Exception as e:
+            told = 'failed: %r' % e
+        reply = os.path.join(folder, 'answer%d' % at)
+        patiently(write, reply + '.new', told)
+        patiently(os.replace, reply + '.new', reply)
+        at += 1
+
 held = None
-at = 0
 print('ready', flush=True)
-while not ended.is_set():
-    ask = os.path.join(folder, 'ask%d' % at)
-    if not os.path.exists(ask):
-        time.sleep(0.005)
-        continue
-    with open(ask, encoding='utf-8') as file:
-        asked = file.read()
-    try:
-        told = answer(asked)
-    except Exception as e:
-        told = 'failed: %r' % e
-    reply = os.path.join(folder, 'answer%d' % at)
-    with open(reply + '.new', 'w', encoding='utf-8') as file:
-        file.write(told)
-    os.replace(reply + '.new', reply)
-    at += 1
+try:
+    serve()
+except Exception as e:
+    write(os.path.join(folder, 'died'), repr(e))
+    ended.wait()
 shutil.rmtree(folder, ignore_errors=True)
 os._exit(0)
 `;
@@ -97,6 +119,7 @@ async function startPython() {
     for (const kept of [python, python.stdin, python.stdout, python.stderr]) kept.unref();
 
     // Through files, since a test blocks the event loop that a pipe needs.
+    const died = join(folder, 'died');
     let at = 0;
     const ask = (text) => {
         const [asked, answered] = [join(folder, `ask${at}`), join(folder, `answer${at}`)];
@@ -105,6 +128,7 @@ async function startPython() {
         renameSync(`${asked}.new`, asked);
         const end = Date.now() + ANSWER_MILLIS;
         while (!existsSync(answered)) {
+            if (existsSync(died)) throw new Error(`python3 died: ${readFileSync(died, 'utf8')}`);
             if (Date.now() > end) throw new Error('python3 gave no answer');
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
         }
