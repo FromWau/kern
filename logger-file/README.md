@@ -225,16 +225,6 @@ What is at a number already:
 **Rotation needs no hook.** When logrotate moves the file away, or someone deletes it, the sink notices on its next
 write. It then starts a new file at the path.
 
-**The new file has the mode and the group of the old one**, also when the sink itself rolls the log. A log that is `600`
-or `640` stays so. Until the new file has them, only your user can open it.
-
-- If your user may not give it the old group, that group loses its rights, and your own group gets none that everyone
-  did not have.
-- A file already at the path, such as one logrotate's `create` made, keeps the mode it has.
-- Below a `privateWriter()` every file is `600`.
-- The very first log gets the mode your umask gives, and at most `644` below a `Writer`.
-- An access control list is not carried over.
-
 - It looks at the path at most once every ~100 ms, so a write within 100 ms of the last look appends to the file it
   has open.
 - A look that fails, such as when a folder above the file may no longer be searched, cannot tell whether the file
@@ -247,6 +237,16 @@ or `640` stays so. Until the new file has them, only your user can open it.
   logrotate copied the file and before it empties it is lost, and nothing counts it. Prefer a rotation that moves the
   file, logrotate's default.
 - A rotation that leaves another hard link to the file is a move. Its lines stay in the linked file.
+
+**The new file has the mode and the group of the old one**, also when the sink itself rolls the log. A log that is `600`
+or `640` stays so. Until the new file has them, only your user can open it.
+
+- If your user may not give it the old group, that group loses its rights, and your own group gets none that everyone
+  did not have.
+- A file already at the path, such as one logrotate's `create` made, keeps the mode it has.
+- Below a `privateWriter()` every file is `600`.
+- The very first log gets the mode your umask gives, and at most `644` below a `Writer`.
+- An access control list is not carried over.
 
 This logrotate entry needs no `postrotate` script:
 
