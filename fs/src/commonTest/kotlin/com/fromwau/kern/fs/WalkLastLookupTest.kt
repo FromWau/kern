@@ -247,6 +247,42 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
         }
     }
 
+    /** [system], with [file] written anew before each lookup of it by its own name. */
+    private fun writtenAtEachLookup(
+        file: Path,
+        system: WalkLookups,
+    ): WalkLookups {
+        var writes = 0
+        fun writeAt(path: Path) {
+            if (path.nameOrEmpty() == file.nameOrEmpty()) file.writeRaw("x".repeat(++writes))
+        }
+        if (holds) return HookedFolders({ call, path -> if (call == HeldCall.StatusOf) writeAt(path) }, system = system)
+        return object : WalkLookups by system {
+            override fun ownInfo(path: Path): Result<FileInfo, FileError.LookupError> {
+                writeAt(path)
+                return system.ownInfo(path)
+            }
+        }
+    }
+
+    @Test
+    fun `a link by a short name with a key of its own fails where the excluded file is written as it is looked up`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (!hasKeys) return println(NO_KEYS)
+        val beside = above / "Beside"
+        val file = (beside / "Übungsblatt").writeRaw("x")
+        links.make(root / "toShort", Path("..", "Beside", "BUNGSB~1"))
+        for (unlistable in listOf(emptySet(), setOf(beside))) {
+            val short = mapOf("BUNGSB~1" to "Übungsblatt")
+            val system = system(unlistable, short, heeding = setOf(beside), numberedAs = { it })
+            val steps = root.walkTopDownWith(writtenAtEachLookup(file, system), Symlinks.Anywhere, setOf(file))
+                .assertSuccess().toList()
+            val failed = steps.mapNotNull { (it as? Result.Error)?.error?.relative }
+            assertEquals(listOf(Path("toShort")), failed, "unlistable: $unlistable")
+        }
+    }
+
     @Test
     fun `a hidden folder with a tilde in its name is left out or read as itself`() {
         if (!canHold) return println(NO_FOLDER_HELD)
@@ -295,18 +331,19 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     @Test
     fun `a listed name with a tilde is left out as itself where its folder heeds case`() {
         if (!canHold) return println(NO_FOLDER_HELD)
-        val listed = (root / "Longna~1").writeRaw("Root/Longna~1")
-        val all = below("Root/") + "Root/Longna~1"
+        // Windows itself gives `Long name` the short name `LONGNA~1`.
+        val listed = (root / "Longna~9").writeRaw("Root/Longna~9")
+        val all = below("Root/") + "Root/Longna~9"
         for (keyed in listOf(hasKeys, false)) {
             val lookups = system(hasKeys = keyed, heeding = setOf(root))
-            assertReads(all - "Root/Longna~1", setOf(listed), lookups)
+            assertReads(all - "Root/Longna~9", setOf(listed), lookups)
         }
         if (!hasKeys) return println(NO_KEYS)
-        val lookups = system(aliases = mapOf("LONGNA~1" to "Long name"), heeding = setOf(root))
-        assertReads(all - below("Root/Long name/"), setOf(root / "LONGNA~1"), lookups)
+        val lookups = system(aliases = mapOf("LONGNA~9" to "Long name"), heeding = setOf(root))
+        assertReads(all - below("Root/Long name/"), setOf(root / "LONGNA~9"), lookups)
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
-        links.make(root / "toShort", Path("LONGNA~1/F"))
-        val linked = system(aliases = mapOf("LONGNA~1" to "Long name"), heeding = setOf(root))
+        links.make(root / "toShort", Path("LONGNA~9/F"))
+        val linked = system(aliases = mapOf("LONGNA~9" to "Long name"), heeding = setOf(root))
         assertReads(all - below("Root/Long name/"), setOf(root / "Long name"), linked)
     }
 
@@ -378,6 +415,56 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
             val failed = read(lookups, Symlinks.Inside, setOf(twin)).assertError<FileError.Inaccessible>()
             assertEquals(twin, failed.path)
         }
+    }
+
+    @Test
+    fun `a link that spells a hard link of no excluded file in another way is read`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (!hasKeys) return println(NO_KEYS)
+        val beside = above / "Beside"
+        (beside / "Secret").writeRaw("secret")
+        val file = (beside / "Café").writeRaw("cafe")
+        if (!(beside / "Second").hardLinkedTo(file)) return println("skipped: no hard links here")
+        // The accent apart, so more than case differs and only the key, which two listed names have, can tell.
+        val apart = "Cafe\u0301"
+        links.make(root / "toCafe", Path("..", "Beside", apart))
+
+        val read = read(system(aliases = mapOf(apart to "Café")), Symlinks.Anywhere, setOf(beside / "Secret"))
+        assertEquals(Ok(below("Root/") + "cafe"), read)
+    }
+
+    @Test
+    fun `a link to a listed name is read beside an excluded one that reads alike where files have no key`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val beside = above / "Beside"
+        val excluded = (beside / "Ü1").writeRaw("secret")
+        (beside / "Ö1").writeRaw("open")
+        links.make(root / "toOpen", Path("..", "Beside", "Ö1"))
+
+        val read = read(system(hasKeys = false), Symlinks.Anywhere, setOf(excluded))
+        assertEquals(Ok(below("Root/") + "open"), read)
+    }
+
+    @Test
+    fun `an excluded file that goes while it is resolved fails nothing`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        val kept = (root / "Secret").writeRaw("secret")
+        val gone = (root / "Über").writeRaw("gone")
+
+        fun removeOnceSeen(path: Path) {
+            if (path.nameOrEmpty() == gone.nameOrEmpty() && gone.exists()) gone.delete().assertSuccess()
+        }
+        val lookups = HookedFolders(
+            after = { call, path -> if (call == HeldCall.StatusOf) removeOnceSeen(path) },
+            system = system(),
+        )
+        val removing = object : WalkLookups by lookups {
+            override fun realPath(path: Path) = lookups.realPath(path).also { removeOnceSeen(path) }
+        }
+        assertEquals(Ok(below("Root/")), read(removing, Symlinks.Inside, setOf(kept, gone)))
+        assertEquals(false, gone.exists(), "it went before the walk")
     }
 
     @Test

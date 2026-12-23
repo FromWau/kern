@@ -63,8 +63,8 @@ internal interface WalkFolder : AutoCloseable {
     val place: Path
 
     /**
-     * How what was seen here last is reached: it opens the files and folders. Another one
-     * may spell a place otherwise, so what was seen here is never handed to another.
+     * What opens the files and folders seen here last. Another one may spell a place otherwise, so what was seen here
+     * is never handed to another.
      */
     val reachedBy: WalkReach
 

@@ -45,62 +45,69 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - There a walk reaches each folder by its path, asks where it is before and after it lists it, and looks at its entries
   after that. A folder swapped for a link after the last question, or swapped and back between the two, can still show
   names and sizes from outside the root, under `Inside` too.
-- A folder that may not be listed while `exclude` is resolved, but may be by the time of the walk, can show an entry
-  that `exclude` spells in another way.
 - A file is asked the same before and after it is opened, so such a swap can have a mirror copy a file from outside.
 - Everywhere else a walk never leaves the folders it holds, whatever is swapped meanwhile.
 - What a mirror writes goes through a `Writer`, whose own limits are below.
 - On Linux, a folder that ignores case is named by the spelling the system last looked it up in. A link that spells it
-  in another case can be told from it once that name was forgotten in between, and the folder is then walked twice. What
-  is in `exclude` is left out all the same, since the walk brings each place to one spelling before it compares them.
-- A file or folder in `exclude` is not read or entered through a link by any spelling of its name, where the folder it is
-  in ignores case. A name that is not listed as spelled is told by that listing, or by the file's device and inode.
-- A link is a failure where its target may be an excluded one and nothing can tell. So it is in a folder you may search
-  but not list, and on a file system that gives each spelling its own inode, as sshfs does over a folder that ignores
-  case. A link that spells an ordinary name there in another way can fail too.
-- In a folder you may search but not list, a link to an ordinary name beyond ASCII fails too where neither that name nor
-  an excluded one there has an ASCII letter, or where the folder ignores case. On macOS and iOS native it is read in a
-  folder that ignores case, unless it has no inode of its own, or the size and the times of an excluded file there whose
-  name could be the same one: what both have in ASCII at the start and at the end agrees but for case.
-- The call also fails where the name the root was given by is not listed, no listed entry has its inode, and an
-  `exclude` or a folder above one could be the same: by a short name where the two have one size and one set of times or
-  no inode, or beyond ASCII where the size and the times do not tell.
-- In a folder above the root that you may search but not list, and that ignores case, the call fails on an `exclude`
-  whose name could in that way be the one on the path to the root, if both folders have one size and one set of times.
-  Two folders made right after each other mostly have the same times on Linux and Android.
-- A file system can heed case, take both forms of an accent for one name and give each its own inode, as sshfs may
-  over a case-sensitive macOS volume. In a folder you may not list, a link by the other form of an excluded name is then
-  a failure by its size and times, and so is one to another such name with the same size and times where either name has
-  a combining accent. A link by the other form is read all the same while the file is written, or where the
-  forms differ in no combining accent, as for Hangul syllables and their jamo, or the Ångström sign and `Å`.
-- In the same way a link by a name with a `~` fails in a folder that heeds case and that you may not list, where an
-  excluded file or folder there has its size and times. While that file is written, a link by its short name is read if
-  the short name has an inode of its own.
-- On macOS a network file system may give a spelling an inode of its own. An excluded file there that is written during
-  the walk, in a folder you may not list, can then be read through a link that spells it in another way.
-- With the exceptions below, `exclude` can spell a name in any way its folder takes, a short name such as `PROGRA~1`
-  too, where the inode tells which listed one it is. Where none does, as on such a file system, ASCII case still tells.
-  Of a name beyond ASCII case tells only where the folder ignores ASCII case and both spellings have one size and one
-  set of times. Otherwise the call fails with `Inaccessible`.
-- A name that its folder takes but does not list, as `.snapshot` on some file systems, is taken for a hidden entry. It is
-  a failure where the name goes beyond ASCII and no listed entry has its inode. One with a `~`, as `~snapshot`, fails
-  only where it has no inode, or where an entry beside it has its size and times and could be the same one. A short name
-  with an inode of its own is taken for a hidden entry while the file it is for is written. A short name without a
-  `~` is not told where files have no inode or one for each spelling: `exclude` by it leaves nothing out, and a link by
-  it can read what is excluded. So can such a link to another hard link in a folder you may not list.
-- In a folder that heeds case, `exclude` by a short name without a `~` leaves nothing out. NTFS on Linux heeds case, and
-  a short name there can be set by hand to one without a `~`.
-- Where a folder above the root may be searched but not listed, `exclude` can spell the root in another way if both have
-  one inode. The call fails with `Inaccessible` where they may be one and nothing tells, as where files have no inode.
-- Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,
-  a link that spells that name in another way is left out all the same.
-- Under WASI, and on Android and Node.js on Linux where `/proc` is not mounted, a link that spells an excluded file with
-  several hard links in another way is a failure where its folder cannot be listed.
-- A listing made to tell names is kept while the times of its folder stay the same. Where a file system keeps coarse
-  times or caches them, a change made during the walk can be missed.
+  in another case can be told from it once that name was forgotten in between, and the folder is then walked twice.
 - On macOS a link inside the root can be `LeadsOutside` when the root is on the data volume, its real path is within 20
   bytes of the limit of 1024, and a folder above may be searched but not listed: the system then names the folder by
   its `/Users/...` path in one place and by its `/System/Volumes/Data/...` path in the other.
+
+**Can `exclude` miss something on your disk?** Not on a local disk, such as ext4, Btrfs, APFS or NTFS, in folders you
+may list and that no other program changes meanwhile. What you exclude is left out there however a link, the root or
+`exclude` itself spells its name: in another case, with an accent composed otherwise or by a short name such as
+`PROGRA~1`, wherever the folder takes that spelling for it. Two things are not covered:
+
+- Another hard link of an excluded file is not excluded. A link that spells its name in another way can fail, and in a
+  folder you may not list so can one by its exact name, if that goes beyond ASCII.
+- In a folder that heeds case, `exclude` by a short name without a `~` leaves nothing out. NTFS on Linux heeds case, and
+  a short name there can be set by hand to one without a `~`.
+
+The rest is about folders you may search but not list, and about file systems that give a file no inode, or one for
+each spelling of its name, as sshfs does over a folder that ignores case. A name is told there by its folder's listing
+or by its inode. Where neither tells and it may be an excluded one, a link by it is a failure, and an `exclude` by it
+fails the call with `Inaccessible`.
+
+**What `exclude` can miss there:**
+
+- A short name without a `~`, where files have no inode or one for each spelling: `exclude` by it leaves nothing out,
+  and a link by it can read what is excluded. So can such a link to another hard link in a folder you may not list.
+- A short name with a `~` and an inode of its own, while the file it is for is written, or shortly before where the
+  client caches attributes: `exclude` by it leaves nothing out, and a link by it reads the file.
+- In a folder you may not list on macOS, an excluded file that is written during the walk, where a network file system
+  gives a spelling an inode of its own. A link that spells it in another way can then read it.
+- In a folder you may not list that heeds case, but takes both forms of an accent for one name and gives each its own
+  inode, as sshfs may over a case-sensitive macOS volume. A link by the other form of an excluded name is read while the
+  file is written, or where the forms differ in no combining accent, as for Hangul syllables and their jamo, or the
+  Ångström sign and `Å`.
+- An entry that `exclude` spells in another way, in a folder that you may list only once `exclude` is resolved.
+- A change made during the walk, where a file system keeps coarse times or caches them. A listing made to tell names is
+  kept while the times of its folder stay the same.
+
+**What fails there though it is not excluded:**
+
+- A link that spells an ordinary name in another way, where its target may be an excluded one.
+- In a folder you may not list, a link to an ordinary name beyond ASCII where neither that name nor an excluded one
+  there has an ASCII letter, or where the folder ignores case. On macOS and iOS native it is read in a folder that
+  ignores case, unless it has no inode of its own, or the size and the times of an excluded file there whose name could
+  be the same one: what both have in ASCII at the start and at the end agrees but for case.
+- In a folder you may not list that heeds case, a link by a name with a `~`, or by a name beyond ASCII where it or the
+  excluded one has a combining accent, if an excluded entry there has its size and times.
+- An `exclude` by a name beyond ASCII whose inode no listed entry has. It counts in another case only where the folder
+  ignores ASCII case and both spellings have one size and one set of times.
+- An `exclude` by a name that its folder takes but does not list, as `~snapshot` on some file systems, where it has no
+  inode, or where an entry beside it has its size and times and could be the same one. One in ASCII without a `~`, as
+  `.snapshot`, is taken for a hidden entry and left out.
+- A walk whose root was given by a name that is not listed and whose inode no listed entry has, where an `exclude` or a
+  folder above one could be the same: by a short name where the two have one size and one set of times or no inode, or
+  beyond ASCII where the size and the times do not tell.
+- A walk below a folder you may search but not list, where `exclude` spells the way to the root in another way. It
+  counts where both spellings have one inode. It fails where they may be one and nothing tells, as where files have no
+  inode, or where the folder ignores case and both have one size and one set of times. Two folders made right after each
+  other mostly have the same times on Linux and Android.
+- Under WASI, and on Android and Node.js on Linux where `/proc` is not mounted, a link that spells an excluded file with
+  several hard links in another way, where its folder cannot be listed.
 
 **Removing a tree another user can change.** On Windows and Node.js, and on Android without `/proc`,
 `Path.deleteRecursively()` reaches each folder by its path. A folder in the tree swapped for a symlink while it runs is

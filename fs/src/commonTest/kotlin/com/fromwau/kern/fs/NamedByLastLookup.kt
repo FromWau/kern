@@ -15,9 +15,9 @@ import com.fromwau.kern.result.map
  * that ignores case: a folder held open is named by the spelling anything on its way was last looked up by, and a real
  * path repeats the one it is asked by. Only where [holds] is a folder held open. Those at [unlistable] may not be
  * listed, and those at [heeding] heed case. Each of [aliases] is another name for the one it leads to, which its folder
- * does not list, and neither does one list what is [hidden]. With [numberedAs] a file has one key for all names that
- * gives the same and another for any other, as where a client makes up its
- * own numbers. The tree must not change, since it is looked at once.
+ * does not list, and neither does one list what is [hidden]. With [numberedAs] a file has one key for all names it gives
+ * the same for, as where a client makes up its own numbers. The names in the tree must not change, since each folder is
+ * listed once.
  */
 internal class NamedByLastLookup(
     top: Path,
