@@ -35,7 +35,8 @@ class WalkPastPathMaxThroughFfiTest : WalkPastPathMaxTest() {
 
     override val lookups: WalkLookups? = past?.let { ByPathLookups(it, pathMax) }
 
-    override fun ignoringCase(): WalkLookups? = past?.let { ByPathLookups(IgnoringCase(it), pathMax) }
+    override fun ignoringCase(tellsListedNames: Boolean): WalkLookups? =
+        past?.let { ByPathLookups(IgnoringCase(it, tellsListedNames), pathMax) }
 
     @AfterTest
     fun cleanUpProbe() {

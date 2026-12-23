@@ -97,7 +97,10 @@ class WalkFailingLookupTest {
     @Test
     fun `held open a lookup that fails never lets in what is excluded`() {
         if (!foldersHeldOpen || !anyLinkTargetHere) return println(NO_FOLDER_HELD)
-        assertNeverRead(IgnoringCase(SystemLookups), setOf(root / "in" / "CAFÉ", root / "in" / "ÜBUNG"))
+        for (tellsListedNames in listOf(false, true)) {
+            val system = IgnoringCase(SystemLookups, tellsListedNames)
+            assertNeverRead(system, setOf(root / "in" / "CAFÉ", root / "in" / "ÜBUNG"))
+        }
     }
 }
 

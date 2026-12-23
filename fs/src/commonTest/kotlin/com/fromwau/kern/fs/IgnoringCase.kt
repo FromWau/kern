@@ -9,8 +9,14 @@ internal fun ignoresCaseIn(folder: Path): Boolean {
     return (folder / "probe").exists().also { deleteLink(folder / "Probe")?.let { e -> throw e } }
 }
 
-/** [system], with a name looked up in a folder it holds open taken in any case, as macOS takes it. */
-internal class IgnoringCase(private val system: WalkLookups) : WalkLookups by system {
+/**
+ * [system], with a name looked up in a folder it holds open taken in any case, as macOS takes it. With
+ * [tellsListedNames] it says that a real path has each name as it is listed, as macOS does and Linux does not.
+ */
+internal class IgnoringCase(
+    private val system: WalkLookups,
+    override val tellsListedNames: Boolean,
+) : WalkLookups by system {
     override fun openFolder(
         path: Path,
         followLast: Boolean,
