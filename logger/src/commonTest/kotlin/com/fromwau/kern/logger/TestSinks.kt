@@ -195,3 +195,9 @@ internal suspend fun Logger.awaitFlushedWithReports() {
     val _ = awaitFlushed()
     val _ = awaitFlushed()
 }
+
+/** A map of fields that cannot be read, as one is that another thread changes meanwhile: each look runs [fail]. */
+internal fun unreadableFields(fail: () -> Nothing): Map<String, Any?> = object : AbstractMap<String, Any?>() {
+    override val entries: Set<Map.Entry<String, Any?>>
+        get() = fail()
+}

@@ -189,9 +189,7 @@ class TransformTest {
 
     @Test
     fun `fields a transform returns that cannot be read cost the entry its fields alone`() = runTest {
-        val broken = object : AbstractMap<String, Any?>() {
-            override val entries: Set<Map.Entry<String, Any?>> get() = error("broken")
-        }
+        val broken = unreadableFields { error("broken") }
         val sink = Recorder()
         val _ = logger.addOrFail(sink) { it.copy(fields = broken) }
 

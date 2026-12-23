@@ -211,10 +211,7 @@ class LoggerTest {
         val logger = testLogger(reports)
         val sink = Recorder()
         val _ = logger.addOrFail(sink)
-        val broken = object : AbstractMap<String, Any?>() {
-            override val entries: Set<Map.Entry<String, Any?>>
-                get() = throw IllegalStateException("changed meanwhile")
-        }
+        val broken = unreadableFields { throw IllegalStateException("changed meanwhile") }
 
         logger.log("app", LogLevel.INFO, fields = broken) { "kept" }
         val _ = logger.awaitFlushed()
@@ -228,10 +225,7 @@ class LoggerTest {
     fun `a call no sink takes does not read its fields`() {
         val logger = testLogger()
         val _ = logger.addOrFail(Recorder(), SinkConfig(level = LogLevel.ERROR))
-        val unread = object : AbstractMap<String, Any?>() {
-            override val entries: Set<Map.Entry<String, Any?>>
-                get() = throw AssertionError("the fields were read")
-        }
+        val unread = unreadableFields { throw AssertionError("the fields were read") }
 
         logger.log("app", LogLevel.INFO, fields = unread) { "filtered" }
     }

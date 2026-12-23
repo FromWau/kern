@@ -143,10 +143,7 @@ class BoundFieldsTest {
     @Test
     fun `a map that throws while it is read is reported and the entry still logged`() = runTest {
         val _ = logger.addOrFail(sink)
-        val broken = object : AbstractMap<String, Any?>() {
-            override val entries: Set<Map.Entry<String, Any?>>
-                get() = throw IllegalStateException("changed meanwhile")
-        }
+        val broken = unreadableFields { throw IllegalStateException("changed meanwhile") }
 
         logger.tag("Checkout").fields { broken }.i("order" to 7) { "paid" }
         val _ = logger.awaitFlushed()

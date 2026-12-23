@@ -163,10 +163,7 @@ class InterruptedThreadJvmTest {
     @Test
     fun `an interrupt that ends the reading of the fields stays set`() {
         val _ = logger.addOrFail(Recorder())
-        val fields = object : AbstractMap<String, Any?>() {
-            override val entries: Set<Map.Entry<String, Any?>>
-                get() = throw InterruptedException()
-        }
+        val fields = unreadableFields { throw InterruptedException() }
 
         logger.log("app", LogLevel.INFO, fields = fields) { "entry" }
 
