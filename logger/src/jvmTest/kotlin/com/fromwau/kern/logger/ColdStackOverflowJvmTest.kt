@@ -1,8 +1,11 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.net.URL
 import java.net.URLClassLoader
@@ -10,11 +13,15 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.system.exitProcess
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -422,9 +429,19 @@ internal object SlowLoaderProgram {
 
     private const val MILLIS_PER_CLASS = 12L
 
+    /** Printed once the loading is well under way. */
+    const val LOADING = "loading"
+
+    private const val WELL_UNDER_WAY = 100
+
     private class Slow(urls: Array<URL>) : URLClassLoader(urls, getPlatformClassLoader()) {
+        private val loaded = AtomicInteger(0)
+
         override fun findClass(name: String): Class<*> {
-            if (Thread.currentThread().name == "kern-logger-loading") Thread.sleep(MILLIS_PER_CLASS)
+            if (Thread.currentThread().name == "kern-logger-loading") {
+                if (loaded.incrementAndGet() == WELL_UNDER_WAY) println(LOADING)
+                Thread.sleep(MILLIS_PER_CLASS)
+            }
             return super.findClass(name)
         }
     }
@@ -463,6 +480,51 @@ internal object SlowLoaderProgram {
                 else -> "fine"
             }
             // The console sink writes the entry to the same stream.
+            val _ = Log.flush()
+            println(result)
+            exitProcess(0)
+        }
+    }
+}
+
+/** A program that cannot start the watch over the loading, as where no further thread or memory is to be had. */
+internal object WatchlessProgram {
+    private class Refusing(urls: Array<URL>) : URLClassLoader(urls, getPlatformClassLoader()) {
+        override fun findClass(name: String): Class<*> {
+            if (name == "com.fromwau.kern.logger.StandstillWatch") {
+                println("no watch")
+                throw OutOfMemoryError("for a test")
+            }
+            return super.findClass(name)
+        }
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val urls = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
+        val inside = Refusing(urls.toTypedArray()).loadClass(Inside::class.java.name)
+        val _ = inside.getMethod("run", String::class.java).invoke(null, args[0])
+    }
+
+    object Inside {
+        @JvmStatic
+        fun run(stack: String) {
+            var result = "hangs"
+            val small = Thread(
+                null,
+                {
+                    result = try {
+                        Log.tag("app").i { "small" }
+                        "fine"
+                    } catch (e: Throwable) {
+                        "threw $e"
+                    }
+                },
+                "small",
+                stack.toLong(),
+            )
+            small.start()
+            small.join(20_000)
             val _ = Log.flush()
             println(result)
             exitProcess(0)
@@ -510,6 +572,47 @@ class ColdStackOverflowJvmTest {
     fun `a first use waits for a loading that is slow but goes on`() {
         val program = listOf(SlowLoaderProgram::class.java.name, "$SHORT_STACK")
         assertEquals(mapOf(program to "fine"), lastLinesOf(listOf(program)))
+    }
+
+    @Test
+    fun `a first use waits for a loading that goes on after the whole process stood still`() {
+        if (hostOs == HostOs.Windows) return println("skipped: Windows has no SIGSTOP")
+        val output = File.createTempFile("kern-logger", ".txt")
+        val command = javaCommand(SlowLoaderProgram::class, "$SHORT_STACK", jvmArgs = listOf("-Xmx256m"))
+        val child = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output).start()
+        try {
+            val begun = TimeSource.Monotonic.markNow() + 30.seconds
+            while (SlowLoaderProgram.LOADING !in output.readText() && begun.hasNotPassedNow()) Thread.sleep(10)
+            child.signal("STOP")
+            // Longer than a loading may stand still.
+            Thread.sleep(7_000)
+            child.signal("CONT")
+
+            assertTrue(child.waitFor(60, TimeUnit.SECONDS), DID_NOT_END)
+            val lines = output.readLines()
+            assertContains(lines, SlowLoaderProgram.LOADING)
+            assertEquals("fine", lines.last())
+        } finally {
+            val _ = child.destroyForcibly()
+            val _ = output.delete()
+        }
+    }
+
+    private fun Process.signal(name: String) {
+        val kill = ProcessBuilder("kill", "-s", name, "${pid()}").inheritIO().start()
+        check(kill.waitFor(10, TimeUnit.SECONDS) && kill.exitValue() == 0) { "kill -s $name failed" }
+    }
+
+    @Test
+    fun `a first use on a small stack works though nothing can watch over the loading`() {
+        val program = listOf(WatchlessProgram::class.java.name, "$SHORT_STACK")
+        val output = outputsOf(listOf(program), heap = "256m", limit = 60.seconds)
+            .single()
+            ?.trimEnd()
+            ?.lines()
+            .orEmpty()
+        assertContains(output, "no watch")
+        assertEquals("fine", output.last())
     }
 
     @Test
