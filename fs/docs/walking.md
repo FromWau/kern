@@ -382,6 +382,7 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
   counts for the root where the two have one inode. Where nothing tells whether they are one, the call fails.
 - Under WASI, one name that is not UTF-8 makes a folder fail to be listed. An `exclude` entry in it whose own name goes
   beyond ASCII is then the outer error.
+- [Known limits](known-limits.md) says when `exclude` can miss something.
 - The root itself is always walked.
 - A folder in `exclude`, or below one, is `Skipped(Excluded)`. It is never read, and `enter` is not asked about it.
 - A file in `exclude` is `Skipped(Excluded)` too, so you can leave a source file named like a leftover out of a
