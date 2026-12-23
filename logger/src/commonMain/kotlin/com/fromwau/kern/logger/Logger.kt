@@ -776,7 +776,7 @@ public class Logger {
     }
 
     /** Holds [entry] for every sink but [writer], unless the hold ended meanwhile. */
-    private fun hold(entry: LogEntry, writer: InstalledSink?): Boolean {
+    internal fun hold(entry: LogEntry, writer: InstalledSink?): Boolean {
         // An ArrayDeque whose removeFirst runs out of stack keeps a null, which the replay would fail on.
         requireStackRoom()
         return lock.withLock {
