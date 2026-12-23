@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.net.URL
 import java.net.URLClassLoader
@@ -295,14 +296,9 @@ class ColdStackOverflowJvmTest {
     private fun lastLinesOfSome(programs: List<List<String>>): List<String> {
         val children = programs.map { program ->
             val output = File.createTempFile("kern-logger", ".txt")
-            val command = listOf(
-                File(System.getProperty("java.home"), "bin/java").path,
-                "-Xmx256m",
-                "-cp",
-                System.getProperty("java.class.path"),
-            )
+            val arguments = program.drop(1).toTypedArray()
             // Standard error may get a stack trace at every level, millions of lines.
-            val child = ProcessBuilder(command + program)
+            val child = ProcessBuilder(javaCommand(program.first(), *arguments, jvmArgs = listOf("-Xmx256m")))
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .redirectOutput(output)
                 .start()

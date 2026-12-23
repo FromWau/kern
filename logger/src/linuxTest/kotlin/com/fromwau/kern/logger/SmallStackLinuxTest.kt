@@ -15,13 +15,13 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
+import platform.posix.PATH_MAX
 import platform.posix.pthread_attr_init
 import platform.posix.pthread_attr_setstacksize
 import platform.posix.pthread_attr_t
 import platform.posix.pthread_create
 import platform.posix.pthread_join
 import platform.posix.pthread_tVar
-import platform.posix.PATH_MAX
 import platform.posix.getenv
 import platform.posix.readlink
 import platform.posix.system
