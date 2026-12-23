@@ -221,18 +221,17 @@ use `Log` once as your program starts, such as to configure it, and end the prog
 a class that first loads without room can stay broken until the process ends. Where there is too little, the first use of
 `Log` throws, the first entry is counted as lost, and a later use works:
 
-- On the JVM and Android it needs 8 MB of free memory for a moment, or it throws an `OutOfMemoryError`. It then loads
-  all that a logger and its built-in sinks need, so that a memory which fills up later breaks none of it. That takes
-  two or three tenths of a second at the start of a program.
-- Where the stack is small or nearly full there, a thread of the logger's loads everything and the call waits for it, at
-  most 5 seconds. It throws a `StackOverflowError` with less than about 25 KB left, or while the caller holds a lock
-  that the loading needs.
+- On the JVM and Android it needs 8 MB of free memory for a moment, or it throws an `OutOfMemoryError`. A thread of the
+  logger's then loads all that a logger and its sinks need, except a `FileSink`, so that a memory which fills up later
+  breaks none of it. The call waits for that, as a rule two or three tenths of a second and at most 5 seconds.
+- Where the stack is small or nearly full there, it throws a `StackOverflowError` with less than about 25 KB left, or
+  while the caller holds a lock that the loading needs.
 - On JS and Wasm it throws when less than about a tenth of the stack is left.
 
 **What can break for good,** until the process ends:
 
-- `Log` itself, in rare cases, when other threads of an app on the JVM or Android keep filling the memory during that
-  very first use, or hardly more than those 8 MB are free. Each use of it then throws.
+- `Log` itself on the JVM and Android, in rare cases, when hardly more than those 8 MB are free at its very first use or
+  other threads keep filling the memory during it. Each use of it then throws.
 - `LogFormat`, and with it every logger, when code names it on a full stack before the program has made any logger.
 - A class of a sink, of your message block, of a library or of the JDK that first loads just then, which the logger
   cannot mend. A sink that needs it fails on every entry and says so in `health.lastError`. Where that class is of
