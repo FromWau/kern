@@ -88,6 +88,19 @@ class BrokenPipeLinuxTest {
         }
     }
 
+    @Test
+    fun `a write stuck in a pipe nobody reads does not keep the program from ending`() {
+        val program = getenv("KERN_TERMINAL_PIPE_CHILD")?.toKString() ?: fail("KERN_TERMINAL_PIPE_CHILD is not set")
+
+        for (stream in Stream.entries) {
+            for ((val end = key, val code = value) in mapOf(BY_RETURN to 0, BY_EXIT to STUCK_EXIT_CODE)) {
+                val exit = runShell("exec ${program.shellQuoted()} $stream $end", limit = 5.seconds)
+
+                assertEquals(code, exit.code, "$stream, $end")
+            }
+        }
+    }
+
     private data class PipeChildExit(val code: Int, val stderr: String)
 
     /**
