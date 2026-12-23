@@ -32,6 +32,12 @@ internal interface SinkWork {
     /** Ends what a failed round left undone, the entries it had taken included. Returns how many that lost. */
     fun recover(): Int
 
+    /** Says that a worker could not start because of [thrown], until [started]. */
+    fun startFailed(thrown: Throwable)
+
+    /** Says that a worker runs now. */
+    fun started()
+
     /** Says that the worker goes on after [thrown], which lost [lost] entries. */
     fun reportFailure(thrown: Throwable, lost: Int)
 
@@ -141,10 +147,20 @@ internal class SinkWorker(
 
     /** Starts a worker that counts as asleep on [bed] until it runs, so one whose start fails is replaced as well. */
     private fun launchWorker(bed: Mailbox<Unit>) {
+        try {
+            launchOn(bed)
+        } catch (e: Throwable) {
+            work.startFailed(e)
+            throw e
+        }
+    }
+
+    private fun launchOn(bed: Mailbox<Unit>) {
         val worker = WorkerDispatcher(owner.workerDispatcher(), bed) { replaceStopped(bed) }
         val _ = scope.launchWithRoom(worker) {
             try {
                 wokenFrom(bed)
+                work.started()
                 if (work.begin(bed)) workUntilDone(bed)
                 worker.hasEnded = true
             } finally {

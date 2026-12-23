@@ -10,8 +10,10 @@ import kotlin.time.Instant
  *   a [ConfiguredSink.transform] that threw, to a full stack or memory, to a close or a removal that gave up on them, or
  *   lines a `FileSink` could not put back after its file was deleted.
  * @param failures writes that failed, retries included, and closes that failed.
- * @param failingSince the first failure of the current streak, or null once a write succeeds again.
- * @param lastError the most recent failure, kept after the sink recovers; null if it never failed.
+ * @param failingSince the first failure of the current streak, or null once a write succeeds again. Also set while the
+ *   logger cannot start what writes to the sink, as where no thread can be had.
+ * @param lastError the most recent failure, kept after the sink recovers; null if it never failed. While the logger
+ *   cannot start what writes to the sink it says why, as [SinkError.Dropped] with a [Thrown], and the entries wait.
  */
 public data class SinkHealth(
     val dropped: Long = 0,
