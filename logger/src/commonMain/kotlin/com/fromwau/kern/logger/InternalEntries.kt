@@ -26,7 +26,12 @@ internal fun internalEntry(
 
 /** Entries a sink never got, between the first and the last one's timestamp. */
 internal data class Gap(val count: Long, val from: Instant, val to: Instant) {
-    fun span(): String = if (from == to) "at $from" else "between $from and $to"
+    /** When, or that this cannot be said: as for [now], what prints a time may be broken for good. */
+    fun span(): String = try {
+        if (from == to) "at $from" else "between $from and $to"
+    } catch (_: Throwable) {
+        "at a time that cannot be printed"
+    }
 
     fun plus(other: Gap?): Gap = if (other == null) {
         this

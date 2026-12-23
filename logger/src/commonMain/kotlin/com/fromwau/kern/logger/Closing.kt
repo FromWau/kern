@@ -85,13 +85,17 @@ internal fun outerLimit(deadline: TimeMark): TimeMark = deadline + CLOSE_GRACE *
 /**
  * Blocks this thread until every one of [jobs] has ended, or until [limit]. It parks rather than call runBlocking,
  * which inside another runBlocking runs that one's coroutines, and with them code of the app's that may never return.
- * It stops waiting once [givenUp] is completed.
+ * It stops waiting once [givenUp] is completed, or where this thread cannot wait for want of memory.
  */
 internal fun parkUntilEnded(jobs: List<Job>, limit: TimeMark, givenUp: Job? = null) {
-    val thread = currentParkableThread()
-    val wakes = (jobs + listOfNotNull(givenUp)).map { job -> job.invokeOnCompletion { thread.unpark() } }
-    parkUntil(thread, limit) { givenUp?.isCompleted == true || jobs.all { it.isCompleted } }
-    wakes.forEach { it.dispose() }
+    try {
+        val thread = currentParkableThread()
+        val wakes = (jobs + listOfNotNull(givenUp)).map { job -> job.invokeOnCompletion { thread.unpark() } }
+        parkUntil(thread, limit) { givenUp?.isCompleted == true || jobs.all { it.isCompleted } }
+        wakes.forEach { it.dispose() }
+    } catch (_: Throwable) {
+        // The caller reports what is still queued, which beats what broke here reaching the app.
+    }
 }
 
 /**
@@ -104,7 +108,7 @@ internal suspend fun CoroutineScope.awaitEnded(jobs: List<Job>, limit: TimeMark)
     if (!hasThreads) return jobs.joinAll()
     val givenUp = Job()
     try {
-        async(sinkDispatcher()) { parkUntilEnded(jobs, limit, givenUp) }.await()
+        async(sinkDispatcher()) { parkUntilEnded(jobs, limit, givenUp) }.join()
     } finally {
         val _ = givenUp.complete()
     }

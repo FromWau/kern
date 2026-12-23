@@ -72,6 +72,10 @@ private const val MAX_KEPT_ERRORS = 16
 public class Logger {
     init {
         requireRoomForFirstLogger()
+        // Loads what parks a thread: a flush after a full heap could not wait with what first loaded on that heap.
+        if (hasThreads) {
+            val _ = currentParkableThread()
+        }
     }
 
     // Test seams, set right after construction. Kept out of the constructor, which a user's mistyped call lists.
@@ -100,8 +104,8 @@ public class Logger {
     /** Runs at each [Step], so a test can throw there what a full stack or heap would. */
     internal var failAt: ((Step) -> Unit)? = null
 
-    /** Runs in a worker that took a batch, so a test can have its coroutine never go on. */
-    internal var stopWorkerAt: (suspend () -> Unit)? = null
+    /** Runs in a worker at [Step.TAKEN] and [Step.SENT], so a test can have its coroutine never go on. */
+    internal var stopWorkerAt: (suspend (Step) -> Unit)? = null
 
     internal enum class Step {
         CHECKING,
@@ -113,9 +117,12 @@ public class Logger {
         WOKEN,
         LEAVING,
         TAKEN,
+        SENT,
+        WARNING,
         WRITING,
         FAILED,
         LOOKED,
+        FAILING,
         RECOVERING,
         REPORTING,
         REPLACING,

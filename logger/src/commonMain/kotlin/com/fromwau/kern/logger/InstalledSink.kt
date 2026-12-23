@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -341,26 +342,26 @@ public class InstalledSink internal constructor(
     private fun launchWorker(bed: Channel<Unit>) {
         val worker = WorkerDispatcher(owner.workerDispatcher(), bed)
         val _ = scope.launchWithRoom(worker) {
-            var isReplaced = false
             try {
                 wokenFrom(bed)
-                if (!awaitPredecessor()) return@launchWithRoom
-                while (true) {
-                    try {
-                        // In here too, as recovering can fail the same way.
-                        workerFailure?.let { goOnAfter(it, bed) }
-                        if (workOnce(bed)) break
-                    } catch (e: Throwable) {
-                        currentCoroutineContext().ensureActive()
-                        requirePlace(bed)
-                        workerFailure = e
+                if (awaitPredecessor()) {
+                    while (true) {
+                        try {
+                            // In here too, as recovering can fail the same way.
+                            workerFailure?.let { goOnAfter(it, bed) }
+                            if (workOnce(bed)) break
+                        } catch (e: Throwable) {
+                            owner.failAt?.invoke(Logger.Step.FAILING)
+                            currentCoroutineContext().ensureActive()
+                            requirePlace(bed)
+                            workerFailure = e
+                        }
                     }
                 }
-            } catch (e: Replaced) {
-                isReplaced = true
-                throw e
+                worker.hasEnded = true
             } finally {
-                if (!isReplaced) {
+                // Not after a failure that got out of the loop, for which another worker takes the place of this one.
+                if (worker.hasEnded || !isActive) {
                     worker.hasEnded = true
                     endWork()
                 }
@@ -380,24 +381,36 @@ public class InstalledSink internal constructor(
         @Volatile
         var hasEnded = false
 
-        // Whether the worker waits for something else than its bed, such as a send.
+        // Whether the worker waits for something of others, such as the sink's own code.
         @Volatile
         private var isSuspended = false
 
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            behind.dispatch(
-                context,
-                Runnable {
-                    try {
-                        block.run()
-                    } finally {
-                        lookAfterWorker()
-                    }
-                },
-            )
+        // The one piece of the worker that is still to run, if any.
+        private val next = AtomicReference<Piece?>(null)
+
+        private inner class Piece(private val block: Runnable) : Runnable {
+            override fun run() {
+                val _ = next.compareAndSet(this, null)
+                try {
+                    block.run()
+                } finally {
+                    lookAfterWorker()
+                }
+            }
         }
 
-        /** Runs [block], which may suspend the worker without its being asleep. */
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            val piece = Piece(block)
+            next.store(piece)
+            try {
+                behind.dispatch(context, piece)
+            } catch (e: Throwable) {
+                val _ = next.compareAndSet(piece, null)
+                throw e
+            }
+        }
+
+        /** Runs [block], which may suspend the worker for as long as it likes without its being asleep. */
         suspend inline fun suspended(block: suspend () -> Unit) {
             isSuspended = true
             try {
@@ -407,14 +420,18 @@ public class InstalledSink internal constructor(
             }
         }
 
-        /** Counts a worker as asleep that is neither that nor suspended nor done, so that mendWorker replaces it. */
+        /** Has another worker take the place of one that nothing resumes any more. */
         private fun lookAfterWorker() {
-            if (hasEnded || isSuspended) return
+            if (hasEnded || isSuspended || next.load() != null) return
             // In this order: whoever took this worker's place set wake before its own worker left asleepOn null.
             if (asleepOn.load() != null || wake !== bed) return
             if (workerFailure == null) workerFailure = stoppedHalfway
-            owner.isMendDue = true
             asleepOn.store(bed)
+            try {
+                mendWorker()
+            } catch (_: Throwable) {
+                owner.isMendDue = true
+            }
         }
     }
 
@@ -445,7 +462,7 @@ public class InstalledSink internal constructor(
         val batch = if (suspending == null || gather(suspending, bed)) nextBatch() else null
         if (batch != null) {
             owner.failAt?.invoke(Logger.Step.TAKEN)
-            owner.stopWorkerAt?.invoke()
+            owner.stopWorkerAt?.invoke(Logger.Step.TAKEN)
             deliver(batch, bed)
         } else if (isDrainedAndRetired()) {
             if (suspending != null) sendGap(suspending)
@@ -1274,7 +1291,7 @@ public class InstalledSink internal constructor(
      */
     private suspend fun awaitRetry(batch: Batch, bed: Channel<Unit>) {
         // delay(ZERO) returns without suspending, which would spin past a cancelled worker.
-        if (!onFailure.backoff.isPositive()) return workerDispatcher().suspended { yield() }
+        if (!onFailure.backoff.isPositive()) return yield()
         val left = batch.retryAt?.let { -it.elapsedNow() } ?: return
         val limit = drainingDeadline()?.let { minOf(left, -it.elapsedNow()) } ?: left
         sleep(bed) {
@@ -1506,9 +1523,10 @@ public class InstalledSink internal constructor(
         val worker = workerDispatcher()
         // Kept here, as withTimeoutOrNull returns null for a call that ends by itself once the time is over.
         var sent: EmptyResult<SinkError>? = null
-        worker.suspended {
-            withContext(CallingSink(worker)) {
-                withTimeoutOrNull(sink.timeout) { sent = sink.send(entries, publishedConfig.value) }
+        withContext(CallingSink(worker)) {
+            withTimeoutOrNull(sink.timeout) {
+                worker.suspended { sent = sink.send(entries, publishedConfig.value) }
+                owner.stopWorkerAt?.invoke(Logger.Step.SENT)
             }
         }
         when (val result = sent) {
@@ -1798,7 +1816,16 @@ public class InstalledSink internal constructor(
     private fun takeFailedGapEntry(): GapEntry? = lock.withLock { failedGapEntry.also { failedGapEntry = null } }
 
     /** An entry for the pending gap, which is then no longer pending; null when nothing was dropped. */
-    private fun takeGapEntry(): GapEntry? = takeGap()?.let { GapEntry(it, gapEntry(it)) }
+    private fun takeGapEntry(): GapEntry? = takeGap()?.let(::gapEntryOf)
+
+    /** The entry about [pending], or null when it cannot be made: it then waits for the next, and holds up no other. */
+    private fun gapEntryOf(pending: Gap): GapEntry? = try {
+        owner.failAt?.invoke(Logger.Step.WARNING)
+        GapEntry(pending, gapEntry(pending))
+    } catch (_: Throwable) {
+        lock.withLock { gap = pending.plus(gap) }
+        null
+    }
 
     /** The gap entry whose write failed before, or else one for the pending gap, at most one a [GAP_INTERVAL]. */
     private fun takeGapEntryIfDue(): GapEntry? {
@@ -1812,7 +1839,7 @@ public class InstalledSink internal constructor(
             if (!isDue) return null
             gap.also { gap = null }
         }
-        return pending?.let { GapEntry(it, gapEntry(it)) }
+        return pending?.let(::gapEntryOf)
     }
 
     /** Notes that [written] went in, or with an [error] keeps it to be written again. */
