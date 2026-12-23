@@ -204,16 +204,6 @@ internal fun Throwable.safeStackTrace(): String = try {
     stackTracePlaceholder(e)
 }
 
-/** The stack trace, or a placeholder when building it throws, reporting nothing. */
-internal fun Throwable.stackTraceOrPlaceholder(): String = try {
-    stackTraceToString()
-} catch (e: Throwable) {
-    stackTracePlaceholder(e)
-}
-
-private fun Throwable.stackTracePlaceholder(thrown: Throwable) =
-    "${this::class.simpleName}: <stack trace threw ${thrown::class.simpleName}>"
-
 // ISO 8601 with a fixed number of fraction digits, so stamps of one offset sort as text in time order.
 private fun timestampFormat(fractionDigits: Int) = DateTimeComponents.Format {
     date(LocalDate.Formats.ISO)
