@@ -116,7 +116,7 @@ A log call never suspends and never throws, from any thread. It never waits for 
 sink [`DropPolicy.Wait`](docs/failures.md#waiting-for-room). It may wait briefly for a lock while it queues the entry,
 and while a hold is on. With [`fields { }`](docs/fields.md) it can also wait up to 100 ms for a block that runs on
 another thread. One that finds the stack or the memory full returns too, and an entry it could not queue
-[counts as dropped](docs/failures.md#details).
+[counts as dropped](docs/failures.md#a-full-memory-or-stack).
 
 ### Fields
 
