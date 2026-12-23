@@ -138,6 +138,55 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     }
 
     @Test
+    fun `a short name in a folder that heeds case leaves out what it is for or fails`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        val short = mapOf("LONGNA~1" to "Long name", "ROOT~1" to "Root")
+        val left = below("Root/") - below("Root/Long name/")
+        val exclude = setOf(root / "LONGNA~1")
+        val heeding = setOf(above, root)
+        if (anyLinkTargetHere) {
+            links.make(root / "toShort", Path("LONGNA~1/F"))
+            links.make(root / "toLong", Path("Long name/F"))
+        }
+        val keyless = system(aliases = short, hasKeys = false, heeding = heeding)
+        val failed = read(keyless, Symlinks.Inside, exclude).assertError<FileError.Inaccessible>()
+        assertEquals(exclude.single(), failed.path)
+        if (anyLinkTargetHere) {
+            val steps = root.walkTopDownWith(keyless, exclude = setOf(root / "Long name")).assertSuccess().toList()
+            assertEquals(1, steps.count { it is Result.Error }, "the link by the short name")
+        }
+        if (!hasKeys) return println(NO_KEYS)
+        val lookups = system(aliases = short, heeding = heeding)
+        assertReads(left, exclude, lookups)
+        assertReads(below("Root/"), setOf(root / "NONE~1"), lookups)
+        for ((val from = first, val path = second) in listOf("ROOT~1" to "Root", "Root" to "ROOT~1")) {
+            for (name in listOf("LONGNA~1", "Long name")) {
+                val read = read(lookups, Symlinks.Inside, setOf(above / path / name), from = above / from)
+                assertEquals(Ok(left), read, "$from without $path/$name")
+            }
+        }
+    }
+
+    @Test
+    fun `a listed name with a tilde is left out as itself where its folder heeds case`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (ignoresCaseIn(dir)) return println("skipped: names differing in case are one file here")
+        val listed = (root / "Longna~1").writeRaw("Root/Longna~1")
+        val all = below("Root/") + "Root/Longna~1"
+        for (keyed in listOf(hasKeys, false)) {
+            val lookups = system(hasKeys = keyed, heeding = setOf(root))
+            assertReads(all - "Root/Longna~1", setOf(listed), lookups)
+        }
+        if (!hasKeys) return println(NO_KEYS)
+        val lookups = system(aliases = mapOf("LONGNA~1" to "Long name"), heeding = setOf(root))
+        assertReads(all - below("Root/Long name/"), setOf(root / "LONGNA~1"), lookups)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        links.make(root / "toShort", Path("LONGNA~1/F"))
+        val linked = system(aliases = mapOf("LONGNA~1" to "Long name"), heeding = setOf(root))
+        assertReads(all - below("Root/Long name/"), setOf(root / "Long name"), linked)
+    }
+
+    @Test
     fun `a link by a short name of an excluded hard link reads nothing or fails`() {
         if (!canHold) return println(NO_FOLDER_HELD)
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)

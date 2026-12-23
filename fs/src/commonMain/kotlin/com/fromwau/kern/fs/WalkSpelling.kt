@@ -25,6 +25,9 @@ internal class ListedSpelling(
     private val toldIn = NamesOnTheWay().also { (excluded.places + setOfNotNull(excluded.rootPlace)).forEach(it::add) }
     private val listings = KeptListings()
 
+    /** Whether each name in a folder where one was told is compared with that by its key, or only one that reads so. */
+    private val comparesAll = tellsAll || excluded.places.isNotEmpty()
+
     /** Takes [place] as spelled so already. */
     fun knows(place: Path) = toldIn.add(place)
 
@@ -75,22 +78,27 @@ internal class ListedSpelling(
     ): OsString {
         // Asked of every link, and of a path to leave out only where no listing tells, or many would cost their square.
         val same by lazy(LazyThreadSafetyMode.NONE) {
-            keyOrNull(name)?.let { key -> told?.alikeFirst(name)?.firstOrNull { keyOrNull(it) == key } }
+            val others = told?.takeIf { comparesAll || it.mayBe(name) }?.alikeFirst(name)
+            others?.let { keyOrNull(name) }?.let { key -> others.firstOrNull { keyOrNull(it) == key } }
+        }
+        val isItselfInOneCase = when {
+            told == null && !tellsAll || !comparesAll -> true
+            tellsAll -> !name.isShortened() && told?.holdsShortened != true
+            else -> same == null && (!name.isShortened() || keyOrNull(name) != null)
         }
         // Where a name in ASCII is not there in another case, its folder heeds case. Beyond ASCII that tells nothing.
-        // By its key first: such a folder may take a short name for a long one all the same.
-        if (name.isAscii() && (tellsAll || same == null)) {
-            val other = name.inOtherCase()
-            if (other == name && name.differsOnlyInCase() || isMissing(other)) return name
-        }
+        // Such a folder may take a short name for a long one all the same.
+        val other = name.inOtherCase()
+        if (isItselfInOneCase && other == name && name.differsOnlyInCase()) return name
+        val heedsCase = name.isAscii() && isMissing(other)
+        if (heedsCase && (isItselfInOneCase || tellsAll && isMissing(name))) return name
         val listing = listingOf(this, at)
         // By every name listed only where it matters, since that asks for the key of each.
-        val matters = mustTell || same != null
-        val listed = listing?.toldName(name, ::keyOrNull) ?: if (matters) listing?.shownName(name, this) else null
+        val matters = mustTell || comparesAll && same != null
+        val listed = listing?.listedAs(name, this, heedsCase, byEach = matters)
         if (listing != null && listed != null) {
             val toldSo = told?.alikeFirst(name)?.firstOrNull {
-                val toldAs = listing.toldName(it, ::keyOrNull) ?: if (it == same) listing.shownName(it, this) else null
-                toldAs == listed && statusOrNull(it) != null
+                listing.listedAs(it, this, heedsCase, byEach = comparesAll && it == same) == listed && statusOrNull(it) != null
             }
             return toldSo ?: listed
         }
@@ -375,6 +383,19 @@ internal class FolderNames(
         keyOf: (OsString) -> FileKey?,
     ): OsString? = told.getOrPut(name) { asciiName(name) ?: namesOfKey(name, keyOf).singleOrNull() }
 
+    /** The one name listed for what is in [folder] as [name], asking for the key of each only with [byEach]. */
+    fun listedAs(
+        name: OsString,
+        folder: FolderAsked,
+        heedsCase: Boolean,
+        byEach: Boolean,
+    ): OsString? = when {
+        name in names -> name
+        !heedsCase -> toldName(name, folder::keyOrNull) ?: if (byEach) shownName(name, folder) else null
+        byEach -> namesWithKeyOf(name, folder::keyOrNull).singleOrNull()
+        else -> null
+    }
+
     /** Whether what is there as [name] is sure to be listed, by that name or by one with its file key. */
     fun holdsFileOf(
         name: OsString,
@@ -432,10 +453,15 @@ private class ToldNames {
     private val byFold = mutableMapOf<String, MutableList<OsString>>()
     private val notPlain = mutableListOf<OsString>()
 
+    /** Whether one of these may be a short name. */
+    var holdsShortened = false
+        private set
+
     fun add(name: OsString) {
         if (!names.add(name)) return
         byFold.getOrPut(name.folded()) { mutableListOf() } += name
         if (!name.differsOnlyInCase()) notPlain += name
+        if (name.isShortened()) holdsShortened = true
     }
 
     operator fun contains(name: OsString): Boolean = name in names
@@ -552,6 +578,9 @@ internal fun OsString.isAscii(): Boolean = encodedBytes().all { it >= 0 }
  * as `PROGRA~1` is on a file system that keeps such.
  */
 private fun OsString.differsOnlyInCase(): Boolean = encodedBytes().all { it >= 0 && it != SHORTENED }
+
+/** Whether this may be a short name of a longer one. */
+private fun OsString.isShortened(): Boolean = isAscii() && !differsOnlyInCase()
 
 /** The tilde before the number of a short name. */
 private const val SHORTENED = '~'.code.toByte()

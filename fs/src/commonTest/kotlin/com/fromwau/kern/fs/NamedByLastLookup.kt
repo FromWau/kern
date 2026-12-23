@@ -202,7 +202,11 @@ internal class NamedByLastLookup(
             name: OsString,
             followLast: Boolean,
             about: Path,
-        ): FileSource = folder.openFile(name(name), followLast, about)
+        ): FileSource = if (followLast) {
+            openFile(found.asked.entry(name), followLinks = true)
+        } else {
+            folder.openFile(name(name), followLast, about)
+        }
 
         override fun open(
             path: Path,
