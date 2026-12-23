@@ -120,7 +120,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     the whole call. Give sinks a public way to report such a loss? `reportDroppedBySink` exists, internal.
   - **W3c:** `SentrySink` where `sendsHere` is false fails every write for good, so with `Retry` its queue waits for ever.
     Return `Rejected` there?
-- **W4: A** (2026-12-23). No new API; `sinks.md` shows `installed.close(Duration.ZERO)` before the removal. Done.
+- **W4: A** (2026-12-23). No new API; `sinks.md` shows `installed.close(Duration.ZERO)` before the removal. **Not
+  true yet:** that close wakes the sink, which tries once or twice more, so a line can still go out (seen on the JVM, and
+  red in CI on linuxX64). Being fixed: a close with no time writes nothing, as `shutdown.md` says for JS.
 
 Still open:
 
