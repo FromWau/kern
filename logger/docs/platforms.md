@@ -29,6 +29,10 @@ console sink then fails with `SinkError.Dropped`, carrying a `WriteError`, and t
 Each console sink holds its own handle on its stream. Once a write to it fails, that sink drops every entry until it is
 closed. It writes the next entry after the close to the stream again.
 
+**Signal handlers on native.** Do not log from one: it can hang the program. The handler interrupts whatever its thread
+was doing, and where that was a log call, it waits for a lock that only the interrupted call can give back. Set a flag
+in the handler, and log from ordinary code that looks at it.
+
 **Time zone.** Each sink looks up the local zone once, on its first entry, whatever its format. A
 `LogFormat.TEXT.render(entry)` you call yourself looks it up once for the whole process.
 
