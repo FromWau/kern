@@ -164,6 +164,9 @@ private class UnwrittenFile(
 
     override fun state(): Result<AppendState, FileError> = file.state().map { shown() }
 
+    // The file looks empty, and only a byte that is there is boxed, for which some JDKs load a class of their own.
+    override fun lastByte(): Result<Byte?, FileError> = file.lastByte().map { it ?: '\n'.code.toByte() }
+
     // Linux has nothing to force to disk here and refuses to.
     override fun finish(): EmptyResult<FileError> {
         val _ = file.finish()
