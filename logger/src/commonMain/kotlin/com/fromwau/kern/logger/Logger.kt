@@ -541,7 +541,7 @@ public class Logger {
         val deadline = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
         val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
         val undrained = if (hasThreads) drain.block(scope, deadline) else drain.writeHere(deadline)
-        return flushResult(drain.sinks, undrained)
+        return flushResult(drain, undrained)
     }
 
     /**
@@ -560,7 +560,7 @@ public class Logger {
         val deadline = TimeSource.Monotonic.markNow() + timeout
         val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
         val undrained = drain.await(scope, waiter, deadline)
-        return flushResult(drain.sinks, undrained, awaitNode(drain.sinks, deadline))
+        return flushResult(drain, undrained, awaitNode(drain.sinks, deadline))
     }
 
     /**
@@ -575,6 +575,10 @@ public class Logger {
      * is closed on its own worker, all of them side by side, and one that has not finished by then is reported as
      * [SinkError.TimedOut]. A sink that hangs keeps no program alive. Each call closes every sink again, even an idle
      * one, but calls that overlap may share one close of a sink and its result.
+     *
+     * With no time, such as `close(Duration.ZERO)`, it drops what is queued before it returns and starts no write of
+     * it. Only a write already under way goes on, and the warning that says how many a sink dropped may still be
+     * written.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries
@@ -599,7 +603,8 @@ public class Logger {
     public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
         endHold()
         val waited = waitedOn()
-        return closeResultOf(closingOf(waited, InstalledSink.sinksCallingHere(), timeout).block(), waited)
+        val closing = closingOf(waited, InstalledSink.sinksCallingHere(), timeout, isBlocking = true)
+        return closeResultOf(closing.block(), waited)
     }
 
     /**
@@ -624,13 +629,17 @@ public class Logger {
     public suspend fun awaitClosed(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
         endHold()
         val waited = waitedOn()
-        val closing = closingOf(waited, InstalledSink.sinksCallingHere(), timeout)
+        val closing = closingOf(waited, InstalledSink.sinksCallingHere(), timeout, isBlocking = false)
         val ends = closing.await(waiter)
         return closeResultOf(ends, waited, awaitNode(waited.draining, closing.deadline))
     }
 
-    private fun closingOf(waited: Waited, callingHere: List<InstalledSink>, timeout: Duration) =
-        Closing(waited.draining, callingHere, timeout, once = { it in waited.retiring })
+    private fun closingOf(
+        waited: Waited,
+        callingHere: List<InstalledSink>,
+        timeout: Duration,
+        isBlocking: Boolean,
+    ) = Closing(waited.draining, callingHere, timeout, once = { it in waited.retiring }, isBlocking)
 
     /**
      * What a close that ended with [ends] returns, with what it found of the sinks removed before it in [waited]. What
@@ -1151,20 +1160,30 @@ public class Logger {
         sink.keptLosses += kept
     }
 
+    /**
+     * How many entries of [sink] were lost since the last flush or close. What a close dropped while [drain] waited
+     * counts though that close reported it: the flush began before, and those entries were not written.
+     */
+    private fun takeLost(sink: InstalledSink, drain: Drain): Long {
+        val taken = sink.takeLostSinceReport()
+        val kept = sink.keptLosses.filter { it in keptLosses }.sumOf { it.count }
+        return maxOf(taken, drain.droppedByCloseOf(sink) - kept)
+    }
+
     private fun flushResult(
-        sinks: List<InstalledSink>,
+        drain: Drain,
         undrained: Map<InstalledSink, Pending>,
         heldByNode: Map<InstalledSink, Int> = emptyMap(),
     ): Result<Flushed, FlushError> {
         // Under the lock that moves a finished sink's loss into keptLosses, so each loss is taken once.
         val lost = lock.withLock {
-            val taken = sinks.map { Named(it.name, it.takeLostSinceReport()) } +
+            val taken = drain.sinks.map { Named(it.name, takeLost(it, drain)) } +
                 keptLosses.map { Named(it.name, it.count) }
             keptLosses.clear()
             sumByName(taken).filterValues { it > 0 }
         }
         val stillQueued = pendingByName(
-            sinks.flatMap { sink ->
+            drain.sinks.flatMap { sink ->
                 listOfNotNull(undrained[sink], heldByNode[sink]?.let(Pending::TimedOut)).map { Named(sink.name, it) }
             },
         )

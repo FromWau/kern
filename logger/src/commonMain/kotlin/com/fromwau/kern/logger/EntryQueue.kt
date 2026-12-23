@@ -37,6 +37,9 @@ internal class Batch(
     @Volatile
     var isWritten: Boolean = false
 
+    /** Whether a close dropped them before the call that was to write them. */
+    var isLostToClose: Boolean = false
+
     val size: Int
         get() = entries.size
 

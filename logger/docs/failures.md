@@ -72,7 +72,8 @@ The warning is logged at `WARN` with the tag `kern.logger`. It carries the count
   sees it too.
 - A sink gets at most one such warning a second. Drops in between add to the next warning's count.
 - A close writes a warning that is still pending.
-- When the sink rejects the warning itself, no entry is lost with it. The count goes into a later warning.
+- When the sink rejects the warning itself, no entry is lost with it: those of the same call are sent once more without
+  it. The count goes into a later warning.
 
 ## Watching a sink's health
 

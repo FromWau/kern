@@ -229,7 +229,7 @@ class RejectedTest {
         assertEquals(List(20) { "good $it" }, sink.entries.ofTheApp())
         assertEquals(1, installed.pendingGap)
 
-        assertEquals(installed.closeFailed(rejected, SinkError.Lost(1)), logger.awaitClosed())
+        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
         assertEquals(1, installed.pendingGap)
 
         takesWarnings.value = true
@@ -279,7 +279,7 @@ class RejectedTest {
     }
 
     @Test
-    fun `a rejected batch that carried a warning costs its entries but not the count of the warning`() = runTest {
+    fun `a batch rejected with and without a warning costs its entries but not the count of the warning`() = runTest {
         val remote = SendRecorder("server", slowRetry, batch = 5, onSend = { _, entries -> rejectBad(entries) })
         val installed = logger.addOrFail(remote.sink)
         installed.lose(3)
@@ -290,7 +290,7 @@ class RejectedTest {
         assertEquals(4, installed.health.value.dropped)
         assertEquals(installed.closeFailed(SinkError.Lost(4)), logger.awaitClosed())
 
-        assertEquals(1, remote.sentMessages.count { "bad" in it })
+        assertEquals(listOf(2, 1), remote.sent.filter { call -> "bad" in call.ofTheApp() }.map { it.size })
         assertEquals(4, remote.sent.last().saidDropped())
     }
 
@@ -382,5 +382,100 @@ class RejectedTest {
         assertEquals(2, installed.pendingGap)
         assertTrue(calls.value == 2, "${calls.value} warnings")
         assertFalse(installed.queued > 0)
+    }
+
+    /** A sink of each kind called server that calls [onCall] with the entries of each call, and what it took. */
+    private fun ofEachKind(onCall: (List<LogEntry>) -> SinkError?): List<Pair<LogSink, () -> List<LogEntry>>> {
+        val plain = Recorder("server", slowRetry, failWith = { _, entry -> onCall(listOf(entry)) })
+        val batching = BatchRecorder("server", slowRetry, failWith = { _, batch -> onCall(batch) })
+        val taken = atomic(emptyList<LogEntry>())
+        val suspending = SuspendingSink("server", slowRetry, gather = 1.minutes) { entries, _ ->
+            onCall(entries)?.let { return@SuspendingSink Err(it) }
+            taken.value += entries
+            Ok(Unit)
+        }
+        return listOf(
+            plain to { plain.entries },
+            batching to { batching.batches.flatten() },
+            suspending to { taken.value },
+        )
+    }
+
+    @Test
+    fun `the first refused warning costs none of the entries sent with it`() = runTest {
+        for ((val sink = first, val taken = second) in ofEachKind(::rejectWarnings)) {
+            val logger = testLogger()
+            val log = logger.tag("app")
+            val installed = logger.addOrFail(sink)
+            installed.lose(1)
+
+            repeat(20) { log.i { "good $it" } }
+            assertEquals(lost(1), logger.awaitFlushed())
+
+            assertEquals(List(20) { "good $it" }, taken().ofTheApp())
+            assertEquals(1, installed.health.value.dropped)
+            assertEquals(1, installed.health.value.failures)
+            assertEquals(1, installed.pendingGap)
+            logger.removeAll()
+        }
+    }
+
+    @Test
+    fun `a warning rejected at a close is reported as any rejected call and is no error of the close`() = runTest {
+        for ((val sink = first) in ofEachKind(::rejectWarnings)) {
+            val reports = mutableListOf<String>()
+            val logger = testLogger(reports)
+            val installed = logger.addOrFail(sink)
+            installed.lose(3)
+
+            assertEquals(installed.closeFailed(SinkError.Lost(3)), logger.awaitClosed())
+
+            assertEquals(1, installed.health.value.failures)
+            assertEquals(rejected, installed.health.value.lastError)
+            assertEquals(3, installed.pendingGap)
+            val lines = listOf("lost 3 entries it had taken", "rejects entries: $rejected")
+            assertEquals(lines.map { "kern.logger: sink \"server\" $it" }, reports)
+            logger.removeAll()
+        }
+    }
+
+    @Test
+    fun `a close returns why it could not write the warning whatever the kind of the sink`() = runTest {
+        for ((val sink = first) in ofEachKind { refused }) {
+            val logger = testLogger()
+            val installed = logger.addOrFail(sink)
+            installed.lose(3)
+
+            assertEquals(installed.closeFailed(refused, SinkError.Lost(3)), logger.awaitClosed())
+
+            assertEquals(1, installed.health.value.failures)
+            logger.removeAll()
+        }
+    }
+
+    @Test
+    fun `a removed sink of any kind that could not write its warning says so in every later close`() = runTest {
+        for ((val sink = first) in ofEachKind { refused }) {
+            val logger = testLogger()
+            val installed = logger.addOrFail(sink)
+            installed.lose(3)
+
+            logger.removeOrFail(sink)
+            eventually { installed.isDone }
+
+            assertEquals(installed.closeFailed(refused, SinkError.Lost(3)), logger.awaitClosed())
+        }
+    }
+
+    @Test
+    fun `a rejection is reported though a drop of the sink was reported before`() = runTest {
+        val sink = Recorder("server", slowRetry, failWith = { _, entry -> rejectBad(listOf(entry)) })
+        logger.addOrFail(sink).lose(1)
+
+        repeat(20) { log.i { "bad $it" } }
+        assertEquals(lost(21), logger.awaitFlushed())
+
+        val lines = listOf("lost 1 entry it had taken", "rejects entries: $rejected")
+        assertEquals(lines.map { "kern.logger: sink \"server\" $it" }, reports)
     }
 }

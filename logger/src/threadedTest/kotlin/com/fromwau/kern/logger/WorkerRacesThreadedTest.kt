@@ -12,6 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -351,5 +352,124 @@ class WorkerRacesThreadedTest {
 
         assertTrue(took < 5.seconds, "the call waited $took")
         eventually { sink.messages == listOf("before", "unheard", "waits") }
+    }
+
+    /** Closes [sink] with no time while its worker has taken an entry and stands at [step], before the call. */
+    private suspend fun closeAt(step: Logger.Step, sink: LogSink): InstalledSink {
+        val installed = logger.addOrFail(sink)
+        logger.failAt = { if (it == step) hold() }
+        log.i { "taken" }
+        log.i { "queued" }
+        eventually { reached.value }
+
+        assertEquals(installed.closeFailed(SinkError.TimedOut(2)), installed.close(Duration.ZERO))
+        release.open()
+
+        eventually { installed.queued == 0 && !installed.isCloseAsked && installed.isAsleep }
+        assertEquals(2, installed.health.value.dropped)
+        return installed
+    }
+
+    private fun List<LogEntry>.ofTheApp() = filter { it.tag != INTERNAL_TAG }.map { it.message }
+
+    @Test
+    fun `a close with no time drops an entry the worker took but has not begun to write`() = runTest {
+        val sink = Recorder()
+
+        val _ = closeAt(Logger.Step.WRITING, sink)
+
+        assertEquals(emptyList(), sink.entries.ofTheApp())
+        assertEquals(1, sink.closes)
+    }
+
+    @Test
+    fun `a close with no time drops a batch the worker took but has not begun to write`() = runTest {
+        val sink = BatchRecorder()
+
+        val _ = closeAt(Logger.Step.WRITING, sink)
+
+        assertEquals(emptyList(), sink.batches.flatten().ofTheApp())
+        assertEquals(emptyList(), sink.givenUp.flatten().ofTheApp())
+        assertEquals(1, sink.closes)
+    }
+
+    @Test
+    fun `a close with no time drops entries whose send has not begun`() = runTest {
+        val remote = SendRecorder(gather = Duration.ZERO)
+
+        val _ = closeAt(Logger.Step.RESUMING, remote.sink)
+
+        assertEquals(emptyList(), remote.sent.flatten().ofTheApp())
+    }
+
+    @Test
+    fun `a removed sink closed with no time writes nothing it had left`() = runTest {
+        // The removal ends the wait after the first call, and nothing but a close that after the second.
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(10.minutes),
+            failWith = { attempt, _ ->
+                if (attempt == 1) hold()
+                refused.takeIf { attempt <= 2 }
+            },
+        )
+        val installed = logger.addOrFail(sink)
+        repeat(3) { log.i { "line $it" } }
+        eventually { reached.value }
+        logger.removeOrFail(sink)
+        release.open()
+        eventually { installed.health.value.failures == 2L && installed.isAsleep }
+
+        assertEquals(installed.closeFailed(SinkError.TimedOut(3)), installed.close(Duration.ZERO))
+
+        eventually { installed.isDone }
+        assertEquals<SinkState>(SinkState.Done.Closed, installed.state.value)
+        assertEquals(emptyList(), sink.entries.ofTheApp())
+        assertEquals(3, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a sink that fails is not called healthy by a close that drops what it was to try again`() = runTest {
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(10.milliseconds),
+            failWith = { attempt, _ -> refused.takeIf { attempt == 1 } },
+        )
+        val installed = logger.addOrFail(sink)
+        logger.failAt = { step -> if (step == Logger.Step.WRITING && sink.attempts == 1) hold() }
+        log.i { "one" }
+        eventually { reached.value }
+        installed.beforeCloseCall = { assertNotNull(installed.health.value.failingSince) }
+        val taken = Gate()
+        val given = atomic(0)
+        installed.afterCloseDropCounted = {
+            given.incrementAndGet()
+            taken.open()
+        }
+        assertEquals(installed.closeFailed(SinkError.TimedOut(1)), installed.close(Duration.ZERO))
+        release.open()
+
+        taken.await()
+        eventually { installed.queued == 0 && installed.isAsleep && !installed.isCloseAsked }
+        assertEquals(1, given.value)
+        assertEquals(emptyList(), sink.entries.ofTheApp())
+        assertEquals(refused, installed.health.value.lastError)
+    }
+
+    @Test
+    fun `a warning whose call a close with no time stops comes with the next entry`() = runTest {
+        val remote = SendRecorder(gather = Duration.ZERO)
+        val installed = logger.addOrFail(remote.sink)
+        installed.lose(3)
+        logger.failAt = { if (it == Logger.Step.RESUMING) hold() }
+        log.i { "taken" }
+        eventually { reached.value }
+
+        assertEquals(installed.closeFailed(SinkError.TimedOut(1), SinkError.Lost(3)), installed.close(Duration.ZERO))
+        release.open()
+        eventually { installed.queued == 0 && !installed.isCloseAsked && installed.isAsleep }
+        assertEquals(4, installed.pendingGap)
+        log.i { "next" }
+
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(listOf("next"), remote.sent.flatten().ofTheApp())
     }
 }

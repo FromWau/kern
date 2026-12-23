@@ -72,9 +72,12 @@ val _ = installed.close(Duration.ZERO)   // drops what it has queued
 Log.configure { it.copy(sinks = it.sinks.filterNot { each -> each.sink === remote }) }
 ```
 
+- No write of a queued entry begins any more. A write or send already under way goes on.
 - The dropped entries count as lost, so later closes report them.
-- A write or send already under way goes on.
-- On JS and Wasm this still starts one send of a `SuspendingSink`, unless one is under way. Ask inside the sink there.
+- The logger's own warning about them may still go out. It holds how many were dropped and when they were logged, and
+  nothing of what they said.
+- On JS and Wasm this still starts one send of a `SuspendingSink`, unless one is under way. Use
+  `Log.awaitClosed(Duration.ZERO)` there, which starts none but closes every sink, or ask inside the sink.
 
 ## Finding a sink
 

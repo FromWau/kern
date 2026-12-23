@@ -146,8 +146,9 @@ val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) 
 - All of it is one call, so it has to fit into the sink's `timeout`. Where that is too short, or where every loss must
   be counted, use `batch = 1`: each entry is then a call of its own.
 
-The logger's warning about dropped entries reaches your sink as an entry too. From the first rejection on it comes in a
-call of its own, so a server that refuses it costs you no entry.
+The logger's warning about dropped entries reaches your sink as an entry too. A server that refuses it costs you no
+entry: when you reject a call that has the warning in it, its entries come once more without it. From the first
+rejection on, the warning comes in a call of its own.
 
 A `LogSink` that takes one entry at a time returns `Rejected` from `write` in the same way. From `close()` it is a
 failed close like any other error.

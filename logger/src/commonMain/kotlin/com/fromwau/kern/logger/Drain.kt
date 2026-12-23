@@ -50,6 +50,10 @@ internal class Drain(
             }
         }
 
+    /** How many entries of [sink] a close dropped while this waited for it. */
+    fun droppedByCloseOf(sink: InstalledSink): Long =
+        waits.firstOrNull { it.sink === sink }?.let(sink::droppedByCloseSince) ?: 0
+
     /** [block] where a thread cannot wait: writes each queue on this one. */
     fun writeHere(deadline: TimeMark): Map<InstalledSink, Pending> =
         undrained { it.sink.writeHere(it, deadline) }
