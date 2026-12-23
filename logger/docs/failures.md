@@ -214,8 +214,6 @@ use `Log` once as your program starts, such as to configure it, and end the prog
 - A sink whose worker fails on a full memory goes on by itself within a moment of there being room again, or at the next
   log call, `flush` or `close`. The entries the worker had taken are lost and counted. `flush`, `close` and `health` do
   not throw what broke there. An entry in a send that was cut off this way counts as lost, though it may have arrived.
-- A `SuspendingSink` whose `send` the full memory stopped halfway inside your code or a library may never go on, as the
-  logger cannot tell it from one that takes its time. Its entries stay queued, and `flush` and `close` say so.
 - On Kotlin/Native a full memory or a full stack ends the process, in the logger as anywhere. Give a thread that logs
   128 KB of stack or more.
 
@@ -237,11 +235,12 @@ a class that first loads without room can stay broken until the process ends. Wh
 - A class of a sink, of your message block, of a library or of the JDK that first loads just then, which the logger
   cannot mend. A sink that needs it fails on every entry and says so in `health.lastError`. Where that class is of
   `kotlin.time`, entries on the JVM and Android carry the year 1970, and on JS nothing can be logged any more.
-- A `FileSink` too, but only one made without 8 MB of free memory, or on a system without `/proc`. Any other has all it
-  needs loaded by the time it is made. For the first of a program that takes a few tenths of a second.
+  A `FileSink` loads all it needs as it is made, which takes a few tenths of a second for the first of a program. So it
+  can break this way only where it was made without 8 MB of free memory, or on a system without `/proc`.
 - The thread of the coroutine library that ends every `delay` and `withTimeout` of a program on the JVM or Android.
   `flush`, `close`, `awaitFlushed` and `awaitClosed` still return by their timeout. A failed write under `Retry`, and a
   `SuspendingSink` that waits for more entries, then go on only at the next `flush` or `close`. A `send` that hangs is
   no longer cancelled, and a removed sink that hangs is not let go of.
-- A `send` under way, which the coroutine library can lose. In rare cases its sink then stays silent, with its entries
-  in `queued`, until you remove the sink and add a new one.
+- A `send` under way that the full memory stopped halfway inside your code or a library, as the logger cannot tell it
+  from one that takes its time. Its sink then stays silent, with its entries in `queued`, and `flush` and `close` say
+  so, until you remove the sink and add a new one.
