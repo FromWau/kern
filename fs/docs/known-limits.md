@@ -45,6 +45,8 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - There a walk reaches each folder by its path, asks where it is before and after it lists it, and looks at its entries
   after that. A folder swapped for a link after the last question, or swapped and back between the two, can still show
   names and sizes from outside the root, under `Inside` too.
+- A folder that may not be listed while `exclude` is resolved, but may be by the time of the walk, can show an entry
+  that `exclude` spells in another way.
 - A file is asked the same before and after it is opened, so such a swap can have a mirror copy a file from outside.
 - Everywhere else a walk never leaves the folders it holds, whatever is swapped meanwhile.
 - What a mirror writes goes through a `Writer`, whose own limits are below.
@@ -71,8 +73,9 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   only where the folder ignores ASCII case and both spellings have one size and one set of times. Otherwise the call
   fails with `Inaccessible`.
 - A name that its folder takes but does not list, as `.snapshot` on some file systems, is taken for a hidden entry. It is
-  a failure where the name has a `~` or goes beyond ASCII, and no listed entry has its inode. A short name without a `~`,
-  as vfat makes when mounted with `nonumtail`, is told in `exclude`, but a link by it reads what is excluded.
+  a failure where the name has a `~` or goes beyond ASCII, and no listed entry has its inode. Where files have no
+  inode, or for another hard link in a folder you may not list, a link by a short name without a `~` can read what is
+  excluded.
 - Where a folder above the root may be searched but not listed, `exclude` can spell the root in another way if both have
   one inode. The call fails with `Inaccessible` where they may be one and nothing tells, as where files have no inode.
 - Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,
