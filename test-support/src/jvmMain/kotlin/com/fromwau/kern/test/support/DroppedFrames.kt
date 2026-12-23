@@ -9,6 +9,9 @@ public val DROPPED_FRAME_ARGS: List<String> = listOf(
     "-XX:CompileCommand=dontinline,com.fromwau.kern.test.support.DroppedFrames::fillIfAsked",
 )
 
+/** How many milliseconds the thread that is to fill the heap may take to get there. */
+private const val MOST_WAITS = 20_000
+
 /** Has the JVM end one method with none of its `finally` and `catch` blocks run, as it can on a full heap. */
 public object DroppedFrames {
     private class Left(val value: Any?, val number: Long)
@@ -71,7 +74,10 @@ public object DroppedFrames {
         } catch (e: Throwable) {
             e
         }
-        // The method that ends may be one on another thread.
+        // The method that ends may be one on another thread, which gets there late on a busy machine and would then fill
+        // the heap after this freed it. No clock, whose first use can need memory that this thread may have filled.
+        var waits = 0
+        while (heap == null && waits++ < MOST_WAITS) Thread.sleep(1)
         Thread.sleep(500)
         heap = null
         System.gc()
