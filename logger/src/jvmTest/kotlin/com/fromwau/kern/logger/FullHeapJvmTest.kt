@@ -4,6 +4,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import java.util.Random
+import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 import kotlin.test.Test
@@ -68,14 +69,19 @@ internal object FullHeapProgram {
         val _ = Log.flush(5.seconds)
 
         val until = System.nanoTime() + MILLIS * 1_000_000
-        List(3) {
+        // None fills the heap before the last has started, which takes memory on this thread.
+        val haveStarted = CountDownLatch(1)
+        val threads = List(3) {
             thread {
                 try {
+                    haveStarted.await()
                     fill(until) { log.i("a" to 1) { "full" } }
                 } catch (_: OutOfMemoryError) {
                 }
             }
-        }.forEach { it.join() }
+        }
+        haveStarted.countDown()
+        threads.forEach { it.join() }
         System.gc()
 
         log.i { "after" }
