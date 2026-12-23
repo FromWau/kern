@@ -197,7 +197,9 @@ one per burst. The count is in `health`, and in the warning above.
 - On the JVM and Android a full memory can also break something for good that is not the logger's, and the logger cannot
   mend it:
   - A class of a sink, of a library or of the JDK that first loads just then fails ever after. A sink that needs it
-    fails on every entry and says so in `health.lastError`. This can happen to a `FileSink` too.
+    fails on every entry and says so in `health.lastError`. A `FileSink` loads what it needs as the first one of the
+    program is made, which takes a few tenths of a second and 8 MB of free memory for a moment. Made without that much,
+    or on a system without `/proc`, it loads at its first write as any other sink does.
   - The coroutine library can lose the thread that ends every `delay` and `withTimeout` of the program. `flush`, `close`,
     `awaitFlushed` and `awaitClosed` still return by their timeout. A failed write under `Retry`, and a `SuspendingSink`
     that waits for more entries, then go on only at the next `flush` or `close`. A `send` that hangs is no longer

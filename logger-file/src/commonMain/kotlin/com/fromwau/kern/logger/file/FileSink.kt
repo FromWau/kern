@@ -109,6 +109,10 @@ public class FileSink(
     override val drop: DropPolicy = DropPolicy.LeastSevere,
     public val rolling: Rolling? = null,
 ) : BatchSink, CheckedSink {
+    init {
+        loadFileSink()
+    }
+
     /**
      * Appends each entry to the file [name] below [writer]'s root, through [writer], as the way for an app's own log in
      * one of its folders: the folders on the way keep to the writer's root, and a symlink planted at [name] is
@@ -153,6 +157,7 @@ public class FileSink(
     internal var openFile: (path: Path, privately: Boolean) -> Result<AppendFile, FileError> =
         { path, privately -> if (privately) path.openAppendPrivately() else path.openAppend() }
     internal var rollCalls: RollCalls = PathRollCalls(path)
+    internal var report: (String) -> Unit = ::reportBySink
 
     // A private writer keeps every file to its owner, whatever someone did to the last one.
     private var carriesAccess = true
@@ -445,7 +450,7 @@ public class FileSink(
         error: FileError,
     ): Result<AppendFile, FileError> {
         nextRoll = timeSource.markNow() + ROLL_RETRY_INTERVAL
-        if (!rollFailing) reportBySink("could not roll its file, so it writes on to it and tries again later: $error")
+        if (!rollFailing) report("could not roll its file, so it writes on to it and tries again later: $error")
         rollFailing = true
         return Ok(handle)
     }
