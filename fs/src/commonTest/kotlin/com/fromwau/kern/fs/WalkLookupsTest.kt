@@ -740,7 +740,7 @@ class WalkLookupsTest {
         var swappedBack = false
         val through = object : WalkLookups by lookups {
             override fun isLink(path: Path) = lookups.isLink(path).also { isLink ->
-                if (path == file && !swappedBack && isLink) {
+                if (path == file && !swappedBack && isLink == Ok(true)) {
                     swappedBack = true
                     file.becomeFile("xy")
                 }
@@ -827,6 +827,21 @@ class WalkLookupsTest {
     @Test
     fun `under NoLinks an excluded file is found by its real path as the lookups spell it`() {
         assertEquals(excludedInSub, excludedFileInASubfolderRespelled(Symlinks.NoLinks))
+    }
+
+    @Test
+    fun `a file that cannot be asked if it became a link is a failure and never taken for none`() {
+        val excluded = (dir.also { createDirectoriesRaw(it / "c") } / "c" / "a").writeRaw("x")
+        val file = (dir / "a").writeRaw("x")
+        val denied = FileError.Inaccessible(file, SystemCause.Denied, null)
+        val through = object : WalkLookups by lookups {
+            override fun isLink(path: Path) = if (path == file) Err(denied) else lookups.isLink(path)
+        }
+
+        for (symlinks in Symlinks.entries) {
+            val expected = listOf(Err(WalkFailure(file, Path("a"), denied)))
+            assertEquals<List<Any>>(expected, at(file, walk(symlinks, setOf(excluded), through)), "$symlinks")
+        }
     }
 
     @Test
@@ -1209,7 +1224,8 @@ internal class RecordingLookups : WalkLookups {
         return look().also { (after.remove(LookupAt(null, path)) ?: after.remove(LookupAt(lookup, path)))?.invoke() }
     }
 
-    override fun isLink(path: Path): Boolean = record(Lookup.IsLink, path) { SystemLookups.isLink(path) }
+    override fun isLink(path: Path): Result<Boolean, FileError.LookupError> =
+        record(Lookup.IsLink, path) { SystemLookups.isLink(path) }
 
     override fun info(path: Path): Result<FileInfo, FileError.LookupError> =
         record(Lookup.Info, path) { SystemLookups.info(path) }

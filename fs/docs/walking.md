@@ -337,7 +337,8 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
   the walk was made.
 - A `File` you make or `copy()` yourself is read by its `path`, whatever is there by then.
 - A folder whose real path is past `PATH_MAX`, reached by a shorter path through a link or as the working directory, is
-  walked like any other on Windows and where folders are held open, and `Inside` and `exclude` hold there too.
+  walked like any other on Windows and where folders are held open, for that folder alone on Node.js on macOS with
+  `node:ffi`, and `Inside` and `exclude` hold there too.
   Elsewhere it is the same `NameTooLong` failure and is not entered. [Known limits](known-limits.md) says more.
 - In a mirror, the folders above such an entry are still made in `dst`.
 - On Android 8 and 9 (API 26 to 28), a walk holds each folder through a descriptor that a program started with
@@ -375,7 +376,8 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
 
 - Each `exclude` entry is resolved with `realPath()` once, when you call `walkTopDown`.
 - An `exclude` entry that nothing is at excludes nothing. One that cannot be resolved for another reason is the outer
-  error.
+  error. So is one whose folder fails to be listed, as with too many files open, since the walk could then miss how its
+  name is spelled there. A folder you may not list is no error.
 - The root itself is always walked.
 - A folder in `exclude`, or below one, is `Skipped(Excluded)`. It is never read, and `enter` is not asked about it.
 - A file in `exclude` is `Skipped(Excluded)` too, so you can leave a source file named like a leftover out of a

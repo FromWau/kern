@@ -88,6 +88,19 @@ private val windowsOutcome: FfiOutcome<WindowsCalls> by lazy {
     }
 }
 
+/** macOS's calls on folders held open, asked for on a macOS host alone; null where there are none to make. */
+internal val nodeMacFoldersOrNull: MacFolderCalls? get() = (macFoldersOutcome as? FfiOutcome.Loaded)?.calls
+
+// Apart from openLibc's calls, so a symbol missing here takes no lock away.
+private val macFoldersOutcome: FfiOutcome<MacFolderCalls> by lazy {
+    val arch = nodeProcessArch()
+    if (arch in WIDE_CPUS) {
+        ffiOutcome { ffi -> openMacFolders(ffi, arch) }
+    } else {
+        FfiOutcome.Unavailable(NativeUnavailable.UnsupportedCpu)
+    }
+}
+
 /** What opening system libraries came to: their [calls], or [denied] where the permission model refused `dlopen`. */
 internal external interface FfiOpening : JsAny {
     val calls: JsAny?
@@ -156,7 +169,7 @@ internal external interface AttributeCalls : JsAny {
     ): Int
 }
 
-/** The [bytes] an attribute call read, or null with its [errno]. */
+/** The [bytes] a call read, or null with its [errno]. */
 internal external interface AttributeRead : JsAny {
     val errno: Int
     val bytes: NodeBuffer?

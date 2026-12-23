@@ -66,6 +66,12 @@ internal expect fun openFolder(
     toList: Boolean,
 ): OpenFolder?
 
+/**
+ * How to hold folders open where [openFolder] holds none, though the platform can at a cost, for what it refuses as too
+ * long by its path; null where there is no such way.
+ */
+internal expect fun foldersPastLimitOrNull(): FolderOpener?
+
 /** What a walk says that holds folders and is then given none, which no platform does. */
 internal const val NONE_HELD = "a walk that holds folders was given none"
 

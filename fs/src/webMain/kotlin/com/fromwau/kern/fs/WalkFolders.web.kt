@@ -32,7 +32,7 @@ private class NodeFolder(
     override fun close() = closeQuietly(fd)
 }
 
-private fun NodeStats.entryStatus(): EntryStatus = EntryStatus(toFileInfo(), fileKey())
+internal fun NodeStats.entryStatus(): EntryStatus = EntryStatus(toFileInfo(), fileKey())
 
 /** Linux's `O_PATH`, which Node's constants leave out: holds a folder that may be searched but not listed. */
 private const val O_PATH = 0x200000

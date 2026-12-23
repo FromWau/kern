@@ -91,6 +91,13 @@ private fun openLockFile(
 
 public actual fun fileKeyOrNull(path: Path): FileKey? = fileKeyOrNull(path, followLinks = true)
 
+internal actual fun fileKeyAt(path: Path): FileKey? = try {
+    (keyAt(path) as? PathKey.Found)?.key
+} catch (_: UnsupportedOperationException) {
+    // Windows has no `unix` view of a file, which the key is read from.
+    null
+}
+
 /** [fileKeyOrNull], a link at [path] followed only with [followLinks]. */
 internal fun fileKeyOrNull(
     path: Path,

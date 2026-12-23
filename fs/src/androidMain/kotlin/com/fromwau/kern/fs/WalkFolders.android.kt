@@ -150,3 +150,5 @@ private class HeldProcFolder(
 
     override fun close() = closeQuietly(held)
 }
+
+internal actual fun foldersPastLimitOrNull(): FolderOpener? = null

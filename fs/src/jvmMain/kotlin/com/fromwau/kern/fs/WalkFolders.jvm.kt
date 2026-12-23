@@ -64,3 +64,5 @@ private class FdFolder(
 
     override fun close() = calls.close(fd)
 }
+
+internal actual fun foldersPastLimitOrNull(): FolderOpener? = null
