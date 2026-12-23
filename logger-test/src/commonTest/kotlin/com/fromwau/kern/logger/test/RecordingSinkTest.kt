@@ -10,6 +10,7 @@ import com.fromwau.kern.logger.Flushed
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.LogSink
+import com.fromwau.kern.logger.SendTimedOut
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkFailure
@@ -20,10 +21,13 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
@@ -285,6 +289,50 @@ class RecordingSinkTest {
             listOf("1" to Ok(Unit), "2" to Ok(Unit), "bad" to Err(refused)),
             sink.received.map { it.entry.message to it.result },
         )
+    }
+
+    @Test
+    fun `a send is recorded as the logger reports it whatever it does once its time is up`() = runTest {
+        val late = IllegalStateException("late")
+        val limit = 50.milliseconds
+        val timedOut = Err(SinkError.Dropped(SendTimedOut(limit)))
+        // What the send does when it is cancelled, or at once when that is its own doing.
+        val sends = mapOf<String, Pair<suspend () -> EmptyResult<SinkError>, EmptyResult<SinkError>?>>(
+            "waits on" to (suspend { awaitCancellation() } to timedOut),
+            "throws late" to (suspend { afterCancellation { throw late } } to Err(SinkError.Dropped(Thrown(late)))),
+            "ends late" to (suspend { afterCancellation { Ok(Unit) } } to Ok(Unit)),
+            "refuses late" to (suspend { afterCancellation { Err(refused) } } to Err(refused)),
+            "throws" to (suspend { throw late } to Err(SinkError.Dropped(Thrown(late)))),
+            "times out itself" to (suspend { withTimeout(1.milliseconds) { awaitCancellation() } } to null),
+        )
+        for ((val does = key, val case = value) in sends) {
+            (val send = first, val expected = second) = case
+            val sink = RecordingSink(
+                SuspendingSink(
+                    does,
+                    onFailure = SinkFailure.Drop(Duration.ZERO),
+                    gather = Duration.ZERO,
+                    timeout = if (expected == null) 10.seconds else limit,
+                ) { _, _ -> send() },
+            )
+            val installed = logger.addOrFail(sink)
+
+            logger.tag("app").i { "hello" }
+            val recorded = sink.awaitCall(timeout = 5.seconds).result
+            val _ = logger.awaitFlushed()
+
+            if (expected != null) assertEquals(expected, recorded, does)
+            // As text, since coroutines hand the logger a copy of the exception with more of its stack trace.
+            assertEquals("$recorded", "${installed.health.value.lastError?.let { Err(it) } ?: Ok(Unit)}", does)
+            logger.configure { config -> config.copy(sinks = config.sinks.filter { it.sink !== sink }) }.assertSuccess()
+        }
+    }
+
+    /** Waits until the caller is cancelled, then does [then]. */
+    private suspend fun afterCancellation(then: () -> EmptyResult<SinkError>): EmptyResult<SinkError> = try {
+        awaitCancellation()
+    } catch (_: CancellationException) {
+        then()
     }
 
     /** A batching sink counting its single writes and each batch's size, refusing every call when [refusing]. */
