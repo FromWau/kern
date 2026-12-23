@@ -86,21 +86,52 @@ class EntryRenderingTest {
         }
         val entry = LogEntry(Instant.fromEpochSeconds(0), "app", LogLevel.INFO, "order\npaid", broken)
 
-        listOf(LogFormat.TEXT, LogFormat.JSON).forEach { format ->
+        val lines = mapOf(
+            LogFormat.TEXT to
+                "1970-01-01T00:00:00Z INFO app - order\\npaid <the rest of the entry threw IllegalStateException>",
+            LogFormat.JSON to
+                """{"timestamp":"1970-01-01T00:00:00.000000000Z","tag":"app","level":"INFO","message":"order\npaid",""" +
+                """"error":"<the rest of the entry threw IllegalStateException>"}""",
+        )
+        lines.forEach { (val format = key, val expected = value) ->
             var line = ""
             val printed = mutableListOf<String>()
             withRenderingReportsTo({ printed += it }) { line = lineRenderer(format)(entry, Timestamp.On) }
 
-            assertEquals(
-                "1970-01-01T00:00:00Z INFO app - order\\npaid <the rest of the entry threw IllegalStateException>",
-                line,
-            )
+            assertEquals(expected, line)
             assertTrue(printed.any { "could not render the entry" in it && "broken" in it }, "$printed")
         }
         withRenderingReportsTo({}) {
             val reduced = "order\npaid <the rest of the entry threw IllegalStateException>"
             assertEquals(reduced, entry.body())
             assertEquals(reduced, entry.summary())
+        }
+    }
+
+    @Test
+    fun `a format of the app's own around JSON gets the reduced object too`() {
+        val broken = object : AbstractMap<String, Any?>() {
+            override val entries: Set<Map.Entry<String, Any?>> get() = error("broken")
+        }
+        val entry = LogEntry(Instant.fromEpochSeconds(0), "app", LogLevel.INFO, "order", broken)
+        val framed = LogFormat { "<14>${LogFormat.JSON.render(it)}" }
+
+        val line = withRenderingReportsTo({}) { lineRenderer(framed)(entry, Timestamp.On) }
+
+        assertTrue(line.startsWith("<14>{") && line.endsWith("}"), line)
+    }
+
+    @Test
+    fun `a throw of a class without a name is not called null`() = runTest {
+        val unnamed = object : RuntimeException("broken") {}
+        val value = object {
+            override fun toString(): String = throw unnamed
+        }
+
+        listOf(LogFormat.TEXT, LogFormat.JSON).forEach { format ->
+            val line = linesOf(format) { log.i("value" to value) { "entry" } }.single()
+
+            assertContains(line, "<toString() threw an unnamed error>")
         }
     }
 }

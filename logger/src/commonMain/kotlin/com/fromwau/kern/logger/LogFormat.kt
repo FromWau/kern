@@ -35,7 +35,13 @@ public fun interface LogFormat {
          */
         public val TEXT: LogFormat = TextFormat
 
-        /** One JSON object per line: `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace`, `error`. */
+        /**
+         * One JSON object per line: `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace`, `error`.
+         *
+         * It is one object also for an entry that cannot be read, such as one whose map of fields throws: the first
+         * 1,000 characters of the message, and in `error` what threw. Every control character is escaped as JSON does,
+         * and so are U+007F to U+009F, U+2028 and U+2029, so no line steers a terminal.
+         */
         public val JSON: LogFormat = JsonFormat
     }
 }

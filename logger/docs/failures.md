@@ -204,8 +204,10 @@ one per burst. The count is in `health`, and in the warning above.
   `health` counts them at once.
 - Any sink can hold its `capacity` plus the entry being written. A `FileSink` can hold its `capacity` plus up to 256,
   which it writes at once, and a `SuspendingSink` its `capacity` plus its `batch`.
-- An entry that a built-in sink cannot turn into text, for want of memory for example, is written with the first 1,000
-  characters of its message and the class of the throw, which is also reported. The entries behind it are not affected.
+- An entry that a built-in sink cannot render, such as one whose map of fields throws, is written with the first 1,000
+  characters of its message and the class of the throw, which is also reported. In a JSON log that is still one object
+  on one line, with the throw in `error`. When the stack or the memory is too full for that, it holds only the `level`
+  and a `message` that says so. The entries behind it are not affected.
 - A sink of your own that cannot take an entry once closed may return `ClosedAlready` from `write`. It then shows in
   `health.lastError`. No built-in sink does, since each reopens what it needs.
 - Like console lines, the failure line goes to the process's own standard error, so `System.setErr` does not capture

@@ -76,5 +76,5 @@ private fun Iterable<*>.elementsText(enclosing: List<Any>, subject: String): Str
 
 private fun toStringThrew(e: Throwable, subject: String): String {
     reportRenderingThrew("$subject: its toString() threw", e)
-    return "<toString() threw ${e::class.simpleName}>"
+    return "<toString() threw ${e.className}>"
 }

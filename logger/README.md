@@ -525,8 +525,8 @@ log.w("name" to "a.txt\nb.txt", "dir" to "C:\\logs") { "skipped a file\nits name
 So text from outside, such as a file name or a request header, cannot pose as an entry of its own, nor recolour or clear
 the terminal that shows the log:
 
-- In the message and the stack trace, line breaks and tabs stay. Every other control character is escaped, such as
-  `\033` for an escape.
+- In the message and the stack trace, line breaks and tabs stay, and a Windows line break `\r\n` becomes `\n`. Every
+  other control character is escaped, such as `\033` for an escape.
 - In a tag, a field and an error, line breaks and tabs are escaped too.
 - A backslash is written as two, so `\n` in the log always stands for a line break.
 
@@ -534,7 +534,7 @@ The rule is `kern:terminal`'s [`escapeControls()`](../terminal/docs/quoting.md).
 
 `LogFormat.JSON` is one object per line, whatever is in the message, so a shipper reads the file a line at a time. Its
 keys are `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace` and `error`. The last three are left out when
-the entry has none.
+the entry has none. Control characters are escaped, so no line steers a terminal either.
 
 Both timestamps are ISO 8601.
 

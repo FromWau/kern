@@ -583,7 +583,7 @@ public class Logger {
         } catch (e: Throwable) {
             reports += throwReport("the message of an entry tagged \"$tag\" threw", e)
             keepInterrupt(e)
-            "<message threw ${e::class.simpleName}>"
+            "<message threw ${e.className}>"
         }
         val own = try {
             // Copied since another thread may change the map, which can also make the copy throw.

@@ -58,13 +58,15 @@ internal object JsonFormat : LogFormat {
     override fun toString(): String = "JSON"
 }
 
-/** This entry in [format], or as text when a format that is not kern's throws, which is reported. */
+/** This entry in [format], or as text when a format that is not kern's throws, which is reported as its own. */
 internal fun LogEntry.render(
     format: LogFormat,
     localClock: LocalClock,
     timestamp: Timestamp,
 ): String {
     if (format == LogFormat.TEXT) return toTextLine(localClock, timestamp)
+    // Never through the text below: a JSON log is one object per line whatever fails.
+    if (format == LogFormat.JSON) return toJsonLine()
     return try {
         format.render(this)
     } catch (e: Throwable) {
@@ -86,24 +88,50 @@ internal fun LogEntry.toTextLine(localClock: LocalClock, timestamp: Timestamp = 
     append(escapedBody().indented())
 }
 
-// A JSON escape keeps a lone surrogate exactly, and a JSON reader gets the original string back.
-internal fun LogEntry.toJsonLine(): String =
-    jsonLine().wellFormed { "\\u${it.code.toString(16).padStart(4, '0')}" }
-
-/** [body] with every control code escaped; the line breaks left are the message's own and those of the stack trace. */
-private fun LogEntry.escapedBody(): String = buildString {
-    append(message.escaped(keepLayout = true))
-    append(details { it.escaped() })
-    throwable?.let {
-        append('\n')
-        append(it.safeStackTrace().escapedLines())
+/**
+ * This entry as one JSON object: whole, or with the start of its message and what threw when it cannot be read, or
+ * with its level alone when there is no stack or memory for that either.
+ */
+internal fun LogEntry.toJsonLine(): String = try {
+    toJson(
+        message = message,
+        fields = JsonObject(fields.mapValues { (val key, val value) -> value.toJsonField(key) }),
+        stackTrace = throwable?.safeStackTrace(),
+        error = error?.let { fieldText(it, ERROR_SUBJECT) },
+    )
+} catch (e: Throwable) {
+    try {
+        reducedJsonLine(e)
+    } catch (_: Throwable) {
+        smallestJsonLines[level.ordinal]
     }
 }
 
-/** A stack trace, or text that ends in one, with every control code but its line breaks and tabs escaped. */
+// Built before any is needed, so taking one needs neither stack nor memory.
+private val smallestJsonLines: List<String> = LogLevel.entries.map { level ->
+    """{"level":"${level.name}","message":"<the entry could not be rendered>"}"""
+}
+
+private fun LogEntry.reducedJsonLine(thrown: Throwable): String {
+    val line = toJson(message = message.takeWhole(REDUCED_CHARS), error = restThrew(thrown))
+    reportReduced(thrown)
+    return line
+}
+
+/** [body] with every control code escaped; the line breaks left are the message's own and those of the stack trace. */
+private fun LogEntry.escapedBody(): String = buildString {
+    append(message.escapedLines())
+    append(details { it.escaped() })
+    throwable?.let {
+        append('\n')
+        append(it.safeStackTrace().escapedLines().trimEnd('\n'))
+    }
+}
+
+/** Text of several lines with every control code but its line breaks and tabs escaped. */
 internal fun String.escapedLines(): String =
-    // The JVM on Windows ends each line of a stack trace with both.
-    replace("\r\n", "\n").trimEnd('\n').escaped(keepLayout = true)
+    // Windows ends a line with both, the JVM there each line of a stack trace too.
+    replace("\r\n", "\n").escaped(keepLayout = true)
 
 internal fun String.indented(): String = replace("\n", "\n$INDENT")
 
@@ -143,13 +171,19 @@ internal inline fun LogEntry.orReducedLine(render: LogEntry.() -> String): Strin
 }
 
 private fun LogEntry.reducedBy(thrown: Throwable): String {
-    val reduced = "${message.takeWhole(REDUCED_CHARS)} <the rest of the entry threw ${thrown::class.simpleName}>"
+    val reduced = "${message.takeWhole(REDUCED_CHARS)} ${restThrew(thrown)}"
+    reportReduced(thrown)
+    return reduced
+}
+
+private fun restThrew(thrown: Throwable): String = "<the rest of the entry threw ${thrown.className}>"
+
+private fun reportReduced(thrown: Throwable) {
     try {
         reportRenderingThrew("the entry", thrown)
     } catch (_: Throwable) {
         // The line itself says so too.
     }
-    return reduced
 }
 
 /** The fields and then the error as ` key=value` pairs, ready to follow the message, each part put through [escape]. */
@@ -158,17 +192,36 @@ private fun LogEntry.details(escape: (String) -> String): String = buildString {
     error?.let { append(" error=${escape(fieldText(it, ERROR_SUBJECT))}") }
 }
 
-private fun LogEntry.jsonLine(): String = json.encodeToString(
-    JsonLine(
-        timestamp = timestamp.format(JSON_TIMESTAMP),
-        tag = tag,
-        level = level.name,
-        message = message,
-        fields = JsonObject(fields.mapValues { (val key, val value) -> value.toJsonField(key) }),
-        stackTrace = throwable?.safeStackTrace(),
-        error = error?.let { fieldText(it, ERROR_SUBJECT) },
-    ),
-)
+private fun LogEntry.toJson(
+    message: String,
+    fields: JsonObject = JsonObject(emptyMap()),
+    stackTrace: String? = null,
+    error: String? = null,
+): String = json
+    .encodeToString(
+        JsonLine(
+            timestamp = timestamp.format(JSON_TIMESTAMP),
+            tag = tag,
+            level = level.name,
+            message = message,
+            fields = fields,
+            stackTrace = stackTrace,
+            error = error,
+        ),
+    )
+    .steeringEscaped()
+    // A JSON escape keeps a lone surrogate exactly, and a JSON reader gets the original string back.
+    .wellFormed { it.jsonEscape() }
+
+/** Escapes what JSON may hold as it is though a terminal obeys it or a reader of lines ends one there. */
+private fun String.steeringEscaped(): String =
+    if (none { it.isSteering() }) this else buildString {
+        this@steeringEscaped.forEach { if (it.isSteering()) append(it.jsonEscape()) else append(it) }
+    }
+
+private fun Char.isSteering(): Boolean = this in '\u007f'..'\u009f' || this == '\u2028' || this == '\u2029'
+
+private fun Char.jsonEscape(): String = "\\u${code.toString(16).padStart(4, '0')}"
 
 private fun Any?.toJsonField(key: String): JsonElement = when (
     val typed = this?.let { typedFieldValue(it, fieldSubject(key)) }

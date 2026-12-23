@@ -1438,7 +1438,7 @@ public class InstalledSink internal constructor(
     private fun printed(error: SinkError): String = try {
         "$error"
     } catch (e: Throwable) {
-        "<error threw ${e::class.simpleName}>"
+        "<error threw ${e.className}>"
     }
 
     /**

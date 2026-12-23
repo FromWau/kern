@@ -208,4 +208,4 @@ private val skippedFields: Map<String, Any?> = mapOf("fields" to FIELDS_SKIPPED)
 
 /** What stands in an entry for the fields that could not be read because of [thrown]. */
 internal fun fieldsThrew(thrown: Throwable): Map<String, Any?> =
-    mapOf("fields" to "<fields threw ${thrown::class.simpleName}>")
+    mapOf("fields" to "<fields threw ${thrown.className}>")
