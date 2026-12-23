@@ -64,6 +64,18 @@ val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) 
 - Do not ask in the [function for the sink's entries](#a-function-for-a-sinks-entries): that does not see an entry
   again which the sink failed to write and tries once more.
 
+For a sink whose code is not yours, close it with no time before you remove it:
+
+```kotlin
+val installed = Log.sinks.value.single { it.sink === remote }
+val _ = installed.close(Duration.ZERO)   // drops what it has queued
+Log.configure { it.copy(sinks = it.sinks.filterNot { each -> each.sink === remote }) }
+```
+
+- The dropped entries count as lost, so later closes report them.
+- A write or send already under way goes on.
+- On JS and Wasm this still starts one send of a `SuspendingSink`, unless one is under way. Ask inside the sink there.
+
 ## Finding a sink
 
 `Log.config` holds the `LoggerConfig` in force. `Log.sinks` holds an `InstalledSink` for each of its sinks, in the same
