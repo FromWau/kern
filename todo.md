@@ -113,10 +113,12 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
 
 - **W2: A** (2026-12-23). On Node `awaitFlushed` and `awaitClosed` wait until Node has handed the lines over, up to their
   timeout, then `TimedOut`. `flush` and `close` stay, with the limit documented. Being built.
+- **W3: A** (2026-12-23). `SinkError.Rejected(error)`: the lines of that call are dropped and counted, under `Retry` too,
+  and the next go out at once. Not built yet; after W2.
 
 Still open:
 
-- W3 a batch the server never accepts; W4 withdrawn
+- W4 withdrawn
   consent; W5 `DropPolicy.Wait` on an interrupted thread; W6 the app words the logger's own failures; W7 the thread's
   name on SLF4J lines; W8 growing backoff; W9 colour for a format of your own; W10 `log.child("walk")`.
 - Settled, no question: the burst loss of `FileSink` (L4, L5 and the `Wait` recipe in the README), `fields { }` on one
