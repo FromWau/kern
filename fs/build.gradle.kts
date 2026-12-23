@@ -28,6 +28,13 @@ kotlin {
     // under it. Re-applying it before the custom sets below keeps both.
     applyDefaultHierarchyTemplate()
 
+    jvm {
+        compilerOptions {
+            // An invokedynamic call that first runs on a full heap fails ever after, and with it each write of a log.
+            freeCompilerArgs.addAll("-Xlambdas=class", "-Xwhen-expressions=inline")
+        }
+    }
+
     // The Win32 calls whose error kern reads are C, from src/nativeInterop/cinterop/win32.def: each reads GetLastError
     // before returning, since Kotlin/Native's runtime may set the thread's last error before the next Kotlin line.
     targets.withType<KotlinNativeTarget>()
