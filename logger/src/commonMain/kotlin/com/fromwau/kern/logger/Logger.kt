@@ -887,7 +887,7 @@ public class Logger {
             if (held.size > MAX_HELD) {
                 held.removeFirst()
                 droppedFromThisHold++
-                publishedHeldDropped.update { it + 1 }
+                publishedHeldDropped.value += 1
             }
             true
         }

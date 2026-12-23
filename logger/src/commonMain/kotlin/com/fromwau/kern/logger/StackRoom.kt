@@ -75,6 +75,8 @@ internal fun renderSample() {
     try {
         val _ = sample.toTextLine(systemLocalClock())
         val _ = sample.toJsonLine()
+        val _ = sample.body()
+        val _ = sample.summary()
     } catch (_: Throwable) {
         // The line your code asked for says what is wrong, and a logger that never renders needs none of this.
     }

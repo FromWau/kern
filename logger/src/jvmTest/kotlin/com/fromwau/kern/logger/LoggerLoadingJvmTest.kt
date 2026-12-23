@@ -5,6 +5,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
+import java.io.File
 import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -105,6 +106,12 @@ internal object LoggerLoadingProgram {
         }
         log.i { "lost with its worker" }
         val _ = logger.flush(5.seconds)
+        isDue.set(true)
+        logger.failAt = { step ->
+            if (step == Logger.Step.RESUMING && isDue.compareAndSet(true, false)) error("for a test")
+        }
+        log.i { "lost with its send" }
+        val _ = logger.flush(5.seconds)
         logger.failAt = null
         check("a worker that fails", !isDue.get())
         val _ = logger.configure { config -> config.copy(sinks = config.sinks.drop(1)) }
@@ -120,6 +127,9 @@ internal object LoggerLoadingProgram {
         writeMillis = 0
         logger.holdUntilConfigured()
         log.fields { mapOf("held" to true) }.i { "held" }
+        log.fields { error("for a test") }.i { "held" }
+        // One more than fits.
+        repeat(1_024) { log.v { "held" } }
         val quiet = SinkConfig(level = LogLevel.WARN, tags = mapOf("app" to LogLevel.INFO))
         val _ = logger.configure { LoggerConfig(listOf(ConfiguredSink(plain, quiet) { error("for a test") })) }
         val _ = logger.flush(5.seconds)
@@ -160,5 +170,27 @@ class LoggerLoadingJvmTest {
             }
             assertEquals(emptyList(), broken, "$kind, ${jvmArgs.last()}: $upToFirst")
         }
+    }
+
+    @Test
+    fun `every initializer of the logger has run once a logger is made`() {
+        val logged = listOf("-Xlog:class+init=info:stdout:none")
+        val output = runToEnd(javaCommand(LoggerLoadingProgram::class, "Logger", jvmArgs = logged)).output
+        val early = Regex("""Initializing 'com/fromwau/kern/logger/([^']+)' \(0x""")
+            .findAll(output.substringBefore(MADE))
+            .map { it.groupValues[1] }
+            .toSet()
+        val classes = File(Logger::class.java.protectionDomain.codeSource.location.toURI())
+            .resolve("com/fromwau/kern/logger")
+            .listFiles { file -> file.extension == "class" }
+            .orEmpty()
+
+        // A class file names its initializer if it has one. To ask the class itself would run it.
+        val late = classes
+            .filter { "<clinit>" in it.readText(Charsets.ISO_8859_1) }
+            .map { it.nameWithoutExtension } - early
+
+        assertContains(early, "LoggerKt")
+        assertEquals(emptyList(), late)
     }
 }
