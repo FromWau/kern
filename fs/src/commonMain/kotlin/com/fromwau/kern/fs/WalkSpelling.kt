@@ -557,7 +557,7 @@ private class SpelledNames {
         }
         if (alike.isEmpty()) return true
         val there = statusOf(name) ?: return false
-        return alike.none { statusOf(it)?.info?.looksLike(there.info) == true }
+        return !folder.isOrLooksLikeOneOf(name, there, alike)
     }
 
     private fun shownByThese(
@@ -581,11 +581,21 @@ private fun FolderAsked.mayBeOneOf(
     others: Collection<OsString>,
 ): Boolean {
     val there = statusOrNull(name) ?: return false
-    if (!name.hasTilde() || !there.key.tellsFiles()) return true
-    return others.any { other ->
+    return !name.hasTilde() || !there.key.tellsFiles() || isOrLooksLikeOneOf(name, there, others)
+}
+
+/** Whether what was [there] as [name] has the key of one of [others], or its size and times, or changed meanwhile. */
+private fun FolderAsked.isOrLooksLikeOneOf(
+    name: OsString,
+    there: EntryStatus,
+    others: Collection<OsString>,
+): Boolean {
+    val isOne = others.any { other ->
         val its = statusOrNull(other)
         its != null && (its.key == there.key || its.info.looksLike(there.info))
     }
+    // One written between the two lookups looks like none of them.
+    return isOne || statusOrNull(name)?.info?.looksLike(there.info) != true
 }
 
 internal fun OpenFolder.statusOrNull(name: OsString): EntryStatus? = try {

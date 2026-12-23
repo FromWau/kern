@@ -247,6 +247,42 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
         }
     }
 
+    /** [system], with [file] written anew before each lookup of it by its own name. */
+    private fun writtenAtEachLookup(
+        file: Path,
+        system: WalkLookups,
+    ): WalkLookups {
+        var writes = 0
+        fun writeAt(path: Path) {
+            if (path.nameOrEmpty() == file.nameOrEmpty()) file.writeRaw("x".repeat(++writes))
+        }
+        if (holds) return HookedFolders({ call, path -> if (call == HeldCall.StatusOf) writeAt(path) }, system = system)
+        return object : WalkLookups by system {
+            override fun ownInfo(path: Path): Result<FileInfo, FileError.LookupError> {
+                writeAt(path)
+                return system.ownInfo(path)
+            }
+        }
+    }
+
+    @Test
+    fun `a link by a short name with a key of its own fails where the excluded file is written as it is looked up`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (!hasKeys) return println(NO_KEYS)
+        val beside = above / "Beside"
+        val file = (beside / "Übungsblatt").writeRaw("x")
+        links.make(root / "toShort", Path("..", "Beside", "BUNGSB~1"))
+        for (unlistable in listOf(emptySet(), setOf(beside))) {
+            val short = mapOf("BUNGSB~1" to "Übungsblatt")
+            val system = system(unlistable, short, heeding = setOf(beside), numberedAs = { it })
+            val steps = root.walkTopDownWith(writtenAtEachLookup(file, system), Symlinks.Anywhere, setOf(file))
+                .assertSuccess().toList()
+            val failed = steps.mapNotNull { (it as? Result.Error)?.error?.relative }
+            assertEquals(listOf(Path("toShort")), failed, "unlistable: $unlistable")
+        }
+    }
+
     @Test
     fun `a hidden folder with a tilde in its name is left out or read as itself`() {
         if (!canHold) return println(NO_FOLDER_HELD)
