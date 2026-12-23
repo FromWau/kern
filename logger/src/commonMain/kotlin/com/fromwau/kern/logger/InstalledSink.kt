@@ -496,7 +496,9 @@ public class InstalledSink internal constructor(
         // So the next call puts another worker in its place, and none waits for the end of the pause.
         owner.isMendDue = true
         try {
-            recoverFrom(thrown)
+            val lost = recover()
+            workerFailure = null
+            reportWorkerFailure(thrown, lost)
         } finally {
             // What fails each time, the recovery included, must not keep a processor busy.
             sleep(bed) { pauseAfterFailure { asleepOn.load() !== bed } }
@@ -513,7 +515,8 @@ public class InstalledSink internal constructor(
         parkUntil(currentParkableThread(), end, isOver)
     }
 
-    private fun recoverFrom(thrown: Throwable) {
+    /** Ends what a failed worker left undone. Returns how many entries that lost. */
+    private fun recover(): Int {
         owner.failAt?.invoke(Logger.Step.RECOVERING)
         // What the send started would otherwise go on beside the next one.
         sending?.cancel()
@@ -529,8 +532,7 @@ public class InstalledSink internal constructor(
                 batch?.also { loseAll(it) }
             }
         }
-        workerFailure = null
-        reportWorkerFailure(thrown, lost?.size ?: 0)
+        return lost?.size ?: 0
     }
 
     private fun reportWorkerFailure(thrown: Throwable, lost: Int = 0) {
@@ -765,7 +767,7 @@ public class InstalledSink internal constructor(
             }
             Offered.Outcome.DroppedFirst -> {
                 // Its worker may have been woken in vain, unless it waits for a retry.
-                if (asleepOn.load() != null && lock.withLock { retryWaiting == null }) owner.isMendDue = true
+                if (isAsleep && lock.withLock { retryWaiting == null }) owner.isMendDue = true
                 signalProgressLater()
                 val _ = owner.reportFirstDropLater(name) {
                     "sink \"$name\" drops entries: its queue of $capacity is full"
