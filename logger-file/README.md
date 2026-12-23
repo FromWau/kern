@@ -247,8 +247,14 @@ or `640` stays so. Until the new file has them, only your user can open it.
   did not have.
 - A file already at the path, such as one logrotate's `create` made, keeps the mode it has.
 - Below a `privateWriter()` every file is `600`.
-- The very first log gets the mode your umask gives, and at most `644` below a `Writer`.
-- An access control list is not carried over.
+- The very first log gets the mode your umask gives, and at most `644` below a `Writer`. With `rolling`, a file at
+  `app.log.1` counts as the last one.
+- The new file belongs to the user who writes. So a process of root's that writes a `600` log of the user `app` makes a
+  new one that `app` can no longer open.
+- An access control list is not carried over, and on Linux and Android no one gains a right by that. The group and
+  everyone else get only what each user and group named in the list had as well. With a list the new file has from its
+  folder (`setfacl -d`), those named in it get no more than they had before.
+- On macOS and iOS, someone whom only a list kept out of the old file can open the new one, if its mode lets them.
 
 This logrotate entry needs no `postrotate` script:
 
