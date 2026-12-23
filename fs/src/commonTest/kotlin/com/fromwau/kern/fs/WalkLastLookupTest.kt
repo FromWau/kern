@@ -331,18 +331,19 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     @Test
     fun `a listed name with a tilde is left out as itself where its folder heeds case`() {
         if (!canHold) return println(NO_FOLDER_HELD)
-        val listed = (root / "Longna~1").writeRaw("Root/Longna~1")
-        val all = below("Root/") + "Root/Longna~1"
+        // Windows itself gives `Long name` the short name `LONGNA~1`.
+        val listed = (root / "Longna~9").writeRaw("Root/Longna~9")
+        val all = below("Root/") + "Root/Longna~9"
         for (keyed in listOf(hasKeys, false)) {
             val lookups = system(hasKeys = keyed, heeding = setOf(root))
-            assertReads(all - "Root/Longna~1", setOf(listed), lookups)
+            assertReads(all - "Root/Longna~9", setOf(listed), lookups)
         }
         if (!hasKeys) return println(NO_KEYS)
-        val lookups = system(aliases = mapOf("LONGNA~1" to "Long name"), heeding = setOf(root))
-        assertReads(all - below("Root/Long name/"), setOf(root / "LONGNA~1"), lookups)
+        val lookups = system(aliases = mapOf("LONGNA~9" to "Long name"), heeding = setOf(root))
+        assertReads(all - below("Root/Long name/"), setOf(root / "LONGNA~9"), lookups)
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
-        links.make(root / "toShort", Path("LONGNA~1/F"))
-        val linked = system(aliases = mapOf("LONGNA~1" to "Long name"), heeding = setOf(root))
+        links.make(root / "toShort", Path("LONGNA~9/F"))
+        val linked = system(aliases = mapOf("LONGNA~9" to "Long name"), heeding = setOf(root))
         assertReads(all - below("Root/Long name/"), setOf(root / "Long name"), linked)
     }
 
