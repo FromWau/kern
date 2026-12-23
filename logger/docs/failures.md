@@ -226,8 +226,9 @@ a class that first loads without room can stay broken until the process ends. Wh
   breaks none of it. The call waits for that, as a rule two or three tenths of a second and at most 5 seconds.
 - If that makes your app start too slowly, touch `Log` once on a background thread as the app starts. Your main thread
   then waits only if it logs before that is done.
-- Where the stack is small or nearly full there, it throws a `StackOverflowError` with less than about 25 KB left, or
-  while the caller holds a lock that the loading needs.
+- Where the stack is small or nearly full there, it throws a `StackOverflowError` with less than about 15 KB left, or
+  while the caller holds a lock that the loading needs. On Windows a thread made with a stack of 64 KB or less may have
+  no more than that from its start, as the JVM keeps 48 KB of it to itself. Give a thread that may log first 128 KB.
 - On JS and Wasm it throws when less than about a tenth of the stack is left.
 
 **What can break for good,** until the process ends:

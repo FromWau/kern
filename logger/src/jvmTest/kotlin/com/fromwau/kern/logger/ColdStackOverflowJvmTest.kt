@@ -189,7 +189,16 @@ internal object FirstUseProgram {
 
 /** A program whose first use of the logger, or of what it is told, is on a thread with a small stack. */
 internal object SmallStackProgram {
-    enum class First(val threads: Int = 1) { LOG, LOG_ON_SEVERAL_THREADS(threads = 8), ENTRY, THROWING_MESSAGE }
+    enum class First(
+        val threads: Int = 1,
+        val mayOverflow: Boolean = false,
+    ) {
+        LOG,
+        LOG_ON_SEVERAL_THREADS(threads = 8),
+        LOG_WITHOUT_ROOM(threads = 8, mayOverflow = true),
+        ENTRY,
+        THROWING_MESSAGE,
+    }
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -202,7 +211,7 @@ internal object SmallStackProgram {
             }
             Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
         }
-        val isLogFirst = first == First.LOG || first == First.LOG_ON_SEVERAL_THREADS
+        val isLogFirst = first != First.ENTRY && first != First.THROWING_MESSAGE
         if (!isLogFirst) configure()
         if (first == First.THROWING_MESSAGE) Log.tag("app").e { "before" }
         val thrown = CopyOnWriteArrayList<Throwable>()
@@ -228,9 +237,11 @@ internal object SmallStackProgram {
         }
         val flushed = Log.flush()
         val expected = if (first == First.THROWING_MESSAGE) "<message threw IllegalStateException>" else "small"
-        val isFine = thrown.isEmpty() && threads.none { it.isAlive } && flushed == Ok(Flushed.FullyWritten) &&
+        val unexpected = if (first.mayOverflow) thrown.filter { it !is StackOverflowError } else thrown
+        val isFine = unexpected.isEmpty() && threads.none { it.isAlive } && flushed == Ok(Flushed.FullyWritten) &&
             written.lastOrNull() == expected
-        println(if (isFine) "fine" else "threw $thrown, $flushed, wrote $written")
+        val at = unexpected.firstOrNull()?.stackTrace?.take(12)
+        println(if (isFine) "fine" else "threw $unexpected at $at, $flushed, wrote $written")
         exitProcess(0)
     }
 }
@@ -418,10 +429,17 @@ class ColdStackOverflowJvmTest {
 
     @Test
     fun `a thread with a small stack can be the first to use a logger`() {
-        val programs = SmallStackProgram.First.entries.flatMap { first ->
+        val programs = SmallStackProgram.First.entries.filterNot { it.mayOverflow }.flatMap { first ->
             SMALL_STACKS.map { listOf(SmallStackProgram::class.java.name, first.name, "$it") }
         }
         assertEquals(programs.associateWith { "fine" }, lastLinesOf(programs))
+    }
+
+    @Test
+    fun `a first use on a stack too small for it throws no more than an overflow and a later use works`() {
+        val first = SmallStackProgram.First.LOG_WITHOUT_ROOM
+        val program = listOf(SmallStackProgram::class.java.name, first.name, "$TINY_STACK")
+        assertEquals(mapOf(program to "fine"), lastLinesOf(listOf(program)))
     }
 
     @Test
@@ -443,7 +461,7 @@ class ColdStackOverflowJvmTest {
     }
 
     private fun lockedLoader(then: LockedLoaderProgram.Then) =
-        listOf(LockedLoaderProgram::class.java.name, then.name, "${SMALL_STACKS.first()}")
+        listOf(LockedLoaderProgram::class.java.name, then.name, "$SHORT_STACK")
 
     /** Runs each of [programs], a main class and its arguments, in a JVM of its own, a few at a time. */
     private fun lastLinesOf(programs: List<List<String>>): Map<List<String>, String> =
@@ -460,7 +478,9 @@ class ColdStackOverflowJvmTest {
         const val OVERFLOWS = 12
         val STACKS = listOf(250_000, 600_000)
 
-        // The JVM raises the first to the smallest it has.
-        val SMALL_STACKS = listOf(16_000, 180_000, 300_000)
+        val SMALL_STACKS = listOf(SHORT_STACK, 180_000L, 300_000L)
+
+        // Windows gives a thread 64 KB for it, of which the JVM keeps 48 to itself. Elsewhere the JVM raises it.
+        const val TINY_STACK = 16_000
     }
 }

@@ -11,9 +11,6 @@ private const val FIRST_THROW_DEPTH = 1000
 
 private const val RENDERING_DEPTH = 1500
 
-/** Room to start a thread. */
-private const val THREAD_DEPTH = 100
-
 /**
  * What [useEverythingOnce] loads keeps 2 MB of the heap. The rest is for what it lets go of, and for threads that go
  * on filling the heap meanwhile: with 4 MB it broke a class for good in one run of fifty.
@@ -62,8 +59,8 @@ private fun loadIfShortOf(
         requireStackRoom(depth)
         requireHeapRoom()
     } catch (e: StackOverflowError) {
-        requireStackRoom(THREAD_DEPTH)
         requireHeapRoom()
+        // No check for the little room this takes: this thread initializes no class here that an overflow could break.
         if (!loadingThread(needsLog).finishes(needsLog)) throw e
     }
 }

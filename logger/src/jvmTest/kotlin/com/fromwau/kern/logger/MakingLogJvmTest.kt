@@ -41,8 +41,10 @@ internal object ShortStackLogProgram {
             if (Thread.currentThread().name == "short") throw StackOverflowError("for a test")
         }
         var result = "Log was not used"
-        // The JVM raises this to the smallest stack it has.
-        val short = Thread(null, { result = runCatching { Log }.fold({ "one Log" }, { "threw $it" }) }, "short", 16_000)
+        val use = Runnable {
+            result = runCatching { Log }.fold({ "one Log" }, { "threw $it at ${it.stackTrace.take(12)}" })
+        }
+        val short = Thread(null, use, "short", SHORT_STACK)
         short.start()
         short.join(20_000)
         println("$result, made on $makers")
