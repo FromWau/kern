@@ -89,6 +89,8 @@ without `by`: there every write fails. To change the entries, give the `Configur
 and return once it first suspends, so a request it makes before that is on its way.
 
 - While a call is under way already, they start no second one.
+- When the sink has dropped entries and a full batch is waiting, the call they start brings only the logger's warning
+  about that. The entries follow in the next calls, while the program runs.
 - They report the entries not sent by then as not written: `flush` as `StillQueued`, `close` as `TimedOut`. A call that
   ends without suspending counts as it ended, and the next one follows it at once.
 - Those entries still go out while the page or program lives, after a `close` only until its timeout is over.
