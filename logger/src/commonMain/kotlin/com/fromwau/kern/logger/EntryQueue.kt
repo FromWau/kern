@@ -117,8 +117,8 @@ internal class EntryQueue(
     // Set under lock, cleared without it: every write settles its batch, and the log calls hold the lock often enough.
     private val taken = AtomicReference<Batch?>(null)
 
-    // How many must wait for an offer to wake the worker: one once it found none, a batch while it gathers one, twice as
-    // many each time it was asked to wake and has taken none, and zero while it runs.
+    // How many must wait for an offer to wake the worker: one once it found none, a batch while it gathers one,
+    // twice as many each time it was asked to wake and has taken none, and zero while it runs.
     private var wakesAt = 0
     private var isEnded = false
 
@@ -191,14 +191,20 @@ internal class EntryQueue(
             lock.withLock {
                 caller.outcome?.let { return it }
                 if (!left.isPositive() || !callerMayWait()) {
-                    callers.remove(caller)
-                    caller.isOutOfLine = true
                     if (!left.isPositive() && takes == caller.takesBefore) isStuck = true
-                    return replaceWith(caller.node)
+                    return outOfLine(caller)
                 }
             }
             caller.thread.park(left)
         }
+    }
+
+    /**
+     * Takes [caller], whose log call cannot wait, out of line and queues its entry in place of another, so no later one
+     * of its thread passes it. Null where it is out of line already. Makes no object, as the heap may be full.
+     */
+    fun leaveLine(caller: Offered.Waiting): Offered.Outcome? = lock.withLock {
+        if (caller.isOutOfLine) null else caller.outcome ?: outOfLine(caller)
     }
 
     /** Whether no entry waits. The next offer is then [Offered.ForIdleWorker]. */
@@ -313,6 +319,12 @@ internal class EntryQueue(
     }
 
     // Everything below runs under lock.
+
+    private fun outOfLine(caller: Offered.Waiting): Offered.Outcome {
+        callers.remove(caller)
+        caller.isOutOfLine = true
+        return replaceWith(caller.node)
+    }
 
     private fun add(node: Node): Offered.Outcome {
         node.position = newestPosition + 1
@@ -467,16 +479,24 @@ internal class WaitsForRoom {
     private val waits = mutableListOf<Wait>()
 
     fun add(sink: InstalledSink, caller: Offered.Waiting) {
+        sink.beforeRoomWait()
         waits += Wait(sink, caller)
     }
 
     fun isWaitingFor(sink: InstalledSink): Boolean = waits.any { it.sink === sink }
 
+    /** Never throws. */
     fun await() {
-        val start = TimeSource.Monotonic.markNow()
-        // The shortest first, so none ends late behind a longer one. Those of one sink keep their order.
-        waits.sortBy { it.caller.max }
-        waits.forEach { it.sink.awaitRoom(it.caller, start) }
+        try {
+            waits.first().sink.beforeRoomWait()
+            val start = TimeSource.Monotonic.markNow()
+            // The shortest first, so none ends late behind a longer one. Those of one sink keep their order.
+            waits.sortBy { it.caller.max }
+            waits.forEach { it.sink.awaitRoom(it.caller, start) }
+        } catch (_: Throwable) {
+            // By index, as an iterator is one more object on what may be a full heap.
+            for (index in waits.indices) waits[index].sink.leaveLine(waits[index].caller)
+        }
     }
 }
 

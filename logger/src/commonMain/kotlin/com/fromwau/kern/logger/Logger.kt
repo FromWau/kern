@@ -120,6 +120,7 @@ public class Logger {
         WARNING,
         WRITING,
         WROTE,
+        WAITING,
         FOLDING,
         FAILED,
         LOOKED,
@@ -713,11 +714,7 @@ public class Logger {
         var waits: WaitsForRoom? = null
         reports.forEach { waits = holdOrOffer(it, writer, waits) }
         waits = holdOrOffer(LogEntry(time, tag, level, text, kept.withTextKeys(), throwable, error), writer, waits)
-        try {
-            waits?.await()
-        } catch (_: Throwable) {
-            // The queue it waited for counts the entry.
-        }
+        waits?.await()
         // A held entry has not been through the queues yet.
         if (!hasLogged && !isHolding) hasLogged = true
         if (!hasReportedThrow && reports.isNotEmpty()) hasReportedThrow = true

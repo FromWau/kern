@@ -559,16 +559,31 @@ public class InstalledSink internal constructor(
             }
         } catch (_: Throwable) {
             owner.isMendDue = true
+            if (offered is Offered.Waiting) leaveLine(offered)
         }
         return waits
     }
 
-    /** Waits until [caller] has room, or its entry or another is dropped. Counts its entry where that fails. */
+    /** Has the entry of [caller], whose log call cannot wait for room, wait for it no more. Never throws. */
+    internal fun leaveLine(caller: Offered.Waiting) {
+        try {
+            queue.leaveLine(caller)?.let(::offeredWith)
+        } catch (_: Throwable) {
+            owner.isMendDue = true
+        }
+    }
+
+    /** Runs as a log call is about to wait for room, so a test can fail it there as a full heap does. */
+    internal fun beforeRoomWait() {
+        owner.failAt?.invoke(Logger.Step.WAITING)
+    }
+
+    /** Waits until [caller] has room, or its entry or another is dropped. Where that fails it waits no more. */
     internal fun awaitRoom(caller: Offered.Waiting, start: TimeMark) {
         val outcome = try {
             queue.awaitRoom(caller, start)
         } catch (e: Throwable) {
-            if (caller.isOutOfLine) countFailed(caller.time, e)
+            if (caller.isOutOfLine) countFailed(caller.time, e) else leaveLine(caller)
             return
         }
         offeredWith(outcome)

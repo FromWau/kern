@@ -85,6 +85,31 @@ class DropPolicyThreadedTest {
         TimeSource.Monotonic.measureTime(call)
     }
 
+    /** Logs "a", whose wait for room fails at the [failing]th step of it, and then "b", which waits in vain. */
+    private suspend fun assertNotPassed(failing: Int) {
+        (val sink, val installed) = fullSink(drop = DropPolicy.Wait(20.milliseconds))
+        val steps = atomic(0)
+        logger.failAt = { if (it == Logger.Step.WAITING && steps.incrementAndGet() == failing) error("full") }
+        withContext(Dispatchers.Default) { log.i { "a" } }
+        assertEquals(0, installed.waitingCalls)
+        withContext(Dispatchers.Default) { log.i { "b" } }
+        release.open()
+        val _ = logger.awaitFlushed()
+
+        assertEquals(listOf("first", "b"), sink.logged())
+        assertEquals(2, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a line whose wait for room cannot be prepared is not passed by the next of its thread`() = runTest {
+        assertNotPassed(failing = 1)
+    }
+
+    @Test
+    fun `a line whose wait for room fails as it begins is not passed by the next of its thread`() = runTest {
+        assertNotPassed(failing = 2)
+    }
+
     @Test
     fun `a flush is not over before what was queued ahead of it is written however much is dropped meanwhile`() =
         runTest {
