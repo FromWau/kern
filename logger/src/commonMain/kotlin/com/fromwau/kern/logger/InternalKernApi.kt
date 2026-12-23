@@ -69,8 +69,8 @@ public fun <T> withRenderingReportsTo(report: (String) -> Unit, block: () -> T):
 /**
  * Renders an entry as one line in [format], without its line break, the way the built-in sinks do: as text when a
  * [format] of the app's throws, which is reported, and reduced to its message when the entry cannot be read. A
- * [LogFormat.JSON] line is one JSON object then too. The local zone of a
- * [LogFormat.TEXT] line is looked up once, on the first entry.
+ * [LogFormat.JSON] line is one JSON object then too. The local zone of a [LogFormat.TEXT] line is looked up once, on
+ * the first entry.
  */
 @InternalKernApi
 public fun lineRenderer(format: LogFormat): (entry: LogEntry, timestamp: Timestamp) -> String {

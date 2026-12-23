@@ -81,7 +81,7 @@ public class Logger {
     @Volatile
     internal var retireTimeout: Duration = 5.seconds
 
-    /** Times each call into a removed sink, so a test can have one take long without a machine that stalls counting. */
+    /** Times each call into a sink, so a test can have one take long without a machine that stalls counting. */
     @Volatile
     internal var callClock: TimeSource = TimeSource.Monotonic
 
