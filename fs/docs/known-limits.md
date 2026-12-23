@@ -73,6 +73,9 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   a failure by its size and times, and so is one to another such name with the same size and times where either name has
   a combining accent. A link by the other form is read all the same while the file is written, or where the
   forms differ in no combining accent, as for Hangul syllables and their jamo, or the Ångström sign and `Å`.
+- In the same way a link by a name with a `~` fails in a folder that heeds case and that you may not list, where an
+  excluded file or folder there has its size and times. While that file is written, a link by its short name is read if
+  the short name has an inode of its own.
 - On macOS a network file system may give a spelling an inode of its own. An excluded file there that is written during
   the walk, in a folder you may not list, can then be read through a link that spells it in another way.
 - With the exceptions below, `exclude` can spell a name in any way its folder takes, a short name such as `PROGRA~1`

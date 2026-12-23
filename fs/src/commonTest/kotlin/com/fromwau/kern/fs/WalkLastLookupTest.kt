@@ -226,6 +226,28 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     }
 
     @Test
+    fun `a link by a short name whose key no listed name has fails where its folder heeds case`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (!hasKeys) return println(NO_KEYS)
+        val beside = above / "Beside"
+        createDirectoriesRaw(beside / "Übungsblatt")
+        (beside / "Übungsblatt" / "F").writeRaw("secret")
+        (beside / "Notes~").writeRaw("notes")
+        links.make(root / "toShort", Path("..", "Beside", "BUNGSB~1", "F"))
+        links.make(root / "toNotes", Path("..", "Beside", "Notes~"))
+        for (unlistable in listOf(emptySet(), setOf(beside))) {
+            val short = mapOf("BUNGSB~1" to "Übungsblatt")
+            val lookups = system(unlistable, short, heeding = setOf(beside), numberedAs = { it })
+            val steps = root.walkTopDownWith(lookups, Symlinks.Anywhere, setOf(beside / "Übungsblatt")).assertSuccess()
+                .toList()
+            val read = steps.mapNotNull { (it as? Result.Success)?.value as? WalkEntry.File }.map { it.relative }
+            assertEquals(listOf(Path("toNotes")), read.filter { "$it".startsWith("to") }, "unlistable: $unlistable")
+            assertEquals(1, steps.count { it is Result.Error }, "the link by the short name")
+        }
+    }
+
+    @Test
     fun `a listed name with a tilde is left out as itself where its folder heeds case`() {
         if (!canHold) return println(NO_FOLDER_HELD)
         if (ignoresCaseIn(dir)) return println("skipped: names differing in case are one file here")
