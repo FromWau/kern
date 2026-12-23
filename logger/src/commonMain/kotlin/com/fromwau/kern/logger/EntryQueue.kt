@@ -27,6 +27,12 @@ internal class Batch(
     /** How many closes had given up on the queue when these left it, or left their last wait for a retry. */
     var abandonsBefore: Long = 0
 
+    /** When a write that failed is tried again. Kept here, as another worker may take over the wait for it. */
+    var retryAt: TimeMark? = null
+
+    /** The sink's wakes before the write that failed: one since then ends the wait for its retry. */
+    var wakesBefore: Long = 0
+
     val size: Int
         get() = entries.size
 
