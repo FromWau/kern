@@ -533,7 +533,6 @@ public class InstalledSink internal constructor(
             retryWaiting = null
             queue.unsettledBatch?.also { loseAll(it) }
         }
-        // Before the report, which may fail each time while the sink can write again.
         workerFailure = null
         reportWorkerFailure(thrown, lost?.size ?: 0)
     }

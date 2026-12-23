@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -86,5 +87,32 @@ class ReplacedWorkerThreadedTest {
         log.i { "lost" }
 
         eventually { "after" in sink.messages }
+    }
+
+    @Test
+    fun `a write that takes its time is not taken for a worker that stopped`() = runTest {
+        val writing = atomic(0)
+        val mostAtOnce = atomic(0)
+        val isOpen = Gate()
+        val sink = Recorder(
+            onWrite = {
+                mostAtOnce.value = maxOf(mostAtOnce.value, writing.incrementAndGet())
+                isOpen.await(5.seconds)
+                writing.decrementAndGet()
+            },
+        )
+        val installed = logger.addOrFail(sink)
+        log.i { "first" }
+        eventually { writing.value == 1 }
+
+        logger.isMendDue = true
+        log.i { "second" }
+        val _ = installed.beginWait()
+        val _ = logger.awaitFlushed(50.milliseconds)
+        isOpen.open()
+
+        eventually { sink.messages == listOf("first", "second") }
+        assertEquals(1, mostAtOnce.value)
+        assertEquals(0, installed.health.value.dropped)
     }
 }
