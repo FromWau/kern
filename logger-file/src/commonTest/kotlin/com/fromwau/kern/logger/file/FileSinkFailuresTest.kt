@@ -24,11 +24,13 @@ import com.fromwau.kern.test.support.io
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.Dispatchers
@@ -372,6 +374,26 @@ class FileSinkFailuresTest {
         assertEquals(listOf(Ok(Unit), Ok(Unit)), listOf(first, second))
         assertEquals(1, opens)
         assertEquals(listOf("one", "two"), file.messages())
+    }
+
+    @Test
+    fun `a clock that throws as the file is opened costs that write alone`() {
+        var throws = true
+        val clock = object : TimeSource {
+            override fun markNow(): TimeMark {
+                if (throws) throw IllegalStateException("no memory")
+                return TimeSource.Monotonic.markNow()
+            }
+        }
+        val sink = testFileSink(file, timeSource = clock)
+
+        val _ = assertFailsWith<IllegalStateException> { sink.write(entry.copy(message = "one"), SinkConfig()) }
+        throws = false
+        val next = sink.write(entry.copy(message = "two"), SinkConfig())
+        val _ = sink.close()
+
+        assertEquals(Ok(Unit), next)
+        assertEquals(listOf("two"), file.messages())
     }
 
     @Test

@@ -167,8 +167,9 @@ public class FileSink(
     private val render = lineRenderer(format)
     private var file: AppendFile? = null
 
-    // Set whenever a file is opened, and read only while one is.
-    private lateinit var nextCheck: TimeMark
+    // Until when the path is trusted to name the open file. Null has it looked up before the next write, as when a
+    // full heap stopped an open halfway.
+    private var nextCheck: TimeMark? = null
 
     // How large the open file is, kept only for rolling: looked up with each check of the path, and counted in between.
     private var size = 0L
@@ -474,6 +475,7 @@ public class FileSink(
 
     private fun hold(opened: AppendFile) {
         file = opened
+        nextCheck = null
         noteAccess(opened)
         nextCheck = timeSource.markNow() + FILE_CHECK_INTERVAL
         busySince = null
@@ -586,7 +588,7 @@ public class FileSink(
         file?.let { open ->
             val opensNext = rolledAway && mayRoll()
             // The rest of a cut line may go only into the file it began in, so that is checked every time.
-            if (cut == null && !opensNext && nextCheck.hasNotPassedNow()) return Ok(open)
+            if (cut == null && !opensNext && nextCheck?.hasNotPassedNow() == true) return Ok(open)
             val looked = open.state()
             val state = looked.getOrNull()
             // Once deleted, the moved file is left as any other deleted one, or what is written to it is lost.
