@@ -6,12 +6,15 @@ package com.fromwau.kern.logger
  * lambda:
  *
  * ```kotlin
+ * import com.fromwau.kern.terminal.escapeControls   // needs the dependency com.fromwau.kern:terminal
+ *
  * val short = LogFormat { entry -> "${entry.level} ${entry.message.escapeControls()}" }
  * ```
  *
- * The line breaks in a format of your own are yours: the sink adds one after the line and changes nothing in it. Put
- * text you do not control through [com.fromwau.kern.terminal.escapeControls], or a line break in it starts a line that
- * reads like another entry. [SinkConfig.timestamp] and [ColorMode] have no effect on such a format.
+ * The line breaks in a format of your own are yours: the sink adds one after the line and changes nothing in it. Keep
+ * [com.fromwau.kern.terminal.escapeControls] around text you do not control, or a line break in it starts a line that
+ * reads like another entry. The line holds only what you put in it, so write [LogEntry.fields], [LogEntry.throwable]
+ * and [LogEntry.error] too, or they are lost. [SinkConfig.timestamp] and [ColorMode] have no effect on such a format.
  *
  * A sink runs it on its own worker, so a format that several sinks share may run on several threads at once. When it
  * throws, the sink writes that entry as [TEXT], and reports the throw with its stack trace to standard error and to
@@ -35,7 +38,13 @@ public fun interface LogFormat {
          */
         public val TEXT: LogFormat = TextFormat
 
-        /** One JSON object per line: `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace`, `error`. */
+        /**
+         * One JSON object per line: `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace`, `error`.
+         *
+         * It is one object also for an entry that cannot be read, such as one whose map of fields throws: the first
+         * 1,000 characters of the message, and in `error` what threw. Every control character is escaped as JSON does,
+         * and so are U+007F to U+009F, U+2028 and U+2029, so no line steers a terminal.
+         */
         public val JSON: LogFormat = JsonFormat
     }
 }

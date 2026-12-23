@@ -44,9 +44,7 @@ class FailedLogCallTest {
         val sink = Recorder()
         val installed = logger.addOrFail(sink)
         log.i { "before" }
-        eventually { sink.messages == listOf("before") && installed.queued == 0 }
-        // Lets the worker, which is done writing, fall idle.
-        realDelay(20.milliseconds)
+        eventually { sink.messages == listOf("before") && installed.queued == 0 && installed.isAsleep }
         failOnceAt(step)
 
         log.i { "fails" }
@@ -85,8 +83,7 @@ class FailedLogCallTest {
             val sink = Recorder("$step")
             val installed = logger.addOrFail(sink)
             log.i { "before" }
-            eventually { installed.queued == 0 }
-            realDelay(20.milliseconds)
+            eventually { installed.queued == 0 && installed.isAsleep }
             failOnceAt(step)
             log.i { "fails" }
 
@@ -219,9 +216,26 @@ class FailedLogCallTest {
                 if (isLosing.value) return
                 throw RanOut()
             }
-            behind.dispatch(context, block)
+            running.incrementAndGet()
+            behind.dispatch(
+                context,
+                Runnable {
+                    try {
+                        block.run()
+                    } finally {
+                        running.decrementAndGet()
+                    }
+                },
+            )
         }
     }
+
+    // The pieces of a worker or a stall watch dispatched and not over: none once each waits to be dispatched again.
+    private val running = atomic(0)
+
+    /** Whether a wake of the worker is a dispatch: one that reaches it between its look and its sleep is none. */
+    private val InstalledSink.isSuspended: Boolean
+        get() = isAsleep && running.value == 0
 
     private val isBreakDue = atomic(false)
     private val isLosing = atomic(false)
@@ -232,8 +246,7 @@ class FailedLogCallTest {
         val sink = Recorder(capacity = 4, drop = DropPolicy.Newest)
         val installed = logger.addOrFail(sink)
         log.i { "before" }
-        eventually { sink.messages == listOf("before") && installed.queued == 0 }
-        realDelay(20.milliseconds)
+        eventually { sink.messages == listOf("before") && installed.queued == 0 && installed.isSuspended }
         isBreakDue.value = true
         log.i { "unheard" }
 
@@ -303,8 +316,7 @@ class FailedLogCallTest {
         logger.workerDispatcher = { Breaking(sinkDispatcher()) }
         val installed = logger.addOrFail(sink)
         log.i { "before" }
-        eventually { sink.messages == listOf("before") && installed.queued == 0 }
-        realDelay(20.milliseconds)
+        eventually { sink.messages == listOf("before") && installed.queued == 0 && installed.isSuspended }
         isLosing.value = true
         isBreakDue.value = true
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())

@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -376,11 +377,20 @@ class ReadmeSnippetsJvmTest {
     fun `a pattern as code writes the fields after the message`() {
         val line = LogFormat { entry ->
             val fields = entry.fields.entries.joinToString("") { (val key, val value) -> " $key=$value" }
-            "${entry.timestamp} [${entry.level}] ${entry.tag}: ${entry.message}$fields".escapeControls()
+            val error = entry.error?.let { " error=$it" }.orEmpty()
+            val start = "${entry.timestamp} [${entry.level}] ${entry.tag}"
+            val first = "$start: ${entry.message}$fields$error".escapeControls()
+            val trace = entry.throwable?.stackTraceToString()?.trimEnd()?.escapeControls(keepLayout = true)
+            if (trace == null) first else "$first\n${trace.prependIndent("    ")}"
         }
 
         val entry = LogEntry(Instant.fromEpochSeconds(0), "Scanner", LogLevel.INFO, "done", mapOf("count" to 3))
         assertEquals("1970-01-01T00:00:00Z [INFO] Scanner: done count=3", line.render(entry))
+        val failed = entry.copy(throwable = IllegalStateException("no\n1970 forged"), error = UploadError.Refused)
+        val lines = line.render(failed).lines()
+        assertEquals("1970-01-01T00:00:00Z [INFO] Scanner: done count=3 error=${UploadError.Refused}", lines.first())
+        assertTrue(lines.drop(1).any { "IllegalStateException: no" in it })
+        assertTrue(lines.drop(1).all { it.startsWith("    ") }, "$lines")
     }
 
     @Test

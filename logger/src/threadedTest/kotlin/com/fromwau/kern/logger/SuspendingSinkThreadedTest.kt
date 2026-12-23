@@ -135,10 +135,16 @@ class SuspendingSinkThreadedTest {
 
     @Test
     fun `a removed sink gets the whole time for the warning and for the full batch after it`() = runTest {
+        val clock = HandClock()
         val logger = testLogger(retireTimeout = 1.seconds)
-        // Blocks past its own timeout, so the time for a call of a removed sink is the logger's.
+        logger.callClock = clock
+        // Its own timeout and a second is the longer time here, which the two calls together exceed.
         val remote = SendRecorder(batch = 1, timeout = 1.milliseconds, onSend = { call, _ ->
-            if (call == 1) refused else null.also { release.await(600.milliseconds) }
+            if (call == 1) return@SendRecorder refused
+            clock.advance(600.milliseconds)
+            // Time for the stall watch to look, which it does every second at most.
+            release.await(1200.milliseconds)
+            null
         })
         val installed = logger.addOrFail(remote.sink)
         logger.tag("app").i { "lost" }

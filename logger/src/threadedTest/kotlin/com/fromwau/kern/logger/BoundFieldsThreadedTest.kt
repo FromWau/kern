@@ -322,17 +322,15 @@ class BoundFieldsThreadedTest {
 
         val held = block.hold { log.i { "held" } }
         repeat(2) { log.i("order" to 7) { "skipped" } }
-        logger.fieldsWait = 1.hours
-        val waiting = callThatWaits(log, "waiting")
         block.release.open()
-        assertTrue(waiting.await(), "the waiting call does not return")
         held.await()
+        log.i { "later" }
         val _ = logger.awaitFlushed()
 
         val received = sink.received.groupBy({ it.message }, { it.fields })
         val skipped = mapOf<String, Any?>("fields" to FIELDS_SKIPPED, "order" to 7)
         assertEquals(listOf(skipped, skipped), received["skipped"])
-        assertEquals(listOf(mapOf<String, Any?>("user" to "ada")), received["waiting"])
+        assertEquals(listOf(mapOf<String, Any?>("user" to "ada")), received["later"])
         assertContains(
             reports.single(),
             "after the 100ms a call waits for all of its fields blocks. The block is slow, waits for another thread, " +

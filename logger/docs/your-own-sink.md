@@ -76,6 +76,10 @@ have taken the entries all the same, so under `Retry` it can get them twice.
 - A removed sink is let go of once one call has run for five seconds, or a second longer than `timeout` if that is more.
   So a call that can be cancelled is cancelled first.
 
+**Do not wrap it** in a sink of your own, as `class Tagging(inner: LogSink) : LogSink by inner` does. The logger then no
+longer sees that it suspends, and every write fails. A wrapped `FileSink` loses the check of its settings the same way.
+To change the entries, give the `ConfiguredSink` [a function](../README.md#changing-or-skipping-entries).
+
 **When the client logs** through a dispatcher of its own, see [A sink that logs](#a-sink-that-logs).
 
 **On JS and Wasm** `Log.flush()` and `Log.close()` cannot wait for a call that suspends. They start it, and report the

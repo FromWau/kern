@@ -333,6 +333,27 @@ class RenderingTest {
         assertContains(line, " WTF     Scanner - ")
         assertContains(entry.copy(level = LogLevel.WTF).toJsonLine(), "\"level\":\"WTF\"")
     }
+
+    @Test
+    fun `a JSON line has no character that steers a terminal or ends a line and reads back the same`() {
+        val steering = ('\u0000'..'\u001f') + ('\u007f'..'\u009f') + '\u2028' + '\u2029'
+        val text = steering.joinToString("x")
+        val line = entry.copy(message = text, tag = text, fields = mapOf(text to text)).toJsonLine()
+
+        assertEquals(emptyList(), steering.filter { it in line })
+        val read = Json.parseToJsonElement(line).jsonObject
+        assertEquals(text, read.getValue("message").jsonPrimitive.content)
+        assertEquals(text, read.getValue("fields").jsonObject.getValue(text).jsonPrimitive.content)
+        assertContains(line, "\\u009b")
+    }
+
+    @Test
+    fun `a text line ends the lines of a message alike however they ended`() {
+        fun text(message: String) = entry.copy(message = message).toTextLine(TimeZone.UTC.asLocalClock())
+
+        assertEquals(text("one\ntwo\n"), text("one\r\ntwo\r\n"))
+        assertContains(text("one\rtwo"), "one\\rtwo")
+    }
 }
 
 private const val STACK_TRACE_THREW = "kern.logger: could not render the entry's throwable: its stack trace threw"

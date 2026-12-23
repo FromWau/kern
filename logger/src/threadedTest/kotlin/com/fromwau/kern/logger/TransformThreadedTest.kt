@@ -62,10 +62,15 @@ class TransformThreadedTest {
 
     @Test
     fun `a removed sink writes its whole queue however long its transform takes for all of it`() = runTest {
+        val clock = HandClock()
+        logger.callClock = clock
+        logger.retireTimeout = 100.milliseconds
         val sink = BatchRecorder()
         val installed = logger.addOrFail(sink) { entry ->
             began.value = true
-            release.await(60.milliseconds)
+            clock.advance(60.milliseconds)
+            // Time for the stall watch to look, which it does every 100 ms at most.
+            release.await(20.milliseconds)
             entry
         }
         log.i { "first" }
@@ -81,11 +86,19 @@ class TransformThreadedTest {
 
     @Test
     fun `a removed sink gets the whole time for the warning and for the entry after it`() = runTest {
-        val logger = testLogger(retireTimeout = 1.seconds)
+        val clock = HandClock()
+        val logger = testLogger(retireTimeout = 100.milliseconds)
+        logger.callClock = clock
         val sink = Recorder(
             onFailure = SinkFailure.Drop(Duration.ZERO),
             failWith = { attempt, _ -> refused.takeIf { attempt == 1 } },
-            onWrite = { if (it.message != "lost") release.await(600.milliseconds) },
+            onWrite = {
+                if (it.message != "lost") {
+                    clock.advance(60.milliseconds)
+                    // Time for the stall watch to look, which it does every 100 ms at most.
+                    release.await(250.milliseconds)
+                }
+            },
         )
         val installed = logger.addOrFail(sink)
         logger.tag("app").i { "lost" }

@@ -9,7 +9,7 @@ private const val UNREADABLE_REPORT = "$INTERNAL_TAG: a failure was reported tha
  */
 internal fun failureLines(
     message: String,
-    escape: (String) -> String = { it.escapedLines().indented() },
+    escape: (String) -> String = { it.escapedLines().trimEnd('\n').indented() },
 ): String = try {
     escape(message)
 } catch (_: Throwable) {

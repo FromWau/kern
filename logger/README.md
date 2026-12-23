@@ -51,7 +51,7 @@ Your compile classpath gets [`kern:result`](../result/README.md) and `kotlinx-co
 
 [`kern:terminal`](../terminal/README.md), [`kern:text`](../text/README.md), `atomicfu`, `kotlinx-datetime` and
 `kotlinx-serialization-json` come along at runtime only. Add `kern:terminal` yourself to match the `WriteError` a
-console sink fails with.
+console sink fails with, or to call `escapeControls()` in [a format of your own](#a-format-of-your-own).
 
 Two sinks live in modules of their own. The log file sink, `FileSink`, is in [`logger-file`](../logger-file/README.md).
 That page covers rolling, rotation, deletion and failures. `SentrySink`, which sends entries to Sentry, is
@@ -114,7 +114,8 @@ written with its stack trace to standard error and to every other sink, as an `E
 
 A log call never suspends and never throws, from any thread. It never waits for a sink to write, unless you give that
 sink [`DropPolicy.Wait`](docs/failures.md#waiting-for-room). It may wait briefly for a lock while it queues the entry,
-and while a hold is on. One that finds the stack or the memory full returns too, and an entry it could not queue
+and while a hold is on. With [`fields { }`](docs/fields.md) it can also wait up to 100 ms for a block that runs on
+another thread. One that finds the stack or the memory full returns too, and an entry it could not queue
 [counts as dropped](docs/failures.md#details).
 
 ### Fields
@@ -525,8 +526,8 @@ log.w("name" to "a.txt\nb.txt", "dir" to "C:\\logs") { "skipped a file\nits name
 So text from outside, such as a file name or a request header, cannot pose as an entry of its own, nor recolour or clear
 the terminal that shows the log:
 
-- In the message and the stack trace, line breaks and tabs stay. Every other control character is escaped, such as
-  `\033` for an escape.
+- In the message and the stack trace, line breaks and tabs stay, and a Windows line break `\r\n` becomes `\n`. Every
+  other control character is escaped, such as `\033` for an escape.
 - In a tag, a field and an error, line breaks and tabs are escaped too.
 - A backslash is written as two, so `\n` in the log always stands for a line break.
 
@@ -534,7 +535,7 @@ The rule is `kern:terminal`'s [`escapeControls()`](../terminal/docs/quoting.md).
 
 `LogFormat.JSON` is one object per line, whatever is in the message, so a shipper reads the file a line at a time. Its
 keys are `timestamp`, `tag`, `level`, `message`, `fields`, `stackTrace` and `error`. The last three are left out when
-the entry has none.
+the entry has none. Control characters are escaped, so no line steers a terminal either.
 
 Both timestamps are ISO 8601.
 
@@ -544,18 +545,22 @@ Both timestamps are ISO 8601.
 ### A format of your own
 
 `LogFormat { entry -> line }` builds any other line. `StdoutSink`, `StderrSink` and `FileSink` take it as their
-`format`:
+`format`. The example needs `implementation("com.fromwau.kern:terminal:$kernVersion")` in your build, since
+`escapeControls()` is in `kern:terminal`:
 
 ```kotlin
+import com.fromwau.kern.terminal.escapeControls
+
 val short = LogFormat { entry -> "${entry.level} ${entry.message.escapeControls()}" }
 Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)))) }
     .onError { error -> println("keeping the old format: $error") }
 ```
 
 - Return the line without its line break. The sink adds that and changes nothing else.
-- Line breaks inside the line are up to you. Put text you do not control through
-  [`escapeControls()`](../terminal/docs/quoting.md) from `kern:terminal`, or a line break in it starts a line that looks
-  like another entry.
+- Keep the call to [`escapeControls()`](../terminal/docs/quoting.md) for text you do not control. It is what stops a
+  line break in that text from starting a line that looks like another entry. Line breaks of your own are up to you.
+- The line holds only what you put in it. `entry.fields`, `entry.throwable` and `entry.error` are lost unless you write
+  them, as [Coming from Logback](docs/coming-from-logback.md#a-pattern-as-code) shows.
 - It is never coloured, and `SinkConfig.timestamp` does not change it.
 - When it throws, the sink writes that entry as `TEXT` instead. The throw is written with its stack trace to standard
   error and to the other sinks, once per kind of throw for each sink.

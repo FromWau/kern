@@ -54,6 +54,9 @@ public interface SuspendingSink : CheckedSink {
  * yet written, and it goes on sending them for as long as the program runs. Use [Logger.awaitFlushed] and
  * [Logger.awaitClosed] there, which wait for it.
  *
+ * Do not wrap it in a [LogSink] of your own: the logger then no longer sees that it suspends, and every write fails. To
+ * change its entries, give its [ConfiguredSink] a function.
+ *
  * @param name names the sink in [Logger.sinks], in errors and in health; unique within a logger's config.
  * @param onFailure what happens to the entries of a call that fails: dropped by default.
  * @param capacity how many entries may wait for the sink, 10,000 by default.

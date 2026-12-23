@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -10,6 +11,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlinx.coroutines.test.runTest
 
+@OptIn(InternalKernApi::class)
 class TransformTest {
     private val reports = mutableListOf<String>()
     private val logger = testLogger(reports)
@@ -122,6 +124,83 @@ class TransformTest {
 
         assertEquals(listOf("entry"), sink.messages)
         assertEquals(setOf("entry", "about entry"), other.messages.toSet())
+    }
+
+    @Test
+    fun `an entry a transform turns off is skipped without a loss`() = runTest {
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink) { if (it.message == "off") it.copy(level = LogLevel.OFF) else it }
+
+        log.i { "off" }
+        log.i { "on" }
+
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(listOf("on"), sink.messages)
+        assertEquals(0, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a transform that throws is reported however many fields threw before`() = runTest {
+        class Unreadable {
+            override fun toString(): String = error("unreadable")
+        }
+        val render = lineRenderer(LogFormat.TEXT)
+        val sink = LogSink("strict") { entry, config -> Ok(Unit).also { val _ = render(entry, config.timestamp) } }
+        val _ = logger.addOrFail(sink) { if (it.message == "bad") error("no rule for it") else it }
+
+        repeat(MAX_THROW_REPORTS + 6) { log.i("key $it" to Unreadable()) { "entry" } }
+        log.i { "bad" }
+        logger.awaitFlushedWithReports()
+
+        assertEquals(MAX_THROW_REPORTS, reports.count { "could not render" in it })
+        assertEquals(1, reports.count { "no rule for it" in it })
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `keys that are no text in the fields a transform returns are written as text`() = runTest {
+        val lines = mutableListOf<String>()
+        val renderers = listOf(LogFormat.TEXT, LogFormat.JSON).map { lineRenderer(it) }
+        val sink = LogSink("lines") { entry, config ->
+            renderers.forEach { lines += it(entry, config.timestamp) }
+            Ok(Unit)
+        }
+        val fields = mapOf<Any?, Any?>(null to "nothing", 7 to "seven") as Map<String, Any?>
+        val _ = logger.addOrFail(sink) { it.copy(fields = fields) }
+
+        log.i { "entry" }
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+
+        assertTrue(lines.first().endsWith("entry null=nothing 7=seven"), "$lines")
+        assertTrue("\"fields\":{\"null\":\"nothing\",\"7\":\"seven\"}" in lines.last(), "$lines")
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `keys that are no text in the fields of a call are written as text`() = runTest {
+        val sink = Recorder()
+        val _ = logger.addOrFail(sink)
+
+        logger.log("app", LogLevel.INFO, fields = mapOf<Any?, Any?>(7 to "seven") as Map<String, Any?>) { "entry" }
+        val _ = logger.awaitFlushed()
+
+        assertEquals("7", sink.entries.single().fields.keys.single())
+    }
+
+    @Test
+    fun `fields a transform returns that cannot be read cost the entry its fields alone`() = runTest {
+        val broken = object : AbstractMap<String, Any?>() {
+            override val entries: Set<Map.Entry<String, Any?>> get() = error("broken")
+        }
+        val sink = Recorder()
+        val _ = logger.addOrFail(sink) { it.copy(fields = broken) }
+
+        log.i { "entry" }
+        logger.awaitFlushedWithReports()
+
+        val fields = sink.entries.single().fields
+        assertEquals(mapOf<String, Any?>("fields" to "<fields threw IllegalStateException>"), fields)
+        assertEquals(1, reports.count { "broken" in it }, "$reports")
     }
 
     @Test

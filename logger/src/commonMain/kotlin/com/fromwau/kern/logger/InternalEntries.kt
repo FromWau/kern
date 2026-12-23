@@ -56,4 +56,8 @@ internal fun Throwable.stackTraceOrPlaceholder(): String = try {
 }
 
 internal fun Throwable.stackTracePlaceholder(thrown: Throwable) =
-    "${this::class.simpleName}: <stack trace threw ${thrown::class.simpleName}>"
+    "$className: <stack trace threw ${thrown.className}>"
+
+/** The name of its class, for a text that names what threw: an anonymous one has none, nor have some on JS. */
+internal val Throwable.className: String
+    get() = this::class.simpleName ?: "an unnamed error"
