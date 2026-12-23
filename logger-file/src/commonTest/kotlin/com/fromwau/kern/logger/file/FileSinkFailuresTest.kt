@@ -349,11 +349,9 @@ class FileSinkFailuresTest {
         val _ = stuck.await()
         gaveUp.await()
 
-        sink.givenUp(emptyList())
-
         assertTrue(returned, "givenUp waited for the write holding the sink")
-        assertEquals(0, sink.forgetsWaiting, "a givenUp on the free sink left earlier entries waiting")
         assertEquals(0, sink.landedCount)
+        assertEquals(0, sink.forgetsWaiting, "the sink still holds entries it was to forget")
         val _ = sink.close()
     }
 
