@@ -56,7 +56,7 @@ internal fun AccessedFile.takeAccess(access: FileAccess) {
     val hasGroup = access.group != null && (own?.group == access.group || changeGroup(access.group))
     val asked = access.permissions.bits and RIGHTS or OWNER_READ_WRITE
     val groupBits = asked shr GROUP_SHIFT and ALL_RIGHTS
-    val named = access.list?.allNamedMay ?: ALL_RIGHTS
+    val named = access.list?.allMay() ?: ALL_RIGHTS
     val others = asked and ALL_RIGHTS and named
     val group = (access.list?.groupMay ?: groupBits) and named and if (hasGroup) ALL_RIGHTS else others
     val everyone = if (hasGroup) others else group and others
@@ -76,8 +76,11 @@ private fun AccessList.maskFor(
     everyone: Int,
 ): Int {
     if (!isRead) return 0
+    // Who is left out of this list may still be in a group it names.
+    val leftOut = access.list?.allMay(except = named.keys) ?: ALL_RIGHTS
     val gained = named.entries.fold(this.group and group.inv()) { gained, (val who = key, val rights = value) ->
-        gained or (rights and (access.list?.may(who) ?: (group and everyone)).inv())
+        val before = access.list?.may(who) ?: (group and everyone)
+        gained or (rights and (before and leftOut).inv())
     }
     return asked and gained.inv()
 }

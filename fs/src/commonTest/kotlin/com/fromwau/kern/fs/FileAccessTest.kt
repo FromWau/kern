@@ -86,12 +86,15 @@ class FileAccessTest {
         (dir / "new").delete().assertSuccess()
     }
 
-    /** A file of group 1, which can be given only the group [mayHave]. */
-    private class Fake(private val mayHave: Int?) : AccessedFile {
+    /** A file of group 1 with the access control list [list], which can be given only the group [mayHave]. */
+    private class Fake(
+        private val mayHave: Int?,
+        private val list: AccessList? = null,
+    ) : AccessedFile {
         var group = 1
         var bits = OWNER_READ_WRITE
 
-        override fun readAccess() = FileAccess(Permissions(bits), group)
+        override fun readAccess() = FileAccess(Permissions(bits), group, list)
 
         override fun changeGroup(group: Int): Boolean = (group == mayHave).also { if (it) this.group = group }
 
@@ -129,6 +132,18 @@ class FileAccessTest {
 
             assertEquals(Permissions(OWNER_READ_WRITE), Permissions(taken.bits))
         }
+    }
+
+    @Test
+    fun `a user the old list kept out does not get in through a group named in the list of the folder`() {
+        val staff = AccessList.Named(isGroup = true, id = 7)
+        val bob = AccessList.Named(isGroup = false, id = 8)
+        val old = AccessList(group = 0, named = mapOf(staff to 0b100, bob to 0))
+        val taken = Fake(mayHave = null, AccessList(group = 0, named = mapOf(staff to 0b100)))
+
+        taken.takeAccess(FileAccess(Permissions(0b110_100_000), group = 1, old))
+
+        assertEquals(Permissions(OWNER_READ_WRITE), Permissions(taken.bits))
     }
 
     @Test

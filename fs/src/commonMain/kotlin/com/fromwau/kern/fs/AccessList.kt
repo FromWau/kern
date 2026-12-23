@@ -17,9 +17,9 @@ internal class AccessList(
     /** What the file's own group may do. */
     val groupMay: Int get() = group and mask
 
-    /** What everyone in [named] may do, nothing where that is not known. */
-    val allNamedMay: Int
-        get() = if (isRead) named.values.fold(ALL_RIGHTS) { all, rights -> all and rights and mask } else 0
+    /** What everyone in [named] [except] these may do, nothing where that is not known. */
+    fun allMay(except: Set<Named> = emptySet()): Int =
+        if (isRead) (named - except).values.fold(ALL_RIGHTS) { all, rights -> all and rights and mask } else 0
 
     /** What [who] may do; null where the list does not name them. */
     fun may(who: Named): Int? = named[who]?.and(mask)
