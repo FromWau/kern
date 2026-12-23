@@ -241,6 +241,8 @@ write. It then starts a new file at the path.
 **The new file has the mode and the group of the old one**, also when the sink itself rolls the log. A log that is `600`
 or `640` stays so. Until the new file has them, only your user can open it.
 
+- A process of another user that shares the log writes on to the moved file for that moment. Where the new file stays
+  closed to it for a second, its writes fail with `WriteFailed` and `SystemCause.Denied`.
 - If your user may not give it the old group, that group loses its rights, and your own group gets none that everyone
   did not have.
 - A file already at the path, such as one logrotate's `create` made, keeps the mode it has.

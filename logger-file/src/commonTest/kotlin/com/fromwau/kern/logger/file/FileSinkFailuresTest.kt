@@ -4,6 +4,7 @@ import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.AppendState
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.host.SystemCause
@@ -42,6 +43,7 @@ class FileSinkFailuresTest {
     private val dir = scratchDir()
     private val file = Path(dir, "app.log")
     private val batch = listOf("first", "second", "third").map { entry.copy(message = it) }
+    private val taken = Path(dir, "taken")
     private val noSpace = FileError.WriteFailed(file, SystemCause.NoSpace, null)
 
     @AfterTest
@@ -404,6 +406,68 @@ class FileSinkFailuresTest {
         val closed = sink.close()
 
         assertEquals(Err(SinkError.Dropped(noSpace)), closed)
+    }
+
+    /** A sink whose log was moved while another user's process still makes the new one, its opens [refused] until then. */
+    private fun movedSink(
+        time: TestTimeSource,
+        refused: () -> FileError?,
+    ): FileSink {
+        val sink = testFileSink(file, timeSource = time) { path -> refused()?.let { Err(it) } ?: path.openAppend() }
+        sink.write(entry.copy(message = "one"), SinkConfig()).assertSuccess()
+        file.moveTo(taken).assertSuccess()
+        file.openAppend().assertSuccess().close()
+        time += FILE_CHECK_INTERVAL
+        return sink
+    }
+
+    @Test
+    fun `a new log this user may not open yet leaves the lines in the moved one`() {
+        val time = TestTimeSource()
+        val denied = FileError.WriteFailed(file, SystemCause.Denied, null)
+        var opens = 0
+        val sink = movedSink(time) { if (opens++ in 1..2) denied else null }
+
+        for (message in listOf("two", "three", "four")) {
+            sink.write(entry.copy(message = message), SinkConfig()).assertSuccess()
+            // Not looked at again before the next look at the path is due.
+            sink.write(entry.copy(message = message), SinkConfig()).assertSuccess()
+            time += FILE_CHECK_INTERVAL
+        }
+        sink.close().assertSuccess()
+
+        assertEquals(listOf("one", "two", "two", "three", "three"), taken.messages())
+        assertEquals(listOf("four", "four"), file.messages())
+        assertEquals(4, opens)
+    }
+
+    @Test
+    fun `a new log this user may not open for a second fails the writes with why`() {
+        val time = TestTimeSource()
+        val denied = FileError.WriteFailed(file, SystemCause.Denied, null)
+        var opens = 0
+        val sink = movedSink(time) { if (opens++ > 0) denied else null }
+
+        sink.write(entry.copy(message = "two"), SinkConfig()).assertSuccess()
+        time += 1.seconds
+        val failed = List(2) { sink.write(entry.copy(message = "three"), SinkConfig()) }
+        val _ = sink.close()
+
+        assertEquals(List(2) { Err(SinkError.Dropped(denied)) }, failed)
+        assertEquals(listOf("one", "two"), taken.messages())
+    }
+
+    @Test
+    fun `a new log that cannot be made for another reason fails the write at once`() {
+        val time = TestTimeSource()
+        var opens = 0
+        val sink = movedSink(time) { if (opens++ == 1) noSpace else null }
+
+        val writes = List(2) { sink.write(entry.copy(message = "two"), SinkConfig()) }
+        sink.close().assertSuccess()
+
+        assertEquals(listOf(Err(SinkError.Dropped(noSpace)), Ok(Unit)), writes)
+        assertEquals(listOf("two"), file.messages())
     }
 
     @Test
