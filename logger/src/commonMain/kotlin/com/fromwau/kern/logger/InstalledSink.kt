@@ -425,7 +425,8 @@ public class InstalledSink internal constructor(
             val draining = running as? Life.Running.Draining
                 ?: Life.Running.Draining(++removals, TimeSource.Monotonic.markNow() + timeout, running.call)
                     .also { moveTo(it) }
-            if (stallWatch != null) return
+            // A full heap can end one before its own code runs.
+            if (stallWatch?.isActive == true) return
             // On a view of its own: one that abandons its sink may wait for a configure, and holds up no other.
             val callLimit = if (suspending == null) timeout else maxOf(timeout, suspending.timeout + CANCEL_GRACE)
             val starts = Mailbox<Unit>()

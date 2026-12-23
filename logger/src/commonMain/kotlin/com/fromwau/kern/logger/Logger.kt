@@ -255,8 +255,9 @@ public class Logger {
      * Unlike logging, configuring catches nothing: a throw from [transform], or from a new sink's [LogSink.name],
      * [LogSink.onFailure], [LogSink.capacity] or [LogSink.drop], read here on your thread, reaches you with nothing
      * changed, and so does a memory or stack found full before the change. Once the new config is in force it no longer
-     * throws: what then fails at a sink keeps no other from its turn, and the next log call, [flush] or [close] makes
-     * up for it. The list and each [SinkConfig.tags] are copied first, so changing them later changes nothing here.
+     * throws: what then fails at a sink keeps no other from its turn, and the next log call that a sink takes, [flush]
+     * or [close] makes up for it. The list and each [SinkConfig.tags] are copied first, so changing them later changes
+     * nothing here.
      *
      * @param transform makes the new config from the current one. It runs once, and one call at a time, so two calls
      *   from different threads never undo each other's change. Only another configure waits for it: until it returns,

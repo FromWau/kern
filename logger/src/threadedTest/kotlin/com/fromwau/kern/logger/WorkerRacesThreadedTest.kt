@@ -5,6 +5,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,7 +16,10 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -82,6 +86,45 @@ class WorkerRacesThreadedTest {
         assertEquals(0, third.health.value.dropped)
         eventually { logger.abandoned.value.isEmpty() }
         assertEquals(1, sink.closes, "closed by the first handle alone")
+    }
+
+    @Test
+    fun `a removed sink whose watch could not start is let go of once the next call mends it`() = runTest {
+        val sink = Recorder(onWrite = { hold() })
+        val installed = logger.addOrFail(sink)
+        val _ = logger.addOrFail(Recorder("stays"))
+        log.i { "hangs" }
+        eventually { reached.value }
+        logger.workerDispatcher = { error("no thread") }
+        logger.removeOrFail(sink)
+        assertEquals<SinkState>(SinkState.Draining, installed.state.value)
+        logger.workerDispatcher = { sinkDispatcher() }
+
+        log.i { "a call that mends" }
+
+        eventually(2.seconds) { installed.state.value == SinkState.Done.Abandoned }
+    }
+
+    @Test
+    fun `a removed sink whose watch was ended is let go of once a call mends it`() = runTest {
+        val sink = Recorder(onWrite = { hold() })
+        val installed = logger.addOrFail(sink)
+        val _ = logger.addOrFail(Recorder("stays"))
+        log.i { "hangs" }
+        eventually { reached.value }
+        // The watch starts, and never gets to its own code, as on a full heap.
+        logger.workerDispatcher = {
+            object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) = context[Job]!!.cancel()
+            }
+        }
+        logger.removeOrFail(sink)
+        logger.workerDispatcher = { sinkDispatcher() }
+        logger.isMendDue = true
+
+        log.i { "a call that mends" }
+
+        eventually(2.seconds) { installed.state.value == SinkState.Done.Abandoned }
     }
 
     @Test
