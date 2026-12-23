@@ -224,12 +224,12 @@ class WalkUnlistedNamesTest {
             return system.infoOf(name, link).getOrNull()?.let { Resolved(system.real.entry(name), it) }
         }
 
-        override fun ownKeyOrNull(path: Path): FileKey? = when {
-            !system.holds(path) -> SystemLookups.ownKeyOrNull(path)
+        override fun ownKey(path: Path): Result<FileKey?, FileError.LookupError> = when {
+            !system.holds(path) -> SystemLookups.ownKey(path)
             else -> try {
-                system.statusOf(path.nameOrEmpty())?.key
-            } catch (_: OsCallFailure) {
-                null
+                Ok(system.statusOf(path.nameOrEmpty())?.key)
+            } catch (e: OsCallFailure) {
+                Err(inaccessible(path, e))
             }
         }
 
@@ -257,8 +257,8 @@ class WalkUnlistedNamesTest {
         }
 
         private inner class Held(private val opened: OpenFolder) : OpenFolder by opened {
-            private val isFolder = opened.status().key == SystemLookups.ownKeyOrNull(folder)
-            private val isDir = opened.status().key == SystemLookups.ownKeyOrNull(dir)
+            private val isFolder = opened.status().key == SystemLookups.keyOrNull(folder)
+            private val isDir = opened.status().key == SystemLookups.keyOrNull(dir)
 
             private fun targetOrNull(name: OsString): OsString? = if (isDir) system.targetOrNull(name) else null
 

@@ -103,6 +103,13 @@ public actual fun fileKeyOrNull(path: Path): FileKey? = memScoped {
     if (statusFollowed(path, info) == 0) info.key() else null
 }
 
+@OptIn(ExperimentalForeignApi::class)
+internal actual fun fileKeyAt(path: Path): FileKey? = memScoped {
+    val info = alloc<stat>()
+    if (statusFollowed(path, info) != 0) throw errnoFailure(about = path)
+    info.key()
+}
+
 // nanosleep leaves the time still to sleep when a signal cuts it short, so the pause goes on for just that long.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun sleepMillis(millis: Long): Boolean = memScoped {

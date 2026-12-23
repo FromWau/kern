@@ -443,6 +443,9 @@ internal expect fun tryOsLock(
 @InternalKernApi
 public expect fun fileKeyOrNull(path: Path): FileKey?
 
+/** [fileKeyOrNull], but throwing why the file at [path] could not be looked up; null where the system has no key. */
+internal expect fun fileKeyAt(path: Path): FileKey?
+
 /**
  * What tells one file from another on a machine, as POSIX defines a file's identity: its device and inode. Windows ids
  * are 128 bits, the upper half in [inodeHigh], which is 0 everywhere else.

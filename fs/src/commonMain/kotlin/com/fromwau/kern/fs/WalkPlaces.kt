@@ -7,6 +7,7 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.path.entry
+import com.fromwau.kern.result.getOrNull
 
 /** How a walk opens a folder, as [openFolder] does; a test can stand between. */
 internal typealias FolderOpener = (path: Path, followLast: Boolean, toList: Boolean) -> OpenFolder?
@@ -81,7 +82,7 @@ private class PlacesBelowRoot(
         }
         val names = place.steps().drop(rootPlace.steps().size)
         val top = opener(root, true, toList && names.isEmpty()) ?: error(NONE_HELD)
-        val now = top.placeOrNull()
+        val now = top.closedOnFailure { top.placeOrNull() }
         if (now != null && now != rootPlace) {
             top.close()
             throw FolderMoved(root)
@@ -154,11 +155,14 @@ internal fun WalkLookups.plainPlace(place: Path): Path {
     val first = place.root()
     for (count in names.size downTo 1) {
         val way = names.take(count)
-        val key = keyOrNull(second.withNames(way)) ?: continue
-        return if (keyOrNull(first.withNames(way)) == key) first.withNames(names) else place
+        val key = ownKeyIfTold(second.withNames(way)) ?: continue
+        return if (ownKeyIfTold(first.withNames(way)) == key) first.withNames(names) else place
     }
     return place
 }
+
+// It only chooses how a path is shown, so a lookup that failed is no failure of its own.
+private fun WalkLookups.ownKeyIfTold(path: Path): FileKey? = ownKey(path).getOrNull()?.takeIf { it.tellsFiles() }
 
 /** This [failure] naming its [plainPlace], since an error shows it to the caller. */
 internal fun WalkLookups.plainFailure(failure: Exception): Exception {
@@ -186,7 +190,8 @@ internal fun FolderOpener.openAt(
     val head = place.root().withNames(names.subList(0, known))
     val whole = known == names.size
     val opened = held(head, toList && whole)
-    if (opened.placeOrNull() == head) return if (whole) opened else opened.descend(names.drop(known), toList)
+    val placed = opened.closedOnFailure { opened.placeOrNull() }
+    if (placed == head) return if (whole) opened else opened.descend(names.drop(known), toList)
     opened.close()
     val root = held(place.root(), toList && names.isEmpty())
     return if (names.isEmpty()) root else root.descend(names, toList)

@@ -15,10 +15,12 @@ import com.fromwau.kern.result.getOrNull
  * is asked by though a folder on the way ignores case: a name is spelled as its folder lists it, but one that [root],
  * the real path of the walk's root, leads through as it has it there, which is how the walk spells what is below. A
  * name that may be one of [excluded], or a folder above one, and cannot be told is an error, never taken for another.
+ * With [tellsAll], for a path to leave out, so is any name whose lookup or listing failed in a way that may pass.
  */
 internal class ListedSpelling(
     private val lookups: WalkLookups,
     excluded: Set<Path> = emptySet(),
+    private val tellsAll: Boolean = false,
     root: () -> Path,
 ) {
     private val root: Path by lazy(LazyThreadSafetyMode.NONE, root)
@@ -36,6 +38,18 @@ internal class ListedSpelling(
         isFile: Boolean = false,
     ): Result<Path, FileError.LookupError> {
         if (lookups.tellsListedNames || known != null && place == known) return Ok(place)
+        return try {
+            Ok(spelled(place, known, isFile))
+        } catch (e: NameUntold) {
+            Err(e.error)
+        }
+    }
+
+    private fun spelled(
+        place: Path,
+        known: Path?,
+        isFile: Boolean,
+    ): Path {
         val names = place.steps()
         var spelled = place.root()
         for ((val at = index, val name = value) in names.withIndex()) {
@@ -43,13 +57,20 @@ internal class ListedSpelling(
             val isKnown = root.startsWith(there) || known != null && known.startsWith(there)
             val mayBeExcluded = excludedIn[spelled]?.mayBe(name) == true
             if (!isKnown && (mayBeExcluded || !isFile || at < names.lastIndex)) {
-                val told = nameIn(spelled, name) ?: name.takeUnless { mayBeExcluded } ?: excludedName(spelled, name)
-                spelled = spelled.entry(told ?: return Err(FileError.Inaccessible(there, SystemCause.Other, null)))
+                val listed = try {
+                    nameIn(spelled, name)
+                } catch (e: NameUntold) {
+                    if (tellsAll) throw e
+                    null
+                }
+                val told = listed ?: name.takeUnless { mayBeExcluded } ?: excludedName(spelled, name)
+                val untold = FileError.Inaccessible(there, SystemCause.Other, null)
+                spelled = spelled.entry(told ?: throw NameUntold(untold))
             } else {
                 spelled = there
             }
         }
-        return Ok(spelled)
+        return spelled
     }
 
     /**
@@ -70,7 +91,7 @@ internal class ListedSpelling(
             return same.takeIf { info.type == FileType.Directory || info.links == 1 }
         }
         val isAnother = try {
-            listingOf(folder)?.holdsFileOf(name, keyOf)
+            listingOf(folder).getOrNull()?.holdsFileOf(name, keyOf)
                 ?: excluded.areShownNotToBe(name, lookups.keyOrNull(folder), oneKeyTells = false) {
                     lookups.ownStatusOrNull(folder.entry(it))
                 }
@@ -80,7 +101,7 @@ internal class ListedSpelling(
         return name.takeIf { isAnother }
     }
 
-    /** The name [folder] lists [name] by, or null where that cannot be told. */
+    /** The name [folder] lists [name] by, or null where nothing tells it, and [NameUntold] where a lookup failed. */
     private fun nameIn(
         folder: Path,
         name: OsString,
@@ -90,20 +111,21 @@ internal class ListedSpelling(
             val other = name.inOtherCase()
             if (other == name || lookups.isMissing(folder.entry(other))) return name
         }
-        val listing = listingOf(folder) ?: return null
+        val listing = listingOf(folder).getOrElse { if (it.isLasting()) return null else throw NameUntold(it) }
         val keyOf = { other: OsString -> lookups.keyOrNull(folder.entry(other)) }
         val spelled = listing.toldName(name, keyOf)
         val onWayToRoot = if (root.startsWith(folder)) root.steps().getOrNull(folder.steps().size) else null
         return onWayToRoot?.takeIf { spelled != null && listing.toldName(it, keyOf) == spelled } ?: spelled
     }
 
-    private fun listingOf(folder: Path): FolderNames? {
+    private fun listingOf(folder: Path): Result<FolderNames, FileError.LookupError> {
         // Asked before it is listed, so a change made meanwhile shows the next time.
-        val now = lookups.ownInfo(folder).getOrElse { return null }
-        return listings.of(folder, now) {
-            val entries = lookups.list(folder).getOrElse { return null }
+        val now = lookups.ownInfo(folder).getOrElse { return Err(it) }
+        val names = listings.of(folder, now) {
+            val entries = lookups.list(folder).getOrElse { return Err(it.about(folder)) }
             FolderNames(now, entries.mapTo(mutableSetOf()) { it.nameOrEmpty() })
         }
+        return Ok(names)
     }
 }
 
@@ -113,8 +135,18 @@ internal fun Set<Path>.namesOnTheWay(): Map<Path, ExcludedNames> =
         .groupBy({ it.folderOrDot() }, { it.nameOrEmpty() })
         .mapValues { ExcludedNames(it.value.toSet()) }
 
-/** The key of what is at [path] itself, or null where it has none: a system that numbers no files gives each a 0. */
-internal fun WalkLookups.keyOrNull(path: Path): FileKey? = ownKeyOrNull(path)?.takeIf { it.tellsFiles() }
+/**
+ * The key of what is at [path] itself, or null where it has none or may not be looked up: a system that numbers no
+ * files gives each a 0. Throws [NameUntold] for a lookup that failed otherwise.
+ */
+internal fun WalkLookups.keyOrNull(path: Path): FileKey? =
+    ownKey(path).getOrElse { if (it.isLasting()) null else throw NameUntold(it) }?.takeIf { it.tellsFiles() }
+
+/** The real path of [path], or null where nothing has one, and [NameUntold] where it has one that was not told. */
+internal fun WalkLookups.realOrUntold(path: Path): Path? = realOrNull(path) ?: when (val real = realPath(path)) {
+    is Result.Success -> real.value
+    is Result.Error -> if (real.error.leavesPlaceUntold()) throw NameUntold(real.error) else null
+}
 
 private fun WalkLookups.isMissing(path: Path): Boolean = ownInfo(path).let {
     it is Result.Error && it.error is FileError.NotFound
@@ -124,10 +156,34 @@ private fun WalkLookups.isMissing(path: Path): Boolean = ownInfo(path).let {
 private fun WalkLookups.ownStatusOrNull(path: Path): EntryStatus? = when (val own = ownInfo(path)) {
     is Result.Success -> EntryStatus(own.value, keyOrNull(path) ?: FileKey(device = 0, inode = 0))
     is Result.Error if own.error is FileError.NotFound -> null
-    is Result.Error -> throw NameUntold()
+    is Result.Error -> throw NameUntold(own.error)
 }
 
-private class NameUntold : Exception()
+/** What a place is called was not told, for [error]. */
+internal class NameUntold(val error: FileError.LookupError) : Exception("$error")
+
+/** Whether this says that a path is gone or may not be looked at, so asking again would tell no more. */
+internal fun FileError.isLasting(): Boolean = when (this) {
+    is FileError.NotFound, is FileError.NotADirectory -> true
+    is FileError.Inaccessible -> cause == SystemCause.Denied || cause == SystemCause.NotFound
+    else -> false
+}
+
+/** Whether what failed so may have a real path all the same. Some Windows volumes name none, for other causes. */
+private fun FileError.leavesPlaceUntold(): Boolean = this is FileError.Inaccessible && when (cause) {
+    SystemCause.NameTooLong, SystemCause.TooManyOpenFiles, SystemCause.NoResources, SystemCause.InputOutput,
+    SystemCause.Interrupted, SystemCause.WouldBlock, SystemCause.Busy,
+    -> true
+    else -> false
+}
+
+/** This error told of [path], which the caller knows, rather than of what was looked up for it. */
+internal fun FileError.about(path: Path): FileError.LookupError = when (this) {
+    is FileError.NotFound -> FileError.NotFound(path)
+    is FileError.Inaccessible -> copy(path = path)
+    is FileError.LookupError -> this
+    else -> FileError.Inaccessible(path, SystemCause.Other, null)
+}
 
 internal fun FileKey.tellsFiles(): Boolean = inode != 0L || inodeHigh != 0L
 

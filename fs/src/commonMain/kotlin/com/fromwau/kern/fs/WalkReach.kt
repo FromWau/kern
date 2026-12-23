@@ -8,6 +8,7 @@ import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
@@ -378,9 +379,12 @@ internal class PathReach(
     private val spelling = ListedSpelling(lookups, excluded) { rootPlace }
 
     override fun root(): Result<WalkFolder, FileError> {
-        val real = lookups.realOrNull(root)
-        // Nothing below a root past the limit could be told to be still below it.
-        if (real == null) lookups.tooLongToName(root)?.let { return Err(it) }
+        // Nothing below a root whose place was not told could be told to be still below it, or to be excluded.
+        val real = try {
+            lookups.realOrUntold(root)
+        } catch (e: NameUntold) {
+            return Err(e.error)
+        }
         namesPlaces = real != null
         rootPlace = real ?: root
         return Ok(folder(rootPlace) { lookups.list(root) })
@@ -484,7 +488,11 @@ private class PathWalkFolder(
         val resolved = if (namesPlaces) lookups.resolvedFrom(real, entry) else null
         // A link may spell what it leads to in another case, which only the system can put right.
         val asks = resolved?.let { asksSpelling(it.path, it.info, placeFiles) }
-        val spelled = resolved?.takeIf { asks == true }?.let { lookups.realOrNull(it.path) }
+        val spelled = try {
+            resolved?.takeIf { asks == true }?.let { lookups.realOrUntold(it.path) }
+        } catch (e: NameUntold) {
+            return Followed.Failed(e.error.about(entry))
+        }
         val told = spelled ?: resolved?.path ?: lookups.realOrNull(entry)
         val led = resolved?.let { Ok(it.info) } ?: lookups.info(told ?: entry)
         // A link both before and after the lookup of what it leads to, or else what was read may be a file put there.
@@ -501,7 +509,7 @@ private class PathWalkFolder(
         if (told != null) {
             if (!(asks ?: asksSpelling(told, info, placeFiles))) return Followed.Led(info, told)
             val listed = spelling.of(told, known = place, isFile = info.type != FileType.Directory)
-                .getOrElse { return Followed.Failed(FileError.Inaccessible(entry, SystemCause.Other, null)) }
+                .getOrElse { return Followed.Failed(it.about(entry)) }
             return Followed.Led(info, listed)
         }
         return when (val real = lookups.realPath(entry)) {
@@ -531,12 +539,6 @@ private fun Path.targetEndsInSeparator(): Boolean = try {
     false
 }
 
-/** Why the system names no real path for [path], when that is its length; null for any other reason, or for none. */
-private fun WalkLookups.tooLongToName(path: Path): FileError.LookupError? = when (val real = realPath(path)) {
-    is Result.Success -> null
-    is Result.Error -> real.error.takeIf { it.isTooLong() }
-}
-
 /** The [places] of a path, and those of them, [asGiven], whose last name is the one given, not the one listed. */
 internal class PlacesFound(
     val places: Set<Path>,
@@ -551,16 +553,19 @@ internal fun WalkLookups.placesOf(
     path: Path,
     spelling: ListedSpelling,
 ): Result<PlacesFound, FileError.LookupError> {
+    // Refused first, since a system may fail otherwise on a path holding a NUL.
+    path.refusedPath()?.let { return it }
     val real = realPath(path)
     val held = try {
         placeByFolders(path)
     } catch (e: Exception) {
-        if (real is Result.Error && real.error.isTooLong()) return Err(path.lookupFailure(plainFailure(e)))
+        val failed = if (e is NameUntold) e.error.about(path) else path.lookupFailure(plainFailure(e))
+        if (!failed.isLasting() || real.isTooLong()) return Err(failed)
         null
     }
     if (held == null) {
         return real.map {
-            val spelled = spelling.of(it).getOrElse { _ -> it }
+            val spelled = spelling.of(it).getOrElse { error -> return Err(error) }
             val isSure = tellsListedNames || spelled.nameOrEmpty().isAscii()
             PlacesFound(setOf(it, spelled), asGiven = if (isSure) emptySet() else setOf(spelled))
         }
@@ -571,7 +576,7 @@ internal fun WalkLookups.placesOf(
 private fun WalkLookups.placeByFolders(path: Path): PlacesFound? {
     val opener: FolderOpener = ::openFolder
     val places = Places(opener)
-    val resolved = { realOrNull(path) }
+    val resolved = { realOrUntold(path) }
     val folder = try {
         opener(path, true, false) ?: return null
     } catch (e: Exception) {
@@ -581,33 +586,63 @@ private fun WalkLookups.placeByFolders(path: Path): PlacesFound? {
     if (folder != null) return PlacesFound(setOf(folder.use { places.of(it, resolved) }))
     return opener(path.folderOrDot(), true, false)?.use { above ->
         val name = path.nameOrEmpty()
-        val place = places.of(above) { realOrNull(path.folderOrDot()) }
+        val place = places.of(above) { realOrUntold(path.folderOrDot()) }
         val isLink = above.statusOf(name).info.type == FileType.Symlink
         val at = if (isLink) above.follow(name, place, placeFiles = true, places, resolved).place else place.entry(name)
         at?.let { PlacesFound(setOf(it), asGiven = setOf(it)) }
     }
 }
 
-/** [places] as their folders list them, where that is by another name: each folder is listed once, if it can be. */
-internal fun WalkLookups.spellingsOf(places: Set<Path>): Set<Path> {
+/**
+ * The places [given] has, each with the path the caller gave for it, as their folders list them: each folder is listed
+ * once. One that is gone or may not be listed tells no other name, and any other failure is one about the given path.
+ */
+internal fun WalkLookups.spellingsOf(given: Map<Path, Path>): Result<Set<Path>, FileError.LookupError> {
     val spellings = mutableSetOf<Path>()
-    for ((val folder = key, val inFolder = value) in places.groupBy { it.folderOrDot() }) {
-        val names = inFolder.mapTo(mutableSetOf()) { it.nameOrEmpty() }
-        val listed = try {
-            openFolder(folder, followLast = true, toList = true)?.use { held ->
-                val listing = FolderNames(held.status().info, held.list().toSet())
-                names.flatMap { listing.mayBeNames(it, held::keyOrNull) }
-            } ?: info(folder).getOrNull()?.let { now ->
-                val entries = list(folder).getOrElse { emptyList() }
-                val listing = FolderNames(now, entries.mapTo(mutableSetOf()) { it.nameOrEmpty() })
-                names.flatMap { listing.mayBeNames(it) { name -> keyOrNull(folder.entry(name)) } }
-            }
-        } catch (_: Exception) {
-            null
+    for ((val folder = key, val inFolder = value) in given.entries.groupBy { it.key.folderOrDot() }) {
+        val names = inFolder.mapTo(mutableSetOf()) { it.key.nameOrEmpty() }
+        val direct = namesListed(folder, names)
+        val past = if (direct.isTooLong()) pastLimitFor(folder) else null
+        when (val listed = past?.namesListed(folder, names) ?: direct) {
+            is Result.Success -> listed.value.mapTo(spellings) { folder.entry(it) }
+            is Result.Error -> if (!listed.error.isLasting()) return Err(listed.error.about(inFolder.first().value))
         }
-        listed?.mapTo(spellings) { folder.entry(it) }
     }
-    return spellings
+    return Ok(spellings)
+}
+
+/** Every name [folder] may list for what is there as one of [names]. */
+private fun WalkLookups.namesListed(
+    folder: Path,
+    names: Set<OsString>,
+): Result<List<OsString>, FileError> = try {
+    val held = openedToList(folder)
+    if (held != null) {
+        held.use {
+            val listing = FolderNames(it.status().info, it.list().toSet())
+            Ok(names.flatMap { name -> listing.mayBeNames(name, it::keyOrNull) })
+        }
+    } else {
+        info(folder).flatMap { now ->
+            list(folder).map { entries ->
+                val listing = FolderNames(now, entries.mapTo(mutableSetOf()) { it.nameOrEmpty() })
+                names.flatMap { name -> listing.mayBeNames(name) { keyOrNull(folder.entry(it)) } }
+            }
+        }
+    }
+} catch (e: NameUntold) {
+    Err(e.error)
+} catch (e: Exception) {
+    Err(folder.lookupFailure(plainFailure(e)))
+}
+
+/** The real path [folder] held open to be listed, a part of it at a time where it is too long for one call. */
+private fun WalkLookups.openedToList(folder: Path): OpenFolder? = try {
+    openFolder(folder, followLast = true, toList = true)
+} catch (e: Exception) {
+    if (e.ioCause() != SystemCause.NameTooLong) throw e
+    val opener: FolderOpener = ::openFolder
+    opener.openAt(folder, toList = true)
 }
 
 internal fun Result<*, FileError>.isTooLong(): Boolean = this is Result.Error && error.isTooLong()
