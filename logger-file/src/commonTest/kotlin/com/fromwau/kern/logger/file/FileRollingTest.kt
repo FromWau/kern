@@ -25,6 +25,7 @@ import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkHealth
 import com.fromwau.kern.logger.reportFailuresTo
+import com.fromwau.kern.logger.test.RecordingSink
 import com.fromwau.kern.logger.withRenderingReportsTo
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
@@ -175,10 +176,12 @@ class FileRollingTest {
         for ((val rolling = key, val problem = value) in problems) {
             val sink = FileSink(file, name = "file", rolling = rolling)
             val logger = testLogger()
-            assertEquals(
-                Err(ConfigError.Invalid("file", problem)),
-                logger.configure { it.copy(sinks = listOf(ConfiguredSink(sink))) },
-            )
+            for (configured in listOf(sink, RecordingSink(sink))) {
+                assertEquals(
+                    Err(ConfigError.Invalid("file", problem)),
+                    logger.configure { it.copy(sinks = listOf(ConfiguredSink(configured))) },
+                )
+            }
             logger.close().assertSuccess()
             sink.log(1, 2).assertSuccess()
             sink.close().assertSuccess()

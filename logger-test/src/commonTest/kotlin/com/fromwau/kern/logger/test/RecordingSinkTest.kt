@@ -1,6 +1,9 @@
 package com.fromwau.kern.logger.test
 
 import com.fromwau.kern.logger.BatchSink
+import com.fromwau.kern.logger.CheckedSink
+import com.fromwau.kern.logger.ConfigError
+import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.DropPolicy
 import com.fromwau.kern.logger.FlushError
 import com.fromwau.kern.logger.Flushed
@@ -75,6 +78,38 @@ class RecordingSinkTest {
         assertEquals(5, recording.capacity)
         assertEquals(DropPolicy.Newest, recording.drop)
         assertSame(delegate, recording.delegate)
+    }
+
+    @OptIn(InternalKernApi::class)
+    @Test
+    fun `configure refuses a wrapped sink for the settings it refuses the sink itself for`() {
+        class Checked(override val settingsProblem: String?) : CheckedSink {
+            override val name = "checked"
+
+            override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+        }
+
+        class CheckedBatches(override val settingsProblem: String?) : CheckedSink, BatchSink by Batches()
+
+        class CheckedSending(override val settingsProblem: String?) : SuspendingSink {
+            override val name = "sending"
+            override val batch = 1
+            override val gather = Duration.ZERO
+            override val timeout = 1.seconds
+
+            override suspend fun send(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+        }
+
+        for (sinkWith in listOf(::Checked, ::CheckedBatches, ::CheckedSending)) {
+            val refused = sinkWith("too odd")
+            for (sink in listOf(refused, RecordingSink(refused), RecordingSink(RecordingSink(refused)))) {
+                assertEquals(
+                    Err(ConfigError.Invalid(refused.name, "too odd")),
+                    logger.configure { it.copy(sinks = listOf(ConfiguredSink(sink))) },
+                )
+            }
+            val _ = logger.addOrFail(RecordingSink(RecordingSink(sinkWith(null))))
+        }
     }
 
     @Test

@@ -24,6 +24,7 @@ kotlin {
 
         commonTest.dependencies {
             implementation(project(":fs-test"))
+            implementation(project(":logger-test"))
             implementation(project(":test-support"))
             implementation(project(":result-test"))
             implementation(libs.kotlinx.coroutines.test)

@@ -3,6 +3,7 @@
 package com.fromwau.kern.logger.test
 
 import com.fromwau.kern.logger.BatchSink
+import com.fromwau.kern.logger.CheckedSink
 import com.fromwau.kern.logger.DropPolicy
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogSink
@@ -123,9 +124,18 @@ public fun RecordingSink(delegate: LogSink): RecordingSink = when (delegate) {
     else -> EntryRecordingSink(delegate)
 }
 
-private class EntryRecordingSink(override val delegate: LogSink) : RecordingSink()
+/** What `configure` refuses this sink for, which a sink that wraps it is refused for too. */
+private val LogSink.problem: String? get() = (this as? CheckedSink)?.settingsProblem
 
-private class BatchRecordingSink(override val delegate: BatchSink) : RecordingSink(), BatchSink {
+private class EntryRecordingSink(override val delegate: LogSink) : RecordingSink(), CheckedSink {
+    override val settingsProblem: String?
+        get() = delegate.problem
+}
+
+private class BatchRecordingSink(override val delegate: BatchSink) : RecordingSink(), BatchSink, CheckedSink {
+    override val settingsProblem: String?
+        get() = delegate.problem
+
     override fun writeBatch(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError> =
         record(entries.toList(), config) { delegate.writeBatch(entries, config) }
 
@@ -141,6 +151,9 @@ private class SuspendingRecordingSink(override val delegate: SuspendingSink) : R
 
     override val timeout: Duration
         get() = delegate.timeout
+
+    override val settingsProblem: String?
+        get() = delegate.settingsProblem
 
     // Both supertypes have one, and the logger calls neither for a sink that suspends.
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> =
