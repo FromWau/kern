@@ -64,6 +64,8 @@ in its own `close()`, and your thread may be interrupted. JS and Wasm are the ex
   hook that closes the logger ends too. So it is with a console sink whose pipe is open but never read.
 - Your own output is another matter. A `println`, an error printed for a failed close or the trace of an uncaught
   exception waits for ever on a pipe that nobody reads, and your program with it.
+  On native an uncaught exception writes to both streams: its first words, `Uncaught Kotlin exception:`, go to stdout
+  and the trace to stderr. So a stuck stdout holds up that end even when stderr is read.
 - Each call closes every sink again, even an idle one. Calls that overlap may share one close of a sink and its result.
 
 What `close` waits for:
