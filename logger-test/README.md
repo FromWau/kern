@@ -212,9 +212,8 @@ Each attempt is its own call, so a retried entry shows up once for every try. `a
 `received` work as `awaitEntry()`, `entries` and `received` do on a `TestSink`.
 
 A write that throws is recorded as `Err(SinkError.Dropped(Thrown(e)))`, and a call of a `SuspendingSink` that took too
-long as `Err(SinkError.Dropped(SendTimedOut(timeout)))`. That is how the logger reports them.
-The exception goes on to the logger, so your sink's failure shows in the logger's health exactly as it would without the
-wrapper.
+long as `Err(SinkError.Dropped(SendTimedOut(timeout)))`. That is how the logger reports them. The exception goes on to
+the logger, so your sink's failure shows in the logger's health exactly as it would without the wrapper.
 
 ### Timings to wait for
 
