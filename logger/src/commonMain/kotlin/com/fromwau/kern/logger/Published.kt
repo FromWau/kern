@@ -35,7 +35,7 @@ internal class Published<T>(
     behind: Published<*>? = null,
 ) : StateFlow<T> {
     // Told apart by number, so no equals of the app's runs while a value changes.
-    private class Version<out T>(val number: Long, val value: T)
+    internal class Version<out T>(val number: Long, val value: T)
 
     private val newest = AtomicReference(Version(0, initial))
 
@@ -61,6 +61,19 @@ internal class Published<T>(
             val before = newest.load()
             if (newest.compareAndSet(before, Version(before.number + 1, change(before.value)))) break
         }
+        showNewest()
+    }
+
+    /** What [publish] makes [value] the newest with. Nothing else may change the value in between. */
+    fun prepare(value: T): Version<T> = Version(newest.load().number + 1, value)
+
+    /** Takes no memory and never throws, so that several changes can be made as one, or none of them. */
+    fun publish(prepared: Version<T>) {
+        newest.store(prepared)
+        showNewest()
+    }
+
+    private fun showNewest() {
         // With nobody collecting this costs no more than the change.
         if (collectors.load().isNotEmpty()) showing.ask()
     }

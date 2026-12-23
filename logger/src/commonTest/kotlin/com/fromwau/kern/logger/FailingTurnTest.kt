@@ -134,6 +134,28 @@ class FailingTurnTest {
     }
 
     @Test
+    fun `a line logged in a configure that then fails reaches the sinks that stay`() = runTest {
+        for (turn in 1..2) {
+            val logger = newLogger()
+            val stays = Recorder("stays")
+            val _ = logger.addOrFail(stays)
+            val turns = atomic(0)
+            logger.failAt = {
+                if (it == Logger.Step.CONFIGURING && turns.incrementAndGet() == turn) {
+                    logger.tag("app").i { "meanwhile" }
+                    error("full")
+                }
+            }
+
+            assertFailsWith<IllegalStateException> {
+                val _ = logger.configure { LoggerConfig(listOf(ConfiguredSink(Recorder("never")))) }
+            }
+
+            eventually { stays.messages == listOf("meanwhile") }
+        }
+    }
+
+    @Test
     fun `a sink taken back stays though the logger fails right after`() = runTest {
         val logger = newLogger()
         val sink = Recorder("back", SinkFailure.Retry(10.minutes), failWith = { _, _ -> refused })
