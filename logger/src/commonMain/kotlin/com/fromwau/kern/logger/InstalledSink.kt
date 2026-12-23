@@ -788,14 +788,20 @@ public class InstalledSink internal constructor(
             val _ = whileWaiting {
                 withTimeoutOrNull(timeout) {
                     progress.first {
-                        isSettled(wait.target) || (failureEndsWait && newestFailedWrite > wait.writesBegun)
+                        isSettled(wait.target) || (failureEndsWait && hasFailedSince(wait))
                     }
                 }
             }
         }
         if (isSettled(wait.target)) return null
         foldForCaller()
-        val hasFailed = failureEndsWait && newestFailedWrite > wait.writesBegun
+        return stillPending(hasFailed = failureEndsWait && hasFailedSince(wait))
+    }
+
+    /** Whether a write that began after [wait] failed. */
+    private fun hasFailedSince(wait: Wait): Boolean = newestFailedWrite > wait.writesBegun
+
+    private fun stillPending(hasFailed: Boolean): Pending {
         val failure = if (hasFailed) publishedHealth.value.lastError else null
         return if (failure != null) Pending.GaveUp(queued, failure) else Pending.TimedOut(queued)
     }
@@ -803,18 +809,43 @@ public class InstalledSink internal constructor(
     /**
      * Writes everything [wait] covers on the calling thread, which cannot wait for the worker, until [deadline]; null
      * once it is written or dropped, or why not. A write failing under [SinkFailure.Retry] is tried once more at once;
-     * failing again it ends this, and its entries wait for the worker's next retry. A suspending sink is left to its
-     * worker, which [beginWait] woke, and so is any other when the caller's stack is nearly full.
+     * failing again it ends this, and its entries wait for the worker's next retry. For a suspending sink see
+     * [startSending]. When the caller's stack is nearly full, every sink is left to its worker, which [beginWait] woke.
      */
     internal fun writeHere(wait: Wait, deadline: TimeMark): Pending? =
         if (isSettled(wait.target) || hasRoomToWrite()) writeUnchecked(wait, deadline) else Pending.TimedOut(queued)
 
+    /**
+     * Has the worker of a suspending sink go on here until the send of what [wait] covers waits for something, such as
+     * the network, so that it is under way when the caller returns. Sends that end without waiting are followed by the
+     * next until [deadline], or until one fails under [SinkFailure.Retry]. A send under way before is not waited for.
+     */
+    private fun startSending(wait: Wait, deadline: TimeMark) {
+        try {
+            while (!isSettled(wait.target)) {
+                // A write counts as begun before its send has, which takes the worker's next piece.
+                val hasSent = writesBegun.load() > wait.writesBegun && sending != null
+                if (hasSent && deadline.hasPassedNow() || hasToRetry(wait) || !worker.runNext()) return
+            }
+        } catch (_: Throwable) {
+            // The worker goes on by itself, or the next call puts another in its place.
+            owner.isMendDue = true
+        }
+    }
+
+    /** Whether a write that began after [wait] failed and is to be tried again. */
+    private fun hasToRetry(wait: Wait): Boolean = onFailure is SinkFailure.Retry && hasFailedSince(wait)
+
     /** [writeHere] once there is room, as a second look a call deeper could find too little and lose the queue. */
     private fun writeUnchecked(wait: Wait, deadline: TimeMark): Pending? {
+        if (suspending != null) {
+            startSending(wait, deadline)
+            if (!isSettled(wait.target)) return stillPending(hasFailed = hasToRetry(wait))
+        }
         // TODO: relies on Kotlin/JS and Kotlin/Wasm running on one thread, so nothing else writes at the same moment;
         //  check it again when Kotlin/Wasm gets threads that share objects.
         // The sink's handle before this one may still be calling it.
-        val isBusy = suspending != null || predecessor?.isCompleted == false
+        val isBusy = predecessor?.isCompleted == false
         while (!isSettled(wait.target)) {
             if (isBusy || deadline.hasPassedNow()) return Pending.TimedOut(queued)
             try {
@@ -879,10 +910,11 @@ public class InstalledSink internal constructor(
     }
 
     /**
-     * [startClosing] where a thread cannot wait: writes and closes on this one. For a suspending sink that is left to
-     * [startClosing] itself, behind the caller's back: what it has not sent is reported as pending, goes out while the
-     * program runs, and is dropped at [deadline], since a sink that goes on failing would keep Node running for ever.
-     * Any other sink is left to it too when the caller's stack is nearly full.
+     * [startClosing] where a thread cannot wait: writes and closes on this one. For a suspending sink this only starts
+     * the send, as [startSending] does, and [startClosing] does the rest behind the caller's back: what is not sent yet
+     * is reported as pending, goes out while the program runs, and is dropped at [deadline], since a sink that goes on
+     * failing would keep Node running for ever. Any other sink is left to it too when the caller's stack is nearly
+     * full.
      */
     internal fun closeHere(
         wait: Wait,
@@ -893,6 +925,7 @@ public class InstalledSink internal constructor(
     ): CloseEnd {
         if (suspending != null || isOnCallersStack && !hasRoomToWrite()) {
             requireStackRoom()
+            if (suspending != null && hasRoomToWrite()) startSending(wait, deadline)
             // A wait of its own, as cutting off this one says that nobody gives up on anything any more.
             val rest = Wait(this, wait.target, wait.writesBegun, wait.closeDrops)
             val _ = startClosing(rest, deadline, once, callers)

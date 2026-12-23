@@ -27,8 +27,16 @@ internal class WorkerDispatcher(
     @Volatile
     var hasEnded = false
 
+    // Kept only where no thread can wait: the next piece of the worker itself, and not of the app's code in a send.
+    private var next: Piece? = null
+
     private inner class Piece(private val context: CoroutineContext, private val block: Runnable) : Runnable {
+        private var hasRun = false
+
         override fun run() {
+            if (hasRun) return
+            hasRun = true
+            if (next === this) next = null
             var writer: InstalledSink? = null
             try {
                 writer = currentWriter
@@ -46,11 +54,23 @@ internal class WorkerDispatcher(
 
     override fun dispatch(context: CoroutineContext, block: Runnable) {
         try {
-            behind.dispatch(context, Piece(context, block))
+            val piece = Piece(context, block)
+            if (!hasThreads && isOwnPiece(context)) next = piece
+            behind.dispatch(context, piece)
         } catch (e: Throwable) {
             dispatchFailed(context)
             throw e
         }
+    }
+
+    /**
+     * Runs the worker's next piece here and now rather than when its turn comes; false where it has none, as it waits
+     * for something else. For the one thread there is where none can wait.
+     */
+    fun runNext(): Boolean {
+        val piece = next ?: return false
+        piece.run()
+        return true
     }
 
     /** Called where a piece of the coroutine of [context] could not be dispatched. */
@@ -68,6 +88,10 @@ internal class WorkerDispatcher(
         val interceptor = context[ContinuationInterceptor]
         return interceptor === this || interceptor is SendDispatcher && interceptor.isWorker(context)
     }
+
+    /** Whether the next piece of [context] runs no code of the app's that a send already began. */
+    private fun isOwnPiece(context: CoroutineContext): Boolean =
+        (context[ContinuationInterceptor] as? SendDispatcher)?.hasBegun != true
 }
 
 /** The dispatcher of one send into the sink, which runs on [worker]. */

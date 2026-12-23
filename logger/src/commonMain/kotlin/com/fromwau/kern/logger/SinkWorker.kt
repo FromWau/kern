@@ -81,6 +81,10 @@ internal class SinkWorker(
     private val replaced = Replaced()
     private val stoppedHalfway = StoppedHalfway()
 
+    // Of the worker started last.
+    @Volatile
+    private var dispatcher: WorkerDispatcher? = null
+
     val isAsleep: Boolean
         get() = asleepOn.load() != null
 
@@ -150,6 +154,9 @@ internal class SinkWorker(
         }
     }
 
+    /** Has the worker go on here and now where no thread can wait, as [WorkerDispatcher.runNext] says. */
+    fun runNext(): Boolean = dispatcher?.runNext() == true
+
     /** Starts a worker that counts as asleep on [bed] until it runs, so one whose start fails is replaced as well. */
     private fun launchWorker(bed: Mailbox<Unit>) {
         try {
@@ -162,6 +169,7 @@ internal class SinkWorker(
 
     private fun launchOn(bed: Mailbox<Unit>) {
         val worker = WorkerDispatcher(owner.workerDispatcher(), bed) { replaceStopped(bed) }
+        dispatcher = worker
         val _ = scope.launchWithRoom(worker) {
             try {
                 wokenFrom(bed)
