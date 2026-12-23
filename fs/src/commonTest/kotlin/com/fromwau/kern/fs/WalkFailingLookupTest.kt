@@ -7,6 +7,7 @@ import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.getOrNull
@@ -15,6 +16,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 /** The lookup of a real path, however it is asked for: where one fails, so does the other. */
 private const val REAL_PATH = "realPath"
@@ -166,6 +168,25 @@ class WalkOtherSpellingTest {
     @Test
     fun `a folder above the root that may not be listed lets in nothing excluded by another spelling of the way`() =
         assertUnlistableWayHidesNothingExcluded(dir, FoldedByPath(dir, tellsListedNames = false))
+
+    @Test
+    fun `folders made at one time are told apart in one that may not be listed`() {
+        val folded = FoldedByPath(dir, tellsListedNames = false)
+        val atOneTime = object : WalkLookups by folded {
+            override fun ownInfo(path: Path) = folded.ownInfo(path).map { info ->
+                if (info.type != FileType.Directory) info else info.copy(size = 0, modifiedAt = MADE, changedAt = MADE)
+            }
+        }
+        assertUnlistableWayHidesNothingExcluded(dir, atOneTime)
+        if (SystemLookups.keyOrNull(dir) == null) return println("skipped: files have no key here")
+
+        // For all kern knows a system takes these two for one name, and numbers the folder anew by each.
+        val above = dir / "above"
+        val other = (above / "WUERZEL").also(::createDirectoriesRaw)
+        val lookups = Unlistable(atOneTime, setOf(above, above.realPath().assertSuccess()), keyed = true)
+        val failed = (above / "Würzel").walkTopDownWith(lookups, exclude = setOf(other))
+        assertEquals(other, failed.assertError<FileError.Inaccessible>().path)
+    }
 
     @Test
     fun `no link lets in what is excluded by another spelling of a folder in one that may not be listed`() {
@@ -421,3 +442,6 @@ internal class FoldedByPath(
         followLinks: Boolean,
     ): FileSource = SystemLookups.openFile(listed(if (followLinks) followed(path) else path), followLinks)
 }
+
+/** When each folder was made, as where all are within one tick of the clock. */
+private val MADE = Instant.fromEpochSeconds(1)

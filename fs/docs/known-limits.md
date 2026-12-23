@@ -60,22 +60,28 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   case. A link that spells an ordinary name there in another way can fail too.
 - In a folder you may search but not list, a link to an ordinary name beyond ASCII fails too where neither that name nor
   an excluded one there has an ASCII letter, or where the folder ignores case. On macOS and iOS native it is read in a
-  folder that ignores case, unless it has the size and the times of an excluded file there, or no inode of its own.
+  folder that ignores case, unless it has no inode of its own, or the size and the times of an excluded file there whose
+  name could be the same one: what both have in ASCII at the start and at the end agrees but for case.
+- In a folder above the root that you may search but not list, and that ignores case, the call fails on an `exclude`
+  whose name could in that way be the one on the path to the root, if both folders have one size and one set of times.
+  Two folders made right after each other mostly have the same times on Linux and Android.
 - A file system can heed case, take both forms of an accent for one name and give each its own inode, as sshfs may
   over a case-sensitive macOS volume. In a folder you may not list, a link by the other form of an excluded name is then
-  a failure by its size and times, and so is one to another name beyond ASCII with the same size and times where either
-  name has a combining accent. A link by the other form is read all the same while the file is written, or where the
+  a failure by its size and times, and so is one to another such name with the same size and times where either name has
+  a combining accent. A link by the other form is read all the same while the file is written, or where the
   forms differ in no combining accent, as for Hangul syllables and their jamo, or the Ångström sign and `Å`.
 - On macOS a network file system may give a spelling an inode of its own. An excluded file there that is written during
   the walk, in a folder you may not list, can then be read through a link that spells it in another way.
-- `exclude` can spell a name in any way its folder takes, a short name such as `PROGRA~1` too, where the inode tells which
-  listed one it is. Where none does, as on such a file system, ASCII case still tells. Of a name beyond ASCII case tells
-  only where the folder ignores ASCII case and both spellings have one size and one set of times. Otherwise the call
-  fails with `Inaccessible`.
+- With the exceptions below, `exclude` can spell a name in any way its folder takes, a short name such as `PROGRA~1`
+  too, where the inode tells which listed one it is. Where none does, as on such a file system, ASCII case still tells.
+  Of a name beyond ASCII case tells only where the folder ignores ASCII case and both spellings have one size and one
+  set of times. Otherwise the call fails with `Inaccessible`.
 - A name that its folder takes but does not list, as `.snapshot` on some file systems, is taken for a hidden entry. It is
-  a failure where the name has a `~` or goes beyond ASCII, and no listed entry has its inode. Where files have no
-  inode, or for another hard link in a folder you may not list, a link by a short name without a `~` can read what is
-  excluded.
+  a failure where the name has a `~` or goes beyond ASCII, and no listed entry has its inode. A short name without a
+  `~` is not told where files have no inode or one for each spelling: `exclude` by it leaves nothing out, and a link by
+  it can read what is excluded. So can such a link to another hard link in a folder you may not list.
+- In a folder that heeds case, `exclude` by a short name without a `~` leaves nothing out. NTFS on Linux heeds case, and
+  a short name there can be set by hand to one without a `~`.
 - Where a folder above the root may be searched but not listed, `exclude` can spell the root in another way if both have
   one inode. The call fails with `Inaccessible` where they may be one and nothing tells, as where files have no inode.
 - Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,

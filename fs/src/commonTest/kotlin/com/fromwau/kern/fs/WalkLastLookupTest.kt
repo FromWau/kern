@@ -42,7 +42,8 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
         hidden: Set<String> = emptySet(),
         hasKeys: Boolean = true,
         heeding: Set<Path> = emptySet(),
-    ): WalkLookups = NamedByLastLookup(dir, holds, unlistable, aliases, hidden, hasKeys, heeding)
+        numberedAs: ((String) -> String)? = null,
+    ): WalkLookups = NamedByLastLookup(dir, holds, unlistable, aliases, hidden, hasKeys, numberedAs, heeding)
 
     private val canHold = foldersHeldOpen || !holds
 
@@ -138,6 +139,78 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     }
 
     @Test
+    fun `a short name in a folder that heeds case leaves out what it is for or fails`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        val short = mapOf("LONGNA~1" to "Long name", "ROOT~1" to "Root")
+        val left = below("Root/") - below("Root/Long name/")
+        val exclude = setOf(root / "LONGNA~1")
+        val heeding = setOf(above, root)
+        if (anyLinkTargetHere) {
+            links.make(root / "toShort", Path("LONGNA~1/F"))
+            links.make(root / "toLong", Path("Long name/F"))
+        }
+        val keyless = system(aliases = short, hasKeys = false, heeding = heeding)
+        val failed = read(keyless, Symlinks.Inside, exclude).assertError<FileError.Inaccessible>()
+        assertEquals(exclude.single(), failed.path)
+        if (anyLinkTargetHere) {
+            val steps = root.walkTopDownWith(keyless, exclude = setOf(root / "Long name")).assertSuccess().toList()
+            assertEquals(1, steps.count { it is Result.Error }, "the link by the short name")
+        }
+        if (!hasKeys) return println(NO_KEYS)
+        val lookups = system(aliases = short, heeding = heeding)
+        assertReads(left, exclude, lookups)
+        assertReads(below("Root/"), setOf(root / "NONE~1"), lookups)
+        for ((val from = first, val path = second) in listOf("ROOT~1" to "Root", "Root" to "ROOT~1")) {
+            for (name in listOf("LONGNA~1", "Long name")) {
+                val read = read(lookups, Symlinks.Inside, setOf(above / path / name), from = above / from)
+                assertEquals(Ok(left), read, "$from without $path/$name")
+            }
+        }
+    }
+
+    @Test
+    fun `where only ASCII case keeps a key another name for what is excluded fails in a folder that is not listed`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!hasKeys) return println(NO_KEYS)
+        val names = mapOf(
+            "Übungsblatt" to "ÜBUNGS~1",
+            "Café bar one" to "CAFÉBA~1",
+            "Übungsblatt.text" to "ÜBUNGS~1.TEX",
+            "Übung" to "ÜBUNG.",
+            "Ähre" to "Ähre. ",
+        )
+        for ((val name = key, val other = value) in names) {
+            createDirectoriesRaw(above / name)
+            (above / name / "F").writeRaw(name)
+            for ((val from = first, val excluded = second) in listOf(name to other, other to name)) {
+                val lookups = system(setOf(above), mapOf(other to name), numberedAs = { it.asciiLowercase() })
+                val exclude = above / excluded / "F"
+                val failed = read(lookups, Symlinks.Inside, setOf(exclude), from = above / from)
+                assertEquals(exclude, failed.assertError<FileError.Inaccessible>().path, "$from without $exclude")
+            }
+        }
+    }
+
+    @Test
+    fun `a listed name with a tilde is left out as itself where its folder heeds case`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (ignoresCaseIn(dir)) return println("skipped: names differing in case are one file here")
+        val listed = (root / "Longna~1").writeRaw("Root/Longna~1")
+        val all = below("Root/") + "Root/Longna~1"
+        for (keyed in listOf(hasKeys, false)) {
+            val lookups = system(hasKeys = keyed, heeding = setOf(root))
+            assertReads(all - "Root/Longna~1", setOf(listed), lookups)
+        }
+        if (!hasKeys) return println(NO_KEYS)
+        val lookups = system(aliases = mapOf("LONGNA~1" to "Long name"), heeding = setOf(root))
+        assertReads(all - below("Root/Long name/"), setOf(root / "LONGNA~1"), lookups)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        links.make(root / "toShort", Path("LONGNA~1/F"))
+        val linked = system(aliases = mapOf("LONGNA~1" to "Long name"), heeding = setOf(root))
+        assertReads(all - below("Root/Long name/"), setOf(root / "Long name"), linked)
+    }
+
+    @Test
     fun `a link by a short name of an excluded hard link reads nothing or fails`() {
         if (!canHold) return println(NO_FOLDER_HELD)
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
@@ -229,16 +302,35 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     }
 
     @Test
-    fun `whatever is spelled in whatever case nothing excluded is read and all else is`() = assertReadsWhatIsLeft(1)
+    fun `links followed inside read nothing excluded by any spelling`() =
+        assertReadsWhatIsLeft(1, listOf(Symlinks.Inside), mayListAbove = true)
 
     @Test
-    fun `whatever is spelled in another case nothing excluded is read and all else is`() = assertReadsWhatIsLeft(2)
+    fun `links followed inside read nothing excluded by any spelling below an unlistable folder`() =
+        assertReadsWhatIsLeft(2, listOf(Symlinks.Inside), mayListAbove = false)
 
     @Test
-    fun `however a name is spelled nothing excluded is read and all else is`() = assertReadsWhatIsLeft(3)
+    fun `links followed anywhere read nothing excluded by any spelling`() =
+        assertReadsWhatIsLeft(3, listOf(Symlinks.Anywhere), mayListAbove = true)
+
+    @Test
+    fun `links followed anywhere read nothing excluded by any spelling below an unlistable folder`() =
+        assertReadsWhatIsLeft(4, listOf(Symlinks.Anywhere), mayListAbove = false)
+
+    @Test
+    fun `a walk that follows no link reads nothing excluded by any spelling`() =
+        assertReadsWhatIsLeft(5, listOf(Symlinks.AsLinks, Symlinks.NoLinks), mayListAbove = true)
+
+    @Test
+    fun `a walk that follows no link reads nothing excluded by any spelling below an unlistable folder`() =
+        assertReadsWhatIsLeft(6, listOf(Symlinks.AsLinks, Symlinks.NoLinks), mayListAbove = false)
 
     /** That walks of a tree whose links, root and excluded paths [seed] spells read each file that is not excluded. */
-    private fun assertReadsWhatIsLeft(seed: Int) {
+    private fun assertReadsWhatIsLeft(
+        seed: Int,
+        modes: List<Symlinks>,
+        mayListAbove: Boolean,
+    ) {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         if (!hasKeys) return println(NO_KEYS)
         if (!canHold) return println(NO_FOLDER_HELD)
@@ -256,13 +348,13 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
             val way = if (random.nextBoolean()) Path("..") else above
             links.make(root / "l$at", way / respelled(target))
         }
+        val unlistable = if (mayListAbove) emptySet() else setOf(above)
         val aliases = SHORT_NAMES.entries.associate { it.value to it.key }
         repeat(WALKS) {
-            val unlistable = if (random.nextInt(3) == 0) setOf(above) else emptySet()
             val excluded = List(random.nextInt(1, 4)) { targets.random(random) }
             val exclude = excluded.map { above / respelled(it) }.toSet()
             val from = above / respelled("Root")
-            val symlinks = Symlinks.entries.random(random)
+            val symlinks = modes.random(random)
             val reached = if (symlinks == Symlinks.Anywhere) linked + "Root" else listOf("Root")
             val expected = FILES.filter { it.isIn(reached) && !it.isIn(excluded) }.toSet()
 
@@ -275,7 +367,7 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
 
     private companion object {
         const val LINKS = 10
-        const val WALKS = 8
+        const val WALKS = 6
         const val NO_KEYS = "skipped: files have no key here"
         val FILES = listOf(
             "Root/in/Cafe", "Root/in/Open", "Root/in/Zoë", "Root/in/é", "Root/more/Cafe", "Root/Long name/F",

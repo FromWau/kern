@@ -162,9 +162,9 @@ internal class HeldReach(
     override fun root(): Result<WalkFolder, FileError> = try {
         val opened = opener(root, true, true) ?: error(NONE_HELD)
         val folder = opened.closedOnFailure {
-            val told = places.of(opened) { lookups.realOrNull(root) }
-            places = opener.placesFor(root, opened, told)
-            val place = spelled(told).getOrElse { throw NameUntold(it) }
+            val real = places.of(opened) { lookups.realOrNull(root) }
+            places = opener.placesFor(root, opened, real)
+            val place = spelled(real).getOrElse { throw NameUntold(it) }
             places = places.withRootAt(place)
             spelling.knows(place)
             held(root, opened, place)
@@ -198,7 +198,7 @@ internal class HeldReach(
     /** [place], as the system names it now, by the names the excluded ones have, so none is reached by another. */
     fun spelled(place: Path): Result<Path, FileError.LookupError> {
         if (excluded.places.isEmpty()) return Ok(place)
-        return spelling.of(place, FoldersHeld(lookups, places), everyName = false)
+        return spelling.of(place, FoldersHeld(lookups, places), AskedNames.BesideSpelled)
     }
 
     // A link's file is opened where the link was seen to lead, so one pointed elsewhere since is not followed there.
@@ -356,7 +356,7 @@ internal class PathReach(
             return Err(e.error)
         }
         namesPlaces = real != null
-        rootPlace = spelled(real ?: root, everyName = false).getOrElse { return Err(it.about(root)) }
+        rootPlace = spelled(real ?: root, AskedNames.BesideSpelled).getOrElse { return Err(it.about(root)) }
         spelling.knows(rootPlace)
         return Ok(folder(rootPlace) { lookups.list(root) })
     }
@@ -382,12 +382,11 @@ internal class PathReach(
     /** The real path [place] as this walk spells it, the rest as [ListedSpelling.of] takes it. */
     fun spelled(
         place: Path,
+        asks: AskedNames = AskedNames.Every,
         known: Path? = null,
-        everyName: Boolean = true,
-        isFile: Boolean = false,
         failsUntold: Boolean = false,
     ): Result<Path, FileError.LookupError> =
-        if (lookups.tellsListedNames) Ok(place) else spelling.of(place, folders, known, everyName, isFile, failsUntold)
+        if (lookups.tellsListedNames) Ok(place) else spelling.of(place, folders, asks, known, failsUntold)
 
     override fun openFile(file: SeenFile): Result<FileSource, FileError> =
         file.openUnless(lookups) { file.movedError() }
@@ -398,9 +397,9 @@ internal class PathReach(
         if (!namesPlaces) return null
         val now = lookups.realPath(path).getOrElse { return it }
         val still = if (viaLink) {
-            spelled(now, isFile = true).map(mayRead)
+            spelled(now, AskedNames.ButTheLast).map(mayRead)
         } else {
-            now.isStill(checkNotNull(place), isFile = true)
+            now.isStill(checkNotNull(place), AskedNames.ButTheLast)
         }
         return if (still.getOrElse { return it.about(path) }) null else FileError.FolderReplaced(folder())
     }
@@ -425,11 +424,11 @@ internal class PathReach(
     /** Whether this real path, asked for now, is [place], as this walk spells it, or why that cannot be told. */
     private fun Path.isStill(
         place: Path,
-        isFile: Boolean = false,
+        asks: AskedNames = AskedNames.Every,
     ): Result<Boolean, FileError.LookupError> {
         if (inOneForm() == place.inOneForm()) return Ok(true)
         // Spelled as asked for where a lookup failed, it would look like another place.
-        return spelled(this, known = place, isFile = isFile, failsUntold = true)
+        return spelled(this, asks, known = place, failsUntold = true)
             .map { it.inOneForm() == place.inOneForm() }
     }
 
@@ -472,8 +471,8 @@ private class PathWalkFolder(
         } catch (e: NameUntold) {
             return Followed.Failed(e.error.about(entry))
         }
-        val told = spelled ?: resolved?.path ?: lookups.realOrNull(entry)
-        val led = resolved?.let { Ok(it.info) } ?: lookups.info(told ?: entry)
+        val target = spelled ?: resolved?.path ?: lookups.realOrNull(entry)
+        val led = resolved?.let { Ok(it.info) } ?: lookups.info(target ?: entry)
         // A link both before and after the lookup of what it leads to, or else what was read may be a file put there.
         if (!lookups.isLink(entry).getOrElse { return Followed.Failed(it) }) return Followed.Changed
         val info = when (led) {
@@ -485,9 +484,10 @@ private class PathWalkFolder(
         if (resolved == null && info.type != FileType.Directory && entry.targetEndsInSeparator()) {
             return Followed.Dangling
         }
-        if (told != null) {
-            if (!(asks ?: asksSpelling(told, info, placeFiles))) return Followed.Led(info, told)
-            val listed = reachedBy.spelled(told, known = place, isFile = info.type != FileType.Directory)
+        if (target != null) {
+            if (!(asks ?: asksSpelling(target, info, placeFiles))) return Followed.Led(info, target)
+            val names = if (info.type == FileType.Directory) AskedNames.Every else AskedNames.ButTheLast
+            val listed = reachedBy.spelled(target, names, known = place)
                 .getOrElse { return Followed.Failed(it.about(entry)) }
             return Followed.Led(info, listed)
         }
@@ -551,10 +551,10 @@ internal fun WalkLookups.foldersFrom(root: Path): FoldersFrom {
     }
 }
 
-/** A real path, and the part of it, [told], whose names are the system's own rather than the ones it was asked by. */
+/** A real path, and the part of it, [bySystem], whose names are the system's own, not the ones it was asked by. */
 private class PlaceFound(
     val place: Path,
-    val told: Path,
+    val bySystem: Path,
 )
 
 /**
@@ -575,10 +575,10 @@ internal fun WalkLookups.placeOf(
         if (!failed.isLasting() || realPath(path).isTooLong()) return Err(failed)
         null
     }
-    val found = held ?: realPath(path).getOrElse { return Err(it) }.let { PlaceFound(it, told = it) }
+    val found = held ?: realPath(path).getOrElse { return Err(it) }.let { PlaceFound(it, bySystem = it) }
     if (tellsListedNames) {
-        spelling.knows(found.told)
-        if (found.told == found.place) return Ok(found.place)
+        spelling.knows(found.bySystem)
+        if (found.bySystem == found.place) return Ok(found.place)
     }
     return try {
         spelling.of(found.place, folders())
@@ -597,13 +597,13 @@ private fun WalkLookups.placeByFolders(path: Path): PlaceFound? {
         if (e.ioCause() != SystemCause.NotFound) throw e
         null
     }
-    if (folder != null) return folder.use { places.of(it, resolved) }.let { PlaceFound(it, told = it) }
+    if (folder != null) return folder.use { places.of(it, resolved) }.let { PlaceFound(it, bySystem = it) }
     return opener(path.folderOrDot(), true, false)?.use { above ->
         val name = path.nameOrEmpty()
         val place = places.of(above) { realOrUntold(path.folderOrDot()) }
         val isLink = above.statusOf(name).info.type == FileType.Symlink
         val at = if (isLink) above.follow(name, place, placeFiles = true, places, resolved).place else place.entry(name)
-        at?.let { PlaceFound(it, told = it.folderOrDot()) }
+        at?.let { PlaceFound(it, bySystem = it.folderOrDot()) }
     }
 }
 

@@ -53,6 +53,16 @@ class WalkExcludedNamesTest {
     }
 
     @Test
+    fun `a folder that heeds case is listed once more for all the excluded names with a tilde`() {
+        if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
+        val excluded = List(20) { (big / "Notes$it~").writeRaw("x") }.toSet()
+        (big / "open").writeRaw("x")
+
+        assertEquals(setOf(Path("big/open")), filesWithout(excluded))
+        assertEquals(2, lists, "one for the excluded files and one to walk it")
+    }
+
+    @Test
     fun `a folder is listed once for all the links to hard links of excluded files in it`() {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val excluded = List(20) { (big / "Secret$it").writeRaw("x") }
