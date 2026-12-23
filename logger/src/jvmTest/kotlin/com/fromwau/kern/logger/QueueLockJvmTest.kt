@@ -1,58 +1,93 @@
 package com.fromwau.kern.logger
 
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.system.exitProcess
 import kotlin.test.Test
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.seconds
 
-class QueueLockJvmTest {
+private const val DROPPED = "failed reallocation of scalar replaced objects"
+
+/**
+ * Fails inside a [QueueLock] the way the JVM does on a full heap where the JIT had left out an object and must make it
+ * after all: the method ends with none of its `finally` blocks run.
+ */
+internal object DroppedFrameProgram {
+    private class Kept(val lock: Any, val number: Long)
+
     private val lock = QueueLock()
 
-    /** Starts [waiting] while the lock is held, interrupts it as it waits for the lock, and gives the lock back. */
-    private fun interruptWhileWaiting(waiting: Thread) {
-        lock.withLock {
-            waiting.start()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (waiting.state != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) Thread.onSpinWait()
-            waiting.interrupt()
-            // Taken off the thread as it looks for the lock again.
-            while (waiting.isInterrupted && System.nanoTime() < deadline) Thread.onSpinWait()
-            assertFalse(waiting.isInterrupted, "the waiting thread never saw the interrupt")
+    @JvmField
+    var isRare: Boolean = false
+
+    @JvmField
+    var kept: Any? = null
+
+    @JvmField
+    var rareCalls: Long = 0
+
+    @JvmStatic
+    fun underLock(number: Long): Long = lock.withLock {
+        val left = Kept(lock, number)
+        // Never taken while the JIT watches, so it compiles neither this nor the object only this needs.
+        if (isRare) {
+            kept = left
+            rareCalls++
         }
-        waiting.join(5_000)
+        left.number + rareCalls
     }
 
-    @Test
-    fun `a thread interrupted as it waits for the lock keeps its interrupt`() {
-        val isInterrupted = AtomicBoolean()
-
-        interruptWhileWaiting(thread(start = false) { lock.withLock { isInterrupted.set(Thread.interrupted()) } })
-
-        assertTrue(isInterrupted.get(), "the interrupt is lost")
-    }
-
-    @Test
-    fun `the lock is given back when setting the interrupt again fails`() {
-        val fails = AtomicBoolean()
-        val waiting = object : Thread({ lock.withLock { } }) {
-            override fun interrupt() {
-                if (currentThread() === this) {
-                    fails.set(true)
-                    throw StackOverflowError()
-                }
-                super.interrupt()
+    /** Returns what keeps the heap full. */
+    private fun fillHeap(): Any? {
+        var held: Array<Any?>? = null
+        var size = 1 shl 20
+        while (size >= 16) {
+            try {
+                held = arrayOf(held, ByteArray(size))
+            } catch (_: OutOfMemoryError) {
+                size /= 4
             }
         }
-        waiting.setUncaughtExceptionHandler { _, _ -> }
+        while (true) {
+            try {
+                held = arrayOf(held)
+            } catch (_: OutOfMemoryError) {
+                return held
+            }
+        }
+    }
 
-        interruptWhileWaiting(waiting)
+    @JvmStatic
+    fun main(args: Array<String>) {
+        var sum = 0L
+        repeat(2_000_000) { sum += underLock(it.toLong()) }
+        // The JIT compiles beside this.
+        Thread.sleep(500)
+        repeat(2_000_000) { sum += underLock(it.toLong()) }
+        var full = fillHeap()
+        isRare = true
+        val thrown = try {
+            sum += underLock(1)
+            null
+        } catch (e: OutOfMemoryError) {
+            e
+        }
+        val wasFull = full != null
+        full = null
+        val other = thread(isDaemon = true) { lock.withLock { rareCalls++ } }
+        other.join(5_000)
+        println("$wasFull, ${thrown?.message?.substringAfter(": ")}, ${if (other.isAlive) "taken" else "free"}")
+        exitProcess(if (sum == 0L) 1 else 0)
+    }
+}
 
-        assertTrue(fails.get(), "the interrupt was never set again")
-        val taken = CountDownLatch(1)
-        val _ = thread(isDaemon = true) { lock.withLock { taken.countDown() } }
-        assertTrue(taken.await(5, TimeUnit.SECONDS), "the lock is never given back")
+class QueueLockJvmTest {
+    @Test
+    fun `the lock is given back where a full heap ends a method without its finally`() {
+        val program = listOf(DroppedFrameProgram::class.java.name)
+
+        val output = outputsOf(listOf(program), heap = "64m", limit = 60.seconds, withStandardError = false).single()
+
+        assertEquals("true, $DROPPED, free", output?.trim())
     }
 }
