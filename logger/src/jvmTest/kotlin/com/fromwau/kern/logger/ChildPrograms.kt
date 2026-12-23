@@ -15,20 +15,21 @@ internal const val DID_NOT_END = "the program did not end"
 internal const val SHORT_STACK = 100_000L
 
 /**
- * Runs [programs], each a main class and its arguments, side by side in JVMs of their own with at most [heap] of memory.
- * Returns what each printed, in the same order and with `\n` as its line break, or null for one that had to be ended
- * after [limit].
+ * Runs [programs], each a main class and its arguments, side by side in JVMs of their own with [jvmArgs] and at most
+ * [heap] of memory. Returns what each printed, in the same order and with `\n` as its line break, or null for one that
+ * had to be ended after [limit].
  */
 internal fun outputsOf(
     programs: List<List<String>>,
     heap: String,
     limit: Duration,
     withStandardError: Boolean = true,
+    jvmArgs: List<String> = emptyList(),
 ): List<String?> {
     val children = programs.map { program ->
         val output = File.createTempFile("kern-logger", ".txt")
         val arguments = program.drop(1).toTypedArray()
-        val builder = ProcessBuilder(javaCommand(program.first(), *arguments, jvmArgs = listOf("-Xmx$heap")))
+        val builder = ProcessBuilder(javaCommand(program.first(), *arguments, jvmArgs = jvmArgs + "-Xmx$heap"))
             .redirectOutput(output)
         val _ = if (withStandardError) {
             builder.redirectErrorStream(true)

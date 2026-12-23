@@ -467,11 +467,14 @@ class ColdStackOverflowJvmTest {
     private fun lastLinesOf(programs: List<List<String>>): Map<List<String>, String> =
         programs.chunked(PROCESSES).flatMap { some -> some.zip(lastLinesOfSome(some)) }.toMap()
 
-    // Standard error may get a stack trace at every level, millions of lines.
-    private fun lastLinesOfSome(programs: List<List<String>>): List<String> =
-        outputsOf(programs, heap = "256m", limit = 60.seconds, withStandardError = false).map { output ->
-            output?.trimEnd()?.lines()?.last() ?: DID_NOT_END
-        }
+    private fun lastLinesOfSome(programs: List<List<String>>): List<String> = outputsOf(
+        programs,
+        heap = "256m",
+        limit = 60.seconds,
+        withStandardError = false,
+        // Standard error may get one at every level: whole ones are 600 MB, which take two cores 20 seconds.
+        jvmArgs = listOf("-XX:MaxJavaStackTraceDepth=20"),
+    ).map { output -> output?.trimEnd()?.lines()?.last() ?: DID_NOT_END }
 
     private companion object {
         const val PROCESSES = 4
