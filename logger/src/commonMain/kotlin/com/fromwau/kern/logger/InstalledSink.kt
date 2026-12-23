@@ -1179,7 +1179,7 @@ public class InstalledSink internal constructor(
         val left = batch.retryAt?.let { -it.elapsedNow() } ?: return
         val limit = drainingDeadline()?.let { minOf(left, -it.elapsedNow()) } ?: left
         sleep(bed) {
-            val _ = withTimeoutOrNull(limit) {
+            withinBackoff(limit) {
                 while (wakes.load() == batch.wakesBefore && asleepOn.load() === bed) bed.receive()
             }
         }

@@ -193,6 +193,10 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
   once and report its entries as not written. After `close` it goes on sending in the background until `timeout` is
   over. Then what is left is dropped and counted: the next flush reports it, and every later close as `Lost`. So a
   server that never answers keeps Node running no longer than that and the one call still under way.
+- A Node.js program that ends without a `close` can lose what a sink failed to write. The backoff of a `Retry` sink
+  does not keep the program running, so one with a dead server still ends, and with it go the failed entries and those
+  queued behind them, without a report. Entries a `SuspendingSink` still gathers and a send under way do keep it
+  running. End your main with `Log.awaitClosed()` or `Log.close()` to have the sinks try again for up to `timeout`.
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 
 ## On an interrupted thread
