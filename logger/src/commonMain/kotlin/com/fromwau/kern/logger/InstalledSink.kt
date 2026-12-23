@@ -1844,8 +1844,11 @@ public class InstalledSink internal constructor(
 
     /** Answers [request], whose close [thrown] ended halfway, so that nobody waits for it and the next is made. */
     private fun endBrokenClose(request: CloseRequest, thrown: Throwable) {
+        // Made first: where the memory has no room for it, the next round finds this close still running.
+        owner.failAt?.invoke(Logger.Step.ANSWERING)
+        val outcome = CloseOutcome.Closed(Err(SinkError.Dropped(Thrown(thrown))))
         endRunning(request)
-        request.outcome.value = CloseOutcome.Closed(Err(SinkError.Dropped(Thrown(thrown))))
+        request.outcome.value = outcome
     }
 
     /** Takes the close asked for, which nobody then changes or joins any more. */

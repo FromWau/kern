@@ -139,6 +139,7 @@ public class Logger {
         TAKEN_BACK,
         WATCHED,
         HELD,
+        ANSWERING,
     }
 
     /** Runs in a log call after it joined the list in force, before it offers, so a test can change the list then. */

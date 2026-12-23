@@ -800,6 +800,16 @@ class FailedLogCallTest {
 
     @Test
     fun `a close that breaks off is answered at once and the next one closes the sink`() = runTest {
+        assertAnswersBrokenClose(Logger.Step.FAILED)
+    }
+
+    @Test
+    fun `a close that breaks off is answered though its first answer fails too`() = runTest {
+        assertAnswersBrokenClose(Logger.Step.FAILED, Logger.Step.ANSWERING)
+    }
+
+    /** Fails once at each of [steps], the first of which is in the worker's close once the sink's own has failed. */
+    private suspend fun assertAnswersBrokenClose(vararg steps: Logger.Step) {
         val closes = atomic(0)
         val sink = object : LogSink {
             override val name = "closing"
@@ -809,8 +819,13 @@ class FailedLogCallTest {
             override fun close(): EmptyResult<SinkError> = if (closes.incrementAndGet() == 1) Err(refused) else Ok(Unit)
         }
         val _ = logger.addOrFail(sink)
-        // Runs in the worker's close, once the sink's own has failed.
-        failOnceAt(Logger.Step.FAILED)
+        val due = atomic(steps.toSet())
+        logger.failAt = { step ->
+            if (step in due.value) {
+                due.value -= step
+                throw RanOut()
+            }
+        }
 
         (val closed = value, val took = duration) =
             TimeSource.Monotonic.measureTimedValue { logger.awaitClosed(5.seconds) }
@@ -818,6 +833,7 @@ class FailedLogCallTest {
         val error = assertIs<Err<CloseError>>(closed).error.errors.getValue("closing").single()
         assertIs<RanOut>(assertIs<Thrown>(assertIs<SinkError.Dropped>(error).error).throwable)
         assertTrue(took < 3.seconds, "the close took $took")
+        assertEquals(emptySet(), due.value)
         assertEquals(Ok(Unit), logger.awaitClosed())
         assertEquals(2, closes.value)
     }
