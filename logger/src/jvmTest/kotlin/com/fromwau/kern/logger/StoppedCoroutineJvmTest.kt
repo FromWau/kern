@@ -51,7 +51,7 @@ class StoppedCoroutineJvmTest {
     }
 
     @Test
-    fun `a failure of the library names the innermost scope the coroutine was in`() = runTest {
+    fun `a failure of the library is an Error and names the innermost scope the coroutine was in`() = runTest {
         val stopped = CopyOnWriteArrayList<Job?>()
         val failing = FailingAfterPiece()
         val scope = CoroutineScope(SupervisorJob() + TaskFailures {} + failing)
