@@ -66,7 +66,7 @@ internal sealed interface Offered {
 
     /** In line for room, which [EntryQueue.awaitRoom] waits for. */
     class Waiting(
-        val entry: LogEntry,
+        val node: EntryQueue.Node,
         val thread: ParkableThread,
         val max: Duration,
         val takesBefore: Long,
@@ -76,7 +76,8 @@ internal sealed interface Offered {
             private set
 
         /** When the entry was logged. */
-        val time: Instant = entry.timestamp
+        val time: Instant
+            get() = node.entry.timestamp
 
         /** Whether the wait ended without room, and the entry is not in line any more. */
         var isOutOfLine: Boolean = false
@@ -175,7 +176,7 @@ internal class EntryQueue(
             if (waiting < capacity) return add(node)
             val getsInLine = behindOwn || !isStuck && mayWait && callerMayWait()
             if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(node)
-            Offered.Waiting(entry, currentParkableThread(), drop.max, takes).also { callers.addLast(it) }
+            Offered.Waiting(node, currentParkableThread(), drop.max, takes).also { callers.addLast(it) }
         }
     }
 
@@ -189,7 +190,7 @@ internal class EntryQueue(
                     callers.remove(caller)
                     caller.isOutOfLine = true
                     if (!left.isPositive() && takes == caller.takesBefore) isStuck = true
-                    return replaceWith(Node(caller.entry))
+                    return replaceWith(caller.node)
                 }
             }
             caller.thread.park(left)
@@ -285,7 +286,7 @@ internal class EntryQueue(
         }
         while (true) {
             val caller = callers.firstOrNull() ?: break
-            val outcome = dropAtEnd(caller.entry)
+            val outcome = dropAtEnd(caller.node.entry)
             val _ = callers.removeFirst()
             caller.goOn(outcome)
             dropped++
@@ -357,7 +358,7 @@ internal class EntryQueue(
     private fun admitCallers() {
         while (waiting < capacity) {
             val caller = callers.firstOrNull() ?: return
-            val outcome = add(Node(caller.entry))
+            val outcome = add(caller.node)
             val _ = callers.removeFirst()
             caller.goOn(outcome)
         }
@@ -401,7 +402,8 @@ internal class EntryQueue(
         return oldest
     }
 
-    private class Node(
+    /** An entry's place in its line. */
+    class Node(
         val entry: LogEntry,
     ) {
         /** Set as it is queued. */
