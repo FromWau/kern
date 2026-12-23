@@ -3,13 +3,13 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.onError
-import java.io.File
-import java.util.concurrent.TimeUnit
+import com.fromwau.kern.test.support.javaCommand
+import com.fromwau.kern.test.support.runToEnd
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertContains
-import kotlin.test.assertTrue
+import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.seconds
 
 /** A program with the hooks of `docs/shutdown.md` and a sink too slow to write before the program ends by itself. */
@@ -56,21 +56,9 @@ internal object ExitHooksProgram {
 /** The hooks `docs/shutdown.md` shows write what is queued when a program ends. */
 class ExitHooksJvmTest {
     private fun outputOf(ending: String): String {
-        val output = File.createTempFile("kern-logger", ".txt")
-        val child = ProcessBuilder(
-            File(System.getProperty("java.home"), "bin/java").path,
-            "-cp",
-            System.getProperty("java.class.path"),
-            ExitHooksProgram::class.java.name,
-            ending,
-        ).redirectErrorStream(true).redirectOutput(output).start()
-        return try {
-            assertTrue(child.waitFor(20, TimeUnit.SECONDS), "the program did not end: ${output.readText()}")
-            output.readText()
-        } finally {
-            val _ = child.destroyForcibly()
-            val _ = output.delete()
-        }
+        val ended = runToEnd(javaCommand(ExitHooksProgram::class, ending))
+        assertNotNull(ended.code, "the program did not end: ${ended.output}")
+        return ended.output
     }
 
     @Test

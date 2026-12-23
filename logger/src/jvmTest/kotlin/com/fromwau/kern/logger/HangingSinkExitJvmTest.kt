@@ -3,14 +3,13 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
-import java.io.File
-import java.util.concurrent.TimeUnit
+import com.fromwau.kern.test.support.javaCommand
+import com.fromwau.kern.test.support.runToEnd
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
 /** A program with a sink whose close never returns, ended as its first argument says. */
@@ -45,22 +44,10 @@ internal object HangingSinkProgram {
 /** A sink that hangs keeps no program alive. */
 class HangingSinkExitJvmTest {
     private fun assertEnds(ending: String, exitCode: Int) {
-        val output = File.createTempFile("kern-logger", ".txt")
-        val child = ProcessBuilder(
-            File(System.getProperty("java.home"), "bin/java").path,
-            "-cp",
-            System.getProperty("java.class.path"),
-            HangingSinkProgram::class.java.name,
-            ending,
-        ).redirectErrorStream(true).redirectOutput(output).start()
-        try {
-            assertTrue(child.waitFor(20, TimeUnit.SECONDS), "the program did not end: ${output.readText()}")
-            assertContains(output.readText(), "CloseError(errors={never closes=[TimedOut(pending=0: ")
-            assertEquals(exitCode, child.exitValue())
-        } finally {
-            val _ = child.destroyForcibly()
-            val _ = output.delete()
-        }
+        val ended = runToEnd(javaCommand(HangingSinkProgram::class, ending))
+
+        assertEquals(exitCode, ended.code, ended.output)
+        assertContains(ended.output, "CloseError(errors={never closes=[TimedOut(pending=0: ")
     }
 
     @Test
