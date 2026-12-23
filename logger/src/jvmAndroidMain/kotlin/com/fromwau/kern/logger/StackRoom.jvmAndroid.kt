@@ -102,7 +102,7 @@ private class LoadingThread : Thread(null, null, "kern-logger-loading", LOADING_
             useLoggerOnce()
             tell { hasLoadedLogger = true }
             // Last, as a thread that waits for the above may be making it.
-            val _ = GlobalLog.logger
+            val _ = Log
             tell { hasLoadedLog = true }
         } catch (_: Throwable) {
             tell { hasFailed = true }

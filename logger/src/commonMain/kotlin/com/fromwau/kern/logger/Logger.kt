@@ -1165,18 +1165,31 @@ private class Delivery(
 
 /** The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure]. */
 public val Log: Logger
-    get() {
-        if (!hasMadeLog) makeRoomForLog()
-        return GlobalLog.logger
-    }
+    get() = madeLog ?: makeLog()
 
-// Not in a property of this file, whose initializer would run before the check above.
-internal object GlobalLog {
-    val logger = Logger()
+// Neither has an initializer: one that failed on a full stack or heap would break this file for good, and Log with it.
+@Volatile
+private var madeLog: Logger? = null
 
-    init {
-        hasMadeLog = true
-    }
+/** Runs as [Log] is made, so a test can fail that or hold it up. */
+@Volatile
+internal var beforeLogIsMade: (() -> Unit)? = null
+
+/**
+ * Makes [Log], outside any initializer, so that after a try that failed the next use makes another. No lock is held
+ * meanwhile: of several threads that make one, the first to finish wins, and the others' is never used.
+ */
+private fun makeLog(): Logger {
+    if (!hasMadeLog) makeRoomForLog()
+    beforeLogIsMade?.invoke()
+    val made = Logger()
+    val log = LogLock.lock.withLock { madeLog ?: made.also { madeLog = it } }
+    hasMadeLog = true
+    return log
+}
+
+private object LogLock {
+    val lock = Lock()
 }
 
 internal val SinkFailure.backoff: Duration
