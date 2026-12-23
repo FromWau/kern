@@ -812,9 +812,9 @@ public class InstalledSink internal constructor(
         }
 
     /**
-     * [startClosing] where a thread cannot wait: writes and closes on this one. A suspending sink is only asked to
-     * close, and what it has not sent is reported as pending but not dropped, as it still goes out while the program
-     * runs.
+     * [startClosing] where a thread cannot wait: writes and closes on this one. For a suspending sink that is left to
+     * [startClosing] itself, behind the caller's back: what it has not sent is reported as pending, goes out while the
+     * program runs, and is dropped at [deadline], since a sink that goes on failing would keep Node running for ever.
      */
     internal fun closeHere(
         wait: Wait,
@@ -823,7 +823,9 @@ public class InstalledSink internal constructor(
         callers: List<InstalledSink>,
     ): CloseEnd {
         if (suspending != null) {
-            val _ = requestClose(once, callers)
+            // A wait of its own, as cutting off this one says that nobody gives up on anything any more.
+            val rest = Wait(this, wait.target, wait.writesBegun, wait.closeDrops)
+            val _ = startClosing(rest, deadline, once, callers)
             return if (queued == 0) CloseEnd(this, failure = null) else cutOff(wait)
         }
         val drained = isSettled(wait.target) || writeHere(wait, deadline) == null
