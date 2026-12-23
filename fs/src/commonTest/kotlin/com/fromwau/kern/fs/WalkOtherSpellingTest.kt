@@ -4,6 +4,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.entry
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
@@ -140,6 +141,28 @@ class WalkOtherSpellingTest {
             val steps = root.walkTopDownWith(system, exclude = setOf(excluded)).assertSuccess().toList()
             assertEquals(setOf(Path("open")), entered(steps))
         }
+    }
+
+    @Test
+    fun `an excluded name that its folder does not list and that may not be looked up fails the walk`() {
+        val hidden = root / ".snapshot"
+        createDirectoriesRaw(hidden)
+        val folded = FoldedByPath(dir, tellsListedNames = false)
+        val denying = object : WalkLookups by folded {
+            private fun isHidden(path: Path) = "${path.nameOrEmpty()}".equals(".snapshot", ignoreCase = true)
+
+            private fun denied(path: Path) = Err(FileError.Inaccessible(path, SystemCause.Denied, null))
+
+            override fun ownInfo(path: Path) = if (isHidden(path)) denied(path) else folded.ownInfo(path)
+
+            override fun ownKey(path: Path) = if (isHidden(path)) denied(path) else folded.ownKey(path)
+
+            override fun list(path: Path) = folded.list(path).map { entries -> entries.filterNot(::isHidden) }
+        }
+
+        val failed = root.walkTopDownWith(denying, exclude = setOf(hidden)).assertError<FileError.Inaccessible>()
+        assertEquals(hidden, failed.path)
+        assertEquals(SystemCause.Denied, failed.cause)
     }
 
     @Test

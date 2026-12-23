@@ -185,6 +185,7 @@ internal class ListedSpelling(
         name: OsString,
         listing: FolderNames?,
     ): Boolean = when {
+        // The status and not the key, which is null for a name that may not be looked up, and that is an error here.
         listing == null || statusOrNull(name) == null -> false
         name.isPlain() -> listing.allWithKeyOf(name, this).isNotEmpty()
         else -> listing.mayHold(name, this)
