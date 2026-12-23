@@ -186,7 +186,7 @@ internal fun assertUnlistableWayHidesNothingExcluded(
         createDirectoriesRaw(above / "Übung")
         for (file in listOf("Café", "Secret", "open")) (root / "in" / file).writeRaw(file)
         val refused = above.realPath().assertSuccess()
-        val keyed = Unlistable(system, setOf(above, refused), keyed = true)
+        val keyed = Unlistable(system, setOf(above, refused))
         val keyless = Unlistable(system, setOf(above, refused), keyed = false)
 
         fun seen(
@@ -232,7 +232,7 @@ internal fun assertUnlistableWayLetsNoLinkIn(
     links.make(root / "beside", above / "bESIDE" / "in" / "cafe")
     links.make(root / "besideMore", above / "bESIDE" / "more" / "cafe")
     links.make(root / "besideIn", above / "bESIDE" / "in")
-    val lookups = Unlistable(system, setOf(above, above.realPath().assertSuccess()), keyed = true)
+    val lookups = Unlistable(system, setOf(above, above.realPath().assertSuccess()))
     val beside = setOf(above / "BESIDE" / "in" / "CAFE", above / "beside" / "MORE" / "CAFE")
     val excludes = listOf(
         setOf(above / "ROOT" / "in" / "CAFE"),
@@ -293,7 +293,7 @@ internal fun assertUntoldSpellingFails(
 internal class Unlistable(
     private val system: WalkLookups,
     private val refused: Set<Path>,
-    private val keyed: Boolean,
+    private val keyed: Boolean = true,
 ) : WalkLookups by system {
     override fun ownKey(path: Path): Result<FileKey?, FileError.LookupError> =
         if (keyed) system.ownKey(path) else Ok(null)
@@ -519,22 +519,17 @@ internal fun assertOnlyADoubtfulLinkFails(dir: Path) {
                 }
             }.toList()
 
-    class Unlistable(private val keyOf: (Path) -> FileKey?) : ByPath() {
-        override fun list(path: Path): Result<List<Path>, FileError> {
-            if (path != real && path != folder) return SystemLookups.list(path)
-            return Err(FileError.Inaccessible(path, SystemCause.Denied, null))
-        }
-
-        override fun ownKey(path: Path) = Ok(keyOf(path))
-    }
+    fun unlistable(system: WalkLookups) = Unlistable(system, setOf(folder, real))
     try {
         val excluded = "to-secret ${WalkSkip.Excluded}"
         val hard = if (hardLinks) listOf("to-hARD failed") else emptyList()
         // Any name beyond ASCII may be a spelling of the excluded file, whatever its key.
         val keyed = listOf("to-OTHER read") + hard + listOf(excluded, "to-Ünlü failed")
-        assertEquals(keyed, walked(Unlistable(SystemLookups::keyOrNull)))
+        assertEquals(keyed, walked(unlistable(ByPath())))
         val keyless = listOf("to-OTHER read") + hard + listOf("to-secret failed", "to-Ünlü failed")
-        for (key in listOf(null, FileKey(1, 0))) assertEquals(keyless, walked(Unlistable { key }), "key $key")
+        for (key in listOf(null, FileKey(1, 0))) {
+            assertEquals(keyless, walked(unlistable(ByPathWithoutKeys(key))), "key $key")
+        }
     } finally {
         links.removeAll()
     }
