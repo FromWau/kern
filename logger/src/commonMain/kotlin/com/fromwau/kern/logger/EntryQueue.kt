@@ -117,8 +117,8 @@ internal class EntryQueue(
     // Set under lock, cleared without it: every write settles its batch, and the log calls hold the lock often enough.
     private val taken = AtomicReference<Batch?>(null)
 
-    // How many must wait for an offer to wake the worker: one once it found none, a batch while it gathers one, and
-    // zero while it runs.
+    // How many must wait for an offer to wake the worker: one once it found none, a batch while it gathers one, twice as
+    // many each time it was asked to wake and has taken none, and zero while it runs.
     private var wakesAt = 0
     private var isEnded = false
 
@@ -320,7 +320,8 @@ internal class EntryQueue(
         newestPosition++
         waiting++
         if (wakesAt == 0 || waiting < wakesAt) return Offered.Outcome.Queued
-        wakesAt = 0
+        // Asked for again once twice as many wait, as a full heap can end the call that was to wake it.
+        wakesAt = waiting * 2
         return Offered.Outcome.ForIdleWorker
     }
 

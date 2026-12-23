@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 
 /** A step that fails halfway, as on a full stack or heap, leaves every entry in the queue or with whoever took it. */
@@ -36,6 +37,19 @@ class EntryQueueTest {
     }
 
     private fun List<LogEntry>.messages() = map { it.message }
+
+    @Test
+    fun `the worker is woken again while none of the entries behind it is taken`() {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere, onDropped = {})
+        assertTrue(queue.isIdle())
+
+        val outcomes = List(5) { queue.offer(entry("$it")) }
+
+        val woken = outcomes.map { it == Offered.Outcome.ForIdleWorker }
+        assertEquals(listOf(true, true, false, true, false), woken)
+        val _ = queue.take(limit = 1)
+        assertEquals(Offered.Outcome.Queued, queue.offer(entry("while it runs")))
+    }
 
     @Test
     fun `a take that fails halfway leaves every entry in the queue`() {
