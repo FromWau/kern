@@ -17,7 +17,6 @@ import com.fromwau.kern.text.InternalKernApi
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.concurrent.atomics.update
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.io.IOException
@@ -512,10 +511,10 @@ private fun Path.gateName(): Path = try {
 }
 
 /**
- * The lock files this process is inside. An OS lock does not tell the threads of one process apart: fcntl
- * hands a process the lock it already holds, and a JVM channel refuses the second thread outright instead of
- * queueing it, so without this gate two holders in one process would both run. Nothing in common code holds a
- * lock table, so the held paths are one set swapped atomically.
+ * The lock files this process is inside, and those it left since it last entered one. An OS lock does not tell the
+ * threads of one process apart: fcntl hands a process the lock it already holds, and a JVM channel refuses the second
+ * thread outright instead of queueing it, so without this gate two holders in one process would both run. Nothing in
+ * common code holds a lock table, so the gates are one list swapped atomically.
  */
 @OptIn(ExperimentalAtomicApi::class)
 private val heldGates = AtomicReference<List<HeldGate>>(emptyList())
