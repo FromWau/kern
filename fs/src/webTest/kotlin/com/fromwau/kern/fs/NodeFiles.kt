@@ -80,3 +80,5 @@ private fun spawnNode(
 )
 
 internal actual val underWasi: Boolean = false
+
+internal actual val readsAccess: Boolean = false
