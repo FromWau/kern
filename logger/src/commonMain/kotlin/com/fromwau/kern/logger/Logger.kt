@@ -130,6 +130,7 @@ public class Logger {
         WATCHING,
         CLOSING,
         CONFIGURING,
+        TAKEN_BACK,
     }
 
     /** Runs in a log call after it joined the list in force, before it offers, so a test can change the list then. */
@@ -336,10 +337,12 @@ public class Logger {
             backTo(before, previous, following, removed)
             throw e
         }
-        val _ = retiring.removeAll { it in installed }
-
         // The new config is in force, so nothing from here on may keep the rest from its turn, or reach the app, which
         // would take it for a config that was refused.
+        orMendLater {
+            failAt?.invoke(Step.TAKEN_BACK)
+            val _ = retiring.removeAll { it in installed }
+        }
         added.forEach { orMendLater { it.worker.start() } }
         removed.forEach { orMendLater { it.retire(retireTimeout) } }
         orMendLater {
@@ -869,6 +872,8 @@ public class Logger {
                     orMendLater { list.endIfRetired() }
                     list.hasEnded
                 }
+                // Those taken back stay.
+                val _ = retiring.removeAll { it in publishedSinks.value }
                 retiring.forEach { sink -> orMendLater { sink.goOnRetiring(retireTimeout) } }
                 (publishedSinks.value + retiring).forEach { sink -> orMendLater { sink.worker.mend() } }
                 orMendLater { publishDraining() }

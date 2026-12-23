@@ -134,6 +134,24 @@ class FailingTurnTest {
     }
 
     @Test
+    fun `a sink taken back stays though the logger fails right after`() = runTest {
+        val logger = newLogger()
+        val sink = Recorder("back", SinkFailure.Retry(10.minutes), failWith = { _, _ -> refused })
+        val installed = logger.addOrFail(sink)
+        logger.tag("app").i { "one" }
+        eventually { installed.health.value.failures == 1L && installed.isAsleep }
+        logger.removeOrFail(sink)
+        logger.failAtTurn(Logger.Step.TAKEN_BACK, turn = 1)
+
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        val _ = logger.awaitFlushed(50.milliseconds)
+
+        assertEquals(listOf(installed), logger.sinks.value)
+        assertEquals<SinkState>(SinkState.Active, installed.state.value)
+        assertEquals(emptyList(), logger.draining.value)
+    }
+
+    @Test
     fun `a close closes every sink though the logger fails at one of them`() = runTest {
         for (step in steps + Logger.Step.CLOSING) {
             for (turn in 1..3) {
