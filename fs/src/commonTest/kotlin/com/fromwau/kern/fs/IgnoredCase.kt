@@ -9,6 +9,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -210,8 +211,85 @@ internal fun assertUnlistableWayHidesNothingExcluded(
     }
 }
 
+/**
+ * Asserts that no link lets in what is excluded in [dir], where [system] takes a name in any case, by whatever spelling
+ * either has for a folder on the way that is in one that may not be listed: the root itself, or one beside it.
+ */
+internal fun assertUnlistableWayLetsNoLinkIn(
+    dir: Path,
+    system: WalkLookups = ByPath(),
+) {
+    val above = dir / "p"
+    val root = above / "Root"
+    val links = TestLinks()
+    for (folder in listOf(root / "in", above / "Beside" / "in", above / "Beside" / "more")) {
+        createDirectoriesRaw(folder)
+        for (file in listOf("Cafe", "Open")) (folder / file).writeRaw(file)
+    }
+    links.make(root / "abs", above / "ROOT" / "in" / "cafe")
+    links.make(root / "rel", Path("..", "ROOT", "in", "cafe"))
+    links.make(root / "absin", above / "ROOT" / "in")
+    links.make(root / "beside", above / "bESIDE" / "in" / "cafe")
+    links.make(root / "besideMore", above / "bESIDE" / "more" / "cafe")
+    links.make(root / "besideIn", above / "bESIDE" / "in")
+    val lookups = Unlistable(system, setOf(above, above.realPath().assertSuccess()), keyed = true)
+    val beside = setOf(above / "BESIDE" / "in" / "CAFE", above / "beside" / "MORE" / "CAFE")
+    val excludes = listOf(
+        setOf(above / "ROOT" / "in" / "CAFE"),
+        setOf(above / "ROOT" / "IN" / "CAFE"),
+        setOf(above / "ROOT" / "IN"),
+        setOf(root / "in" / "Cafe"),
+    )
+    try {
+        for (symlinks in listOf(Symlinks.Inside, Symlinks.Anywhere)) for (exclude in excludes) {
+            val seen = root.walkTopDownWith(lookups, symlinks, exclude + beside).assertSuccess().toList()
+
+            val entered = seen.mapNotNull { it.getOrNull() }.filter { it is WalkEntry.File || it is WalkEntry.Folder }
+            val names = entered.map { it.relative }.toSet()
+            val left = setOf("abs", "rel", "beside", "besideMore").map { Path(it) } + Path("in", "Cafe") +
+                Path("absin", "Cafe") + Path("besideIn", "Cafe")
+            assertEquals(emptySet(), names intersect left.toSet(), "$symlinks without $exclude")
+            assertEquals(emptyList(), seen.filterIsInstance<Result.Error<WalkFailure>>(), "$symlinks without $exclude")
+            if (symlinks == Symlinks.Anywhere) assertTrue(Path("besideIn", "Open") in names, "$names")
+        }
+    } finally {
+        links.removeAll()
+    }
+}
+
+/**
+ * Asserts that where files have no key in [dir], where [system] takes a name in any case, a path to leave out fails the
+ * walk if it spells a name on its way as no listing tells, and never leaves nothing out unsaid.
+ */
+internal fun assertUntoldSpellingFails(
+    dir: Path,
+    system: WalkLookups = ByPath(),
+) {
+    val above = dir / "untold"
+    val root = above / "Würzel"
+    for (folder in listOf(root / "in", above / "Übung")) createDirectoriesRaw(folder)
+    for (file in listOf("Café", "open")) (root / "in" / file).writeRaw(file)
+    (above / "Übung" / "f").writeRaw("f")
+    val lookups = Unlistable(system, emptySet(), keyed = false)
+
+    fun walked(excluded: Path) = root.walkTopDownWith(lookups, exclude = setOf(excluded)).map { steps ->
+        steps.mapNotNull { it.assertSuccess() as? WalkEntry.File }.map { "${it.path.nameOrEmpty()}" }.toSet()
+    }
+
+    val decomposed = (root / "in" / "Cafe\u0301").takeIf { system.ownInfo(it) is Result.Success }
+    for (excluded in listOfNotNull(above / "WÜRZEL" / "in" / "Café", above / "ÜBUNG" / "f", decomposed)) {
+        assertEquals(excluded, walked(excluded).assertError<FileError.Inaccessible>().path)
+    }
+    for (excluded in listOf(root / "in" / "Café", root / "in" / "CAFÉ")) {
+        assertEquals(Ok(setOf("open")), walked(excluded), "$excluded")
+    }
+    for (excluded in listOf(above / "WÜRZEL" / "none", root / "in" / "NÖNE")) {
+        assertEquals(Ok(setOf("Café", "open")), walked(excluded), "$excluded")
+    }
+}
+
 /** [system] where the folder at each of [refused] may not be listed, and where files have a key only if [keyed]. */
-private class Unlistable(
+internal class Unlistable(
     private val system: WalkLookups,
     private val refused: Set<Path>,
     private val keyed: Boolean,

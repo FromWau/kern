@@ -42,9 +42,9 @@ beside it. A link elsewhere that leads there works.
 **A walk or a mirror of a tree another program changes.** A walk cannot hold a folder open on Windows, on WASI, on
 Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 
-- There a walk reaches each folder by its path, and asks where it is before and after it lists it. A folder swapped
-  for a link and back between two of those questions can show names and sizes from outside the root, under `Inside`
-  too.
+- There a walk reaches each folder by its path, asks where it is before and after it lists it, and looks at its entries
+  after that. A folder swapped for a link after the last question, or swapped and back between the two, can still show
+  names and sizes from outside the root, under `Inside` too.
 - A file is asked the same before and after it is opened, so such a swap can have a mirror copy a file from outside.
 - Everywhere else a walk never leaves the folders it holds, whatever is swapped meanwhile.
 - What a mirror writes goes through a `Writer`, whose own limits are below.
@@ -65,9 +65,9 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   forms differ in no combining accent, as for Hangul syllables and their jamo, or the Ångström sign and `Å`.
 - On macOS a network file system may give a spelling an inode of its own. An excluded file there that is written during
   the walk, in a folder you may not list, can then be read through a link that spells it in another way.
-- `exclude` itself has to spell a name as its folder lists it where neither the case of ASCII letters nor the inode tells
-  the two are one, as on such a file system. Otherwise it leaves nothing out, and no error says so. For a folder in
-  `exclude` on such a file system, ASCII case counts too.
+- `exclude` itself has to spell a name beyond ASCII as its folder lists it where neither its case nor the inode tells the
+  two are one, as on such a file system. For a folder on the way to what is excluded only the inode tells. Otherwise the
+  call fails with `Inaccessible`.
 - Where a folder above the root may be searched but not listed, `exclude` can spell the root in another way if both have
   one inode. The call fails with `Inaccessible` where they may be one and nothing tells, as where files have no inode.
 - Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,

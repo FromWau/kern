@@ -26,6 +26,9 @@ internal class ListedSpelling(
     private val root: Path by lazy(LazyThreadSafetyMode.NONE, root)
     private val listings = KeptListings()
 
+    /** The names told in folders that cannot be listed, by the folder. */
+    private val toldUnlisted = mutableMapOf<Path, MutableSet<OsString>>()
+
     private val excludedIn = excluded.namesOnTheWay()
 
     /**
@@ -65,8 +68,13 @@ internal class ListedSpelling(
                     if (failsUntold) throw e
                     null
                 }
-                val told = listed ?: name.takeUnless { mayBeExcluded } ?: excludedName(spelled, name)
                 val untold = FileError.Inaccessible(there, SystemCause.Other, null)
+                // The last name is looked for with every spelling it may have, which a folder on the way to it is not.
+                val isWay = tellsAll && at < names.lastIndex
+                if (listed == null && isWay && !name.isAscii() && !lookups.isMissing(there)) {
+                    throw NameUntold(untold)
+                }
+                val told = listed ?: name.takeUnless { mayBeExcluded } ?: excludedName(spelled, name)
                 spelled = spelled.entry(told ?: throw NameUntold(untold))
             } else {
                 spelled = there
@@ -126,8 +134,10 @@ internal class ListedSpelling(
         val onWayToRoot = if (root.startsWith(folder)) root.steps().getOrNull(folder.steps().size) else null
         val listing = listingOf(folder).getOrElse { failure ->
             if (!failure.isLasting()) throw NameUntold(failure)
-            if (!tellsAll || onWayToRoot == null) return null
-            return nameUnlisted(folder, name, onWayToRoot) ?: throw NameUntold(failure)
+            // One that may be the root's here or not is left to be told from the excluded ones, which fails too.
+            if (!tellsAll) return onWayToRoot?.takeIf { nameUnlisted(folder, name, it) == it }
+            val told = if (onWayToRoot == null) name else nameUnlisted(folder, name, onWayToRoot)
+            return if (told == onWayToRoot) told else nameToldBefore(folder, told ?: throw NameUntold(failure))
         }
         val keyOf = { other: OsString -> lookups.keyOrNull(folder.entry(other)) }
         val spelled = listing.toldName(name, keyOf)
@@ -146,6 +156,25 @@ internal class ListedSpelling(
         val way = ExcludedNames(setOf(onWayToRoot))
         if (!way.mayBe(name) || lookups.isMissing(folder.entry(name))) return name
         return nameAmong(way, folder, name, oneKeyTells = true)
+    }
+
+    /**
+     * The name told before for what [folder], which cannot be listed, has as [name], or else [name]: what is below it
+     * would be left out by one of two spellings only, where a link can be told by either.
+     */
+    private fun nameToldBefore(
+        folder: Path,
+        name: OsString,
+    ): OsString {
+        val before = toldUnlisted.getOrPut(folder) { mutableSetOf() }
+        val key = lookups.keyOrNull(folder.entry(name))
+        val same = before.firstOrNull { key != null && lookups.keyOrNull(folder.entry(it)) == key }
+        if (same != null) {
+            val info = lookups.ownInfo(folder.entry(name)).getOrElse { throw NameUntold(it) }
+            if (info.type == FileType.Directory) return same
+        }
+        before += name
+        return name
     }
 
     private fun listingOf(folder: Path): Result<FolderNames, FileError.LookupError> {
@@ -184,7 +213,7 @@ internal inline fun WalkLookups.realOrUnless(
     is Result.Error -> if (isUntold(real.error)) throw NameUntold(real.error) else null
 }
 
-private fun WalkLookups.isMissing(path: Path): Boolean = ownInfo(path).let {
+internal fun WalkLookups.isMissing(path: Path): Boolean = ownInfo(path).let {
     it is Result.Error && it.error is FileError.NotFound
 }
 
@@ -379,6 +408,8 @@ internal class ExcludedNames(private val names: Set<OsString>) {
     ): OsString {
         val key = folder.keyOrNull(name)
         val same = if (key == null) null else sameFile(name) { folder.keyOrNull(it) == key }
+        // A folder has one name, so what is excluded below it is left out by the name the excluded one has for it.
+        if (same != null && folder.statusOf(name).info.type == FileType.Directory) return same
         val listed = try {
             listing()
         } catch (e: Exception) {
@@ -398,7 +429,7 @@ internal class ExcludedNames(private val names: Set<OsString>) {
     }
 }
 
-private fun OpenFolder.statusOrNull(name: OsString): EntryStatus? = try {
+internal fun OpenFolder.statusOrNull(name: OsString): EntryStatus? = try {
     statusOf(name)
 } catch (e: Exception) {
     if (e.ioCause() == SystemCause.NotFound) null else throw e

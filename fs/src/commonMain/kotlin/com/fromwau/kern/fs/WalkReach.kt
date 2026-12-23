@@ -573,7 +573,7 @@ internal fun WalkLookups.placesOf(
         return real.map {
             val spelled = spelling.of(it).getOrElse { error -> return Err(error) }
             val isSure = tellsListedNames || spelled.nameOrEmpty().isAscii()
-            PlacesFound(setOf(it, spelled), asGiven = if (isSure) emptySet() else setOf(spelled))
+            PlacesFound(setOf(spelled), asGiven = if (isSure) emptySet() else setOf(spelled))
         }
     }
     return Ok(PlacesFound(held.places + setOfNotNull((real as? Result.Success)?.value), held.asGiven))
@@ -626,13 +626,18 @@ private fun WalkLookups.namesListed(
     if (held != null) {
         held.use {
             val listing = FolderNames(it.status().info, it.list().toSet())
-            Ok(names.flatMap { name -> listing.mayBeNames(name, it::keyOrNull) })
+            Ok(names.flatMap { name ->
+                listing.mayBeNames(name, it::keyOrNull).orUntold(folder.entry(name)) { it.statusOrNull(name) != null }
+            })
         }
     } else {
         info(folder).flatMap { now ->
             list(folder).map { entries ->
                 val listing = FolderNames(now, entries.mapTo(mutableSetOf()) { it.nameOrEmpty() })
-                names.flatMap { name -> listing.mayBeNames(name) { keyOrNull(folder.entry(it)) } }
+                names.flatMap { name ->
+                    val at = folder.entry(name)
+                    listing.mayBeNames(name) { keyOrNull(folder.entry(it)) }.orUntold(at) { !isMissing(at) }
+                }
             }
         }
     }
@@ -640,6 +645,20 @@ private fun WalkLookups.namesListed(
     Err(e.error)
 } catch (e: Exception) {
     Err(folder.lookupFailure(plainFailure(e)))
+}
+
+/**
+ * These names what is at [path] may be listed by, or [NameUntold] for none where something [isThere]. A name in ASCII
+ * is listed as it is or in another case, so with none its folder only does not show it, as one of snapshots.
+ */
+private inline fun Collection<OsString>.orUntold(
+    path: Path,
+    isThere: () -> Boolean,
+): Collection<OsString> {
+    if (isEmpty() && !path.nameOrEmpty().isAscii() && isThere()) {
+        throw NameUntold(FileError.Inaccessible(path, SystemCause.Other, null))
+    }
+    return this
 }
 
 /** The real path [folder] held open to be listed, a part of it at a time where it is too long for one call. */
