@@ -95,7 +95,13 @@ internal class StdioSink(
     override var failure: WriteError? = null
         private set
 
-    override fun write(bytes: ByteArray): Unit = lock.withLock {
+    override fun write(bytes: ByteArray) {
+        // Before the lock too: another sink of this stream may hold it for ever, stuck in a full pipe.
+        if (failure != null) return
+        lock.withLock { writeLocked(bytes) }
+    }
+
+    private fun writeLocked(bytes: ByteArray) {
         if (failure != null) return
         while (fflush(file) != 0) {
             if (!retriesAfter(posix_errno())) return
