@@ -101,6 +101,19 @@ class DropPolicyThreadedTest {
     }
 
     @Test
+    fun `a line that can neither wait for room nor take another's counts as dropped`() = runTest {
+        (val sink, val installed) = fullSink(drop = DropPolicy.Wait(20.seconds))
+        logger.failAt = { if (it == Logger.Step.WAITING || it == Logger.Step.COUNTING) error("full") }
+        withContext(Dispatchers.Default) { log.i { "a" } }
+        logger.failAt = null
+        release.open()
+        val _ = logger.awaitFlushed()
+
+        assertEquals(listOf("first", "queued"), sink.logged())
+        assertEquals(1, installed.health.value.dropped)
+    }
+
+    @Test
     fun `a line whose wait for room cannot be prepared is not passed by the next of its thread`() = runTest {
         assertNotPassed(failing = 1)
     }

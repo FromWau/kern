@@ -548,6 +548,8 @@ public class InstalledSink internal constructor(
     internal fun offer(entry: LogEntry, waits: WaitsForRoom?, mayWait: Boolean): WaitsForRoom? {
         owner.failAt?.invoke(Logger.Step.OFFERING)
         val offered = queue.offer(entry, behindOwn = waits != null && waits.isWaitingFor(this), mayWait)
+        // Asked here rather than in the catch, which would have to load the class first, on what may be a full heap.
+        val caller = offered as? Offered.Waiting
         // The queue has the entry from here on, so a failure costs no more than what mend repairs.
         try {
             when (offered) {
@@ -559,15 +561,21 @@ public class InstalledSink internal constructor(
             }
         } catch (_: Throwable) {
             owner.isMendDue = true
-            if (offered is Offered.Waiting) leaveLine(offered)
+            if (caller != null) leaveLine(caller)
         }
         return waits
     }
 
     /** Has the entry of [caller], whose log call cannot wait for room, wait for it no more. Never throws. */
     internal fun leaveLine(caller: Offered.Waiting) {
+        val outcome = try {
+            queue.leaveLine(caller) ?: return
+        } catch (e: Throwable) {
+            if (caller.isOutOfLine) countFailed(caller.time, e)
+            return
+        }
         try {
-            queue.leaveLine(caller)?.let(::offeredWith)
+            offeredWith(outcome)
         } catch (_: Throwable) {
             owner.isMendDue = true
         }
