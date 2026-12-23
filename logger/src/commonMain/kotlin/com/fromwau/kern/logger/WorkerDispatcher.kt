@@ -42,10 +42,16 @@ internal class WorkerDispatcher(
         try {
             behind.dispatch(context, Piece(context, block))
         } catch (e: Throwable) {
-            // A send that cannot be started throws into the worker, which goes on.
-            if ((context[ContinuationInterceptor] as? SendDispatcher)?.hasBegun != false) stopped(context)
+            dispatchFailed(context)
             throw e
         }
+    }
+
+    /** Called where a piece of the coroutine of [context] could not be dispatched. */
+    fun dispatchFailed(context: CoroutineContext) {
+        val send = context[ContinuationInterceptor] as? SendDispatcher
+        // A send that cannot be started throws into the worker, which goes on.
+        if (send == null || send.hasBegun) stopped(context)
     }
 
     override fun stopped(context: CoroutineContext) {
