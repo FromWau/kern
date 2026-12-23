@@ -182,8 +182,8 @@ public class InstalledSink internal constructor(
 
     private val taskFailures = scope.coroutineContext[CoroutineExceptionHandler] as? TaskFailures
 
-    // A close giving up on the queue drops the entry waiting for a retry, and one whose write was
-    // running then once it fails, counting each here. What it took from its retry the worker still tells the sink of.
+    // A close giving up on the queue drops the entry waiting for a retry, and one whose write was running then once it
+    // fails, counting each here. What it took from its retry the worker still tells the sink of.
     private var abandoning = 0
     private var abandons = 0L
     private var droppedByClose = 0L
@@ -333,7 +333,6 @@ public class InstalledSink internal constructor(
             return !isAbandoned
         }
 
-        /** One round of the worker that sleeps on [bed]; true once it is done for good. */
         override suspend fun doRound(bed: Mailbox<Unit>): Boolean {
             // Both first, as the worker that waited for the retry may have been replaced.
             lock.withLock { retryWaiting }?.let { awaitRetry(it, bed) }
@@ -361,7 +360,6 @@ public class InstalledSink internal constructor(
             return false
         }
 
-        /** Ends what a failed worker left undone. Returns how many entries that lost. */
         override fun recover(): Int {
             owner.failAt?.invoke(Logger.Step.RECOVERING)
             // What the send started would otherwise go on beside the next one.
@@ -777,7 +775,7 @@ public class InstalledSink internal constructor(
                 // As the worker does, or the batch would count as being written for good.
                 val lost = work.recover()
                 work.reportFailure(e, lost)
-                // Without an entry less it could fail so until the deadline.
+                // With nothing taken off the queue it could fail the same way until the deadline.
                 if (lost == 0) return Pending.TimedOut(queued)
             }
         }
