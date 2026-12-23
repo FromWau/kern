@@ -404,7 +404,9 @@ public class InstalledSink internal constructor(
                 // A failure of the sink itself since then stays, as on JS and Wasm, where a flush writes on its own.
                 publishedHealth.update { health ->
                     if (health.lastError !== failed.error) return@update health
-                    health.copy(failingSince = failed.before.failingSince, lastError = failed.before.lastError)
+                    // Null where a write that got through meanwhile ended the streak.
+                    val since = health.failingSince?.let { failed.before.failingSince }
+                    health.copy(failingSince = since, lastError = failed.before.lastError)
                 }
             }
         }

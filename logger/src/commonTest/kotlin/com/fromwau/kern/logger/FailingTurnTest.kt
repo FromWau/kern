@@ -10,8 +10,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.atomicfu.atomic
@@ -210,6 +213,33 @@ class FailingTurnTest {
 
         assertEquals(refused, installed.health.value.lastError)
         assertNotNull(installed.health.value.failingSince)
+    }
+
+    @Test
+    fun `a worker that starts at last leaves a streak of failures that is over as it is`() = runTest {
+        val logger = newLogger()
+        val isRefusing = atomic(true)
+        val sink = Recorder(
+            "recovers",
+            SinkFailure.Drop(Duration.ZERO),
+            failWith = { _, _ -> refused.takeIf { isRefusing.value } },
+        )
+        val installed = logger.addOrFail(sink)
+        logger.tag("app").i { "one" }
+        eventually { installed.health.value.failingSince != null && installed.isAsleep }
+        isRefusing.value = false
+        logger.workerDispatcher = { error("no thread") }
+        logger.isMendDue = true
+        logger.tag("app").i { "two" }
+        assertNotEquals(refused, installed.health.value.lastError)
+        logger.workerDispatcher = { sinkDispatcher() }
+
+        val _ = logger.flush()
+        eventually { "two" in sink.messages && installed.isAsleep }
+        realDelay(50.milliseconds)
+
+        assertNull(installed.health.value.failingSince)
+        assertEquals(refused, installed.health.value.lastError)
     }
 
     @Test
