@@ -31,3 +31,5 @@ internal actual class QueueLock {
  * some of them, as whoever holds the lock may have no processor to run on.
  */
 internal expect fun pauseForLock(tries: Int)
+
+internal actual val mayEndHalfway: Boolean get() = false

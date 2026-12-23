@@ -12,7 +12,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.job
 import kotlin.concurrent.Volatile
@@ -41,6 +40,9 @@ private const val MAX_HELD = 1024
 
 /** Past this many losses of removed sinks not yet reported, those of one name are summed. */
 private const val MAX_KEPT_LOSSES = 256
+
+/** In how many waits a retired list's time passes: see [Logger.endLater]. */
+private const val LIST_WAITS = 5
 
 /** How many different errors removed sinks of one name failed to close with are kept for the next close. */
 private const val MAX_KEPT_ERRORS = 16
@@ -354,8 +356,7 @@ public class Logger {
         removed.forEach { orMendLater { it.retire(retireTimeout) } }
         orMendLater {
             previous.retire()
-            val _ = endingLists.removeAll { it.hasEnded }
-            if (hasThreads && !previous.hasEnded) endLater(previous)
+            endRetiredLists()
         }
         orMendLater { publishDraining() }
         orMendLater { forgetReports() }
@@ -364,15 +365,44 @@ public class Logger {
     }
 
     /**
-     * Ends the retired [list] after [retireTimeout] whatever its count says. A call is in it for a few steps only, but
-     * on the JVM a full heap can end one without its `finally`, and the count then never gets to zero.
+     * Guarded by [lock]: lets go of the lists that ended, and sees to it that the other retired ones do. A call is in
+     * one for a few steps only, but where it [mayEndHalfway] the count of such a list may never get to zero.
+     */
+    private fun endRetiredLists() {
+        val _ = endingLists.removeAll { list ->
+            orMendLater { list.endIfRetired() }
+            list.hasEnded
+        }
+        if (!mayEndHalfway) return
+        endingLists.forEach { list ->
+            // Its watch may have ended halfway too.
+            if (list.isRetired && list.watchedUntil?.hasNotPassedNow() != true) orMendLater { endLater(list) }
+        }
+    }
+
+    /**
+     * Ends the retired [list] after [retireTimeout] whatever its count says. That time passes in several waits: where
+     * the whole process stood still, as one that was stopped or frozen does, a call still in the list goes on during
+     * the next. Without a delay, as a full heap may have ended the one thread that ends every delay, for good.
      */
     private fun endLater(list: Delivery) {
+        val pause = retireTimeout / LIST_WAITS
         val _ = scope.launchTask(sinkDispatcher()) {
-            delay(retireTimeout)
+            repeat(LIST_WAITS) {
+                val end = TimeSource.Monotonic.markNow() + pause
+                waiter.awaitEnded(listOf(Job()), end)
+                if (list.hasEnded) return@launchTask
+                if (end.hasNotPassedNow()) {
+                    // No thread could be had to wait on.
+                    list.watchedUntil = null
+                    isMendDue = true
+                    return@launchTask
+                }
+            }
             list.isCountOff = true
             list.endIfRetired()
         }
+        list.watchedUntil = TimeSource.Monotonic.markNow() + retireTimeout * 2
     }
 
     /**
@@ -882,10 +912,7 @@ public class Logger {
         try {
             isMendDue = false
             lock.withLock {
-                val _ = endingLists.removeAll { list ->
-                    orMendLater { list.endIfRetired() }
-                    list.hasEnded
-                }
+                endRetiredLists()
                 // Those taken back stay.
                 val _ = retiring.removeAll { it in publishedSinks.value }
                 retiring.forEach { sink -> orMendLater { sink.goOnRetiring(retireTimeout) } }
@@ -941,6 +968,7 @@ public class Logger {
     /** The configured sinks, the removed ones still draining, and what the removed ones done draining lost. */
     private fun waitedOn(): Waited = lock.withLock {
         if (isMendDue) mend()
+        endRetiredLists()
         pruneRetiring()
         Waited(
             configured = publishedSinks.value,
@@ -1119,7 +1147,14 @@ private class Delivery(
     val lowest: Int = allLevels.lowest
 
     private val senders = AtomicInt(0)
-    private val isRetired = AtomicBoolean(false)
+    private val retired = AtomicBoolean(false)
+
+    val isRetired: Boolean
+        get() = retired.load()
+
+    /** Until when something ends this list whatever [senders] says; null while nothing does. */
+    @Volatile
+    var watchedUntil: TimeMark? = null
 
     /** Whether a log call ended without leaving, so [senders] never gets to zero. A field, as [Logger.isMendDue] is. */
     @Volatile
@@ -1168,14 +1203,14 @@ private class Delivery(
 
     /** Ends this list once no log call sends through it any more. A newer list is in force already. */
     fun retire() {
-        isRetired.store(true)
+        retired.store(true)
         endIfRetired()
     }
 
     /** Ends this list once it is retired and its last call left, which one that failed halfway may do once more. */
     fun endIfRetired() {
-        if (!isRetired.load()) return
-        // Re-read after isRetired: a sender may have entered since the exit that hit zero, and its exit ends the list.
+        if (!retired.load()) return
+        // Re-read after retired: a sender may have entered since the exit that hit zero, and its exit ends the list.
         if (senders.load() != 0 && !isCountOff) return
         if (hasEnded) return
         sinks.forEach { it.listEnded(this) }

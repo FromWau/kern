@@ -7,3 +7,9 @@ package com.fromwau.kern.logger
 internal expect class QueueLock() {
     inline fun <T> withLock(block: () -> T): T
 }
+
+/**
+ * Whether a full heap can end a call halfway with none of its `finally` blocks run, so that what it was to take back
+ * stays: HotSpot does that to a compiled method. Elsewhere a call that did not leave is still running.
+ */
+internal expect val mayEndHalfway: Boolean

@@ -7,3 +7,5 @@ internal actual class QueueLock {
     // Nothing under it may block, as a virtual thread keeps its carrier while it holds a monitor on JDK 21 to 23.
     actual inline fun <T> withLock(block: () -> T): T = synchronized(this, block)
 }
+
+internal actual val mayEndHalfway: Boolean get() = true

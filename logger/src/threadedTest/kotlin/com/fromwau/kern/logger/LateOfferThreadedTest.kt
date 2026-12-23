@@ -106,6 +106,23 @@ class LateOfferThreadedTest {
     }
 
     @Test
+    fun `a call that stands still before it offers its entry holds its removed sink open only where none can end`() =
+        runTest {
+            logger.retireTimeout = 50.milliseconds
+            val sink = Recorder("removed")
+            val installed = logger.addOrFail(sink)
+            val logging = logStopped("late")
+
+            logger.removeOrFail(sink)
+
+            if (!mayEndHalfway) return@runTest assertWritten(logging, sink, installed)
+            eventually { installed.state.value == SinkState.Done.Closed }
+            goOn.open()
+            logging.join()
+            assertEquals(Err(FlushError.Lost(mapOf("removed" to 1L), emptyMap())), logger.awaitFlushed())
+        }
+
+    @Test
     fun `an entry offered to a sink that was abandoned meanwhile is reported as lost`() = runTest {
         val sink = Recorder("hangs", onWrite = { hangs.await(20.seconds) })
         val _ = logger.addOrFail(sink)
