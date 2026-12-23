@@ -267,9 +267,9 @@ internal fun assertUntoldSpellingFails(
 ) {
     val above = dir / "untold"
     val root = above / "Würzel"
-    for (folder in listOf(root / "in", above / "Übung")) createDirectoriesRaw(folder)
+    for (folder in listOf(root / "in", above / "Übung", above / "öä")) createDirectoriesRaw(folder)
     for (file in listOf("Café", "open")) (root / "in" / file).writeRaw(file)
-    (above / "Übung" / "f").writeRaw("f")
+    for (folder in listOf("Übung", "öä")) (above / folder / "f").writeRaw("f")
     val lookups = Unlistable(system, emptySet(), keyed = false)
 
     fun walked(excluded: Path) = root.walkTopDownWith(lookups, exclude = setOf(excluded)).map { steps ->
@@ -277,13 +277,14 @@ internal fun assertUntoldSpellingFails(
     }
 
     val decomposed = (root / "in" / "Cafe\u0301").takeIf { system.ownInfo(it) is Result.Success }
-    for (excluded in listOfNotNull(above / "WÜRZEL" / "in" / "Café", above / "ÜBUNG" / "f", decomposed)) {
+    // Without a letter in ASCII nothing shows that its folder ignores case.
+    for (excluded in listOfNotNull(above / "ÖÄ" / "f", decomposed)) {
         assertEquals(excluded, walked(excluded).assertError<FileError.Inaccessible>().path)
     }
-    for (excluded in listOf(root / "in" / "Café", root / "in" / "CAFÉ")) {
+    for (excluded in listOf(root / "in" / "Café", root / "in" / "CAFÉ", above / "WÜRZEL" / "in" / "Café")) {
         assertEquals(Ok(setOf("open")), walked(excluded), "$excluded")
     }
-    for (excluded in listOf(above / "WÜRZEL" / "none", root / "in" / "NÖNE")) {
+    for (excluded in listOf(above / "WÜRZEL" / "none", root / "in" / "NÖNE", above / "ÜBUNG" / "f")) {
         assertEquals(Ok(setOf("Café", "open")), walked(excluded), "$excluded")
     }
 }

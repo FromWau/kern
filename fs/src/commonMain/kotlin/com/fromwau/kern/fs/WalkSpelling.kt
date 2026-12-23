@@ -8,191 +8,266 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.getOrElse
-import com.fromwau.kern.result.getOrNull
 
 /**
- * Spells the real paths [lookups] tells one way, so one place has one path, where the system repeats the spelling it
- * is asked by though a folder on the way ignores case: a name is spelled as its folder lists it, but one that [root],
- * the real path of the walk's root, leads through as it has it there, which is how the walk spells what is below. A
- * name that may be one of [excluded], or a folder above one, and cannot be told is an error, never taken for another.
- * With [tellsAll], for a path to leave out, so is any name whose lookup or listing failed in a way that may pass.
+ * Spells each place one way, so one folder or file has one path, where the system repeats the spelling it is asked by,
+ * or names a folder by the one it was last looked up in, though a folder on the way ignores case. A name is one already
+ * told for what is there, such as each on the way to the walk's root, or else the one its folder lists. A name that may
+ * be one of [excluded], or a folder above one, and cannot be told is an error, never taken for another. With
+ * [tellsAll], which is for the paths to leave out, so is any other that cannot be told, and each name told is kept for
+ * the next.
  */
 internal class ListedSpelling(
-    private val lookups: WalkLookups,
-    excluded: Set<Path> = emptySet(),
+    excluded: LeftOut = LeftOut(emptySet(), rootPlace = null),
     private val tellsAll: Boolean = false,
-    root: () -> Path,
 ) {
-    private val root: Path by lazy(LazyThreadSafetyMode.NONE, root)
+    private val excludedIn = NamesOnTheWay().also { excluded.places.forEach(it::add) }
+    private val toldIn = NamesOnTheWay().also { (excluded.places + setOfNotNull(excluded.rootPlace)).forEach(it::add) }
     private val listings = KeptListings()
 
-    /** The names told in folders that cannot be listed, by the folder. */
-    private val toldUnlisted = mutableMapOf<Path, MutableSet<OsString>>()
-
-    private val excludedIn = excluded.namesOnTheWay()
+    /** Takes [place] as spelled so already. */
+    fun knows(place: Path) = toldIn.add(place)
 
     /**
-     * The real path [place] so spelled, [known] being one that already is. The last name of a file, [isFile], is told
-     * only where it may be an excluded one. With [failsUntold], a lookup or listing that failed is always the error.
+     * The real path [place] so spelled, each folder on the way asked as [folders] does, [known] being one that already
+     * is. Without [everyName] only a name that may be one told before is asked about, and the last name of a file,
+     * [isFile], never is otherwise. With [failsUntold], a lookup or listing that failed is always the error.
      */
     fun of(
         place: Path,
+        folders: FoldersAsked,
         known: Path? = null,
+        everyName: Boolean = true,
         isFile: Boolean = false,
         failsUntold: Boolean = tellsAll,
     ): Result<Path, FileError.LookupError> {
-        if (lookups.tellsListedNames || known != null && place == known) return Ok(place)
-        return try {
-            Ok(spelled(place, known, isFile, failsUntold))
-        } catch (e: NameUntold) {
-            Err(e.error)
-        }
-    }
-
-    private fun spelled(
-        place: Path,
-        known: Path?,
-        isFile: Boolean,
-        failsUntold: Boolean,
-    ): Path {
+        if (place == known) return Ok(place)
         val names = place.steps()
         var spelled = place.root()
         for ((val at = index, val name = value) in names.withIndex()) {
             val there = spelled.entry(name)
-            val isKnown = root.startsWith(there) || known != null && known.startsWith(there)
-            val mayBeExcluded = excludedIn[spelled]?.mayBe(name) == true
-            if (!isKnown && (mayBeExcluded || !isFile || at < names.lastIndex)) {
-                val listed = try {
-                    nameIn(spelled, name)
-                } catch (e: NameUntold) {
-                    if (failsUntold) throw e
-                    null
-                }
-                val untold = FileError.Inaccessible(there, SystemCause.Other, null)
-                // The last name is looked for with every spelling it may have, which a folder on the way to it is not.
-                val isWay = tellsAll && at < names.lastIndex
-                if (listed == null && isWay && !name.isAscii() && !lookups.isMissing(there)) {
-                    throw NameUntold(untold)
-                }
-                val told = listed ?: name.takeUnless { mayBeExcluded } ?: excludedName(spelled, name)
-                spelled = spelled.entry(told ?: throw NameUntold(untold))
+            val told = toldIn[spelled]
+            val isAsked = told?.mayBe(name) == true || everyName && !(isFile && at == names.lastIndex)
+            val isTold = told != null && name in told || known != null && known.startsWith(there)
+            spelled = if (isTold || !isAsked) {
+                there
             } else {
-                spelled = there
+                val mustTell = tellsAll || excludedIn[spelled]?.mayBe(name) == true
+                try {
+                    spelled.entry(folders.at(spelled) { it.nameOf(name, spelled, told, mustTell) })
+                } catch (e: NameUntold) {
+                    if (mustTell || failsUntold && !e.error.isLasting()) return Err(e.error)
+                    there
+                }
             }
         }
-        return spelled
+        if (tellsAll) toldIn.add(spelled)
+        return Ok(spelled)
     }
 
-    /**
-     * The name of the excluded one in [folder] that is there as [name], which no listing told, or [name] where it is
-     * sure to be none of them. Null where neither is: it has no key here, one that no listed name has, or another hard
-     * link that may be the one meant.
-     */
-    private fun excludedName(
-        folder: Path,
+    /** The one name of what this folder, at [at], has as [name]: one of those [told] there where it is the same. */
+    private fun FolderAsked.nameOf(
         name: OsString,
-    ): OsString? {
-        val excluded = excludedIn[folder] ?: return name
-        return nameAmong(excluded, folder, name, oneKeyTells = false)
-    }
-
-    /** [excludedName] for these [excluded], with [oneKeyTells] as [ExcludedNames.areShownNotToBe] takes it. */
-    private fun nameAmong(
-        excluded: ExcludedNames,
-        folder: Path,
-        name: OsString,
-        oneKeyTells: Boolean,
-    ): OsString? {
-        val keyOf = { other: OsString -> lookups.keyOrNull(folder.entry(other)) }
-        val key = keyOf(name) ?: return null
-        val same = excluded.sameFile(name) { keyOf(it) == key }
-        if (same != null) {
-            val info = lookups.ownInfo(folder.entry(name)).getOrElse { return null }
-            return same.takeIf { info.type == FileType.Directory || info.links == 1 }
-        }
-        val isAnother = try {
-            listingOf(folder).getOrNull()?.holdsFileOf(name, keyOf)
-                ?: excluded.areShownNotToBe(name, lookups.keyOrNull(folder), oneKeyTells) {
-                    lookups.ownStatusOrNull(folder.entry(it))
-                }
-        } catch (_: NameUntold) {
-            false
-        }
-        return name.takeIf { isAnother }
-    }
-
-    /** The name [folder] lists [name] by, or null where nothing tells it, and [NameUntold] where a lookup failed. */
-    private fun nameIn(
-        folder: Path,
-        name: OsString,
-    ): OsString? {
+        at: Path,
+        told: ToldNames?,
+        mustTell: Boolean,
+    ): OsString {
         // Where a name in ASCII is not there in another case, its folder heeds case. Beyond ASCII that tells nothing.
         if (name.isAscii()) {
             val other = name.inOtherCase()
-            if (other == name || lookups.isMissing(folder.entry(other))) return name
+            if (other == name && name.differsOnlyInCase() || isMissing(other)) return name
         }
-        val onWayToRoot = if (root.startsWith(folder)) root.steps().getOrNull(folder.steps().size) else null
-        val listing = listingOf(folder).getOrElse { failure ->
-            if (!failure.isLasting()) throw NameUntold(failure)
-            // One that may be the root's here or not is left to be told from the excluded ones, which fails too.
-            if (!tellsAll) return onWayToRoot?.takeIf { nameUnlisted(folder, name, it) == it }
-            val told = if (onWayToRoot == null) name else nameUnlisted(folder, name, onWayToRoot)
-            return if (told == onWayToRoot) told else nameToldBefore(folder, told ?: throw NameUntold(failure))
+        val listing = listingOf(this, at)
+        // By every name listed only where it matters, since that asks for the key of each.
+        val listed = listing?.toldName(name, ::keyOrNull) ?: if (mustTell) listing?.shownName(name, this) else null
+        if (listing != null && listed != null) {
+            val same = told?.maybe(name)?.firstOrNull {
+                listing.toldName(it, ::keyOrNull) == listed && statusOrNull(it) != null
+            }
+            return same ?: listed
         }
-        val keyOf = { other: OsString -> lookups.keyOrNull(folder.entry(other)) }
-        val spelled = listing.toldName(name, keyOf)
-        return onWayToRoot?.takeIf { spelled != null && listing.toldName(it, keyOf) == spelled } ?: spelled
+        val among = nameAmong(name, told, listing)
+        if (!mustTell) return among ?: name
+        if (among == null || tellsAll && among == name && isListedOtherwise(name, listing)) {
+            throw NameUntold(FileError.Inaccessible(at.entry(name), SystemCause.Other, null))
+        }
+        return among
+    }
+
+    /** Whether [name] is not there. Where it cannot be looked up, the listing may still tell. */
+    private fun FolderAsked.isMissing(name: OsString): Boolean = try {
+        statusOrNull(name) == null
+    } catch (_: NameUntold) {
+        false
     }
 
     /**
-     * The name of what [folder], which cannot be listed, has as [name]: [onWayToRoot], by which the root leads through
-     * it, where it is that one, and else [name]. Null where it may be either.
+     * The one of those [told] in this folder that is there as [name], which no [listing] tells, or [name] where it is
+     * sure to be none of them. Null where neither is: it has no key here, or is another hard link that may be meant.
      */
-    private fun nameUnlisted(
-        folder: Path,
+    private fun FolderAsked.nameAmong(
         name: OsString,
-        onWayToRoot: OsString,
+        told: ToldNames?,
+        listing: FolderNames?,
     ): OsString? {
-        val way = ExcludedNames(setOf(onWayToRoot))
-        if (!way.mayBe(name) || lookups.isMissing(folder.entry(name))) return name
-        return nameAmong(way, folder, name, oneKeyTells = true)
+        if (told?.mayBe(name) != true || tellsAll && statusOrNull(name) == null) return name
+        val key = keyOrNull(name) ?: return null
+        val same = told.maybe(name).firstOrNull { keyOrNull(it) == key }
+        if (same != null) {
+            val info = statusOrNull(name)?.info ?: return null
+            return same.takeIf { info.type == FileType.Directory || info.links == 1 }
+        }
+        // A client that folds case by itself can number a file anew by a spelling only its server knows, so one key for
+        // both cases is no proof there. For a path to leave out it is taken for one, or the whole walk would fail.
+        val isAnother = listing?.holdsFileOf(name, ::keyOrNull)
+            ?: told.areShownNotToBe(name, this, oneKeyTells = tellsAll || tellsListedNames)
+        return name.takeIf { isAnother }
     }
 
     /**
-     * The name told before for what [folder], which cannot be listed, has as [name], or else [name]: what is below it
-     * would be left out by one of two spellings only, where a link can be told by either.
+     * Whether what is here as [name], which [listing] does not tell, is sure or likely to be listed by another name. A
+     * plain name is not, but by one with its key: its folder only does not show it, as one of snapshots.
      */
-    private fun nameToldBefore(
-        folder: Path,
+    private fun FolderAsked.isListedOtherwise(
         name: OsString,
-    ): OsString {
-        val before = toldUnlisted.getOrPut(folder) { mutableSetOf() }
-        val key = lookups.keyOrNull(folder.entry(name))
-        val same = before.firstOrNull { key != null && lookups.keyOrNull(folder.entry(it)) == key }
-        if (same != null) {
-            val info = lookups.ownInfo(folder.entry(name)).getOrElse { throw NameUntold(it) }
-            if (info.type == FileType.Directory) return same
-        }
-        before += name
-        return name
-    }
+        listing: FolderNames?,
+    ): Boolean = listing != null && statusOrNull(name) != null &&
+        (!name.differsOnlyInCase() || listing.namesWithKeyOf(name, ::keyOrNull).isNotEmpty())
 
-    private fun listingOf(folder: Path): Result<FolderNames, FileError.LookupError> {
+    /** The names in [folder], at [at], or null where it may not be listed. */
+    private fun listingOf(
+        folder: FolderAsked,
+        at: Path,
+    ): FolderNames? = try {
         // Asked before it is listed, so a change made meanwhile shows the next time.
-        val now = lookups.ownInfo(folder).getOrElse { return Err(it) }
-        val names = listings.of(folder, now) {
-            val entries = lookups.list(folder).getOrElse { return Err(it.about(folder)) }
-            FolderNames(now, entries.mapTo(mutableSetOf()) { it.nameOrEmpty() })
-        }
-        return Ok(names)
+        val now = folder.info()
+        listings.of(at, now) { FolderNames(now, folder.list()) }
+    } catch (e: NameUntold) {
+        if (e.error.isLasting()) null else throw e
     }
 }
 
-/** The names that lead to these excluded paths, by the folder each is in. */
-internal fun Set<Path>.namesOnTheWay(): Map<Path, ExcludedNames> =
-    flatMap { path -> generateSequence(path) { it.folderOrNull() }.filter { it.folderOrNull() != null } }
-        .groupBy({ it.folderOrDot() }, { it.nameOrEmpty() })
-        .mapValues { ExcludedNames(it.value.toSet()) }
+/**
+ * What a walk leaves out: the [places], each spelled as [ListedSpelling] has it, by the names that lead to [rootPlace],
+ * where the root was when they were resolved, or null where nobody asked.
+ */
+internal class LeftOut(
+    val places: Set<Path>,
+    val rootPlace: Path?,
+)
+
+/** How [ListedSpelling] asks folders about their names, each call throwing [NameUntold] for one that failed. */
+internal interface FoldersAsked {
+    /** What [ask] answers of the folder at the place [folder]. */
+    fun <T> at(
+        folder: Path,
+        ask: (FolderAsked) -> T,
+    ): T
+}
+
+/** One folder of [FoldersAsked]. */
+internal interface FolderAsked {
+    /** As [WalkLookups.tellsListedNames] has it. */
+    val tellsListedNames: Boolean
+
+    fun info(): FileInfo
+
+    /** What tells this folder from any other, or null for none. */
+    fun key(): FileKey?
+
+    fun list(): Set<OsString>
+
+    /** What is at [name] itself, or null where nothing is. */
+    fun statusOrNull(name: OsString): EntryStatus?
+
+    /** The key of what is at [name] itself, or null where it has none or may not be looked up. */
+    fun keyOrNull(name: OsString): FileKey?
+}
+
+/** Each folder asked by its path. */
+internal class FoldersByPath(private val lookups: WalkLookups) : FoldersAsked {
+    override fun <T> at(
+        folder: Path,
+        ask: (FolderAsked) -> T,
+    ): T = ask(At(folder))
+
+    private inner class At(private val folder: Path) : FolderAsked {
+        override val tellsListedNames: Boolean get() = lookups.tellsListedNames
+
+        override fun info(): FileInfo = lookups.ownInfo(folder).getOrElse { throw NameUntold(it) }
+
+        override fun key(): FileKey? = lookups.keyOrNull(folder)
+
+        override fun list(): Set<OsString> = lookups.list(folder).getOrElse { throw NameUntold(it.about(folder)) }
+            .mapTo(mutableSetOf()) { it.nameOrEmpty() }
+
+        override fun statusOrNull(name: OsString): EntryStatus? = when (val own = lookups.ownInfo(folder.entry(name))) {
+            is Result.Success -> EntryStatus(own.value, keyOrNull(name) ?: FileKey(device = 0, inode = 0))
+            is Result.Error if own.error is FileError.NotFound -> null
+            is Result.Error -> throw NameUntold(own.error)
+        }
+
+        override fun keyOrNull(name: OsString): FileKey? = lookups.keyOrNull(folder.entry(name))
+    }
+}
+
+/** Each folder held open while it is asked, at its place as [places] opens it. */
+internal class FoldersHeld(
+    private val lookups: WalkLookups,
+    private val places: Places,
+) : FoldersAsked {
+    override fun <T> at(
+        folder: Path,
+        ask: (FolderAsked) -> T,
+    ): T = asked(folder) { places.open(folder, toList = false).use { ask(At(folder, it)) } }
+
+    private inline fun <T> asked(
+        path: Path,
+        ask: () -> T,
+    ): T = try {
+        ask()
+    } catch (e: NameUntold) {
+        throw e
+    } catch (e: Exception) {
+        throw NameUntold(lookups.plainPlace(path).lookupFailure(lookups.plainFailure(e)))
+    }
+
+    private inner class At(
+        private val at: Path,
+        private val folder: OpenFolder,
+    ) : FolderAsked {
+        override val tellsListedNames: Boolean get() = lookups.tellsListedNames
+
+        override fun info(): FileInfo = asked(at) { folder.status().info }
+
+        override fun key(): FileKey? = asked(at) { folder.status().key.takeIf { it.tellsFiles() } }
+
+        override fun list(): Set<OsString> = asked(at) { places.open(at, toList = true).use { it.list().toSet() } }
+
+        override fun statusOrNull(name: OsString): EntryStatus? = asked(at.entry(name)) { folder.statusOrNull(name) }
+
+        override fun keyOrNull(name: OsString): FileKey? = try {
+            statusOrNull(name)?.key?.takeIf { it.tellsFiles() }
+        } catch (e: NameUntold) {
+            if (e.error.isLasting()) null else throw e
+        }
+    }
+}
+
+/** The names that lead to some paths, by the folder each is in. */
+private class NamesOnTheWay {
+    private val byFolder = mutableMapOf<Path, ToldNames>()
+
+    operator fun get(folder: Path): ToldNames? = byFolder[folder]
+
+    fun add(path: Path) {
+        var folder = path.root()
+        for (name in path.steps()) {
+            byFolder.getOrPut(folder, ::ToldNames).add(name)
+            folder = folder.entry(name)
+        }
+    }
+}
 
 /**
  * The key of what is at [path] itself, or null where it has none or may not be looked up: a system that numbers no
@@ -211,17 +286,6 @@ internal inline fun WalkLookups.realOrUnless(
 ): Path? = realOrNull(path) ?: when (val real = realPath(path)) {
     is Result.Success -> real.value
     is Result.Error -> if (isUntold(real.error)) throw NameUntold(real.error) else null
-}
-
-internal fun WalkLookups.isMissing(path: Path): Boolean = ownInfo(path).let {
-    it is Result.Error && it.error is FileError.NotFound
-}
-
-/** What is at [path] itself, null where nothing is, and [NameUntold] where that cannot be looked up. */
-private fun WalkLookups.ownStatusOrNull(path: Path): EntryStatus? = when (val own = ownInfo(path)) {
-    is Result.Success -> EntryStatus(own.value, keyOrNull(path) ?: FileKey(device = 0, inode = 0))
-    is Result.Error if own.error is FileError.NotFound -> null
-    is Result.Error -> throw NameUntold(own.error)
 }
 
 /** What a place is called was not told, for [error]. */
@@ -307,13 +371,30 @@ internal class FolderNames(
         keyOf: (OsString) -> FileKey?,
     ): Boolean = name in names || namesOfKey(name, keyOf).isNotEmpty()
 
-    /** Every name that may be listed for what is there as [name]: the told one, or else each that differs in case. */
-    fun mayBeNames(
+    /** The names listed that have the key of what is there as [name], which can be a short one the system made. */
+    fun namesWithKeyOf(
         name: OsString,
         keyOf: (OsString) -> FileKey?,
-    ): Collection<OsString> {
-        asciiName(name)?.let { return listOf(it) }
-        return namesOfKey(name, keyOf).ifEmpty { byFold[name.folded()].orEmpty() }
+    ): List<OsString> {
+        val key = keyOf(name) ?: return emptyList()
+        return names.filter { keyOf(it) == key }
+    }
+
+    /**
+     * The one name listed for what is in [folder] as [name] where [toldName] tells none: the only one with its key, or
+     * the only one that differs in case where no key tells, the folder ignores case and both read as one file.
+     */
+    fun shownName(
+        name: OsString,
+        folder: FolderAsked,
+    ): OsString? {
+        namesWithKeyOf(name, folder::keyOrNull).let { same -> if (same.isNotEmpty()) return same.singleOrNull() }
+        val inCase = byFold[name.folded()]?.singleOrNull() ?: return null
+        val other = name.inOtherCase()
+        val ignoresCase = other != name && folder.statusOrNull(other) != null
+        if (!ignoresCase || name.spellingsShown(folder::statusOrNull) != null) return null
+        val there = folder.statusOrNull(name) ?: return null
+        return inCase.takeIf { folder.statusOrNull(it)?.info?.looksLike(there.info) == true }
     }
 
     /** [name] where it is listed, or the one name that only the case of ASCII letters tells from it. */
@@ -335,24 +416,27 @@ internal class FolderNames(
     }
 }
 
-/** The [names] of the excluded files in one folder, and which others there may be spellings of them. */
-internal class ExcludedNames(private val names: Set<OsString>) {
-    private val byFold = names.groupBy { it.folded() }
-    private val beyondAscii = names.filterNot { it.isAscii() }
+/** Names already told in one folder, and which others there may be spellings of them. */
+private class ToldNames {
+    private val names = mutableSetOf<OsString>()
+    private val byFold = mutableMapOf<String, MutableList<OsString>>()
+    private val notPlain = mutableListOf<OsString>()
 
-    /** Those of these that differ from [name] only in case. */
-    private fun inCase(name: OsString): List<OsString> = byFold[name.folded()].orEmpty()
+    fun add(name: OsString) {
+        if (!names.add(name)) return
+        byFold.getOrPut(name.folded()) { mutableListOf() } += name
+        if (!name.differsOnlyInCase()) notPlain += name
+    }
+
+    operator fun contains(name: OsString): Boolean = name in names
 
     /** Those of these that [name] may be a spelling of that differs in more than case. */
-    private fun beyondCase(name: OsString): Collection<OsString> = if (name.isAscii()) beyondAscii else names
+    private fun beyondCase(name: OsString): Collection<OsString> = if (name.differsOnlyInCase()) notPlain else names
 
-    fun mayBe(name: OsString): Boolean = inCase(name).isNotEmpty() || beyondCase(name).isNotEmpty()
+    /** Those of these [name] may be a spelling of, those that differ from it only in case first. */
+    fun maybe(name: OsString): Collection<OsString> = byFold[name.folded()].orEmpty() + beyondCase(name)
 
-    /** The first of these [name] may be a spelling of that [isSame] says is its file, or null for none. */
-    fun sameFile(
-        name: OsString,
-        isSame: (OsString) -> Boolean,
-    ): OsString? = (inCase(name) + beyondCase(name)).firstOrNull(isSame)
+    fun mayBe(name: OsString): Boolean = name.folded() in byFold || beyondCase(name).isNotEmpty()
 
     /**
      * What these names showed of their folder, and its key then, so another one there by now is asked again. Not
@@ -361,17 +445,17 @@ internal class ExcludedNames(private val names: Set<OsString>) {
     private var shown: Pair<FileKey, SpellingsAre>? = null
 
     /**
-     * Whether what is there as [name], whose key is none of theirs, is sure to be none of these in a folder that cannot
-     * be listed and has the key [folder]. [statusOf] looks a name up in it, null for one that is not there. With
-     * [oneKeyTells], one key for both cases of a name shows that every spelling of a file has it.
+     * Whether what is there as [name], whose key is none of theirs, is sure to be none of these in [folder], which
+     * cannot be listed. With [oneKeyTells], one key for both cases of a name shows that every spelling of a file has
+     * it.
      */
     fun areShownNotToBe(
         name: OsString,
-        folder: FileKey?,
+        folder: FolderAsked,
         oneKeyTells: Boolean,
-        statusOf: (OsString) -> EntryStatus?,
     ): Boolean {
-        val spellings = name.spellingsShown(statusOf) ?: shownByThese(folder, statusOf)
+        val statusOf = folder::statusOrNull
+        val spellings = name.spellingsShown(statusOf) ?: shownByThese(folder.key(), statusOf)
         if (spellings == SpellingsAre.Untold || spellings == SpellingsAre.OneFile && !oneKeyTells) return false
         // A client can fold ASCII case itself and still number a spelling anew that only its server takes for the same,
         // as SMB may. One that heeds case can take both forms of an accent for one name and number each, as sshfs over
@@ -390,42 +474,6 @@ internal class ExcludedNames(private val names: Set<OsString>) {
         val spellings = names.firstNotNullOfOrNull { it.spellingsShown(statusOf) } ?: SpellingsAre.Untold
         if (folder != null) shown = folder to spellings
         return spellings
-    }
-
-    /** Whether [name] is one of these. */
-    operator fun contains(name: OsString): Boolean = name in names
-
-    /**
-     * The name [folder] lists [name] by, or that of the one of these it is. [listing] gives the names listed there and
-     * throws where it cannot be listed. It fails too where [name] may be one of these and nothing tells, which
-     * [oneKeyTells] is for as in [areShownNotToBe].
-     */
-    fun listedName(
-        name: OsString,
-        folder: OpenFolder,
-        oneKeyTells: Boolean,
-        listing: () -> FolderNames,
-    ): OsString {
-        val key = folder.keyOrNull(name)
-        val same = if (key == null) null else sameFile(name) { folder.keyOrNull(it) == key }
-        // A folder has one name, so what is excluded below it is left out by the name the excluded one has for it.
-        if (same != null && folder.statusOf(name).info.type == FileType.Directory) return same
-        val listed = try {
-            listing()
-        } catch (e: Exception) {
-            val isAnother = key != null && same == null && inCase(name).isEmpty() &&
-                areShownNotToBe(name, folder.status().key, oneKeyTells) { folder.statusOrNull(it) }
-            return if (isAnother) name else throw e
-        }
-        if (name in listed) {
-            // One file with one hard link has one name, so the folder was changed since it was listed.
-            val isRenamed = same != null && same in inCase(name) && folder.statusOf(name).info.links == 1
-            return if (isRenamed) same else name
-        }
-        listed.toldName(name, folder::keyOrNull)?.let { return it }
-        if (same != null) return same
-        if (listed.holdsFileOf(name, folder::keyOrNull)) return name
-        throw OsCallFailure(SystemCause.Other, Path("").entry(name), "it may be an excluded one by another spelling")
     }
 }
 
@@ -487,3 +535,12 @@ private fun OsString.inOtherCase(): OsString {
 private const val CASE_BIT = 0x20
 
 internal fun OsString.isAscii(): Boolean = encodedBytes().all { it >= 0 }
+
+/**
+ * Whether another plain name can differ from this one only in case: one in ASCII that is no short name of a longer one,
+ * as `PROGRA~1` is on a file system that keeps such.
+ */
+private fun OsString.differsOnlyInCase(): Boolean = encodedBytes().all { it >= 0 && it != SHORTENED }
+
+/** The tilde before the number of a short name. */
+private const val SHORTENED = '~'.code.toByte()

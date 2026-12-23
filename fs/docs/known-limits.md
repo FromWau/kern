@@ -49,7 +49,8 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - Everywhere else a walk never leaves the folders it holds, whatever is swapped meanwhile.
 - What a mirror writes goes through a `Writer`, whose own limits are below.
 - On Linux, a folder that ignores case is named by the spelling the system last looked it up in. A link that spells it
-  in another case can be told from it once that name was forgotten in between, and the folder is then walked twice.
+  in another case can be told from it once that name was forgotten in between, and the folder is then walked twice. What
+  is in `exclude` is left out all the same, since the walk brings each place to one spelling before it compares them.
 - A file or folder in `exclude` is not read or entered through a link by any spelling of its name, where the folder it is
   in ignores case. A name that is not listed as spelled is told by that listing, or by the file's device and inode.
 - A link is a failure where its target may be an excluded one and nothing can tell. So it is in a folder you may search
@@ -65,9 +66,13 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   forms differ in no combining accent, as for Hangul syllables and their jamo, or the Ångström sign and `Å`.
 - On macOS a network file system may give a spelling an inode of its own. An excluded file there that is written during
   the walk, in a folder you may not list, can then be read through a link that spells it in another way.
-- `exclude` itself has to spell a name beyond ASCII as its folder lists it where neither its case nor the inode tells the
-  two are one, as on such a file system. For a folder on the way to what is excluded only the inode tells. Otherwise the
-  call fails with `Inaccessible`.
+- `exclude` can spell a name in any way its folder takes, a short name such as `PROGRA~1` too, where the inode tells which
+  listed one it is. Where none does, as on such a file system, ASCII case still tells. Of a name beyond ASCII case tells
+  only where the folder ignores ASCII case and both spellings have one size and one set of times. Otherwise the call
+  fails with `Inaccessible`.
+- A name that its folder takes but does not list, as `.snapshot` on some file systems, is taken for a hidden entry. It is
+  a failure where the name has a `~` or goes beyond ASCII, and no listed entry has its inode. A short name without a `~`,
+  as vfat makes when mounted with `nonumtail`, is told in `exclude`, but a link by it reads what is excluded.
 - Where a folder above the root may be searched but not listed, `exclude` can spell the root in another way if both have
   one inode. The call fails with `Inaccessible` where they may be one and nothing tells, as where files have no inode.
 - Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,

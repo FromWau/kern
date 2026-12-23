@@ -162,13 +162,24 @@ open class WalkPastPathMaxTest {
 
     @Test
     fun `in a folder past PATH_MAX a link that spells what is excluded in another case is excluded`() =
-        assertOtherCaseExcluded(tellsListedNames = false)
+        assertOtherCaseExcluded(tellsListedNames = false, fromDeep = false)
+
+    @Test
+    fun `below a root past PATH_MAX a link that spells what is excluded in another case is excluded`() =
+        assertOtherCaseExcluded(tellsListedNames = false, fromDeep = true)
 
     @Test
     fun `where real paths are as listed a link past PATH_MAX that spells what is excluded otherwise is excluded`() =
-        assertOtherCaseExcluded(tellsListedNames = true)
+        assertOtherCaseExcluded(tellsListedNames = true, fromDeep = false)
 
-    private fun assertOtherCaseExcluded(tellsListedNames: Boolean) {
+    @Test
+    fun `where real paths are as listed a link below a root past PATH_MAX that spells it otherwise is excluded`() =
+        assertOtherCaseExcluded(tellsListedNames = true, fromDeep = true)
+
+    private fun assertOtherCaseExcluded(
+        tellsListedNames: Boolean,
+        fromDeep: Boolean,
+    ) {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val lookups = ignoringCase(tellsListedNames) ?: return println("skipped: no name is taken in another case here")
         createDirectoriesRaw(dir / "short" / "Kept")
@@ -185,15 +196,15 @@ open class WalkPastPathMaxTest {
         }
         val excluded = setOf(deep / "Secret", deep / "Café", dir / "short" / "Other", dir / "short" / "Kept")
 
-        for (from in listOf(root, deep)) {
-            val seen = walked(Symlinks.Anywhere, excluded, from, lookups)
-                .associate { (val path = first, val what = second) -> path.nameOrEmpty().toString() to what }
+        val from = if (fromDeep) deep else root
 
-            val left = listOf("Secret", "Café", "l1", "l2", "l3", "l4", "l6").associateWith { seen[it] }
-            assertEquals(left.mapValues { "skipped Excluded" }, left, "from $from")
-            assertTrue(checkNotNull(seen["l5"]).startsWith("skipped AlreadyEntered"), "${seen["l5"]}")
-            assertEquals("File 1", seen["f"])
-        }
+        val seen = walked(Symlinks.Anywhere, excluded, from, lookups)
+            .associate { (val path = first, val what = second) -> path.nameOrEmpty().toString() to what }
+
+        val left = listOf("Secret", "Café", "l1", "l2", "l3", "l4", "l6").associateWith { seen[it] }
+        assertEquals(left.mapValues { "skipped Excluded" }, left)
+        assertTrue(checkNotNull(seen["l5"]).startsWith("skipped AlreadyEntered"), "${seen["l5"]}")
+        assertEquals("File 1", seen["f"])
     }
 
     @Test

@@ -98,6 +98,15 @@ class WalkPlacesTest {
     }
 
     @Test
+    fun `what is below an unreachable root is opened by the spelling the walk has for the root`() {
+        val places = placesBelow(Folder(10).with("sub", Folder(11))).withRootAt(Path("/APP"))
+
+        for (place in listOf("/APP/sub", "/app/sub")) {
+            assertEquals(11, places.open(Path(place), toList = true).status().key.inode, place)
+        }
+    }
+
+    @Test
     fun `an unreachable root given by a link that leads to another folder by now is not opened`() {
         val places = placesBelow(Folder(10).with("sub", Folder(11)))
         assertEquals(11, places.open(Path("/app/sub"), toList = true).status().key.inode)
