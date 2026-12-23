@@ -28,7 +28,7 @@ review reports, and the probes. See its README.
 | Order of lines under `Wait` on a full heap | much better: 29 of 200 runs wrong before the last commit, 6 of 200 after |
 | Fields on every line, two forms | built (2026-12-23), docs in `logger/docs/fields.md` |
 | Decisions from the QA round | none asked yet but the fields (list below) |
-| Docs from the QA round | not started (list below) |
+| Docs from the QA round | written (2026-12-23); what breaks for good is in `logger/docs/full-memory.md` |
 | macOS CI | 5 of 9 jobs green on `301bd790`, the other 4 never got a machine |
 
 ### Do this first, in this order
@@ -81,6 +81,8 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
 - **Order under `Wait`:** 6 of 200 runs still had a line out of order. Guess, not proven: new calls pass the line on
   purpose while the worker is stuck. So the subject of c9667a09 ("never passes") says too much.
 - **Counts:** 39 of 200 runs counted 1 or 2 lines too many as lost, never too few; see the entry at the end of this file.
+  With compiler flags that forced the frame of `Logger.logEntry` to end (2026-12-23), 1 of 8 JVMs lost a line that was
+  not counted, and the call threw; 0 of 21 without the flags.
 - `logger/docs/failures.md` says an `OutOfMemoryError` can reach the app out of a log call. The 637 runs never showed
   it: check the sentence.
 
@@ -116,18 +118,6 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
 - The app words the logger's own failures: `LoggerConfig(sinks, onReport = ...)` or `FileSink.open(path): Result`.
 - Smaller wishes: growing backoff, `configure` refusing a wrapped `SuspendingSink`, `Wait` on an interrupted thread,
   short coloured lines, `log.child("walk")`, escaped bidi controls (U+202E).
-
-### Docs to write (no decision needed)
-
-- README: console sinks mention `DropPolicy.Wait` for batch tools; a library takes a `Logger`, since an unconfigured
-  `Log` writes INFO to stdout; `Log.flush()` before other code writes to stderr; a service sets `Wait`.
-- `shutdown.md`: `handleWriteSignals()`, and a recipe for command line tools (close the file sink first, then the
-  console briefly).
-- `logger-test` names `kotlinx-coroutines-test`; `logger-file` shows the import of `Rolling`, how far a file can grow
-  past its size, and two `FileSink`s on one path.
-- No thread name on SLF4J lines, what iOS has, a message block can throw on a full heap, `escapeControls()` doubles
-  backslashes, nested markers, a `NonCancellable` send after its timeout counts as written, a removed `Retry` sink sends
-  for up to 5 s, a masking example, `tags` by name. Perhaps "what can break for good" on a page of its own.
 
 ### After that
 
