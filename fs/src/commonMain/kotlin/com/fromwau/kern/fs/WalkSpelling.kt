@@ -171,7 +171,7 @@ internal class ListedSpelling(
             before.areShownNotToBe(name, this, oneKeyTells = tellsAll || tellsListedNames)
         } else {
             listing.spellingsWithKeyOf(name, this).isNotEmpty() ||
-                !listing.mayHold(name, this) && !mayBeOneOf(name, before.alikeFirst(name).filter { it !in listing })
+                !listing.mayHold(name, this) && !mayBeOneOf(name, before.alikeFirst(name))
         }
         return name.takeIf { isAnother }
     }
