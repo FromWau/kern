@@ -24,7 +24,6 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.plusAssign
 import kotlin.jvm.JvmField
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -34,10 +33,10 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /** How long a sink must have dropped nothing before its next drop is reported on standard error again. */
-private val DROP_REPORT_QUIET: Duration = 1.minutes
+private inline val DROP_REPORT_QUIET: Duration get() = 1.minutes
 
 /** How long a log call waits in all for its fields blocks that run on other threads, before it logs without them. */
-private val FIELDS_WAIT: Duration = 100.milliseconds
+private inline val FIELDS_WAIT: Duration get() = 100.milliseconds
 
 /** How many entries [Logger.holdUntilConfigured] holds; past that the oldest give way. */
 private const val MAX_HELD = 1024
@@ -72,6 +71,10 @@ private const val MAX_KEPT_ERRORS = 16
  * logger. Safe to call from any thread.
  */
 public class Logger {
+    init {
+        requireRoomForFirstLogger()
+    }
+
     // Test seams, set right after construction. Kept out of the constructor, which a user's mistyped call lists.
     @Volatile
     internal var report: (String) -> Unit = ::reportToStandardError
@@ -169,6 +172,9 @@ public class Logger {
     @Volatile
     @JvmField
     internal var isMendDue: Boolean = false
+
+    private val firstEntry = FirstUse()
+    private val firstThrow = FirstUse()
 
     @Volatile
     private var isHolding = false
@@ -544,13 +550,19 @@ public class Logger {
                 levels = current.levelsOf(tag)
                 if (severity < levels.lowest) return
             }
-            time = at ?: Clock.System.now()
+            time = timeOf(at)
             buildAndSend(tag, level, throwable, error, fields, copyFields, bound, time, message)
         } catch (e: Throwable) {
             // The stack or heap is full, which must not end the app: what is not queued is counted, without a call.
             val current = delivery
             current.countFailed(severity, (if (current === checked) levels else null) ?: current.allLevels, time, e)
         }
+    }
+
+    /** [at] or now. Throws while the stack has no room for the first entry, before anything of it loads. */
+    private fun timeOf(at: Instant?): Instant {
+        firstEntry.requireRoom()
+        return at ?: now()
     }
 
     /** Throws only when the entry is not queued. */
@@ -628,6 +640,7 @@ public class Logger {
 
     /** Reports [message] with [thrown]'s stack trace to standard error, and returns the entry that says so. */
     private fun throwReport(message: String, thrown: Throwable): LogEntry {
+        firstThrow.requireRoom()
         reportFailure("$message\n${thrown.stackTraceOrPlaceholder()}")
         return internalEntry(LogLevel.ERROR, message, throwable = thrown)
     }
@@ -1107,7 +1120,16 @@ private class Delivery(
 }
 
 /** The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure]. */
-public val Log: Logger = Logger()
+public val Log: Logger
+    get() {
+        requireRoomForFirstLogger()
+        return GlobalLog.logger
+    }
+
+// Not in a property of this file, whose initializer would run before the check above.
+private object GlobalLog {
+    val logger = Logger()
+}
 
 internal val SinkFailure.backoff: Duration
     get() = when (this) {
