@@ -9,7 +9,7 @@ event, a breadcrumb and a log, each from a level of its own. It goes through the
 
 ```kotlin
 implementation("com.fromwau.kern:logger-sentry:$kernVersion")
-implementation("io.sentry:sentry-kotlin-multiplatform:0.27.0")
+implementation("io.sentry:sentry-kotlin-multiplatform:0.30.0")
 ```
 
 ```kotlin
@@ -51,7 +51,7 @@ repositories {
 
 dependencies {
     implementation("com.fromwau.kern:logger-sentry:$kernVersion")
-    implementation("io.sentry:sentry-kotlin-multiplatform:0.27.0")
+    implementation("io.sentry:sentry-kotlin-multiplatform:0.30.0")
 }
 ```
 
