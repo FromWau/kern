@@ -1547,13 +1547,20 @@ public class InstalledSink internal constructor(
         // Kept here, as withTimeoutOrNull returns null for a call that ends by itself once the time is over.
         var sent: EmptyResult<SinkError>? = null
         val thrown = try {
-            withContext(CallingSink(worker)) {
-                worker.sending = coroutineContext[Job]
-                sending = worker.sending
-                withTimeoutOrNull(sink.timeout) {
-                    worker.timing = coroutineContext[Job]
-                    sent = sink.send(entries, publishedConfig.value).also { if (it is Ok) batch?.isWritten = true }
-                    owner.stopWorkerAt?.invoke(Logger.Step.SENT)
+            val dispatcher = CallingSink(worker)
+            withContext(dispatcher) {
+                dispatcher.sending = coroutineContext[Job]
+                sending = dispatcher.sending
+                try {
+                    withTimeoutOrNull(sink.timeout) {
+                        dispatcher.timing = coroutineContext[Job]
+                        sent = sink.send(entries, publishedConfig.value).also { if (it is Ok) batch?.isWritten = true }
+                        owner.stopWorkerAt?.invoke(Logger.Step.SENT)
+                    }
+                } catch (e: Throwable) {
+                    // Its scope ends before it throws. Where a full heap kept it from ending, this scope never ends.
+                    if (dispatcher.timing?.isCompleted != true) dispatcher.stopped(coroutineContext)
+                    throw e
                 }
             }
             null
@@ -1574,19 +1581,17 @@ public class InstalledSink internal constructor(
      * [worker] with [callingSink] around each piece it runs of a call that suspends. In between, other code runs on
      * the thread, whose log calls this sink must still get.
      */
-    private inner class CallingSink(private val worker: WorkerDispatcher) : StoppableDispatcher() {
+    private inner class CallingSink(worker: WorkerDispatcher) : SendDispatcher(worker) {
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             val piece = try {
                 owner.failAt?.invoke(Logger.Step.RESUMING)
                 Runnable { callingSink { block.run() } }
             } catch (e: Throwable) {
-                stopped(context)
+                if (hasBegun) stopped(context)
                 throw e
             }
             worker.dispatch(context, piece)
         }
-
-        override fun stopped(context: CoroutineContext) = worker.stopped(context)
     }
 
     /**

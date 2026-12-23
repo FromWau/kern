@@ -28,14 +28,6 @@ internal class WorkerDispatcher(
     @Volatile
     var hasEnded = false
 
-    /** The worker's own scope around the sink's send. */
-    @Volatile
-    var sending: Job? = null
-
-    /** The scope in [sending] that ends the send after the sink's timeout. */
-    @Volatile
-    var timing: Job? = null
-
     private inner class Piece(private val context: CoroutineContext, private val block: Runnable) : Runnable {
         override fun run() {
             try {
@@ -51,7 +43,8 @@ internal class WorkerDispatcher(
         try {
             behind.dispatch(context, Piece(context, block))
         } catch (e: Throwable) {
-            stopped(context)
+            // A send that cannot be started throws into the worker, which goes on.
+            if ((context[ContinuationInterceptor] as? SendDispatcher)?.hasBegun != false) stopped(context)
             throw e
         }
     }
@@ -60,9 +53,31 @@ internal class WorkerDispatcher(
         if (!hasEnded && isWorker(context)) onStopped()
     }
 
-    /** Whether [context] is the worker's own, and not of a coroutine the sink started, which it may go on without. */
     private fun isWorker(context: CoroutineContext): Boolean {
-        if (context[ContinuationInterceptor] === this) return true
+        val interceptor = context[ContinuationInterceptor]
+        return interceptor === this || interceptor is SendDispatcher && interceptor.isWorker(context)
+    }
+}
+
+/** The dispatcher of one send into the sink, which runs on [worker]. */
+internal abstract class SendDispatcher(protected val worker: WorkerDispatcher) : StoppableDispatcher() {
+    /** The worker's own scope around the sink's send, once it runs. */
+    @Volatile
+    var sending: Job? = null
+
+    /** The scope in [sending] that ends the send after the sink's timeout, once it runs. */
+    @Volatile
+    var timing: Job? = null
+
+    val hasBegun: Boolean
+        get() = sending != null
+
+    override fun stopped(context: CoroutineContext) = worker.stopped(context)
+
+    /** Whether [context] is the worker's own, and not of a coroutine the sink started, which it may go on without. */
+    fun isWorker(context: CoroutineContext): Boolean {
+        // The sink has started none yet.
+        if (!hasBegun) return true
         val job = context[Job] ?: return false
         return job === sending || job === timing
     }
