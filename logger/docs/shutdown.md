@@ -227,7 +227,9 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 - Once `timeout` has passed no further entry of yours is written. `Duration.ZERO` writes none. Only the warning that
   says how many entries the sink dropped is still written before its `close()`.
 - The sinks' own code runs on the calling thread there, so a `write` or `close()` that never returns cannot be cut off.
-  On Node.js that includes a console line to a full pipe that nobody reads: the program waits in it, `close` or not.
+  On Node.js that includes a sink of yours that writes through [`kern:terminal`](../../terminal/README.md): at a full
+  pipe that nobody reads the program waits in that write, `close` or not. `PlatformSink` does not wait there, as
+  [below](#console-lines-on-nodejs).
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 - A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be waited for. Both calls start its send before
   they return, with `Duration.ZERO` too, unless one is under way already. They report what is not sent by then as not
@@ -236,10 +238,41 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
   out with the next entry. So a server that never answers keeps Node running no longer than that
   and the one call still under way.
 
-End a Node.js program with `Log.awaitClosed()` or `Log.close()`, which have the sinks try again for up to `timeout`.
+End a Node.js program with `Log.awaitClosed()`, or with `Log.close()` when `main` then returns. Both have the sinks try
+again for up to `timeout`.
 Without either, it can lose what a sink failed to write: the backoff of a `Retry` sink does not keep the program
 running, so the failed entries and those queued behind them go with it, without a report. Entries a `SuspendingSink`
 still gathers and a send under way do keep it running.
+
+### Console lines on Node.js
+
+`PlatformSink` writes with `console.log` and its siblings. On Linux and macOS, Node takes such a line at once and writes
+it to a pipe later. `process.exit()` loses every line Node still holds. So end with `awaitClosed` before an exit, here
+with [`kern:process`](../../process/README.md#ending-the-process)'s `exit`:
+
+```kotlin
+suspend fun main() {
+    val status = run()
+    val closed = Log.awaitClosed()
+    exit(if (closed.isError()) maxOf(status, 1) else status)
+}
+```
+
+- `awaitFlushed` and `awaitClosed` wait until Node has written the lines, within their `timeout`. After their `Ok` an
+  exit loses nothing.
+- When the reader is too slow, or nobody reads, they end at the `timeout`. The lines Node still holds are then in the
+  count of `TimedOut`. They are not dropped, and Node writes them if the pipe is read before the program ends.
+- When the reader has gone, the lines Node could not write count as dropped. The calls report them as `Lost`, and
+  `health.lastError` says why.
+- `flush` and `close` cannot wait for Node and count its lines as written. After them, let `main` return instead of
+  calling `process.exit()`: Node then goes on until its lines are written. It goes on for ever if nobody reads the pipe
+  and nobody closes it.
+- Only the lines of the logger's own sinks are waited for, standard output and standard error alike, those of a sink you
+  removed included. A sink that wraps a `PlatformSink` counts too. What a sink of yours writes with `println` or
+  `process.stdout` counts as written once its `write` returns `Ok`. To have it waited for, use a
+  [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) that returns once Node has called back.
+- In a browser there is nothing to wait for. On Windows, Node writes to a pipe at once, so there the program waits in
+  the write itself when the pipe is full.
 
 ## On an interrupted thread
 
