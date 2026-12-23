@@ -121,6 +121,29 @@ class FileAccessTest {
     }
 
     @Test
+    fun `a list that cannot be read or made out lets only the owner in`() {
+        val bytes = accessListBytes(group = 0b100, user = 0b100, mask = 0b100)
+        for (unknown in listOf(byteArrayOf(), bytes.copyOf(bytes.size - 1), bytes.copyOf().also { it[0] = 3 })) {
+            val access = FileAccess(Permissions(0b110_100_100), group = 1, accessListOf(unknown))
+            val taken = Fake(mayHave = null).apply { takeAccess(access) }
+
+            assertEquals(Permissions(OWNER_READ_WRITE), Permissions(taken.bits))
+        }
+    }
+
+    @Test
+    fun `a list gives its own group what the mask lets it`() {
+        val access = FileAccess(
+            Permissions(0b110_100_000),
+            group = 1,
+            accessListOf(accessListBytes(group = 0b110, user = 0b111, mask = 0b100)),
+        )
+        val taken = Fake(mayHave = null).apply { takeAccess(access) }
+
+        assertEquals(Permissions(0b110_100_000), Permissions(taken.bits))
+    }
+
+    @Test
     fun `setuid setgid and sticky are left out and the owner may always write`() {
         val taken = Fake(mayHave = null).apply { takeAccess(FileAccess(Permissions(0b111_100_100_000), 1)) }
 

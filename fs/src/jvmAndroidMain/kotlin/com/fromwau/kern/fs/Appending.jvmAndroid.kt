@@ -83,7 +83,7 @@ private class ChannelAppendFile(
     private var closed = false
 
     override fun readAccess(): FileAccess? = ofOpenFile {
-        reach.permissionBits()?.let { FileAccess(Permissions(it), reach.group()) }
+        reach.permissionBits()?.let { FileAccess(Permissions(it), reach.group(), reach.accessList()) }
     }
 
     override fun changeGroup(group: Int): Boolean = ofOpenFile { reach.setGroup(group) } != null

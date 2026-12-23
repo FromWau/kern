@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.text.InternalKernApi
 
@@ -17,6 +18,14 @@ public actual fun setFilePermissions(
 }
 
 internal actual fun groupOf(path: Path): Int = nioGroupOf(path.toNio())
+
+internal actual fun accessListOf(path: Path): AccessList? {
+    val attributes = FfmFiles.calls().attributesOf(path)
+    val name = OsString(ACCESS_LIST_ATTRIBUTE)
+    val names = attributes.names() ?: return unreadAccessList
+    if (name !in names) return null
+    return attributes.value(name)?.let(::accessListOf) ?: unreadAccessList
+}
 
 internal actual fun setGroupOf(
     path: Path,
