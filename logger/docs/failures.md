@@ -190,7 +190,25 @@ one per burst. The count is in `health`, and in the warning above.
   that cannot even begin, for want of stack or of memory for its own arguments, throws that error to you as any other
   call does, and then nothing is counted.
 - An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
-  without any of them loses it. After a full memory it can take a `flush`, a `close` or a full queue.
+  without any of them loses it.
+- A sink whose worker fails on a full memory goes on by itself within a moment of there being room again, or at the next
+  log call, `flush` or `close`. `flush`, `close` and `health` do not throw what broke there. The entries the worker had
+  taken are lost and counted.
+- On the JVM and Android a full memory can also break something for good that is not the logger's, and the logger cannot
+  mend it:
+  - A class of a sink, of a library or of the JDK that first loads just then fails ever after. A sink that needs it
+    fails on every entry and says so in `health.lastError`. This can happen to a `FileSink` too.
+  - The coroutine library can lose the thread that ends every `delay` and `withTimeout` of the program. `flush`, `close`,
+    `awaitFlushed` and `awaitClosed` still return by their timeout. A failed write under `Retry`, and a `SuspendingSink`
+    that waits for more entries, then go on only at the next `flush` or `close`. A `send` that hangs is no longer
+    cancelled, and a removed sink that hangs is not let go of.
+  - The coroutine library can also lose a `send` that is under way. In rare cases its sink then stays silent, with its
+    entries in `queued`, until the program ends or you remove the sink and add a new one.
+- On Kotlin/Native a full memory ends the process, in the logger as anywhere.
+- On the JVM and Android the first use of a logger, of `Log`, of a built-in sink or of a format also needs 2 MB of free
+  memory for a moment. Without it the first use of `Log` throws an `OutOfMemoryError`, the first entry is counted as
+  lost, and a later use works. An app whose other threads keep filling the memory during that very first use can still
+  lose `Log` for good. Using `Log` once as the program starts avoids that.
 - A class that first loads on a full stack can stay broken until the process ends, so the first use of a logger, of
   `Log`, of a built-in sink or of a format looks for room first. On the JVM and Android, where the stack is small or
   nearly full, a thread of the logger's loads everything and the call waits for it, at most 5 seconds. With less than
