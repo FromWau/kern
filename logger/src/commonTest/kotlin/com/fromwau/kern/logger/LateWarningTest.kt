@@ -104,7 +104,8 @@ class LateWarningTest {
                 delay(250.milliseconds)
                 beforeStop()
                 val context = currentCoroutineContext()
-                context[CoroutineExceptionHandler]!!.handleException(context, IllegalStateException("stopped"))
+                // An Error, as the library reports a coroutine that cannot go on.
+                context[CoroutineExceptionHandler]!!.handleException(context, Error("stopped"))
                 withContext(NonCancellable) { mayReturn.await() }
                 hasReturned.value = true
             }
