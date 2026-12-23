@@ -30,6 +30,9 @@ internal object DroppedLoggerFrameProgram {
     /** All that `Dispatchers.IO` has. */
     private const val SHARED_THREADS = 64
 
+    /** In each of three rounds. HotSpot's C2 takes a method after 5,000 calls, later where it has much to compile. */
+    private const val WAKES = 8_000
+
     private const val SHARED = "shared"
     private const val ENDS = "ends"
 
@@ -93,10 +96,13 @@ internal object DroppedLoggerFrameProgram {
         val log = logger.tag("app")
         repeat(3) {
             repeat(200_000) { log.i { "warm" } }
-            // Waking the worker has to be compiled as well, which takes this many wakes where few cores are free.
-            repeat(200_000) {
-                while (!installed.isAsleep) Thread.onSpinWait()
+            // Waking the worker has to be compiled as well. A call wakes it only once it has written the line before and
+            // fallen asleep again: until it takes a line, it still counts as asleep.
+            val _ = logger.flush(10.seconds)
+            repeat(WAKES) {
+                val before = sink.written
                 log.i { "warm" }
+                while (sink.written == before || !installed.isAsleep) Thread.yield()
             }
             // The JIT compiles beside this.
             Thread.sleep(300)
