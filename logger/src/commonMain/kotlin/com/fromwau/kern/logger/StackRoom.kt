@@ -7,42 +7,32 @@ import kotlinx.coroutines.Job
 /** At 48, worker launches from a stack that had just overflowed still overflowed inside the dispatcher. */
 private const val DEPTH = 200
 
-/** At 700, making the first logger from a stack that had just overflowed still broke its classes for good. */
-private const val FIRST_LOGGER_DEPTH = 1000
-
-/** The first entry and the first throw load fewer classes: they take 30 KB on the JVM, and this is 50 KB or more. */
-private const val FIRST_ENTRY_DEPTH = 500
-
 /**
  * Fails here when the stack is nearly full, as it can be in a log call, rather than inside a dispatcher. One that fails
  * halfway may never run anything again, and the one the sinks use shares its threads with the app's `Dispatchers.IO`.
  */
 internal fun requireStackRoom(depth: Int = DEPTH) {
+    if (!overflowThrows) return
     val _ = use(depth, Unit, Unit, Unit, Unit, Unit, Unit, Unit, Unit, Unit, Unit, Unit, Unit)
 }
 
-private var hasMadeLogger = false
+/**
+ * Whether code that runs out of stack gets an exception. On Kotlin/Native the process ends, so a check could only end
+ * one whose stack had room enough.
+ */
+internal expect val overflowThrows: Boolean
 
 /**
- * Fails here when the stack has no room to load what the first logger needs. On the JVM, Android and JS a class or
- * file whose initializer once ran out of stack can never be used again.
+ * Called before anything of the first logger loads. On the JVM, Android, JS and Wasm a class or file whose initializer
+ * once ran out of stack can never be used again, so without room this loads it elsewhere or throws.
  */
-internal fun requireRoomForFirstLogger() {
-    if (hasMadeLogger) return
-    requireStackRoom(FIRST_LOGGER_DEPTH)
-    hasMadeLogger = true
-}
+internal expect fun requireRoomForFirstLogger()
 
-/** As [requireRoomForFirstLogger], for what a logger does the first time after that. */
-internal class FirstUse {
-    private var isOver = false
+/** As [requireRoomForFirstLogger], for what the first entry loads after that. */
+internal expect fun requireRoomForFirstEntry()
 
-    fun requireRoom() {
-        if (isOver) return
-        requireStackRoom(FIRST_ENTRY_DEPTH)
-        isOver = true
-    }
-}
+/** As [requireRoomForFirstEntry], for the first report of a throw. */
+internal expect fun requireRoomForFirstThrow()
 
 /** Launches [block] on a thread of the logger's, from a call whose stack may be nearly full. */
 internal fun CoroutineScope.launchWithRoom(

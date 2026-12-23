@@ -185,10 +185,15 @@ one per burst. The count is in `health`, and in the warning above.
   room even to count exactly, calls on several threads that fail in the very same moment may count as one. Only a call
   that cannot even begin, for want of stack or of memory for its own arguments, throws that error to you as any other
   call does, and then nothing is counted.
-- A class that first loads on a full stack can stay broken until the process ends. The logger asks for room before it
-  loads its own, so the first use of `Log` on a nearly full stack throws the overflow and a later one works, but it
-  cannot mend a class of your message block, of the JDK or of a library that your code broke this way. Where that is
-  `kotlin.time`, entries carry the year 1970.
+- A class that first loads on a full stack can stay broken until the process ends, so the first use of the logger looks
+  for room first. On the JVM and Android, where the stack is small or nearly full, a thread of the logger's loads
+  everything and the call waits for it, at most 5 seconds. With less than about 25 KB left, or while the caller holds a
+  lock that the loading needs, the first use of `Log` throws a `StackOverflowError` and the first entry is counted as
+  lost. A later use works. On JS and Wasm the first use of `Log` throws when less than about a tenth of the stack is
+  left, and a later one works.
+- The logger cannot mend a class of your message block, of the JDK or of a library that your code broke this way. Where
+  that is `kotlin.time`, entries on the JVM and Android carry the year 1970, and on JS nothing can be logged any more.
+- On Kotlin/Native a full stack ends the process, in the logger as anywhere. Give a thread that logs 128 KB or more.
 - An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
   without any of them loses it. After a full memory it can take a `flush`, a `close` or a full queue.
 - Entries a full queue drops show in `health` once the sink takes its next entry or a flush or close starts. Reading

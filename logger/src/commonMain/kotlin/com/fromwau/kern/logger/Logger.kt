@@ -173,9 +173,6 @@ public class Logger {
     @JvmField
     internal var isMendDue: Boolean = false
 
-    private val firstEntry = FirstUse()
-    private val firstThrow = FirstUse()
-
     @Volatile
     private var isHolding = false
     private val held = ArrayDeque<Held>()
@@ -561,9 +558,9 @@ public class Logger {
         }
     }
 
-    /** [at] or now. Throws while the stack has no room for the first entry, before anything of it loads. */
+    /** [at] or now. Throws while the first entry can load nowhere, before anything of it does. */
     private fun timeOf(at: Instant?): Instant {
-        firstEntry.requireRoom()
+        requireRoomForFirstEntry()
         return at ?: now()
     }
 
@@ -642,7 +639,7 @@ public class Logger {
 
     /** Reports [message] with [thrown]'s stack trace to standard error, and returns the entry that says so. */
     private fun throwReport(message: String, thrown: Throwable): LogEntry {
-        firstThrow.requireRoom()
+        requireRoomForFirstThrow()
         reportFailure("$message\n${thrown.stackTraceOrPlaceholder()}")
         return internalEntry(LogLevel.ERROR, message, throwable = thrown)
     }
@@ -1133,7 +1130,7 @@ public val Log: Logger
     }
 
 // Not in a property of this file, whose initializer would run before the check above.
-private object GlobalLog {
+internal object GlobalLog {
     val logger = Logger()
 }
 
