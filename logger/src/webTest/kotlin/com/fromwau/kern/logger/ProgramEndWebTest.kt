@@ -12,8 +12,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * How long a Node.js program that never closes its logger goes on after its main, each in a process of its own. A test's
- * [program] is that main: its runner ends the process no sooner than Node.js does by itself.
+ * How long a Node.js program that never closes its logger goes on after its main, each in a process of its own. A
+ * test's `program` is that main: its runner ends the process no sooner than Node.js does by itself.
  */
 class ProgramEndWebTest {
     private val retry = SinkFailure.Retry(100.milliseconds)
