@@ -645,7 +645,7 @@ public class FileSink(
         return opened
     }
 
-    /** Opens the log that follows [moved], which something else moved away, or answers [moved] while it is being made. */
+    /** Opens the log that follows [moved], which was moved away, or answers [moved] while that is being made. */
     private fun follow(moved: AppendFile): Result<AppendFile, FileError> {
         noteAccess(moved)
         val opened = openPath()

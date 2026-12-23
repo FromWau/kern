@@ -408,7 +408,7 @@ class FileSinkFailuresTest {
         assertEquals(Err(SinkError.Dropped(noSpace)), closed)
     }
 
-    /** A sink whose log was moved while another user's process still makes the new one, its opens [refused] until then. */
+    /** A sink whose log was moved while another user's process makes the new one, its opens [refused] until then. */
     private fun movedSink(
         time: TestTimeSource,
         refused: () -> FileError?,
