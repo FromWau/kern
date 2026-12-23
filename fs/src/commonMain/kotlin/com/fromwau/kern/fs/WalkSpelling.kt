@@ -30,8 +30,8 @@ internal class ListedSpelling(
 
     /**
      * The real path [place] so spelled, each folder on the way asked as [folders] does, [known] being one that already
-     * is. Without [everyName] only a name that may be one told before is asked about, and the last name of a file,
-     * [isFile], never is otherwise. With [failsUntold], a lookup or listing that failed is always the error.
+     * is. Without [everyName] only a name in a folder where one was told before is asked about, and the last name of a
+     * file, [isFile], never is otherwise. With [failsUntold], a lookup or listing that failed is always the error.
      */
     fun of(
         place: Path,
@@ -47,7 +47,7 @@ internal class ListedSpelling(
         for ((val at = index, val name = value) in names.withIndex()) {
             val there = spelled.entry(name)
             val told = toldIn[spelled]
-            val isAsked = told?.mayBe(name) == true || everyName && !(isFile && at == names.lastIndex)
+            val isAsked = told != null || everyName && !(isFile && at == names.lastIndex)
             val isTold = told != null && name in told || known != null && known.startsWith(there)
             spelled = if (isTold || !isAsked) {
                 there
@@ -56,7 +56,8 @@ internal class ListedSpelling(
                 try {
                     spelled.entry(folders.at(spelled) { it.nameOf(name, spelled, told, mustTell) })
                 } catch (e: NameUntold) {
-                    if (mustTell || failsUntold && !e.error.isLasting()) return Err(e.error)
+                    val holdsExcluded = tellsAll || excludedIn[spelled] != null
+                    if (holdsExcluded || failsUntold && !e.error.isLasting()) return Err(e.error)
                     there
                 }
             }
@@ -72,22 +73,29 @@ internal class ListedSpelling(
         told: ToldNames?,
         mustTell: Boolean,
     ): OsString {
+        // Asked of every link, and of a path to leave out only where no listing tells, or many would cost their square.
+        val same by lazy(LazyThreadSafetyMode.NONE) {
+            keyOrNull(name)?.let { key -> told?.alikeFirst(name)?.firstOrNull { keyOrNull(it) == key } }
+        }
         // Where a name in ASCII is not there in another case, its folder heeds case. Beyond ASCII that tells nothing.
-        if (name.isAscii()) {
+        // By its key first: such a folder may take a short name for a long one all the same.
+        if (name.isAscii() && (tellsAll || same == null)) {
             val other = name.inOtherCase()
             if (other == name && name.differsOnlyInCase() || isMissing(other)) return name
         }
         val listing = listingOf(this, at)
         // By every name listed only where it matters, since that asks for the key of each.
-        val listed = listing?.toldName(name, ::keyOrNull) ?: if (mustTell) listing?.shownName(name, this) else null
+        val matters = mustTell || same != null
+        val listed = listing?.toldName(name, ::keyOrNull) ?: if (matters) listing?.shownName(name, this) else null
         if (listing != null && listed != null) {
-            val same = told?.maybe(name)?.firstOrNull {
-                listing.toldName(it, ::keyOrNull) == listed && statusOrNull(it) != null
+            val toldSo = told?.alikeFirst(name)?.firstOrNull {
+                val toldAs = listing.toldName(it, ::keyOrNull) ?: if (it == same) listing.shownName(it, this) else null
+                toldAs == listed && statusOrNull(it) != null
             }
-            return same ?: listed
+            return toldSo ?: listed
         }
-        val among = nameAmong(name, told, listing)
-        if (!mustTell) return among ?: name
+        val among = nameAmong(name, same, told, listing)
+        if (!matters) return among ?: name
         if (among == null || tellsAll && among == name && isListedOtherwise(name, listing)) {
             throw NameUntold(FileError.Inaccessible(at.entry(name), SystemCause.Other, null))
         }
@@ -102,21 +110,23 @@ internal class ListedSpelling(
     }
 
     /**
-     * The one of those [told] in this folder that is there as [name], which no [listing] tells, or [name] where it is
-     * sure to be none of them. Null where neither is: it has no key here, or is another hard link that may be meant.
+     * [same], the one of those [told] in this folder that has the key of [name], which no [listing] tells, or [name]
+     * where it is sure to be none of them. Null where neither is: it has no key here, or is one of several hard links.
      */
     private fun FolderAsked.nameAmong(
         name: OsString,
+        same: OsString?,
         told: ToldNames?,
         listing: FolderNames?,
     ): OsString? {
-        if (told?.mayBe(name) != true || tellsAll && statusOrNull(name) == null) return name
-        val key = keyOrNull(name) ?: return null
-        val same = told.maybe(name).firstOrNull { keyOrNull(it) == key }
         if (same != null) {
             val info = statusOrNull(name)?.info ?: return null
-            return same.takeIf { info.type == FileType.Directory || info.links == 1 }
+            if (info.type == FileType.Directory || info.links == 1) return same
+            // A plain name in a folder that cannot be listed is taken for a hard link of its own.
+            return name.takeIf { listing == null && told?.mayBe(name) != true }
         }
+        if (told?.mayBe(name) != true || tellsAll && statusOrNull(name) == null) return name
+        if (keyOrNull(name) == null) return null
         // A client that folds case by itself can number a file anew by a spelling only its server knows, so one key for
         // both cases is no proof there. For a path to leave out it is taken for one, or the whole walk would fail.
         val isAnother = listing?.holdsFileOf(name, ::keyOrNull)
@@ -433,9 +443,10 @@ private class ToldNames {
     /** Those of these that [name] may be a spelling of that differs in more than case. */
     private fun beyondCase(name: OsString): Collection<OsString> = if (name.differsOnlyInCase()) notPlain else names
 
-    /** Those of these [name] may be a spelling of, those that differ from it only in case first. */
-    fun maybe(name: OsString): Collection<OsString> = byFold[name.folded()].orEmpty() + beyondCase(name)
+    /** All of these, those that differ from [name] only in case first. */
+    fun alikeFirst(name: OsString): Collection<OsString> = byFold[name.folded()].orEmpty() + names
 
+    /** Whether [name] reads as if it may be a spelling of one of these, for where no key tells. */
     fun mayBe(name: OsString): Boolean = name.folded() in byFold || beyondCase(name).isNotEmpty()
 
     /**

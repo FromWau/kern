@@ -64,18 +64,18 @@ class WalkExcludedNamesTest {
 
         val expected = List(20) { listOf(Path("to$it"), Path("big/secret$it")) }.flatten().toSet()
         assertEquals(expected, filesWithout(excluded.toSet()))
-        assertEquals(1, lists, "only to walk it, since it heeds case")
+        assertEquals(2, lists, "one for the links and one to walk it")
     }
 
     @Test
-    fun `a link to a hard link of an excluded file with a name of its own lists nothing`() {
+    fun `a link to a hard link of an excluded file with a name of its own is read`() {
         if (!foldersHeldOpen) return println(NO_FOLDER_HELD)
         val secret = (big / "Secret").writeRaw("x")
         if (!(big / "copy").hardLinkedTo(secret)) return println("skipped: no hard links here")
         links.make(dir / "to", Path("big/copy"))
 
         assertEquals(setOf(Path("to"), Path("big/copy")), filesWithout(setOf(secret)))
-        assertEquals(if (heedsCase()) 1 else 2, lists, "one for the excluded file and one to walk it")
+        assertEquals(2, lists, "one to tell the names and one to walk it")
     }
 
     @Test

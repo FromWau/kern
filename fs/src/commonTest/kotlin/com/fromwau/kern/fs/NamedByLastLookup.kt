@@ -21,7 +21,7 @@ internal class NamedByLastLookup(
     top: Path,
     private val holds: Boolean,
     private val unlistable: Set<Path> = emptySet(),
-    aliases: Map<String, String> = emptyMap(),
+    private val aliases: Map<String, String> = emptyMap(),
     private val hidden: Set<String> = emptySet(),
     private val hasKeys: Boolean = true,
     heeding: Set<Path> = emptySet(),
@@ -52,7 +52,7 @@ internal class NamedByLastLookup(
         folder: Path,
         name: OsString,
     ): OsString {
-        if (folder in heeding) return name
+        if (folder in heeding) return aliases["$name"]?.let { OsString(it) } ?: name
         val text = "$name".lowercase()
         val names = listings.getOrPut(folder) {
             (SystemLookups.list(folder) as? Result.Success)?.value.orEmpty()

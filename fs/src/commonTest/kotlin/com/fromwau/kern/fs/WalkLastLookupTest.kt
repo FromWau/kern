@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -128,7 +129,32 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
         assertReads(left, setOf(root / "plain"), system(aliases = short))
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(root / "toShort", Path("longna~1/F"))
-        assertReads(left, setOf(root / "Long name"), system(aliases = short))
+        links.make(root / "toPlain", Path("PLAIN/F"))
+        // A folder that heeds case may take a short name too.
+        for (heeding in listOf(emptySet(), setOf(root))) {
+            val lookups = system(aliases = short + ("longna~1" to "Long name"), heeding = heeding)
+            assertReads(left, setOf(root / "Long name"), lookups)
+        }
+    }
+
+    @Test
+    fun `a link by a short name of an excluded hard link reads nothing or fails`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (!hasKeys) return println(NO_KEYS)
+        val file = root / "Long name" / "F"
+        if (!(root / "in" / "G").hardLinkedTo(file)) return println("skipped: no hard links here")
+        links.make(root / "toPlain", Path("Long name", "PLAIN"))
+        val lookups = system(aliases = mapOf("PLAIN" to "F"))
+        val files = root.walkTopDownWith(lookups, exclude = setOf(file)).assertSuccess()
+            .mapNotNull { it.assertSuccess() as? WalkEntry.File }.map { it.relative }.toSet()
+        assertEquals(setOf(Path("in", "G")), files.filter { it in setOf(Path("in", "G"), Path("toPlain")) }.toSet())
+
+        // Now either of the two may be meant.
+        if (!(root / "Long name" / "H").hardLinkedTo(file)) return println("skipped: no hard links here")
+        val both = system(aliases = mapOf("PLAIN" to "F"))
+        val steps = root.walkTopDownWith(both, exclude = setOf(file)).assertSuccess().toList()
+        assertEquals(1, steps.count { it is Result.Error })
     }
 
     @Test
@@ -218,15 +244,19 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
         if (!canHold) return println(NO_FOLDER_HELD)
         val random = Random(seed)
 
-        fun respelled(path: String): Path = Path(
-            path.map { if (random.nextBoolean()) it.lowercaseChar() else it.uppercaseChar() }.joinToString(""),
-        )
+        fun respelled(path: String): Path {
+            val names = path.split("/").map { name -> SHORT_NAMES[name]?.takeIf { random.nextInt(3) == 0 } ?: name }
+            val spelled = names.joinToString("/")
+                .map { if (random.nextBoolean()) it.lowercaseChar() else it.uppercaseChar() }
+            return Path(spelled.joinToString(""))
+        }
         val targets = FILES + FOLDERS
         val linked = List(LINKS) { targets.random(random) }
         for ((val at = index, val target = value) in linked.withIndex()) {
             val way = if (random.nextBoolean()) Path("..") else above
             links.make(root / "l$at", way / respelled(target))
         }
+        val aliases = SHORT_NAMES.entries.associate { it.value to it.key }
         repeat(WALKS) {
             val unlistable = if (random.nextInt(3) == 0) setOf(above) else emptySet()
             val excluded = List(random.nextInt(1, 4)) { targets.random(random) }
@@ -237,7 +267,7 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
             val expected = FILES.filter { it.isIn(reached) && !it.isIn(excluded) }.toSet()
 
             val what = "seed $seed, walk $it: $symlinks of $from without $exclude, unlistable: $unlistable"
-            assertEquals(Ok(expected), read(system(unlistable), symlinks, exclude, from), what)
+            assertEquals(Ok(expected), read(system(unlistable, aliases), symlinks, exclude, from), what)
         }
     }
 
@@ -251,7 +281,10 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
             "Root/in/Cafe", "Root/in/Open", "Root/in/Zoë", "Root/in/é", "Root/more/Cafe", "Root/Long name/F",
             "Beside/in/Cafe", "Beside/in/Open", "Beside/more/Zoë",
         )
-        val FOLDERS = listOf("Root/in", "Root/more", "Beside", "Beside/in", "Beside/more")
+        val FOLDERS = listOf("Root/in", "Root/more", "Root/Long name", "Beside", "Beside/in", "Beside/more")
+
+        /** What some file systems make of a name for programs that take none so long, not listed, by that name. */
+        val SHORT_NAMES = mapOf("Root" to "ROOTX", "Beside" to "123", "Long name" to "LONGNAME", "more" to "MO~1")
     }
 }
 
