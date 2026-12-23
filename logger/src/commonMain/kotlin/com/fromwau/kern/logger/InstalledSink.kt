@@ -562,13 +562,25 @@ public class InstalledSink internal constructor(
                     owner.failAt?.invoke(Logger.Step.QUEUED)
                     offeredWith(offered)
                 }
-                is Offered.Waiting -> return (waits ?: WaitsForRoom()).also { it.add(this, offered) }
+                is Offered.Waiting -> {
+                    wakeAgain()
+                    return (waits ?: WaitsForRoom()).also { it.add(this, offered) }
+                }
             }
         } catch (_: Throwable) {
             owner.isMendDue = true
             if (caller != null) leaveLine(caller)
         }
         return waits
+    }
+
+    /** Wakes a worker still asleep, as the wake for what fills the queue may have been lost. Never throws. */
+    private fun wakeAgain() {
+        try {
+            if (worker.isAsleep) worker.signal()
+        } catch (_: Throwable) {
+            // Left due.
+        }
     }
 
     /** Has the entry of [caller], whose log call cannot wait for room, wait for it no more. Never throws. */

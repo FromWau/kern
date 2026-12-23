@@ -16,6 +16,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlin.time.measureTime
 import kotlin.time.measureTimedValue
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.update
@@ -330,5 +331,25 @@ class WorkerRacesThreadedTest {
         assertTrue(took < 3.seconds, "the close took $took")
         assertEquals(Ok(Unit), logger.awaitClosed(2.seconds))
         assertEquals(2, closes.value)
+    }
+
+    @Test
+    fun `a call that waits for room in a queue of one wakes a worker whose wake was lost`() = runTest {
+        val sink = Recorder(capacity = 1, drop = DropPolicy.Wait(10.seconds))
+        val installed = logger.addOrFail(sink)
+        log.i { "before" }
+        eventually { sink.messages == listOf("before") && installed.queued == 0 && installed.isAsleep }
+        val isDue = atomic(true)
+        logger.failAt = {
+            if (it == Logger.Step.WAKING && isDue.compareAndSet(expect = true, update = false)) error("full")
+        }
+        log.i { "unheard" }
+        // As where a full heap ended the call before it could say so.
+        logger.isMendDue = false
+
+        val took = withContext(Dispatchers.Default) { measureTime { log.i { "waits" } } }
+
+        assertTrue(took < 5.seconds, "the call waited $took")
+        eventually { sink.messages == listOf("before", "unheard", "waits") }
     }
 }
