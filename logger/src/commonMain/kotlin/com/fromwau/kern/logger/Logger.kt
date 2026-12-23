@@ -142,6 +142,8 @@ public class Logger {
     internal val openTasks: Int
         get() = scope.coroutineContext.job.children.count()
 
+    private val waiter = Waiter()
+
     private val lock = Lock()
     // Held by configure alone, around the code of the app's it runs, so nothing but another configure waits for that.
     // No code of the app's runs under any other lock, here or in a sink, or that code could block all logging.
@@ -414,7 +416,7 @@ public class Logger {
         endHold()
         val deadline = TimeSource.Monotonic.markNow() + timeout
         val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
-        return flushResult(drain.sinks, drain.await(scope, deadline))
+        return flushResult(drain.sinks, drain.await(scope, waiter, deadline))
     }
 
     /**
@@ -468,11 +470,11 @@ public class Logger {
     public suspend fun awaitClosed(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
         endHold()
         val waited = waitedOn()
-        return closeResultOf(closingOf(waited, InstalledSink.sinksCallingHere(), timeout).await(), waited)
+        return closeResultOf(closingOf(waited, InstalledSink.sinksCallingHere(), timeout).await(waiter), waited)
     }
 
     private fun closingOf(waited: Waited, callingHere: List<InstalledSink>, timeout: Duration) =
-        Closing(waited.draining, callingHere, timeout, scope, once = { it in waited.retiring })
+        Closing(waited.draining, callingHere, timeout, once = { it in waited.retiring })
 
     /**
      * What a close that ended with [ends] returns, with what it found of the sinks removed before it in [waited]. What
