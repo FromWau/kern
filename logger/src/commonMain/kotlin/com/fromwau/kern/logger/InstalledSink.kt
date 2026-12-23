@@ -442,6 +442,7 @@ public class InstalledSink internal constructor(
         }
         val batch = if (suspending == null || gather(suspending, bed)) nextBatch() else null
         if (batch != null) {
+            owner.failAt?.invoke(Logger.Step.TAKEN)
             deliver(batch, bed)
         } else if (isDrainedAndRetired()) {
             if (suspending != null) sendGap(suspending)
@@ -822,10 +823,9 @@ public class InstalledSink internal constructor(
         while (!isSettled(wait.target)) {
             if (isBusy || deadline.hasPassedNow()) return Pending.TimedOut(queued)
             val batch = nextBatch() ?: break
-            val before = lock.withLock { abandons }
-            if (tryToWrite(batch, before)) continue
+            if (tryToWrite(batch)) continue
             retryWaiting = null
-            if (!tryToWrite(batch, before)) {
+            if (!tryToWrite(batch)) {
                 val failure = publishedHealth.value.lastError
                 return if (failure == null) Pending.TimedOut(queued) else Pending.GaveUp(queued, failure)
             }
@@ -1005,9 +1005,9 @@ public class InstalledSink internal constructor(
      * Waits for a retry, unless a close is giving up on the queue or gave up while this write ran: then the entries
      * that just failed are its drop, dropped and settled here.
      */
-    private fun beginRetryWait(batch: Batch, abandonsBefore: Long): Boolean = lock.withLock {
-        if (closeGaveUpSince(abandonsBefore)) {
-            loseAll(batch, byClose = true, abandonsBefore)
+    private fun beginRetryWait(batch: Batch): Boolean = lock.withLock {
+        if (closeGaveUpSince(batch.abandonsBefore)) {
+            loseAll(batch, byClose = true, batch.abandonsBefore)
             true
         } else {
             retryWaiting = batch
@@ -1019,21 +1019,25 @@ public class InstalledSink internal constructor(
     private fun closeGaveUpSince(abandonsBefore: Long): Boolean = abandoning > 0 || abandons != abandonsBefore
 
     /**
-     * Ends the retry wait of [batch]: null when a close dropped it meanwhile or [writeHere] took it over; otherwise the
-     * close count the retry starts from, taken as the entries leave a close's reach.
+     * Ends the retry wait of [batch]: false when a close dropped it meanwhile or [writeHere] took it over. Otherwise it
+     * notes the close count the retry starts from, in the step in which the entries leave a close's reach.
      */
-    private fun endRetryWait(batch: Batch): Long? = lock.withLock {
-        if (retryWaiting !== batch) return null
+    private fun endRetryWait(batch: Batch): Boolean = lock.withLock {
+        if (retryWaiting !== batch) return false
         retryWaiting = null
-        abandons
+        batch.abandonsBefore = abandons
+        true
     }
 
     /** The batch [writeHere] left to be retried, or else the next from the queue. */
     private fun nextBatch(): Batch? {
-        // Read without the lock, as takenFromRetry is below: with threads only the worker, which is here, begins a
-        // retry wait, and it has just learnt under the lock whether a close ended the last one.
-        if (retryWaiting != null) lock.withLock { retryWaiting.also { retryWaiting = null } }?.let { return it }
-        return queue.take(limit = suspending?.batch ?: if (batches == null) 1 else MAX_BATCH)
+        val limit = suspending?.batch ?: if (batches == null) 1 else MAX_BATCH
+        // The count in the same step, so a close that gives up is either too early for this batch or seen by it.
+        return lock.withLock {
+            val batch = retryWaiting ?: queue.take(limit)
+            retryWaiting = null
+            batch?.also { it.abandonsBefore = abandons }
+        }
     }
 
     /**
@@ -1088,34 +1092,28 @@ public class InstalledSink internal constructor(
 
     /** Writes [batch], again after each backoff under [SinkFailure.Retry], until it is written, lost or taken over. */
     private suspend fun deliver(batch: Batch, bed: Channel<Unit>) {
-        var abandonsBefore = lock.withLock { abandons }
         while (true) {
             val seen = wakes.load()
             val isSettled = if (suspending == null) {
-                tryToWrite(batch, abandonsBefore)
+                tryToWrite(batch)
             } else {
-                tryOnce(batch, abandonsBefore) { call -> attemptToSend(suspending, batch, call) }
+                tryOnce(batch) { call -> attemptToSend(suspending, batch, call) }
             }
             if (isSettled) return
             awaitRetry(onFailure.backoff, seen, bed)
-            abandonsBefore = endRetryWait(batch) ?: return
+            if (!endRetryWait(batch)) return
             closeIfRequested()
         }
     }
 
     /**
      * Writes [batch] once, unless the sink is in a [SinkFailure.Drop] backoff or has given up. True once its entries
-     * are written or lost, false when they now wait for a retry; [abandonsBefore] is the close count from before.
+     * are written or lost, false when they now wait for a retry.
      */
-    private fun tryToWrite(batch: Batch, abandonsBefore: Long): Boolean =
-        tryOnce(batch, abandonsBefore) { call -> attempt(batch, call) }
+    private fun tryToWrite(batch: Batch): Boolean = tryOnce(batch) { call -> attempt(batch, call) }
 
     /** [tryToWrite] with [attempt] as the call into the sink; inline, so that one may suspend where this is called. */
-    private inline fun tryOnce(
-        batch: Batch,
-        abandonsBefore: Long,
-        attempt: (SinkCall) -> SinkError?,
-    ): Boolean {
+    private inline fun tryOnce(batch: Batch, attempt: (SinkCall) -> SinkError?): Boolean {
         if (hasUnfolded) foldOverflow()
         if (droppingUntil?.hasNotPassedNow() == true || hasGivenUp()) {
             loseAll(batch)
@@ -1124,7 +1122,7 @@ public class InstalledSink internal constructor(
 
         val call = SinkCall(batch, writeStep)
         if (!beginCall(call)) return true
-        if (!batch.isTransformed && !transform(batch, call, abandonsBefore)) return true
+        if (!batch.isTransformed && !transform(batch, call)) return true
         if (batch.size == 0) {
             // Nothing was written, so this is no recovery of a failing sink either.
             if (endCall(call)) settle(batch)
@@ -1153,12 +1151,13 @@ public class InstalledSink internal constructor(
             is SinkFailure.Retry ->
                 if (drainingDeadline()?.hasPassedNow() == true) {
                     giveUp(batch)
-                } else if (!beginRetryWait(batch, abandonsBefore)) {
+                } else if (!beginRetryWait(batch)) {
                     return false
                 }
             is SinkFailure.Drop -> {
                 droppingUntil = TimeSource.Monotonic.markNow() + onFailure.backoff
-                loseAll(batch, byClose = lock.withLock { closeGaveUpSince(abandonsBefore) }, abandonsBefore)
+                val byClose = lock.withLock { closeGaveUpSince(batch.abandonsBefore) }
+                loseAll(batch, byClose, batch.abandonsBefore)
             }
         }
         giveUpInSink(batch)
@@ -1169,11 +1168,7 @@ public class InstalledSink internal constructor(
      * Leaves in [batch] what the sink's transform makes of its entries. One it throws on is lost at once, as sending it
      * unchanged could give away what it was to remove. False when the sink was let go of meanwhile, the batch with it.
      */
-    private fun transform(
-        batch: Batch,
-        call: SinkCall,
-        abandonsBefore: Long,
-    ): Boolean {
+    private fun transform(batch: Batch, call: SinkCall): Boolean {
         val change = transform
         if (change == null) {
             batch.transformedTo(batch.entries)
@@ -1198,8 +1193,8 @@ public class InstalledSink internal constructor(
             if (queue.unsettledBatch !== batch) return false
             countDropped(
                 lost,
-                byClose = closeGaveUpSince(abandonsBefore),
-                isReported = reportedAbandons > abandonsBefore,
+                byClose = closeGaveUpSince(batch.abandonsBefore),
+                isReported = reportedAbandons > batch.abandonsBefore,
             )
             batch.transformedTo(changed)
             true

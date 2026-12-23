@@ -24,6 +24,9 @@ internal class Batch(
     var isTransformed: Boolean = false
         private set
 
+    /** How many closes had given up on the queue when these left it, or left their last wait for a retry. */
+    var abandonsBefore: Long = 0
+
     val size: Int
         get() = entries.size
 

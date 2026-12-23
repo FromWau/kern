@@ -105,6 +105,7 @@ public class Logger {
         WAKING,
         WOKEN,
         LEAVING,
+        TAKEN,
         WRITING,
         RECOVERING,
         REPLACING,
