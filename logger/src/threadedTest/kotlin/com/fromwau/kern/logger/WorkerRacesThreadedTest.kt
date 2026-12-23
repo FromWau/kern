@@ -10,6 +10,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -86,6 +87,29 @@ class WorkerRacesThreadedTest {
         assertEquals(0, third.health.value.dropped)
         eventually { logger.abandoned.value.isEmpty() }
         assertEquals(1, sink.closes, "closed by the first handle alone")
+    }
+
+    @Test
+    fun `a start that fails once another worker runs does not show in health`() = runTest {
+        val refuse: () -> CoroutineDispatcher = { error("no thread") }
+        logger.workerDispatcher = refuse
+        val hasWritten = Gate()
+        val sink = Recorder(onWrite = { hasWritten.open() })
+        val installed = logger.addOrFail(sink)
+        log.i { "one" }
+        assertNotNull(installed.health.value.lastError)
+        logger.workerDispatcher = {
+            // Another call mends in the middle of this one's start, and its worker runs first.
+            logger.workerDispatcher = { sinkDispatcher() }
+            logger.mend()
+            hasWritten.await()
+            refuse()
+        }
+
+        log.i { "two" }
+
+        eventually { sink.messages == listOf("one", "two") }
+        assertEquals(SinkHealth(), installed.health.value)
     }
 
     @Test

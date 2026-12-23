@@ -4,6 +4,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -191,6 +192,24 @@ class FailingTurnTest {
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
         assertEquals(listOf("one"), sink.messages)
         assertEquals(SinkHealth(), installed.health.value)
+    }
+
+    @Test
+    fun `a worker that starts at last leaves a later failure in health`() = runTest {
+        val logger = newLogger()
+        logger.workerDispatcher = { error("no thread") }
+        val installed = logger.addOrFail(Recorder("refuses", SinkFailure.Drop(), failWith = { _, _ -> refused }))
+        logger.tag("app").i { "one" }
+        logger.workerDispatcher = { sinkDispatcher() }
+
+        logger.tag("app").i { "two" }
+        val _ = logger.flush()
+        // On JS and Wasm the flush wrote before the worker first ran.
+        eventually { installed.isAsleep && installed.health.value.failures > 0 }
+        realDelay(50.milliseconds)
+
+        assertEquals(refused, installed.health.value.lastError)
+        assertNotNull(installed.health.value.failingSince)
     }
 
     @Test

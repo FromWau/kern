@@ -170,9 +170,11 @@ public class InstalledSink internal constructor(
     @Volatile
     private var unreportedFailure: Throwable? = null
 
-    // The health to go back to once a worker runs, null while none failed to start.
-    @Volatile
-    private var healthBeforeStop: SinkHealth? = null
+    // The last start of a worker that failed, until one runs. Guarded by lock.
+    private var failedStart: FailedStart? = null
+
+    /** What health says of a worker that could not start, and the health to go back to once one runs. */
+    private class FailedStart(val error: SinkError, val before: SinkHealth)
 
     private val work = Work()
 
@@ -381,21 +383,32 @@ public class InstalledSink internal constructor(
             return lost?.size ?: 0
         }
 
-        override fun startFailed(thrown: Throwable) {
+        override fun startFailed(thrown: Throwable, bed: Mailbox<Unit>) {
             try {
                 val error = SinkError.Dropped(Thrown(thrown))
-                val before = healthBeforeStop ?: publishedHealth.value
-                publishedHealth.update { it.copy(failingSince = it.failingSince ?: now(), lastError = error) }
-                healthBeforeStop = before
+                lock.withLock {
+                    // Another call may have put a worker in its place meanwhile, which runs or says so itself.
+                    if (!worker.hasPlace(bed)) return
+                    val current = publishedHealth.value
+                    val before = failedStart?.takeIf { it.error === current.lastError }?.before ?: current
+                    failedStart = FailedStart(error, before)
+                    publishedHealth.update { it.copy(failingSince = it.failingSince ?: now(), lastError = error) }
+                }
             } catch (_: Throwable) {
                 // The mend that is due starts one all the same.
             }
         }
 
         override fun started() {
-            val before = healthBeforeStop ?: return
-            publishedHealth.update { it.copy(failingSince = before.failingSince, lastError = before.lastError) }
-            healthBeforeStop = null
+            lock.withLock {
+                val failed = failedStart ?: return
+                failedStart = null
+                // A failure of the sink itself since then stays, as on JS and Wasm, where a flush writes on its own.
+                publishedHealth.update { health ->
+                    if (health.lastError !== failed.error) return@update health
+                    health.copy(failingSince = failed.before.failingSince, lastError = failed.before.lastError)
+                }
+            }
         }
 
         override fun reportFailure(thrown: Throwable, lost: Int) {

@@ -19,8 +19,10 @@ import kotlinx.coroutines.isActive
 private inline val FAILURE_PAUSE: Duration get() = 100.milliseconds
 
 /**
- * What a [SinkWorker] needs of its sink. All of it runs in the worker that sleeps on the given bed, which waits only in
- * [SinkWorker.sleep], or calls [SinkWorker.requirePlace] after any other wait.
+ * What a [SinkWorker] needs of its sink. It runs in the worker, which waits only in [SinkWorker.sleep] on the given bed,
+ * or calls [SinkWorker.requirePlace] after any other wait, but for two things. [startFailed] runs on the thread that
+ * tried to start a worker, often one of the app's. And where no thread can wait, a flush or close writes on its caller's
+ * stack, and calls [recover] and [reportFailure] there.
  */
 internal interface SinkWork {
     /** Waits until the sink may be called; false when it never may, and the worker is to end. */
@@ -32,8 +34,8 @@ internal interface SinkWork {
     /** Ends what a failed round left undone, the entries it had taken included. Returns how many that lost. */
     fun recover(): Int
 
-    /** Says that a worker could not start because of [thrown], until [started]. */
-    fun startFailed(thrown: Throwable)
+    /** Says that the worker that sleeps on [bed] could not start because of [thrown], until [started]. */
+    fun startFailed(thrown: Throwable, bed: Mailbox<Unit>)
 
     /** Says that a worker runs now. */
     fun started()
@@ -81,6 +83,9 @@ internal class SinkWorker(
 
     val isAsleep: Boolean
         get() = asleepOn.load() != null
+
+    /** Whether no other worker took the place of the one that sleeps on [bed]. */
+    fun hasPlace(bed: Mailbox<Unit>): Boolean = wake === bed
 
     fun isAsleepOn(bed: Mailbox<Unit>): Boolean = asleepOn.load() === bed
 
@@ -150,7 +155,7 @@ internal class SinkWorker(
         try {
             launchOn(bed)
         } catch (e: Throwable) {
-            work.startFailed(e)
+            work.startFailed(e, bed)
             throw e
         }
     }
