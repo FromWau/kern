@@ -80,7 +80,7 @@ class ColdFullHeapJvmTest {
 
     @Test
     fun `a full heap at the first entry and flush leaves Log usable`() {
-        // Around what they needed to load before the making of Log did it, so that it failed in one class or another.
+        // Around what the two take to load, so one class or another would break if the making of Log had not loaded it.
         val free = listOf(64, 128, 256, 512, 768, 1024)
 
         assertEquals(free.associateWith { "works" }, endsOf("made", free))

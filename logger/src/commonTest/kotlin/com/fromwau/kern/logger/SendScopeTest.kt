@@ -63,8 +63,7 @@ class SendScopeTest {
             val behind = sinkDispatcher()
             object : CoroutineDispatcher() {
                 override fun dispatch(context: CoroutineContext, block: Runnable) {
-                    val interceptor = context[ContinuationInterceptor]
-                    val isSend = interceptor is StoppableDispatcher && interceptor !is WorkerDispatcher
+                    val isSend = context[ContinuationInterceptor] is SendDispatcher
                     if (isSend && isDue.compareAndSet(expect = true, update = false)) {
                         fail(context)
                     } else {

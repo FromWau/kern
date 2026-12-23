@@ -1594,7 +1594,7 @@ public class InstalledSink internal constructor(
                 owner.failAt?.invoke(Logger.Step.RESUMING)
                 Runnable { callingSink { block.run() } }
             } catch (e: Throwable) {
-                if (hasBegun) stopped(context)
+                worker.dispatchFailed(context)
                 throw e
             }
             worker.dispatch(context, piece)
