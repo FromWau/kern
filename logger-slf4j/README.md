@@ -66,6 +66,11 @@ log.atWarn().addMarker(MarkerFactory.getMarker("SLOW")).addKeyValue("ms", 1200).
 | a marker                          | the field `marker`: its name, or a list when the call has several               |
 | the `MDC` of the thread           | a field for each value                                                          |
 
+- **The thread's name is not in the entry**, and a `LogFormat` cannot ask for it, since it runs on a thread of the
+  logger's. On a thread you start yourself, `MDC.put("thread", Thread.currentThread().name)` adds it as a field to all
+  that is logged there through SLF4J.
+- **Of nested markers only the outer one's name is kept.** Markers added to it with `add` are left out.
+
 When two of them have the same key, a key-value pair wins over the marker, and the marker over the `MDC`.
 
 An argument whose `toString()` throws is written as `[FAILED toString()]`, and SLF4J prints the stack trace to standard

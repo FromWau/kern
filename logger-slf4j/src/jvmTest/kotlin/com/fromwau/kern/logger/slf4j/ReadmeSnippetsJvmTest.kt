@@ -69,6 +69,20 @@ class ReadmeSnippetsJvmTest {
     }
 
     @Test
+    fun `a thread that puts its name in the MDC has it in what it logs`() {
+        val sink = onlySink()
+        val log = LoggerFactory.getLogger("com.example.db.Pool")
+
+        thread(name = "worker-1") {
+            log.info("before")
+            MDC.put("thread", Thread.currentThread().name)
+            log.info("after")
+        }.join()
+
+        assertEquals(listOf(emptyMap(), mapOf<String, Any?>("thread" to "worker-1")), sink.written().map { it.fields })
+    }
+
+    @Test
     fun `the levels per package apply to the loggers of the libraries`() {
         val config = SinkConfig(
             level = LogLevel.INFO,
