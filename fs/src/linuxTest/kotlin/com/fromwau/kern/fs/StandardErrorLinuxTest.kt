@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.fs.interrupts.kern_fs_start_interrupting
 import com.fromwau.kern.test.support.runShell
 import com.fromwau.kern.test.support.shellQuoted
 import com.fromwau.kern.test.support.thisTestBinary
@@ -29,6 +30,7 @@ import platform.posix.write
 
 private const val CHILD = "KERN_FS_STANDARD_ERROR_CHILD"
 private const val EXIT_CODE = 3
+private const val SIGNAL_INTERVAL_NANOS = 100_000_000L
 
 /** Longer than a pipe holds. */
 private val LONG_TEXT = "a line of a trace\n".repeat(10_000)
@@ -40,6 +42,13 @@ class StandardErrorLinuxTest {
         runAsChild()
 
         assertEquals(EXIT_CODE, runShell("${child("stuck")} > /dev/null", limit = 10.seconds).code)
+    }
+
+    @Test
+    fun `signals that keep arriving do not prolong the wait for a standard error nobody reads`() {
+        runAsChild()
+
+        assertEquals(EXIT_CODE, runShell("${child("interrupted")} > /dev/null", limit = 10.seconds).code)
     }
 
     @Test
@@ -57,7 +66,8 @@ class StandardErrorLinuxTest {
 
     private fun runAsChild() {
         val mode = getenv(CHILD)?.toKString() ?: return
-        if (mode == "stuck") fillStandardError()
+        if (mode != "read") fillStandardError()
+        if (mode == "interrupted") check(kern_fs_start_interrupting(SIGNAL_INTERVAL_NANOS) == 0)
         printToStandardError(LONG_TEXT)
         exitProcess(EXIT_CODE)
     }
