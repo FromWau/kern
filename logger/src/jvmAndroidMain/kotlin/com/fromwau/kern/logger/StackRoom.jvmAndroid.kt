@@ -16,6 +16,9 @@ private const val RENDERING_DEPTH = 1500
 /** Room to start a thread. */
 private const val THREAD_DEPTH = 100
 
+/** Measured on JDK 17 and 25, what [useLoggerOnce] loads keeps 1.2 MB of the heap. */
+private const val LOADING_HEAP = 2 * 1024 * 1024
+
 private const val LOADING_STACK = 1024 * 1024L
 
 /** Loading takes a tenth of a second on an idle machine. */
@@ -25,6 +28,10 @@ internal actual val overflowThrows: Boolean get() = true
 
 @Volatile
 private var loading: LoadingThread? = null
+
+// A field, or the compiler could leave out an array that nothing reads.
+@Volatile
+private var heapRoom: ByteArray? = null
 
 internal actual fun makeRoomForLog(): Unit = loadIfShortOf(FIRST_LOGGER_DEPTH, needsLog = true)
 
@@ -42,7 +49,8 @@ internal actual fun makeRoomForRendering(): Unit = loadIfShortOf(RENDERING_DEPTH
 
 /**
  * Where the stack has fewer than [depth] levels left, has a thread with a stack of its own load everything and waits for
- * it. Throws when that thread cannot start or does not finish, as when it needs a class this thread is initializing.
+ * it. Throws when that thread cannot start or does not finish, as when it needs a class this thread is initializing, and
+ * where the heap is full, which breaks a class for good as a full stack does.
  */
 private fun loadIfShortOf(
     depth: Int,
@@ -50,14 +58,22 @@ private fun loadIfShortOf(
 ) {
     try {
         requireStackRoom(depth)
+        requireHeapRoom()
     } catch (e: StackOverflowError) {
         requireStackRoom(THREAD_DEPTH)
+        requireHeapRoom()
         val thread = loading?.takeUnless { it.hasFailed } ?: LoadingThread().also {
             it.start()
             loading = it
         }
         if (!thread.finishes(needsLog)) throw e
     }
+}
+
+/** Fails here when the heap is nearly full, before a class begins to load. Another thread may still fill it meanwhile. */
+private fun requireHeapRoom() {
+    heapRoom = ByteArray(LOADING_HEAP)
+    heapRoom = null
 }
 
 // Lambda-free up to its start, as the JVM can never link a lambda again whose first use ran out of stack.
