@@ -113,6 +113,9 @@ logger's README describes [both](../logger/README.md#line-formats), and how to p
 - A lone entry is appended at once, in one write.
 - When several entries wait in the queue, as under a burst, they go out together. One write holds up to 256 lines.
   That lets the file keep up with a far heavier load.
+- A longer burst fills the queue, and then the least severe lines are dropped and counted. To keep every line, pass
+  `drop = DropPolicy.Wait(10.seconds)`: a log call then waits for room, for at most that long. The logger's README has
+  [the recipe](../logger/README.md#more-entries-than-a-sink-can-write).
 - Each write holds only whole lines.
 - In a text file, a line that starts at the margin starts an entry. The further lines of an entry are indented.
 - A crash keeps everything already written.
