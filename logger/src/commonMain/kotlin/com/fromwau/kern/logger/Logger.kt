@@ -137,6 +137,7 @@ public class Logger {
         CLOSING,
         CONFIGURING,
         TAKEN_BACK,
+        WATCHED,
         HELD,
     }
 
@@ -155,7 +156,8 @@ public class Logger {
     internal val openTasks: Int
         get() = scope.coroutineContext.job.children.count()
 
-    private val waiter = Waiter()
+    /** Ends the waits of this logger. Set by a test only. */
+    internal var waiter: Waiter = Waiter()
 
     private val lock = Lock()
     // Held by configure alone, around the code of the app's it runs, so nothing but another configure waits for that.
@@ -388,22 +390,31 @@ public class Logger {
      */
     private fun endLater(list: Delivery) {
         val pause = retireTimeout / LIST_WAITS
-        val _ = scope.launchTask(sinkDispatcher()) {
-            repeat(LIST_WAITS) {
-                val end = TimeSource.Monotonic.markNow() + pause
-                waiter.awaitEnded(listOf(Job()), end)
-                if (list.hasEnded) return@launchTask
-                if (end.hasNotPassedNow()) {
-                    // No thread could be had to wait on.
-                    list.watchedUntil = null
-                    isMendDue = true
-                    return@launchTask
-                }
-            }
-            list.isCountOff = true
-            list.endIfRetired()
-        }
+        // Before the watch begins, which takes it back where it gives up.
         list.watchedUntil = TimeSource.Monotonic.markNow() + retireTimeout * 2
+        try {
+            val _ = scope.launchTask(sinkDispatcher()) { watch(list, pause) }
+            failAt?.invoke(Step.WATCHED)
+        } catch (e: Throwable) {
+            list.watchedUntil = null
+            throw e
+        }
+    }
+
+    private suspend fun watch(list: Delivery, pause: Duration) {
+        repeat(LIST_WAITS) {
+            val end = TimeSource.Monotonic.markNow() + pause
+            waiter.awaitEnded(listOf(Job()), end)
+            if (list.hasEnded) return
+            if (end.hasNotPassedNow()) {
+                // No thread could be had to wait on.
+                list.watchedUntil = null
+                isMendDue = true
+                return
+            }
+        }
+        list.isCountOff = true
+        list.endIfRetired()
     }
 
     /**

@@ -123,6 +123,30 @@ class LateOfferThreadedTest {
         }
 
     @Test
+    fun `a removed sink is closed though the first watch of its log calls got no thread`() = runTest {
+        // Elsewhere it waits for the call, and nothing watches it.
+        if (!mayEndHalfway) return@runTest
+        logger.retireTimeout = 200.milliseconds
+        val installed = logger.addOrFail(Recorder("removed"))
+        val logging = logStopped("late")
+        val isRefusing = atomic(true)
+        logger.waiter = Waiter { if (isRefusing.value) error("no thread") else sinkDispatcher() }
+        logger.failAt = { step ->
+            if (step == Logger.Step.WATCHED && isRefusing.value) {
+                val end = TimeSource.Monotonic.markNow() + 5.seconds
+                while (!logger.isMendDue && end.hasNotPassedNow()) continue
+                isRefusing.value = false
+            }
+        }
+
+        logger.removeOrFail(installed.sink)
+
+        eventually { installed.state.value == SinkState.Done.Closed }
+        goOn.open()
+        logging.join()
+    }
+
+    @Test
     fun `an entry offered to a sink that was abandoned meanwhile is reported as lost`() = runTest {
         val sink = Recorder("hangs", onWrite = { hangs.await(20.seconds) })
         val _ = logger.addOrFail(sink)
