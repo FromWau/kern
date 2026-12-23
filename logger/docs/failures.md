@@ -190,15 +190,16 @@ kern.logger: sink "file:/var/log/app.log" drops entries: its queue of 10000 is f
 
 The line also comes for entries a sink lost by itself, for those of an [abandoned](your-own-sink.md#a-write-that-hangs)
 sink, and for those a close gave up on. A failed write that costs its entry has its failure line and gets no second one.
-A rejected call has no failure line. It counts as a drop here, so a server that refuses every other entry gets one line:
+A rejected call has no failure line but one of its own, whatever else the sink dropped before. A server that refuses
+every other entry gets one:
 
 ```
 kern.logger: sink "remote" rejects entries: Rejected(error=Status(code=400))
 ```
 
-Later drops under that name add no line. The next one is reported again once a sink of that name has written an entry
-after a minute without any drop, or once no sink of that name is left. So a sink that drops in bursts gets one line, not
-one per burst. The count is in `health`, and in the warning above.
+Later drops under that name add no line, and neither do later rejections. The next one is reported again once a sink of
+that name has written an entry after a minute without any, or once no sink of that name is left. So a sink that drops in
+bursts gets one line, not one per burst. The count is in `health`, and in the warning above.
 
 ## Details
 

@@ -187,11 +187,13 @@ public class Logger {
     private val publishedAbandoned = Published(emptyList<InstalledSink>(), scope)
     private val publishedDraining = Published(emptyList<InstalledSink>(), scope, behind = publishedAbandoned)
 
-    // The names whose failure was reported and that have not written since, and those whose drop was reported, with
-    // when they last dropped. openReports mirrors how many both hold, so a write with none open takes no lock.
+    // The names whose failure was reported and that have not written since, and those whose drop or rejected call was
+    // reported, with when they last had one. openReports mirrors how many all three hold, so a write with none open
+    // takes no lock.
     private val reportLock = Lock()
     private val failingNames = mutableSetOf<String>()
     private val droppingNames = mutableMapOf<String, TimeMark>()
+    private val rejectingNames = mutableMapOf<String, TimeMark>()
     internal val openReports = AtomicInt(0)
 
     // Lists a config change retired that a log call still sends through, or whose count of those calls is off.
@@ -856,7 +858,12 @@ public class Logger {
      * bursts so gets one line, not one per burst.
      */
     internal fun reportFirstDrop(name: String, message: () -> String) {
-        if (beginsToDrop(name)) reportFailure(message())
+        if (isFirst(droppingNames, name)) reportFailure(message())
+    }
+
+    /** [reportFirstDrop] for a call that the sink rejected, which no other drop of that name keeps unsaid. */
+    internal fun reportFirstRejection(name: String, message: () -> String) {
+        if (isFirst(rejectingNames, name)) reportFailure(message())
     }
 
     /**
@@ -865,10 +872,11 @@ public class Logger {
      * time on a full stack fails ever after.
      */
     internal fun reportFirstDropLater(name: String, message: () -> String): Job? =
-        if (beginsToDrop(name)) scope.launchWithRoom { reportFailure(message()) } else null
+        if (isFirst(droppingNames, name)) scope.launchWithRoom { reportFailure(message()) } else null
 
-    private fun beginsToDrop(name: String): Boolean = reportLock.withLock {
-        val first = droppingNames.put(name, TimeSource.Monotonic.markNow()) == null
+    /** Notes in [reported] that [name] did so just now. Whether it had not since it was last forgotten there. */
+    private fun isFirst(reported: MutableMap<String, TimeMark>, name: String): Boolean = reportLock.withLock {
+        val first = reported.put(name, TimeSource.Monotonic.markNow()) == null
         countOpenReports()
         first
     }
@@ -879,19 +887,24 @@ public class Logger {
     }
 
     /** Guarded by [reportLock]. */
-    private fun countOpenReports() = openReports.store(failingNames.size + droppingNames.size)
+    private fun countOpenReports() =
+        openReports.store(failingNames.size + droppingNames.size + rejectingNames.size)
 
     /** Lets the next failure of the sink [name] be reported again, and its next drop once it has dropped none long. */
     internal fun wroteSuccessfully(name: String) {
         if (openReports.load() == 0) return
         reportLock.withLock {
             val _ = failingNames.remove(name)
-            val lastDrop = droppingNames[name]
-            if (lastDrop != null && lastDrop.elapsedNow() >= dropReportQuiet) {
-                val _ = droppingNames.remove(name)
-            }
+            forgetIfQuiet(droppingNames, name)
+            forgetIfQuiet(rejectingNames, name)
             countOpenReports()
         }
+    }
+
+    private fun forgetIfQuiet(reported: MutableMap<String, TimeMark>, name: String) {
+        val last = reported[name] ?: return
+        if (last.elapsedNow() < dropReportQuiet) return
+        val _ = reported.remove(name)
     }
 
     /**
@@ -1092,6 +1105,7 @@ public class Logger {
         reportLock.withLock {
             val _ = failingNames.retainAll(names)
             val _ = droppingNames.keys.retainAll(names)
+            val _ = rejectingNames.keys.retainAll(names)
             countOpenReports()
         }
     }

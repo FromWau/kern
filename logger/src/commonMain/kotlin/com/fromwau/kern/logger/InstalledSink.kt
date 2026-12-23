@@ -1797,12 +1797,13 @@ public class InstalledSink internal constructor(
 
     /**
      * [failed] for a call the sink rejected. No flush gives up for it, as nothing waits behind it, and standard error
-     * hears of it as of a drop: a sink that writes the entries in between would have each one reported as its first.
+     * hears of it as seldom as of a drop: a sink that writes the entries in between would have each one reported as
+     * its first.
      */
     private fun rejected(error: SinkError.Rejected) {
         hasRejected = true
         countFailure(error)
-        owner.reportFirstDrop(name) { "sink \"$name\" rejects entries: ${printed(error)}" }
+        owner.reportFirstRejection(name) { "sink \"$name\" rejects entries: ${printed(error)}" }
     }
 
     private fun countFailure(error: SinkError) {
