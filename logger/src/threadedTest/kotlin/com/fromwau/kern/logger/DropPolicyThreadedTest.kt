@@ -365,7 +365,7 @@ class DropPolicyThreadedTest {
         release.open()
         eventually { installed.queued == 0 }
 
-        logger.reportFirstDrop(installed.name, "again")
+        logger.reportFirstDrop(installed.name) { "again" }
 
         assertEquals(1, reports.size, "$reports")
     }

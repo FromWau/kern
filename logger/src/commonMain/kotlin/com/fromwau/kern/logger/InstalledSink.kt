@@ -214,7 +214,12 @@ public class InstalledSink internal constructor(
     private var droppingUntil: TimeMark? = null
     private var gaveUpOn = -1L
     private var calledFrom: Set<InstalledSink> = emptySet()
-    private var lastGapWritten: TimeMark? = null
+    // When the last gap entry was written or rejected. One that failed otherwise goes first in the next write.
+    private var lastGapSettled: TimeMark? = null
+
+    // Whether the sink ever rejected a call. From then on a gap entry goes in a call of its own: the sink may reject
+    // that one too, which must not cost the app's entries.
+    private var hasRejected = false
 
     // When the last close's time is over, null once something was sent after it: from then on no warning is sent on its
     // own, which could keep a program on Node running for another call that hangs.
@@ -745,7 +750,7 @@ public class InstalledSink internal constructor(
         lock.withLock { gap = lost.plus(gap) }
         publishedHealth.update { it.copy(dropped = it.dropped + lost.count) }
         if (isDone) owner.keepLateLoss(this)
-        owner.reportFirstDrop(name, "sink \"$name\" lost ${entries(lost.count)} it had taken")
+        owner.reportFirstDrop(name) { "sink \"$name\" lost ${entries(lost.count)} it had taken" }
     }
 
     /** How many lines of this sink Node.js has taken but not written yet: none on any other platform. */
@@ -794,7 +799,7 @@ public class InstalledSink internal constructor(
             )
         }
         if (isDone) owner.keepLateLoss(this)
-        owner.reportFirstDrop(name, "sink \"$name\" lost lines it had taken: ${printed(error)}")
+        owner.reportFirstDrop(name) { "sink \"$name\" lost lines it had taken: ${printed(error)}" }
     }
 
     /** Reports what [what] threw while this sink rendered an entry, unless this sink reported the same before. */
@@ -1247,7 +1252,9 @@ public class InstalledSink internal constructor(
         }
         owner.failAt?.invoke(Logger.Step.WRITING)
         val error = attempt(call)
-        if (error != null && !isAbandoned) callingSink { failed(error, isWrite = true) }
+        if (error != null && !isAbandoned) {
+            callingSink { if (error is SinkError.Rejected) rejected(error) else failed(error, isWrite = true) }
+        }
         if (!endCall(call)) {
             giveUpInSink(batch)
             return true
@@ -1256,7 +1263,7 @@ public class InstalledSink internal constructor(
             written(batch)
             return true
         }
-        return dropOrRetry(batch)
+        return dropOrRetry(batch, error)
     }
 
     private fun written(batch: Batch) {
@@ -1267,23 +1274,34 @@ public class InstalledSink internal constructor(
         settle(batch)
     }
 
-    /** Does with [batch], whose write failed, what [onFailure] says: true once it is lost, false when it is retried. */
-    private fun dropOrRetry(batch: Batch): Boolean {
-        when (onFailure) {
-            is SinkFailure.Retry ->
-                if (drainingDeadline()?.hasPassedNow() == true) {
-                    giveUp(batch)
-                } else if (!beginRetryWait(batch)) {
-                    return false
+    /**
+     * Does with [batch], whose write failed with [error], what [onFailure] says: true once it is lost, false when it is
+     * retried. A rejected one is lost either way, and starts no backoff: the sink works, only not for these entries.
+     */
+    private fun dropOrRetry(batch: Batch, error: SinkError): Boolean {
+        if (error is SinkError.Rejected) {
+            loseFailed(batch)
+        } else {
+            when (onFailure) {
+                is SinkFailure.Retry ->
+                    if (drainingDeadline()?.hasPassedNow() == true) {
+                        giveUp(batch)
+                    } else if (!beginRetryWait(batch)) {
+                        return false
+                    }
+                is SinkFailure.Drop -> {
+                    droppingUntil = TimeSource.Monotonic.markNow() + onFailure.backoff
+                    loseFailed(batch)
                 }
-            is SinkFailure.Drop -> {
-                droppingUntil = TimeSource.Monotonic.markNow() + onFailure.backoff
-                loseAll(batch, byClose = lock.withLock { closeGaveUpSince(batch.abandonsBefore) })
             }
         }
         giveUpInSink(batch)
         return true
     }
+
+    /** Loses [batch], whose write failed: to a close, if one gave up on the queue while that write ran. */
+    private fun loseFailed(batch: Batch) =
+        loseAll(batch, byClose = lock.withLock { closeGaveUpSince(batch.abandonsBefore) })
 
     /**
      * Leaves in [batch] what the sink's transform makes of its entries. One it throws on is lost at once, as sending it
@@ -1533,22 +1551,26 @@ public class InstalledSink internal constructor(
 
     /**
      * Writes the gap entry that failed before, or else the gap left by dropped entries if one is due, then [batch]: a
-     * [BatchSink] in one call with the gap first, any other sink one entry at a time. Returns why that failed, or null.
+     * [BatchSink] in one call with the gap first, any other sink one entry at a time. One that [hasRejected] a call
+     * gets the gap in a call of its own. Returns why that failed, or null.
      */
     private fun attempt(batch: Batch, call: SinkCall): SinkError? = callingSink {
         writesBegun += 1
         val gapEntry = takeGapEntryIfDue()
         val gapError: SinkError?
         val error: SinkError?
-        if (batches != null) {
+        if (batches != null && (gapEntry == null || !hasRejected)) {
             error = writeBatch(batches, if (gapEntry == null) batch.entries else listOf(gapEntry.entry) + batch.entries)
             gapError = error
             batch.isWritten = error == null
         } else {
             gapError = gapEntry?.let { writeGapEntry(it) }
-            val isAbandoned = gapEntry != null && gapError == null && !goOnWith(call, SinkCall.Step.WRITE)
-            val mayWrite = gapError == null && !isAbandoned
-            error = if (mayWrite) writeOne(batch.entries.single()) else gapError
+            val mayWrite = gapEntry == null || goesOnAfterGap(gapError, call, SinkCall.Step.WRITE)
+            error = when {
+                !mayWrite -> gapError
+                batches != null -> writeBatch(batches, batch.entries)
+                else -> writeOne(batch.entries.single())
+            }
             batch.isWritten = mayWrite && error == null
         }
         owner.failAt?.invoke(Logger.Step.WROTE)
@@ -1557,8 +1579,23 @@ public class InstalledSink internal constructor(
     }
 
     /**
+     * Whether [call] goes on to its next [step] after a gap entry written by itself, which ended with [gapError]: also
+     * when the sink rejected that one, which says nothing about the entries behind it. False too once abandoned.
+     */
+    private fun goesOnAfterGap(
+        gapError: SinkError?,
+        call: SinkCall,
+        step: SinkCall.Step,
+    ): Boolean {
+        if (gapError != null && gapError !is SinkError.Rejected) return false
+        if (!goOnWith(call, step)) return false
+        if (gapError is SinkError.Rejected) callingSink { rejected(gapError) }
+        return true
+    }
+
+    /**
      * [attempt] for a sink that suspends. The gap entry goes first in the same call, or in one of its own before a full
-     * batch, so no call is given more than the sink asked for.
+     * batch, so no call is given more than the sink asked for, and for a sink that [hasRejected] a call.
      */
     private suspend fun attemptToSend(
         sink: SuspendingSink,
@@ -1568,14 +1605,14 @@ public class InstalledSink internal constructor(
         writesBegun += 1
         warnUntil = null
         val gapEntry = takeGapEntryIfDue() ?: return send(sink, batch.entries, batch)
-        val isFull = batch.size >= sink.batch
-        val error = if (isFull) {
+        val isAlone = hasRejected || batch.size >= sink.batch
+        val error = if (isAlone) {
             send(sink, listOf(gapEntry.entry))
         } else {
             send(sink, listOf(gapEntry.entry) + batch.entries, batch)
         }
         gapWritten(gapEntry, error)
-        if (error != null || !isFull || !goOnWith(call, SinkCall.Step.SEND)) return error
+        if (!isAlone || !goesOnAfterGap(error, call, SinkCall.Step.SEND)) return error
         return if (loseToClose(batch)) null else send(sink, batch.entries, batch)
     }
 
@@ -1600,7 +1637,7 @@ public class InstalledSink internal constructor(
         val error = send(sink, listOf(gapEntry.entry))
         if (!endCall(call)) return false
         gapWritten(gapEntry, error)
-        if (error != null) callingSink { failed(error) }
+        if (error != null) callingSink { if (error is SinkError.Rejected) rejected(error) else failed(error) }
         return error == null
     }
 
@@ -1751,6 +1788,24 @@ public class InstalledSink internal constructor(
 
     /** Counts and reports a failed call. Runs inside that call, as printing [error] is code of the app's. */
     private fun failed(error: SinkError, isWrite: Boolean = false) {
+        countFailure(error)
+        // After health, which a flush that sees this reads the error from.
+        if (isWrite) newestFailedWrite = writesBegun.load()
+        signalProgress()
+        owner.reportFirstFailure(this, thrown = null) { "sink \"$name\" failed: ${printed(error)}" }
+    }
+
+    /**
+     * [failed] for a call the sink rejected. No flush gives up for it, as nothing waits behind it, and standard error
+     * hears of it as of a drop: a sink that writes the entries in between would have each one reported as its first.
+     */
+    private fun rejected(error: SinkError.Rejected) {
+        hasRejected = true
+        countFailure(error)
+        owner.reportFirstDrop(name) { "sink \"$name\" rejects entries: ${printed(error)}" }
+    }
+
+    private fun countFailure(error: SinkError) {
         owner.failAt?.invoke(Logger.Step.FAILED)
         publishedHealth.update {
             it.copy(
@@ -1759,10 +1814,6 @@ public class InstalledSink internal constructor(
                 lastError = error,
             )
         }
-        // After health, which a flush that sees this reads the error from.
-        if (isWrite) newestFailedWrite = writesBegun.load()
-        signalProgress()
-        owner.reportFirstFailure(this, thrown = null) { "sink \"$name\" failed: ${printed(error)}" }
     }
 
     private fun printed(error: SinkError): String = try {
@@ -1994,7 +2045,7 @@ public class InstalledSink internal constructor(
 
     /** The gap entry whose write failed before, or else one for the pending gap, at most one a [GAP_INTERVAL]. */
     private fun takeGapEntryIfDue(): GapEntry? {
-        val isDue = lastGapWritten?.let { it.elapsedNow() >= GAP_INTERVAL } != false
+        val isDue = lastGapSettled?.let { it.elapsedNow() >= GAP_INTERVAL } != false
         if (isDue && hasUnfolded) foldOverflow()
         val pending = lock.withLock {
             failedGapEntry?.let { failed ->
@@ -2007,12 +2058,20 @@ public class InstalledSink internal constructor(
         return pending?.let(::gapEntryOf)
     }
 
-    /** Notes that [written] went in, or with an [error] keeps it to be written again. */
+    /**
+     * Notes that [written] went in, or with an [error] keeps it to be written again. Of a rejected one only the count
+     * is kept, for a later gap entry.
+     */
     private fun gapWritten(written: GapEntry, error: SinkError?) {
-        if (error == null) {
-            lastGapWritten = TimeSource.Monotonic.markNow()
-        } else {
-            lock.withLock { failedGapEntry = written }
+        when (error) {
+            null -> lastGapSettled = TimeSource.Monotonic.markNow()
+            is SinkError.Rejected -> {
+                hasRejected = true
+                lock.withLock { gap = written.gap.plus(gap) }
+                lastGapSettled = TimeSource.Monotonic.markNow()
+                giveUpInSink(listOf(written.entry))
+            }
+            else -> lock.withLock { failedGapEntry = written }
         }
     }
 

@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.ResultError
 
 /** A [value] reported under a sink's [name], which several sinks may share. */
 internal data class Named<out T>(val name: String, val value: T)
@@ -44,7 +45,8 @@ internal fun foldCloseErrors(errors: List<SinkError>, maxOthers: Int = Int.MAX_V
     for (error in errors) {
         if (error is SinkError.Lost) continue
         val folded = if (error is SinkError.TimedOut) timedOut else error
-        if (failures.size < maxOthers && failures.none { it.carried === folded.carried }) failures += folded
+        val isNew = failures.none { it::class == folded::class && it.carried === folded.carried }
+        if (failures.size < maxOthers && isNew) failures += folded
     }
     return failures + listOfNotNull(SinkError.Lost(lost).takeIf { lost > 0 })
 }
@@ -52,6 +54,10 @@ internal fun foldCloseErrors(errors: List<SinkError>, maxOthers: Int = Int.MAX_V
 /** What tells this error apart: a sink may wrap the same one anew each time. */
 private val SinkError.carried: Any
     get() = when (this) {
-        is SinkError.Dropped -> (error as? Thrown)?.throwable ?: error
+        is SinkError.Dropped -> error.thrownOrSelf
+        is SinkError.Rejected -> error.thrownOrSelf
         SinkError.ClosedAlready, is SinkError.Lost, is SinkError.TimedOut -> this
     }
+
+private val ResultError.thrownOrSelf: Any
+    get() = (this as? Thrown)?.throwable ?: this

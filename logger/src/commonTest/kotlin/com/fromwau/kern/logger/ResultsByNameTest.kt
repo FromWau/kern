@@ -71,6 +71,17 @@ class ResultsByNameTest {
     }
 
     @Test
+    fun `a Rejected and a Dropped with the same reason are both kept and each once`() {
+        val reason = Thrown(IllegalStateException("too large"))
+        val rejected = SinkError.Rejected(reason)
+        val dropped = SinkError.Dropped(reason)
+
+        val folded = foldCloseErrors(listOf(rejected, dropped, SinkError.Rejected(reason), SinkError.Dropped(reason)))
+
+        assertEquals(listOf(rejected, dropped), folded)
+    }
+
+    @Test
     fun `close errors list each name once in the order the names first came`() {
         val closed = closeResult(
             listOf(

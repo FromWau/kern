@@ -10,6 +10,9 @@ Part of [`logger`](../README.md).
 - Under `Drop` the sink is not called while the backoff runs, so a sink that times out on every call cannot slow
   anything down.
 - Under `Retry` later entries wait in line behind the failed one. A flush or close makes the sink try again at once.
+- A sink that returns `SinkError.Rejected` says that the entries of that call will never be accepted. They are lost and
+  counted, under `Retry` too, and the next ones go out at once. It starts no backoff under `Drop` either, since the sink
+  still works. [What a server refuses](your-own-sink.md#what-a-server-refuses) has an example.
 
 ## A full queue
 
@@ -69,6 +72,7 @@ The warning is logged at `WARN` with the tag `kern.logger`. It carries the count
   sees it too.
 - A sink gets at most one such warning a second. Drops in between add to the next warning's count.
 - A close writes a warning that is still pending.
+- When the sink rejects the warning itself, no entry is lost with it. The count goes into a later warning.
 
 ## Watching a sink's health
 
@@ -110,6 +114,7 @@ An entry counts as `dropped` when one of these loses it:
 
 - a full queue,
 - a `Drop` failure or its backoff,
+- a call the sink [rejected](your-own-sink.md#what-a-server-refuses),
 - a close that gave up,
 - a removed sink that was [abandoned](your-own-sink.md#a-write-that-hangs), or gave up under `Retry`,
 - a [function for the sink's entries](../README.md#changing-or-skipping-entries) that threw,
@@ -134,7 +139,7 @@ up only the other collectors of the same flow. `Log.draining` and `Log.abandoned
 `queued`, on the `InstalledSink`, is an `Int`. It says how many entries are waiting at the moment you read it, those
 being written included. It is not a flow, so read it again to see it change.
 
-A `SinkError` is one of four cases:
+A `SinkError` is one of five cases:
 
 - `Dropped(error)` is a sink that could not take the entry, with its own typed reason. The reason is one of:
   - a console stream's `WriteError` from [`kern:terminal`](../../terminal/README.md#failed-writes), saying which stream
@@ -143,6 +148,8 @@ A `SinkError` is one of four cases:
   - `SendTimedOut(timeout)` for a call of a [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) that took too
     long,
   - `Thrown(throwable)` for anything the sink's write or close threw, passed through as it is.
+- `Rejected(error)` is a sink of your own saying that it will never accept the entries of that call, with your typed
+  reason. No built-in sink returns it.
 - `TimedOut(pending)` is a close whose time ran out with `pending` entries not yet written.
 - `Lost(count)` is a close finding `count` entries lost under a sink's name since it was first added. That includes a
   sink removed and added back.
@@ -152,6 +159,7 @@ A `SinkError` is one of four cases:
 ```kotlin
 when (val error = health.lastError) {
     is SinkError.Dropped -> showBanner("Logging failed: ${error.error}")
+    is SinkError.Rejected -> showBanner("A log entry was refused: ${error.error}")
     is SinkError.TimedOut, is SinkError.Lost, SinkError.ClosedAlready, null -> Unit
 }
 ```
@@ -182,6 +190,11 @@ kern.logger: sink "file:/var/log/app.log" drops entries: its queue of 10000 is f
 
 The line also comes for entries a sink lost by itself, for those of an [abandoned](your-own-sink.md#a-write-that-hangs)
 sink, and for those a close gave up on. A failed write that costs its entry has its failure line and gets no second one.
+A rejected call has no failure line. It counts as a drop here, so a server that refuses every other entry gets one line:
+
+```
+kern.logger: sink "remote" rejects entries: Rejected(error=Status(code=400))
+```
 
 Later drops under that name add no line. The next one is reported again once a sink of that name has written an entry
 after a minute without any drop, or once no sink of that name is left. So a sink that drops in bursts gets one line, not

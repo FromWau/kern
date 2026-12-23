@@ -855,8 +855,8 @@ public class Logger {
      * and it has not recovered since: written an entry after dropping none for [dropReportQuiet]. A sink that drops in
      * bursts so gets one line, not one per burst.
      */
-    internal fun reportFirstDrop(name: String, message: String) {
-        if (beginsToDrop(name)) reportFailure(message)
+    internal fun reportFirstDrop(name: String, message: () -> String) {
+        if (beginsToDrop(name)) reportFailure(message())
     }
 
     /**

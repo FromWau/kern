@@ -485,7 +485,9 @@ never sees the failure. Each sink chooses what a failed write leads to:
 | `SinkFailure.Drop(backoff)`    | lost and counted, as is every entry for `backoff`  | every sink but files |
 | `SinkFailure.Retry(backoff)`   | tried again after `backoff` until it is written    | `FileSink`           |
 
-`backoff` is one second by default.
+`backoff` is one second by default. A sink that returns `SinkError.Rejected` says that an entry will never be accepted.
+It is then lost and counted under `Retry` too, and
+[the next goes out at once](docs/your-own-sink.md#what-a-server-refuses).
 
 ### More entries than a sink can write
 
