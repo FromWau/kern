@@ -64,6 +64,7 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   name could be the same one: what both have in ASCII at the start and at the end agrees but for case.
 - In a folder above the root that you may search but not list, and that ignores case, the call fails on an `exclude`
   whose name could in that way be the one on the path to the root, if both folders have one size and one set of times.
+  Two folders made right after each other mostly have the same times on Linux and Android.
 - A file system can heed case, take both forms of an accent for one name and give each its own inode, as sshfs may
   over a case-sensitive macOS volume. In a folder you may not list, a link by the other form of an excluded name is then
   a failure by its size and times, and so is one to another such name with the same size and times where either name has
