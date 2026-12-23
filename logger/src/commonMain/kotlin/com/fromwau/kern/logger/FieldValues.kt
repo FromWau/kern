@@ -28,6 +28,13 @@ public fun typedFieldValue(value: Any, subject: String): Any = when (value) {
     else -> fieldText(value, subject)
 }
 
+/** These fields with a null key, which a Java map can hold, as `null`: a sink takes every key for a text. */
+internal fun Map<String, Any?>.withoutNullKey(): Map<String, Any?> {
+    if (isEmpty()) return this
+    val fields: Map<out String?, Any?> = this
+    return if (fields.keys.any { it == null }) fields.mapKeys { (val key) -> key ?: "null" } else this
+}
+
 private fun Any?.contentText(enclosing: List<Any>, subject: String): String {
     // A container that holds itself reads as the standard library prints it, rather than overflowing the stack.
     if (this != null && enclosing.any { it === this }) {
@@ -56,7 +63,8 @@ private fun Any?.contentText(enclosing: List<Any>, subject: String): String {
         }
         // Guarded on its own, so one element that throws leaves the rest of its container readable.
         else -> try {
-            toString()
+            // Appended, as a Java class may return null from toString().
+            buildString { append(this@contentText) }
         } catch (e: Throwable) {
             toStringThrew(e, subject)
         }

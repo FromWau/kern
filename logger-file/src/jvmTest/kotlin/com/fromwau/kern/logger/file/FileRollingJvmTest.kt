@@ -1,6 +1,8 @@
 package com.fromwau.kern.logger.file
 
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.exists
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
@@ -12,12 +14,12 @@ import kotlin.test.assertTrue
 
 /** Several sinks on one log that roll it at once, each from its own thread. */
 class FileRollingJvmTest {
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private val file = Path(dir, "app.log")
 
     @AfterTest
     fun cleanUp() {
-        dir.deleteTree()
+        dir.deleteRecursively().assertSuccess()
     }
 
     @Test

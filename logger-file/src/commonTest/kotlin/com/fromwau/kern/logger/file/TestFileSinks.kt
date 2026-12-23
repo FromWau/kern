@@ -14,35 +14,16 @@ import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.logger.reportFailuresTo
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.io
 import kotlinx.io.buffered
 import kotlinx.io.files.SystemFileSystem
-import kotlinx.io.files.SystemTemporaryDirectory
 import kotlinx.io.readString
 import kotlin.time.Instant
 import kotlin.time.TimeSource
-import kotlin.uuid.Uuid
 
 internal val entry = LogEntry(Instant.parse("2026-08-11T12:34:56.789Z"), "app", LogLevel.INFO, "hello")
-
-// Linux native's SystemTemporaryDirectory is empty and relative when neither TMPDIR nor TMP is set.
-private val tempBase: Path = SystemTemporaryDirectory.toKernPath().takeIf { it.isAbsolute } ?: Path("/tmp")
-
-/** A fresh, empty directory of its own under the system's temp directory. Remove it with [deleteTree]. */
-internal fun newTempDir(): Path = Path(tempBase, "kern-logger-file-${Uuid.random()}").also {
-    SystemFileSystem.createDirectories(it.io)
-}
-
-/** Deletes a tree of regular files and directories. */
-internal fun Path.deleteTree() {
-    if (SystemFileSystem.metadataOrNull(io)?.isDirectory == true) {
-        SystemFileSystem.list(io).forEach { it.toKernPath().deleteTree() }
-    }
-    SystemFileSystem.delete(this.io, mustExist = false)
-}
 
 internal fun Path.readRaw(): String = SystemFileSystem
     .source(io)
@@ -98,7 +79,7 @@ internal fun testFileSink(
     openFile: (Path) -> Result<AppendFile, FileError> = { it.openAppend() },
 ): FileSink = FileSink(path, onFailure = onFailure, capacity = capacity, rolling = rolling).also {
     it.timeSource = timeSource
-    it.openFile = openFile
+    it.openFile = { opened, _ -> openFile(opened) }
 }
 
 /** An exception whose every description throws, as a broken `toString()` override does. */

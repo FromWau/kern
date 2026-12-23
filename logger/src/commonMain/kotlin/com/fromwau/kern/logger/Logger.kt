@@ -280,10 +280,10 @@ public class Logger {
             when (plan) {
                 is Kept -> plan.installed
                 is Settings -> reclaimed(plan.sink)
-                    ?: plan.install(next.sinks[index].config, this, scope, predecessorOf(plan.sink)).also { it.start() }
+                    ?: plan.install(next.sinks[index], this, scope, predecessorOf(plan.sink)).also { it.start() }
             }
         }
-        installed.forEachIndexed { index, sink -> sink.applyConfig(next.sinks[index].config) }
+        installed.forEachIndexed { index, sink -> sink.applyConfig(next.sinks[index]) }
         val removed = current.filter { old -> installed.none { it === old } }
         val previous = delivery
         delivery = Delivery(installed, next.sinks.map { it.config })
@@ -359,7 +359,8 @@ public class Logger {
      * interrupted thread it waits as usual, and the thread keeps its interrupt.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
-     * [timeout] has passed. A write that fails under Retry is tried once more at once.
+     * [timeout] has passed. A write that fails under Retry is tried once more at once. A [SuspendingSink] it can only
+     * have send at once, and reports what that sink holds as still queued.
      *
      * ```kotlin
      * when (val flushed = Log.flush()) {
@@ -418,7 +419,8 @@ public class Logger {
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries
      * of that sink still queued are dropped. The sinks' own code runs on your thread there, so a sink's close that
-     * never returns cannot be cut off.
+     * never returns cannot be cut off. A [SuspendingSink] it can only have send at once: what that sink holds is
+     * reported as [SinkError.TimedOut] but not dropped, and [awaitClosed] waits for it.
      *
      * @return `Ok` only when every sink wrote everything queued before the call, never lost an entry since it was
      *   added, and closed cleanly, so this result alone can set an exit status. Otherwise [CloseError] with each
@@ -600,7 +602,7 @@ public class Logger {
         val writer = currentWriter
         var waits: WaitsForRoom? = null
         reports.forEach { waits = holdOrOffer(it, writer, waits) }
-        waits = holdOrOffer(LogEntry(time, tag, level, text, kept, throwable, error), writer, waits)
+        waits = holdOrOffer(LogEntry(time, tag, level, text, kept.withoutNullKey(), throwable, error), writer, waits)
         try {
             waits?.await()
         } catch (_: Throwable) {
@@ -774,15 +776,19 @@ public class Logger {
     }
 
     /** Holds [entry] for every sink but [writer], unless the hold ended meanwhile. */
-    private fun hold(entry: LogEntry, writer: InstalledSink?): Boolean = lock.withLock {
-        if (!isHolding) return false
-        held.addLast(Held(entry, writer))
-        if (held.size > MAX_HELD) {
-            held.removeFirst()
-            droppedFromThisHold++
-            publishedHeldDropped.update { it + 1 }
+    private fun hold(entry: LogEntry, writer: InstalledSink?): Boolean {
+        // An ArrayDeque whose removeFirst runs out of stack keeps a null, which the replay would fail on.
+        requireStackRoom()
+        return lock.withLock {
+            if (!isHolding) return false
+            held.addLast(Held(entry, writer))
+            if (held.size > MAX_HELD) {
+                held.removeFirst()
+                droppedFromThisHold++
+                publishedHeldDropped.update { it + 1 }
+            }
+            true
         }
-        true
     }
 
     private fun endHold() {
@@ -992,8 +998,8 @@ public class Logger {
         val capacity: Int,
         val drop: DropPolicy,
     ) : Plan {
-        fun install(config: SinkConfig, owner: Logger, scope: CoroutineScope, predecessor: Job?) =
-            InstalledSink(sink, owner, name, config, onFailure, capacity, drop, predecessor, scope)
+        fun install(configured: ConfiguredSink, owner: Logger, scope: CoroutineScope, predecessor: Job?) =
+            InstalledSink(configured, owner, name, onFailure, capacity, drop, predecessor, scope)
     }
 
     private fun settingsOf(sink: LogSink): Result<Settings, ConfigError> {

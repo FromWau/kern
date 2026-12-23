@@ -6,11 +6,13 @@ import com.fromwau.kern.fs.WriteMode
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createSymlink
 import com.fromwau.kern.fs.delete
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.exists
 import com.fromwau.kern.fs.isSymlink
 import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.tryLock
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.fs.writer
@@ -23,6 +25,7 @@ import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkHealth
 import com.fromwau.kern.logger.reportFailuresTo
+import com.fromwau.kern.logger.test.RecordingSink
 import com.fromwau.kern.logger.withRenderingReportsTo
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
@@ -41,8 +44,9 @@ import kotlin.time.TimeSource
 
 /** A [FileSink] that starts a new file by itself once the log is as large as its [Rolling] allows. */
 class FileRollingTest {
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private val file = Path(dir, "app.log")
+    private val lock = Path(dir, ".app.log.lock")
     private val time = TestTimeSource()
     private val reports = mutableListOf<String>()
 
@@ -51,7 +55,7 @@ class FileRollingTest {
     private val failed = FileError.WriteFailed(file, SystemCause.Denied, null)
 
     @AfterTest
-    fun cleanUp() = dir.deleteTree()
+    fun cleanUp() = dir.deleteRecursively().assertSuccess()
 
     private fun numbered(number: Int): LogEntry = entry.copy(message = number.toString().padStart(3, '0'))
 
@@ -172,10 +176,12 @@ class FileRollingTest {
         for ((val rolling = key, val problem = value) in problems) {
             val sink = FileSink(file, name = "file", rolling = rolling)
             val logger = testLogger()
-            assertEquals(
-                Err(ConfigError.Invalid("file", problem)),
-                logger.configure { it.copy(sinks = listOf(ConfiguredSink(sink))) },
-            )
+            for (configured in listOf(sink, RecordingSink(sink))) {
+                assertEquals(
+                    Err(ConfigError.Invalid("file", problem)),
+                    logger.configure { it.copy(sinks = listOf(ConfiguredSink(configured))) },
+                )
+            }
             logger.close().assertSuccess()
             sink.log(1, 2).assertSuccess()
             sink.close().assertSuccess()
@@ -323,6 +329,50 @@ class FileRollingTest {
     }
 
     @Test
+    fun `a moved file that is deleted before a new one can be opened loses no line of the last look`() {
+        var fails = false
+        val sink = sink(lines = 1) { path -> if (fails) Err(failed) else path.openAppend() }
+        sink.log(1).assertSuccess()
+        fails = true
+        sink.log(2).assertSuccess()
+        time += FILE_CHECK_INTERVAL
+        sink.log(3).assertSuccess()
+        rolled(1).delete().assertSuccess()
+
+        time += FILE_CHECK_INTERVAL
+        assertEquals(Err(SinkError.Dropped(failed)), sink.log(4))
+        fails = false
+        sink.log(4).assertSuccess()
+        sink.close().assertSuccess()
+
+        // The second line was seen in a file that still had a name, so it went with that file.
+        assertEquals(listOf(listOf(3, 4)), messages())
+    }
+
+    @Test
+    fun `an error the full file tells only as it is closed fails the write`() {
+        var fails = true
+        val sink = sink(lines = 1) { path ->
+            path.openAppend().map { opened ->
+                object : AppendFile by opened {
+                    override fun finish(): EmptyResult<FileError> {
+                        opened.finish().assertSuccess()
+                        return if (fails) Err(failed) else Ok(Unit)
+                    }
+                }
+            }
+        }
+        sink.log(1).assertSuccess()
+
+        assertEquals(Err(SinkError.Dropped(failed)), sink.log(2))
+        fails = false
+        sink.log(2).assertSuccess()
+        sink.close().assertSuccess()
+
+        assertEquals(listOf(listOf(2), listOf(1)), messages())
+    }
+
+    @Test
     fun `a batch that fails in its second file is retried without the lines of its first`() {
         var fails = true
         val sink = sink(lines = 2) { path ->
@@ -412,6 +462,19 @@ class FileRollingTest {
     }
 
     @Test
+    fun `lines written again count towards the limit`() {
+        val sink = sink(lines = 3)
+        sink.log(1, 2).assertSuccess()
+        file.delete().assertSuccess()
+
+        time += FILE_CHECK_INTERVAL
+        sink.log(3, 4, 5).assertSuccess()
+        sink.close().assertSuccess()
+
+        assertEquals(listOf(listOf(4, 5), listOf(1, 2, 3)), messages())
+    }
+
+    @Test
     fun `what another process appended counts once the path is looked at again`() {
         val sink = sink(lines = 3)
         sink.log(1).assertSuccess()
@@ -430,7 +493,7 @@ class FileRollingTest {
     fun `while another holds the lock of the log the roll waits without a report`() {
         val sink = sink(lines = 1)
         sink.log(1).assertSuccess()
-        (dir / ".app.log.lock").tryLock().assertSuccess().use {
+        lock.tryLock().assertSuccess().use {
             sink.log(2).assertSuccess()
         }
         sink.log(3).assertSuccess()
@@ -448,7 +511,7 @@ class FileRollingTest {
     fun `a lock held for longer than a roll takes is reported once`() {
         val sink = sink(lines = 1)
         sink.log(1).assertSuccess()
-        (dir / ".app.log.lock").tryLock().assertSuccess().use {
+        lock.tryLock().assertSuccess().use {
             for (number in 2..30) {
                 sink.log(number).assertSuccess()
                 time += FILE_CHECK_INTERVAL
@@ -461,6 +524,41 @@ class FileRollingTest {
         sink.close().assertSuccess()
 
         assertEquals(listOf(listOf(31), (1..30).toList()), messages())
+    }
+
+    @Test
+    fun `a log another process has just moved is opened anew without a wait or a report`() {
+        val sink = sink(lines = 1)
+        val real = sink.rollCalls
+        sink.rollCalls = object : RollCalls by real {
+            override fun files(): Result<NumberedFiles, FileError> {
+                file.moveTo(rolled(1)).assertSuccess()
+                return real.files()
+            }
+        }
+
+        sink.log(1, 2).assertSuccess()
+        sink.close().assertSuccess()
+
+        assertEquals(listOf(listOf(2), listOf(1)), messages())
+        assertEquals(emptyList(), reports)
+    }
+
+    @Test
+    fun `a lock found held for one file is not waited for as long with the next`() {
+        val sink = sink(lines = 1)
+        sink.log(1).assertSuccess()
+        lock.tryLock().assertSuccess().use { sink.log(2).assertSuccess() }
+        file.moveTo(dir / "taken").assertSuccess()
+        time += FILE_CHECK_INTERVAL
+        sink.log(3).assertSuccess()
+
+        time += ROLL_RETRY_INTERVAL
+        lock.tryLock().assertSuccess().use { sink.log(4).assertSuccess() }
+        sink.close().assertSuccess()
+
+        assertEquals(listOf(listOf(3, 4)), messages())
+        assertEquals(emptyList(), reports)
     }
 
     @Test

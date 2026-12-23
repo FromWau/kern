@@ -1,6 +1,6 @@
 # Writing a sink
 
-A sink of your own that talks to a disk or a network, or holds a connection open. The
+A sink of your own that talks to a disk or a network, holds a connection open, or logs itself. The
 [README](../README.md#a-sink-of-your-own) shows the lambda form and its parameters.
 
 Part of [`logger`](../README.md).
@@ -27,7 +27,8 @@ writes its whole queue.
 On the JVM and native, a call that hangs holds its own thread until it returns. That is never a thread that other sinks
 or your app need, so other sinks go on writing, and your own `Dispatchers.IO` work goes on running.
 
-So give a network call its client's own timeout. When it fails, return `Err(SinkError.Dropped(reason))`. Use your own
+A client that suspends goes into a [`SuspendingSink`](#a-sink-that-suspends), which has a timeout. For one that blocks,
+set the client's own timeout. When a call fails, return `Err(SinkError.Dropped(reason))`. Use your own
 `ResultError` as the reason, or `Thrown(e)` for the exception:
 
 ```kotlin
@@ -46,6 +47,38 @@ handle makes no call into it until the abandoned call and its `close()` have ret
 drops as its `drop` says.
 
 So when the old sink may be stuck, build a new sink instance on reload. Do not add the same object back.
+
+## A sink that suspends
+
+`SuspendingSink(name, onFailure, capacity, drop, batch, gather, timeout) { entries, config -> }` sends entries through
+code that suspends. [The README](../README.md#sending-entries-over-a-network) has an example. The first four parameters
+are those of `LogSink`. The others are:
+
+| parameter | default      | what it sets                                                                          |
+|-----------|--------------|---------------------------------------------------------------------------------------|
+| `batch`   | `256`        | the most entries one call gets, the warning about dropped entries included            |
+| `gather`  | `1.seconds`  | how long an entry waits for more to go with it; `Duration.ZERO` does not wait         |
+| `timeout` | `10.seconds` | how long one call may take                                                            |
+
+`configure` returns `ConfigError.Invalid` for a `batch` below one, a `gather` that is negative or infinite, and a
+`timeout` that is not positive or is infinite.
+
+**When entries go out.** Once `gather` is over, once a batch is full, or once the queue is. A flush, a close and the
+removal of the sink send everything queued at once. One call runs at a time, so entries keep their order.
+
+**When a call fails.** An `Err` or a throw fails all its entries, and `onFailure` drops or retries them together. A call
+that takes longer than `timeout` is cancelled and fails with `SinkError.Dropped(SendTimedOut(timeout))`. The server may
+have taken the entries all the same, so under `Retry` it can get them twice.
+
+- Code that blocks its thread cannot be cancelled. It holds up this sink, as [a write that hangs](#a-write-that-hangs)
+  does, but no close past its own timeout.
+- A removed sink is let go of once one call has run for five seconds, also when `timeout` is longer.
+
+**When the client logs** through a dispatcher of its own, see [A sink that logs](#a-sink-that-logs).
+
+**On JS and Wasm** `Log.flush()` and `Log.close()` cannot wait for a call that suspends. They start it, and report the
+sink's entries as not written: `flush` as `StillQueued`, `close` as `TimedOut`. Nothing is dropped, and the entries
+still go out while the page or program lives. `Log.awaitFlushed()` and `Log.awaitClosed()` wait for them.
 
 ## A sink that holds something open
 
@@ -84,3 +117,10 @@ class UploadSink(private val client: UploadClient) : LogSink {
     }
 }
 ```
+
+## A sink that logs
+
+An entry a sink logs from inside its `write`, on the thread of that call, goes to the other sinks and never back to
+itself. The logger cannot tell that for a client that logs from threads or a dispatcher of its own, nor for two sinks
+that log into each other. Each entry then makes a new one, without end. Set the level of that client's tag to `OFF` in
+this sink's `tags`, as [`logger-slf4j`](../../logger-slf4j/README.md#sinks-that-send-over-the-network) shows.

@@ -1,9 +1,52 @@
 # Flushing and closing
 
-What `close` and `flush` wait for, what they report, and how they count what was lost. The
+What to do before you close, what `close` and `flush` wait for, what they report, and how they count what was lost. The
 [README](../README.md#shutdown-and-tests) shows where to close the logger.
 
 Part of [`logger`](../README.md).
+
+## Before you close
+
+**Stop your threads first.** `close` covers what was logged before it. A thread that goes on logging gets no error,
+since the sinks take entries after a close too, but those entries are lost if the process ends before they are written.
+So stop your server, thread pools and coroutines, wait until they have ended, and close the logger last:
+
+```kotlin
+workers.shutdown()
+workers.awaitTermination(10, TimeUnit.SECONDS)
+Log.close().onError { failed -> System.err.println("log entries lost: ${failed.errors}") }
+```
+
+**The logger has no exit hook of its own.** Entries still queued when the process ends are lost. A `finally` in `main`
+does not run when the program is ended by Ctrl-C, `kill` or `exitProcess`. On the JVM, a shutdown hook does:
+
+```kotlin
+Runtime.getRuntime().addShutdownHook(
+    thread(start = false) {
+        Log.close().onError { failed -> System.err.println("log entries lost: ${failed.errors}") }
+    },
+)
+```
+
+The JVM runs its hooks side by side, and your threads go on meanwhile. So when you have more to stop, stop it in this
+same hook, before the close. No hook runs on `kill -9`. On native there is no such hook: handle the request with
+[`kern:process`](../../process/README.md#stopping-a-server), which works on the JVM too.
+
+**A crash.** An exception that nothing catches ends its thread, and on Android the app. The logger does not see it. On
+the JVM and Android, log it in a handler and flush before the handler that was there takes over:
+
+```kotlin
+val previous = Thread.getDefaultUncaughtExceptionHandler()
+Thread.setDefaultUncaughtExceptionHandler { thread, thrown ->
+    Log.tag("App").wtf(thrown, "thread" to thread.name) { "uncaught exception" }
+    Log.flush(2.seconds).onError { error -> System.err.println("log entries lost: $error") }
+    if (previous != null) previous.uncaughtException(thread, thrown) else thrown.printStackTrace()
+}
+```
+
+It flushes rather than closes, since on the JVM the other threads go on. Install it after a crash reporter's, so yours
+runs first. With a `SentrySink`, use
+[the handler that only flushes](../../logger-sentry/README.md#breadcrumbs-and-your-own-events).
 
 ## Closing
 
@@ -45,8 +88,8 @@ order:
   included. All but the running write are dropped. That write may yet land, and the sink is closed once it returns.
   When the process gave the logger no thread in time to drop them, they stay queued and may yet be written too.
   `TimedOut(0)` means that nothing is left in the queue, but the sink's own `close()` did not return in time, and it
-  prints that. Entries lost before are in `Lost`. It also comes for a sink you added back while an earlier call into the same object still hangs: its
-  `close()` cannot run before that call returns.
+  prints that. Entries lost before are in `Lost`. It also comes for a sink you added back while an earlier call into
+  the same object still hangs: its `close()` cannot run before that call returns.
 - The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
   file was deleted. Another is an error when the warning for entries the sink dropped could not be written.
 - `Lost(count)` when `count` entries were lost under that name since it was first added, a sink removed and added back
@@ -81,8 +124,6 @@ other coroutines waiting until they return.
 
 The sinks stay configured and take the next entry, so call `close` to shut down, not to stop logging. To stop logging
 to a sink, remove it with `configure`.
-
-The logger has no exit hook of its own. On the JVM and native, entries still queued when the process ends are lost.
 
 The workers never keep a JVM or Android process alive. Each sink runs on its own view of `Dispatchers.IO`, whose
 threads are daemon threads. Neither do they wait for a thread your app holds: a view has threads beyond the limit of
@@ -147,6 +188,8 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 - Once `timeout` has passed no further entry of yours is written. `Duration.ZERO` writes none. Only the warning that
   says how many entries the sink dropped is still written before its `close()`.
 - The sinks' own code runs on the calling thread there, so a `write` or `close()` that never returns cannot be cut off.
+- A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be written that way. Both calls have it send at
+  once and report its entries as not written. `close` does not drop them.
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 
 ## On an interrupted thread
