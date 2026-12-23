@@ -95,8 +95,13 @@ internal sealed interface CloseOutcome {
  * @param once not again if nothing was written since the last; false once one of them asks for more.
  * @param callers the sinks from inside whose calls it was asked, which a close from inside this one must not ask again:
  *   sinks that each close the logger would otherwise close each other forever.
+ * @param deadline when the time of the last of them is over.
  */
-internal class CloseRequest(var once: Boolean, var callers: Set<InstalledSink>) {
+internal class CloseRequest(
+    var once: Boolean,
+    var callers: Set<InstalledSink>,
+    var deadline: TimeMark,
+) {
     val outcome = MutableStateFlow<CloseOutcome?>(null)
 }
 

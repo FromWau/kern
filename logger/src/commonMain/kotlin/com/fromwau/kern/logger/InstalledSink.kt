@@ -206,6 +206,10 @@ public class InstalledSink internal constructor(
     private var calledFrom: Set<InstalledSink> = emptySet()
     private var lastGapWritten: TimeMark? = null
 
+    // When the last close's time is over, null once something was sent after it: from then on no warning is sent on its
+    // own, which could keep a program on Node running for another call that hangs.
+    private var warnUntil: TimeMark? = null
+
     // When the gathering under way ends, for whichever worker goes on with it.
     private var gatherEnd: TimeMark? = null
     private var closedSinceWrite = false
@@ -865,7 +869,7 @@ public class InstalledSink internal constructor(
             if (!drained) beforeGivingUp()
             val givenUp = if (drained) null else giveUpQueue(wait) { target -> awaitSettled(target, deadline) }
             beforeCloseCall()
-            val request = requestClose(once, callers)
+            val request = requestClose(once, callers, deadline)
             val limit = TimeSource.Monotonic.markNow() + maxOf(-deadline.elapsedNow(), CLOSE_GRACE)
             // A write still running has had its time already.
             if (givenUp?.isWriteRunning != true) {
@@ -898,7 +902,7 @@ public class InstalledSink internal constructor(
             val _ = giveUpQueue(wait) {}
         }
         beforeCloseCall()
-        val request = requestClose(once, callers)
+        val request = requestClose(once, callers, deadline)
         // The sink's handle before this one may still be calling it.
         if (predecessor?.isCompleted != false) closeIfRequested()
         return endOf(wait, request.outcome.value)
@@ -1451,16 +1455,27 @@ public class InstalledSink internal constructor(
         call: SinkCall,
     ): SinkError? {
         writesBegun += 1
+        warnUntil = null
         val gapEntry = takeGapEntryIfDue() ?: return send(sink, batch.entries)
         val isFull = batch.size >= sink.batch
         val error = send(sink, if (isFull) listOf(gapEntry.entry) else listOf(gapEntry.entry) + batch.entries)
         gapWritten(gapEntry, error)
-        return if (error != null || !isFull || !goOnWith(call, SinkCall.Step.SEND)) error else send(sink, batch.entries)
+        if (error != null || !isFull || !goOnWith(call, SinkCall.Step.SEND)) return error
+        return if (loseToClose(batch)) null else send(sink, batch.entries)
     }
 
-    /** What [writeGap] does before a close, for a sink that suspends. */
+    /** Drops [batch] if a close ran out of time since it was taken, though no call with it has begun. */
+    private fun loseToClose(batch: Batch): Boolean = lock.withLock {
+        closeGaveUpSince(batch.abandonsBefore).also { isLost ->
+            if (isLost) loseAll(batch, byClose = true)
+        }
+    }
+
+    /** What [writeGap] does before a close, for a sink that suspends, unless the time for it is over. */
     private suspend fun sendGap(sink: SuspendingSink) {
+        if (warnUntil?.hasPassedNow() == true) return
         takeFailedGapEntry()?.let { if (!sendGapEntry(sink, it)) return }
+        if (warnUntil?.hasPassedNow() == true) return
         takeGapEntry()?.let { val _ = sendGapEntry(sink, it) }
     }
 
@@ -1664,17 +1679,22 @@ public class InstalledSink internal constructor(
     }
 
     /** Asks the worker to close the sink after the call it is in; answered at once when it calls the sink no more. */
-    private fun requestClose(once: Boolean, callers: List<InstalledSink>): CloseRequest {
+    private fun requestClose(
+        once: Boolean,
+        callers: List<InstalledSink>,
+        deadline: TimeMark,
+    ): CloseRequest {
         val request = lock.withLock {
             val final = finalOutcome
-            if (final != null) return CloseRequest(once, emptySet()).also { it.outcome.value = final }
+            if (final != null) return CloseRequest(once, emptySet(), deadline).also { it.outcome.value = final }
             // Nothing was written since that close began, and a sink whose own close leads to this one, on whatever
             // thread, would otherwise be closed forever.
             runningClose?.let { return it }
             // Shared, so closes that come while the sink hangs do not pile up.
-            val pending = closeRequest ?: CloseRequest(once, emptySet()).also { closeRequest = it }
+            val pending = closeRequest ?: CloseRequest(once, emptySet(), deadline).also { closeRequest = it }
             pending.once = pending.once && once
             pending.callers += callers
+            if (deadline.elapsedNow() < pending.deadline.elapsedNow()) pending.deadline = deadline
             pending
         }
         hurry()
@@ -1683,10 +1703,11 @@ public class InstalledSink internal constructor(
 
     /** [closeIfRequested] on the worker, which first sends the pending warning of a sink that suspends. */
     private suspend fun closeAsAsked() {
-        val isAsked = closeRequest != null
+        val asked = lock.withLock { closeRequest?.deadline }
         owner.failAt?.invoke(Logger.Step.LOOKED)
         // One asked for since then waits for the next round, so none is made without that warning.
-        if (!isAsked) return
+        if (asked == null) return
+        warnUntil = asked
         if (suspending != null) sendGap(suspending)
         closeIfRequested()
     }
