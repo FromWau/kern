@@ -20,8 +20,10 @@ and end the program with `Log.close()`.
   When that hits a log call, the call can, in rare cases, throw an `OutOfMemoryError` at you, whether its entry was
   queued or not. That one entry may then be neither written nor counted, and an entry under `DropPolicy.Wait` can be
   passed by the next of its thread. No lock of the logger stays taken, and the logger goes on: retries, `flush` and
-  `close` work as before. A `flush` or `close` that was waiting when its thread ended may return later than its timeout,
-  at the next one.
+  `close` work as before.
+- `awaitFlushed` and `awaitClosed` suspend your coroutine, and on a full heap the coroutine library can fail to resume
+  it, whatever it waits for. Such a call never returns. The logger cannot mend that, so where your program may be out of
+  memory, end it with `flush` or `close`, which block their thread and return by their timeout.
 - On the JVM and Android a removed sink takes the entries of log calls under way for five seconds at most. A call that
   stands still longer than that before its entry is queued loses it to the removed sink, and that is counted.
 - An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
@@ -75,9 +77,9 @@ Each of these lasts until the process ends:
   A `FileSink` loads all it needs as it is made, which takes a few tenths of a second for the first of a program. So it
   can break this way only where it was made without 8 MB of free memory, or on a system without `/proc`.
 - The thread of the coroutine library that ends every `delay` and `withTimeout` of a program on the JVM or Android.
-  `flush`, `close`, `awaitFlushed` and `awaitClosed` still return by their timeout. A failed write under `Retry`, and a
-  `SuspendingSink` that waits for more entries, then go on only at the next `flush` or `close`. A `send` that hangs is
-  no longer cancelled, and a removed sink that hangs is not let go of.
+  `flush`, `close`, `awaitFlushed` and `awaitClosed` do not need it to return by their timeout. A failed write under
+  `Retry`, and a `SuspendingSink` that waits for more entries, then go on only at the next `flush` or `close`. A `send`
+  that hangs is no longer cancelled, and a removed sink that hangs is not let go of.
 - A `send` under way that the full memory stopped halfway inside your code or a library, as the logger cannot tell it
   from one that takes its time. Its sink then stays silent, with its entries in `queued`, and `flush` and `close` say
   so, until you remove the sink and add a new one.

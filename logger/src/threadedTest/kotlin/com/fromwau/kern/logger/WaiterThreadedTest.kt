@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
@@ -28,10 +29,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class WaiterThreadedTest {
     private val starts = atomic(0)
+    private val threads = atomic(0)
     private val isRefusing = atomic(false)
     private val isLosing = atomic(false)
 
-    /** Counts what is run on it. Throws instead while [isRefusing], and forgets it while [isLosing]. */
+    /**
+     * Counts what is run on it, and in [threads] what still runs. Throws instead while [isRefusing], and forgets it
+     * while [isLosing].
+     */
     private inner class Counting : CoroutineDispatcher() {
         private val behind = sinkDispatcher()
 
@@ -39,7 +44,17 @@ class WaiterThreadedTest {
             starts.incrementAndGet()
             if (isRefusing.value) error("no thread")
             if (isLosing.value) return
-            behind.dispatch(context, block)
+            behind.dispatch(
+                context,
+                Runnable {
+                    threads.incrementAndGet()
+                    try {
+                        block.run()
+                    } finally {
+                        threads.decrementAndGet()
+                    }
+                },
+            )
         }
     }
 
@@ -51,20 +66,18 @@ class WaiterThreadedTest {
     private fun test(body: suspend CoroutineScope.() -> Unit) = runTest { withContext(Dispatchers.Default) { body() } }
 
     @Test
-    fun `one thread ends every wait at its own limit and then itself`() = test {
+    fun `one thread stays to end every wait at its own limit and then itself`() = test {
         val waits = List(200) { index ->
             launch {
-                val limit = (100 + index % 10 * 20).milliseconds
+                val limit = (1_000 + index % 10 * 20).milliseconds
                 val took = measureTime { waiter.awaitEnded(never, inTime(limit)) }
                 assertTrue(took >= limit, "$took of $limit")
             }
         }
-        eventually { waiter.waiting == 200 }
+        // Each asks for a thread twice, the second time for one to go on where the first ended halfway.
+        eventually { waiter.waiting == 200 && starts.value == 400 && threads.value == 1 }
         waits.joinAll()
-        eventually { !waiter.isRunning }
-        assertEquals(1, starts.value)
-        waiter.awaitEnded(never, inTime(1.milliseconds))
-        assertEquals(2, starts.value, "started again when needed")
+        eventually { !waiter.isRunning && threads.value == 0 }
     }
 
     @Test
@@ -106,6 +119,19 @@ class WaiterThreadedTest {
     }
 
     @Test
+    fun `a wait that gets no thread leaves those under way their whole time`() = test {
+        val limit = 300.milliseconds
+        val earlier = async { measureTime { waiter.awaitEnded(never, inTime(limit)) } }
+        eventually { waiter.waiting == 1 && waiter.isRunning }
+        isRefusing.value = true
+
+        assertTrue(measureTime { waiter.awaitEnded(never, inTime(1.minutes)) } < 5.seconds)
+
+        val took = earlier.await()
+        assertTrue(took >= limit && took < 5.seconds, "$took")
+    }
+
+    @Test
     fun `a caller that blocks where it is resumed holds up no other`() = test {
         val release = Gate()
         val isBlocking = atomic(false)
@@ -121,20 +147,72 @@ class WaiterThreadedTest {
     }
 
     @Test
-    fun `a thread that a full heap ended is replaced at the next wait and ends the ones before it`() = test {
-        isLosing.value = true
-        val stranded = launch { waiter.awaitEnded(never, inTime(50.milliseconds)) }
-        eventually { waiter.waiting == 1 && starts.value == 1 }
-        isLosing.value = false
-        delay(1.5.seconds)
+    fun `a wait is over in time though a full heap ended its own thread halfway`() = test {
+        val isFirst = atomic(true)
+        val behind = sinkDispatcher()
+        val waiter = Waiter {
+            object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    if (isFirst.compareAndSet(expect = true, update = false)) return
+                    behind.dispatch(context, block)
+                }
+            }
+        }
 
+        val inTime = withTimeoutOrNull(5.seconds) { waiter.awaitEnded(never, inTime(50.milliseconds)) }
+
+        assertEquals(Unit, inTime, "the wait went on past its limit")
+    }
+
+    @Test
+    fun `a wait whose end fails at first is ended all the same`() = test {
+        listOf(Dispatchers.Default, Dispatchers.Unconfined).forEach { caller ->
+            val isFirst = atomic(true)
+            waiter.beforeEnd = { if (isFirst.compareAndSet(expect = true, update = false)) error("full") }
+
+            val inTime = withTimeoutOrNull(5.seconds) {
+                launch(caller) { waiter.awaitEnded(never, inTime(50.milliseconds)) }.join()
+            }
+
+            assertEquals(Unit, inTime, "the wait of a caller on $caller went on past its limit")
+            assertFalse(isFirst.value)
+        }
+    }
+
+    /** Has [next] begin at once while the thread of [stranded] is no more, and checks that both end at their limits. */
+    private suspend fun assertServed(stranded: Job, next: Duration) {
         val inTime = withTimeoutOrNull(5.seconds) {
-            waiter.awaitEnded(never, inTime(50.milliseconds))
+            waiter.awaitEnded(never, inTime(next))
             stranded.join()
         }
 
         stranded.cancel()
         assertEquals(Unit, inTime, "a wait went on past its limit")
-        eventually { !waiter.isRunning }
+        eventually { !waiter.isRunning && waiter.waiting == 0 }
+    }
+
+    @Test
+    fun `a wait is over in time though a full heap ended the thread asked for just before`() = test {
+        isLosing.value = true
+        val stranded = launch { waiter.awaitEnded(never, inTime(50.milliseconds)) }
+        eventually { waiter.waiting == 1 && starts.value == 2 }
+        isLosing.value = false
+
+        assertServed(stranded, next = 50.milliseconds)
+    }
+
+    @Test
+    fun `a wait is over in time though the thread ends as it is woken from a long one`() = test {
+        val stranded = launch { waiter.awaitEnded(never, inTime(800.milliseconds)) }
+        eventually { waiter.waiting == 1 && waiter.isRunning }
+        delay(100.milliseconds)
+        val isFirst = atomic(true)
+        val release = Gate()
+        waiter.afterPark = {
+            if (isFirst.compareAndSet(expect = true, update = false)) release.await(20.seconds)
+        }
+
+        assertServed(stranded, next = 50.milliseconds)
+        release.open()
     }
 }

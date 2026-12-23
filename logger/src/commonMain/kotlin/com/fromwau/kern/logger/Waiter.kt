@@ -5,9 +5,7 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -19,13 +17,14 @@ import kotlinx.coroutines.joinAll
 // Worked out at each use, as an initializer would first run after a failure, and a full heap can break it for good.
 private inline val FAILED_PAUSE: Duration get() = 10.milliseconds
 
-/** How long after a run was to look at the waits it counts as ended, which a busy machine seldom makes it. */
-private inline val OVERDUE: Duration get() = 1.seconds
-
 /**
  * Ends the waits of every coroutine in a flush or close of one logger at their limits, on one thread that runs only
  * while there are any. Not a timeout of the coroutine library, whose one thread for them a full heap may have ended for
  * good, and with it the wait.
+ *
+ * It may end the thread here just as well, without a word. So each wait brings a new one, which takes over every wait
+ * there is and ends the one before it, unless another has done so since: none relies on a thread that has not looked at
+ * it, and only one stays.
  *
  * @param dispatcher makes what runs that thread, which keeps no program running.
  */
@@ -35,31 +34,34 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
         val runsInPlace: Boolean,
     ) {
         val over = Job()
+
+        /** Its place among all waits ever added, from one. */
+        var number: Long = 0
     }
 
     // Held for a few steps at a time, with nothing of the app's run under it.
     private val lock = Lock()
     private val waits = mutableSetOf<Wait>()
 
-    // The run that serves the waits, null for none.
+    // No later than the first limit of the waits, null for none: so a run need not look through all of them.
+    private var nearest: TimeMark? = null
+    private var added = 0L
+
+    // The number of the last wait that a run knew of as it parked.
+    private var lastServed = 0L
+
+    // The run that serves the waits, the last to begin; null for none.
     private var run: Run? = null
 
-    /** Guarded by [lock], but for the thread's own look at [isWoken]. */
+    /** What one thread does here. Guarded by [lock], but for the thread's own look at [isWoken]. */
     private class Run {
+        var hasBegun: Boolean = false
         var thread: ParkableThread? = null
-
-        /** When it looks at the waits next: at once as it starts or is woken, and at the limit it parks until. */
-        var looksAt: TimeMark = TimeSource.Monotonic.markNow()
 
         @Volatile
         var isWoken: Boolean = false
 
-        /** Whether it is so late that its thread must have ended, as one can on a full heap without a word. */
-        val isOverdue: Boolean
-            get() = looksAt.elapsedNow() > OVERDUE
-
         fun wake() {
-            if (!isWoken) looksAt = TimeSource.Monotonic.markNow()
             isWoken = true
             thread?.unpark()
         }
@@ -69,7 +71,15 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
     internal val waiting: Int
         get() = lock.withLock { waits.size }
 
-    /** Whether a thread is asked for or runs, for a test. */
+    /** Runs on the thread each time it wakes, so a test can have it never go on, as on a full heap. */
+    @Volatile
+    internal var afterPark: (() -> Unit)? = null
+
+    /** Runs before a wait is ended, so a test can fail that. */
+    @Volatile
+    internal var beforeEnd: (() -> Unit)? = null
+
+    /** Whether a thread serves the waits, for a test. */
     internal val isRunning: Boolean
         get() = lock.withLock { run != null }
 
@@ -106,35 +116,39 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
         }
     }
 
+    /** Adds [wait] and has a thread serve it; throws where none can be had. */
     private fun add(wait: Wait) {
-        val started = lock.withLock {
+        lock.withLock {
             val _ = waits.add(wait)
-            val current = run
-            if (current != null) {
-                if (wait.limit.isBefore(current.looksAt)) current.wake()
-                // One that is only late ends itself once it finds another in its place.
-                if (!current.isOverdue) return
-            }
-            Run().also { run = it }
+            wait.number = ++added
+            if (nearest?.isBefore(wait.limit) != true) nearest = wait.limit
         }
+        val next = Run()
+        // Not a coroutine, which a full heap can stop before its own code runs.
+        val serving = Runnable { serve(next, wait) }
+        val one = dispatcher()
+        one.dispatch(EmptyCoroutineContext, serving)
         try {
-            // Not a coroutine, which a full heap can stop before its own code runs.
-            dispatcher().dispatch(EmptyCoroutineContext, Runnable { serve(started) })
+            // Runs after the first, and so goes on where a full heap ended that halfway.
+            one.dispatch(EmptyCoroutineContext, serving)
         } catch (_: Throwable) {
-            giveUp(started)
+            // Then the first is alone.
         }
     }
 
     private fun remove(wait: Wait) {
         lock.withLock {
-            if (waits.remove(wait) && waits.isEmpty()) run?.wake()
+            if (waits.remove(wait) && waits.isEmpty()) {
+                nearest = null
+                run?.wake()
+            }
         }
     }
 
-    private fun serve(run: Run) {
+    private fun serve(run: Run, wait: Wait) {
         while (true) {
             try {
-                if (!serveOnce(run)) return
+                if (!begin(run, wait) || !serveOnce(run)) return
             } catch (_: Throwable) {
                 // Out of memory, say. The waits are all still there, and none may be left without a thread.
                 pause()
@@ -142,29 +156,51 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
         }
     }
 
+    /**
+     * Puts [next], once, in the place of the run before it, whose thread ends if it still lives. False where [wait],
+     * which brought it, needs none any more.
+     */
+    private fun begin(next: Run, wait: Wait): Boolean {
+        val before = lock.withLock {
+            if (next.hasBegun) return true
+            if (wait.number <= lastServed || wait !in waits) return false
+            next.hasBegun = true
+            run.also { run = next }
+        }
+        before?.wake()
+        return true
+    }
+
     /** Ends what is due and parks until the next limit; false once nobody waits. */
     private fun serveOnce(run: Run): Boolean {
         val thread = currentParkableThread()
-        // One whose start was given up, or that another replaced, may still get here.
-        val due = lock.withLock { if (this.run === run) waits.filter { it.limit.hasPassedNow() } else return false }
+        val due = lock.withLock {
+            // Another may have taken over.
+            if (this.run !== run) return false
+            if (nearest.hasPassed()) waits.filter { it.limit.hasPassedNow() } else emptyList()
+        }
         due.forEach { end(it) }
         val until = lock.withLock {
             // Only now, so one that a failure kept from ending is found again.
             due.forEach { val _ = waits.remove(it) }
             if (this.run !== run) return false
-            val next = waits.minByOrNull { -it.limit.elapsedNow() }?.limit
+            if (nearest.hasPassed()) nearest = waits.minByOrNull { -it.limit.elapsedNow() }?.limit
+            val next = nearest
             if (next == null) {
                 this.run = null
                 return false
             }
             run.thread = thread
             run.isWoken = false
-            run.looksAt = next
+            lastServed = added
             next
         }
         parkUntil(thread, until) { run.isWoken }
+        afterPark?.invoke()
         return true
     }
+
+    private fun TimeMark?.hasPassed(): Boolean = this != null && hasPassedNow()
 
     private fun pause() {
         try {
@@ -174,31 +210,27 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
         }
     }
 
-    /** Ends every wait there is, as [failed] never ran: each caller then reports what is still queued. */
-    private fun giveUp(failed: Run) {
-        lock.withLock { if (run === failed) run = null }
-        while (true) {
-            // Those of a run that did start since are its own.
-            val next = lock.withLock {
-                if (run == null) waits.firstOrNull()?.also { val _ = waits.remove(it) } else null
-            } ?: return
-            end(next)
-        }
-    }
-
     /** Resumes the caller of [wait]: on a thread of its own where its code would run in place, which may block. */
     private fun end(wait: Wait) {
         if (wait.runsInPlace) {
             try {
-                return dispatcher().dispatch(EmptyCoroutineContext, Runnable { val _ = wait.over.complete() })
+                return dispatcher().dispatch(EmptyCoroutineContext, Runnable { resume(wait) })
             } catch (_: Throwable) {
                 // Better here than never.
             }
         }
-        try {
-            val _ = wait.over.complete()
-        } catch (_: Throwable) {
-            // Its caller's dispatcher refused it, which no other may wait for.
+        resume(wait)
+    }
+
+    private fun resume(wait: Wait) {
+        while (!wait.over.isCompleted) {
+            try {
+                beforeEnd?.invoke()
+                val _ = wait.over.complete()
+            } catch (_: Throwable) {
+                // A full heap can fail this before it did a thing. Where it did, the caller's dispatcher refused it.
+                if (!wait.over.isCompleted) pause()
+            }
         }
     }
 }
