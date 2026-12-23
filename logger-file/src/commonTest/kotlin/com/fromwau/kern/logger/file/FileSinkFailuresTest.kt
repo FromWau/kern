@@ -45,6 +45,7 @@ class FileSinkFailuresTest {
     private val batch = listOf("first", "second", "third").map { entry.copy(message = it) }
     private val taken = Path(dir, "taken")
     private val noSpace = FileError.WriteFailed(file, SystemCause.NoSpace, null)
+    private val denied = FileError.WriteFailed(file, SystemCause.Denied, null)
 
     @AfterTest
     fun cleanup() = dir.deleteRecursively().assertSuccess()
@@ -424,7 +425,6 @@ class FileSinkFailuresTest {
     @Test
     fun `a new log this user may not open yet leaves the lines in the moved one`() {
         val time = TestTimeSource()
-        val denied = FileError.WriteFailed(file, SystemCause.Denied, null)
         var opens = 0
         val sink = movedSink(time) { if (opens++ in 1..2) denied else null }
 
@@ -444,7 +444,6 @@ class FileSinkFailuresTest {
     @Test
     fun `a new log this user may not open for a second fails the writes with why`() {
         val time = TestTimeSource()
-        val denied = FileError.WriteFailed(file, SystemCause.Denied, null)
         var opens = 0
         val sink = movedSink(time) { if (opens++ > 0) denied else null }
 
