@@ -267,6 +267,8 @@ suspend fun main() {
 - `flush` and `close` cannot wait for Node and count its lines as written. After them, let `main` return instead of
   calling `process.exit()`: Node then goes on until its lines are written. It goes on for ever if nobody reads the pipe
   and nobody closes it.
+- An app or a test tool may replace `process.stdout.write` to capture the output. Lines that such a function keeps count
+  as written, and those it passes on are waited for.
 - Only the lines of the logger's own sinks are waited for, standard output and standard error alike, those of a sink you
   removed included. A sink that wraps a `PlatformSink` counts too. What a sink of yours writes with `println` or
   `process.stdout` counts as written once its `write` returns `Ok`. To have it waited for, use a
