@@ -7,8 +7,8 @@ import kotlin.time.TimeSource
 
 /**
  * What the worker is doing with a sink, told apart from the next time even when a retry writes the same [batch]; null
- * for a close or a warning on its own. It may take several calls into the sink, each a [step] with a time of its own:
- * both are guarded by the sink's lifeLock.
+ * for a close, a warning on its own or the wait for an earlier call. It may take several calls into the sink, each a
+ * [step] with a time of its own: both are guarded by the sink's lifeLock.
  */
 internal class SinkCall(
     val batch: Batch?,
@@ -24,6 +24,7 @@ internal class SinkCall(
     }
 
     enum class Step(val text: String) {
+        WAIT("wait for an earlier call into it"),
         TRANSFORM("transform"),
         WRITE("write"),
         SEND("send"),

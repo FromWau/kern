@@ -111,6 +111,8 @@ public class Logger {
         LEAVING,
         TAKEN,
         WRITING,
+        FAILED,
+        LOOKED,
         RECOVERING,
         REPLACING,
         SIGNALLING,
@@ -782,7 +784,13 @@ public class Logger {
                     list.endIfRetired()
                     list.hasEnded
                 }
-                (publishedSinks.value + retiring).forEach { it.mendWorker() }
+                (publishedSinks.value + retiring).forEach { sink ->
+                    try {
+                        sink.mendWorker()
+                    } catch (_: Throwable) {
+                        isMendDue = true
+                    }
+                }
             }
         } catch (_: Throwable) {
             isMendDue = true

@@ -73,6 +73,28 @@ class WebFlushTest {
     }
 
     @Test
+    fun `a close gives a failing suspending sink its timeout and then drops what is left`() = runTest {
+        val remote = SendRecorder(onFailure = SinkFailure.Retry(50.milliseconds), onSend = { _, _ -> refused })
+        val installed = logger.addOrFail(remote.sink)
+        log.i { "one" }
+
+        assertEquals(installed.closeFailed(SinkError.TimedOut(1)), logger.close(200.milliseconds))
+        assertEquals(1, installed.queued)
+
+        eventually { installed.queued == 0 }
+        assertEquals(1, installed.health.value.dropped)
+        val attempts = remote.sent.count { call -> call.any { it.message == "one" } }
+        assertTrue(attempts > 1, "$attempts attempts in the close's time")
+        // The warning about the drop goes out once more with the close, and nothing after that keeps Node running.
+        eventually { logger.openTasks == 1 && installed.isAsleep }
+        val calls = remote.sent.size
+        realDelay(150.milliseconds)
+        assertEquals(calls, remote.sent.size)
+        assertEquals(Err(FlushError.Lost(mapOf("remote" to 1L), emptyMap())), logger.flush())
+        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.close())
+    }
+
+    @Test
     fun `awaitClosed sends what a suspending sink has and waits for it`() = runTest {
         val remote = SendRecorder(onSend = { _, _ -> null.also { delay(20.milliseconds) } })
         val _ = logger.addOrFail(remote.sink)
