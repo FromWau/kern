@@ -66,8 +66,10 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
 - On macOS a network file system may give a spelling an inode of its own. An excluded file there that is written during
   the walk, in a folder you may not list, can then be read through a link that spells it in another way.
 - `exclude` itself has to spell a name as its folder lists it where neither the case of ASCII letters nor the inode tells
-  the two are one, as on such a file system, or in a folder you may not list. Otherwise it leaves nothing out, and no
-  error says so. For a folder in `exclude` on such a file system, ASCII case counts too.
+  the two are one, as on such a file system. Otherwise it leaves nothing out, and no error says so. For a folder in
+  `exclude` on such a file system, ASCII case counts too.
+- Where a folder above the root may be searched but not listed, `exclude` can spell the root in another way if both have
+  one inode. The call fails with `Inaccessible` where they may be one and nothing tells, as where files have no inode.
 - Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,
   a link that spells that name in another way is left out all the same.
 - Under WASI, and on Android and Node.js on Linux where `/proc` is not mounted, a link that spells an excluded file with

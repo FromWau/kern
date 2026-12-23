@@ -91,8 +91,9 @@ import kotlin.time.Instant
  * @return the entries; [FileError.NotFound] or [FileError.Inaccessible] when the root cannot be looked up or listed,
  *   [FileError.UnlistableName] when it holds a name this runtime cannot list, as on wasmtime,
  *   [FileError.NotRegularFile] when it is a FIFO, device or socket, [FileError.NotADirectory] when a folder root was
- *   swapped for a file before it could be listed, or what [realPath] answers for a path in [exclude] that is there
- *   but cannot be resolved, or whose folder fails to be listed for its spelling there, other than for permission.
+ *   swapped for a file before it could be listed, or, for a path in [exclude], why it could not be
+ *   resolved or its folder not listed. A path nothing is at is no error. Nor is a folder this user may not list, unless
+ *   the path may spell the root there in another way and nothing tells.
  */
 public fun Path.walkTopDown(
     symlinks: Symlinks = Symlinks.Inside,

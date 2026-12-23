@@ -420,11 +420,11 @@ internal class PathReach(
         if (!namesPlaces) return null
         val now = lookups.realPath(path).getOrElse { return it }
         val still = if (viaLink) {
-            spelling.of(now, isFile = true).getOrNull()?.let(mayRead) == true
+            spelling.of(now, isFile = true).map(mayRead)
         } else {
             now.isStill(checkNotNull(place), isFile = true)
         }
-        return if (still) null else FileError.FolderReplaced(folder())
+        return if (still.getOrElse { return it.about(path) }) null else FileError.FolderReplaced(folder())
     }
 
     /** Why the folder at [path] is not the one seen at [place] any more, or null while it is. */
@@ -433,25 +433,26 @@ internal class PathReach(
         place: Path,
         viaLink: Boolean,
     ): FolderOpening? {
-        val now = lookups.realOrNull(path) ?: path.takeIf { !namesPlaces }
-        if (now == null) {
-            return when (val real = lookups.realPath(path)) {
-                is Result.Error if real.error !is FileError.NotFound -> FolderOpening.Failed(real.error)
-                is Result.Error -> FolderOpening.Skipped(WalkSkip.Gone)
-                is Result.Success -> FolderOpening.Skipped(WalkSkip.Changed)
+        if (namesPlaces) {
+            val now = lookups.realOrNull(path) ?: lookups.realPath(path).getOrElse {
+                return if (it is FileError.NotFound) FolderOpening.Skipped(WalkSkip.Gone) else FolderOpening.Failed(it)
             }
+            val still = now.isStill(place).getOrElse { return FolderOpening.Failed(it.about(path)) }
+            if (!still) return FolderOpening.Skipped(WalkSkip.Changed)
         }
-        if (namesPlaces && !now.isStill(place)) return FolderOpening.Skipped(WalkSkip.Changed)
         if (viaLink || !lookups.isLink(path).getOrElse { return FolderOpening.Failed(it) }) return null
         return FolderOpening.Skipped(WalkSkip.Changed)
     }
 
-    /** Whether this real path, asked for now, is [place], as this walk spells it. */
+    /** Whether this real path, asked for now, is [place], as this walk spells it, or why that cannot be told. */
     private fun Path.isStill(
         place: Path,
         isFile: Boolean = false,
-    ): Boolean = inOneForm() == place.inOneForm() ||
-        spelling.of(this, known = place, isFile).getOrNull()?.inOneForm() == place.inOneForm()
+    ): Result<Boolean, FileError.LookupError> {
+        if (inOneForm() == place.inOneForm()) return Ok(true)
+        // Spelled as asked for where a lookup failed, it would look like another place.
+        return spelling.of(this, known = place, isFile, failsUntold = true).map { it.inOneForm() == place.inOneForm() }
+    }
 
     private fun folder(
         place: Path,
@@ -468,7 +469,7 @@ private class PathWalkFolder(
     root: Path,
     private val rootPlace: Path,
     private val namesPlaces: Boolean,
-    private val spellFiles: Boolean,
+    private val hasExcluded: Boolean,
     private val spelling: ListedSpelling,
     private val listing: () -> Result<List<Path>, FileError>,
 ) : WalkFolder {
@@ -489,7 +490,7 @@ private class PathWalkFolder(
         // A link may spell what it leads to in another case, which only the system can put right.
         val asks = resolved?.let { asksSpelling(it.path, it.info, placeFiles) }
         val spelled = try {
-            resolved?.takeIf { asks == true }?.let { lookups.realOrUntold(it.path) }
+            resolved?.takeIf { asks == true }?.let { lookups.realOrUnless(it.path, ::leavesUntold) }
         } catch (e: NameUntold) {
             return Followed.Failed(e.error.about(entry))
         }
@@ -521,11 +522,16 @@ private class PathWalkFolder(
         }
     }
 
+    /** Whether a link is not followed for [failure] to tell the real path of what it leads to, which is there. */
+    private fun leavesUntold(failure: FileError.LookupError): Boolean =
+        // The root has a real path, so where this may be an excluded one, it is no sign that places have none here.
+        if (hasExcluded) failure !is FileError.NotFound else failure.leavesPlaceUntold()
+
     private fun asksSpelling(
         path: Path,
         info: FileInfo,
         placeFiles: Boolean,
-    ): Boolean = spellFiles || info.type == FileType.Directory || placeFiles && !path.isAtOrBelow(rootPlace)
+    ): Boolean = hasExcluded || info.type == FileType.Directory || placeFiles && !path.isAtOrBelow(rootPlace)
 
     override fun becameLink(entry: Path): Result<Boolean, FileError.LookupError> = lookups.isLink(entry)
 

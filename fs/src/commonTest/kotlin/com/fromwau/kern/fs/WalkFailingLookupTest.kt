@@ -16,6 +16,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+/** The lookup of a real path, however it is asked for: where one fails, so does the other. */
+private const val REAL_PATH = "realPath"
+
 /** What a walk leaves out where names differing in case are one, whichever one of its lookups fails. */
 class WalkFailingLookupTest {
     private val dir = newTempDir()
@@ -44,74 +47,126 @@ class WalkFailingLookupTest {
         dir.deleteTree()
     }
 
-    /** That no walk of [root] without [excluded] on [system] reads them, whichever lookup fails, once or each time. */
-    private fun assertNeverRead(
+    /**
+     * That no walk of [root] without [excluded] on [system] enters them, whichever lookup fails for [cause], once or
+     * each time.
+     */
+    private fun assertNeverEntered(
         system: WalkLookups,
         excluded: Set<Path>,
+        cause: SystemCause,
     ) {
-        for (again in listOf(false, true)) assertNeverRead(system, excluded, again)
+        for (again in listOf(false, true)) assertNeverEntered(system, excluded, cause, again)
     }
 
-    private fun assertNeverRead(
+    private fun assertNeverEntered(
         system: WalkLookups,
         excluded: Set<Path>,
+        cause: SystemCause,
         again: Boolean,
     ) {
-        val whole = Failing(system, failing = -1, again)
-        assertEquals(open, entered(root.walkTopDownWith(whole, exclude = excluded)), "with no failure")
+        val whole = Failing(system, failing = -1, again, cause)
+        val steps = root.walkTopDownWith(whole, exclude = excluded).assertSuccess().toList()
+        assertEquals(open, entered(steps), "with no failure")
         var refusals = 0
         val leaks = mutableSetOf<String?>()
+        val untold = mutableSetOf<String?>()
         for (failing in 0..<whole.made) {
-            val lookups = Failing(system, failing, again)
+            val lookups = Failing(system, failing, again, cause)
             val walk = root.walkTopDownWith(lookups, exclude = excluded)
+            // A folder that may never be listed is walked by rules of its own.
+            if (cause == SystemCause.Denied && !lookups.failed.orEmpty().startsWith(REAL_PATH)) continue
             if (walk is Result.Error) {
                 val error = walk.error as FileError.Inaccessible
-                assertEquals(SystemCause.TooManyOpenFiles, error.cause, "${lookups.failed}")
+                assertEquals(cause, error.cause, "${lookups.failed}")
                 assertTrue(error.path in excluded + root, "$error for ${lookups.failed}")
                 if (error.path in excluded) refusals++
-            } else if (!open.containsAll(entered(walk))) {
-                leaks += lookups.failed
+            } else {
+                val steps = walk.assertSuccess().toList()
+                val entered = entered(steps)
+                if (!open.containsAll(entered)) leaks += lookups.failed
+                if (!entered.containsAll(open) && steps.none { it is Result.Error }) untold += lookups.failed
             }
         }
         assertEquals(emptySet(), leaks, "lookups whose failure let in what is excluded, again: $again")
+        assertEquals(emptySet(), untold, "lookups whose failure left out what is not excluded unsaid, again: $again")
         assertTrue(refusals > 0, "no failure named what is excluded")
     }
 
-    /** The files and folders [walk] yields that are not passed over. */
-    private fun entered(walk: Result<Sequence<Result<WalkEntry, WalkFailure>>, FileError>): Set<Path> =
-        walk.assertSuccess()
-            .mapNotNull { it.getOrNull() }
+    /** The files and folders among [steps] that are not passed over. */
+    private fun entered(steps: List<Result<WalkEntry, WalkFailure>>): Set<Path> =
+        steps.mapNotNull { it.getOrNull() }
             .filter { it is WalkEntry.File || it is WalkEntry.Folder }
             .map { it.relative }
             .toSet()
 
-    @Test
-    fun `by path a lookup that fails never lets in what is excluded`() {
+    private fun assertNeverEnteredByPath(cause: SystemCause) {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         for (tellsListedNames in listOf(false, true)) {
             val system = FoldedByPath(dir, tellsListedNames)
-            assertNeverRead(system, setOf(root / "in" / "CAFÉ", root / "IN" / "Übung"))
+            assertNeverEntered(system, setOf(root / "in" / "CAFÉ", root / "IN" / "Übung"), cause)
         }
     }
+
+    @Test
+    fun `by path a lookup that fails never lets in what is excluded`() =
+        assertNeverEnteredByPath(SystemCause.TooManyOpenFiles)
+
+    @Test
+    fun `by path a lookup that fails for no known cause never lets in what is excluded`() =
+        assertNeverEnteredByPath(SystemCause.Other)
+
+    @Test
+    fun `by path a lookup that is not allowed never lets in what is excluded`() =
+        assertNeverEnteredByPath(SystemCause.Denied)
+
+    @Test
+    fun `by path a lookup that fails never leaves out unsaid a folder that a link spells in another case`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        createDirectoriesRaw(dir / "Ähre")
+        (dir / "Ähre" / "g").writeRaw("open")
+        links.make(root / "toOther", dir / "äHRE")
+        val system = FoldedByPath(dir, tellsListedNames = false)
+        val walked = { failing: Failing ->
+            root.walkTopDownWith(failing, Symlinks.Anywhere, setOf(root / "in")).map { it.toList() }
+        }
+        val whole = Failing(system, failing = -1, again = false, SystemCause.Other)
+        val inOther = Path("toOther", "g")
+        assertTrue(inOther in entered(walked(whole).assertSuccess()), "with no failure")
+
+        val unsaid = (0..<whole.made).mapNotNull { failing ->
+            val lookups = Failing(system, failing, again = false, SystemCause.Other)
+            val steps = walked(lookups).getOrNull() ?: return@mapNotNull null
+            lookups.failed.takeIf { inOther !in entered(steps) && steps.none { it is Result.Error } }
+        }
+
+        assertEquals(emptyList(), unsaid)
+    }
+
+    @Test
+    fun `a folder above the root that may not be listed lets in nothing excluded by another spelling of the way`() =
+        assertUnlistableWayHidesNothingExcluded(dir, FoldedByPath(dir, tellsListedNames = false))
 
     @Test
     fun `held open a lookup that fails never lets in what is excluded`() {
         if (!foldersHeldOpen || !anyLinkTargetHere) return println(NO_FOLDER_HELD)
         for (tellsListedNames in listOf(false, true)) {
             val system = IgnoringCase(SystemLookups, tellsListedNames)
-            assertNeverRead(system, setOf(root / "in" / "CAFÉ", root / "in" / "ÜBUNG"))
+            val excluded = setOf(root / "in" / "CAFÉ", root / "in" / "ÜBUNG")
+            assertNeverEntered(system, excluded, SystemCause.TooManyOpenFiles)
         }
     }
 }
 
 /**
- * [system], but its lookup number [failing], counted from 0, is refused as one with too many files open, and with
- * [again] each later one that asks the same.
+ * [system], but its lookup number [failing], counted from 0, fails for [cause], and with [again] each later one that
+ * asks the same.
  */
 private class Failing(
     private val system: WalkLookups,
     private val failing: Int,
     private val again: Boolean,
+    private val cause: SystemCause,
 ) : WalkLookups by system {
     /** How many lookups were made. */
     var made = 0
@@ -130,7 +185,7 @@ private class Failing(
         val lookup = "$call $path"
         if (made++ != failing && !(again && lookup == failed)) return
         failed = lookup
-        throw OsCallFailure(SystemCause.TooManyOpenFiles, path, "too many open files")
+        throw OsCallFailure(cause, path, "failed")
     }
 
     private fun <T> look(
@@ -158,10 +213,10 @@ private class Failing(
 
     override fun ownKey(path: Path) = look("ownKey", path) { system.ownKey(path) }
 
-    override fun realPath(path: Path) = look("realPath", path) { system.realPath(path) }
+    override fun realPath(path: Path) = look(REAL_PATH, path) { system.realPath(path) }
 
     override fun realOrNull(path: Path): Path? =
-        look("realOrNull", path) { Ok(system.realOrNull(path)) }.getOrElse { null }
+        look(REAL_PATH, path) { Ok(system.realOrNull(path)) }.getOrElse { null }
 
     override fun resolvedFrom(
         folder: RealFolder,
@@ -184,7 +239,7 @@ private class Failing(
  * The file system's lookups by path, with a name below [top] taken in any case. A real path has each name as it is
  * listed with [tellsListedNames], as on Windows and macOS, or else as it was asked for, as on Linux and under WASI.
  */
-private class FoldedByPath(
+internal class FoldedByPath(
     private val top: Path,
     override val tellsListedNames: Boolean,
 ) : ByPath() {
@@ -195,23 +250,29 @@ private class FoldedByPath(
     private fun below(path: Path): List<OsString>? = listOf(top, realTop).firstOrNull { path.startsWith(it) }
         ?.let { path.steps().drop(it.steps().size) }
 
-    /** [path] with each name as it is listed, or as it is where none is. */
+    /** [path] with each name as it is listed, or as it is where none is, and each link on the way there followed. */
     private fun listed(path: Path): Path = listedAt.getOrPut(path) {
         below(path)?.fold(realTop) { folder, name ->
-            val names = SystemLookups.list(folder).getOrNull().orEmpty().map { it.nameOrEmpty() }
-            folder.entry(names.firstOrNull { it.toString().equals(name.toString(), ignoreCase = true) } ?: name)
+            val there = listedEnd(folder)
+            val names = SystemLookups.list(there).getOrNull().orEmpty().map { it.nameOrEmpty() }
+            there.entry(names.firstOrNull { it.toString().equals(name.toString(), ignoreCase = true) } ?: name)
         } ?: path
     }
 
     /** Where the link at [path] leads as it spells it, or [path] itself for no link. */
     private fun followed(path: Path): Path {
         val at = listed(path)
-        return if (SystemLookups.isLink(at) == Ok(true)) at.folderOrDot() / SystemLookups.linkTarget(at) else path
+        if (SystemLookups.isLink(at) != Ok(true)) return path
+        val target = SystemLookups.linkTarget(at)
+        return if (target.isAbsolute) target else at.folderOrDot() / target
     }
+
+    /** What [path] leads to with each name as it is listed. */
+    private fun listedEnd(path: Path): Path = listed(followed(path))
 
     override fun isLink(path: Path) = SystemLookups.isLink(listed(path))
 
-    override fun info(path: Path) = SystemLookups.info(listed(followed(path)))
+    override fun info(path: Path) = SystemLookups.info(listedEnd(path))
 
     override fun ownInfo(path: Path) = SystemLookups.ownInfo(listed(path))
 
@@ -238,7 +299,7 @@ private class FoldedByPath(
     }
 
     override fun list(path: Path): Result<List<Path>, FileError> =
-        SystemLookups.list(listed(path)).map { entries -> entries.map { path.entry(it.nameOrEmpty()) } }
+        SystemLookups.list(listedEnd(path)).map { entries -> entries.map { path.entry(it.nameOrEmpty()) } }
 
     override fun openFile(
         path: Path,

@@ -136,5 +136,6 @@ class WalkMountsLinuxTest {
         assertKeysBySpellingHideNothingExcluded(folder)
         assertCaseHidesNoExcludedFile(folder)
         assertAChangeOfCaseHidesNoExcludedFile(folder)
+        assertUnlistableWayHidesNothingExcluded(folder)
     }
 }

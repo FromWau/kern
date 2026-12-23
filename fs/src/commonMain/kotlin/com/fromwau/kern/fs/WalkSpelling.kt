@@ -30,16 +30,17 @@ internal class ListedSpelling(
 
     /**
      * The real path [place] so spelled, [known] being one that already is. The last name of a file, [isFile], is told
-     * only where it may be an excluded one.
+     * only where it may be an excluded one. With [failsUntold], a lookup or listing that failed is always the error.
      */
     fun of(
         place: Path,
         known: Path? = null,
         isFile: Boolean = false,
+        failsUntold: Boolean = tellsAll,
     ): Result<Path, FileError.LookupError> {
         if (lookups.tellsListedNames || known != null && place == known) return Ok(place)
         return try {
-            Ok(spelled(place, known, isFile))
+            Ok(spelled(place, known, isFile, failsUntold))
         } catch (e: NameUntold) {
             Err(e.error)
         }
@@ -49,6 +50,7 @@ internal class ListedSpelling(
         place: Path,
         known: Path?,
         isFile: Boolean,
+        failsUntold: Boolean,
     ): Path {
         val names = place.steps()
         var spelled = place.root()
@@ -60,7 +62,7 @@ internal class ListedSpelling(
                 val listed = try {
                     nameIn(spelled, name)
                 } catch (e: NameUntold) {
-                    if (tellsAll) throw e
+                    if (failsUntold) throw e
                     null
                 }
                 val told = listed ?: name.takeUnless { mayBeExcluded } ?: excludedName(spelled, name)
@@ -82,9 +84,19 @@ internal class ListedSpelling(
         folder: Path,
         name: OsString,
     ): OsString? {
+        val excluded = excludedIn[folder] ?: return name
+        return nameAmong(excluded, folder, name, oneKeyTells = false)
+    }
+
+    /** [excludedName] for these [excluded], with [oneKeyTells] as [ExcludedNames.areShownNotToBe] takes it. */
+    private fun nameAmong(
+        excluded: ExcludedNames,
+        folder: Path,
+        name: OsString,
+        oneKeyTells: Boolean,
+    ): OsString? {
         val keyOf = { other: OsString -> lookups.keyOrNull(folder.entry(other)) }
         val key = keyOf(name) ?: return null
-        val excluded = excludedIn[folder] ?: return name
         val same = excluded.sameFile(name) { keyOf(it) == key }
         if (same != null) {
             val info = lookups.ownInfo(folder.entry(name)).getOrElse { return null }
@@ -92,7 +104,7 @@ internal class ListedSpelling(
         }
         val isAnother = try {
             listingOf(folder).getOrNull()?.holdsFileOf(name, keyOf)
-                ?: excluded.areShownNotToBe(name, lookups.keyOrNull(folder), oneKeyTells = false) {
+                ?: excluded.areShownNotToBe(name, lookups.keyOrNull(folder), oneKeyTells) {
                     lookups.ownStatusOrNull(folder.entry(it))
                 }
         } catch (_: NameUntold) {
@@ -111,11 +123,29 @@ internal class ListedSpelling(
             val other = name.inOtherCase()
             if (other == name || lookups.isMissing(folder.entry(other))) return name
         }
-        val listing = listingOf(folder).getOrElse { if (it.isLasting()) return null else throw NameUntold(it) }
+        val onWayToRoot = if (root.startsWith(folder)) root.steps().getOrNull(folder.steps().size) else null
+        val listing = listingOf(folder).getOrElse { failure ->
+            if (!failure.isLasting()) throw NameUntold(failure)
+            if (!tellsAll || onWayToRoot == null) return null
+            return nameUnlisted(folder, name, onWayToRoot) ?: throw NameUntold(failure)
+        }
         val keyOf = { other: OsString -> lookups.keyOrNull(folder.entry(other)) }
         val spelled = listing.toldName(name, keyOf)
-        val onWayToRoot = if (root.startsWith(folder)) root.steps().getOrNull(folder.steps().size) else null
         return onWayToRoot?.takeIf { spelled != null && listing.toldName(it, keyOf) == spelled } ?: spelled
+    }
+
+    /**
+     * The name of what [folder], which cannot be listed, has as [name]: [onWayToRoot], by which the root leads through
+     * it, where it is that one, and else [name]. Null where it may be either.
+     */
+    private fun nameUnlisted(
+        folder: Path,
+        name: OsString,
+        onWayToRoot: OsString,
+    ): OsString? {
+        val way = ExcludedNames(setOf(onWayToRoot))
+        if (!way.mayBe(name) || lookups.isMissing(folder.entry(name))) return name
+        return nameAmong(way, folder, name, oneKeyTells = true)
     }
 
     private fun listingOf(folder: Path): Result<FolderNames, FileError.LookupError> {
@@ -143,9 +173,15 @@ internal fun WalkLookups.keyOrNull(path: Path): FileKey? =
     ownKey(path).getOrElse { if (it.isLasting()) null else throw NameUntold(it) }?.takeIf { it.tellsFiles() }
 
 /** The real path of [path], or null where nothing has one, and [NameUntold] where it has one that was not told. */
-internal fun WalkLookups.realOrUntold(path: Path): Path? = realOrNull(path) ?: when (val real = realPath(path)) {
+internal fun WalkLookups.realOrUntold(path: Path): Path? = realOrUnless(path) { it.leavesPlaceUntold() }
+
+/** The real path of [path], or null where telling it failed, and [NameUntold] where that failure [isUntold]. */
+internal inline fun WalkLookups.realOrUnless(
+    path: Path,
+    isUntold: (FileError.LookupError) -> Boolean,
+): Path? = realOrNull(path) ?: when (val real = realPath(path)) {
     is Result.Success -> real.value
-    is Result.Error -> if (real.error.leavesPlaceUntold()) throw NameUntold(real.error) else null
+    is Result.Error -> if (isUntold(real.error)) throw NameUntold(real.error) else null
 }
 
 private fun WalkLookups.isMissing(path: Path): Boolean = ownInfo(path).let {
@@ -170,7 +206,7 @@ internal fun FileError.isLasting(): Boolean = when (this) {
 }
 
 /** Whether what failed so may have a real path all the same. Some Windows volumes name none, for other causes. */
-private fun FileError.leavesPlaceUntold(): Boolean = this is FileError.Inaccessible && when (cause) {
+internal fun FileError.leavesPlaceUntold(): Boolean = this is FileError.Inaccessible && when (cause) {
     SystemCause.NameTooLong, SystemCause.TooManyOpenFiles, SystemCause.NoResources, SystemCause.InputOutput,
     SystemCause.Interrupted, SystemCause.WouldBlock, SystemCause.Busy,
     -> true

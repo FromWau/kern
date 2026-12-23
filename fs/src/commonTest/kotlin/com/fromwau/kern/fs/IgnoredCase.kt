@@ -7,6 +7,7 @@ import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
 import kotlin.test.assertEquals
@@ -167,6 +168,59 @@ internal fun assertCaseListsAFolderOnceForAllLinks(dir: Path) {
     } finally {
         links.removeAll()
     }
+}
+
+/**
+ * Asserts that what is excluded by another spelling of the root is left out in [dir], where [system] takes a name in
+ * any case, though the folder the root is in may not be listed, or that it fails the walk where files have no key.
+ */
+internal fun assertUnlistableWayHidesNothingExcluded(
+    dir: Path,
+    system: WalkLookups = ByPath(),
+) {
+    val above = dir / "above"
+    for ((val name = first, val other = second) in listOf("root" to "ROOT", "Würzel" to "WÜRZEL")) {
+        val root = above / name
+        createDirectoriesRaw(root / "in")
+        createDirectoriesRaw(above / "Übung")
+        for (file in listOf("Café", "Secret", "open")) (root / "in" / file).writeRaw(file)
+        val refused = above.realPath().assertSuccess()
+        val keyed = Unlistable(system, setOf(above, refused), keyed = true)
+        val keyless = Unlistable(system, setOf(above, refused), keyed = false)
+
+        fun seen(
+            lookups: WalkLookups,
+            vararg excluded: Path,
+        ) = root.walkTopDownWith(lookups, exclude = excluded.toSet()).map { steps ->
+            steps.mapNotNull { it.assertSuccess() as? WalkEntry.File }.map { "${it.path.nameOrEmpty()}" }.toSet()
+        }
+
+        val all = Ok(setOf("Café", "Secret", "open"))
+        val hidden = arrayOf(above / other / "in" / "Café", above / other / "in" / "SECRET")
+        if (system.keyOrNull(root) != null) {
+            assertEquals(Ok(setOf("open")), seen(keyed, *hidden), "$root")
+            assertEquals(Ok(emptySet()), seen(keyed, above / other / "in"), "$root")
+            // What is no spelling of the way to the root is no reason to fail.
+            assertEquals(all, seen(keyed, above / "ÜBUNG", above / "none", above / other / "none"), "$root")
+        }
+        val failed = seen(keyless, *hidden).assertError<FileError.Inaccessible>()
+        assertEquals(hidden.first(), failed.path)
+        assertEquals(Ok(setOf("Secret", "open")), seen(keyless, root / "in" / "Café"), "$root")
+        assertEquals(all, seen(keyless, above / "none", root / "in" / "none"), "$root")
+    }
+}
+
+/** [system] where the folder at each of [refused] may not be listed, and where files have a key only if [keyed]. */
+private class Unlistable(
+    private val system: WalkLookups,
+    private val refused: Set<Path>,
+    private val keyed: Boolean,
+) : WalkLookups by system {
+    override fun ownKey(path: Path): Result<FileKey?, FileError.LookupError> =
+        if (keyed) system.ownKey(path) else Ok(null)
+
+    override fun list(path: Path): Result<List<Path>, FileError> =
+        if (path in refused) Err(FileError.Inaccessible(path, SystemCause.Denied, null)) else system.list(path)
 }
 
 /** Names one folder lists, each with others that a file system folding case as Unicode does takes for the same. */
