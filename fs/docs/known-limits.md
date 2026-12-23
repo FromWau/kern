@@ -63,8 +63,8 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   folder that ignores case, unless it has no inode of its own, or the size and the times of an excluded file there whose
   name could be the same one: what both have in ASCII at the start and at the end agrees but for case.
 - The call also fails where the name the root was given by is not listed, no listed entry has its inode, and an
-  `exclude` or a folder above one could be the same: by a short name, or beyond ASCII where the size and the times do
-  not tell.
+  `exclude` or a folder above one could be the same: by a short name where the two have one size and one set of times or
+  no inode, or beyond ASCII where the size and the times do not tell.
 - In a folder above the root that you may search but not list, and that ignores case, the call fails on an `exclude`
   whose name could in that way be the one on the path to the root, if both folders have one size and one set of times.
   Two folders made right after each other mostly have the same times on Linux and Android.
@@ -83,7 +83,9 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   Of a name beyond ASCII case tells only where the folder ignores ASCII case and both spellings have one size and one
   set of times. Otherwise the call fails with `Inaccessible`.
 - A name that its folder takes but does not list, as `.snapshot` on some file systems, is taken for a hidden entry. It is
-  a failure where the name has a `~` or goes beyond ASCII, and no listed entry has its inode. A short name without a
+  a failure where the name goes beyond ASCII and no listed entry has its inode. One with a `~`, as `~snapshot`, fails
+  only where it has no inode, or where an entry beside it has its size and times and could be the same one. A short name
+  with an inode of its own is taken for a hidden entry while the file it is for is written. A short name without a
   `~` is not told where files have no inode or one for each spelling: `exclude` by it leaves nothing out, and a link by
   it can read what is excluded. So can such a link to another hard link in a folder you may not list.
 - In a folder that heeds case, `exclude` by a short name without a `~` leaves nothing out. NTFS on Linux heeds case, and

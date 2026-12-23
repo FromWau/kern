@@ -248,9 +248,53 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     }
 
     @Test
+    fun `a hidden folder with a tilde in its name is left out or read as itself`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (!hasKeys) return println(NO_KEYS)
+        // The one folder in its folder, so nothing beside it can have its times by chance.
+        val share = above / "Share"
+        val snapshots = share / "~snapshot"
+        createDirectoriesRaw(snapshots)
+        (snapshots / "old").writeRaw("old")
+        for (name in listOf("open", "Übung", "Notes~")) (share / name).writeRaw(name)
+        links.make(share / "toOld", Path("~snapshot", "old"))
+        links.make(share / "toOpen", Path("open"))
+        links.make(share / "toNotes", Path("Notes~"))
+        val all = setOf("open", "Übung", "Notes~", "old")
+        for (heeding in listOf(emptySet(), setOf(share))) for (numberedAs in listOf(null, { name: String -> name })) {
+            fun without(vararg exclude: Path) = read(
+                system(hidden = setOf("~snapshot"), heeding = heeding, numberedAs = numberedAs),
+                Symlinks.Inside,
+                exclude.toSet(),
+                from = share,
+            )
+            val how = "heeding: $heeding, a key by spelling: ${numberedAs != null}"
+            assertEquals(Ok(all - "old"), without(snapshots), how)
+            assertEquals(Ok(all - "Übung"), without(share / "Übung"), how)
+            assertEquals(Ok(all - "Notes~"), without(share / "Notes~"), how)
+            assertEquals(Ok(all - "Übung" - "old"), without(share / "Übung", snapshots / "old"), how)
+        }
+    }
+
+    @Test
+    fun `a hidden folder with a tilde in its name is not read by another spelling with a key of its own`() {
+        if (!canHold) return println(NO_FOLDER_HELD)
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        if (!hasKeys) return println(NO_KEYS)
+        val share = above / "Share"
+        createDirectoriesRaw(share / "~snapshot")
+        (share / "~snapshot" / "old").writeRaw("old")
+        links.make(share / "toOld", Path("~SNAPSHOT", "old"))
+        val lookups = system(hidden = setOf("~snapshot"), numberedAs = { it })
+        val steps = share.walkTopDownWith(lookups, exclude = setOf(share / "~snapshot")).assertSuccess().toList()
+        assertEquals(emptyList(), steps.mapNotNull { (it as? Result.Success)?.value as? WalkEntry.File })
+        assertEquals(1, steps.count { it is Result.Error }, "the link by another spelling")
+    }
+
+    @Test
     fun `a listed name with a tilde is left out as itself where its folder heeds case`() {
         if (!canHold) return println(NO_FOLDER_HELD)
-        if (ignoresCaseIn(dir)) return println("skipped: names differing in case are one file here")
         val listed = (root / "Longna~1").writeRaw("Root/Longna~1")
         val all = below("Root/") + "Root/Longna~1"
         for (keyed in listOf(hasKeys, false)) {
@@ -311,11 +355,11 @@ abstract class WalkLastLookupTest(private val holds: Boolean) {
     @Test
     fun `whether case counts is told of each folder by itself`() {
         if (!canHold) return println(NO_FOLDER_HELD)
-        if (ignoresCaseIn(dir)) return println("skipped: names differing in case are one file here")
         val rootHeeds = system(heeding = setOf(root))
         assertReads(below("Root/") - "Root/more/Cafe", setOf(above / "ROOT" / "more" / "cAFE"), rootHeeds)
         assertReads(below("Root/"), setOf(above / "ROOT" / "MORE" / "Cafe"), rootHeeds)
 
+        if (ignoresCaseIn(dir)) return println("skipped: names differing in case are one file here")
         (root / "in" / "cafe").writeRaw("Root/in/cafe")
         val all = below("Root/") + "Root/in/cafe"
         val inHeeds = system(heeding = setOf(root / "in"))

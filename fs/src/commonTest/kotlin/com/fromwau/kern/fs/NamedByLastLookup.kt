@@ -32,8 +32,8 @@ internal class NamedByLastLookup(
     private val realTop = top.realPath().assertSuccess()
     private val lastNames = mutableMapOf<Path, OsString>()
 
-    /** The names each folder lists, by themselves without their case. */
-    private val listings = mutableMapOf<Path, Map<String, OsString>>()
+    /** The names each folder lists, those that differ only in case together. */
+    private val listings = mutableMapOf<Path, Map<String, List<OsString>>>()
     private val heeding = heeding.mapTo(mutableSetOf()) { it.realPath().assertSuccess() }
     private val meantBy = aliases.mapKeys { it.key.lowercase() }
     private val refused by lazy { unlistable.mapTo(mutableSetOf()) { found(it, followLast = true).at } }
@@ -55,13 +55,18 @@ internal class NamedByLastLookup(
         folder: Path,
         name: OsString,
     ): OsString {
-        if (folder in heeding) return aliases["$name"]?.let { OsString(it) } ?: name
-        val text = "$name".lowercase()
         val names = listings.getOrPut(folder) {
             (SystemLookups.list(folder) as? Result.Success)?.value.orEmpty()
-                .map { it.nameOrEmpty() }.associateBy { "$it".lowercase() }
+                .map { it.nameOrEmpty() }.groupBy { "$it".lowercase() }
         }
-        return names[meantBy[text]?.lowercase() ?: text] ?: name
+        if (folder in heeding) {
+            val meant = aliases["$name"]?.let { OsString(it) } ?: name
+            val inAnyCase = names["$meant".lowercase()] ?: return meant
+            // A disk that ignores case would find the one in another case.
+            return if (meant in inAnyCase) meant else OsString("$meant is not there")
+        }
+        val text = "$name".lowercase()
+        return names[meantBy[text]?.lowercase() ?: text]?.last() ?: name
     }
 
     private fun linkTarget(

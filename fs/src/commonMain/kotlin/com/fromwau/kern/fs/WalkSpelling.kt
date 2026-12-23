@@ -109,14 +109,16 @@ internal class ListedSpelling(
         val matters = mustTell || comparesAll && same != null
         val listed = listing?.listedAs(name, this, heedsCase, byEach = matters)
         if (listing != null && listed != null) {
+            fun mayBeListed(other: OsString): Boolean =
+                mustTell && other !in listing && other.mayBeBeyondCase(listed) && mayBeOneOf(other, listOf(listed))
+
             val listedBefore = before?.alikeFirst(name)?.firstOrNull {
-                val byEach = comparesAll && it == same || mustTell && it !in listing && it.mayBeBeyondCase(listed)
+                val byEach = comparesAll && it == same || mayBeListed(it)
                 listing.listedAs(it, this, heedsCase, byEach) == listed && statusOrNull(it) != null
             }
             // The root is spelled before anything is known to be left out, so its name may be one that nothing told.
-            val isUntoldBefore = mustTell && listedBefore == null && before?.alikeFirst(name).orEmpty().any {
-                it !in listing && it.mayBeBeyondCase(listed) && statusOrNull(it) != null &&
-                    listing.namesWithKeyOf(it, ::keyOrNull).isEmpty()
+            val isUntoldBefore = listedBefore == null && before?.alikeFirst(name).orEmpty().any {
+                mayBeListed(it) && listing.namesWithKeyOf(it, ::keyOrNull).isEmpty()
             }
             if (isUntoldBefore) throw untold(at.entry(name))
             return listedBefore ?: listed
@@ -160,20 +162,28 @@ internal class ListedSpelling(
         if (keyOrNull(name) == null) return null
         // A client that folds case by itself can number a file anew by a spelling only its server knows, so one key for
         // both cases is no proof there. For a path to leave out it is taken for one, or the whole walk would fail.
-        val isAnother = listing?.holdsFileOf(name, ::keyOrNull)
-            ?: before.areShownNotToBe(name, this, oneKeyTells = tellsAll || tellsListedNames)
+        val isAnother = if (listing == null) {
+            before.areShownNotToBe(name, this, oneKeyTells = tellsAll || tellsListedNames)
+        } else {
+            listing.holdsFileOf(name, ::keyOrNull) ||
+                !listing.mayHold(name, this) && !mayBeOneOf(name, before.alikeFirst(name).filter { it !in listing })
+        }
         return name.takeIf { isAnother }
     }
 
     /**
      * Whether what is here as [name], which [listing] does not tell, is sure or likely to be listed by another name. A
-     * plain name is not, but by one with its key: its folder only does not show it, as one of snapshots.
+     * plain name is not, but by one with its key: its folder only does not show it, as one of snapshots. Nor is one
+     * with a `~` that looks like none listed.
      */
     private fun FolderAsked.isListedOtherwise(
         name: OsString,
         listing: FolderNames?,
-    ): Boolean = listing != null && statusOrNull(name) != null &&
-        (!name.differsOnlyInCase() || listing.namesWithKeyOf(name, ::keyOrNull).isNotEmpty())
+    ): Boolean = when {
+        listing == null || statusOrNull(name) == null -> false
+        name.differsOnlyInCase() -> listing.namesWithKeyOf(name, ::keyOrNull).isNotEmpty()
+        else -> listing.mayHold(name, this)
+    }
 
     /** The names in [folder], at [at], or null where it may not be listed. */
     private fun listingOf(
@@ -445,6 +455,15 @@ internal class FolderNames(
         return names.filter { keyOf(it) == key }
     }
 
+    /** What [mayHold] answered, so many links by one hidden name look at the listed ones once. */
+    private val mayHold = mutableMapOf<OsString, Boolean>()
+
+    /** Whether what is there as [name], which is not listed, may be listed by another name, as [mayBeOneOf] tells. */
+    fun mayHold(
+        name: OsString,
+        folder: FolderAsked,
+    ): Boolean = mayHold.getOrPut(name) { folder.mayBeOneOf(name, names) }
+
     /**
      * The one name listed for what is in [folder] as [name] where [listedName] tells none: the only one with its key,
      * or the only one that differs in case where no key tells, the folder ignores case and both read as one file.
@@ -549,6 +568,23 @@ private class SpelledNames {
         val spellings = names.firstNotNullOfOrNull { it.spellingsShown(statusOf) } ?: SpellingsAre.Untold
         if (folder != null) shown = folder to spellings
         return spellings
+    }
+}
+
+/**
+ * Whether what is here as [name], if anything, may be what one of [others] is. A file has one size and one set of times
+ * by its short name too, though each name may have a key of its own. So a name with a `~` that has a key and looks like
+ * none of them is a hidden entry, as `~snapshot`. Any other name is not told so.
+ */
+private fun FolderAsked.mayBeOneOf(
+    name: OsString,
+    others: Collection<OsString>,
+): Boolean {
+    val there = statusOrNull(name) ?: return false
+    if (!name.hasTilde() || !there.key.tellsFiles()) return true
+    return others.any { other ->
+        val its = statusOrNull(other)
+        its != null && (its.key == there.key || its.info.looksLike(there.info))
     }
 }
 
