@@ -23,7 +23,7 @@ review reports, and the probes. See its README.
 
 | Part | State |
 |---|---|
-| Hang on a full heap (JVM, Android) | fixed and reviewed once; the review's findings are fixed (2026-12-23), a second review and the full gate are under way |
+| Hang on a full heap (JVM, Android) | fixed and reviewed once; the findings of two reviews are fixed (2026-12-23), a third review is under way |
 | Same weakness in other places | the worst are fixed, the rest found by reading only (list below) |
 | Order of lines under `Wait` on a full heap | much better: 29 of 200 runs wrong before the last commit, 6 of 200 after |
 | Fields on every line, two forms | built (2026-12-23), docs in `logger/docs/fields.md` |
@@ -82,8 +82,11 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
   With `LeastSevere` the wrong count (1 run in 5 on the first machine) never showed on this one, before or after.
 - **A line neither written nor counted**, and the call throws: only with compiler flags that force the frame of
   `Logger.logEntry` to end, 6 of 24 JVMs, 0 of 24 without. Left: its `catch` is gone with the frame.
-- **`Logger.logEntry` has 318 bytes of bytecode.** Above 325 HotSpot no longer inlines it, and a filtered call gets 2.5
-  times slower.
+- **`Logger.logEntry` must stay small** (49 bytes of bytecode since the split into `logOrCount`): HotSpot inlines no
+  method above 325, and a filtered call then gets 2.5 times slower.
+- **`awaitFlushed` and `awaitClosed` with no byte of heap free** can still lose the coroutine that calls them, by
+  exclusion inside the coroutine library; `full-memory.md` says so. `flush` and `close` are not affected.
+- **`Published.ask`** can set `isRoundLost` late, which only delays an update (by reading).
 
 ### How the owner works
 
