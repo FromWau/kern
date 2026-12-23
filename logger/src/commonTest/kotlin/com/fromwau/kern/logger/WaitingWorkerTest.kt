@@ -40,7 +40,7 @@ class WaitingWorkerTest {
         logger.removeAll()
     }
 
-    /** Logs [count] entries to a sink that sends one at a time and runs [wait] in each, and checks each is sent once. */
+    /** Logs [count] entries to a sink that runs [wait] in each send, one at a time, and checks each is sent once. */
     private suspend fun assertSendsAll(count: Int = 5, wait: suspend () -> Unit) {
         val sending = atomic(0)
         val remote = SendRecorder(
@@ -72,7 +72,7 @@ class WaitingWorkerTest {
     }
 
     @Test
-    fun `a send whose child outlives it`() = runTest {
+    fun `a send whose child outlives it is left alone`() = runTest {
         assertSendsAll {
             val _ = CoroutineScope(currentCoroutineContext()).launch(Dispatchers.Default) { delay(100.milliseconds) }
             delay(3.milliseconds)
@@ -80,34 +80,34 @@ class WaitingWorkerTest {
     }
 
     @Test
-    fun `a send whose child on its own dispatcher outlives it`() = runTest {
+    fun `a send whose child on its own dispatcher outlives it is left alone`() = runTest {
         assertSendsAll {
             val _ = CoroutineScope(currentCoroutineContext()).launch { repeat(5) { delay(10.milliseconds) } }
         }
     }
 
     @Test
-    fun `a send that switches its dispatcher`() = runTest {
+    fun `a send that switches its dispatcher is left alone`() = runTest {
         assertSendsAll { withContext(Dispatchers.Default) { delay(30.milliseconds) } }
     }
 
     @Test
-    fun `a send that cannot be cancelled`() = runTest {
+    fun `a send that cannot be cancelled is left alone`() = runTest {
         assertSendsAll { withContext(NonCancellable) { delay(30.milliseconds) } }
     }
 
     @Test
-    fun `a send with a timeout of its own`() = runTest {
+    fun `a send with a timeout of its own is left alone`() = runTest {
         assertSendsAll { val _ = withTimeoutOrNull(10.milliseconds) { delay(1.minutes) } }
     }
 
     @Test
-    fun `a send that yields`() = runTest {
+    fun `a send that yields is left alone`() = runTest {
         assertSendsAll { repeat(20) { yield() } }
     }
 
     @Test
-    fun `a send with a child that fails by itself`() = runTest {
+    fun `a send with a child that fails by itself is left alone`() = runTest {
         assertSendsAll {
             supervisorScope { val _ = launch { error("of the sink's own") } }
             delay(20.milliseconds)
@@ -115,7 +115,7 @@ class WaitingWorkerTest {
     }
 
     @Test
-    fun `a send that starts what fails outside of it`() = runTest {
+    fun `a send that starts what fails outside of it is left alone`() = runTest {
         assertSendsAll {
             val _ = CoroutineScope(currentCoroutineContext() + Job()).launch { error("on its own") }
             delay(20.milliseconds)
@@ -124,7 +124,7 @@ class WaitingWorkerTest {
         eventually { reports.any { "on its own" in it } }
     }
 
-    /** Times out the first of 20 sends as it runs [hang], and checks that it is tried again and the rest go as usual. */
+    /** Times out the first of 20 sends as it runs [hang], and checks that it is tried again and the rest go once. */
     private suspend fun assertRetriesTimedOut(hang: suspend () -> Unit) {
         val sending = atomic(0)
         val mostAtOnce = atomic(0)
@@ -157,7 +157,7 @@ class WaitingWorkerTest {
     }
 
     @Test
-    fun `a send whose cancel handler throws`() = runTest {
+    fun `a send whose cancel handler throws is retried as any other`() = runTest {
         assertRetriesTimedOut {
             suspendCancellableCoroutine<Unit> { waiting ->
                 waiting.invokeOnCancellation { error("of the cancel handler") }
@@ -166,7 +166,7 @@ class WaitingWorkerTest {
     }
 
     @Test
-    fun `a send whose cancel handler throws an Error and that then cleans up`() = runTest {
+    fun `a send whose cancel handler throws an Error and that then cleans up is retried as any other`() = runTest {
         assertRetriesTimedOut {
             try {
                 suspendCancellableCoroutine<Unit> { waiting ->
@@ -179,7 +179,7 @@ class WaitingWorkerTest {
     }
 
     @Test
-    fun `a send whose completion handler throws`() = runTest {
+    fun `a send whose completion handler throws is left alone`() = runTest {
         assertSendsAll {
             val _ = currentCoroutineContext().job.invokeOnCompletion { error("of the completion handler") }
             delay(3.milliseconds)
@@ -235,7 +235,7 @@ class WaitingWorkerTest {
     }
 
     @Test
-    fun `a gather and a backoff`() = runTest {
+    fun `a gather and a backoff are left alone`() = runTest {
         val remote = SendRecorder(
             onFailure = SinkFailure.Retry(100.milliseconds),
             gather = 100.milliseconds,
@@ -250,7 +250,7 @@ class WaitingWorkerTest {
     }
 
     @Test
-    fun `a wait for the handle before it`() = runTest {
+    fun `a wait for the handle before it is left alone`() = runTest {
         val isOpen = CompletableDeferred<Unit>()
         val remote = SendRecorder(batch = 1, gather = Duration.ZERO, timeout = 10.milliseconds) { call, _ ->
             if (call == 1) withContext(NonCancellable) { isOpen.await() }
@@ -273,7 +273,7 @@ class WaitingWorkerTest {
     }
 
     @Test
-    fun `retries without a pause between them`() = runTest {
+    fun `retries without a pause between them are left alone`() = runTest {
         val sink = Recorder(
             onFailure = SinkFailure.Retry(backoff = Duration.ZERO),
             failWith = { attempt, _ -> refused.takeIf { attempt < 50 } },

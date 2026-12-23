@@ -10,6 +10,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -200,4 +202,19 @@ internal suspend fun Logger.awaitFlushedWithReports() {
 internal fun unreadableFields(fail: () -> Nothing): Map<String, Any?> = object : AbstractMap<String, Any?>() {
     override val entries: Set<Map.Entry<String, Any?>>
         get() = fail()
+}
+
+/** Counts [count] entries as lost by this sink itself, which leaves it a warning to write. */
+internal fun InstalledSink.lose(count: Long) {
+    val now = now()
+    droppedBySink(Gap(count, now, now))
+}
+
+/**
+ * Says that the worker's coroutine this runs in stopped for good, with an Error, as the coroutine library does where it
+ * finds the heap full while it handles a failure.
+ */
+internal suspend fun sayStopped() {
+    val context = currentCoroutineContext()
+    context[CoroutineExceptionHandler]!!.handleException(context, Error("stopped for a test"))
 }
