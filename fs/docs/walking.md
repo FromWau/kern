@@ -327,8 +327,8 @@ You do not need this part on a first read. Come back when a walk or a mirror doe
   to a folder this process cannot reach by its path is a failure under `Anywhere`.
 - `mirrorTo` from such a root answers `NotFound` where this process has nothing at the root's path there.
 - **Folders reached by path.** On Windows, on Node.js outside Linux and on WASI the walk asks where each folder is
-  before and after it lists it. A folder swapped for a link and back between two of those questions can still show
-  names and sizes from outside the root.
+  before and after it lists it, and looks at its entries after that. A folder swapped for a link after the last
+  question, or swapped and back between the two, can still show names and sizes from outside the root.
 - `File.openRead()`, `readText()` and `readBytes()` open a file where the walk saw it, in its folder and through no
   link. A folder that is a link by now is `FolderReplaced`, and a link now at the name is `NotRegularFile`. A file gone,
   or one whose folder was moved or removed, is `NotFound`. Another file or folder there by now is read in its place.
