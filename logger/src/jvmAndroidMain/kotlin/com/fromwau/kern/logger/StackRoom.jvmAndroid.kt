@@ -1,7 +1,5 @@
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.result.Ok
-
 /** At 700, making the first logger from a stack that had just overflowed still broke its classes for good. */
 private const val FIRST_LOGGER_DEPTH = 1000
 
@@ -17,14 +15,14 @@ private const val RENDERING_DEPTH = 1500
 private const val THREAD_DEPTH = 100
 
 /**
- * What [useLoggerOnce] loads keeps 1.2 MB of the heap on JDK 17 and 25. The rest is for threads that go on filling the
- * heap meanwhile: with 2 MB they broke a class for good in one run of ten, with 4 MB in one of a hundred.
+ * What [useEverythingOnce] loads keeps 2 MB of the heap. The rest is for what it lets go of, and for threads that go
+ * on filling the heap meanwhile: with 4 MB it broke a class for good in one run of fifty.
  */
-private const val LOADING_HEAP = 4 * 1024 * 1024
+private const val LOADING_HEAP = 8 * 1024 * 1024
 
 private const val LOADING_STACK = 1024 * 1024L
 
-/** Loading takes a tenth of a second on an idle machine. */
+/** Loading takes a quarter of a second in a new JVM. */
 private const val LOADING_MILLIS = 5_000L
 
 internal actual val overflowThrows: Boolean get() = true
@@ -40,6 +38,7 @@ internal actual fun makeRoomForLog(): Unit = loadIfShortOf(FIRST_LOGGER_DEPTH, n
 
 internal actual fun makeRoomForLogger() {
     loadIfShortOf(FIRST_LOGGER_DEPTH, needsLog = false)
+    loadAll()
     // No logger loads it on Android, and no check can come before it once your code names a format.
     val _ = LogFormat.Companion
 }
@@ -65,11 +64,20 @@ private fun loadIfShortOf(
     } catch (e: StackOverflowError) {
         requireStackRoom(THREAD_DEPTH)
         requireHeapRoom()
-        val thread = loading?.takeUnless { it.hasFailed } ?: LoadingThread().also {
-            it.start()
-            loading = it
-        }
-        if (!thread.finishes(needsLog)) throw e
+        if (!loadingThread(needsLog).finishes(needsLog)) throw e
+    }
+}
+
+/**
+ * Has a thread load everything while there is memory, and waits for it. What cannot be loaded now is loaded as it is
+ * needed.
+ */
+private fun loadAll() {
+    if (Thread.currentThread() is LoadingThread) return
+    try {
+        val _ = loadingThread(needsLog = false).finishes(needsLog = false)
+    } catch (_: Throwable) {
+        // No thread to be had.
     }
 }
 
@@ -79,8 +87,18 @@ private fun requireHeapRoom() {
     heapRoom = null
 }
 
+/** The thread that loads everything, and with [needsLog] makes [Log] too. */
+@Synchronized
+private fun loadingThread(needsLog: Boolean): LoadingThread =
+    loading?.takeUnless { it.hasFailed || needsLog && !it.makesLog } ?: LoadingThread(needsLog).also {
+        it.start()
+        loading = it
+    }
+
 // Lambda-free up to its start, as the JVM can never link a lambda again whose first use ran out of stack.
-private class LoadingThread : Thread(null, null, "kern-logger-loading", LOADING_STACK) {
+private class LoadingThread(
+    val makesLog: Boolean,
+) : Thread(null, null, "kern-logger-loading", LOADING_STACK) {
     private val giveUpAt = System.nanoTime() + LOADING_MILLIS * 1_000_000
 
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
@@ -102,11 +120,13 @@ private class LoadingThread : Thread(null, null, "kern-logger-loading", LOADING_
 
     override fun run() {
         try {
-            useLoggerOnce()
+            useEverythingOnce()
             tell { hasLoadedLogger = true }
             // Last, as a thread that waits for the above may be making it.
-            val _ = Log
-            tell { hasLoadedLog = true }
+            if (makesLog) {
+                val _ = Log
+                tell { hasLoadedLog = true }
+            }
         } catch (_: Throwable) {
             tell { hasFailed = true }
         }
@@ -136,14 +156,4 @@ private class LoadingThread : Thread(null, null, "kern-logger-loading", LOADING_
     }
 
     private fun hasLoaded(needsLog: Boolean) = if (needsLog) hasLoadedLog else hasLoadedLogger
-}
-
-/** Logs a throwing message to a logger nobody sees, and renders it. */
-private fun useLoggerOnce() {
-    val unseen = Logger()
-    unseen.report = {}
-    val _ = unseen.configure { LoggerConfig(listOf(ConfiguredSink(LogSink("unseen") { _, _ -> Ok(Unit) }))) }
-    unseen.tag("unseen").e { error("unseen") }
-    val _ = unseen.close()
-    renderSample()
 }

@@ -6,7 +6,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
 
-/** A program that first uses [Log] on a full heap, lets go of the heap, and says whether [Log] works then. */
+/**
+ * A program that makes [Log] on a full heap, or only logs and flushes there, lets go of the heap, and says whether
+ * [Log] works then.
+ */
 internal object ColdFullHeapProgram {
     private const val LARGEST = 65_536
 
@@ -15,7 +18,11 @@ internal object ColdFullHeapProgram {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        val bytesFree = args.single().toInt()
+        val bytesFree = args[1].toInt()
+        val timeout = 5.seconds
+        if (args[0] == "made") {
+            val _ = Log
+        }
         val held = arrayOfNulls<ByteArray>(400_000)
         var size = 0
         // The last few bytes too: a loop over the sizes would need an iterator, which a full heap has no room for.
@@ -33,6 +40,7 @@ internal object ColdFullHeapProgram {
         repeat(bytesFree / LARGEST) { held[it] = null }
         try {
             Log.tag("app").i { "full" }
+            val _ = Log.flush(timeout)
         } catch (_: OutOfMemoryError) {
         }
         while (size > 0) held[--size] = null
@@ -43,23 +51,38 @@ internal object ColdFullHeapProgram {
         }
         val _ = Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }
         Log.tag("app").i { "after" }
-        val _ = Log.flush(5.seconds)
+        val _ = Log.flush(timeout)
         println(if (isWritten) "works" else "wrote nothing")
         exitProcess(0)
     }
 }
 
 class ColdFullHeapJvmTest {
-    @Test
-    fun `a full heap at the first use of Log leaves it usable`() {
-        // About as much as the loading needs, so that it fails in one class or another.
-        val free = listOf(256, 512, 768, 1024)
-        val programs = free.map { listOf(ColdFullHeapProgram::class.java.name, "${it * 1024}") }
-
+    /** What programs that use [Log] as [kind] says end with, for each number of KB left free. */
+    private fun endsOf(
+        kind: String,
+        free: List<Int>,
+    ): Map<Int, String> {
+        val programs = free.map { listOf(ColdFullHeapProgram::class.java.name, kind, "${it * 1024}") }
         val ends = outputsOf(programs, heap = "64m", limit = 30.seconds).map { output ->
             if (output == null) DID_NOT_END else if ("works\n" in output) "works" else output.takeLast(3_000)
         }
+        return free.zip(ends).toMap()
+    }
 
-        assertEquals(free.associateWith { "works" }, free.zip(ends).toMap())
+    @Test
+    fun `a full heap at the first use of Log leaves it usable`() {
+        // Less than the loading asks for, and what broke a class when it asked for less.
+        val free = listOf(256, 512, 1024, 4_608, 5_120, 6_144)
+
+        assertEquals(free.associateWith { "works" }, endsOf("unmade", free))
+    }
+
+    @Test
+    fun `a full heap at the first entry and flush leaves Log usable`() {
+        // Around what they needed to load before the making of Log did it, so that it failed in one class or another.
+        val free = listOf(64, 128, 256, 512, 768, 1024)
+
+        assertEquals(free.associateWith { "works" }, endsOf("made", free))
     }
 }

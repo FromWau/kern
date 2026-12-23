@@ -67,7 +67,7 @@ internal val CLOSE_GRACE: Duration = 250.milliseconds
 internal const val MAX_THROW_REPORTS = 64
 
 /** What of a sink threw, each with reports of its own, so that no other's many throws keep one unsaid. */
-private enum class ThrowSource { WORKER, RENDERING, TRANSFORM, TRANSFORMED_FIELDS, GIVEN_UP }
+internal enum class ThrowSource { WORKER, RENDERING, TRANSFORM, TRANSFORMED_FIELDS, GIVEN_UP }
 
 private val SIGNAL_PAUSE: Duration = 1.milliseconds
 

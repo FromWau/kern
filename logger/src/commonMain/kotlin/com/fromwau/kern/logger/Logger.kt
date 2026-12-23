@@ -1129,7 +1129,7 @@ private fun makeLog(): Logger {
     return LogLock.lock.withLock { madeLog ?: made.also { madeLog = it } }
 }
 
-private object LogLock {
+internal object LogLock {
     val lock = Lock()
 }
 
