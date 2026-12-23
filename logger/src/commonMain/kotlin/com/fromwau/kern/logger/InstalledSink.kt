@@ -361,8 +361,9 @@ public class InstalledSink internal constructor(
             return false
         }
 
-        override fun recover(): Int {
+        override fun recover(thrown: Throwable): Int {
             owner.failAt?.invoke(Logger.Step.RECOVERING)
+            lock.withLock { runningClose }?.let { endBrokenClose(it, thrown) }
             // What the send started would otherwise go on beside the next one.
             sending?.cancel()
             sending = null
@@ -809,7 +810,7 @@ public class InstalledSink internal constructor(
                 }
             } catch (e: Throwable) {
                 // As the worker does, or the batch would count as being written for good.
-                val lost = work.recover()
+                val lost = work.recover(e)
                 work.reportFailure(e, lost)
                 // With nothing taken off the queue it could fail the same way until the deadline.
                 if (lost == 0) return Pending.TimedOut(queued)
@@ -887,7 +888,14 @@ public class InstalledSink internal constructor(
         beforeCloseCall()
         val request = requestClose(once, callers, deadline)
         // The sink's handle before this one may still be calling it.
-        if (predecessor?.isCompleted != false) closeIfRequested()
+        if (predecessor?.isCompleted != false) {
+            try {
+                closeIfRequested()
+            } catch (e: Throwable) {
+                // As the worker does.
+                work.reportFailure(e, work.recover(e))
+            }
+        }
         return endOf(wait, request.outcome.value)
     }
 
@@ -1767,12 +1775,27 @@ public class InstalledSink internal constructor(
         val request = lock.withLock { takeCloseRequest().also { runningClose = it } } ?: return
         val outcome = try {
             callClose(request.once, request.callers)
-        } finally {
-            // Before the answer: whoever got it may ask again at once, and must not be given this same close.
-            lock.withLock { runningClose = null }
+        } catch (e: Throwable) {
+            endBrokenClose(request, e)
+            throw e
         }
+        endRunning(request)
         request.outcome.value = outcome
         afterCloseAnswered()
+    }
+
+    /**
+     * Says that the worker is no longer in the close asked for by [request]. To call before the answer: whoever gets it
+     * may ask again at once, and must not be given this same close. A worker that was replaced changes nothing here.
+     */
+    private fun endRunning(request: CloseRequest) {
+        lock.withLock { if (runningClose === request) runningClose = null }
+    }
+
+    /** Answers [request], whose close [thrown] ended halfway, so that nobody waits for it and the next is made. */
+    private fun endBrokenClose(request: CloseRequest, thrown: Throwable) {
+        endRunning(request)
+        request.outcome.value = CloseOutcome.Closed(Err(SinkError.Dropped(Thrown(thrown))))
     }
 
     /** Takes the close asked for, which nobody then changes or joins any more. */

@@ -16,14 +16,18 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlin.time.measureTimedValue
 import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.update
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 
 /** What a flush, a close, a mend or a removal does at one certain moment of a worker's round. */
 class WorkerRacesThreadedTest {
@@ -283,5 +287,48 @@ class WorkerRacesThreadedTest {
         // Behind the warning about the lost one.
         eventually { sink.messages.lastOrNull() == "one" }
         assertEquals(replacedBefore, replaced.value)
+    }
+
+    @Test
+    fun `a sink is closed again after its worker was stopped halfway in a close`() = runTest {
+        val workers = atomic(emptySet<CoroutineContext>())
+        logger.workerDispatcher = {
+            val behind = sinkDispatcher()
+            object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    workers.update { it + context }
+                    behind.dispatch(context, block)
+                }
+            }
+        }
+        val closes = atomic(0)
+        val sink = object : LogSink {
+            override val name = "closing"
+
+            override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+
+            override fun close(): EmptyResult<SinkError> {
+                if (closes.incrementAndGet() == 1) {
+                    // Only the one this runs in still has its place.
+                    workers.value.forEach { context ->
+                        context[CoroutineExceptionHandler]!!.handleException(context, Error("stopped for a test"))
+                    }
+                    // The worker that comes next has none of what a finally of this one would have done.
+                    release.await(30.seconds)
+                }
+                return Ok(Unit)
+            }
+        }
+        val installed = logger.addOrFail(sink)
+        log.i { "one" }
+        eventually { installed.queued == 0 && installed.isAsleep }
+
+        (val stopped = value, val took = duration) =
+            measureTimedValue { withContext(Dispatchers.Default) { logger.awaitClosed(4.seconds) } }
+
+        assertIs<SinkError.Dropped>(assertIs<Err<CloseError>>(stopped).error.errors.getValue("closing").single())
+        assertTrue(took < 3.seconds, "the close took $took")
+        assertEquals(Ok(Unit), logger.awaitClosed(2.seconds))
+        assertEquals(2, closes.value)
     }
 }

@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
@@ -9,12 +10,14 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlin.time.measureTimedValue
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -761,5 +764,29 @@ class FailedLogCallTest {
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
         assertEquals(listOf("kept"), sink.messages)
         assertEquals(0, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a close that breaks off is answered at once and the next one closes the sink`() = runTest {
+        val closes = atomic(0)
+        val sink = object : LogSink {
+            override val name = "closing"
+
+            override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = Ok(Unit)
+
+            override fun close(): EmptyResult<SinkError> = if (closes.incrementAndGet() == 1) Err(refused) else Ok(Unit)
+        }
+        val _ = logger.addOrFail(sink)
+        // Runs in the worker's close, once the sink's own has failed.
+        failOnceAt(Logger.Step.FAILED)
+
+        (val closed = value, val took = duration) =
+            TimeSource.Monotonic.measureTimedValue { logger.awaitClosed(5.seconds) }
+
+        val error = assertIs<Err<CloseError>>(closed).error.errors.getValue("closing").single()
+        assertIs<RanOut>(assertIs<Thrown>(assertIs<SinkError.Dropped>(error).error).throwable)
+        assertTrue(took < 3.seconds, "the close took $took")
+        assertEquals(Ok(Unit), logger.awaitClosed())
+        assertEquals(2, closes.value)
     }
 }

@@ -31,8 +31,8 @@ internal interface SinkWork {
     /** Does what is due, or sleeps where nothing is; true once the worker is done for good. */
     suspend fun doRound(bed: Mailbox<Unit>): Boolean
 
-    /** Ends what a failed round left undone, the entries it had taken included. Returns how many that lost. */
-    fun recover(): Int
+    /** Ends what a round that broke with [thrown] left undone, its entries included. Returns how many that lost. */
+    fun recover(thrown: Throwable): Int
 
     /** Says that the worker that sleeps on [bed] could not start because of [thrown], until [started]. */
     fun startFailed(thrown: Throwable, bed: Mailbox<Unit>)
@@ -243,7 +243,7 @@ internal class SinkWorker(
         // So the next call puts another worker in its place, and none waits for the end of the pause.
         owner.isMendDue = true
         try {
-            val lost = work.recover()
+            val lost = work.recover(thrown)
             failure = null
             work.reportFailure(thrown, lost)
         } finally {
