@@ -1063,19 +1063,19 @@ public class Logger {
 
     /** Lets go of each removed sink done draining, keeping what it reports under its name. */
     private fun pruneRetiring() {
+        if (retiring.none { it.isDone }) return
+        for (sink in retiring) {
+            val isStalled = sink.state.value == SinkState.Done.Abandoned && !sink.callsReturned.isCompleted
+            if (isStalled && sink !in stalled) stalled += sink
+        }
+        // One whose lines Node.js holds stays, for the next flush or close to wait for, but no list shows it.
         val pruned = retiring.removeAll { sink ->
-            // One whose lines Node.js holds stays, for the next flush or close to wait for.
-            (sink.isDone && sink.heldByNode == 0).also { done ->
-                if (done) keepErrors(sink)
-                if (sink.state.value == SinkState.Done.Abandoned && !sink.callsReturned.isCompleted) stalled += sink
-            }
+            (sink.isDone && sink.heldByNode == 0).also { done -> if (done) keepErrors(sink) }
         }
-        if (pruned) {
-            // Listed as abandoned before it leaves draining, so a reader of both never misses it.
-            publishedAbandoned.value = stalled.toList()
-            publishDraining()
-            forgetReports()
-        }
+        // Listed as abandoned before it leaves draining, so a reader of both never misses it.
+        publishedAbandoned.value = stalled.toList()
+        publishDraining()
+        if (pruned) forgetReports()
     }
 
     private fun pruneStalled() {
