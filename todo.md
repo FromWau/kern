@@ -157,7 +157,6 @@ val checkout = Log.tag("Checkout").fields {                         // run for e
 
 - **First, once the handoff is done** (owner, 2026-12-23): publish `dev` with `publishToMavenLocal`, then message the
   Claude session in `~/Projects/klap` that kern changed and klap should adopt it, with a list of what changed for klap.
-- Opt-in warnings in `fs` for web (`WalkFolders.web.kt:27,30`) and unused `kill` results (`NodeLocksTest.kt:30,44`).
 - A third blind QA round of `logger` (the second gave 8 of 10, the goal is 8.5), then `env` with `dirs`, then `fs`.
 - Remove merged worktrees and branches.
 
@@ -304,18 +303,8 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
   failures under wasmtime fell from 92 (run 50737140511, 51.0.1) to 31.
   Still open in 52.0.0: every open sets `maybe_dir`, which drops FILE_SHARE_DELETE (`filesystem.rs:899`,
   `windows/oflags.rs:25-33`).
-- **The 31 left in run 50854078307:**
-  - likely a file held open that cannot be moved or deleted (FILE_SHARE_DELETE above; grouped by test name, the
-    messages not yet read), 19 tests: `ReopenTest` (9),
-    `FileReadsTest` (3), `FileWritesTest` (2), `AppendingTest` (ownerOnly reopen), `BusyRenameTest` (Auto write
-    in place), `LeftoversTest` (two killed writes), `StreamedWritesTest` (temp deleted while fill runs),
-    `WriterTest` (openAppend WhenMoved).
-  - a link loop is not answered as Loop, 9 tests: `SymlinkLoopTest` (8) and `WriterTest` (writer on a link loop).
-  - `CanonicalPathTest`: the answer through a dangling link differs from the one once the target exists.
-  - `SymlinkCallsTest`: a drive relative target is not InvalidName on Windows.
-  - `WasiLinksTest`: a link target as long as the host holds does not read back whole.
-  These still need triage against wasmtime's sources: which are wasmtime limits, which kern can close.
-- A folder moved onto a file with a trailing separator succeeds (`primitives/mod.rs:272-280`).
+- **Closed:** the 31 failures left in run 50854078307; the job is green in runs 51310688433 and 51342759835. 16 of them
+  pass because the tests expect `Denied` there: a file kern holds open cannot be moved or deleted (the limit above).
 
 ### JS and wasmJs on Node
 
@@ -441,18 +430,14 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
   place that relies on one thread there. First `logger`, where `close()` and `flush()` write the queue on the calling
   thread (L6; a `TODO` stands next to that code), then a search for `webMain`, `nonJvmMain` and `wasmWasiMain` code
   without a lock. Look at this with each Kotlin upgrade.
-- `time` has no platform code left: switch it from `kernAllTargets()` to `kernEveryTarget()` and list it with the
-  every-target modules in `README.md` (around line 72). Released artifacts are the same either way.
 - `ZoneLookupError` has one case left, `OutOfRange` (only `Instant.toLocalDateTime(zone)` returns it): a better name
   before 1.0.
 - `time`'s Android device test (`./gradlew :time:atdApi30AndroidDeviceTest -PkmpDeviceTests=true`) runs by hand only;
   it proves the bundled table loads from an APK. Passed once on 2026-12-22.
-- WASI on wasmtime on Windows: the job is green, so none of the 31 failures listed above is left; tidy that list.
 
 ### Carried over from the first machine's `todo.md` (2026-12-23)
 
-Its numbers, as the ledger and older commits use them. Closed or replaced since: 83, 90, 120, 143, 162, 165, 171, 172, 173
-and 174; 172 (f), wasmtime on Windows opening files without `FILE_SHARE_DELETE`, is under "WASI on wasmtime" above.
+Its numbers, as the ledger and older commits use them. Closed or replaced since: 83, 90, 120, 143, 162, 165, 170 to 175; 172 (f), wasmtime on Windows opening files without `FILE_SHARE_DELETE`, is under "WASI on wasmtime" above.
 
 - **176, every Kotlin target tested in CI.** Owner (2026-12-16): "all targets that kotlin offers we support. and need to
   be tested via CI". A target Kotlin deprecates is dropped in that upgrade.
@@ -468,10 +453,6 @@ and 174; 172 (f), wasmtime on Windows opening files without `FILE_SHARE_DELETE`,
 - **169, env's Android JNI to FFM** once Android offers `java.lang.foreign` (owner: FFI is preferred over JNI). The native
   calls sit behind `NativeEnviron`, so one file changes. Not in `android.jar` up to API 37.2; look again at each new API
   level (`unzip -l android.jar | grep java/lang/foreign/`).
-- **170, a Gradle 11 deprecation:** kotlinx-benchmark 0.5.0 and 0.6.0-rc2 call `Configuration.setVisible`. kern is on
-  0.6.0 now: run `logger-benchmark` with `--warning-mode all`, and close this if the warning is gone.
-- **175, named destructuring (D2):** done but for two lambdas in fs's tests, `HeldLevelContract.kt:58` and
-  `WalkLookupsTest.kt:1109`.
 
 ### `process`: ending after a stop signal can wait for the app's own C output (by reading, not reproduced)
 
