@@ -4,6 +4,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
@@ -23,9 +24,9 @@ class ProgramEndWebTest {
             if (childOf == name) program()
             return null
         }
-        (val exitCode, val output) = runInChild(name, "ProgramEndWebTest")
-        assertEquals(0, exitCode, output)
-        return output.lines().map { it.trim() }.filter { it.startsWith("write ") }
+        val child = runInChild(name, "ProgramEndWebTest")
+        assertFalse(child.hasFailed, child.output)
+        return child.output.lines().map { it.trim() }.filter { it.startsWith("write ") }
     }
 
     private fun logTo(sink: LogSink, vararg messages: String) {

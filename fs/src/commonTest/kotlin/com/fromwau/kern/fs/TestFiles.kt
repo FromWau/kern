@@ -370,6 +370,9 @@ internal const val NO_LINK_OUT = "skipped: wasmtime refuses a symlink to an abso
 /** Whether the tests run under WASI. */
 internal expect val underWasi: Boolean
 
+/** Whether kern reads and sets who may reach an open file, which it does not on Windows, Node and WASI. */
+internal expect val readsAccess: Boolean
+
 /** Whether this runtime can run a program at all, which WASI cannot. */
 internal val programsRunHere: Boolean get() = !underWasi
 

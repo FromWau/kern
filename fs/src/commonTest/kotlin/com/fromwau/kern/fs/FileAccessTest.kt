@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
@@ -41,7 +42,8 @@ class FileAccessTest {
     @Test
     fun `below a writer openAppendPrivately puts a new file of 600 for a link`() {
         val victim = (dir / "victim").writeRaw("kept")
-        file.createSymlink(victim).assertSuccess()
+        // WASI makes no link to an absolute target.
+        file.createSymlink(Path("victim")).assertSuccess()
 
         dir.writer().assertSuccess().use { it.openAppendPrivately("app.log").assertSuccess().close() }
 
@@ -54,13 +56,15 @@ class FileAccessTest {
         for (isDeleted in listOf(false, true)) {
             val old = (dir / "old").writeRaw("before")
             val kept = old.openAppend().assertSuccess()
-            if (kept.access() == null) return@eachWay println("skipped: no permissions of an open file here")
-            old.chmod(0b110_100_000).assertSuccess()
-            if (isDeleted) old.delete().assertSuccess() else old.moveTo(dir / "taken").assertSuccess()
+            if (chmodHere) old.chmod(0b110_100_000).assertSuccess()
+            val gone = if (isDeleted) old.delete() else old.moveTo(dir / "taken")
+            if (heldFilesStayPut) gone.assertHeldFileRefused() else gone.assertSuccess()
 
+            val access = kept.access()
+            assertEquals(readsAccess, access != null)
             open("new").assertSuccess().use { made ->
-                made.giveAccess(checkNotNull(kept.access()))
-                (dir / "new").assertPermissions(0b110_100_000)
+                if (access != null) made.giveAccess(access)
+                (dir / "new").assertPermissions(if (readsAccess) 0b110_100_000 else OWNER_READ_WRITE)
             }
 
             kept.close()
@@ -72,16 +76,21 @@ class FileAccessTest {
     @Test
     fun `access goes to the open file and not through a link put at its path`() = eachWay { open ->
         val victim = (dir / "victim").writeRaw("theirs")
-        victim.chmod(OWNER_READ_WRITE).assertSuccess()
+        if (chmodHere) victim.chmod(OWNER_READ_WRITE).assertSuccess()
         val made = open("new").assertSuccess()
-        if (made.access() == null) return@eachWay made.close()
-        (dir / "new").moveTo(dir / "moved").assertSuccess()
-        (dir / "new").createSymlink(victim).assertSuccess()
+        val moved = (dir / "new").moveTo(dir / "moved")
+        if (heldFilesStayPut) {
+            moved.assertHeldFileRefused()
+        } else {
+            moved.assertSuccess()
+            // WASI makes no link to an absolute target.
+            (dir / "new").createSymlink(Path("victim")).assertSuccess()
+        }
 
         made.giveAccess(FileAccess(Permissions(0b110_100_100), made.access()?.group))
 
         victim.assertPermissions(OWNER_READ_WRITE)
-        (dir / "moved").assertPermissions(0b110_100_100)
+        if (!heldFilesStayPut) (dir / "moved").assertPermissions(if (readsAccess) 0b110_100_100 else OWNER_READ_WRITE)
         made.close()
         (dir / "new").delete().assertSuccess()
     }

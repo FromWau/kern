@@ -128,6 +128,9 @@ public class Logger {
         REPLACING,
         SIGNALLING,
         WATCHING,
+        CLOSING,
+        CONFIGURING,
+        TAKEN_BACK,
     }
 
     /** Runs in a log call after it joined the list in force, before it offers, so a test can change the list then. */
@@ -252,7 +255,10 @@ public class Logger {
      *
      * Unlike logging, configuring catches nothing: a throw from [transform], or from a new sink's [LogSink.name],
      * [LogSink.onFailure], [LogSink.capacity] or [LogSink.drop], read here on your thread, reaches you with nothing
-     * changed. The list and each [SinkConfig.tags] are copied first, so changing them later changes nothing here.
+     * changed, and so does a memory or stack found full before the change. Once the new config is in force it no longer
+     * throws: what then fails at a sink keeps no other from its turn, and the next log call that a sink takes, [flush]
+     * or [close] makes up for it. The list and each [SinkConfig.tags] are copied first, so changing them later changes
+     * nothing here.
      *
      * @param transform makes the new config from the current one. It runs once, and one call at a time, so two calls
      *   from different threads never undo each other's change. Only another configure waits for it: until it returns,
@@ -298,29 +304,89 @@ public class Logger {
     ): Result<Unit, ConfigError.NameTaken> = lock.withLock {
         pruneRetiring()
         pruneStalled()
+        requireStackRoom()
         val names = mutableSetOf<String>()
         planned.forEach { plan -> namesOf(plan).forEach { if (!names.add(it)) return Err(ConfigError.NameTaken(it)) } }
-        val installed = planned.mapIndexed { index, plan ->
-            when (plan) {
-                is Kept -> plan.installed
-                is Settings -> reclaimed(plan.sink)
-                    ?: plan.install(next.sinks[index], this, scope, predecessorOf(plan.sink)).also { it.start() }
+        val previous = delivery
+        val before = publishedConfig.value
+        val installed: List<InstalledSink>
+        val added: List<InstalledSink>
+        var removed = emptyList<InstalledSink>()
+        var following: Delivery? = null
+        try {
+            installed = planned.mapIndexed { index, plan ->
+                when (plan) {
+                    is Kept -> plan.installed
+                    is Settings -> reclaimed(plan.sink)
+                        ?: plan.install(next.sinks[index], this, scope, predecessorOf(plan.sink))
+                }
+            }
+            installed.forEachIndexed { index, sink -> sink.applyConfig(next.sinks[index]) }
+            added = installed.filter { it !in current && it !in retiring }
+            removed = current.filter { it !in installed }
+            following = Delivery(installed, next.sinks.map { it.config })
+            following.open()
+            failAt?.invoke(Step.CONFIGURING)
+            endingLists += previous
+            retiring += removed
+            val config = publishedConfig.prepare(next)
+            val sinks = publishedSinks.prepare(installed)
+            failAt?.invoke(Step.CONFIGURING)
+            // Nothing below fails, so no log call ever sends through a list that is then undone.
+            delivery = following
+            publishedConfig.publish(config)
+            publishedSinks.publish(sinks)
+        } catch (e: Throwable) {
+            undo(before, following, removed)
+            throw e
+        }
+        // The new config is in force, so nothing from here on may keep the rest from its turn, or reach the app, which
+        // would take it for a config that was refused.
+        orMendLater {
+            failAt?.invoke(Step.TAKEN_BACK)
+            val _ = retiring.removeAll { it in installed }
+        }
+        added.forEach { orMendLater { it.worker.start() } }
+        removed.forEach { orMendLater { it.retire(retireTimeout) } }
+        orMendLater {
+            previous.retire()
+            val _ = endingLists.removeAll { it.hasEnded }
+        }
+        orMendLater { publishDraining() }
+        orMendLater { forgetReports() }
+        if (isMendDue) mend()
+        Ok(Unit)
+    }
+
+    /**
+     * Undoes what a change did before it failed: [before] is still in force, [following] never was, and the sinks to be
+     * [removed] stay.
+     */
+    private fun undo(
+        before: LoggerConfig,
+        following: Delivery?,
+        removed: List<InstalledSink>,
+    ) {
+        // A sink taken back is still in retiring, where the mend removes it again.
+        isMendDue = true
+        val _ = retiring.removeAll { it in removed }
+        orMendLater {
+            following?.let {
+                endingLists += it
+                it.retire()
             }
         }
-        installed.forEachIndexed { index, sink -> sink.applyConfig(next.sinks[index]) }
-        val removed = current.filter { old -> installed.none { it === old } }
-        val previous = delivery
-        delivery = Delivery(installed, next.sinks.map { it.config })
-        publishedSinks.value = installed
-        publishedConfig.value = next
-        retiring += removed
-        removed.forEach { it.retire(retireTimeout) }
-        previous.retire()
-        endingLists += previous
-        val _ = endingLists.removeAll { it.hasEnded }
-        publishDraining()
-        forgetReports()
-        Ok(Unit)
+        publishedSinks.value.forEachIndexed { index, sink -> orMendLater { sink.applyConfig(before.sinks[index]) } }
+        mend()
+    }
+
+    /** Runs [step] of what a change or a mend does; where it throws, the next call mends what it left undone. */
+    private inline fun orMendLater(step: () -> Unit) {
+        try {
+            step()
+        } catch (_: Throwable) {
+            isMendDue = true
+        }
     }
 
     /**
@@ -334,12 +400,13 @@ public class Logger {
 
     /**
      * The handle of a removed [sink] whose worker may still drain it, so no two workers ever call the sink at once;
-     * null once that worker is done with it.
+     * null once that worker is done with it. It stays in [retiring] until the config that has it is in force, so that
+     * a mend removes it again if that fails.
      */
     private fun reclaimed(sink: LogSink): InstalledSink? {
         val installed = retiring.firstOrNull { it.sink === sink } ?: return null
         // A handle closed meanwhile stays listed, so its pending pruneDone keeps what it lost.
-        return installed.takeIf { it.reclaim() }?.also { retiring.remove(it) }
+        return installed.takeIf { it.reclaim() }
     }
 
     /** What a new handle for [sink] waits for: the last call into it from the handle before. */
@@ -384,7 +451,8 @@ public class Logger {
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once. A [SuspendingSink] it can only
-     * have send at once, and reports what that sink holds as still queued.
+     * have send at once, and reports what that sink holds as still queued. So it does with every sink when the stack is
+     * nearly full.
      *
      * ```kotlin
      * when (val flushed = Log.flush()) {
@@ -440,7 +508,7 @@ public class Logger {
      * of that sink still queued are dropped. The sinks' own code runs on your thread there, so a sink's close that
      * never returns cannot be cut off. A [SuspendingSink] it can only have send at once: what that sink holds is
      * reported as [SinkError.TimedOut], still goes out while the program runs, and is dropped once [timeout] has
-     * passed. [awaitClosed] waits for it.
+     * passed. [awaitClosed] waits for it. The same goes for every sink when the stack is nearly full.
      *
      * @return `Ok` only when every sink wrote everything queued before the call, never lost an entry since it was
      *   added, and closed cleanly, so this result alone can set an exit status. Otherwise [CloseError] with each
@@ -802,16 +870,14 @@ public class Logger {
             isMendDue = false
             lock.withLock {
                 val _ = endingLists.removeAll { list ->
-                    list.endIfRetired()
+                    orMendLater { list.endIfRetired() }
                     list.hasEnded
                 }
-                (publishedSinks.value + retiring).forEach { sink ->
-                    try {
-                        sink.mendWorker()
-                    } catch (_: Throwable) {
-                        // Left due, and the other sinks still get theirs.
-                    }
-                }
+                // Those taken back stay.
+                val _ = retiring.removeAll { it in publishedSinks.value }
+                retiring.forEach { sink -> orMendLater { sink.goOnRetiring(retireTimeout) } }
+                (publishedSinks.value + retiring).forEach { sink -> orMendLater { sink.worker.mend() } }
+                orMendLater { publishDraining() }
             }
         } catch (_: Throwable) {
             isMendDue = true
@@ -828,7 +894,7 @@ public class Logger {
             if (held.size > MAX_HELD) {
                 held.removeFirst()
                 droppedFromThisHold++
-                publishedHeldDropped.update { it + 1 }
+                publishedHeldDropped.value += 1
             }
             true
         }
@@ -1051,9 +1117,8 @@ private class Delivery(
     var hasEnded: Boolean = false
         private set
 
-    init {
-        sinks.forEach { it.listOpened(this) }
-    }
+    /** To call before a log call can send through this list, so that no sink of it is closed before it ends. */
+    fun open() = sinks.forEach { it.listOpened(this) }
 
     /** The least severe level each sink takes for [tag]. */
     fun levelsOf(tag: String): SinkLevels = byTag?.of(tag) ?: levels

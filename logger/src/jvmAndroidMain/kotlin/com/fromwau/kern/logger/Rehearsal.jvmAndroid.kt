@@ -7,11 +7,15 @@ import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.terminal.Stream
 import com.fromwau.kern.terminal.defaultTerminal
 import com.fromwau.kern.terminal.withAnsi
+import java.io.FileDescriptor
+import java.io.SyncFailedException
 import java.nio.CharBuffer
 import java.nio.charset.Charset
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -50,6 +54,9 @@ internal fun useEverythingOnce() {
     val _ = listOf(Offered.Outcome.Dropped, Offered.Outcome.DroppedFirst, Offered.Outcome.DroppedAtEnd)
     val _ = ThrowSource.TRANSFORM
     val _ = LogLock.lock
+    val _ = JsonFormat
+    // As the coroutine library prints a context to say which dispatcher threw.
+    val _ = "${CoroutineName("unseen") + Dispatchers.Default}"
     renderSample()
     val terminal = defaultTerminal().let { it.withAnsi(out = it.ansi, err = it.errAnsi) }
     for (stream in Stream.entries) {
@@ -59,6 +66,11 @@ internal fun useEverythingOnce() {
     LogLevel.entries.forEach { val _ = colorize("", it) }
     // What println needs, which the JDK also uses to print an uncaught failure, such as one of a full heap.
     val _ = Charset.defaultCharset().newEncoder().encode(CharBuffer.wrap("unseen".toCharArray()))
+    // The class each write of JDK 25's own System.out goes through. This file is none, so nothing is written.
+    try {
+        FileDescriptor().sync()
+    } catch (_: SyncFailedException) {
+    }
 }
 
 /** A sink that writes nothing, and fails while [isRefusing]. */

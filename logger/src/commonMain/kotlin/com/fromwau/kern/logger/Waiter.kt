@@ -14,7 +14,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.joinAll
 
-private val FAILED_PAUSE: Duration = 10.milliseconds
+// Worked out at each use, as an initializer would first run after a failure, and a full heap can break it for good.
+private inline val FAILED_PAUSE: Duration get() = 10.milliseconds
 
 /**
  * Ends the waits of every coroutine in a flush or close of one logger at their limits, on one thread that runs only

@@ -13,7 +13,7 @@ import kotlin.time.TimeSource
 /** Entries a worker took from its [EntryQueue] in one go, still counted as queued until [EntryQueue.settle]. */
 internal class Batch(
     entries: List<LogEntry>,
-    val firstPosition: Long,
+    var firstPosition: Long,
 ) {
     /** What the sink is to write of it, and what is lost with it: fewer once the sink's transform left some out. */
     @Volatile
@@ -105,7 +105,9 @@ internal class EntryQueue(
     private val onDropped: () -> Unit,
     private val onTaking: () -> Unit = {},
 ) {
-    // Held for a few steps at a time, with nothing else locked under it and nothing of the user's run.
+    // Held for a few steps at a time, with nothing else locked under it and nothing of the user's run. What each entry
+    // needs is made before: on native the collector may stop a thread as it makes an object, and every other would wait
+    // for that too.
     private val lock = QueueLock()
     private val lines = Array(LogLevel.entries.size) { Line() }
     private var waiting = 0
@@ -166,12 +168,15 @@ internal class EntryQueue(
      * line, always gets in line behind it; any other may get in line only where this thread and the caller's [mayWait]
      * allow it.
      */
-    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true): Offered = lock.withLock {
-        if (isEnded) return dropAtEnd(entry)
-        if (waiting < capacity) return add(entry)
-        val getsInLine = behindOwn || !isStuck && mayWait && callerMayWait()
-        if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(entry)
-        Offered.Waiting(entry, currentParkableThread(), drop.max, takes).also { callers.addLast(it) }
+    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true): Offered {
+        val node = Node(entry)
+        return lock.withLock {
+            if (isEnded) return dropAtEnd(entry)
+            if (waiting < capacity) return add(node)
+            val getsInLine = behindOwn || !isStuck && mayWait && callerMayWait()
+            if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(node)
+            Offered.Waiting(entry, currentParkableThread(), drop.max, takes).also { callers.addLast(it) }
+        }
     }
 
     /** Waits until there is room for [caller], at most its whole time since [start]; past that it drops an entry. */
@@ -184,7 +189,7 @@ internal class EntryQueue(
                     callers.remove(caller)
                     caller.isOutOfLine = true
                     if (!left.isPositive() && takes == caller.takesBefore) isStuck = true
-                    return replaceWith(caller.entry)
+                    return replaceWith(Node(caller.entry))
                 }
             }
             caller.thread.park(left)
@@ -213,7 +218,13 @@ internal class EntryQueue(
      * The oldest entries, up to [limit]; null when none waits, and then the next offer is [Offered.ForIdleWorker].
      * The batch taken before must be settled.
      */
-    fun take(limit: Int): Batch? = lock.withLock {
+    fun take(limit: Int): Batch? {
+        // Most sinks take one at a time, which needs no look through every line.
+        val single = if (limit == 1) Single() else null
+        return lock.withLock { takeInto(single, limit) }
+    }
+
+    private fun takeInto(single: Single?, limit: Int): Batch? {
         val line = oldestLine()
         val oldest = line?.first
         if (oldest == null) {
@@ -223,10 +234,9 @@ internal class EntryQueue(
         wakesAt = 0
         // Whatever may fail for want of memory comes before anything leaves the queue.
         val batch: Batch
-        if (limit == 1) {
-            // Most sinks take one at a time, which needs no look through every line.
+        if (single != null) {
             onTaking()
-            batch = Batch(listOf(oldest.entry), oldest.position)
+            batch = single.filledWith(oldest)
             val _ = line.removeFirst()
             waiting--
         } else {
@@ -237,7 +247,7 @@ internal class EntryQueue(
         takes++
         isStuck = false
         admitCallers()
-        batch
+        return batch
     }
 
     /** Says [batch] was written or lost. */
@@ -299,8 +309,9 @@ internal class EntryQueue(
 
     // Everything below runs under lock.
 
-    private fun add(entry: LogEntry): Offered.Outcome {
-        lines[entry.level.severity].addLast(Node(entry, newestPosition + 1))
+    private fun add(node: Node): Offered.Outcome {
+        node.position = newestPosition + 1
+        lines[node.entry.level.severity].addLast(node)
         newestPosition++
         waiting++
         if (wakesAt == 0 || waiting < wakesAt) return Offered.Outcome.Queued
@@ -308,8 +319,9 @@ internal class EntryQueue(
         return Offered.Outcome.ForIdleWorker
     }
 
-    /** Queues [entry] in place of the one [drop] gives up, or drops it when that is the one. */
-    private fun replaceWith(entry: LogEntry): Offered.Outcome {
+    /** Queues [node] in place of the one [drop] gives up, or drops it when that is the one. */
+    private fun replaceWith(node: Node): Offered.Outcome {
+        val entry = node.entry
         val gaveWay = when (drop) {
             DropPolicy.Newest -> null
             DropPolicy.Oldest -> oldestLine()
@@ -321,7 +333,7 @@ internal class EntryQueue(
         val outcome = countDropped(gaveWay.first!!.entry)
         val _ = gaveWay.removeFirst()
         waiting--
-        val _ = add(entry)
+        val _ = add(node)
         return outcome
     }
 
@@ -345,7 +357,7 @@ internal class EntryQueue(
     private fun admitCallers() {
         while (waiting < capacity) {
             val caller = callers.firstOrNull() ?: return
-            val outcome = add(caller.entry)
+            val outcome = add(Node(caller.entry))
             val _ = callers.removeFirst()
             caller.goOn(outcome)
         }
@@ -391,9 +403,25 @@ internal class EntryQueue(
 
     private class Node(
         val entry: LogEntry,
-        val position: Long,
     ) {
+        /** Set as it is queued. */
+        var position: Long = 0
         var next: Node? = null
+    }
+
+    /** A batch of one, made before its entry is known. */
+    private class Single {
+        private val place = arrayOfNulls<LogEntry>(1)
+
+        // Nobody sees it before it is filled.
+        @Suppress("UNCHECKED_CAST")
+        private val batch = Batch(place.asList() as List<LogEntry>, firstPosition = 0)
+
+        fun filledWith(node: Node): Batch {
+            place[0] = node.entry
+            batch.firstPosition = node.position
+            return batch
+        }
     }
 
     /** The waiting entries of one level, oldest first. */

@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
-internal actual val overflowThrows: Boolean get() = false
+// A full stack ends the process, so a check could only end one whose stack had room enough.
+internal actual fun isRoomChecked(depth: Int): Boolean = true
 
 internal actual fun makeRoomForLog(): Unit = Unit
 

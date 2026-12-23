@@ -5,17 +5,22 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -82,6 +87,68 @@ class WorkerRacesThreadedTest {
         assertEquals(0, third.health.value.dropped)
         eventually { logger.abandoned.value.isEmpty() }
         assertEquals(1, sink.closes, "closed by the first handle alone")
+    }
+
+    @Test
+    fun `a start that fails once another worker runs does not show in health`() = runTest {
+        val refuse: () -> CoroutineDispatcher = { error("no thread") }
+        logger.workerDispatcher = refuse
+        val hasWritten = Gate()
+        val sink = Recorder(onWrite = { hasWritten.open() })
+        val installed = logger.addOrFail(sink)
+        log.i { "one" }
+        assertNotNull(installed.health.value.lastError)
+        logger.workerDispatcher = {
+            // Another call mends in the middle of this one's start, and its worker runs first.
+            logger.workerDispatcher = { sinkDispatcher() }
+            logger.mend()
+            hasWritten.await()
+            refuse()
+        }
+
+        log.i { "two" }
+
+        eventually { sink.messages == listOf("one", "two") }
+        assertEquals(SinkHealth(), installed.health.value)
+    }
+
+    @Test
+    fun `a removed sink whose watch could not start is let go of once the next call mends it`() = runTest {
+        val sink = Recorder(onWrite = { hold() })
+        val installed = logger.addOrFail(sink)
+        val _ = logger.addOrFail(Recorder("stays"))
+        log.i { "hangs" }
+        eventually { reached.value }
+        logger.workerDispatcher = { error("no thread") }
+        logger.removeOrFail(sink)
+        assertEquals<SinkState>(SinkState.Draining, installed.state.value)
+        logger.workerDispatcher = { sinkDispatcher() }
+
+        log.i { "a call that mends" }
+
+        eventually(2.seconds) { installed.state.value == SinkState.Done.Abandoned }
+    }
+
+    @Test
+    fun `a removed sink whose watch was ended is let go of once a call mends it`() = runTest {
+        val sink = Recorder(onWrite = { hold() })
+        val installed = logger.addOrFail(sink)
+        val _ = logger.addOrFail(Recorder("stays"))
+        log.i { "hangs" }
+        eventually { reached.value }
+        // The watch starts, and never gets to its own code, as on a full heap.
+        logger.workerDispatcher = {
+            object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) = context[Job]!!.cancel()
+            }
+        }
+        logger.removeOrFail(sink)
+        logger.workerDispatcher = { sinkDispatcher() }
+        logger.isMendDue = true
+
+        log.i { "a call that mends" }
+
+        eventually(2.seconds) { installed.state.value == SinkState.Done.Abandoned }
     }
 
     @Test
@@ -179,5 +246,42 @@ class WorkerRacesThreadedTest {
 
         val warning = "dropped 3 entries this sink did not take"
         assertEquals(listOf("one", warning, "closed"), calls.value.map { it.substringBefore(", logged") })
+    }
+
+    @Test
+    fun `a mend reaches a worker that found nothing to do and does not sleep yet`() = runTest {
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink)
+        val takes = atomic(0)
+        val reports = atomic(0)
+        val replaced = atomic(0)
+        val isWakeFailing = atomic(false)
+        // A failure the worker could not report is reported again right before it next sleeps, which holds it there.
+        logger.failAt = { step ->
+            when (step) {
+                Logger.Step.TAKEN -> if (takes.incrementAndGet() == 1) error("full")
+                Logger.Step.REPORTING -> when (reports.incrementAndGet()) {
+                    1 -> error("full")
+                    2 -> hold()
+                }
+                Logger.Step.WAKING -> if (isWakeFailing.value) error("full")
+                Logger.Step.REPLACING -> replaced.incrementAndGet()
+                else -> Unit
+            }
+        }
+        log.i { "lost" }
+        eventually { reached.value }
+        val replacedBefore = replaced.value
+        isWakeFailing.value = true
+        log.i { "one" }
+        isWakeFailing.value = false
+
+        logger.mend()
+        assertEquals(1, installed.queued)
+        release.open()
+
+        // Behind the warning about the lost one.
+        eventually { sink.messages.lastOrNull() == "one" }
+        assertEquals(replacedBefore, replaced.value)
     }
 }
