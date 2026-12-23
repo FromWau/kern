@@ -172,6 +172,23 @@ abstract class FileRollingPermissionsContract {
     }
 
     @Test
+    fun `a rolled log this user may not open is followed by a file only its owner may read`() {
+        if (!hasModes) return
+        makeLog(0b110_100_100)
+        file.moveTo(rolled(1)).assertSuccess()
+        val sink = sink()
+        val real = sink.rollCalls
+        sink.rollCalls = object : RollCalls by real {
+            override fun openRolled() = Err(FileError.WriteFailed(rolled(1), SystemCause.Denied, null))
+        }
+
+        sink.log()
+        sink.close().assertSuccess()
+
+        assertEquals(listOf("rw-------", "rw-r--r--"), listOf(file, rolled(1)).map(::mode))
+    }
+
+    @Test
     fun `a file others may read is made for its owner alone first`() {
         if (!hasModes) return
         makeLog(0b110_100_000)
