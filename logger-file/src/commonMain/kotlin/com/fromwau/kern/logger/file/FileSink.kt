@@ -495,7 +495,7 @@ public class FileSink(
         if (limit == null) return null
         // Anything but a file there is no log that was rolled.
         val rolled = rollCalls.info(number = 1).getOrNull()?.takeIf { it.type == FileType.Regular }
-        // Its file tells the group too, but may not be this user's to open.
+        // Only the open file tells its group and its access control list, and it may not be this user's to open.
         return rolled?.permissions?.let { rollCalls.openRolled().getOrNull()?.use { it.access() } ?: FileAccess(it) }
     }
 

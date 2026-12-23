@@ -5,6 +5,7 @@ import com.fromwau.kern.fs.AppendState
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileInfo
 import com.fromwau.kern.fs.FileLock
+import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.fileKeyOrNull
 import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.list
@@ -94,24 +95,28 @@ private class LoadingThread : Thread(null, null, "kern-logger-file-loading", LOA
     }
 }
 
-/** Writes, rolls, reopens and fails with sinks of its own, whose files are [OWN_FILE] and names that cannot be made. */
-private fun rehearse() {
-    val own = Path("$OWN_FOLDER/$OWN_FILE")
-    // An open makes a file that is missing, so there is none without this one.
-    if (own.info().getOrNull() == null) return
+/**
+ * Writes, rolls, reopens and fails with sinks of its own, whose files are [OWN_FILE] in [folder] and names that cannot
+ * be made there.
+ */
+internal fun rehearse(folder: String = OWN_FOLDER) {
+    val own = Path("$folder/$OWN_FILE")
+    // Only a real one is empty and yet has something to read. In an ordinary folder the opens below would make files.
+    val found = own.info().getOrNull() ?: return
+    if (found.type != FileType.Regular || found.size != 0L) return
+    if (Files.readAllBytes(Paths.get("$folder/$OWN_FILE")).isEmpty()) return
     // What a move and a missing log need, as nothing is moved here.
     val _ = StandardCopyOption.ATOMIC_MOVE
     val _ = HostOs.Other
     val _ = own.list()
-    val _ = Files.readAllBytes(Paths.get("$OWN_FOLDER/$OWN_FILE"))
-    val _ = fileKeyOrNull(Path("$OWN_FOLDER/log"))
-    val _ = Path("$OWN_FOLDER/log").openAppend()
+    val _ = fileKeyOrNull(Path("$folder/log"))
+    val _ = Path("$folder/log").openAppend()
     exercise(FileSink(own, rolling = EVERY_LINE)) {
         own.tryLockOwnerOnly().onSuccess { it.close() }
         own.tryLock()
     }
     exercise(FileSink(own / "log"))
-    val writer = Path(OWN_FOLDER).writer(create = false).getOrNull() ?: return
+    val writer = Path(folder).writer(create = false).getOrNull() ?: return
     writer.use {
         exercise(FileSink(it, OWN_FILE, LogFormat.JSON, rolling = EVERY_LINE)) {
             it.tryLockOwnerOnly(OWN_FILE).onSuccess { lock -> lock.close() }

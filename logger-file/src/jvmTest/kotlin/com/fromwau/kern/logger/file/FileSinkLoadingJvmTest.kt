@@ -1,6 +1,8 @@
 package com.fromwau.kern.logger.file
 
 import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.permissions
+import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.logger.SinkConfig
@@ -155,6 +157,21 @@ class FileSinkLoadingJvmTest {
                 ends.mapValues { it.value.lines().lastOrNull { line -> line.startsWith("worked") } ?: it.value },
                 kind,
             )
+        }
+    }
+
+    @Test
+    fun `where proc is an ordinary folder loading changes nothing in it`() {
+        val folder = File("$dir")
+        for (content in listOf("java\n", "")) {
+            val comm = File(folder, "comm").apply { writeText(content) }
+            Path("$comm").chmod(0b110_100_100).assertSuccess()
+
+            rehearse("$dir")
+
+            assertEquals(listOf("comm"), folder.list().orEmpty().toList())
+            assertEquals(content, comm.readText())
+            assertEquals("rw-r--r--", Path("$comm").permissions().assertSuccess().toString())
         }
     }
 

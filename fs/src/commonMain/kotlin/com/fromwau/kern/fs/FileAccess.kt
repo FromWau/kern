@@ -13,7 +13,11 @@ public class FileAccess internal constructor(
     /** The access control list the file has beside them, on Linux and Android; null for none. */
     internal val list: AccessList? = null,
 ) {
-    public constructor(permissions: Permissions) : this(permissions, group = null)
+    /**
+     * What is known of a file that cannot be opened. It may have a list no one sees, so a file made in place of it lets
+     * in its owner alone.
+     */
+    public constructor(permissions: Permissions) : this(permissions, group = null, unreadAccessList)
 }
 
 /** An [AppendFile] that tells and changes who may reach the file it has open, whatever its path leads to by now. */
