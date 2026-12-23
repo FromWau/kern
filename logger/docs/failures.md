@@ -224,6 +224,8 @@ a class that first loads without room can stay broken until the process ends. Wh
 - On the JVM and Android it needs 8 MB of free memory for a moment, or it throws an `OutOfMemoryError`. A thread of the
   logger's then loads all that a logger and its sinks need, except a `FileSink`, so that a memory which fills up later
   breaks none of it. The call waits for that, as a rule two or three tenths of a second and at most 5 seconds.
+- If that makes your app start too slowly, touch `Log` once on a background thread as the app starts. Your main thread
+  then waits only if it logs before that is done.
 - Where the stack is small or nearly full there, it throws a `StackOverflowError` with less than about 25 KB left, or
   while the caller holds a lock that the loading needs.
 - On JS and Wasm it throws when less than about a tenth of the stack is left.
@@ -233,9 +235,11 @@ a class that first loads without room can stay broken until the process ends. Wh
 - `Log` itself on the JVM and Android, in rare cases, when hardly more than those 8 MB are free at its very first use or
   other threads keep filling the memory during it. Each use of it then throws.
 - `LogFormat`, and with it every logger, when code names it on a full stack before the program has made any logger.
+- A class of `kotlin.time` that your program first used on a full stack or memory before it made any logger. On the JVM
+  and Android entries then carry the year 1970, or no logger can be made and each use of `Log` throws. On JS, where a
+  logger loads nothing ahead, nothing can be logged any more.
 - A class of a sink, of your message block, of a library or of the JDK that first loads just then, which the logger
-  cannot mend. A sink that needs it fails on every entry and says so in `health.lastError`. Where that class is of
-  `kotlin.time`, entries on the JVM and Android carry the year 1970, and on JS nothing can be logged any more.
+  cannot mend. A sink that needs it fails on every entry and says so in `health.lastError`.
   A `FileSink` loads all it needs as it is made, which takes a few tenths of a second for the first of a program. So it
   can break this way only where it was made without 8 MB of free memory, or on a system without `/proc`.
 - The thread of the coroutine library that ends every `delay` and `withTimeout` of a program on the JVM or Android.

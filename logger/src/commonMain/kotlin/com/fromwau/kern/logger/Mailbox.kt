@@ -25,6 +25,9 @@ internal class Mailbox<T : Any> {
     /**
      * Waits for a letter, and leaves it here if the wait fails or is cancelled. Only one waits at a time: a second
      * fails with an IllegalStateException, and one that is cancelled gives up its place and takes nobody else's.
+     *
+     * A letter taken just as a `withTimeoutOrNull` around this ends is gone, as that returns null. That is harmless in
+     * `InstalledSink.gather`, after which the worker looks at the queue anyway.
      */
     suspend fun take(): T {
         while (true) {
