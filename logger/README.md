@@ -332,6 +332,7 @@ Log.configure { it.copy(sinks = it.sinks + redacted) }
 - Return null to skip the entry for this sink. That is no loss: it is not counted as dropped.
 - When the function throws, the entry is not sent, so nothing you meant to remove gets out. It counts as dropped, and
   the throw is written with its stack trace to standard error and to the other sinks, once for each kind of exception.
+  So keep what you remove out of the exception's own text.
 - An exception carries text of its own, and so does a typed error. To keep personal data out, change
   `entry.throwable` and `entry.error` too.
 - It runs on the sink's worker, once per entry, so it may block and your log call does not wait for it. An entry it logs

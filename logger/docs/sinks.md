@@ -35,7 +35,8 @@ A removed sink takes no further entries. It writes what it had queued and is the
 
 - A removed sink that keeps failing under `Retry` gives up after five seconds. It counts what it had left as dropped.
 - A removed sink is abandoned when one call into it, a `write` or its `close()`, runs for five seconds without
-  returning. [A write that hangs](your-own-sink.md#a-write-that-hangs) explains this.
+  returning, or longer for a [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) with a longer `timeout`.
+  [A write that hangs](your-own-sink.md#a-write-that-hangs) explains this.
 - A sink added back takes the `config` it is given then. That holds while it still drains, and after it was closed or
   abandoned.
 

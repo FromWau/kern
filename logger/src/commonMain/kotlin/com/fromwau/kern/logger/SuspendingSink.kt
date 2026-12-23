@@ -63,7 +63,8 @@ public interface SuspendingSink : CheckedSink {
  *   [Duration.ZERO] sends what is queued as soon as the call before has ended.
  * @param timeout how long one call may take. Then it is cancelled and counts as failed with [SendTimedOut]. The
  *   destination may have taken the entries all the same, so a retry can send them twice. Code that blocks its thread
- *   cannot be cancelled. A removed sink is let go of when one call takes five seconds, whatever this says.
+ *   cannot be cancelled. A removed sink is let go of when one call takes five seconds, or a second longer than this if
+ *   that is more.
  * @param send sends the entries it is given, the oldest first, with the sink's current settings. One call at a time,
  *   on the sink's own worker, so it may also block. It is also handed the logger's warnings about entries this sink
  *   dropped, whatever its level and tags. Return an error, or throw, and [onFailure] decides what happens to all of

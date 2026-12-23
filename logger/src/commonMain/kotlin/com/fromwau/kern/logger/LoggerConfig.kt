@@ -38,11 +38,14 @@ public data class LoggerConfig(
  * @param transform returns the entry the sink is to write, or null to skip it, which counts as no loss; null for no
  *   change. It runs on the sink's worker, one entry at a time and once per entry, however often the sink retries it,
  *   so it may block. It sees each entry the sink's level takes, by the level and tag it was logged with, those already
- *   queued when you set it included, but not the logger's warnings about entries this sink dropped. An entry it logs
- *   goes to every other sink, never back to this one. When it throws, the entry is not sent, so nothing you meant to
- *   remove gets out: it counts as dropped, and the throw is logged with its stack trace, once per exception class. A
- *   throwable's own text is not in [LogEntry.message]: replace [LogEntry.throwable] and [LogEntry.error] too when they
- *   may hold what you remove.
+ *   queued when you set it included, but neither those of a write that failed and waits for its retry, which are sent
+ *   again unchanged, nor the logger's warnings about entries this sink dropped. An entry it logs goes to every other
+ *   sink, never back to this one. When two sinks have one that logs, each entry of one makes the other log again,
+ *   without end: turn the tag it logs under off for one of them. When it throws, the entry is not sent, so nothing you
+ *   meant to remove gets out: it counts as dropped, and the throw is logged with its stack trace, once per exception
+ *   class. That text goes to standard error and the other sinks, so put nothing you remove in it. A throwable's own
+ *   text is not in [LogEntry.message]: replace [LogEntry.throwable] and [LogEntry.error] too when they may hold what
+ *   you remove.
  */
 public data class ConfiguredSink(
     val sink: LogSink,

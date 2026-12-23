@@ -12,9 +12,9 @@ A sink that talks to a disk or a network can get stuck in one call.
 The logger never interrupts a write. While the sink is configured, it never times one out either. A call that hangs
 holds up that sink's queue. Every flush or close waits for it until its own timeout.
 
-A sink you removed with `configure` gets five seconds per call, a `write` or its `close()`. Once one call has run for
-five seconds without returning, the sink is `Abandoned`. That holds whether the call started before or after the
-removal. Then:
+A sink you removed with `configure` gets five seconds per call: a `write`, its `close()`, or one run of
+[the function for its entries](sinks.md#a-function-for-a-sinks-entries). Once one call has run for five seconds
+without returning, the sink is `Abandoned`. That holds whether the call started before or after the removal. Then:
 
 - The entries in that call and those still queued count as lost under its name.
 - No flush or close waits for it from then on. A flush or close already waiting stops waiting for it at that moment.
@@ -72,7 +72,8 @@ have taken the entries all the same, so under `Retry` it can get them twice.
 
 - Code that blocks its thread cannot be cancelled. It holds up this sink, as [a write that hangs](#a-write-that-hangs)
   does, but no close past its own timeout.
-- A removed sink is let go of once one call has run for five seconds, also when `timeout` is longer.
+- A removed sink is let go of once one call has run for five seconds, or a second longer than `timeout` if that is more.
+  So a call that can be cancelled is cancelled first.
 
 **When the client logs** through a dispatcher of its own, see [A sink that logs](#a-sink-that-logs).
 
@@ -121,6 +122,8 @@ class UploadSink(private val client: UploadClient) : LogSink {
 ## A sink that logs
 
 An entry a sink logs from inside its `write`, on the thread of that call, goes to the other sinks and never back to
-itself. The logger cannot tell that for a client that logs from threads or a dispatcher of its own, nor for two sinks
-that log into each other. Each entry then makes a new one, without end. Set the level of that client's tag to `OFF` in
-this sink's `tags`, as [`logger-slf4j`](../../logger-slf4j/README.md#sinks-that-send-over-the-network) shows.
+itself. The same goes for the [function for its entries](sinks.md#a-function-for-a-sinks-entries). The logger cannot
+tell that for a client that logs from threads or a dispatcher of its own, nor for two sinks that log into each other,
+in their calls or in their functions. Each entry then makes a new one, without end. Set the level of the tag they log
+under to `OFF` in the `tags` of one of the sinks, as
+[`logger-slf4j`](../../logger-slf4j/README.md#sinks-that-send-over-the-network) shows for a client.
