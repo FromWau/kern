@@ -10,6 +10,7 @@ import java.net.URLClassLoader
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -93,12 +94,33 @@ internal object OverflowingProgram {
  * else used the logger or, for some, `kotlin.time`. It then prints what no longer works.
  */
 internal object FirstUseProgram {
-    enum class First(val isConfiguredBefore: Boolean, val run: () -> Unit) {
+    enum class First(
+        val isConfiguredBefore: Boolean,
+        val run: () -> Unit,
+        val before: () -> Unit = {},
+    ) {
         ENTRY(isConfiguredBefore = true, { Log.tag("app").e { "deep" } }),
         THROWING_MESSAGE(isConfiguredBefore = true, { Log.tag("app").e { throw IllegalStateException() } }),
         LOG(isConfiguredBefore = false, { Log.tag("app").e { "deep" } }),
         CONFIGURE(isConfiguredBefore = false, { Log.configure { it }.assertSuccess() }),
+        LOG_AFTER_ANOTHER_LOGGER(isConfiguredBefore = false, { Log.tag("app").e { "deep" } }, ::useAnotherLogger),
+        SINK(isConfiguredBefore = false, { val _ = StdoutSink() }),
+        PLATFORM_SINK(isConfiguredBefore = false, { val _ = PlatformSink() }),
+        LINE_RENDERER(isConfiguredBefore = false, { val _ = lineRenderer(ownFormat) }),
+        TEXT_LINE(isConfiguredBefore = true, { val _ = LogFormat.TEXT.render(sample) }),
+        JSON_LINE(isConfiguredBefore = true, { val _ = LogFormat.JSON.render(sample) }),
         CLOCK(isConfiguredBefore = false, { val _ = Clock.System.now() }),
+    }
+
+    private val sample =
+        LogEntry(Clock.System.now(), "app", LogLevel.INFO, "sample", mapOf("count" to 1), IllegalStateException())
+
+    private val ownFormat = LogFormat { it.message }
+
+    private fun useAnotherLogger() {
+        val own = Logger()
+        own.tag("own").i { "own" }
+        val _ = own.close()
     }
 
     private val written = CopyOnWriteArrayList<String>()
@@ -124,6 +146,7 @@ internal object FirstUseProgram {
     @JvmStatic
     fun main(args: Array<String>) {
         val first = First.valueOf(args[0])
+        first.before()
         if (first.isConfiguredBefore) configure()
         val deep = Thread(
             null,
@@ -156,6 +179,8 @@ internal object FirstUseProgram {
             expect("the entries: ${written.takeLast(3)}") {
                 written.takeLast(3).first() == "after" && written.last() == "<message threw IllegalStateException>"
             }
+            expect("a text line") { "sample" in LogFormat.TEXT.render(sample) }
+            expect("a JSON line") { "sample" in LogFormat.JSON.render(sample) }
             expect("close") { Log.close().let { true } }
         }
         println(if (broken.isEmpty()) "fine" else "$broken")
@@ -165,7 +190,7 @@ internal object FirstUseProgram {
 
 /** A program whose first use of the logger, or of what it is told, is on a thread with a small stack. */
 internal object SmallStackProgram {
-    enum class First { LOG, ENTRY, THROWING_MESSAGE }
+    enum class First(val threads: Int = 1) { LOG, LOG_ON_SEVERAL_THREADS(threads = 8), ENTRY, THROWING_MESSAGE }
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -178,32 +203,113 @@ internal object SmallStackProgram {
             }
             Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
         }
-        if (first != First.LOG) configure()
+        val isLogFirst = first == First.LOG || first == First.LOG_ON_SEVERAL_THREADS
+        if (!isLogFirst) configure()
         if (first == First.THROWING_MESSAGE) Log.tag("app").e { "before" }
-        var thrown: Throwable? = null
-        val small = Thread(
-            null,
-            {
-                try {
-                    Log.tag("app").e { if (first == First.THROWING_MESSAGE) error("broken") else "small" }
-                } catch (e: Throwable) {
-                    thrown = e
-                }
-            },
-            "small",
-            args[1].toLong(),
-        )
-        small.start()
-        small.join(20_000)
-        if (first == First.LOG) {
+        val thrown = CopyOnWriteArrayList<Throwable>()
+        val threads = List(first.threads) {
+            Thread(
+                null,
+                {
+                    try {
+                        Log.tag("app").e { if (first == First.THROWING_MESSAGE) error("broken") else "small" }
+                    } catch (e: Throwable) {
+                        thrown += e
+                    }
+                },
+                "small",
+                args[1].toLong(),
+            )
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join(20_000) }
+        if (isLogFirst) {
             configure()
             Log.tag("app").e { "small" }
         }
         val flushed = Log.flush()
         val expected = if (first == First.THROWING_MESSAGE) "<message threw IllegalStateException>" else "small"
-        val isFine = thrown == null && flushed == Ok(Flushed.FullyWritten) && written.lastOrNull() == expected
+        val isFine = thrown.isEmpty() && threads.none { it.isAlive } && flushed == Ok(Flushed.FullyWritten) &&
+            written.lastOrNull() == expected
         println(if (isFine) "fine" else "threw $thrown, $flushed, wrote $written")
         exitProcess(0)
+    }
+}
+
+/**
+ * A program in which one thread is still making the first logger when another, whose stack overflows, makes a sink. Its
+ * class loader has the first thread wait for the second right before [HELD].
+ */
+internal object HalfMadeLoggerProgram {
+    /** Loads after the making of a logger began and before its sink does. */
+    private const val HELD = "com.fromwau.kern.logger.TaskFailures"
+
+    private class Holding(urls: Array<URL>) : URLClassLoader(urls, getPlatformClassLoader()) {
+        private val isHeld = AtomicBoolean(false)
+
+        override fun findClass(name: String): Class<*> {
+            if (name == HELD && isHeld.compareAndSet(false, true)) {
+                val _ = loadClass(Inside::class.java.name).getMethod("overflow").invoke(null)
+            }
+            return super.findClass(name)
+        }
+
+        private companion object {
+            init {
+                // Otherwise the other thread waits for a lock this loader's first thread holds.
+                val _ = registerAsParallelCapable()
+            }
+        }
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val urls = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
+        val _ = Holding(urls.toTypedArray()).loadClass(Inside::class.java.name).getMethod("run").invoke(null)
+    }
+
+    object Inside {
+        private var isOver = false
+
+        private fun recurse(): Int = try {
+            recurse() + 1
+        } catch (e: StackOverflowError) {
+            try {
+                val _ = PlatformSink()
+            } catch (_: Throwable) {
+            }
+            throw e
+        }
+
+        @JvmStatic
+        fun overflow() {
+            val deep = Thread(
+                null,
+                {
+                    try {
+                        val _ = recurse()
+                    } catch (_: StackOverflowError) {
+                    }
+                },
+                "deep",
+                250_000,
+            )
+            deep.start()
+            deep.join(20_000)
+            isOver = !deep.isAlive
+        }
+
+        @JvmStatic
+        fun run() {
+            val result = try {
+                Log.tag("app").i { "after" }
+                "over: $isOver, ${Log.flush()}"
+            } catch (e: Throwable) {
+                "over: $isOver, threw $e"
+            }
+            println(if (result == "over: true, ${Ok(Flushed.FullyWritten)}") "fine" else result)
+            exitProcess(0)
+        }
     }
 }
 
@@ -212,14 +318,27 @@ internal object SmallStackProgram {
  * it uses the logger first: whatever another thread loads for it has to wait for that lock.
  */
 internal object LockedLoaderProgram {
+    enum class Then { USE_LATER, RETURN }
+
     private class OneAtATime(urls: Array<URL>) : URLClassLoader(urls, getPlatformClassLoader())
 
     @JvmStatic
     fun main(args: Array<String>) {
         val urls = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
         val loader = OneAtATime(urls.toTypedArray())
-        val run = loader.loadClass(Inside::class.java.name).getMethod("run", Any::class.java, String::class.java)
-        val _ = run.invoke(null, loader, args[0])
+        val method = if (args[0] == Then.USE_LATER.name) "run" else "holdForGood"
+        val inside = loader.loadClass(Inside::class.java.name).getMethod(method, Any::class.java, String::class.java)
+        val _ = inside.invoke(null, loader, args[1])
+        if (method == "holdForGood") returnWhileLoading()
+    }
+
+    private fun returnWhileLoading() {
+        var tries = 0
+        while (Thread.getAllStackTraces().keys.none { it.name == "kern-logger-loading" } && tries < 400) {
+            tries++
+            Thread.sleep(10)
+        }
+        println(if (tries < 400) "fine" else "nothing was loading")
     }
 
     object Inside {
@@ -257,6 +376,29 @@ internal object LockedLoaderProgram {
             println(if (isFine) "fine" else "threw $thrown, then $flushed")
             exitProcess(0)
         }
+
+        @JvmStatic
+        fun holdForGood(
+            lock: Any,
+            stack: String,
+        ) {
+            val holder = Thread(
+                null,
+                {
+                    synchronized(lock) {
+                        try {
+                            Log.tag("app").i { "locked" }
+                        } catch (_: StackOverflowError) {
+                        }
+                        Thread.sleep(Long.MAX_VALUE)
+                    }
+                },
+                "holder",
+                stack.toLong(),
+            )
+            holder.isDaemon = true
+            holder.start()
+        }
     }
 }
 
@@ -285,9 +427,24 @@ class ColdStackOverflowJvmTest {
 
     @Test
     fun `a first use that holds a lock the loading needs throws in time and a later use works`() {
-        val program = listOf(LockedLoaderProgram::class.java.name, "${SMALL_STACKS.first()}")
+        val program = lockedLoader(LockedLoaderProgram.Then.USE_LATER)
         assertEquals(mapOf(program to "fine"), lastLinesOf(listOf(program)))
     }
+
+    @Test
+    fun `a program ends while a thread still loads the logger`() {
+        val program = lockedLoader(LockedLoaderProgram.Then.RETURN)
+        assertEquals(mapOf(program to "fine"), lastLinesOf(listOf(program)))
+    }
+
+    @Test
+    fun `an overflow while another thread makes the first logger breaks neither`() {
+        val program = listOf(HalfMadeLoggerProgram::class.java.name)
+        assertEquals(mapOf(program to "fine"), lastLinesOf(listOf(program)))
+    }
+
+    private fun lockedLoader(then: LockedLoaderProgram.Then) =
+        listOf(LockedLoaderProgram::class.java.name, then.name, "${SMALL_STACKS.first()}")
 
     /** Runs each of [programs], a main class and its arguments, in a JVM of its own, a few at a time. */
     private fun lastLinesOf(programs: List<List<String>>): Map<List<String>, String> =

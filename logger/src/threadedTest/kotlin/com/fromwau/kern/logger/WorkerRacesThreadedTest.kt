@@ -9,6 +9,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -91,12 +92,16 @@ class WorkerRacesThreadedTest {
             onClose = { hold() },
         )
         val installed = logger.addOrFail(sink)
+        val isRetryAwaited = atomic(false)
         installed.beforeCloseCall = {
             log.i { "waits" }
-            runBlockingOrNull { eventually { installed.health.value.failures == 1L && installed.isAsleep } }
+            isRetryAwaited.value = null != runBlockingOrNull {
+                eventually { installed.health.value.failures == 1L && installed.isAsleep }
+            }
         }
         val closed = async(Dispatchers.Default) { installed.close(300.milliseconds) }
         eventually { reached.value }
+        assertTrue(isRetryAwaited.value, "the batch was not waiting for its retry")
         val _ = closed.await()
 
         logger.removeOrFail(sink)

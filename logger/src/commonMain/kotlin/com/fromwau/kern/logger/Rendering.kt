@@ -1,6 +1,5 @@
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.terminal.escapeControls
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.takeWhole
 import com.fromwau.kern.text.wellFormed
@@ -23,9 +22,6 @@ private const val TAG_COLUMN = 35
 /** How much of its message an entry keeps that could not be rendered, as for want of memory for all of it. */
 private const val REDUCED_CHARS = 1_000
 
-/** Starts every line of a text entry after its first, so a line that starts at the margin starts an entry. */
-private const val INDENT = "    "
-
 // Defaults are dropped from the output, so an entry without fields or a throwable stays a short line.
 private val json = Json
 
@@ -47,13 +43,19 @@ private data class JsonLine(
 internal object TextFormat : LogFormat {
     private val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
 
-    override fun render(entry: LogEntry): String = entry.toTextLine(localClock)
+    override fun render(entry: LogEntry): String {
+        if (!hasRendered) renderSample()
+        return entry.toTextLine(localClock)
+    }
 
     override fun toString(): String = "TEXT"
 }
 
 internal object JsonFormat : LogFormat {
-    override fun render(entry: LogEntry): String = entry.toJsonLine()
+    override fun render(entry: LogEntry): String {
+        if (!hasRendered) renderSample()
+        return entry.toJsonLine()
+    }
 
     override fun toString(): String = "JSON"
 }
@@ -127,16 +129,6 @@ private fun LogEntry.escapedBody(): String = buildString {
         append(it.safeStackTrace().escapedLines().trimEnd('\n'))
     }
 }
-
-/** Text of several lines with every control code but its line breaks and tabs escaped. */
-internal fun String.escapedLines(): String =
-    // Windows ends a line with both, the JVM there each line of a stack trace too.
-    replace("\r\n", "\n").escaped(keepLayout = true)
-
-internal fun String.indented(): String = replace("\n", "\n$INDENT")
-
-// Lone surrogates go first: escapeControls() would spell each as the three octal bytes of a replacement character.
-private fun String.escaped(keepLayout: Boolean = false): String = wellFormed().escapeControls(keepLayout)
 
 /** The message, fields and error, then the stack trace on the lines below, for a log that keeps its entries apart. */
 internal fun LogEntry.body(): String = orReduced {
