@@ -6,12 +6,15 @@ package com.fromwau.kern.logger
  * lambda:
  *
  * ```kotlin
+ * import com.fromwau.kern.terminal.escapeControls   // needs the dependency com.fromwau.kern:terminal
+ *
  * val short = LogFormat { entry -> "${entry.level} ${entry.message.escapeControls()}" }
  * ```
  *
- * The line breaks in a format of your own are yours: the sink adds one after the line and changes nothing in it. Put
- * text you do not control through [com.fromwau.kern.terminal.escapeControls], or a line break in it starts a line that
- * reads like another entry. [SinkConfig.timestamp] and [ColorMode] have no effect on such a format.
+ * The line breaks in a format of your own are yours: the sink adds one after the line and changes nothing in it. Keep
+ * [com.fromwau.kern.terminal.escapeControls] around text you do not control, or a line break in it starts a line that
+ * reads like another entry. The line holds only what you put in it, so write [LogEntry.fields], [LogEntry.throwable]
+ * and [LogEntry.error] too, or they are lost. [SinkConfig.timestamp] and [ColorMode] have no effect on such a format.
  *
  * A sink runs it on its own worker, so a format that several sinks share may run on several threads at once. When it
  * throws, the sink writes that entry as [TEXT], and reports the throw with its stack trace to standard error and to

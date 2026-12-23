@@ -74,14 +74,24 @@ the `MDC`, [read it in the block](fields.md#fields-from-the-mdc).
 
 ## A pattern as code
 
-There is no pattern language. A `LogFormat` builds the line instead:
+There is no pattern language. A `LogFormat` builds the line instead. The example needs
+`implementation("com.fromwau.kern:terminal:$kernVersion")` in your build, for `escapeControls()`:
 
 ```kotlin
+import com.fromwau.kern.terminal.escapeControls
+
 val line = LogFormat { entry ->
     val fields = entry.fields.entries.joinToString("") { (val key, val value) -> " $key=$value" }
-    "${entry.timestamp} [${entry.level}] ${entry.tag}: ${entry.message}$fields".escapeControls()
+    val error = entry.error?.let { " error=$it" }.orEmpty()
+    val first = "${entry.timestamp} [${entry.level}] ${entry.tag}: ${entry.message}$fields$error".escapeControls()
+    val trace = entry.throwable?.stackTraceToString()?.trimEnd()?.escapeControls(keepLayout = true)
+    if (trace == null) first else "$first\n${trace.prependIndent("    ")}"
 }
 ```
+
+- Logback adds the stack trace by itself. Here nothing you leave out is written, so keep `throwable` and `error`.
+- Keep `escapeControls()` too. It stops a line break in a message or an exception from starting a line that looks like
+  another entry.
 
 It runs on the sink's worker, so it cannot ask for the thread that logged. Add that as a field where you need it:
 
