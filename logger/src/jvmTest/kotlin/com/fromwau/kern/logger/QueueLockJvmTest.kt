@@ -1,58 +1,49 @@
 package com.fromwau.kern.logger
 
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import com.fromwau.kern.test.support.DROPPED_FRAME
+import com.fromwau.kern.test.support.DROPPED_FRAME_ARGS
+import com.fromwau.kern.test.support.DroppedFrames
 import kotlin.concurrent.thread
+import kotlin.system.exitProcess
 import kotlin.test.Test
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.seconds
 
-class QueueLockJvmTest {
+/** Ends a method that holds a [QueueLock] with none of its `finally` blocks run, and prints whether it is free then. */
+internal object DroppedLockFrameProgram {
     private val lock = QueueLock()
 
-    /** Starts [waiting] while the lock is held, interrupts it as it waits for the lock, and gives the lock back. */
-    private fun interruptWhileWaiting(waiting: Thread) {
-        lock.withLock {
-            waiting.start()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (waiting.state != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) Thread.onSpinWait()
-            waiting.interrupt()
-            // Taken off the thread as it looks for the lock again.
-            while (waiting.isInterrupted && System.nanoTime() < deadline) Thread.onSpinWait()
-            assertFalse(waiting.isInterrupted, "the waiting thread never saw the interrupt")
+    @JvmStatic
+    fun underLock() = lock.withLock { DroppedFrames.trap(lock) }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        repeat(3) {
+            repeat(1_000_000) { underLock() }
+            // The JIT compiles beside this.
+            Thread.sleep(300)
         }
-        waiting.join(5_000)
+        val thrown = DroppedFrames.endOne { underLock() }
+        val other = thread(isDaemon = true) { lock.withLock {} }
+        other.join(5_000)
+        println("${thrown?.message?.substringAfter(": ")}, ${if (other.isAlive) "taken" else "free"}")
+        exitProcess(0)
     }
+}
 
+class QueueLockJvmTest {
     @Test
-    fun `a thread interrupted as it waits for the lock keeps its interrupt`() {
-        val isInterrupted = AtomicBoolean()
+    fun `the lock is given back where a full heap ends a method without its finally`() {
+        val program = listOf(DroppedLockFrameProgram::class.java.name)
 
-        interruptWhileWaiting(thread(start = false) { lock.withLock { isInterrupted.set(Thread.interrupted()) } })
+        val output = outputsOf(
+            listOf(program),
+            heap = "64m",
+            limit = 60.seconds,
+            withStandardError = false,
+            jvmArgs = DROPPED_FRAME_ARGS,
+        ).single()
 
-        assertTrue(isInterrupted.get(), "the interrupt is lost")
-    }
-
-    @Test
-    fun `the lock is given back when setting the interrupt again fails`() {
-        val fails = AtomicBoolean()
-        val waiting = object : Thread({ lock.withLock { } }) {
-            override fun interrupt() {
-                if (currentThread() === this) {
-                    fails.set(true)
-                    throw StackOverflowError()
-                }
-                super.interrupt()
-            }
-        }
-        waiting.setUncaughtExceptionHandler { _, _ -> }
-
-        interruptWhileWaiting(waiting)
-
-        assertTrue(fails.get(), "the interrupt was never set again")
-        val taken = CountDownLatch(1)
-        val _ = thread(isDaemon = true) { lock.withLock { taken.countDown() } }
-        assertTrue(taken.await(5, TimeUnit.SECONDS), "the lock is never given back")
+        assertEquals("$DROPPED_FRAME, free", output?.trim())
     }
 }

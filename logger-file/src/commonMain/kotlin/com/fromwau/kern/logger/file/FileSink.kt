@@ -40,8 +40,8 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 
 /** How long a [FileSink] trusts that its path still names the file it has open. */
 internal val FILE_CHECK_INTERVAL: Duration = 100.milliseconds
@@ -172,8 +172,9 @@ public class FileSink(
 
     private val limit: Rolling? = rolling?.takeIf { it.problem == null }
 
-    // One FileSink may be in two loggers, each with its own worker.
-    private val lock = reentrantLock()
+    // One FileSink may be in two loggers, each with its own worker. Both locks are monitors on the JVM, as a full heap
+    // there can end a write without its finally: any other lock then stays taken, and the sink never writes again.
+    private val lock = SynchronizedObject()
     private val render = lineRenderer(format)
     private var file: AppendFile? = null
 
@@ -220,20 +221,20 @@ public class FileSink(
     // carrying it succeeds or it is given up, so only entries a retry may still bring are here.
     private val landed = HashSet<Landed>()
 
-    // Entries given up while another logger's write held lock, forgotten by whoever holds it next.
-    private val forgetLock = reentrantLock()
+    // Entries given up, forgotten by whoever holds lock next.
+    private val forgetLock = SynchronizedObject()
     private var toForget = ArrayList<LogEntry>()
 
     /** How many entries this sink remembers as put in the file by a write cut short. */
     internal val landedCount: Int
-        get() = lock.withLock {
+        get() = synchronized(lock) {
             forgetGivenUp()
             landed.size
         }
 
-    /** How many entries given up while a write held the sink are still waiting to be forgotten. */
+    /** How many entries given up are still waiting to be forgotten. */
     internal val forgetsWaiting: Int
-        get() = forgetLock.withLock { toForget.size }
+        get() = synchronized(forgetLock) { toForget.size }
 
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> =
         appendLines(listOf(entry), config)
@@ -242,24 +243,15 @@ public class FileSink(
         appendLines(entries, config)
 
     override fun givenUp(entries: List<LogEntry>) {
-        // Never waits for lock, which a write holds through its file I/O however long that hangs.
-        if (!lock.tryLock()) {
-            forgetLock.withLock { toForget.addAll(entries) }
-            return
-        }
-        try {
-            forgetGivenUp()
-            forgetLanded(entries)
-        } finally {
-            lock.unlock()
-        }
+        // Not under lock, which a write holds through its file I/O however long that hangs.
+        synchronized(forgetLock) { toForget.addAll(entries) }
     }
 
     private fun line(entry: LogEntry, config: SinkConfig) =
         Line("${render(entry, config.timestamp)}\n".encodeUtf8(), entry.timestamp, entry)
 
     private fun appendLines(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError> {
-        val failure = lock.withLock {
+        val failure = synchronized(lock) {
             forgetGivenUp()
             forgetKeptAfterQuietSpell()
             // The same entry objects come back only when their batch is retried.
@@ -271,7 +263,7 @@ public class FileSink(
     }
 
     override fun close(): EmptyResult<SinkError> {
-        val failure = lock.withLock {
+        val failure = synchronized(lock) {
             forgetGivenUp()
             forgetKeptAfterQuietSpell()
             val ended = if (cut != null) endCut() else null
@@ -292,7 +284,7 @@ public class FileSink(
     }
 
     private fun forgetGivenUp() {
-        val given = forgetLock.withLock { toForget.takeIf { it.isNotEmpty() }?.also { toForget = ArrayList() } }
+        val given = synchronized(forgetLock) { toForget.takeIf { it.isNotEmpty() }?.also { toForget = ArrayList() } }
         given?.let(::forgetLanded)
     }
 

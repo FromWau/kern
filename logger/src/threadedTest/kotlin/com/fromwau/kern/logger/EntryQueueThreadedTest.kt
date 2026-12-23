@@ -31,6 +31,23 @@ class EntryQueueThreadedTest {
     }
 
     @Test
+    fun `an entry whose wait is over does not pass one that got in line before it`() {
+        val queue = EntryQueue(capacity = 2, drop = DropPolicy.Wait(1.seconds), onDropped = {})
+        val _ = queue.offer(entry("queued"))
+        val _ = queue.offer(entry("queued too"))
+        // A full heap can end the call of an entry in line, so that nobody waits for it.
+        val lost = assertIs<Offered.Waiting>(queue.offer(entry("of a lost call")))
+        val next = assertIs<Offered.Waiting>(queue.offer(entry("next")))
+
+        val _ = queue.awaitRoom(next, TimeSource.Monotonic.markNow() - 2.seconds)
+
+        val taken = generateSequence { queue.take(limit = 1)?.also(queue::settle)?.entries?.single()?.message }
+        assertEquals(listOf("of a lost call", "next"), taken.toList())
+        assertEquals(Offered.Outcome.DroppedFirst, lost.outcome)
+        assertEquals(2L, queue.takeDropped()?.count)
+    }
+
+    @Test
     fun `an entry offered to an ended queue is dropped but not for want of room`() {
         val _ = queue.offer(entry("queued"))
         val waiting = assertIs<Offered.Waiting>(queue.offer(entry("waiting")))

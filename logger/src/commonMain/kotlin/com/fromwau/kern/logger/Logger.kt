@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.job
 import kotlin.concurrent.Volatile
@@ -118,6 +119,9 @@ public class Logger {
         SENT,
         WARNING,
         WRITING,
+        WROTE,
+        WAITING,
+        FOLDING,
         FAILED,
         LOOKED,
         FAILING,
@@ -351,11 +355,24 @@ public class Logger {
         orMendLater {
             previous.retire()
             val _ = endingLists.removeAll { it.hasEnded }
+            if (hasThreads && !previous.hasEnded) endLater(previous)
         }
         orMendLater { publishDraining() }
         orMendLater { forgetReports() }
         if (isMendDue) mend()
         Ok(Unit)
+    }
+
+    /**
+     * Ends the retired [list] after [retireTimeout] whatever its count says. A call is in it for a few steps only, but
+     * on the JVM a full heap can end one without its `finally`, and the count then never gets to zero.
+     */
+    private fun endLater(list: Delivery) {
+        val _ = scope.launchTask(sinkDispatcher()) {
+            delay(retireTimeout)
+            list.isCountOff = true
+            list.endIfRetired()
+        }
     }
 
     /**
@@ -697,11 +714,7 @@ public class Logger {
         var waits: WaitsForRoom? = null
         reports.forEach { waits = holdOrOffer(it, writer, waits) }
         waits = holdOrOffer(LogEntry(time, tag, level, text, kept.withTextKeys(), throwable, error), writer, waits)
-        try {
-            waits?.await()
-        } catch (_: Throwable) {
-            // The queue it waited for counts the entry.
-        }
+        waits?.await()
         // A held entry has not been through the queues yet.
         if (!hasLogged && !isHolding) hasLogged = true
         if (!hasReportedThrow && reports.isNotEmpty()) hasReportedThrow = true
@@ -1108,7 +1121,7 @@ private class Delivery(
     private val senders = AtomicInt(0)
     private val isRetired = AtomicBoolean(false)
 
-    /** Whether a log call failed without leaving, so [senders] never gets to zero. A field, as [Logger.isMendDue] is. */
+    /** Whether a log call ended without leaving, so [senders] never gets to zero. A field, as [Logger.isMendDue] is. */
     @Volatile
     @JvmField
     var isCountOff: Boolean = false

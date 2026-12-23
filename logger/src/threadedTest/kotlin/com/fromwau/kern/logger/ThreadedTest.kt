@@ -1142,6 +1142,25 @@ class ThreadedTest {
     private data class HungSink(val release: Gate, val installed: InstalledSink)
 
     @Test
+    fun `a sink abandoned right after it wrote a line does not count that line as lost`() = runTest {
+        val logger = testLogger(retireTimeout = 50.milliseconds)
+        val release = Gate()
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink)
+        logger.failAt = { if (it == Logger.Step.WROTE) release.await() }
+        logger.tag("app").i { "written" }
+        eventually { sink.messages == listOf("written") }
+
+        logger.removeOrFail(sink)
+        eventually { installed.state.value == SinkState.Done.Abandoned }
+        release.open()
+
+        assertEquals(0, installed.health.value.dropped)
+        assertEquals(0, installed.lostInAll)
+        assertEquals(0, installed.queued)
+    }
+
+    @Test
     fun `a removed sink whose write hangs past the give-up is Abandoned and close reports its entries lost`() =
         runTest {
             val logger = testLogger(retireTimeout = 300.milliseconds)

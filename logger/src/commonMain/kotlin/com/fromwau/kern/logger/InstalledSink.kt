@@ -370,13 +370,7 @@ public class InstalledSink internal constructor(
             val _ = lifeLock.withLock { (life as? Life.Running)?.let { moveTo(it.withCall(null)) } }
             val lost = lock.withLock {
                 retryWaiting = null
-                val batch = queue.unsettledBatch
-                if (batch?.isWritten == true) {
-                    settle(batch)
-                    null
-                } else {
-                    batch?.also { loseAll(it) }
-                }
+                settleOrLose()
             }
             return lost?.size ?: 0
         }
@@ -404,7 +398,9 @@ public class InstalledSink internal constructor(
                 // A failure of the sink itself since then stays, as on JS and Wasm, where a flush writes on its own.
                 publishedHealth.update { health ->
                     if (health.lastError !== failed.error) return@update health
-                    health.copy(failingSince = failed.before.failingSince, lastError = failed.before.lastError)
+                    // Null where a write that got through meanwhile ended the streak.
+                    val since = health.failingSince?.let { failed.before.failingSince }
+                    health.copy(failingSince = since, lastError = failed.before.lastError)
                 }
             }
         }
@@ -552,6 +548,8 @@ public class InstalledSink internal constructor(
     internal fun offer(entry: LogEntry, waits: WaitsForRoom?, mayWait: Boolean): WaitsForRoom? {
         owner.failAt?.invoke(Logger.Step.OFFERING)
         val offered = queue.offer(entry, behindOwn = waits != null && waits.isWaitingFor(this), mayWait)
+        // Asked here rather than in the catch, which would have to load the class first, on what may be a full heap.
+        val caller = offered as? Offered.Waiting
         // The queue has the entry from here on, so a failure costs no more than what mend repairs.
         try {
             when (offered) {
@@ -563,16 +561,37 @@ public class InstalledSink internal constructor(
             }
         } catch (_: Throwable) {
             owner.isMendDue = true
+            if (caller != null) leaveLine(caller)
         }
         return waits
     }
 
-    /** Waits until [caller] has room, or its entry or another is dropped. Counts its entry where that fails. */
+    /** Has the entry of [caller], whose log call cannot wait for room, wait for it no more. Never throws. */
+    internal fun leaveLine(caller: Offered.Waiting) {
+        val outcome = try {
+            queue.leaveLine(caller) ?: return
+        } catch (e: Throwable) {
+            if (caller.isOutOfLine) countFailed(caller.time, e)
+            return
+        }
+        try {
+            offeredWith(outcome)
+        } catch (_: Throwable) {
+            owner.isMendDue = true
+        }
+    }
+
+    /** Runs as a log call is about to wait for room, so a test can fail it there as a full heap does. */
+    internal fun beforeRoomWait() {
+        owner.failAt?.invoke(Logger.Step.WAITING)
+    }
+
+    /** Waits until [caller] has room, or its entry or another is dropped. Where that fails it waits no more. */
     internal fun awaitRoom(caller: Offered.Waiting, start: TimeMark) {
         val outcome = try {
             queue.awaitRoom(caller, start)
         } catch (e: Throwable) {
-            if (caller.isOutOfLine) countFailed(caller.time, e)
+            if (caller.isOutOfLine) countFailed(caller.time, e) else leaveLine(caller)
             return
         }
         offeredWith(outcome)
@@ -611,7 +630,11 @@ public class InstalledSink internal constructor(
 
     /** Whether [foldOverflow] has something to move, read without a lock since every write asks. */
     private val hasUnfolded: Boolean
-        get() = queue.hasDropped || hasFailedCalls
+        get() = queue.hasDropped || hasFailedCalls || notInHealth != 0L
+
+    /** How many of the entries counted as dropped [SinkHealth.dropped] does not show yet. Written under [lock]. */
+    @Volatile
+    private var notInHealth = 0L
 
     private val hasFailedCalls: Boolean
         get() = failedCalls.load() != 0L || failedWithoutRoom != foldedWithoutRoom
@@ -636,7 +659,8 @@ public class InstalledSink internal constructor(
             foldedWithoutRoom = withoutRoom
             countLost(count)
             gap = failed
-            publishedHealth.update { it.copy(dropped = it.dropped + count) }
+            notInHealth += count
+            showDropped()
             count
         }
         if (isDone) owner.keepLateLoss(this)
@@ -1112,11 +1136,7 @@ public class InstalledSink internal constructor(
         }
         owner.failAt?.invoke(Logger.Step.WRITING)
         val error = attempt(call)
-        if (error == null) {
-            batch.isWritten = true
-        } else if (!isAbandoned) {
-            callingSink { failed(error, isWrite = true) }
-        }
+        if (error != null && !isAbandoned) callingSink { failed(error, isWrite = true) }
         if (!endCall(call)) {
             giveUpInSink(batch)
             return true
@@ -1333,7 +1353,7 @@ public class InstalledSink internal constructor(
             val taken = lock.withLock {
                 retryWaiting?.let { takenFromRetry += it }
                 retryWaiting = null
-                queue.unsettledBatch?.also { loseAll(it) }
+                settleOrLose()
             }
             val lost = (taken?.size ?: 0) + queue.end()
             signalProgress()
@@ -1412,11 +1432,15 @@ public class InstalledSink internal constructor(
         if (batches != null) {
             error = writeBatch(batches, if (gapEntry == null) batch.entries else listOf(gapEntry.entry) + batch.entries)
             gapError = error
+            batch.isWritten = error == null
         } else {
             gapError = gapEntry?.let { writeOne(it.entry) }
             val isAbandoned = gapEntry != null && gapError == null && !goOnWith(call, SinkCall.Step.WRITE)
-            error = if (gapError != null || isAbandoned) gapError else writeOne(batch.entries.single())
+            val mayWrite = gapError == null && !isAbandoned
+            error = if (mayWrite) writeOne(batch.entries.single()) else gapError
+            batch.isWritten = mayWrite && error == null
         }
+        owner.failAt?.invoke(Logger.Step.WROTE)
         if (gapEntry != null) gapWritten(gapEntry, gapError)
         error
     }
@@ -1569,12 +1593,25 @@ public class InstalledSink internal constructor(
         foldFailed()
         // Whole under the lock: a reader finding the count already taken waits until health shows it.
         lock.withLock {
-            val dropped = queue.takeDropped() ?: return
+            val before = gap
+            val grown = queue.takeDropped(before)
+            if (grown != null) {
+                gap = grown
+                notInHealth += grown.count - (before?.count ?: 0)
+            }
+            if (notInHealth == 0L) return
             afterOverflowTaken()
-            gap = dropped.plus(gap)
-            publishedHealth.update { it.copy(dropped = it.dropped + dropped.count) }
+            showDropped()
         }
         owner.stillDropping(name)
+    }
+
+    /** Guarded by [lock]: adds [notInHealth] to [SinkHealth.dropped]. Where that fails, the next fold does. */
+    private fun showDropped() {
+        owner.failAt?.invoke(Logger.Step.FOLDING)
+        val count = notInHealth
+        publishedHealth.update { it.copy(dropped = it.dropped + count) }
+        notInHealth = 0
     }
 
     /** [foldOverflow] for a caller of the app's, which must not get what fails here: the next one then moves it. */
@@ -1645,6 +1682,14 @@ public class InstalledSink internal constructor(
     private fun countLost(count: Long) {
         lostSinceReport += count
         lostSinceAdded += count
+    }
+
+    /** Guarded by [lock]: ends what the worker took last, whose sink is called no more for it. Returns it if lost. */
+    private fun settleOrLose(): Batch? {
+        val batch = queue.unsettledBatch ?: return null
+        if (!batch.isWritten) return batch.also { loseAll(it) }
+        settle(batch)
+        return null
     }
 
     private fun settle(batch: Batch) {

@@ -66,7 +66,7 @@ internal sealed interface Offered {
 
     /** In line for room, which [EntryQueue.awaitRoom] waits for. */
     class Waiting(
-        val entry: LogEntry,
+        val node: EntryQueue.Node,
         val thread: ParkableThread,
         val max: Duration,
         val takesBefore: Long,
@@ -76,7 +76,8 @@ internal sealed interface Offered {
             private set
 
         /** When the entry was logged. */
-        val time: Instant = entry.timestamp
+        val time: Instant
+            get() = node.entry.timestamp
 
         /** Whether the wait ended without room, and the entry is not in line any more. */
         var isOutOfLine: Boolean = false
@@ -116,8 +117,8 @@ internal class EntryQueue(
     // Set under lock, cleared without it: every write settles its batch, and the log calls hold the lock often enough.
     private val taken = AtomicReference<Batch?>(null)
 
-    // How many must wait for an offer to wake the worker: one once it found none, a batch while it gathers one, and
-    // zero while it runs.
+    // How many must wait for an offer to wake the worker: one once it found none, a batch while it gathers one,
+    // twice as many each time it was asked to wake and has taken none, and zero while it runs.
     private var wakesAt = 0
     private var isEnded = false
 
@@ -133,8 +134,12 @@ internal class EntryQueue(
     private var isStuck = false
 
     private var droppedCount = 0L
-    private var droppedFrom = Instant.DISTANT_FUTURE
-    private var droppedTo = Instant.DISTANT_PAST
+
+    // Kept, as each read of the constants makes a new one, which a full heap fails.
+    private val distantFuture = Instant.DISTANT_FUTURE
+    private val distantPast = Instant.DISTANT_PAST
+    private var droppedFrom = distantFuture
+    private var droppedTo = distantPast
 
     /** Whether [takeDropped] has something to take, read without the lock since every write asks. */
     @Volatile
@@ -175,7 +180,7 @@ internal class EntryQueue(
             if (waiting < capacity) return add(node)
             val getsInLine = behindOwn || !isStuck && mayWait && callerMayWait()
             if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(node)
-            Offered.Waiting(entry, currentParkableThread(), drop.max, takes).also { callers.addLast(it) }
+            Offered.Waiting(node, currentParkableThread(), drop.max, takes).also { callers.addLast(it) }
         }
     }
 
@@ -186,14 +191,23 @@ internal class EntryQueue(
             lock.withLock {
                 caller.outcome?.let { return it }
                 if (!left.isPositive() || !callerMayWait()) {
-                    callers.remove(caller)
-                    caller.isOutOfLine = true
-                    if (!left.isPositive() && takes == caller.takesBefore) isStuck = true
-                    return replaceWith(Node(caller.entry))
+                    if (!left.isPositive()) {
+                        if (takes == caller.takesBefore) isStuck = true
+                        endWaitsAheadOf(caller)
+                    }
+                    return outOfLine(caller)
                 }
             }
             caller.thread.park(left)
         }
+    }
+
+    /**
+     * Takes [caller], whose log call cannot wait, out of line and queues its entry in place of another, so no later one
+     * of its thread passes it. Null where it is out of line already. Makes no object, as the heap may be full.
+     */
+    fun leaveLine(caller: Offered.Waiting): Offered.Outcome? = lock.withLock {
+        if (caller.isOutOfLine) null else caller.outcome ?: outOfLine(caller)
     }
 
     /** Whether no entry waits. The next offer is then [Offered.ForIdleWorker]. */
@@ -285,7 +299,7 @@ internal class EntryQueue(
         }
         while (true) {
             val caller = callers.firstOrNull() ?: break
-            val outcome = dropAtEnd(caller.entry)
+            val outcome = dropAtEnd(caller.node.entry)
             val _ = callers.removeFirst()
             caller.goOn(outcome)
             dropped++
@@ -293,15 +307,15 @@ internal class EntryQueue(
         dropped
     }
 
-    /** What was dropped since the last call, null for nothing. */
-    fun takeDropped(): Gap? {
+    /** What was dropped since the last call, with [before]; null for nothing. Takes nothing where it throws. */
+    fun takeDropped(before: Gap? = null): Gap? {
         if (!hasDropped) return null
         return lock.withLock {
             if (droppedCount == 0L) return null
-            val dropped = Gap(droppedCount, droppedFrom, droppedTo)
+            val dropped = Gap(droppedCount, droppedFrom, droppedTo).plus(before)
             droppedCount = 0
-            droppedFrom = Instant.DISTANT_FUTURE
-            droppedTo = Instant.DISTANT_PAST
+            droppedFrom = distantFuture
+            droppedTo = distantPast
             hasDropped = false
             dropped
         }
@@ -309,13 +323,34 @@ internal class EntryQueue(
 
     // Everything below runs under lock.
 
+    /**
+     * Ends the wait of whoever got in line before [caller], whose time is over: all may wait equally long, so theirs is
+     * over too. One still in line may be of a log call that a full heap ended, which nobody else ends.
+     */
+    private fun endWaitsAheadOf(caller: Offered.Waiting) {
+        while (true) {
+            val ahead = callers.first()
+            if (ahead === caller) return
+            val outcome = replaceWith(ahead.node)
+            val _ = callers.removeFirst()
+            ahead.goOn(outcome)
+        }
+    }
+
+    private fun outOfLine(caller: Offered.Waiting): Offered.Outcome {
+        callers.remove(caller)
+        caller.isOutOfLine = true
+        return replaceWith(caller.node)
+    }
+
     private fun add(node: Node): Offered.Outcome {
         node.position = newestPosition + 1
         lines[node.entry.level.severity].addLast(node)
         newestPosition++
         waiting++
         if (wakesAt == 0 || waiting < wakesAt) return Offered.Outcome.Queued
-        wakesAt = 0
+        // Asked for again once twice as many wait, as a full heap can end the call that was to wake it.
+        wakesAt = waiting * 2
         return Offered.Outcome.ForIdleWorker
     }
 
@@ -357,7 +392,7 @@ internal class EntryQueue(
     private fun admitCallers() {
         while (waiting < capacity) {
             val caller = callers.firstOrNull() ?: return
-            val outcome = add(Node(caller.entry))
+            val outcome = add(caller.node)
             val _ = callers.removeFirst()
             caller.goOn(outcome)
         }
@@ -401,7 +436,8 @@ internal class EntryQueue(
         return oldest
     }
 
-    private class Node(
+    /** An entry's place in its line. */
+    class Node(
         val entry: LogEntry,
     ) {
         /** Set as it is queued. */
@@ -460,16 +496,24 @@ internal class WaitsForRoom {
     private val waits = mutableListOf<Wait>()
 
     fun add(sink: InstalledSink, caller: Offered.Waiting) {
+        sink.beforeRoomWait()
         waits += Wait(sink, caller)
     }
 
     fun isWaitingFor(sink: InstalledSink): Boolean = waits.any { it.sink === sink }
 
+    /** Never throws. */
     fun await() {
-        val start = TimeSource.Monotonic.markNow()
-        // The shortest first, so none ends late behind a longer one. Those of one sink keep their order.
-        waits.sortBy { it.caller.max }
-        waits.forEach { it.sink.awaitRoom(it.caller, start) }
+        try {
+            waits.first().sink.beforeRoomWait()
+            val start = TimeSource.Monotonic.markNow()
+            // The shortest first, so none ends late behind a longer one. Those of one sink keep their order.
+            waits.sortBy { it.caller.max }
+            waits.forEach { it.sink.awaitRoom(it.caller, start) }
+        } catch (_: Throwable) {
+            // By index, as an iterator is one more object on what may be a full heap.
+            for (index in waits.indices) waits[index].sink.leaveLine(waits[index].caller)
+        }
     }
 }
 

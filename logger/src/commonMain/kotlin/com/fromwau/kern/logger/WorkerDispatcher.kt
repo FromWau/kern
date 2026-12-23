@@ -29,12 +29,18 @@ internal class WorkerDispatcher(
 
     private inner class Piece(private val context: CoroutineContext, private val block: Runnable) : Runnable {
         override fun run() {
+            var writer: InstalledSink? = null
             try {
+                writer = currentWriter
                 block.run()
             } catch (e: Throwable) {
                 stopped(context)
+                currentWriter = writer
                 throw e
             }
+            // On the JVM a full heap can end a call into the sink without its finally. What the app logs later on this
+            // thread, which it shares with the worker, would then never reach the sink.
+            if (currentWriter !== writer) currentWriter = writer
         }
     }
 

@@ -153,6 +153,8 @@ class LoggerLoadingJvmTest {
             val output = runToEnd(javaCommand(LoggerLoadingProgram::class, kind, jvmArgs = jvmArgs)).output
 
             assertContains(output, "ended")
+            // Asked for where an offer has failed for want of memory, which would fail again to load it.
+            assertContains(output.substringBefore(MADE), "${Offered.Waiting::class.java.name} source:")
             assertFalse("did not work" in output, output.lines().firstOrNull { "did not work" in it })
             // Sure to be loaded late, or this found nothing because the JVM words it another way.
             assertContains(output.substringAfter(DONE), Regex("""Initializing 'java/lang/Shutdown' \(0x"""))
