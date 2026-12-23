@@ -85,7 +85,7 @@ internal fun LogEntry.toTextLine(localClock: LocalClock, timestamp: Timestamp = 
     append(' ')
     append(tag.take(TAG_COLUMN).escaped())
     append(" - ")
-    append(escapedBody().replace("\n", "\n$INDENT"))
+    append(escapedBody().indented())
 }
 
 // A JSON escape keeps a lone surrogate exactly, and a JSON reader gets the original string back.
@@ -98,10 +98,16 @@ private fun LogEntry.escapedBody(): String = buildString {
     append(details { it.escaped() })
     throwable?.let {
         append('\n')
-        // The JVM on Windows ends each line of a stack trace with both.
-        append(it.safeStackTrace().replace("\r\n", "\n").trimEnd('\n').escaped(keepLayout = true))
+        append(it.safeStackTrace().escapedLines())
     }
 }
+
+/** A stack trace, or text that ends in one, with every control code but its line breaks and tabs escaped. */
+internal fun String.escapedLines(): String =
+    // The JVM on Windows ends each line of a stack trace with both.
+    replace("\r\n", "\n").trimEnd('\n').escaped(keepLayout = true)
+
+internal fun String.indented(): String = replace("\n", "\n$INDENT")
 
 // Lone surrogates go first: escapeControls() would spell each as the three octal bytes of a replacement character.
 private fun String.escaped(keepLayout: Boolean = false): String = wellFormed().escapeControls(keepLayout)

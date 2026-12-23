@@ -4,8 +4,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 
-/** Writes one line about the logger's own failure where an operator looks first: standard error. */
-internal expect fun reportToStandardError(message: String)
+/** Writes [text] and a line break where an operator looks first: standard error. */
+internal expect fun writeToStandardError(text: String)
+
+/** Writes [message] about the logger's own failure to standard error, as [failureLines] gives it. */
+internal fun reportToStandardError(message: String): Unit = writeToStandardError(failureLines(message))
 
 /** [reportToStandardError], with standard error failing losing this one line: there is nowhere left to report it. */
 internal fun reportToStandardErrorOrDrop(message: String) {

@@ -157,6 +157,10 @@ Android app standard error goes nowhere.
 kern.logger: sink "file:/var/log/app.log" failed: Dropped(error=WriteFailed(path=/var/log/app.log, cause=Denied, exception=/var/log/app.log: Permission denied, at=null))
 ```
 
+What these lines quote, such as the message of an exception or the name of a sink, is escaped and indented as in a
+[text entry](../README.md#line-formats). So it cannot look like a line of its own or steer the terminal, and a
+backslash comes out as two. When the stack or the memory is too full for that, only the start of the line is written.
+
 When the sink threw, the line says `sink "name" threw` and the stack trace follows it. The same goes to every other
 sink as an `ERROR` entry tagged `kern.logger`, with the throw as its exception.
 
