@@ -68,14 +68,16 @@ Node.js outside Linux, or on Android and Node.js where `/proc` is not mounted.
   forms differ in no combining accent, as for Hangul syllables and their jamo, or the Ångström sign and `Å`.
 - On macOS a network file system may give a spelling an inode of its own. An excluded file there that is written during
   the walk, in a folder you may not list, can then be read through a link that spells it in another way.
-- `exclude` can spell a name in any way its folder takes, a short name such as `PROGRA~1` too, where the inode tells which
-  listed one it is. Where none does, as on such a file system, ASCII case still tells. Of a name beyond ASCII case tells
-  only where the folder ignores ASCII case and both spellings have one size and one set of times. Otherwise the call
-  fails with `Inaccessible`.
+- With the exceptions below, `exclude` can spell a name in any way its folder takes, a short name such as `PROGRA~1`
+  too, where the inode tells which listed one it is. Where none does, as on such a file system, ASCII case still tells.
+  Of a name beyond ASCII case tells only where the folder ignores ASCII case and both spellings have one size and one
+  set of times. Otherwise the call fails with `Inaccessible`.
 - A name that its folder takes but does not list, as `.snapshot` on some file systems, is taken for a hidden entry. It is
-  a failure where the name has a `~` or goes beyond ASCII, and no listed entry has its inode. Where files have no
-  inode, or for another hard link in a folder you may not list, a link by a short name without a `~` can read what is
-  excluded.
+  a failure where the name has a `~` or goes beyond ASCII, and no listed entry has its inode. A short name without a
+  `~` is not told where files have no inode or one for each spelling: `exclude` by it leaves nothing out, and a link by
+  it can read what is excluded. So can such a link to another hard link in a folder you may not list.
+- In a folder that heeds case, `exclude` by a short name without a `~` leaves nothing out. NTFS on Linux heeds case, and
+  a short name there can be set by hand to one without a `~`.
 - Where a folder above the root may be searched but not listed, `exclude` can spell the root in another way if both have
   one inode. The call fails with `Inaccessible` where they may be one and nothing tells, as where files have no inode.
 - Another hard link of an excluded file is not excluded. Where its name goes beyond ASCII and its folder ignores case,
