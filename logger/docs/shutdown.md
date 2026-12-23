@@ -61,7 +61,9 @@ in its own `close()`, and your thread may be interrupted. JS and Wasm are the ex
 - A sink that has not finished by then is reported as `TimedOut`, and `close` returns without it. If it finishes later,
   no later call reports that `TimedOut` again.
 - A sink that hangs keeps no program alive. The process ends when `main` returns or at `exitProcess`, and a shutdown
-  hook that closes the logger ends too.
+  hook that closes the logger ends too. So it is with a console sink whose pipe is open but never read.
+- Your own output is another matter. A `println`, an error printed for a failed close or the trace of an uncaught
+  exception waits for ever on a pipe that nobody reads, and your program with it.
 - Each call closes every sink again, even an idle one. Calls that overlap may share one close of a sink and its result.
 
 What `close` waits for:
@@ -187,6 +189,7 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 - Once `timeout` has passed no further entry of yours is written. `Duration.ZERO` writes none. Only the warning that
   says how many entries the sink dropped is still written before its `close()`.
 - The sinks' own code runs on the calling thread there, so a `write` or `close()` that never returns cannot be cut off.
+  On Node.js that includes a console line to a full pipe that nobody reads: the program waits in it, `close` or not.
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 - A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be written that way. Both calls have it send at
   once and report its entries as not written. After `close` it goes on sending in the background until `timeout` is
