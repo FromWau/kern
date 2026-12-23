@@ -28,6 +28,15 @@ kotlin {
     kernLoggerTargets()
     kernThreadedTest()
 
+    js {
+        nodejs {
+            testTask {
+                // Some tests start a Node.js process of their own, which gets 20 seconds. Mocha gives a test 2.
+                useMocha { timeout = "30s" }
+            }
+        }
+    }
+
     sourceSets {
         // Every target with standard streams, a file system and a thread that may block: all but the
         // browser-hosted JS and Wasm.
