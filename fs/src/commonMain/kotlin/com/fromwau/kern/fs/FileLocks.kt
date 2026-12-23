@@ -253,7 +253,9 @@ public object FileLocks {
      * shows. It runs on the thread that released the lock, once per failed release.
      *
      * By default it prints one warning line naming the lock file to standard error, followed by the failure's stack
-     * trace. Set it once at startup to send the failure where the rest of your app reports, such as kern's logger:
+     * trace. On Linux and Apple native, the rest of it is dropped once standard error has taken nothing for a second,
+     * so a pipe that nobody reads does not hold your program. Set it once at startup to send the failure where the rest
+     * of your app reports, such as kern's logger:
      *
      * ```kotlin
      * FileLocks.onReleaseFailed = { file, e -> Log.tag("kern.fs").w(e) { "the lock on $file was not released" } }
