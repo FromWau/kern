@@ -155,6 +155,8 @@ val checkout = Log.tag("Checkout").fields {                         // run for e
 
 ### After that
 
+- **First, once the handoff is done** (owner, 2026-12-23): publish `dev` with `publishToMavenLocal`, then message the
+  Claude session in `~/Projects/klap` that kern changed and klap should adopt it, with a list of what changed for klap.
 - Opt-in warnings in `fs` for web (`WalkFolders.web.kt:27,30`) and unused `kill` results (`NodeLocksTest.kt:30,44`).
 - A third blind QA round of `logger` (the second gave 8 of 10, the goal is 8.5), then `env` with `dirs`, then `fs`.
 - Remove merged worktrees and branches.
