@@ -28,18 +28,18 @@ abstract class WriteJvmTestLaunch : DefaultTask() {
         val out = outputDir.get().asFile
         val path = classpath.files.joinToString(File.pathSeparator) { it.absolutePath }
         val args = jvmArgs.get() +
-            systemProperties.get().map { (key, value) -> "-D$key=$value" } +
+            systemProperties.get().map { "-D${it.key}=${it.value}" } +
             listOf("-cp", path, "org.junit.platform.console.ConsoleLauncher")
         out.resolve("args").writeText(args.joinToString("\n") { quoted(it) } + "\n")
         out.resolve("classpath").writeText(classpath.files.joinToString("") { it.absolutePath + "\n" })
         out.resolve("test-classes").writeText(testClassesDirs.files.joinToString(File.pathSeparator) + "\n")
         out.resolve("dir").writeText(workingDir.get() + "\n")
         // Only what the task sets itself: the rest is the host's own environment, which the container has its own of.
-        val own = environment.get().filter { (key, value) -> System.getenv(key) != value }
-        own.forEach { (key, value) ->
-            require('\n' !in value) { "$key holds a line break, which docker's --env-file cannot carry" }
+        val own = environment.get().filter { System.getenv(it.key) != it.value }
+        own.forEach {
+            require('\n' !in it.value) { "${it.key} holds a line break, which docker's --env-file cannot carry" }
         }
-        out.resolve("env").writeText(own.entries.joinToString("") { (key, value) -> "$key=$value\n" })
+        out.resolve("env").writeText(own.entries.joinToString("") { "${it.key}=${it.value}\n" })
     }
 
     // The quoting of a java @argfile.
