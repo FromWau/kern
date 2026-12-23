@@ -15,33 +15,30 @@ review reports, and the probes. See its README.
 
 ### Where things stand
 
-- All work is on `dev`. Its top is a WIP state: **not reviewed, no full gate**. The last state that passed the full gate,
-  a review and Linux and Windows CI is `301bd790`. `master` is older and has neither this work nor the hang below.
+- All work is on `dev`. The last state that passed the full gate and Linux and Windows CI is `a5954f3e`, reviewed up to
+  `5b166c02` (after that only tests, docs and KDoc changed). It is published to mavenLocal, and klap was told
+  (2026-12-23). `master` is older and has neither this work nor the hang below.
 - `logger` had its second blind QA round: 8 of 10 from all four testers, the goal is 8.5. The rest of this section is
   what came out of it.
 - Goals of `logger`, in this order: never crash or hang the app, do not drop lines, recover a failed line on the next try.
 
 | Part | State |
 |---|---|
-| Hang on a full heap (JVM, Android) | fixed and reviewed once; reviewed three times (2026-12-23), the third found nothing big; full gate green |
+| Hang on a full heap (JVM, Android) | fixed and reviewed once; reviewed three times (2026-12-23), the third found nothing big |
 | Same weakness in other places | the worst are fixed, the rest found by reading only (list below) |
 | Order of lines under `Wait` on a full heap | much better: 29 of 200 runs wrong before the last commit, 6 of 200 after |
 | Fields on every line, two forms | built (2026-12-23), docs in `logger/docs/fields.md` |
 | Decisions from the QA round | nine questions drafted (list below) |
 | Docs from the QA round | written (2026-12-23); what breaks for good is in `logger/docs/full-memory.md` |
-| macOS CI | 5 of 9 jobs green on `301bd790`, the other 4 never got a machine |
+| macOS CI | on `5b166c02` watchOS, tvOS and Node.js green; JVM, iOS, macosArm64, WASI and Android's library got no machine |
 
 ### Do this first, in this order
 
-1. **Full gate** on `dev` (command below). The 14 commits from b4f10f91 to c9667a09 compile for JVM, Android, linuxX64,
-   mingwX64, macosArm64, JS and Wasm, and `checkTestNames` passes. Only some JVM classes were run on them: `EntryQueue*`, `DropPolicy*`,
-   `LateOffer*`, `QueueThreaded*` on c9667a09, `LoggerLoadingJvm`, `DropPolicyThreaded`, `DroppedFrameJvm` and the
-   `FileSink` tests on earlier ones. Nothing ran on native, JS or Wasm.
-2. **Review** `301bd790..HEAD` by someone who did not write it, then fix, until a round finds nothing big. fe757b06 and
-   the commits before it are reviewed.
-3. Push `dev`, look at CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build
-   says SUCCESSFUL), so macOS CI is its only proof.
-4. Build the fields, then the decisions, then the docs.
+1. The decisions W5 to W10, W3b and W3c (list below), one at a time, and build each. Then the full gate (command below), a
+   review by someone who did not write it until a round finds nothing big, and a push.
+2. Look at macOS CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build says
+   SUCCESSFUL), so macOS CI is its only proof.
+3. A third blind QA round of `logger`.
 
 ```fish
 timeout 3000 ./gradlew -Dorg.gradle.jvmargs=-Xmx3g --max-workers=6 --console=plain --continue \
@@ -118,9 +115,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
 
 - **W2: A** (2026-12-23). On Node `awaitFlushed` and `awaitClosed` wait until Node has handed the lines over, up to their
   timeout, then `TimedOut`. `flush` and `close` stay, with the limit documented. Built
-  (`2a45132a`), not reviewed yet. A line Node fails to write is lost even under `Retry`, as its write had returned `Ok`.
+  (`2a45132a`) and reviewed. A line Node fails to write is lost even under `Retry`, as its write had returned `Ok`.
 - **W3: A** (2026-12-23). `SinkError.Rejected(error)`: the lines of that call are dropped and counted, under `Retry` too,
-  and the next go out at once. Built, not reviewed yet. Two questions came out of it:
+  and the next go out at once. Built and reviewed. Two questions came out of it:
   - **W3b:** a sink that sends a refused batch one by one cannot say that only one entry was lost, as its result counts for
     the whole call. Give sinks a public way to report such a loss? `reportDroppedBySink` exists, internal.
   - **W3c:** `SentrySink` where `sendsHere` is false fails every write for good, so with `Retry` its queue waits for ever.
