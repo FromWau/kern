@@ -56,13 +56,14 @@ private fun writeError(stream: Stream, code: String, errno: Int): WriteError = w
 // Node.js answers the writes of a stream in their order, and a failed one fails all that wait behind it. So an empty
 // write right after a line of the console, whose own answer the console keeps, ends as that line does. One per line, as
 // a stream forgets a failure once it has told of it. kern:terminal's wait would also hide errors of the app's own
-// writes.
+// writes. Through the class of the stream, as an app that captures its output puts a function of its own on the stream
+// itself, which often answers nobody.
 /** Calls [answer] once what was written to the stream has left the program or failed; false where it cannot say. */
 private fun askNode(stdout: Boolean, answer: (code: String?, errno: Int) -> Unit): Boolean = js(
     """(() => {
         try {
             const stream = stdout ? process.stdout : process.stderr;
-            stream.write('', error => {
+            Object.getPrototypeOf(stream).write.call(stream, '', error => {
                 if (error == null) return answer(null, 0);
                 // As the console does: without a listener the error event that follows would end the program.
                 const isEmitted = stream._writableState && stream._writableState.errorEmitted;

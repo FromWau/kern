@@ -10,11 +10,17 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 
 /** What a flush or close says of console lines that Node.js has taken but not written yet. */
 class NodeHandoverTest {
@@ -202,8 +208,71 @@ class NodeHandoverTest {
         val installed = logger.addOrFail(Refusing(PlatformSink()))
         log.i { "held" }
         log.i { "refused" }
+        val _ = logger.flush()
 
         assertEquals<Any>(installed.closeFailed(SinkError.TimedOut(2)), logger.awaitClosed(Duration.ZERO))
         assertEquals(1, installed.health.value.dropped)
+    }
+
+    /** Writes each entry of a call through a [PlatformSink], then does [andThen]. */
+    private fun throughPlatformSink(name: String, andThen: suspend () -> Unit = {}): LogSink {
+        val inner = PlatformSink()
+        return SuspendingSink(name, gather = 1.minutes) { entries, config ->
+            entries.forEach { val _ = inner.write(it, config) }
+            andThen()
+            Ok(Unit)
+        }
+    }
+
+    @Test
+    fun `a removed sink leaves draining once it is closed though Node holds its lines`() = holding { stdout ->
+        val removed = logger.addOrFail(PlatformSink())
+        log.i { "held" }
+        assertEquals(written, logger.flush())
+        logger.removeOrFail(removed.sink)
+
+        eventually { removed.state.value == SinkState.Done.Closed }
+        assertEquals(emptyList(), logger.draining.value)
+        assertEquals(emptyList(), logger.abandoned.value)
+        assertEquals<Any>(held("platform", 1), logger.awaitFlushed(Duration.ZERO))
+
+        stdout.release()
+        assertEquals<Any>(Ok(Unit), logger.awaitClosed())
+    }
+
+    @Test
+    fun `an abandoned sink whose lines Node holds is listed as abandoned and only once`() = holding {
+        val mayEnd = CompletableDeferred<Unit>()
+        val logger = testLogger(retireTimeout = 50.milliseconds)
+        // Every call has taken an hour as it begins, so the removal finds this one hanging at once.
+        logger.callClock = object : TimeSource {
+            override fun markNow(): TimeMark = TimeSource.Monotonic.markNow() - 1.hours
+        }
+        val removed = logger.addOrFail(throughPlatformSink("stuck") { withContext(NonCancellable) { mayEnd.await() } })
+        logger.tag("app").i { "held" }
+        val _ = logger.flush()
+        logger.removeOrFail(removed.sink)
+        eventually { removed.state.value == SinkState.Done.Abandoned }
+
+        repeat(4) { val _ = logger.flush() }
+
+        assertEquals(listOf(removed), logger.abandoned.value)
+        assertEquals(emptyList(), logger.draining.value)
+        val _ = mayEnd.complete(Unit)
+        eventually { logger.abandoned.value.isEmpty() }
+    }
+
+    @Test
+    fun `a warning Node could not write is no loss of a suspending sink either`() = holding(stdout = false) { stderr ->
+        val installed = logger.addOrFail(throughPlatformSink("remote"))
+        installed.lose(2)
+        log.w { "after" }
+        assertEquals<Any>(Err(FlushError.Lost(mapOf("remote" to 2), emptyMap())), logger.flush())
+
+        stderr.fail("EPIPE")
+
+        assertEquals(3, installed.health.value.dropped)
+        assertEquals(3, installed.pendingGap)
+        assertEquals<Any>(Err(FlushError.Lost(mapOf("remote" to 1), emptyMap())), logger.awaitFlushed())
     }
 }

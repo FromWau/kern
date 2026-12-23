@@ -111,6 +111,13 @@ What `close` waits for:
 - A `Retry` write that fails while close waits is tried again after the sink's backoff. That goes on until it is
   written or the time runs out.
 
+With no time, as in `close(Duration.ZERO)`, it drops what is queued before it returns and starts no write of it:
+
+- Only a write already under way goes on. It counts in `TimedOut`, as the dropped entries do.
+- The sink is still closed. The warning that says how many entries it dropped may be written before its `close()`.
+- `awaitClosed(Duration.ZERO)` does the same. The one exception is a blocking close of a `SuspendingSink`
+  [on JS and Wasm](#on-js-and-wasm), which starts one send.
+
 `close` returns `Ok` only when every sink did all of this:
 
 - wrote everything queued before the call,
@@ -130,7 +137,8 @@ order:
   `TimedOut(0)` means that nothing is left in the queue, but the sink's own `close()` did not return in time, and it
   prints that. Entries lost before are in `Lost`.
 - The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
-  file was deleted. Another is an error when the warning for entries the sink dropped could not be written.
+  file was deleted. Another is an error when the warning for entries the sink dropped could not be written. A sink that
+  [rejects](your-own-sink.md#what-a-server-refuses) that warning has closed cleanly all the same.
 - `Lost(count)` when `count` entries were lost under that name since it was first added, a sink removed and added back
   included. Every close reports the whole count, including a loss an earlier flush or close reported.
 
@@ -193,7 +201,8 @@ Log.flush().onError { error ->
 ```
 
 A flush reports each loss once. The next flush reports only what was lost after it, while `close` still counts it. A
-close resets it too: a flush after a close reports only what was lost since that close.
+close resets it too: a flush after a close reports only what was lost since that close. A flush that was already waiting
+when a close dropped entries reports those as lost as well.
 
 Otherwise flush succeeds with one of two `Flushed` values:
 
@@ -267,6 +276,8 @@ suspend fun main() {
 - `flush` and `close` cannot wait for Node and count its lines as written. After them, let `main` return instead of
   calling `process.exit()`: Node then goes on until its lines are written. It goes on for ever if nobody reads the pipe
   and nobody closes it.
+- An app or a test tool may replace `process.stdout.write` to capture the output. Lines that such a function keeps count
+  as written, and those it passes on are waited for.
 - Only the lines of the logger's own sinks are waited for, standard output and standard error alike, those of a sink you
   removed included. A sink that wraps a `PlatformSink` counts too. What a sink of yours writes with `println` or
   `process.stdout` counts as written once its `write` returns `Ok`. To have it waited for, use a

@@ -27,15 +27,19 @@ internal class CloseEnd(
  *
  * @param callingHere the sinks the close came from the inside of, which it must neither wait for nor call.
  * @param once whether a sink is not closed again when nothing was written since its last close.
+ * @param isBlocking whether [block] follows, or else [await].
  */
 internal class Closing(
     private val sinks: List<InstalledSink>,
     private val callingHere: List<InstalledSink>,
     timeout: Duration,
     private val once: (InstalledSink) -> Boolean,
+    isBlocking: Boolean,
 ) {
     val deadline: TimeMark = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
-    private val waits = sinks.filter { it !in callingHere }.associateWith { it.beginWait() }
+    private val waits = sinks.filter { it !in callingHere }.associateWith { sink ->
+        if (timeout.isPositive() || isBlocking && sink.isSentByBlockingClose) sink.beginWait() else sink.dropQueued()
+    }
 
     /** What [close] returns, or null where it throws, as on a full heap: that sink stays open, and the others close. */
     private inline fun <T> orNull(close: () -> T): T? = try {

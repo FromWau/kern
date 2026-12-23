@@ -28,14 +28,19 @@ class StoppedCoroutineJvmTest {
     private class FailingAfterPiece :
         AbstractCoroutineContextElement(Key),
         ThreadContextElement<Unit> {
+        // The piece before may still be ending on another thread, which must not fail instead.
         @Volatile
-        var isDue = false
+        private var failing: Thread? = null
+
+        fun failAfterThisPiece() {
+            failing = Thread.currentThread()
+        }
 
         override fun updateThreadContext(context: CoroutineContext) = Unit
 
         override fun restoreThreadContext(context: CoroutineContext, oldState: Unit) {
-            if (!isDue) return
-            isDue = false
+            if (failing !== Thread.currentThread()) return
+            failing = null
             throw OutOfMemoryError("for a test")
         }
 
@@ -63,7 +68,7 @@ class StoppedCoroutineJvmTest {
                     timing = coroutineContext[Job]
                     // The first piece in here still counts as one of the scope around it.
                     yield()
-                    failing.isDue = true
+                    failing.failAfterThisPiece()
                     awaitCancellation()
                 }
             }

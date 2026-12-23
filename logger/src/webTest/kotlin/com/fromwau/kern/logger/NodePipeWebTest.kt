@@ -27,6 +27,7 @@ class NodePipeWebTest {
     private fun piped(
         name: String,
         reader: PipeReader,
+        before: () -> Unit = {},
         program: suspend (Logger) -> Unit,
         check: (PipedResult) -> Unit,
     ): TestResult = runTest {
@@ -34,6 +35,7 @@ class NodePipeWebTest {
             "" -> check(runPiped(name, "NodePipeWebTest", reader))
             name -> {
                 reportToParent("begins")
+                before()
                 val logger = Logger()
                 lines.forEach { line -> logger.tag("app").i { line } }
                 program(logger)
@@ -106,9 +108,13 @@ class NodePipeWebTest {
             exitNode(0)
         },
         check = {
-            // Node.js writes to a pipe on Windows before the log line returns, so there the program never gets to a
-            // wait of kern's.
-            if (hostOs != HostOs.Windows) it.assertEndedWith("true", "TimedOut true", "true")
+            if (hostOs == HostOs.Windows) {
+                // Node.js writes to a pipe there before the log line returns, so the program hangs in that write.
+                assertEquals(listOf("begins"), it.reports, it.errors)
+                assertEquals(null, it.exitCode, it.errors)
+            } else {
+                it.assertEndedWith("true", "TimedOut true", "true")
+            }
         },
     )
 
@@ -130,10 +136,38 @@ class NodePipeWebTest {
         "unanswered",
         PipeReader.LATE,
         program = { logger ->
-            neverAnswerWrites()
+            val _ = HeldStream(stdout = true)
             logger.tag("app").i { "one more" }
             val _ = GlobalScope.launch { val _ = logger.awaitClosed(10.minutes) }
         },
         check = { it.assertEndedWith() },
+    )
+
+    @Test
+    fun `awaitClosed and awaitFlushed end at once where the app captures what goes to standard output`() = piped(
+        "captured",
+        PipeReader.LATE,
+        before = ::captureWrites,
+        program = { logger ->
+            reportToParent("${logger.awaitFlushed(10.minutes) == Ok(Flushed.FullyWritten)}")
+            reportToParent(told(logger.awaitClosed(10.minutes)))
+            exitNode(0)
+        },
+        check = { it.assertEndedWith("true", "Ok") },
+    )
+
+    @Test
+    fun `an exit loses no line though the app passes its output on without saying when it is written`() = piped(
+        "forwarded",
+        PipeReader.LATE,
+        before = ::forwardWritesWithoutAnswer,
+        program = { logger ->
+            reportToParent(told(logger.awaitClosed(10.minutes)))
+            exitNode(0)
+        },
+        check = {
+            it.assertHasEveryLine()
+            it.assertEndedWith("Ok")
+        },
     )
 }

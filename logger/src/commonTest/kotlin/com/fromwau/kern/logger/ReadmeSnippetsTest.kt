@@ -6,6 +6,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.test.support.eventually
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -140,26 +141,22 @@ class ReadmeSnippetsTest {
 
     @Test
     fun `a sink closed with no time and then removed writes nothing of what it had queued`() = runTest {
-        val written = mutableListOf<String>()
-        var isOnline = false
-        val remote = LogSink("remote", onFailure = SinkFailure.Retry(1.minutes)) { entry, _ ->
-            if (isOnline) {
-                written += entry.message
-                Ok(Unit)
-            } else {
-                Err(SinkError.Dropped(UploadError.Refused))
-            }
-        }
+        val remote = Recorder(
+            "remote",
+            onFailure = SinkFailure.Retry(1.minutes),
+            failWith = { attempt, _ -> SinkError.Dropped(UploadError.Refused).takeIf { attempt == 1 } },
+        )
         val installed = Log.addOrFail(remote)
         repeat(3) { Log.tag("App").i { "line $it" } }
-        assertTrue(Log.awaitFlushed() is Ok)
+        // From here on the sink would take every entry it is called with.
+        eventually { installed.health.value.failures == 1L && installed.isAsleep }
 
         val _ = installed.close(Duration.ZERO)
-        isOnline = true
         Log.removeOrFail(remote)
         val closed = Log.awaitClosed()
 
-        assertEquals(emptyList(), written)
+        // The logger's own warning about them may still go out.
+        assertEquals(emptyList(), remote.entries.filter { it.tag != INTERNAL_TAG })
         val errors = closed.errorOrNull()?.errors.orEmpty()
         assertEquals(SinkError.Lost(3), errors["remote"]?.last())
     }

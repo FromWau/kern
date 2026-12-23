@@ -21,7 +21,8 @@ public sealed interface SinkError : ResultError {
      *
      * The entries are lost and counted in [SinkHealth.dropped], under [SinkFailure.Retry] too, and the next ones go out
      * at once, without a backoff. It holds for the whole call: of a [SuspendingSink] every entry it was given is lost.
-     * To lose only the bad one, send a refused batch again one by one before you return.
+     * To lose only the bad one, send a refused batch again one by one before you return. When the call also had the
+     * logger's warning about dropped entries in it, the entries come once more without that before they are lost.
      */
     public data class Rejected(val error: ResultError) : SinkError
 

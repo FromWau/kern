@@ -21,12 +21,16 @@ private const val LOADING_HEAP = 8 * 1024 * 1024
 
 private const val LOADING_STACK = 1024 * 1024L
 
-/**
- * How long a call that could load by itself waits, and how long the loading may stand still before a call that cannot
- * gives up. Loading takes a quarter of a second in a new JVM.
- */
+/** How long a call that could load by itself waits. Loading takes a quarter of a second in a new JVM. */
 private const val LOADING_MILLIS = 5_000L
 
+/** How long a call that cannot load by itself waits between two looks at the loading, and the watch between its own. */
+private const val LOOK_MILLIS = 1_000L
+
+/**
+ * After how many looks in a row that show no progress such a call gives up. Looks and not time, which goes on while
+ * the whole process stands still, as one that was stopped or frozen does.
+ */
 private const val LOOKS = 5
 
 internal actual fun isRoomChecked(depth: Int): Boolean = false
@@ -96,8 +100,13 @@ private fun requireHeapRoom() {
 private fun loadingThread(needsLog: Boolean): LoadingThread =
     loading?.takeUnless { it.hasFailed || needsLog && !it.makesLog } ?: LoadingThread(needsLog).also {
         it.start()
-        // From here, as the loading may already wait for a lock this thread holds, and could then load no other class.
-        StandstillWatch(it).start()
+        try {
+            // From here, as the loading may already wait for a lock this thread holds, and could then load no other
+            // class.
+            StandstillWatch(it).start()
+        } catch (_: Throwable) {
+            // The callers see no look from it, and wait for a few of their own.
+        }
         loading = it
     }
 
@@ -123,8 +132,13 @@ private class LoadingThread(
     @Volatile
     private var standsStill = false
 
+    /** How often the watch has looked. */
     @Volatile
-    private var lastLook = System.nanoTime()
+    private var looks = 0
+
+    /** What [looks] was when a caller gave up as the watch looked no more, so that later ones need not wait as long. */
+    @Volatile
+    private var looksGivenUpAt = -1
 
     init {
         isDaemon = true
@@ -145,30 +159,28 @@ private class LoadingThread(
     }
 
     /**
-     * Looks at this thread's stack until it is done, and says so while the stack has not changed for [LOADING_MILLIS].
+     * Looks at this thread's stack until it is done, and says so while the stack was the same in [LOOKS] looks.
      * A slow loading shows another stack at nearly every look, one that waits for a lock of its caller's never does.
      *
      * It may have to wait for that lock too, for a class it needs, so it holds no lock the callers need. They then see
      * no look from it.
      */
     fun watch() {
-        try {
-            var last: Array<StackTraceElement>? = null
-            var same = 0
-            while (!isOver) {
-                sleep(LOADING_MILLIS / LOOKS)
+        var last: Array<StackTraceElement>? = null
+        var same = 0
+        while (!isOver) {
+            sleep(LOOK_MILLIS)
+            try {
                 val now = stackTrace
                 same = if (Arrays.equals(now, last)) same + 1 else 0
                 last = now
                 standsStill = same >= LOOKS
-                lastLook = System.nanoTime()
+                looks++
+            } catch (_: Throwable) {
+                // No look, as on a full heap. The next may succeed.
             }
-        } catch (_: Throwable) {
-            // The callers see no more looks.
         }
     }
-
-    private fun isStuck() = standsStill || System.nanoTime() - lastLook > LOADING_MILLIS * 1_000_000
 
     private val isOver: Boolean
         get() = hasFailed || hasLoaded(makesLog)
@@ -179,23 +191,31 @@ private class LoadingThread(
     }
 
     /**
-     * Waits for the logger, or for [Log] too: where [isNeeded] until the loading stands still, else until
-     * [LOADING_MILLIS] after this was made, however many calls wait.
+     * Waits for the logger, or for [Log] too: where [isNeeded] until the loading stands still or [LOOKS] waits in a
+     * row passed without a look from the watch, else until [LOADING_MILLIS] after this was made, however many calls
+     * wait.
      */
     fun finishes(
         needsLog: Boolean,
         isNeeded: Boolean,
     ): Boolean {
         var interrupted = false
+        var looksBefore = looks
+        var waitsWithoutLook = 0
         synchronized(monitor) {
             while (!hasLoaded(needsLog) && !hasFailed) {
-                val left = if (isNeeded) LOADING_MILLIS / LOOKS else (giveUpAt - System.nanoTime()) / 1_000_000
-                if (left <= 0 || isNeeded && isStuck()) break
+                val left = if (isNeeded) LOOK_MILLIS else (giveUpAt - System.nanoTime()) / 1_000_000
+                if (left <= 0 || isNeeded && (standsStill || looks == looksGivenUpAt)) break
                 try {
                     monitor.wait(left)
                 } catch (_: InterruptedException) {
                     interrupted = true
+                    continue
                 }
+                if (!isNeeded) continue
+                waitsWithoutLook = if (looks == looksBefore) waitsWithoutLook + 1 else 0
+                looksBefore = looks
+                if (waitsWithoutLook >= LOOKS) looksGivenUpAt = looksBefore
             }
         }
         if (interrupted) currentThread().interrupt()
