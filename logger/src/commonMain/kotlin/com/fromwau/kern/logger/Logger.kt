@@ -277,11 +277,11 @@ public class Logger {
      *   logging goes on to the old sinks, and a [flush] or [close] covers those alone. A configure called from inside
      *   it applies at once, and then what the outer one returns replaces it. A throw from this block is not caught.
      * @return [ConfigError.NameTaken] when two sinks in the new list share a name, the same sink listed twice
-     *   included, or [ConfigError.Invalid] when a new sink's capacity is below one, its backoff is negative, or its
-     *   [DropPolicy.Wait] is negative or infinite, or when any sink's [SinkConfig.tags] hold a tag with an empty part,
-     *   such as `net.`. Nothing changes then. A name may be reused by a new sink
-     *   when the change removes the old one. A sink added back while it still drains keeps the name it had, and shares
-     *   neither that one nor the one it says now.
+     *   included, or [ConfigError.Invalid] when a new sink's capacity is below one, its backoff is negative, its
+     *   [DropPolicy.Wait] is negative or infinite, or it wraps a [SuspendingSink] with `by`, or when any sink's
+     *   [SinkConfig.tags] hold a tag with an empty part, such as `net.`. Nothing changes then. A name may be reused by
+     *   a new sink when the change removes the old one. A sink added back while it still drains keeps the name it had,
+     *   and shares neither that one nor the one it says now.
      */
     public fun configure(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> = configuring.withLock {
         change(transform(publishedConfig.value))
