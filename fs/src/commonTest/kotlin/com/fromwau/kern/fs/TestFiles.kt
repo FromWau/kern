@@ -21,6 +21,7 @@ import com.fromwau.kern.result.map
 import kotlin.test.assertEquals
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import kotlinx.io.IOException
 import kotlinx.io.buffered
 import kotlinx.io.readString
 import kotlinx.io.writeString
@@ -77,12 +78,20 @@ internal fun Path.deleteTree() {
     check(held.isEmpty()) { "still held open: $held" }
 }
 
+// A folder that is a reparse point of a kind Windows has no filter for can be deleted, but not listed. Where a listing
+// fails for another reason, the delete of the folder that is not empty tells.
+private fun listedOrEmpty(folder: Path): Collection<Path> = try {
+    fileCalls.list(folder)
+} catch (_: IOException) {
+    emptyList()
+}
+
 private fun Path.deleteTreeOnly() {
     val type = ownFileTypeAt(this)
     if (type == FileType.Symlink) {
         deleteLink(this)?.let { throw it }
     } else {
-        if (type == FileType.Directory) fileCalls.list(this).forEach { it.deleteTreeOnly() }
+        if (type == FileType.Directory) listedOrEmpty(this).forEach { it.deleteTreeOnly() }
         fileCalls.delete(this, mustExist = false)
     }
     if (parentOrNull() == runDir && fileCalls.list(runDir).isEmpty()) {

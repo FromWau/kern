@@ -80,6 +80,7 @@ internal class ListedSpelling(
      * 1. Where a name in ASCII is not there in another case, its folder heeds case, and the name is its own. It is not
      *    where it has the key of one before, or may be a short name, which such a folder can take too.
      * 2. The listing has the name, or one that is the same. The key of each name listed is asked only where it matters.
+     *    One before that it does not tell, and that may be the same, leaves the name untold.
      * 3. The names before are compared with it by key, and by how they read where there is none.
      *
      * A path to leave out is compared by key last of all, since each would be compared with every one before it.
@@ -97,7 +98,7 @@ internal class ListedSpelling(
         val isItselfInOneCase = when {
             before == null && !tellsAll || !comparesAll -> true
             tellsAll -> !name.isShortened() && before?.holdsShortened != true
-            else -> same == null && (!name.isShortened() || keyOrNull(name) != null)
+            else -> same == null && !name.isShortened()
         }
         val other = name.inOtherCase()
         if (isItselfInOneCase && other == name && name.differsOnlyInCase()) return name
@@ -109,19 +110,27 @@ internal class ListedSpelling(
         val listed = listing?.listedAs(name, this, heedsCase, byEach = matters)
         if (listing != null && listed != null) {
             val listedBefore = before?.alikeFirst(name)?.firstOrNull {
-                val itsName = listing.listedAs(it, this, heedsCase, byEach = comparesAll && it == same)
-                itsName == listed && statusOrNull(it) != null
+                val byEach = comparesAll && it == same || mustTell && it !in listing && it.mayBeBeyondCase(listed)
+                listing.listedAs(it, this, heedsCase, byEach) == listed && statusOrNull(it) != null
             }
+            // The root is spelled before anything is known to be left out, so its name may be one that nothing told.
+            val isUntoldBefore = mustTell && listedBefore == null && before?.alikeFirst(name).orEmpty().any {
+                it !in listing && it.mayBeBeyondCase(listed) && statusOrNull(it) != null &&
+                    listing.namesWithKeyOf(it, ::keyOrNull).isEmpty()
+            }
+            if (isUntoldBefore) throw untold(at.entry(name))
             return listedBefore ?: listed
         }
 
         val among = nameAmong(name, same, before, listing)
         if (!matters) return among ?: name
         if (among == null || tellsAll && among == name && isListedOtherwise(name, listing)) {
-            throw NameUntold(FileError.Inaccessible(at.entry(name), SystemCause.Other, null))
+            throw untold(at.entry(name))
         }
         return among
     }
+
+    private fun untold(path: Path) = NameUntold(FileError.Inaccessible(path, SystemCause.Other, null))
 
     /** Whether [name] is not there. Where it cannot be looked up, the listing may still tell. */
     private fun FolderAsked.isMissing(name: OsString): Boolean = try {
@@ -521,10 +530,11 @@ private class SpelledNames {
         if (spellings == SpellingsAre.Untold || spellings == SpellingsAre.OneFile && !oneKeyTells) return false
         // A client can fold ASCII case itself and still number a spelling anew that only its server takes for the same,
         // as SMB may. One that heeds case can take both forms of an accent for one name and number each, as sshfs over
-        // APFS may. Either is one file with one size and one set of times, but while it is written. So are two folders
-        // made at one time, so only names that can be one are compared.
+        // APFS may, or a name and its short one. Each is one file with one size and one set of times, but while it is
+        // written. So are two folders made at one time, so only names that can be one are compared.
         val alike = beyondCase(name).filter {
-            it.mayReadAs(name) && (spellings == SpellingsAre.OneFile || it.mayDifferInAccent(name))
+            it.mayReadAs(name) &&
+                (spellings == SpellingsAre.OneFile || it.mayDifferInAccent(name) || it.hasTilde() || name.hasTilde())
         }
         if (alike.isEmpty()) return true
         val there = statusOf(name) ?: return false
@@ -577,7 +587,7 @@ private fun OsString.spellingsShown(statusOf: (OsString) -> EntryStatus?): Spell
 private fun OsString.mayReadAs(other: OsString): Boolean {
     val one = toString().trimEnd('.', ' ')
     val two = other.toString().trimEnd('.', ' ')
-    if ('~' in one || '~' in two) return true
+    if (hasTilde() || other.hasTilde()) return true
     fun agree(ends: (String) -> String): Boolean {
         val length = minOf(ends(one).length, ends(two).length)
         return ends(one).take(length).equals(ends(two).take(length), ignoreCase = true)
@@ -585,6 +595,13 @@ private fun OsString.mayReadAs(other: OsString): Boolean {
     return agree { text -> text.takeWhile { it.code < 0x80 } } &&
         agree { text -> text.reversed().takeWhile { it.code < 0x80 } }
 }
+
+/** Whether this may be a short name, in ASCII or not. */
+private fun OsString.hasTilde(): Boolean = '~' in toString()
+
+/** Whether some file system may take this for [other] by more than the case of ASCII letters. */
+private fun OsString.mayBeBeyondCase(other: OsString): Boolean =
+    !(differsOnlyInCase() && other.differsOnlyInCase()) && mayReadAs(other)
 
 /** Whether this may be [other] with an accent composed otherwise. Neither form of an accent is in ASCII. */
 private fun OsString.mayDifferInAccent(other: OsString): Boolean =
