@@ -115,7 +115,11 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   timeout, then `TimedOut`. `flush` and `close` stay, with the limit documented. Built
   (`2a45132a`), not reviewed yet. A line Node fails to write is lost even under `Retry`, as its write had returned `Ok`.
 - **W3: A** (2026-12-23). `SinkError.Rejected(error)`: the lines of that call are dropped and counted, under `Retry` too,
-  and the next go out at once. Not built yet; after W2.
+  and the next go out at once. Built, not reviewed yet. Two questions came out of it:
+  - **W3b:** a sink that sends a refused batch one by one cannot say that only one entry was lost, as its result counts for
+    the whole call. Give sinks a public way to report such a loss? `reportDroppedBySink` exists, internal.
+  - **W3c:** `SentrySink` where `sendsHere` is false fails every write for good, so with `Retry` its queue waits for ever.
+    Return `Rejected` there?
 - **W4: A** (2026-12-23). No new API; `sinks.md` shows `installed.close(Duration.ZERO)` before the removal. Done.
 
 Still open:
