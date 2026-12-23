@@ -5,11 +5,12 @@
 Logging is behaviour too, and a test should be able to check it. This module gives you test sinks for
 [`kern:logger`](../logger/README.md): `TestSink` keeps every entry your code logs and waits for the next one.
 
-**Targets:** JVM, Android, linuxX64, js, wasmJs, the same as `kern:logger`.
+**Targets:** the same as [`kern:logger`](../logger/README.md#quick-start).
 
 ```kotlin
 testImplementation("com.fromwau.kern:logger-test:$kernVersion")
 testImplementation("com.fromwau.kern:result-test:$kernVersion")  // assertSuccess(), as the snippets here use
+testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:$coroutinesVersion")  // runTest
 ```
 
 ```kotlin
@@ -45,12 +46,14 @@ through a real `Logger` and see each write with what it returned.
 dependencies {
     testImplementation("com.fromwau.kern:logger-test:$kernVersion")
     testImplementation("com.fromwau.kern:result-test:$kernVersion")  // assertSuccess(), as the snippets here use
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:$coroutinesVersion")  // runTest
 }
 ```
 
 - KMP consumers put them in `commonTest`.
 - `kern:logger`, `kotlinx-coroutines-core` and `kotlin-test` come along as `api`.
 - `kern:result-test` does not come along. Add it to use `assertSuccess()`.
+- Neither does `kotlinx-coroutines-test`, which has `runTest`. Take the version of your kotlinx-coroutines.
 - Everything is in the package `com.fromwau.kern.logger.test`.
 - Needs what [every kern module needs](../README.md#requirements).
 
