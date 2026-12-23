@@ -437,7 +437,8 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
 
 ### Carried over from the first machine's `todo.md` (2026-12-23)
 
-Its numbers, as the ledger and older commits use them. Closed or replaced since: 83, 90, 120, 143, 162, 165, 170 to 175; 172 (f), wasmtime on Windows opening files without `FILE_SHARE_DELETE`, is under "WASI on wasmtime" above.
+Its numbers, as the ledger and older commits use them. Closed or replaced since: 83, 90, 120, 143, 162, 165, 170 to 175;
+172 (f), wasmtime on Windows opening files without `FILE_SHARE_DELETE`, is under "WASI on wasmtime" above.
 
 - **176, every Kotlin target tested in CI.** Owner (2026-12-16): "all targets that kotlin offers we support. and need to
   be tested via CI". A target Kotlin deprecates is dropped in that upgrade.
