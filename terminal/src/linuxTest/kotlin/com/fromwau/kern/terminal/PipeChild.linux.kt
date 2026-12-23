@@ -7,19 +7,14 @@ import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.getOrElse
 import com.fromwau.kern.result.map
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
-import kotlinx.cinterop.get
-import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.usePinned
 import platform.posix.SIGPIPE
 import platform.posix.SIG_DFL
 import platform.posix.SIG_IGN
 import platform.posix.close
 import platform.posix.dup2
-import platform.posix.pipe
 import platform.posix.signal
 import platform.posix.write
 
@@ -65,13 +60,10 @@ fun pipeChildMain(args: Array<String>) {
     }
     // Set either way, so the test does not depend on how its runner started this process.
     signal(SIGPIPE, if (args.single() == "SIGPIPE default") SIG_DFL else SIG_IGN)
-    memScoped {
-        val ends = allocArray<IntVar>(2)
-        check(pipe(ends) == 0) { "pipe failed" }
-        close(ends[0])
-        check(dup2(ends[1], 1) == 1) { "dup2 failed" }
-        val _ = close(ends[1])
-    }
+    (val reader, val writer) = openPipe()
+    close(reader)
+    check(dup2(writer, 1) == 1) { "dup2 failed" }
+    close(writer)
     val terminal = defaultTerminal()
     terminal.out("line\n")
     report("${terminal.writeResult()}")
