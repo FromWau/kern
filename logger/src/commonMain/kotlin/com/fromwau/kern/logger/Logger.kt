@@ -123,6 +123,7 @@ public class Logger {
         FAILING,
         RECOVERING,
         REPORTING,
+        MENDING,
         REPLACING,
         SIGNALLING,
     }
@@ -804,7 +805,7 @@ public class Logger {
                     try {
                         sink.mendWorker()
                     } catch (_: Throwable) {
-                        isMendDue = true
+                        // Left due, and the other sinks still get theirs.
                     }
                 }
             }

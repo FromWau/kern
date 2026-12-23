@@ -279,6 +279,26 @@ class FailedLogCallTest {
         assertRepairs { assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed()) }
     }
 
+    /** Has a flush fail at [step] as it replaces a worker whose wake was lost, and checks that a log call does it. */
+    private suspend fun assertStaysDueAfter(step: Logger.Step) {
+        isLosing.value = true
+        assertRepairs { installed ->
+            failOnceAt(step)
+            val _ = installed.beginWait()
+            log.i { "after" }
+        }
+    }
+
+    @Test
+    fun `a log call replaces a worker that a flush failed to before it took its place`() = runTest {
+        assertStaysDueAfter(Logger.Step.MENDING)
+    }
+
+    @Test
+    fun `a log call replaces a worker that a flush failed to having taken its place`() = runTest {
+        assertStaysDueAfter(Logger.Step.REPLACING)
+    }
+
     /** Has a worker sleep in a long backoff, and checks that no worker is left over once [replace] and a log call ran. */
     private suspend fun assertLeavesOneWorker(replace: (InstalledSink) -> Unit) {
         logger.workerDispatcher = { Breaking(sinkDispatcher()) }

@@ -303,9 +303,22 @@ public class InstalledSink internal constructor(
     /**
      * Puts a new worker in the place of one asleep, which a call that failed as it woke it may have left asleep for
      * good. One that is running needs none: it looks at the queue before it sleeps, or is woken here. The new one goes
-     * on with the wait for a retry or for more entries where the old one was, unless [hurry] asks for more.
+     * on with the wait for a retry or for more entries where the old one was, unless [hurry] asks for more. Where this
+     * throws, it stays due for the next log call.
      */
-    internal fun mendWorker() {
+    // Inline, since a full stack would fail a call to it before it could say so.
+    @Suppress("NOTHING_TO_INLINE")
+    internal inline fun mendWorker() {
+        try {
+            replaceWorker()
+        } catch (e: Throwable) {
+            owner.isMendDue = true
+            throw e
+        }
+    }
+
+    private fun replaceWorker() {
+        owner.failAt?.invoke(Logger.Step.MENDING)
         val next = Channel<Unit>(Channel.CONFLATED)
         // Both fields in one step, or two calls at once could leave wake with a worker that asleepOn no longer has.
         val old = lifeLock.withLock {
@@ -317,9 +330,7 @@ public class InstalledSink internal constructor(
         try {
             launchWorker(next)
         } catch (e: Throwable) {
-            // The old worker's place is taken already, so the next log call has to try again.
-            owner.isMendDue = true
-            // Its wait for more entries would otherwise keep a program on Node running until it is over.
+            // The old worker's wait for more entries would otherwise keep a program on Node running until it is over.
             try {
                 requireStackRoom()
                 val _ = old.trySend(Unit)
@@ -381,7 +392,7 @@ public class InstalledSink internal constructor(
         try {
             mendWorker()
         } catch (_: Throwable) {
-            owner.isMendDue = true
+            // Left due for the next call.
         }
     }
 
