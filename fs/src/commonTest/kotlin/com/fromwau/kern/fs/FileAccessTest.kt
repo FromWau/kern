@@ -1,7 +1,6 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.chmod
-import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
