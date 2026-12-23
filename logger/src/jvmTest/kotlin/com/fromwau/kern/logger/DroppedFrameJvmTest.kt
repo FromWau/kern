@@ -133,4 +133,8 @@ class DroppedFrameJvmTest {
     @Test
     fun `the logger goes on after a full heap ended a log call without its finally`() =
         assertGoesOn(listOf("fields", "OFFERING", "QUEUED", "LEAVING", "WAKING", "WOKEN"))
+
+    @Test
+    fun `the logger goes on after a full heap ended a write of its worker without its finally`() =
+        assertGoesOn(listOf("write", "write", "WROTE", "TAKEN"))
 }
