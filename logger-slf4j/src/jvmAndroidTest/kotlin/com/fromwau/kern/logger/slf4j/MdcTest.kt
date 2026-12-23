@@ -10,7 +10,10 @@ import org.slf4j.MDC
 
 class MdcTest {
     @AfterTest
-    fun cleanup() = MDC.clear()
+    fun cleanup() {
+        MDC.clear()
+        removeSinks()
+    }
 
     private fun <T> onNewThread(block: () -> T): T {
         var result: Result<T>? = null
@@ -64,6 +67,22 @@ class MdcTest {
     }
 
     @Test
+    fun `a null key in a context map is the field null and costs no other entry`() {
+        val sink = onlySink()
+        val log = LoggerFactory.getLogger("app.Service")
+
+        MDC.setContextMap(HashMap<String?, String?>().apply { put(null, "v") })
+        log.info("odd")
+        MDC.clear()
+        log.info("behind")
+
+        assertEquals(
+            listOf("odd" to mapOf<String, Any?>("null" to "v"), "behind" to emptyMap()),
+            sink.written().map { it.message to it.fields },
+        )
+    }
+
+    @Test
     fun `a new thread starts empty`() {
         MDC.put("a", "1")
         MDC.pushByKey("s", "1")
@@ -91,7 +110,6 @@ class MdcTest {
             mapOf("there" to mapOf("request" to "r1"), "cleared" to emptyMap(), "here" to mapOf("request" to "r1")),
             sink.written().associate { it.message to it.fields },
         )
-        removeSinks()
     }
 
     @Test

@@ -5,7 +5,9 @@ import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.env.MapVariables
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.errorOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -163,5 +165,48 @@ class PrivateWriterModesTest {
         assertEquals("program", (home / "secrets" / "new").readRaw())
         assertEquals("after", (home / "secrets" / "old").readRaw())
         secrets.close()
+    }
+
+    @Test
+    fun `openAppendOwnerOnly makes or narrows a file to 600 below a shared writer and puts a new one for a link`() {
+        val writer = (home / "logs").writer().assertSuccess()
+        val victim = (home / "victim").writeRaw("kept")
+        writer.writeText("old", "before ").assertSuccess()
+        (writer.root / "link").createSymlink(victim).assertSuccess()
+
+        for (name in listOf("old", "new", "link")) {
+            writer.openAppendOwnerOnly(name).assertSuccess().use { file ->
+                file.append("line".encodeToByteArray()).assertSuccess()
+            }
+            (writer.root / name).assertPermissions(OWNER_READ_WRITE)
+        }
+
+        val written = listOf("old", "new", "link").map { (writer.root / it).readRaw() }
+        assertEquals(listOf("before line", "line", "line"), written)
+        assertEquals("kept", victim.readRaw())
+        writer.close()
+    }
+
+    @Test
+    fun `tryLockOwnerOnly makes or narrows a lock file to 600 by a path and below a shared writer`() {
+        if (!locksHere) return println(NO_LOCKS)
+        val writer = (home / "logs").writer().assertSuccess()
+        val ways = listOf<(String) -> Result<FileLock, FileError>>(
+            writer::tryLockOwnerOnly,
+            { (writer.root / it).tryLockOwnerOnly() },
+        )
+        for ((val number = index, val lock = value) in ways.withIndex()) {
+            val made = "made-$number"
+            val wide = "wide-$number"
+            (writer.root / wide).tryLock().assertSuccess().close()
+
+            for (name in listOf(made, wide)) {
+                lock(name).assertSuccess().use {
+                    (writer.root / name).assertPermissions(OWNER_READ_WRITE)
+                    assertEquals(true, (writer.root / name).tryLock().errorOrNull() is FileError.LockBusy)
+                }
+            }
+        }
+        writer.close()
     }
 }

@@ -172,6 +172,14 @@ public fun Path.tryLock(): Result<FileLock, FileError> =
     lockGate().flatMap { gate -> attemptLock(gate, unopened = ::lockFailed) { tryOsLock() } }
 
 /**
+ * [tryLock] on a lock file for its owner alone, `600`: made so, or one already there narrowed to it, so that no other
+ * user can hold the lock. For kern's modules that lock a file beside one of the user's.
+ */
+@InternalKernApi
+public fun Path.tryLockOwnerOnly(): Result<FileLock, FileError> =
+    lockGate().flatMap { gate -> attemptLock(gate, unopened = ::lockFailed) { tryOsLock(ownerOnly = true) } }
+
+/**
  * A lock [tryLock] took on [path]. Closing it releases the lock; closing it again does nothing. Closing never throws,
  * so it is safe in a `finally`: a release the OS refuses goes unreported.
  */
@@ -403,14 +411,17 @@ internal sealed interface OsLock {
 
 /**
  * [tryOsLock] of this lock file where [openTarget] says it lands, looked at again when a link is put there meanwhile;
- * busy when that keeps happening, as other claimants are then at work on it.
+ * busy when that keeps happening, as other claimants are then at work on it. With [ownerOnly], the file is `600`.
  */
-internal fun Path.tryOsLock(owners: LinkOwners? = systemLinkOwners): OsLock {
+internal fun Path.tryOsLock(
+    owners: LinkOwners? = systemLinkOwners,
+    ownerOnly: Boolean = false,
+): OsLock {
     repeat(OPEN_ATTEMPTS) {
         val target = openTarget(owners).getOrElse { return OsLock.NotOpened(it.failure()) }
         if (isMissingAndSwitchedFrom(target, owners).getOrElse { return OsLock.NotOpened(it.failure()) }) return@repeat
         // One taken on a file a link led to before is let go by [attemptLock], which compares the two.
-        val lock = tryOsLock(this, target)
+        val lock = tryOsLock(this, target, ownerOnlyFileMode(ownerOnly))
         if (lock !is OsLock.NotOpened || target.followLinks) return lock
         val isSwitched = lock.failure.ioCause() == SystemCause.NotFound &&
             isSwitchedFrom(target, owners).getOrElse { return OsLock.NotOpened(it.failure()) }

@@ -41,6 +41,8 @@ dependencies {
 - `runtimeOnly` is enough. SLF4J finds the module by itself, and the module has no API.
 - It is a provider for SLF4J 2.0 and brings `slf4j-api` 2.0 along at runtime. A library built against SLF4J 1.7 works
   with that too.
+- An app that runs on the module path needs the JVM flag `--add-modules ALL-MODULE-PATH`. Without it the first
+  `LoggerFactory.getLogger` throws `NoClassDefFoundError`.
 - It logs to the global `Log`, not to a `Logger()` of your own.
 - Needs what [every kern module needs](../README.md#requirements).
 
@@ -59,7 +61,7 @@ log.atWarn().addMarker(MarkerFactory.getMarker("SLOW")).addKeyValue("ms", 1200).
 |-----------------------------------|---------------------------------------------------------------------------------|
 | the logger's name                 | `tag`, as given: for a class its full name, `com.example.db.Pool`               |
 | the message and its `{}` arguments | `message`, formatted by SLF4J on the thread that logs; `null` for a null message |
-| a throwable after the arguments   | `throwable`                                                                     |
+| a throwable as the last argument  | `throwable`                                                                     |
 | `addKeyValue`                     | a field for each, with its value as passed                                      |
 | a marker                          | the field `marker`: its name, or a list when the call has several               |
 | the `MDC` of the thread           | a field for each value                                                          |
@@ -163,3 +165,7 @@ class then has the new name as its tag, such as `j.a`. To keep the names your `t
 ```
 -keepnames class com.example.db.**
 ```
+
+## License
+
+[Apache-2.0](../LICENSE).

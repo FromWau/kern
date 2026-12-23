@@ -24,8 +24,28 @@ public data class LoggerConfig(
  * Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(StderrSink(), SinkConfig(level = LogLevel.DEBUG))) }
  *     .onError { error -> Log.tag("App").w(error) { "no debug output" } }
  * ```
+ *
+ * With [transform] you change or skip entries for this sink alone, such as to keep personal data out of a file:
+ *
+ * ```kotlin
+ * val redacted = ConfiguredSink(file) { entry ->
+ *     if (entry.tag == "payment") null else entry.copy(fields = entry.fields - "email")
+ * }
+ * ```
+ *
+ * @param sink where the entries go.
+ * @param config the level, tags and timestamp the sink takes entries at.
+ * @param transform returns the entry the sink is to write, or null to skip it, which counts as no loss; null for no
+ *   change. It runs on the sink's worker, one entry at a time and once per entry, however often the sink retries it,
+ *   so it may block. It sees each entry the sink's level takes, by the level and tag it was logged with, those already
+ *   queued when you set it included, but not the logger's warnings about entries this sink dropped. An entry it logs
+ *   goes to every other sink, never back to this one. When it throws, the entry is not sent, so nothing you meant to
+ *   remove gets out: it counts as dropped, and the throw is logged with its stack trace, once per exception class. A
+ *   throwable's own text is not in [LogEntry.message]: replace [LogEntry.throwable] and [LogEntry.error] too when they
+ *   may hold what you remove.
  */
 public data class ConfiguredSink(
     val sink: LogSink,
     val config: SinkConfig = SinkConfig(),
+    val transform: ((entry: LogEntry) -> LogEntry?)? = null,
 )

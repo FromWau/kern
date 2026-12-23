@@ -1,5 +1,7 @@
 package com.fromwau.kern.logger.file
 
+import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.SinkConfig
@@ -18,12 +20,12 @@ import java.nio.file.Path as JavaPath
 
 /** That logging never asks about a file it did not open, which waits when that file's mount does not answer. */
 class ForeignDescriptorsJvmTest {
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private val file = Path(dir, "app.log")
 
     @AfterTest
     fun cleanup() {
-        dir.deleteTree()
+        dir.deleteRecursively().assertSuccess()
     }
 
     @Test

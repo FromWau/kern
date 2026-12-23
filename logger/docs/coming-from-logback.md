@@ -1,0 +1,101 @@
+# Coming from Logback
+
+What takes the place of appenders, levels, patterns and the `MDC` when you move from Logback to kern, and what kern
+does not have.
+
+Part of [`logger`](../README.md).
+
+## What takes the place of what
+
+| in Logback                                   | in kern                                                                        |
+|----------------------------------------------|--------------------------------------------------------------------------------|
+| `LoggerFactory.getLogger(Checkout::class.java)` | `Log.tag("Checkout")`                                                       |
+| `log.info("paid {}", id)`                    | `log.i("order" to id) { "paid" }`: the value is [a field](../README.md#fields) |
+| `log.isDebugEnabled`                         | [`log.takes(LogLevel.DEBUG)`](../README.md#logging)                            |
+| `TRACE` to `ERROR`                           | `v`, `d`, `i`, `w`, `e`, and `wtf` above them                                  |
+| `logback.xml`                                | [`Log.configure`](sinks.md), in code                                           |
+| an appender                                  | a sink                                                                         |
+| the root level, `<logger name="..." level="...">` | `level` and [`tags`](../README.md#a-level-per-tag), for each sink on its own |
+| a layout or an encoder                       | [`LogFormat.TEXT`, `JSON`](../README.md#line-formats) or [your own](../README.md#a-format-of-your-own) |
+| `RollingFileAppender`, by size               | [`FileSink` with `rolling`](../../logger-file/README.md#rolling-by-size)       |
+| `AsyncAppender`                              | nothing: every sink has [its own queue](failures.md#a-full-queue) and worker   |
+| a filter, or a converter that masks data     | [the function of a `ConfiguredSink`](../README.md#changing-or-skipping-entries) |
+| the `MDC`                                    | [`fields { }`](fields.md)                                                      |
+| a shutdown hook, `LoggerContext.stop()`      | [`Log.close()`](shutdown.md#before-you-close), in a hook of yours              |
+| `ListAppender` in a test                     | [`TestSink`](../../logger-test/README.md)                                      |
+
+## The configuration
+
+A console, a rolling file, and two packages with levels of their own:
+
+```kotlin
+val file = FileSink(logs, "app.log", rolling = Rolling(maxBytes = 10_000_000, keep = 5))
+val levels = SinkConfig(
+    level = LogLevel.INFO,
+    tags = mapOf("com.example.db" to LogLevel.DEBUG, "org.apache.http" to LogLevel.WARN),
+)
+Log.configure { LoggerConfig(listOf(ConfiguredSink(PlatformSink(), levels), ConfiguredSink(file, levels))) }
+    .onError { error -> System.err.println("keeping the console alone: $error") }
+```
+
+`logs` is a [`Writer`](../../fs/docs/writer.md) on the folder of your logs. Tags are split at dots and the longest that
+covers a name counts, as with Logback's logger names. Unlike there, a level belongs to one sink, so the file can take
+more than the console.
+
+For an appender that gets one logger alone, with `additivity="false"`, turn the tag on in one sink and off in the other:
+
+```kotlin
+Log.configure {
+    LoggerConfig(
+        listOf(
+            ConfiguredSink(app, SinkConfig(tags = mapOf("audit" to LogLevel.OFF))),
+            ConfiguredSink(audit, SinkConfig(level = LogLevel.OFF, tags = mapOf("audit" to LogLevel.INFO))),
+        ),
+    )
+}.onError { error -> System.err.println("keeping the old sinks: $error") }
+```
+
+To change levels while the program runs, call `configure` again.
+
+## Libraries that log through SLF4J
+
+Replace `logback-classic` with [`logger-slf4j`](../../logger-slf4j/README.md). What your libraries log then reaches the
+same sinks, under the logger's name as the tag. Your own code can move over one class at a time, since what it still
+logs through SLF4J arrives too.
+
+A text line cuts a tag after 35 characters, which can cost a long class name its end. JSON has the whole tag.
+
+## The MDC
+
+kern keeps no hidden context. Values that Logback took from the `MDC` you pass in the call or give to a logger with
+`fields { }`, so the code shows where they come from. For the values of a request, a
+[context parameter](fields.md#fields-of-a-request) saves you from passing a logger around. While a framework still fills
+the `MDC`, [read it in the block](fields.md#fields-from-the-mdc).
+
+## A pattern as code
+
+There is no pattern language. A `LogFormat` builds the line instead:
+
+```kotlin
+val line = LogFormat { entry ->
+    val fields = entry.fields.entries.joinToString("") { (val key, val value) -> " $key=$value" }
+    "${entry.timestamp} [${entry.level}] ${entry.tag}: ${entry.message}$fields".escapeControls()
+}
+```
+
+It runs on the sink's worker, so it cannot ask for the thread that logged. Add that as a field where you need it:
+
+```kotlin
+val log = Log.tag("Checkout").fields { mapOf("thread" to Thread.currentThread().name) }
+```
+
+## What kern does not have
+
+- **Compressed log files.** Let [logrotate](../../logger-file/README.md#rotation-and-deletion) do both the rotation and
+  the compression.
+- **Rolling by day or hour.** `rolling` goes by size alone. logrotate rolls by time.
+- **A pattern language** such as `%d %-5level %logger - %msg%n`.
+- **A configuration file**, and with it a reload when that file changes. Read your own file and call `configure`.
+- **The caller's class, method and line** in an entry, or its thread's name.
+- **Markers.** `logger-slf4j` keeps those of a library as a field.
+- **Sinks for mail, syslog, sockets or a database.** [Write one](../README.md#a-sink-of-your-own).

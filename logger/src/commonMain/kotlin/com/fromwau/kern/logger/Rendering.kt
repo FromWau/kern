@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.terminal.escapeControls
 import com.fromwau.kern.text.InternalKernApi
+import com.fromwau.kern.text.takeWhole
 import com.fromwau.kern.text.wellFormed
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
@@ -20,6 +21,9 @@ import kotlinx.serialization.json.JsonPrimitive
 
 private const val LEVEL_COLUMN = 7
 private const val TAG_COLUMN = 35
+
+/** How much of its message an entry keeps that could not be rendered, as for want of memory for all of it. */
+private const val REDUCED_CHARS = 1_000
 
 /** Starts every line of a text entry after its first, so a line that starts at the margin starts an entry. */
 private const val INDENT = "    "
@@ -103,16 +107,46 @@ private fun LogEntry.escapedBody(): String = buildString {
 private fun String.escaped(keepLayout: Boolean = false): String = wellFormed().escapeControls(keepLayout)
 
 /** The message, fields and error, then the stack trace on the lines below, for a log that keeps its entries apart. */
-internal fun LogEntry.body(): String = buildString {
-    append(summary())
-    throwable?.let {
-        append('\n')
-        append(it.safeStackTrace())
+internal fun LogEntry.body(): String = orReduced {
+    buildString {
+        append(message)
+        append(details { it })
+        throwable?.let {
+            append('\n')
+            append(it.safeStackTrace())
+        }
     }
 }
 
 /** The message followed by its fields and its error, for a log that takes the stack trace separately. */
-internal fun LogEntry.summary(): String = message + details { it }
+internal fun LogEntry.summary(): String = orReduced { message + details { it } }
+
+/**
+ * What [render] returns, or the start of the message alone when it throws, which is reported. A sink that failed drops
+ * or holds up the entries behind this one.
+ */
+private inline fun LogEntry.orReduced(render: () -> String): String = try {
+    render()
+} catch (e: Throwable) {
+    reducedBy(e)
+}
+
+/** [orReduced] for a whole line, which then starts with the time in UTC, the level and the tag. */
+internal inline fun LogEntry.orReducedLine(render: LogEntry.() -> String): String = try {
+    render()
+} catch (e: Throwable) {
+    "$timestamp ${level.name} ${tag.take(TAG_COLUMN).escaped()} - ${reducedBy(e).escaped()}"
+}
+
+private fun LogEntry.reducedBy(thrown: Throwable): String {
+    val reduced = "${message.takeWhole(REDUCED_CHARS)} <the rest of the entry threw ${thrown::class.simpleName}>"
+    try {
+        reportRenderingThrew("the entry", thrown)
+    } catch (_: Throwable) {
+        // The line itself says so too.
+    }
+    return reduced
+}
 
 /** The fields and then the error as ` key=value` pairs, ready to follow the message, each part put through [escape]. */
 private fun LogEntry.details(escape: (String) -> String): String = buildString {

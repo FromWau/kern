@@ -41,8 +41,10 @@ internal class KernLogger(name: String) : LegacyAbstractLogger(), LoggingEventAw
         arguments: Array<out Any?>?,
         throwable: Throwable?,
     ) {
-        Log.log(name, level.toKern(), throwable, fields = CallFields(listOfNotNull(marker))) {
-            messageOf(messagePattern, arguments)
+        // SLF4J leaves a throwable that is the only argument among the arguments.
+        val call = NormalizedParameters.normalize(messagePattern, arguments, throwable)
+        Log.log(name, level.toKern(), call.throwable, fields = CallFields(listOfNotNull(marker))) {
+            messageOf(call.message, call.arguments)
         }
     }
 
