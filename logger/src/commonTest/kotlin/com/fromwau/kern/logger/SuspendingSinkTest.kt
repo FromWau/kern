@@ -164,14 +164,15 @@ class SuspendingSinkTest {
 
     @Test
     fun `a removed sink whose timeout is the longer one is not let go of before its call is cancelled`() = runTest {
-        val remote = SendRecorder(timeout = 1.seconds, onSend = { _, _ -> awaitCancellation() })
+        val logger = testLogger(retireTimeout = 100.milliseconds)
+        val remote = SendRecorder(timeout = 500.milliseconds, onSend = { _, _ -> awaitCancellation() })
         val installed = logger.addOrFail(remote.sink)
-        log.i { "hangs" }
+        logger.tag("app").i { "hangs" }
 
         logger.removeOrFail(remote.sink)
 
         assertEquals<SinkState>(SinkState.Done.Closed, installed.state.first { it is SinkState.Done })
-        assertEquals<SinkError?>(SinkError.Dropped(SendTimedOut(1.seconds)), installed.health.value.lastError)
+        assertEquals<SinkError?>(SinkError.Dropped(SendTimedOut(500.milliseconds)), installed.health.value.lastError)
     }
 
     @Test

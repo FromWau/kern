@@ -441,8 +441,7 @@ public class InstalledSink internal constructor(
             closeAbandoned()
             return true
         }
-        if (suspending != null) gather(suspending, bed)
-        val batch = nextBatch()
+        val batch = if (suspending == null || gather(suspending, bed)) nextBatch() else null
         if (batch != null) {
             deliver(batch, bed)
         } else if (isDrainedAndRetired()) {
@@ -1040,16 +1039,19 @@ public class InstalledSink internal constructor(
 
     /**
      * Waits for more entries to send with those queued, until there is a full batch, the sink's gather time is over or
-     * a flush, a close or the sink's removal wants them sent.
+     * a flush, a close or the sink's removal wants them sent. False when none waits: one that comes after that look is
+     * then for the next round to gather, not to be sent alone.
      */
-    private suspend fun gather(sink: SuspendingSink, bed: Channel<Unit>) {
-        if (!sink.gather.isPositive()) return
+    private suspend fun gather(sink: SuspendingSink, bed: Channel<Unit>): Boolean {
+        if (!sink.gather.isPositive()) return true
+        if (retryWaiting == null && queue.isIdle()) return false
         val end = TimeSource.Monotonic.markNow() + sink.gather
         while (isGathering(sink) && end.hasNotPassedNow()) {
             sleep(bed) {
                 val _ = withTimeoutOrNull(-end.elapsedNow()) { bed.receive() }
             }
         }
+        return true
     }
 
     private fun isGathering(sink: SuspendingSink): Boolean =

@@ -178,6 +178,13 @@ internal class EntryQueue(
         }
     }
 
+    /** Whether no entry waits. The next offer is then [Offered.ForIdleWorker]. */
+    fun isIdle(): Boolean = lock.withLock {
+        if (waiting > 0) return false
+        wakesAt = 1
+        true
+    }
+
     /**
      * Whether some entries wait, but fewer than [batch] and than a full queue holds. The offer that makes them as many
      * is then [Offered.ForIdleWorker].

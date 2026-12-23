@@ -63,13 +63,35 @@ class SuspendingSinkThreadedTest {
         assertTrue(started.elapsedNow() < 3.seconds, "close took ${started.elapsedNow()}")
     }
 
-    /** [sink] whose [batch] runs [onRead] first, which its worker reads right before it sleeps to gather more. */
+    /** [sink] whose [batch] runs [onRead] first, which its worker reads as it gathers and as it takes. */
     private class HookedBatch(sink: SuspendingSink, private val onRead: () -> Unit) : SuspendingSink by sink {
         override val batch: Int
             get() {
                 onRead()
                 return 256
             }
+    }
+
+    @Test
+    fun `an entry that comes just as the worker finds nothing to send is gathered too`() {
+        val readsWhileIdle = atomic(-1)
+        val recorder = SendRecorder()
+        val remote = HookedBatch(recorder.sink as SuspendingSink) {
+            // The first read is for the look that finds nothing, the second for the take after it.
+            if (readsWhileIdle.value >= 0 && readsWhileIdle.incrementAndGet() == 2) log.i { "between" }
+        }
+        val _ = logger.addOrFail(remote)
+        val _ = logger.flush()
+        release.await(100.milliseconds)
+        readsWhileIdle.value = 0
+        // Has the worker look again, with nothing to send.
+        val _ = logger.flush()
+        release.await(100.milliseconds)
+
+        log.i { "after" }
+        assertEquals(Ok(Flushed.FullyWritten), logger.flush())
+
+        assertEquals(1, recorder.sent.size, "${recorder.sentMessages}")
     }
 
     @Test
