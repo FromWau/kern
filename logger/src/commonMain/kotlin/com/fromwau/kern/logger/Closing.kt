@@ -4,12 +4,14 @@ import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * How a close of [sink] ended.
@@ -30,12 +32,14 @@ internal class CloseEnd(
  * by itself on threads of the logger's own, so the caller only waits, and never past [timeout] and a short grace.
  *
  * @param callingHere the sinks the close came from the inside of, which it must neither wait for nor call.
+ * @param scope what outlives a cancelled caller, for the thread that waits for it.
  * @param once whether a sink is not closed again when nothing was written since its last close.
  */
 internal class Closing(
     private val sinks: List<InstalledSink>,
     private val callingHere: List<InstalledSink>,
     timeout: Duration,
+    private val scope: CoroutineScope,
     private val once: (InstalledSink) -> Boolean,
 ) {
     private val deadline: TimeMark = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
@@ -56,15 +60,7 @@ internal class Closing(
     suspend fun await(): List<CloseEnd> {
         // Before any suspension, so a caller cancelled at once has still asked for the close.
         val closes = start()
-        // Off the caller's dispatcher, so the timeout runs in real time even under a test's virtual clock.
-        withContext(sinkDispatcher()) {
-            if (hasThreads) {
-                val _ = withTimeoutOrNull(-outerLimit(deadline).elapsedNow()) { closes.joinAll() }
-            } else {
-                // No sink can hang while this thread waits, only have used up the time of the others.
-                closes.joinAll()
-            }
-        }
+        scope.awaitEnded(closes, outerLimit(deadline))
         return ends(closes)
     }
 
@@ -89,12 +85,29 @@ internal fun outerLimit(deadline: TimeMark): TimeMark = deadline + CLOSE_GRACE *
 /**
  * Blocks this thread until every one of [jobs] has ended, or until [limit]. It parks rather than call runBlocking,
  * which inside another runBlocking runs that one's coroutines, and with them code of the app's that may never return.
+ * It stops waiting once [givenUp] is completed.
  */
-internal fun parkUntilEnded(jobs: List<Job>, limit: TimeMark) {
+internal fun parkUntilEnded(jobs: List<Job>, limit: TimeMark, givenUp: Job? = null) {
     val thread = currentParkableThread()
-    val wakes = jobs.map { job -> job.invokeOnCompletion { thread.unpark() } }
-    parkUntil(thread, limit) { jobs.all { it.isCompleted } }
+    val wakes = (jobs + listOfNotNull(givenUp)).map { job -> job.invokeOnCompletion { thread.unpark() } }
+    parkUntil(thread, limit) { givenUp?.isCompleted == true || jobs.all { it.isCompleted } }
     wakes.forEach { it.dispose() }
+}
+
+/**
+ * [parkUntilEnded] for a coroutine, which a cancel ends at once: a thread of the logger's own parks for it. Not a
+ * timeout of the coroutine library, whose one thread for them a full heap may have ended for good, and with it this
+ * wait. Where no thread can wait nothing can hang either, so there it waits for [jobs] alone.
+ */
+internal suspend fun CoroutineScope.awaitEnded(jobs: List<Job>, limit: TimeMark) {
+    if (jobs.all { it.isCompleted }) return currentCoroutineContext().ensureActive()
+    if (!hasThreads) return jobs.joinAll()
+    val givenUp = Job()
+    try {
+        async(sinkDispatcher()) { parkUntilEnded(jobs, limit, givenUp) }.await()
+    } finally {
+        val _ = givenUp.complete()
+    }
 }
 
 /** What this ended with, or null while it has not. */

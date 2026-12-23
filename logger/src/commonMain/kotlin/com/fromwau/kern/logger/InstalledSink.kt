@@ -275,6 +275,7 @@ public class InstalledSink internal constructor(
             listOf(this),
             callingHere = sinksCallingHere(),
             timeout,
+            scope,
             once = { currentLife !is Life.Running.Active },
         )
         return owner.closeResultOf(closing.block())
