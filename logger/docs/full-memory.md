@@ -46,11 +46,13 @@ use works:
 - On the JVM and Android it needs 8 MB of free memory for a moment, or it throws an `OutOfMemoryError`. A thread of the
   logger's then loads all that a logger and its sinks need, except a `FileSink`, so that a memory which fills up later
   breaks none of it. The call waits for that, as a rule two or three tenths of a second and at most 5 seconds.
+  A thread with too little stack to load it by itself waits longer on a very slow machine, as long as the loading goes
+  on.
 - If that makes your app start too slowly, touch `Log` once on a background thread as the app starts. Your main thread
   then waits only if it logs before that is done.
 - Where the stack is small or nearly full there, it throws a `StackOverflowError` with less than about 25 KB left, or
-  while the caller holds a lock that the loading needs. Making a `Logger` of your own throws it with less than about
-  45 KB left, and not only the first time.
+  while the caller holds a lock that the loading needs. It notices such a lock after 5 to 7 seconds.
+  Making a `Logger` of your own throws it with less than about 45 KB left, and not only the first time.
 - The JVM keeps part of each thread's stack to itself, so give a thread that may be the first to use `Log`, or that
   makes a `Logger`, a stack of 256 KB or more. On Windows a thread made with 64 KB or less always throws when it is the
   first to use `Log`. Once another thread has used `Log`, it can log.

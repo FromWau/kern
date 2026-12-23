@@ -1,5 +1,7 @@
 package com.fromwau.kern.logger
 
+import java.util.Arrays
+
 /** At 700, making the first logger from a stack that had just overflowed still broke its classes for good. */
 private const val FIRST_LOGGER_DEPTH = 1000
 
@@ -19,8 +21,13 @@ private const val LOADING_HEAP = 8 * 1024 * 1024
 
 private const val LOADING_STACK = 1024 * 1024L
 
-/** Loading takes a quarter of a second in a new JVM. */
+/**
+ * How long a call that could load by itself waits, and how long the loading may stand still before a call that cannot
+ * gives up. Loading takes a quarter of a second in a new JVM.
+ */
 private const val LOADING_MILLIS = 5_000L
+
+private const val LOOKS = 5
 
 internal actual fun isRoomChecked(depth: Int): Boolean = false
 
@@ -48,8 +55,8 @@ internal actual fun makeRoomForRendering(): Unit = loadIfShortOf(RENDERING_DEPTH
 
 /**
  * Where the stack has fewer than [depth] levels left, has a thread with a stack of its own load everything and waits
- * for it. Throws when that thread cannot start or does not finish, as when it needs a class this thread is
- * initializing, and where the heap is full, which breaks a class for good as a full stack does.
+ * for it, however slow the machine is. Throws when that thread cannot start or stands still, as when it needs a class
+ * this thread is initializing, and where the heap is full, which breaks a class for good as a full stack does.
  */
 private fun loadIfShortOf(
     depth: Int,
@@ -61,7 +68,7 @@ private fun loadIfShortOf(
     } catch (e: StackOverflowError) {
         requireHeapRoom()
         // No check for the room this takes: this thread initializes no class here that an overflow could break.
-        if (!loadingThread(needsLog).finishes(needsLog)) throw e
+        if (!loadingThread(needsLog).finishes(needsLog, isNeeded = true)) throw e
     }
 }
 
@@ -72,7 +79,7 @@ private fun loadIfShortOf(
 private fun loadAll() {
     if (Thread.currentThread() is LoadingThread) return
     try {
-        val _ = loadingThread(needsLog = false).finishes(needsLog = false)
+        val _ = loadingThread(needsLog = false).finishes(needsLog = false, isNeeded = false)
     } catch (_: Throwable) {
         // No thread to be had.
     }
@@ -89,6 +96,8 @@ private fun requireHeapRoom() {
 private fun loadingThread(needsLog: Boolean): LoadingThread =
     loading?.takeUnless { it.hasFailed || needsLog && !it.makesLog } ?: LoadingThread(needsLog).also {
         it.start()
+        // From here, as the loading may already wait for a lock this thread holds, and could then load no other class.
+        StandstillWatch(it).start()
         loading = it
     }
 
@@ -111,6 +120,12 @@ private class LoadingThread(
     var hasFailed = false
         private set
 
+    @Volatile
+    private var standsStill = false
+
+    @Volatile
+    private var lastLook = System.nanoTime()
+
     init {
         isDaemon = true
     }
@@ -129,18 +144,53 @@ private class LoadingThread(
         }
     }
 
+    /**
+     * Looks at this thread's stack until it is done, and says so while the stack has not changed for [LOADING_MILLIS].
+     * A slow loading shows another stack at nearly every look, one that waits for a lock of its caller's never does.
+     *
+     * It may have to wait for that lock too, for a class it needs, so it holds no lock the callers need. They then see
+     * no look from it.
+     */
+    fun watch() {
+        try {
+            var last: Array<StackTraceElement>? = null
+            var same = 0
+            while (!isOver) {
+                sleep(LOADING_MILLIS / LOOKS)
+                val now = stackTrace
+                same = if (Arrays.equals(now, last)) same + 1 else 0
+                last = now
+                standsStill = same >= LOOKS
+                lastLook = System.nanoTime()
+            }
+        } catch (_: Throwable) {
+            // The callers see no more looks.
+        }
+    }
+
+    private fun isStuck() = standsStill || System.nanoTime() - lastLook > LOADING_MILLIS * 1_000_000
+
+    private val isOver: Boolean
+        get() = hasFailed || hasLoaded(makesLog)
+
     private inline fun tell(change: () -> Unit) = synchronized(monitor) {
         change()
         monitor.notifyAll()
     }
 
-    /** Waits for the logger, or for [Log] too, until [LOADING_MILLIS] after this was made, however many calls wait. */
-    fun finishes(needsLog: Boolean): Boolean {
+    /**
+     * Waits for the logger, or for [Log] too: where [isNeeded] until the loading stands still, else until
+     * [LOADING_MILLIS] after this was made, however many calls wait.
+     */
+    fun finishes(
+        needsLog: Boolean,
+        isNeeded: Boolean,
+    ): Boolean {
         var interrupted = false
         synchronized(monitor) {
             while (!hasLoaded(needsLog) && !hasFailed) {
-                val left = (giveUpAt - System.nanoTime()) / 1_000_000
-                if (left <= 0) break
+                val left = if (isNeeded) LOADING_MILLIS / LOOKS else (giveUpAt - System.nanoTime()) / 1_000_000
+                if (left <= 0 || isNeeded && isStuck()) break
                 try {
                     monitor.wait(left)
                 } catch (_: InterruptedException) {
@@ -153,4 +203,15 @@ private class LoadingThread(
     }
 
     private fun hasLoaded(needsLog: Boolean) = if (needsLog) hasLoadedLog else hasLoadedLogger
+}
+
+/** Runs [LoadingThread.watch], which must not depend on the thread it watches. */
+private class StandstillWatch(
+    private val watched: LoadingThread,
+) : Thread(null, null, "kern-logger-loading-watch", LOADING_STACK) {
+    init {
+        isDaemon = true
+    }
+
+    override fun run() = watched.watch()
 }

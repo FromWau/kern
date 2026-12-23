@@ -412,6 +412,64 @@ internal object LockedLoaderProgram {
     }
 }
 
+/**
+ * A program whose class loader takes its time for every class the logger's own threads load, as on a slow or busy
+ * machine, while a thread with a small stack waits for them.
+ */
+internal object SlowLoaderProgram {
+    /** What the logger allows a loading that stands still. */
+    private const val LIMIT_MILLIS = 5_000
+
+    private const val MILLIS_PER_CLASS = 12L
+
+    private class Slow(urls: Array<URL>) : URLClassLoader(urls, getPlatformClassLoader()) {
+        override fun findClass(name: String): Class<*> {
+            if (Thread.currentThread().name == "kern-logger-loading") Thread.sleep(MILLIS_PER_CLASS)
+            return super.findClass(name)
+        }
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val urls = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
+        val inside = Slow(urls.toTypedArray()).loadClass(Inside::class.java.name)
+        val _ = inside.getMethod("run", String::class.java).invoke(null, args[0])
+    }
+
+    object Inside {
+        @JvmStatic
+        fun run(stack: String) {
+            var thrown: Throwable? = null
+            val start = System.nanoTime()
+            val small = Thread(
+                null,
+                {
+                    try {
+                        Log.tag("app").i { "small" }
+                    } catch (e: Throwable) {
+                        thrown = e
+                    }
+                },
+                "small",
+                stack.toLong(),
+            )
+            small.start()
+            small.join(50_000)
+            val millis = (System.nanoTime() - start) / 1_000_000
+            val result = when {
+                small.isAlive -> "hangs"
+                thrown != null -> "threw $thrown after $millis ms"
+                millis <= LIMIT_MILLIS -> "loaded in $millis ms, too fast to show anything"
+                else -> "fine"
+            }
+            // The console sink writes the entry to the same stream.
+            val _ = Log.flush()
+            println(result)
+            exitProcess(0)
+        }
+    }
+}
+
 class ColdStackOverflowJvmTest {
     @Test
     fun `a program that logs an overflow at every level keeps its sinks and its dispatcher`() {
@@ -445,6 +503,12 @@ class ColdStackOverflowJvmTest {
     @Test
     fun `a first use that holds a lock the loading needs throws in time and a later use works`() {
         val program = lockedLoader(LockedLoaderProgram.Then.USE_LATER)
+        assertEquals(mapOf(program to "fine"), lastLinesOf(listOf(program)))
+    }
+
+    @Test
+    fun `a first use waits for a loading that is slow but goes on`() {
+        val program = listOf(SlowLoaderProgram::class.java.name, "$SHORT_STACK")
         assertEquals(mapOf(program to "fine"), lastLinesOf(listOf(program)))
     }
 
