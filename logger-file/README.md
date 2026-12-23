@@ -6,7 +6,8 @@
 logrotate can manage it, or the sink [rolls it by size](#rolling-by-size) itself. Every failure comes back as a typed
 `FileError` from [`kern:fs`](../fs/docs/types.md).
 
-**Targets:** JVM, Android, linuxX64.
+**Targets:** JVM, Android, linuxX64. A release also has iosArm64, iosSimulatorArm64, macosArm64, linuxArm64 and
+mingwX64.
 
 ```kotlin
 implementation("com.fromwau.kern:logger-file:$kernVersion")
@@ -126,6 +127,16 @@ logger's README describes [both](../logger/README.md#line-formats), and how to p
   failed, so under `Drop` the lines that went in are counted as dropped too.
 - A line cut that way can be torn by a line another process appends between its two writes.
 
+### Two sinks on one file
+
+Two processes, or two loggers, may each have a `FileSink` on the same file, as above. In one logger use a single one:
+
+- `configure` refuses a second `FileSink` of the same path with `ConfigError.NameTaken`, since both have the name
+  `file:<path>`. Under another name it is accepted, and each entry is then in the file twice.
+- **When you change the config, keep the same `FileSink` object.** A new one in its place writes at once, while the old
+  one still writes what it had queued. No line is lost, but lines can be out of order. To change the level or the tags,
+  [`copy` its `ConfiguredSink`](../logger/README.md#changing-levels).
+
 ## Failures
 
 A file can fail to open or fill up, and you want to know rather than lose lines quietly. A failure is
@@ -169,6 +180,8 @@ when (val error = installed.health.value.lastError) {
 Without logrotate, a log grows until the disk is full. `rolling` keeps it small:
 
 ```kotlin
+import com.fromwau.kern.logger.file.Rolling
+
 val file = FileSink(state, "app.log", rolling = Rolling(maxBytes = 10_000_000, keep = 5))
 ```
 
@@ -215,6 +228,8 @@ The next roll goes on where the last one stopped.
   another user and it may not write there. It is never more open than the old one. `chgrp` and `chmod` it once, and it
   stays so.
 - Each looks at the file every ~100 ms, so a file can pass `maxBytes` by what the others write in that time.
+  Under a heavy load that can be megabytes: two loggers that log as fast as they can leave files of up to 12 MB with a
+  `maxBytes` of 100 kB. Choose one well above what all of them write in 100 ms, and leave room for that on the disk.
 
 What is at a number already:
 
