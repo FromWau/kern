@@ -60,10 +60,9 @@ class SuspendingSinkTest {
         val installed = logger.addOrFail(remote.sink)
 
         (1..4).forEach { log.i { "$it" } }
-        eventually { remote.landed.size == 3 }
+        eventually { installed.queued == 1 }
 
         assertEquals(listOf(listOf("1", "2", "3")), remote.sentMessages)
-        assertEquals(1, installed.queued)
     }
 
     @Test
