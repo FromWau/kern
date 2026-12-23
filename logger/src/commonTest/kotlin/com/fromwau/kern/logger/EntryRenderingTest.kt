@@ -109,7 +109,7 @@ class EntryRenderingTest {
     }
 
     @Test
-    fun `a format of the app's own around JSON gets the reduced object too`() {
+    fun `a format of your own around JSON gets the reduced object too`() {
         val broken = object : AbstractMap<String, Any?>() {
             override val entries: Set<Map.Entry<String, Any?>> get() = error("broken")
         }
