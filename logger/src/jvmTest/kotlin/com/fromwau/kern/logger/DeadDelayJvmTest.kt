@@ -2,6 +2,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -58,13 +59,10 @@ class DeadDelayJvmTest {
         val calls = listOf("flush", "awaitFlushed", "close", "awaitClosed")
         val children = calls.associateWith { call ->
             val output = File.createTempFile("kern-logger", ".txt")
-            val child = ProcessBuilder(
-                File(System.getProperty("java.home"), "bin/java").path,
-                "-cp",
-                System.getProperty("java.class.path"),
-                DeadDelayProgram::class.java.name,
-                call,
-            ).redirectErrorStream(true).redirectOutput(output).start()
+            val child = ProcessBuilder(javaCommand(DeadDelayProgram::class, call))
+                .redirectErrorStream(true)
+                .redirectOutput(output)
+                .start()
             child to output
         }
         try {

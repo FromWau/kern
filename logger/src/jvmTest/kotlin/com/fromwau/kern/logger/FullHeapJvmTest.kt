@@ -1,7 +1,9 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.util.Random
 import java.util.concurrent.TimeUnit
@@ -17,15 +19,17 @@ internal object FullHeapProgram {
     private const val MILLIS = 3_000L
 
     @Volatile
-    private var last = ""
+    private var isWritten = false
+
+    private fun take(entry: LogEntry): EmptyResult<SinkError> {
+        if (entry.message == "after") isWritten = true
+        return Ok(Unit)
+    }
 
     private val sinks = mapOf(
-        "plain" to LogSink("plain", onFailure = SinkFailure.Drop(backoff = Duration.ZERO)) { entry, _ ->
-            last = entry.message
-            Ok(Unit)
-        },
+        "plain" to LogSink("plain", onFailure = SinkFailure.Drop(backoff = Duration.ZERO)) { entry, _ -> take(entry) },
         "suspending" to SuspendingSink("suspending", onFailure = SinkFailure.Drop(backoff = Duration.ZERO)) { entries, _ ->
-            last = entries.last().message
+            entries.forEach { val _ = take(it) }
             Ok(Unit)
         },
     )
@@ -76,7 +80,7 @@ internal object FullHeapProgram {
 
         log.i { "after" }
         val flushed = Log.flush(5.seconds)
-        println(if (last == "after") "fine" else "silent: $flushed, last \"$last\"")
+        println(if (isWritten) "fine" else "silent: $flushed")
         exitProcess(0)
     }
 }
@@ -86,14 +90,11 @@ class FullHeapJvmTest {
     fun `a flush after a full heap brings every sink back`() {
         val children = List(PROCESSES) { number ->
             val output = File.createTempFile("kern-logger", ".txt")
-            val child = ProcessBuilder(
-                File(System.getProperty("java.home"), "bin/java").path,
-                "-Xmx64m",
-                "-cp",
-                System.getProperty("java.class.path"),
-                FullHeapProgram::class.java.name,
-                if (number % 2 == 0) "plain" else "suspending",
-            ).redirectErrorStream(true).redirectOutput(output).start()
+            val kind = if (number % 2 == 0) "plain" else "suspending"
+            val child = ProcessBuilder(javaCommand(FullHeapProgram::class, kind, jvmArgs = listOf("-Xmx64m")))
+                .redirectErrorStream(true)
+                .redirectOutput(output)
+                .start()
             child to output
         }
         try {
