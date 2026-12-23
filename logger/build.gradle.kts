@@ -17,6 +17,14 @@ kotlin {
     // under it. Re-applying it before the custom sets below keeps both.
     applyDefaultHierarchyTemplate()
 
+    jvm {
+        compilerOptions {
+            // An invokedynamic call that first runs on a full heap or stack fails ever after, and with it the log call,
+            // flush or worker it stands in. Classes made ahead do not.
+            freeCompilerArgs.addAll("-Xstring-concat=inline", "-Xlambdas=class", "-Xsam-conversions=class")
+        }
+    }
+
     kernLoggerTargets()
     kernThreadedTest()
 
