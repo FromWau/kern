@@ -191,7 +191,10 @@ internal class EntryQueue(
             lock.withLock {
                 caller.outcome?.let { return it }
                 if (!left.isPositive() || !callerMayWait()) {
-                    if (!left.isPositive() && takes == caller.takesBefore) isStuck = true
+                    if (!left.isPositive()) {
+                        if (takes == caller.takesBefore) isStuck = true
+                        endWaitsAheadOf(caller)
+                    }
                     return outOfLine(caller)
                 }
             }
@@ -319,6 +322,20 @@ internal class EntryQueue(
     }
 
     // Everything below runs under lock.
+
+    /**
+     * Ends the wait of whoever got in line before [caller], whose time is over: all may wait equally long, so theirs is
+     * over too. One still in line may be of a log call that a full heap ended, which nobody else ends.
+     */
+    private fun endWaitsAheadOf(caller: Offered.Waiting) {
+        while (true) {
+            val ahead = callers.first()
+            if (ahead === caller) return
+            val outcome = replaceWith(ahead.node)
+            val _ = callers.removeFirst()
+            ahead.goOn(outcome)
+        }
+    }
 
     private fun outOfLine(caller: Offered.Waiting): Offered.Outcome {
         callers.remove(caller)
