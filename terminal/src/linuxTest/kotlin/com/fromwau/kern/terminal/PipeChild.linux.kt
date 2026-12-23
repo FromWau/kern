@@ -29,9 +29,10 @@ import platform.posix.write
  * `first line` it prints the first line of its standard input instead, and what was wrong with it; with `nul records`
  * each NUL-separated record of it, escaped; with `copy records` each NUL-separated record of it with its separator,
  * written back through `out(OsString)`; with `raw bytes` the bytes `caf`, 0xE9 and NUL, once through each of
- * `out(bytes)` and `out(OsString)`.
+ * `out(bytes)` and `out(OsString)`. With two arguments it is [stuckPipeChild].
  */
 fun pipeChildMain(args: Array<String>) {
+    if (args.size == 2) return stuckPipeChild(Stream.valueOf(args[0]), end = args[1])
     if (args.single() == "copy records") {
         val terminal = defaultTerminal()
         for (record in terminal.readInRecordsWithSeparator(separator = 0)) {

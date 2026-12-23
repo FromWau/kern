@@ -86,6 +86,14 @@ pieces and speed matters, join them into one string first.
 
 `out` and `err` return nothing, even when the write fails: [Failed writes](#failed-writes) says when to ask.
 
+A write to a full pipe waits until its reader takes something, for ever if nobody reads. On the JVM, Android and native
+such a write on another thread does not keep your program from ending. A write on the thread that is to end it does, and
+so does text of your own that C's `printf` still holds for that pipe, which a native program writes out as it exits. On
+Node.js and WASI there is only that one thread, so there the program waits.
+
+On native, what C's `printf` holds is written out before each `out` and `err`, so the order stays. Another thread's
+`printf` can land in the middle of a line longer than a pipe takes at once.
+
 ### Writing bytes
 
 `out` and `err` also take a `ByteArray` or an `OsString` from `kern:path`, and write its bytes exactly as they are, as
