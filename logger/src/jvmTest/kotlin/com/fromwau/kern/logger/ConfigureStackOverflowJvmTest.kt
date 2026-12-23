@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.javaCommand
@@ -24,7 +25,13 @@ internal object ConfigureOnFullStackProgram {
     private class Kept(override val name: String) : LogSink {
         val written = CopyOnWriteArrayList<String>()
 
-        override fun write(entry: LogEntry, config: SinkConfig) = Ok(written.add(entry.message).let { })
+        override fun write(
+            entry: LogEntry,
+            config: SinkConfig,
+        ): EmptyResult<SinkError> {
+            written += entry.message
+            return Ok(Unit)
+        }
     }
 
     /** Overflows the stack, then runs [block] once [height] calls have returned. Returns how many have. */

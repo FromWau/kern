@@ -226,8 +226,8 @@ use `Log` once as your program starts, such as to configure it, and end the prog
 
 **The first use** of a logger, of `Log`, of a built-in sink, of a format or of `SinkFailure.Drop()` or `Retry()` without
 a backoff looks for room before it loads anything, since a class that first loads without room can stay broken until the
-process ends. Where there is too little, the first use of
-`Log` throws, the first entry is counted as lost, and a later use works:
+process ends. Where there is too little, the first use of `Log` throws, the first entry is counted as lost, and a later
+use works:
 
 - On the JVM and Android it needs 8 MB of free memory for a moment, or it throws an `OutOfMemoryError`. A thread of the
   logger's then loads all that a logger and its sinks need, except a `FileSink`, so that a memory which fills up later

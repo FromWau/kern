@@ -78,7 +78,7 @@ class FullStackWebTest {
         ),
         FLUSH(before = { Log.tag("app").i { "plain" } }, run = { Log.flush() == Ok(Flushed.FullyWritten) }),
 
-        // Which is Ok only when no entry was ever lost.
+        // Ok only when no entry was ever lost.
         CLOSE(before = { Log.tag("app").i { "plain" } }, run = { Log.close() == Ok(Unit) }),
     }
 
@@ -174,7 +174,7 @@ class FullStackWebTest {
         // With less, the engine has no room to compile what a call runs first, so none begins to load.
         const val TOO_LITTLE = 250
 
-        // More than a first entry or throw took to get done without a check of its own.
+        // More than a first entry or throw takes, so one that gets done with less began without a check.
         const val ENOUGH = 850
 
         // On Wasm the engine's error reaches the app with less than 600, as no Kotlin code can catch it there.

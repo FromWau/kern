@@ -18,8 +18,8 @@ internal fun requireStackRoom(depth: Int = DEPTH) {
 }
 
 /**
- * Whether the target checked by itself for room as large as [depth] levels of [use], or cannot check; it fails here
- * without that room. Otherwise [use] finds out.
+ * Checks in the target's own way for room as large as [depth] levels of [use], and throws without it. False where the
+ * target has no way of its own, so that [use] is to find out. True without a look where a check could not help.
  */
 internal expect fun isRoomChecked(depth: Int): Boolean
 
