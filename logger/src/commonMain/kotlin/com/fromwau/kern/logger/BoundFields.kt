@@ -25,7 +25,7 @@ internal const val MAX_NESTED_RUNS = 4
  * How long after a call first gave up on a run others stop waiting for it. Not at once: a run that waits for a lock
  * which a logging thread holds goes on when that thread gives up.
  */
-private val HANGS_AFTER: Duration = 1.seconds
+private inline val HANGS_AFTER: Duration get() = 1.seconds
 
 /** How many threads may wait for one run. Each adds itself to a list it copies, so many more cost seconds. */
 private const val MAX_WAITING = 1_000
@@ -48,7 +48,7 @@ internal class BoundFields(private val blocks: List<FieldsBlock>) {
         val all = mutableMapOf<String, Any?>()
         for (block in blocks) {
             try {
-                if (!block.addTo(all, wait, onSkip)) all += skippedFields
+                if (!block.addTo(all, wait, onSkip)) all += skippedFields()
             } catch (e: Throwable) {
                 keepInterrupt(e)
                 val report = block.reportDue(e)
@@ -204,7 +204,8 @@ internal class FieldsWait(
     }
 }
 
-private val skippedFields: Map<String, Any?> = mapOf("fields" to FIELDS_SKIPPED)
+// Made at each use, as this file must have no initializer: it loads when a block throws, which may be on a full heap.
+private fun skippedFields(): Map<String, Any?> = mapOf("fields" to FIELDS_SKIPPED)
 
 /** What stands in an entry for the fields that could not be read because of [thrown]. */
 internal fun fieldsThrew(thrown: Throwable): Map<String, Any?> =

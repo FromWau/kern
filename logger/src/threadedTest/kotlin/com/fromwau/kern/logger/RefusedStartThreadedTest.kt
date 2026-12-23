@@ -5,7 +5,6 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFails
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -53,11 +52,7 @@ class RefusedStartThreadedTest {
         refuseToStart()
         logger.report = { release.await(20.seconds) }
         val _ = GlobalScope.launch(Dispatchers.Default) {
-            try {
-                change()
-            } catch (_: Throwable) {
-                // What the caller of a configure that finds no thread gets is not what this is about.
-            }
+            change()
         }
         eventually { refusals.value > 0 }
 
@@ -86,11 +81,11 @@ class RefusedStartThreadedTest {
     @Test
     fun `the next task to run reports one that could not start`() = runTest {
         refuseToStart()
-        val _ = assertFails { logger.addOrFail(sink) }
+        val _ = logger.addOrFail(sink)
         assertEquals(emptyList(), reports)
 
         logger.workerDispatcher = ::sinkDispatcher
-        val _ = logger.addOrFail(sink)
+        logger.mend()
 
         eventually { reports.any { "a task of the logger failed" in it && "no thread" in it } }
     }
@@ -98,14 +93,14 @@ class RefusedStartThreadedTest {
     @Test
     fun `a sink writes while the report of a task that could not start blocks`() = runTest {
         refuseToStart()
-        val _ = assertFails { logger.addOrFail(sink) }
+        val _ = logger.addOrFail(sink)
         val isReporting = atomic(false)
         logger.report = {
             isReporting.value = true
             release.await(20.seconds)
         }
         logger.workerDispatcher = ::sinkDispatcher
-        val _ = logger.addOrFail(sink)
+        logger.mend()
         eventually { isReporting.value }
 
         logger.tag("app").i { "written" }

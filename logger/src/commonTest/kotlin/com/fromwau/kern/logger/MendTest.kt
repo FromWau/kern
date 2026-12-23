@@ -88,8 +88,11 @@ class MendTest {
 
     @Test
     fun `a sink whose mend fails keeps no other from being mended`() = runTest {
-        val sinks = List(3) { logger.addOrFail(Recorder("sink $it")) }
-        eventually { sinks.all { it.isAsleep } }
+        val recorders = List(3) { Recorder("sink $it") }
+        val sinks = recorders.map { logger.addOrFail(it) }
+        // A worker counts as asleep before it first runs too, and one in its first round is woken rather than replaced.
+        log.i { "one" }
+        eventually { recorders.all { it.messages == listOf("one") } && sinks.all { it.isAsleep } }
         val replaced = atomic(0)
         logger.failAt = { if (it == Logger.Step.REPLACING && replaced.incrementAndGet() == 1) error("full") }
 
