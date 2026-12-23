@@ -63,6 +63,35 @@ class SuspendingSinkThreadedTest {
         assertTrue(started.elapsedNow() < 3.seconds, "close took ${started.elapsedNow()}")
     }
 
+    /** [sink] whose [batch] runs [onRead] first, which its worker reads right before it sleeps to gather more. */
+    private class HookedBatch(sink: SuspendingSink, private val onRead: () -> Unit) : SuspendingSink by sink {
+        override val batch: Int
+            get() {
+                onRead()
+                return 256
+            }
+    }
+
+    @Test
+    fun `a close asked for as the worker begins to gather does not wait for that`() {
+        val isAsking = atomic(false)
+        val isAboutToGather = Gate()
+        val remote = HookedBatch(SendRecorder().sink as SuspendingSink) {
+            if (isAsking.value) {
+                isAboutToGather.open()
+                release.await(200.milliseconds)
+            }
+        }
+        val installed = logger.addOrFail(remote)
+        installed.beforeCloseCall = {
+            isAsking.value = true
+            log.i { "late" }
+            isAboutToGather.await(20.seconds)
+        }
+
+        assertEquals(Ok(Unit), logger.close())
+    }
+
     @Test
     fun `a removed sink whose call hangs is let go of`() = runTest {
         val isSending = atomic(false)

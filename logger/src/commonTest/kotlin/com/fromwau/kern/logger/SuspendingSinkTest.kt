@@ -35,13 +35,23 @@ class SuspendingSinkTest {
 
     @Test
     fun `entries logged within the gather time go out in one call`() = runTest {
-        val remote = SendRecorder(gather = 300.milliseconds)
+        val remote = SendRecorder(gather = 1.minutes)
         val _ = logger.addOrFail(remote.sink)
 
         (1..3).forEach { log.i { "$it" } }
-        eventually { remote.landed.size == 3 }
+        val _ = logger.awaitFlushed()
 
         assertEquals(listOf(listOf("1", "2", "3")), remote.sentMessages)
+    }
+
+    @Test
+    fun `an entry goes out by itself once the gather time is over`() = runTest {
+        val remote = SendRecorder(gather = 50.milliseconds)
+        val _ = logger.addOrFail(remote.sink)
+
+        log.i { "alone" }
+
+        eventually { remote.landed == listOf("alone") }
     }
 
     @Test
@@ -90,6 +100,19 @@ class SuspendingSinkTest {
 
         assertEquals<SinkState>(SinkState.Done.Closed, installed.state.first { it is SinkState.Done })
         assertEquals(listOf("last"), remote.landed)
+    }
+
+    @Test
+    fun `a removed sink sends the warning about dropped entries still pending`() = runTest {
+        val remote = SendRecorder(onSend = { call, _ -> refused.takeIf { call == 1 } })
+        val installed = logger.addOrFail(remote.sink)
+        log.i { "lost" }
+        val _ = logger.awaitFlushed()
+
+        logger.removeOrFail(remote.sink)
+
+        assertEquals<SinkState>(SinkState.Done.Closed, installed.state.first { it is SinkState.Done })
+        assertTrue(remote.landed.single().startsWith("dropped 1 entry"), "${remote.landed}")
     }
 
     @Test
@@ -163,8 +186,8 @@ class SuspendingSinkTest {
 
         assertEquals(Ok(Unit), logger.awaitClosed())
         assertEquals(listOf("1", "2"), remote.landed)
-        (val first, val second) = remote.sent.let { Pair(it[0], it[1]) }
-        first.zip(second).forEach { (val first, val second) -> assertSame(first, second) }
+        assertEquals(2, remote.sent.size)
+        remote.sent.first().zip(remote.sent.last()).forEach { (val first, val second) -> assertSame(first, second) }
     }
 
     @Test
@@ -211,11 +234,9 @@ class SuspendingSinkTest {
             while (call == 1 && !goOn.value) delay(5.milliseconds)
             null
         })
-        val _ = logger.addOrFail(remote.sink)
+        val installed = logger.addOrFail(remote.sink)
         log.i { "first" }
-        val installed = logger.sinks.value.single()
-        logger.configureOrFail(remote.sink) { it }
-        // Nobody waits, so only a full batch or a flush sends it: this one gives up at once and leaves it sending.
+        // It would gather for a minute: a flush that does not wait has it sent now.
         val _ = logger.awaitFlushed(Duration.ZERO)
         eventually { isSending.value }
 
