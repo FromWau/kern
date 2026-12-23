@@ -2,14 +2,12 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
-import com.fromwau.kern.test.support.javaCommand
-import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -57,25 +55,12 @@ class DeadDelayJvmTest {
     @Test
     fun `every flush and close returns by its timeout though no delay ends`() {
         val calls = listOf("flush", "awaitFlushed", "close", "awaitClosed")
-        val children = calls.associateWith { call ->
-            val output = File.createTempFile("kern-logger", ".txt")
-            val child = ProcessBuilder(javaCommand(DeadDelayProgram::class, call))
-                .redirectErrorStream(true)
-                .redirectOutput(output)
-                .start()
-            child to output
+        val programs = calls.map { listOf(DeadDelayProgram::class.java.name, it) }
+
+        val ends = outputsOf(programs, heap = "256m", limit = 15.seconds).map { output ->
+            output?.trimEnd()?.lines()?.last() ?: DID_NOT_END
         }
-        try {
-            val ends = children.mapValues { entry ->
-                (val child = first, val output = second) = entry.value
-                if (child.waitFor(15, TimeUnit.SECONDS)) output.readLines().lastOrNull() else "did not end"
-            }
-            assertEquals(calls.associateWith { "in time" }, ends)
-        } finally {
-            children.values.forEach { (val child = first, val output = second) ->
-                val _ = child.destroyForcibly()
-                val _ = output.delete()
-            }
-        }
+
+        assertEquals(calls.associateWith { "in time" }, calls.zip(ends).toMap())
     }
 }

@@ -1,9 +1,6 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
-import com.fromwau.kern.test.support.javaCommand
-import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -56,24 +53,13 @@ class ColdFullHeapJvmTest {
     @Test
     fun `a full heap at the first use of Log leaves it usable`() {
         // About as much as the loading needs, so that it fails in one class or another.
-        val children = listOf(256, 512, 768, 1024).associateWith { free ->
-            val output = File.createTempFile("kern-logger", ".txt")
-            val command = javaCommand(ColdFullHeapProgram::class, "${free * 1024}", jvmArgs = listOf("-Xmx64m"))
-            val child = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output).start()
-            child to output
+        val free = listOf(256, 512, 768, 1024)
+        val programs = free.map { listOf(ColdFullHeapProgram::class.java.name, "${it * 1024}") }
+
+        val ends = outputsOf(programs, heap = "64m", limit = 30.seconds).map { output ->
+            if (output == null) DID_NOT_END else if ("works\n" in output) "works" else output.takeLast(3_000)
         }
-        try {
-            val ends = children.mapValues { entry ->
-                (val child = first, val output = second) = entry.value
-                if (!child.waitFor(30, TimeUnit.SECONDS)) return@mapValues "the program did not end"
-                output.readText().let { text -> if ("works\n" in text) "works" else text.takeLast(3_000) }
-            }
-            assertEquals(children.mapValues { "works" }, ends)
-        } finally {
-            children.values.forEach { (val child = first, val output = second) ->
-                val _ = child.destroyForcibly()
-                val _ = output.delete()
-            }
-        }
+
+        assertEquals(free.associateWith { "works" }, free.zip(ends).toMap())
     }
 }

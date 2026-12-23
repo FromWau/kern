@@ -183,45 +183,6 @@ one per burst. The count is in `health`, and in the warning above.
 
 ## Details
 
-- A log call that finds the stack or the memory full does not throw. An entry it could not queue counts as dropped for
-  every sink that would have taken it, and one line on standard error says why. A call that fails before it looks at its
-  tag also counts for a sink that takes its level for other tags only. The count needs no memory. Where the stack has no
-  room even to count exactly, calls on several threads that fail in the very same moment may count as one. Only a call
-  that cannot even begin, for want of stack or of memory for its own arguments, throws that error to you as any other
-  call does, and then nothing is counted.
-- An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
-  without any of them loses it.
-- A sink whose worker fails on a full memory goes on by itself within a moment of there being room again, or at the next
-  log call, `flush` or `close`. `flush`, `close` and `health` do not throw what broke there. The entries the worker had
-  taken are lost and counted.
-- On the JVM and Android a full memory can also break something for good that is not the logger's, and the logger cannot
-  mend it:
-  - A class of a sink, of a library or of the JDK that first loads just then fails ever after. A sink that needs it
-    fails on every entry and says so in `health.lastError`. A `FileSink` loads what it needs as the first one of the
-    program is made, which takes a few tenths of a second and 8 MB of free memory for a moment. Made without that much,
-    or on a system without `/proc`, it loads at its first write as any other sink does.
-  - The coroutine library can lose the thread that ends every `delay` and `withTimeout` of the program. `flush`, `close`,
-    `awaitFlushed` and `awaitClosed` still return by their timeout. A failed write under `Retry`, and a `SuspendingSink`
-    that waits for more entries, then go on only at the next `flush` or `close`. A `send` that hangs is no longer
-    cancelled, and a removed sink that hangs is not let go of.
-  - The coroutine library can also lose a `send` that is under way. In rare cases its sink then stays silent, with its
-    entries in `queued`, until the program ends or you remove the sink and add a new one.
-- On Kotlin/Native a full memory ends the process, in the logger as anywhere.
-- On the JVM and Android the first use of a logger, of `Log`, of a built-in sink or of a format also needs 4 MB of free
-  memory for a moment. Without it the first use of `Log` throws an `OutOfMemoryError`, the first entry is counted as
-  lost, and a later use works. An app whose other threads keep filling the memory during that very first use can, in
-  rare cases, still lose `Log` for good: each use of it then throws. Using `Log` once as the program starts avoids that.
-- A class that first loads on a full stack can stay broken until the process ends, so the first use of a logger, of
-  `Log`, of a built-in sink or of a format looks for room first. On the JVM and Android, where the stack is small or
-  nearly full, a thread of the logger's loads everything and the call waits for it, at most 5 seconds. With less than
-  about 25 KB left, or while the caller holds a lock that the loading needs, the first use of `Log` throws a
-  `StackOverflowError` and the first entry is counted as lost. A later use works. On JS and Wasm the first use of `Log`
-  throws when less than about a tenth of the stack is left, and a later one works.
-- One first use cannot be guarded this way: code that names `LogFormat` on a full stack before the program has made any
-  logger can break `LogFormat`, and with it every logger, for good. An app that has used `Log` once is safe from it.
-- The logger cannot mend a class of your message block, of the JDK or of a library that your code broke this way. Where
-  that is `kotlin.time`, entries on the JVM and Android carry the year 1970, and on JS nothing can be logged any more.
-- On Kotlin/Native a full stack ends the process, in the logger as anywhere. Give a thread that logs 128 KB or more.
 - Entries a full queue drops show in `health` once the sink takes its next entry or a flush or close starts. Reading
   `health` counts them at once.
 - Any sink can hold its `capacity` plus the entry being written. A `FileSink` can hold its `capacity` plus up to 256,
@@ -234,3 +195,51 @@ one per burst. The count is in `health`, and in the warning above.
   `health.lastError`. No built-in sink does, since each reopens what it needs.
 - Like console lines, the failure line goes to the process's own standard error, so `System.setErr` does not capture
   it.
+
+## A full memory or stack
+
+This is rare, and a log call that finds either of them full does not throw. Two habits spare you most of what follows:
+use `Log` once as your program starts, such as to configure it, and end the program with `Log.close()`.
+
+**What a log call or a sink loses:**
+
+- An entry the call could not queue counts as dropped for every sink that would have taken it, and one line on standard
+  error says why. A call that fails before it looks at its tag also counts for a sink that takes its level for other
+  tags only. The count needs no memory. Where the stack has no room even to count exactly, calls on several threads that
+  fail in the very same moment may count as one.
+- Only a call that cannot even begin, for want of stack or of memory for its own arguments, throws that error to you as
+  any other call does, and then nothing is counted.
+- An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
+  without any of them loses it.
+- A sink whose worker fails on a full memory goes on by itself within a moment of there being room again, or at the next
+  log call, `flush` or `close`. The entries the worker had taken are lost and counted. `flush`, `close` and `health` do
+  not throw what broke there.
+- On Kotlin/Native a full memory or a full stack ends the process, in the logger as anywhere. Give a thread that logs
+  128 KB of stack or more.
+
+**The first use** of a logger, of `Log`, of a built-in sink or of a format looks for room before it loads anything, since
+a class that first loads without room can stay broken until the process ends. Where there is too little, the first use of
+`Log` throws, the first entry is counted as lost, and a later use works:
+
+- On the JVM and Android it needs 4 MB of free memory for a moment, or it throws an `OutOfMemoryError`.
+- Where the stack is small or nearly full there, a thread of the logger's loads everything and the call waits for it, at
+  most 5 seconds. It throws a `StackOverflowError` with less than about 25 KB left, or while the caller holds a lock
+  that the loading needs.
+- On JS and Wasm it throws when less than about a tenth of the stack is left.
+
+**What can break for good,** until the process ends:
+
+- `Log` itself, in rare cases, when other threads of an app on the JVM or Android keep filling the memory during that
+  very first use. Each use of it then throws.
+- `LogFormat`, and with it every logger, when code names it on a full stack before the program has made any logger.
+- A class of a sink, of your message block, of a library or of the JDK that first loads just then, which the logger
+  cannot mend. A sink that needs it fails on every entry and says so in `health.lastError`. Where that class is of
+  `kotlin.time`, entries on the JVM and Android carry the year 1970, and on JS nothing can be logged any more.
+- A `FileSink` too, but only one made without 8 MB of free memory, or on a system without `/proc`. Any other has all it
+  needs loaded by the time it is made. For the first of a program that takes a few tenths of a second.
+- The thread of the coroutine library that ends every `delay` and `withTimeout` of a program on the JVM or Android.
+  `flush`, `close`, `awaitFlushed` and `awaitClosed` still return by their timeout. A failed write under `Retry`, and a
+  `SuspendingSink` that waits for more entries, then go on only at the next `flush` or `close`. A `send` that hangs is
+  no longer cancelled, and a removed sink that hangs is not let go of.
+- A `send` under way, which the coroutine library can lose. In rare cases its sink then stays silent, with its entries
+  in `queued`, until you remove the sink and add a new one.

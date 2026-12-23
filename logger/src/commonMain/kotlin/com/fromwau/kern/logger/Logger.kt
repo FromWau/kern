@@ -10,10 +10,8 @@ import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.getOrElse
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.job
 import kotlin.concurrent.Volatile
@@ -436,7 +434,8 @@ public class Logger {
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries
      * of that sink still queued are dropped. The sinks' own code runs on your thread there, so a sink's close that
      * never returns cannot be cut off. A [SuspendingSink] it can only have send at once: what that sink holds is
-     * reported as [SinkError.TimedOut] but not dropped, and [awaitClosed] waits for it.
+     * reported as [SinkError.TimedOut], still goes out while the program runs, and is dropped once [timeout] has
+     * passed. [awaitClosed] waits for it.
      *
      * @return `Ok` only when every sink wrote everything queued before the call, never lost an entry since it was
      *   added, and closed cleanly, so this result alone can set an exit status. Otherwise [CloseError] with each
@@ -971,68 +970,6 @@ public class Logger {
         val draining: List<InstalledSink> = configured + retiring
     }
 
-    /** One flush of [sinks], covering what is queued as it is made on the thread that calls it. */
-    private class Drain(
-        val sinks: List<InstalledSink>,
-        /** The sinks this call came from the inside of, which it must neither wait for nor call. */
-        private val callingHere: List<InstalledSink>,
-    ) {
-        private val waits = sinks.filter { it !in callingHere }.map { it.beginWait() }
-
-        /**
-         * Waits for every sink's worker until [deadline], on threads of [scope]; returns why each sink whose queue did
-         * not drain did not.
-         */
-        suspend fun await(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink, Pending> {
-            val drains = start(scope, deadline)
-            scope.awaitEnded(drains.values.toList(), outerLimit(deadline))
-            return undrained(drains)
-        }
-
-        /** [await] blocking this thread. */
-        fun block(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink, Pending> {
-            val drains = start(scope, deadline)
-            if (drains.isNotEmpty()) parkUntilEnded(drains.values.toList(), outerLimit(deadline))
-            return undrained(drains)
-        }
-
-        private fun start(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink.Wait, Deferred<Drained>> =
-            waits.filterNot { it.isOver }.associateWith { wait ->
-                scope.async(sinkDispatcher()) {
-                    val pending = wait.sink.awaitDrained(wait, deadline, retryFailureEndsWait = true)
-                    if (pending == null) Drained.Yes else Drained.No(pending)
-                }
-            }
-
-        private fun undrained(drains: Map<InstalledSink.Wait, Deferred<Drained>>): Map<InstalledSink, Pending> =
-            undrained { wait ->
-                drains[wait]?.let { drain ->
-                    when (val drained = drain.resultOrNull()) {
-                        Drained.Yes -> null
-                        is Drained.No -> drained.pending
-                        // Not over by the limit, but maybe written since.
-                        null -> if (wait.isOver) null else Pending.TimedOut(wait.sink.queued)
-                    }
-                }
-            }
-
-        /** [block] where a thread cannot wait: writes each queue on this one. */
-        fun writeHere(deadline: TimeMark): Map<InstalledSink, Pending> =
-            undrained { it.sink.writeHere(it, deadline) }
-
-        private inline fun undrained(drain: (InstalledSink.Wait) -> Pending?): Map<InstalledSink, Pending> = buildMap {
-            sinks.filter { it in callingHere }.forEach { put(it, Pending.TimedOut(it.queued)) }
-            waits.forEach { wait -> drain(wait)?.let { put(wait.sink, it) } }
-        }
-    }
-
-    /** Whether a sink's queue drained during a flush. */
-    private sealed interface Drained {
-        data object Yes : Drained
-
-        data class No(val pending: Pending) : Drained
-    }
-
     private class Held(val entry: LogEntry, val writer: InstalledSink?)
 
     /** What a config change does with one sink of the new list. */
@@ -1180,12 +1117,10 @@ internal var beforeLogIsMade: (() -> Unit)? = null
  * meanwhile: of several threads that make one, the first to finish wins, and the others' is never used.
  */
 private fun makeLog(): Logger {
-    if (!hasMadeLog) makeRoomForLog()
+    makeRoomForLog()
     beforeLogIsMade?.invoke()
     val made = Logger()
-    val log = LogLock.lock.withLock { madeLog ?: made.also { madeLog = it } }
-    hasMadeLog = true
-    return log
+    return LogLock.lock.withLock { madeLog ?: made.also { madeLog = it } }
 }
 
 private object LogLock {

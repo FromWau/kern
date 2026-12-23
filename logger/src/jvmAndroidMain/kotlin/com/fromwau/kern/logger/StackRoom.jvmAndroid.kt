@@ -17,8 +17,8 @@ private const val RENDERING_DEPTH = 1500
 private const val THREAD_DEPTH = 100
 
 /**
- * On JDK 17 and 25, what [useLoggerOnce] loads keeps 1.2 MB of the heap. With 2 MB here, threads that went on filling the
- * heap meanwhile still broke a class for good in one run of ten, with 4 MB in one of a hundred.
+ * What [useLoggerOnce] loads keeps 1.2 MB of the heap on JDK 17 and 25. The rest is for threads that go on filling the
+ * heap meanwhile: with 2 MB they broke a class for good in one run of ten, with 4 MB in one of a hundred.
  */
 private const val LOADING_HEAP = 4 * 1024 * 1024
 
@@ -51,9 +51,9 @@ internal actual fun makeRoomForThrow(): Unit = loadIfShortOf(FIRST_THROW_DEPTH, 
 internal actual fun makeRoomForRendering(): Unit = loadIfShortOf(RENDERING_DEPTH, needsLog = false)
 
 /**
- * Where the stack has fewer than [depth] levels left, has a thread with a stack of its own load everything and waits for
- * it. Throws when that thread cannot start or does not finish, as when it needs a class this thread is initializing, and
- * where the heap is full, which breaks a class for good as a full stack does.
+ * Where the stack has fewer than [depth] levels left, has a thread with a stack of its own load everything and waits
+ * for it. Throws when that thread cannot start or does not finish, as when it needs a class this thread is
+ * initializing, and where the heap is full, which breaks a class for good as a full stack does.
  */
 private fun loadIfShortOf(
     depth: Int,
@@ -73,7 +73,7 @@ private fun loadIfShortOf(
     }
 }
 
-/** Fails here when the heap is nearly full, before a class begins to load. Another thread may still fill it meanwhile. */
+/** Fails here when the heap is nearly full, before a class begins to load. Another thread may still fill it then. */
 private fun requireHeapRoom() {
     heapRoom = ByteArray(LOADING_HEAP)
     heapRoom = null

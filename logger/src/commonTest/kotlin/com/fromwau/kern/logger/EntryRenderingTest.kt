@@ -81,9 +81,7 @@ class EntryRenderingTest {
 
     @Test
     fun `an entry that cannot be rendered is written with its message and reported`() = runTest {
-        val broken = object : AbstractMap<String, Any?>() {
-            override val entries: Set<Map.Entry<String, Any?>> get() = error("broken")
-        }
+        val broken = unreadableFields { error("broken") }
         val entry = LogEntry(Instant.fromEpochSeconds(0), "app", LogLevel.INFO, "order\npaid", broken)
 
         val lines = mapOf(
@@ -110,9 +108,7 @@ class EntryRenderingTest {
 
     @Test
     fun `a format of your own around JSON gets the reduced object too`() {
-        val broken = object : AbstractMap<String, Any?>() {
-            override val entries: Set<Map.Entry<String, Any?>> get() = error("broken")
-        }
+        val broken = unreadableFields { error("broken") }
         val entry = LogEntry(Instant.fromEpochSeconds(0), "app", LogLevel.INFO, "order", broken)
         val framed = LogFormat { "<14>${LogFormat.JSON.render(it)}" }
 

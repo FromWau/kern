@@ -3,10 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
-import com.fromwau.kern.test.support.javaCommand
-import java.io.File
 import java.util.Random
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 import kotlin.test.Test
@@ -14,7 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** A program that logs from three threads on a full heap, lets go of the heap, and says whether its sink still writes. */
+/** A program that logs from three threads on a full heap, lets go of it, and says whether its sink still writes. */
 internal object FullHeapProgram {
     private const val MILLIS = 3_000L
 
@@ -28,7 +25,10 @@ internal object FullHeapProgram {
 
     private val sinks = mapOf(
         "plain" to LogSink("plain", onFailure = SinkFailure.Drop(backoff = Duration.ZERO)) { entry, _ -> take(entry) },
-        "suspending" to SuspendingSink("suspending", onFailure = SinkFailure.Drop(backoff = Duration.ZERO)) { entries, _ ->
+        "suspending" to SuspendingSink(
+            "suspending",
+            onFailure = SinkFailure.Drop(backoff = Duration.ZERO),
+        ) { entries, _ ->
             entries.forEach { val _ = take(it) }
             Ok(Unit)
         },
@@ -88,32 +88,19 @@ internal object FullHeapProgram {
 class FullHeapJvmTest {
     @Test
     fun `a flush after a full heap brings every sink back`() {
-        val children = List(PROCESSES) { number ->
-            val output = File.createTempFile("kern-logger", ".txt")
-            val kind = if (number % 2 == 0) "plain" else "suspending"
-            val child = ProcessBuilder(javaCommand(FullHeapProgram::class, kind, jvmArgs = listOf("-Xmx64m")))
-                .redirectErrorStream(true)
-                .redirectOutput(output)
-                .start()
-            child to output
+        val programs = List(PROCESSES) { number ->
+            listOf(FullHeapProgram::class.java.name, if (number % 2 == 0) "plain" else "suspending")
         }
-        try {
-            val ends = children.map { (val child = first, val output = second) ->
-                if (!child.waitFor(60, TimeUnit.SECONDS)) return@map "the program did not end"
-                // The JDK may add lines of its own, about its classes that failed on the full heap.
-                output.readText().let { text -> if ("fine\n" in text) "fine" else text.takeLast(SHOWN) }
-            }
-            assertEquals(List(PROCESSES) { "fine" }, ends)
-        } finally {
-            children.forEach { (val child = first, val output = second) ->
-                val _ = child.destroyForcibly()
-                val _ = output.delete()
-            }
+
+        val ends = outputsOf(programs, heap = "64m", limit = 60.seconds).map { output ->
+            // The JDK may add lines of its own, about its classes that failed on the full heap.
+            if (output == null) DID_NOT_END else if ("fine\n" in output) "fine" else output.takeLast(3_000)
         }
+
+        assertEquals(List(PROCESSES) { "fine" }, ends)
     }
 
     private companion object {
         const val PROCESSES = 6
-        const val SHOWN = 3_000
     }
 }

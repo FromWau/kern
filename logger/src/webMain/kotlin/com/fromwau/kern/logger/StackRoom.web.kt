@@ -5,17 +5,9 @@ private const val FIRST_LOGGER_DEPTH = 250
 
 internal actual val overflowThrows: Boolean get() = true
 
-private var isMakingLog = false
+internal actual fun makeRoomForLog(): Unit = requireStackRoom(FIRST_LOGGER_DEPTH)
 
-internal actual fun makeRoomForLog() {
-    requireStackRoom(FIRST_LOGGER_DEPTH)
-    isMakingLog = true
-}
-
-internal actual fun makeRoomForLogger() {
-    // A little deeper than the check for Log, this one could fail and break Log for good.
-    if (!isMakingLog) requireStackRoom(FIRST_LOGGER_DEPTH)
-}
+internal actual fun makeRoomForLogger(): Unit = requireStackRoom(FIRST_LOGGER_DEPTH)
 
 // None of these loads anything that a full stack broke when it was tried at every depth.
 internal actual fun makeRoomForEntry(): Unit = Unit
